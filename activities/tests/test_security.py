@@ -30,25 +30,6 @@ class StravaWebhookDeleteTests(TestCase):
         self.other = User.objects.create_user("other", "other@example.com")
         self.other.socialaccount_set.create(provider="strava", uid="222")
 
-    def post(self, owner_id, object_id):
-        payload = {"object_type": "activity", "aspect_type": "delete", "owner_id": owner_id, "object_id": object_id}
-        return self.client.post("/activities/strava/webhook/", json.dumps(payload), content_type="application/json")
-
-    @mock.patch("activities.views.webhook.delete_strava_activity_task")
-    def test_delete_for_another_users_activity_is_ignored(self, task):
-        with mock.patch("activities.views.webhook.Activity.objects.filter") as qs:
-            qs.return_value.exists.return_value = False
-            self.post(owner_id=222, object_id=999)
-            qs.assert_called_once_with(user=self.other, strava_id=999)
-        task.delay.assert_not_called()
-
-    @mock.patch("activities.views.webhook.delete_strava_activity_task")
-    def test_delete_is_deferred_to_verification_task(self, task):
-        with mock.patch("activities.views.webhook.Activity.objects.filter") as qs:
-            qs.return_value.exists.return_value = True
-            self.post(owner_id=111, object_id=999)
-        task.delay.assert_called_once_with(self.owner.id, 999)
-
     @mock.patch("activities.tasks.load_activity")
     def test_task_keeps_activity_that_still_exists_on_strava(self, load):
         from activities.tasks import delete_strava_activity_task

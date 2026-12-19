@@ -92,7 +92,7 @@ if os.getenv("ENABLE_SILK", "false").lower() == "true":
     MIDDLEWARE.append("silk.middleware.SilkyMiddleware")
 
     # Silk configuration (only set when Silk is enabled)
-    SILKY_INTERCEPT_FUNC = lambda request: not request.path.startswith("/accounts/")
+    SILKY_INTERCEPT_FUNC = lambda request: not request.path.startswith(("/accounts/", "/activities/strava/webhook/"))
     SILKY_AUTHENTICATION = True  # User must login
     SILKY_AUTHORISATION = True  # User must have permissions
     SILKY_PYTHON_PROFILER = True  # Enable Python profiling
@@ -335,11 +335,15 @@ LOGGING = {
             "style": "{",
         },
     },
+    "filters": {
+        "redact_secrets": {"()": "core.logging_filters.RedactSecretsFilter"},
+    },
     "handlers": {
         "console": {
             "level": LOG_LEVEL,
             "class": "logging.StreamHandler",
             "formatter": FORMATTER,
+            "filters": ["redact_secrets"],
         },
     },
     "root": {  # <--- root logger catches everything not caught by other loggers
@@ -435,6 +439,20 @@ CELERY_BEAT_SCHEDULE = {
 FREE_TIER_MAX_SYNC_DAYS = int(os.getenv("FREE_TIER_MAX_SYNC_DAYS", 365))
 BUYMEACOFFEE_WEBHOOK_SECRET = os.getenv("BUYMEACOFFEE_WEBHOOK_SECRET", "")
 BUYMEACOFFEE_PREMIUM_THRESHOLD_USD = float(os.getenv("BUYMEACOFFEE_PREMIUM_THRESHOLD_USD", 20))
+
+# --- Strava webhook ---
+STRAVA_WEBHOOK_PATH_TOKEN = os.getenv("STRAVA_WEBHOOK_PATH_TOKEN", "")
+STRAVA_VERIFY_TOKEN = os.getenv("STRAVA_VERIFY_TOKEN", "")
+STRAVA_WEBHOOK_CALLBACK_URL = os.getenv("STRAVA_WEBHOOK_CALLBACK_URL", "")
+_strava_subscription_id = os.getenv("STRAVA_WEBHOOK_SUBSCRIPTION_ID", "").strip()
+try:
+    STRAVA_WEBHOOK_SUBSCRIPTION_ID = int(_strava_subscription_id) if _strava_subscription_id else None
+except ValueError:
+    raise ImproperlyConfigured("STRAVA_WEBHOOK_SUBSCRIPTION_ID must be an integer")
+STRAVA_WEBHOOK_SIGNING_SECRET = os.getenv("STRAVA_WEBHOOK_SIGNING_SECRET", "")
+STRAVA_WEBHOOK_REQUIRE_SIGNATURE = os.getenv("STRAVA_WEBHOOK_REQUIRE_SIGNATURE", "false").lower() == "true"
+STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS = int(os.getenv("STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS", 300))
+STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS = int(os.getenv("STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS", 86400))
 
 ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "").split(",")
 # Add localhost/development hosts when in DEBUG mode or ALLOWED_HOSTS is empty
