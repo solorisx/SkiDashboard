@@ -9,3 +9,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0001](0001-source-agnostic-activity-model.md) | Source-agnostic activity model | Proposed |
 | 0002 | Live tracking architecture | Not started |
 | 0003 | UI design direction | Not started |
+| [0004](0004-agent-autonomy-and-release-branch.md) | Agent autonomy, release branch and risk tiers | Proposed |
