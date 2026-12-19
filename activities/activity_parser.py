@@ -1769,8 +1769,15 @@ Manage your preferences: {context['settings_url']}
         assign_badges(activity_instance)
         logger.info(f"Assigned badges to activity {activity_instance.id}")
 
-        # Update Strava description if user has opted in
-        self.update_strava_description(activity_instance)
+        # Update Strava description if user has opted in. A missing write scope must not abort the import:
+        # this runs inside sync_strava_activity's transaction, so re-raising would roll back the whole activity.
+        try:
+            self.update_strava_description(activity_instance)
+        except StravaWritePermissionError:
+            logger.warning(
+                f"Skipped Strava description update for activity {activity_instance.id}: "
+                "token is missing activity:write_permission"
+            )
 
         # Send activity summary email if user has opted in (only on initial creation)
         if was_created:
@@ -1788,6 +1795,9 @@ Manage your preferences: {context['settings_url']}
     def log_performance_summary(self) -> None:
         """Log a summary of all profiling data."""
         self.profiler.log_summary()
+        if self.activity is None:
+            # Nothing was imported (e.g. not an AlpineSki activity): no profile to store or report
+            return
         self.profiler.persist_stats()
         if self.config.NOTIFY_ADMIN:
             self.profiler.notify_admin()

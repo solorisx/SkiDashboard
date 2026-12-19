@@ -426,3 +426,46 @@ class PerformanceTestCase(TestCase):
         self.assertLess(query_time, 1.0, f"Closest aerialway query took {query_time:.4f}s, expected < 1s")
 
         print(f"Closest aerialway query: {query_time:.4f}s")
+
+
+class StravaWritePermissionDuringImportTestCase(TestCase):
+    """A missing Strava write scope must not abort (and roll back) an activity import."""
+
+    def test_finalize_continues_when_description_update_lacks_write_permission(self):
+        from unittest.mock import MagicMock
+
+        from activities.strava_interface import StravaWritePermissionError
+
+        parser = ActivityParser()
+        activity = MagicMock()
+        activity.laps.aggregate.return_value = {"total_lift_rides": 0}
+        streams = {"altitude": MagicMock(), "latlng": MagicMock()}
+
+        steps = [
+            "calc_vertical_activity",
+            "calc_line_geom",
+            "calc_ridden_segments",
+            "_process_piste_rides",
+            "assign_cost",
+            "_calculate_completeness",
+        ]
+        with (
+            patch.multiple(parser, **{name: Mock() for name in steps}),
+            patch("activities.activity_parser.assign_badges"),
+            patch.object(parser, "update_strava_description", side_effect=StravaWritePermissionError("missing")),
+            patch.object(parser, "send_activity_summary_email") as send_email,
+        ):
+            parser._finalize_activity_processing(activity, streams, was_created=True)
+
+        # Processing carried on past the failed description update
+        send_email.assert_called_once_with(activity)
+
+    def test_log_performance_summary_skips_when_nothing_imported(self):
+        parser = ActivityParser()
+        with (
+            patch.object(parser.profiler, "persist_stats") as persist,
+            patch.object(parser.profiler, "notify_admin") as notify,
+        ):
+            parser.log_performance_summary()
+        persist.assert_not_called()
+        notify.assert_not_called()
