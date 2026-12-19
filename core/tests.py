@@ -123,6 +123,31 @@ class SendEmailAsyncRetryTests(TestCase):
         retry.assert_not_called()
         self.assertIs(result.get(), False)
 
+    def test_refused_recipient_with_permanent_code_is_not_retried(self):
+        import smtplib
+
+        exc = smtplib.SMTPRecipientsRefused({"to@example.com": (550, b"5.1.1 mailbox unavailable")})
+        with mock.patch("core.tasks.send_email_async.retry") as retry:
+            result = self._run(exc)
+        retry.assert_not_called()
+        self.assertIs(result.get(), False)
+
+    def test_refused_recipient_with_temporary_code_is_retried(self):
+        import smtplib
+
+        exc = smtplib.SMTPRecipientsRefused({"to@example.com": (450, b"4.2.1 mailbox busy")})
+        with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
+            self._run(exc)
+        retry.assert_called_once()
+
+    def test_refused_recipients_with_mixed_codes_are_retried(self):
+        import smtplib
+
+        exc = smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"no"), "b@example.com": (450, b"later")})
+        with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
+            self._run(exc)
+        retry.assert_called_once()
+
     def test_transient_smtp_failure_is_retried(self):
         import smtplib
 

@@ -45,7 +45,9 @@ def _is_permanent_email_failure(exc):
     import smtplib
 
     if isinstance(exc, smtplib.SMTPRecipientsRefused):
-        return True
+        # Maps each refused recipient to (code, message); a 4xx (e.g. 450 mailbox busy) may succeed later
+        replies = exc.recipients.values()
+        return bool(replies) and all(500 <= code < 600 for code, _ in replies)
     if isinstance(exc, smtplib.SMTPResponseException) and 500 <= exc.smtp_code < 600:
         return True
     try:
