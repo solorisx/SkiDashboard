@@ -469,3 +469,19 @@ class StravaWritePermissionDuringImportTestCase(TestCase):
             parser.log_performance_summary()
         persist.assert_not_called()
         notify.assert_not_called()
+
+
+class SeasonBoundsTestCase(TestCase):
+    def test_bounds_are_aware_and_include_last_day(self):
+        from datetime import datetime
+
+        from django.utils import timezone
+
+        from activities.utils.seasons import get_season_bounds
+
+        start, end = get_season_bounds(2026)
+        self.assertTrue(timezone.is_aware(start) and timezone.is_aware(end))
+        self.assertEqual(timezone.make_naive(start), datetime(2026, 7, 1))
+        # 30 June 2027 during the day is still in the 2026-2027 season
+        self.assertLess(timezone.make_aware(datetime(2027, 6, 30, 15)), end)
+        self.assertLess(end, timezone.make_aware(datetime(2027, 7, 1)))

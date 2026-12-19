@@ -452,6 +452,8 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 
 ### Cloud Platforms (Render, Railway, etc.)
 
+- On Railway, **App Sleeping must be off** for the Celery `beat` and `worker` services, and every Celery service needs `CELERY_BROKER_URL` (falls back to `REDIS_URL`; settings refuse to start on the cloud without one)
+
 - Set `DATABASE_URL` with PostGIS-enabled database
 - Set `REDIS_URL` for Celery
 - Static files served via WhiteNoise (no separate static server needed)

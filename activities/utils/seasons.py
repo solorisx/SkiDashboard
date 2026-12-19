@@ -44,6 +44,19 @@ def get_season_dates_containing(day, user=None):
     return season_start, season_end
 
 
+def get_season_bounds(start_year, user=None):
+    """Timezone-aware start and end of the season starting in ``start_year``.
+
+    Uses the user's season start (default 1 July) in the current timezone; the end is the last moment
+    before the next season starts, so it can be used with ``__lte`` / ``__range``.
+    """
+    from datetime import date
+
+    start_month, start_day = _season_start_month_day(user)
+    season_start, season_end = get_season_dates_containing(date(start_year, start_month, start_day), user)
+    return timezone.make_aware(season_start), timezone.make_aware(season_end)
+
+
 def get_season_dates(current=True, user=None):
     """Get start and end dates for current or previous season.
 

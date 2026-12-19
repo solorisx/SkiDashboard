@@ -32,9 +32,27 @@ def send_email_async(self, subject, body, from_email, to_emails, html_body=None)
         return True
 
     except Exception as exc:
+        if _is_permanent_email_failure(exc):
+            # e.g. "554 5.7.1 ... is rbl blacklisted": retrying only repeats the rejection and hurts sender reputation
+            logger.warning(f"Permanent failure sending email to {to_emails}, not retrying: {exc}")
+            return False
         logger.error(f"Failed to send email to {to_emails}: {exc}", exc_info=True)
-        # Retry the task
         raise self.retry(exc=exc)
+
+
+def _is_permanent_email_failure(exc):
+    """True for rejections that will not succeed on retry (SMTP 5xx, refused recipients, invalid addresses)."""
+    import smtplib
+
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return True
+    if isinstance(exc, smtplib.SMTPResponseException) and 500 <= exc.smtp_code < 600:
+        return True
+    try:
+        from anymail.exceptions import AnymailInvalidAddress, AnymailRecipientsRefused
+    except ImportError:
+        return False
+    return isinstance(exc, (AnymailInvalidAddress, AnymailRecipientsRefused))
 
 
 @shared_task

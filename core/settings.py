@@ -306,7 +306,8 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 print("Initializing LOGGING in settings.py - if you see this more than once use 'runserver --noreload'")
 
-FORMATTER = os.getenv("FORMATTER", "json")
+# LOG_FORMATTER is the documented name; FORMATTER is kept for existing deployments
+FORMATTER = os.getenv("LOG_FORMATTER") or os.getenv("FORMATTER", "json")
 
 print(f"LOG_LEVEL is set to {LOG_LEVEL} and FORMATTER to {FORMATTER}")
 
@@ -347,7 +348,8 @@ LOGGING = {
         "core": {
             "handlers": ["console"],
             "level": LOG_LEVEL,
-            "propagate": True,  # Allow child loggers to inherit
+            # Child loggers (core.*) still inherit this handler; propagating to root as well printed every line twice
+            "propagate": False,
         },
         "activities": {
             "handlers": ["console"],
@@ -387,8 +389,11 @@ LOGGING = {
     },
 }
 
-# Redis as broker (you can change this if using RabbitMQ etc.)
-CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL")
+# Redis as broker. Fall back to REDIS_URL; on the cloud, refuse to start without a broker instead of
+# silently using Celery's default (amqp://localhost), which left beat's scheduled tasks going nowhere.
+CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL") or os.environ.get("REDIS_URL")
+if ON_CLOUD and not CELERY_BROKER_URL:
+    raise ImproperlyConfigured("CELERY_BROKER_URL (or REDIS_URL) is required on the cloud")
 
 # Optional but recommended settings
 CELERY_ACCEPT_CONTENT = ["json"]
