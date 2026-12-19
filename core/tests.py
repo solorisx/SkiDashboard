@@ -5,6 +5,7 @@ from unittest import mock
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 from django.apps import apps as django_apps
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
 from django.test import RequestFactory, TestCase
@@ -57,6 +58,11 @@ class ClientIpTests(TestCase):
     def test_uses_proxy_appended_forwarded_for_entry(self):
         request = RequestFactory().get("/", HTTP_X_FORWARDED_FOR="1.2.3.4, 203.0.113.7", REMOTE_ADDR="10.0.0.1")
         self.assertEqual(AsyncEmailAccountAdapter(request).get_client_ip(request), "203.0.113.7")
+
+    def test_trusts_exactly_one_proxy_hop(self):
+        # Newer allauth versions read X-Forwarded-For only when this is set; without it every
+        # signup behind the Railway proxy shares one rate-limit bucket.
+        self.assertEqual(settings.ALLAUTH_TRUSTED_PROXY_COUNT, 1)
 
     def test_falls_back_to_remote_addr(self):
         request = RequestFactory().get("/", REMOTE_ADDR="198.51.100.2")
