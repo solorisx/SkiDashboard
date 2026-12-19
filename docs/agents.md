@@ -1,5 +1,20 @@
 # Working with agents
 
+## Orchestrator
+
+`.claude/agents/orchestrator.md` (Opus) coordinates the other roles for the active milestone. Run it as the **main session**, because Claude Code subagents can't start other subagents:
+
+```bash
+claude --agent orchestrator
+# then: "Run the next batch for P1"
+```
+
+Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never merges, deploys or accepts ADRs. It can propose new specialist agents, but only as a PR for you to review.
+
+Your loop with it: run the orchestrator → work through `needs-human` → merge → run it again.
+
+## Roles
+
 There are four roles. Each has a matching subagent in `.claude/agents/`, so in Claude Code you can say "use the implementer on #42".
 
 | Role | Model | Does | Never does |
@@ -34,7 +49,7 @@ needs-spec ──Architect──▶ agent-ready ──Implementer──▶ PR �
 
 ## Labels
 
-- Status: `needs-spec` → `agent-ready` (no label means it's in progress or has a PR)
+- Status: `needs-spec` → `agent-ready` (no label means it's in progress or has a PR); `needs-human` means waiting on the owner's decision
 - Role: `role:architect`, `role:implement`, `role:review`, `role:grunt`
 - Model hint: `model:opus`, `model:sonnet`, `model:haiku`
 - Area: `area:model`, `area:ingest`, `area:live`, `area:perf`, `area:ui`, `area:security`, `area:infra`
