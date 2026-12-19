@@ -408,6 +408,9 @@ broker_connection_retry_on_startup = True
 
 from celery.schedules import crontab
 
+# How often beat checks whether a scheduled Strava sync is due (sync interval granularity)
+STRAVA_SYNC_TICK_SECONDS = 300
+
 CELERY_BEAT_SCHEDULE = {
     "premium-expiry-reminders": {
         "task": "core.tasks.send_premium_expiry_reminders",
@@ -417,11 +420,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.tasks.purge_unverified_users",
         "schedule": crontab(hour=3, minute=17),
     },
-    # Ticks every minute; enable_scheduled_sync and schedule_every_minutes in StravaSyncSettings decide
-    # whether a sweep actually runs, so admins can change them without restarting beat
+    # Ticks every STRAVA_SYNC_TICK_SECONDS; enable_scheduled_sync and schedule_every_minutes in
+    # StravaSyncSettings decide whether a sweep actually runs, so admins can change them without restarting beat
     "strava-scheduled-sync": {
         "task": "activities.tasks.scheduled_strava_sync",
-        "schedule": 60.0,
+        "schedule": float(STRAVA_SYNC_TICK_SECONDS),
     },
 }
 

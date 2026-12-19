@@ -266,7 +266,9 @@ class StravaSyncSettings(models.Model):
     # Singleton-ish: keep one row; enforce in admin/migrations or via get_solo()
     enable_scheduled_sync = models.BooleanField(default=False)
     schedule_every_minutes = models.PositiveIntegerField(
-        default=15, validators=[MinValueValidator(1), MaxValueValidator(1440)]
+        default=15,
+        validators=[MinValueValidator(5), MaxValueValidator(1440)],
+        help_text="Minutes between scheduled syncs (5–1440). Checked every 5 minutes, so it rounds up to a multiple of 5.",
     )
 
     enable_webhook_sync = models.BooleanField(default=False)

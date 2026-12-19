@@ -32,9 +32,35 @@ class ScheduledStravaSyncTests(TestCase):
         self.row.refresh_from_db()
         return result, queue
 
-    def test_beat_schedules_the_sync_task(self):
-        tasks = {entry["task"] for entry in settings.CELERY_BEAT_SCHEDULE.values()}
-        self.assertIn("activities.tasks.scheduled_strava_sync", tasks)
+    def test_beat_ticks_every_five_minutes_without_storing_results(self):
+        from activities.tasks import scheduled_strava_sync
+
+        entry = next(
+            e for e in settings.CELERY_BEAT_SCHEDULE.values() if e["task"] == "activities.tasks.scheduled_strava_sync"
+        )
+        self.assertEqual(entry["schedule"], 300.0)
+        self.assertTrue(scheduled_strava_sync.ignore_result)
+
+    def test_due_on_the_tick_just_before_the_interval_ends(self):
+        # Previous sweep finished a few seconds after its tick: the tick 15 minutes later must still run it
+        self.row.last_run_at = timezone.now() - timedelta(minutes=14, seconds=50)
+        self.row.save()
+        _, queue = self.run_sync()
+        queue.assert_called_once()
+
+    def test_not_due_a_full_tick_early(self):
+        self.row.last_run_at = timezone.now() - timedelta(minutes=10)
+        self.row.save()
+        result, queue = self.run_sync()
+        self.assertEqual(result, "Scheduled sync not due.")
+        queue.assert_not_called()
+
+    def test_interval_below_five_minutes_is_rejected(self):
+        from django.core.exceptions import ValidationError
+
+        self.row.schedule_every_minutes = 1
+        with self.assertRaises(ValidationError):
+            self.row.full_clean()
 
     def test_disabled_does_nothing(self):
         self.row.enable_scheduled_sync = False
@@ -64,8 +90,8 @@ class ScheduledStravaSyncTests(TestCase):
         queue.assert_called_once()
 
     def test_interval_change_applies_without_restart(self):
-        self.row.last_run_at = timezone.now() - timedelta(minutes=5)
-        self.row.schedule_every_minutes = 1
+        self.row.last_run_at = timezone.now() - timedelta(minutes=6)
+        self.row.schedule_every_minutes = 5
         self.row.save()
         _, queue = self.run_sync()
         queue.assert_called_once()
