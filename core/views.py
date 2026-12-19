@@ -227,6 +227,8 @@ def _parse_int_id(value):
     """Parse a client-supplied id; raises TypeError/ValueError for anything that isn't an integer."""
     if isinstance(value, (bool, float)):
         raise TypeError("id must be an integer")
+    if not value:
+        raise ValueError("id must not be empty")
     return int(value)
 
 
@@ -263,7 +265,7 @@ def lift_ride_api(request, lift_ride_id=None):
         logger.debug("Received PATCH data: %s", request.body)
         # Validate every reference before assigning or saving anything.
         aerialway = None
-        if data.get("aerialway"):
+        if data.get("aerialway") is not None:
             try:
                 aerialway_id = _parse_int_id(data["aerialway"])
             except (TypeError, ValueError):
@@ -272,7 +274,7 @@ def lift_ride_api(request, lift_ride_id=None):
             if not aerialway:
                 return JsonResponse({"error": "Aerialway not found."}, status=404)
         target_lap_id = None
-        if data.get("lap"):
+        if data.get("lap") is not None:
             try:
                 requested_lap_id = _parse_int_id(data["lap"])
             except (TypeError, ValueError):
