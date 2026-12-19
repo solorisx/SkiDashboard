@@ -567,9 +567,10 @@ These checks only block merges and deploys once two settings are configured manu
 
 ## Slopelog 2.0 Workflow
 
-Work is planned as GitHub milestones (phases) and issues (one agent session each):
+Work is planned as GitHub milestones (phases) and issues (one agent session each) in the private planning repo:
 - Roadmap: `docs/roadmap-2.0.md`. Agent roles and models: `docs/agents.md`. Decisions: `docs/adr/`.
 - Subagents in `.claude/agents/`: `architect` (Opus), `implementer` (Sonnet), `reviewer` (Opus), `grunt` (Haiku), coordinated by `orchestrator` (Opus): run it as the main session (`claude --agent orchestrator`, or in the app start with "Act as the orchestrator defined in .claude/agents/orchestrator.md").
+- **This repo is public.** Issues, specs, reviews, the orchestrator log and anything security-related go to the private planning repo `solorisx/slopelog-planning`. Public PRs and comments stay short, with no exploit details. Rules: `docs/agents.md` → "Public and private".
 - Items labelled `needs-human` are waiting on the owner. Don't continue work on them.
 - Implementation work (implementer, grunt) only picks up issues labelled `agent-ready`; the architect is the one who turns `needs-spec` issues into `agent-ready` specs. Read the issue and its linked ADRs before touching code.
 - Never change the schema, a public API or the infrastructure without an Accepted ADR.
