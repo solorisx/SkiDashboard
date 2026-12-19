@@ -1,0 +1,41 @@
+name: Agent task
+description: A unit of work small enough for one agent session
+labels: ["needs-spec"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences. What changes for the user or the system?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context & linked ADRs
+      description: Background, links to ADRs (docs/adr/...) and related issues.
+  - type: textarea
+    id: files
+    attributes:
+      label: Files involved
+      description: Paths the implementer should read or change.
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: Files or behaviour that must not change.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      value: |
+        - [ ]
+        - [ ] Tests cover the criteria above
+        - [ ] CI green (ruff, black, pip-audit, tests)
+    validations:
+      required: true
+  - type: textarea
+    id: test_plan
+    attributes:
+      label: Test plan
+      description: Which tests to add or run, and any manual checks.

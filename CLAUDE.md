@@ -565,6 +565,15 @@ These checks only block merges and deploys once two settings are configured manu
 
 ---
 
+## Slopelog 2.0 Workflow
+
+Work is planned as GitHub milestones (phases) and issues (one agent session each):
+- Roadmap: `docs/roadmap-2.0.md`. Agent roles and models: `docs/agents.md`. Decisions: `docs/adr/`.
+- Subagents in `.claude/agents/`: `architect` (Opus), `implementer` (Sonnet), `reviewer` (Opus), `grunt` (Haiku), coordinated by `orchestrator` (Opus): `claude --agent orchestrator`, or ask any session to use the orchestrator agent.
+- Items labelled `needs-human` are waiting on the owner. Don't continue work on them.
+- Implementation work (implementer, grunt) only picks up issues labelled `agent-ready`; the architect is the one who turns `needs-spec` issues into `agent-ready` specs. Read the issue and its linked ADRs before touching code.
+- Never change the schema, a public API or the infrastructure without an Accepted ADR.
+
 ## Git Workflow
 
 **Main branch:** `main`
