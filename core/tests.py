@@ -154,3 +154,58 @@ class SendEmailAsyncRetryTests(TestCase):
         with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
             self._run(smtplib.SMTPDataError(451, b"try again later"))
         retry.assert_called_once()
+
+
+class SignupTurnstileTests(TestCase):
+    data = {"email": "user@example.com", "password1": "S3cure-pass-123", "password2": "S3cure-pass-123"}
+
+    def signup(self, **extra):
+        return self.client.post("/accounts/signup/", {**self.data, **extra})
+
+    def test_disabled_without_keys(self):
+        with mock.patch("core.signup_forms.requests.post") as post, mock.patch("core.tasks.send_email_async.delay"):
+            self.signup()
+        post.assert_not_called()
+        self.assertTrue(User.objects.filter(email="user@example.com").exists())
+        self.assertNotContains(self.client.get("/accounts/signup/"), "cf-turnstile")
+
+    def _enabled(self):
+        return self.settings(TURNSTILE_SITE_KEY="site", TURNSTILE_SECRET_KEY="secret")
+
+    def test_widget_rendered_when_enabled(self):
+        with self._enabled():
+            self.assertContains(self.client.get("/accounts/signup/"), 'data-sitekey="site"')
+
+    def test_missing_token_blocks_signup(self):
+        with self._enabled(), mock.patch("core.signup_forms.requests.post") as post:
+            self.signup()
+        post.assert_not_called()
+        self.assertFalse(User.objects.filter(email="user@example.com").exists())
+
+    def test_rejected_token_blocks_signup(self):
+        with self._enabled(), mock.patch("core.signup_forms.requests.post") as post:
+            post.return_value.json.return_value = {"success": False, "error-codes": ["invalid-input-response"]}
+            self.signup(**{"cf-turnstile-response": "bad"})
+        self.assertEqual(post.call_args.kwargs["data"]["secret"], "secret")
+        self.assertFalse(User.objects.filter(email="user@example.com").exists())
+
+    def test_valid_token_allows_signup(self):
+        with (
+            self._enabled(),
+            mock.patch("core.signup_forms.requests.post") as post,
+            mock.patch("core.tasks.send_email_async.delay"),
+        ):
+            post.return_value.json.return_value = {"success": True}
+            self.signup(**{"cf-turnstile-response": "good"})
+        self.assertTrue(User.objects.filter(email="user@example.com").exists())
+
+    def test_cloudflare_outage_fails_open(self):
+        import requests
+
+        with (
+            self._enabled(),
+            mock.patch("core.signup_forms.requests.post", side_effect=requests.ConnectionError("down")),
+            mock.patch("core.tasks.send_email_async.delay"),
+        ):
+            self.signup(**{"cf-turnstile-response": "tok"})
+        self.assertTrue(User.objects.filter(email="user@example.com").exists())

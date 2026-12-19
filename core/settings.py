@@ -120,6 +120,10 @@ SOCIALACCOUNT_AUTO_SIGNUP = True
 # no account) and a tighter signup rate limit than allauth's default of 20/m/ip.
 ACCOUNT_SIGNUP_FORM_HONEYPOT_FIELD = "website"
 ACCOUNT_RATE_LIMITS = {"signup": "5/h/ip"}
+# Optional Cloudflare Turnstile bot check on signup; disabled unless both keys are set
+TURNSTILE_SITE_KEY = os.getenv("TURNSTILE_SITE_KEY", "")
+TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "")
+ACCOUNT_FORMS = {"signup": "core.signup_forms.TurnstileSignupForm"}
 # Accounts that never verified their email, never linked Strava and have no activities are
 # removed after this many days (core.tasks.purge_unverified_users).
 UNVERIFIED_USER_RETENTION_DAYS = int(os.getenv("UNVERIFIED_USER_RETENTION_DAYS", 7))

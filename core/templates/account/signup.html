@@ -25,6 +25,11 @@
 
       {{ form.as_p }}
 
+      {% if form.turnstile_site_key %}
+        <div class="cf-turnstile mb-3" data-sitekey="{{ form.turnstile_site_key }}"></div>
+        <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+      {% endif %}
+
       <button class="btn btn-success w-100 fw-bold">{% trans "Sign up" %}</button>
 
       <div class="d-flex justify-content-between mt-3">
