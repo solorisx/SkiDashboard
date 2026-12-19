@@ -485,3 +485,33 @@ class SeasonBoundsTestCase(TestCase):
         # 30 June 2027 during the day is still in the 2026-2027 season
         self.assertLess(timezone.make_aware(datetime(2027, 6, 30, 15)), end)
         self.assertLess(end, timezone.make_aware(datetime(2027, 7, 1)))
+
+    def test_bounds_use_profile_timezone(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from activities.utils.seasons import get_season_bounds
+        from core.models import UserProfile
+
+        user = User.objects.create_user(username="tzuser", email="tz@example.com", password="x")
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.timezone = "Europe/Zurich"
+        profile.save()
+        user.refresh_from_db()
+
+        start, _ = get_season_bounds(2026, user)
+        self.assertEqual(start, datetime(2026, 7, 1, tzinfo=ZoneInfo("Europe/Zurich")))
+
+    def test_season_for_activity_uses_local_date(self):
+        from datetime import datetime, timezone as dt_timezone
+        from types import SimpleNamespace
+
+        from activities.utils.seasons import get_season_for_activity
+
+        # 30 June 2026 23:30 UTC is already 1 July (new season) in Zurich
+        activity = SimpleNamespace(
+            start_time=datetime(2026, 6, 30, 23, 30, tzinfo=dt_timezone.utc), timezone="Europe/Zurich", user=None
+        )
+        self.assertEqual(get_season_for_activity(activity), (2026, 2027))
+        activity.timezone = "UTC"
+        self.assertEqual(get_season_for_activity(activity), (2025, 2026))
