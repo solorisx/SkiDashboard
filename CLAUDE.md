@@ -172,7 +172,7 @@ SkiDashboard/
 - **ActivityPisteSegment** — `Activity` → `PisteSegment` many-to-many
 - **Badge** — Achievement definitions with `natural_key`, `rarity` (bronze/silver/gold/platinum/legendary), `sort_key`
 - **ActivityBadge** — User badge assignments per activity
-- **StravaSyncSettings** — Singleton-ish row: scheduled sync toggle, interval, webhook toggle, webhook secrets
+- **StravaSyncSettings** — Singleton-ish row: scheduled sync toggle and interval (its webhook fields are unused; webhook config is in env vars)
 - **ActivityParserProfile** — Per-activity performance profiling data
 
 ### OSM App
@@ -244,7 +244,7 @@ SkiDashboard/
 - `Piste.length` is auto-calculated in EPSG:3857 on save
 
 ### Activity Processing Pipeline
-1. **Strava API** → Import via webhook (`StravaSyncSettings`) or scheduled sync
+1. **Strava API** → Import via webhook or scheduled sync (`StravaSyncSettings`)
 2. **GPS track analysis** → Lap detection, turning points (`activity_parser.py`)
 3. **Spatial matching** → Identify lifts/pistes via PostGIS intersection
 4. **Segment matching** → Fine-grained piste tracking (`segment_matcher.py`)
@@ -281,21 +281,21 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 ### Strava Integration
 - OAuth via django-allauth (Strava social provider)
 - Automatic token refresh
-- Webhook-based real-time sync (controlled by `StravaSyncSettings`)
+- Webhook-based real-time sync (configured via env vars, see "Strava webhook setup")
 - Scheduled sync via Celery beat
 - Two-way sync: can update Strava activity descriptions
-- Webhook configuration lives in settings/env vars (see "Strava webhook setup"); the endpoint answers 404 until it is configured
 
 ### Strava webhook setup
 
-The webhook URL is `https://<host>/activities/strava/webhook/<STRAVA_WEBHOOK_PATH_TOKEN>/`. Events are accepted only when the path token, subscription id, payload shape and event age are valid and the owner maps to a known Strava account. Redelivery de-duplication is best-effort (the database cache culls old entries). The path token is redacted from console logs and `/activities/strava/webhook/` is excluded from Django Silk; keep it out of other request logs too.
+The webhook URL is `https://<host>/activities/strava/webhook/<STRAVA_WEBHOOK_PATH_TOKEN>/`. The token is redacted from console logs and the path is excluded from Django Silk; keep it out of other request logs too.
 
-Rollout:
-1. Generate a token (`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`). Set `STRAVA_WEBHOOK_PATH_TOKEN`, `STRAVA_VERIFY_TOKEN` and `STRAVA_WEBHOOK_CALLBACK_URL` (the URL above), then deploy.
-2. Turn on scheduled sync in Strava Sync Settings during the switch, so missed creates are reconciled. Missed deletions are not.
-3. Delete the old subscription (`GET`/`DELETE https://www.strava.com/api/v3/push_subscriptions`), then use the admin "subscribe" action. It reports the subscription id.
-4. Set `STRAVA_WEBHOOK_SUBSCRIPTION_ID` to that id and redeploy. Events are rejected until this is set, so do steps 3 and 4 back to back.
-5. Optional: set `STRAVA_WEBHOOK_SIGNING_SECRET`; once real events are seen to verify, set `STRAVA_WEBHOOK_REQUIRE_SIGNATURE=true`. A retry that Strava sends with its original timestamp more than `STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS` later fails the signature check.
+Rollout (do steps 1-4 in one sitting; events are rejected from the deploy until the re-subscribe is done):
+1. Turn on scheduled sync in Strava Sync Settings before deploying, so missed creates are reconciled. Missed deletions are not.
+2. Generate a token (`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`). Set `STRAVA_WEBHOOK_PATH_TOKEN`, `STRAVA_VERIFY_TOKEN` and `STRAVA_WEBHOOK_CALLBACK_URL` (the URL above), then deploy.
+3. Delete the old subscription: `GET https://www.strava.com/api/v3/push_subscriptions?client_id=...&client_secret=...` to find its id, then `DELETE https://www.strava.com/api/v3/push_subscriptions/<id>` with the same `client_id` and `client_secret`. Then use the admin "subscribe" action; it reports the new subscription id.
+4. Set `STRAVA_WEBHOOK_SUBSCRIPTION_ID` to that id and redeploy.
+5. Scheduled sync can be turned off again once real events arrive and activities import normally.
+6. Optional: set `STRAVA_WEBHOOK_SIGNING_SECRET`, and `STRAVA_WEBHOOK_REQUIRE_SIGNATURE=true` once real events are seen to verify.
 
 ### Caching Strategy
 - Database-backed cache with 15-minute timeout
@@ -528,7 +528,7 @@ ENABLE_SILK=True  # in .env
 - CSRF protection enabled
 - Proxy SSL headers for HTTPS
 - Rate limiting on Strava API tasks: `@shared_task(rate_limit='10/m')`
-- Strava webhook: the callback URL carries a secret path token (`STRAVA_WEBHOOK_PATH_TOKEN`); events are also checked against the subscription id, schema, age and owner, and the optional `X-Strava-Signature` HMAC (`STRAVA_WEBHOOK_SIGNING_SECRET`). The `StravaSyncSettings.webhook_*` model fields are not read by the code
+- Strava webhook: the callback URL contains a secret path token; configuration is in "Strava webhook setup"
 - Sensitive data (tokens) stripped from logs
 
 ---

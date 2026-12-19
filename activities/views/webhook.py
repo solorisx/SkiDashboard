@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 MIN_PATH_TOKEN_LENGTH = 32
 MAX_FUTURE_EVENT_SECONDS = 300
+MAX_INT_VALUE = 2**63
+PUBLISH_TIMEOUT_SECONDS = 0.5
 OBJECT_TYPES = {"activity", "athlete"}
 ASPECT_TYPES = {"create", "update", "delete"}
 # Strava expects an answer within 2 s, so a failing broker connection must give up quickly.
@@ -42,7 +44,7 @@ def strava_webhook(request, token):
     """Handle Strava webhook events."""
     expected_token = settings.STRAVA_WEBHOOK_PATH_TOKEN
     if len(expected_token) < MIN_PATH_TOKEN_LENGTH or not _secrets_match(token, expected_token):
-        logger.error("Strava webhook is not configured or the request path is not valid.")
+        logger.warning("Strava webhook is not configured or the request path is not valid.")
         return HttpResponse("Not Found", status=404)
 
     if request.method == "GET":
@@ -50,6 +52,7 @@ def strava_webhook(request, token):
     return _handle_webhook_payload(request)
 
 
+@csrf_exempt
 def strava_webhook_retired(request):
     """The original callback URL without a path segment is no longer served."""
     return HttpResponse("Not Found", status=404)
@@ -84,6 +87,8 @@ def _signature_is_valid(request):
         received = parts["v1"]
     except (KeyError, ValueError):
         return False
+    if abs(timestamp) >= MAX_INT_VALUE:
+        return False
     if abs(time.time() - timestamp) > settings.STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS:
         return False
     expected = hmac.new(secret.encode("utf-8"), f"{timestamp}.".encode() + request.body, hashlib.sha256).hexdigest()
@@ -91,7 +96,7 @@ def _signature_is_valid(request):
 
 
 def _is_positive_int(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value < MAX_INT_VALUE
 
 
 def _parse_event(body):
@@ -165,14 +170,29 @@ def _dedupe_key(event):
 def _enqueue_once(event, task, user):
     """Queue ``task`` unless this event was already accepted.
 
-    De-duplication is best-effort: the database cache culls old entries, so a key can vanish before its timeout.
-    The create task is idempotent and the delete task re-confirms with Strava, so a repeat is harmless.
+    The create task is idempotent and the delete task re-confirms with Strava, so queueing a repeat is harmless.
     """
     key = _dedupe_key(event)
     if not cache.add(key, 1, timeout=settings.STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS):
-        return HttpResponse("OK")
+        # add() also returns False when the cache write itself failed, so confirm the key exists.
+        if cache.get(key) is not None:
+            logger.info("Strava webhook event already handled; skipping.")
+            return HttpResponse("OK")
     try:
-        task.apply_async(args=(user.id, event["object_id"]), retry=True, retry_policy=ENQUEUE_RETRY_POLICY)
+        # Short broker timeouts keep the response within Strava's 2 s limit.
+        with task.app.connection_for_write(
+            connect_timeout=PUBLISH_TIMEOUT_SECONDS,
+            transport_options={
+                "socket_timeout": PUBLISH_TIMEOUT_SECONDS,
+                "socket_connect_timeout": PUBLISH_TIMEOUT_SECONDS,
+            },
+        ) as connection:
+            task.apply_async(
+                args=(user.id, event["object_id"]),
+                connection=connection,
+                retry=True,
+                retry_policy=ENQUEUE_RETRY_POLICY,
+            )
     except Exception:
         cache.delete(key)
         logger.error("Could not queue Strava webhook work; asking Strava to retry.", exc_info=True)
@@ -239,7 +259,8 @@ def subscribe_strava_webhook(request):
 
     if response.status_code == 201:
         try:
-            subscription_id = response.json().get("id")
+            body = response.json()
+            subscription_id = body.get("id") if isinstance(body, dict) else None
         except ValueError:
             subscription_id = None
         messages.success(

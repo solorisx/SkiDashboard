@@ -125,6 +125,39 @@ class AcceptedEventTests(WebhookBase):
 
         self.assertIsNone(cache.get(_dedupe_key(ev)))
 
+    def test_publish_uses_short_timeouts_and_retry_policy(self):
+        self.post(event())
+        kwargs = self.sync.apply_async.call_args.kwargs
+        self.assertEqual(kwargs["retry_policy"]["max_retries"], 2)
+        self.assertTrue(kwargs["retry"])
+        conn_kwargs = self.sync.app.connection_for_write.call_args.kwargs
+        self.assertLessEqual(conn_kwargs["connect_timeout"], 1)
+        self.assertLessEqual(conn_kwargs["transport_options"]["socket_timeout"], 1)
+
+    def test_delete_redelivery_is_queued_once(self):
+        self.make_activity(self.owner, 999)
+        ev = event(aspect_type="delete")
+        self.post(ev)
+        self.post(ev)
+        self.delete.apply_async.assert_called_once()
+
+    def test_delete_enqueue_failure_returns_500_and_allows_retry(self):
+        self.make_activity(self.owner, 999)
+        ev = event(aspect_type="delete")
+        self.delete.apply_async.side_effect = RuntimeError("broker down")
+        with self.assertLogs("activities.views.webhook", level="ERROR"):
+            self.assertEqual(self.post(ev).status_code, 500)
+        self.delete.apply_async.side_effect = None
+        self.assertEqual(self.post(ev).status_code, 200)
+        self.assertEqual(self.delete.apply_async.call_count, 2)
+
+    def test_failed_cache_write_does_not_drop_the_event(self):
+        with mock.patch("activities.views.webhook.cache") as fake_cache:
+            fake_cache.add.return_value = False
+            fake_cache.get.return_value = None
+            self.assertEqual(self.post(event()).status_code, 200)
+        self.sync.apply_async.assert_called_once()
+
     def test_redelivery_is_queued_once(self):
         ev = event()
         self.assertEqual(self.post(ev).status_code, 200)
@@ -164,9 +197,19 @@ class RoutingTests(WebhookBase):
 
     def test_short_configured_token_disables_endpoint(self):
         with override_settings(STRAVA_WEBHOOK_PATH_TOKEN="short"):
-            self.assertEqual(self.post(event(), url="/activities/strava/webhook/short/").status_code, 404)
+            with self.assertNumQueries(0):
+                self.assertEqual(self.post(event(), url="/activities/strava/webhook/short/").status_code, 404)
         with override_settings(STRAVA_WEBHOOK_PATH_TOKEN=""):
             self.assertEqual(self.post(event(), url=URL).status_code, 404)
+        self.assert_no_side_effects()
+
+    def test_old_route_is_not_found_with_csrf_enforced(self):
+        from django.test import Client
+
+        resp = Client(enforce_csrf_checks=True).post(
+            "/activities/strava/webhook/", json.dumps(event()), content_type="application/json"
+        )
+        self.assertEqual(resp.status_code, 404)
         self.assert_no_side_effects()
 
     def test_old_route_does_not_reach_the_handler(self):
@@ -260,6 +303,21 @@ class SignatureTests(WebhookBase):
     def test_unsigned_event_accepted_when_nothing_configured(self):
         self.assertEqual(self.post(event()).status_code, 200)
 
+    def test_unsigned_notice_is_logged_once(self):
+        import activities.views.webhook as webhook
+
+        webhook._signature_warning_logged = False
+        with self.assertLogs("activities.views.webhook", level="WARNING") as logs:
+            self.post(event(object_id=1))
+            self.post(event(object_id=2))
+        self.assertEqual(sum("not configured" in line for line in logs.output), 1)
+
+    def test_future_and_huge_timestamps_are_rejected(self):
+        with override_settings(STRAVA_WEBHOOK_SIGNING_SECRET=SIGNING):
+            for stamp in (int(time.time()) + 3600, 10**30):
+                body, extra = self.signed_post(lambda b, stamp=stamp: sign(b, timestamp=stamp))
+                self.post_rejected(body, 403, **extra)
+
     def test_rejection_does_not_log_secrets(self):
         with override_settings(STRAVA_WEBHOOK_SIGNING_SECRET=SIGNING):
             with self.assertLogs("activities.views.webhook", level="DEBUG") as logs:
@@ -281,6 +339,8 @@ class PayloadValidationTests(WebhookBase):
             event(object_id=True),
             event(object_id=0),
             event(event_time=1.5),
+            event(event_time=10**30),
+            event(object_id=10**30),
             event(aspect_type="remove"),
             event(object_type="gear"),
             event(updates=[]),
@@ -338,11 +398,11 @@ class SubscribeViewTests(TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def subscribe(self, callback):
+    def subscribe(self, callback, non_object=False):
         with override_settings(STRAVA_WEBHOOK_CALLBACK_URL=callback):
             with mock.patch("activities.views.webhook.requests.post") as post:
                 post.return_value.status_code = 201
-                post.return_value.json.return_value = {"id": 77}
+                post.return_value.json.return_value = {"id": 77} if not non_object else [1]
                 resp = self.client.post("/activities/strava/webhook/subscribe/", follow=True)
         return resp, post
 
@@ -356,3 +416,7 @@ class SubscribeViewTests(TestCase):
         post.assert_called_once()
         self.assertIn("timeout", post.call_args.kwargs)
         self.assertIn("77", " ".join(str(m) for m in resp.context["messages"]))
+
+    def test_non_object_response_body_is_handled(self):
+        resp, post = self.subscribe(f"https://example.com/activities/strava/webhook/{TOKEN}/", non_object=True)
+        self.assertEqual(resp.status_code, 200)
