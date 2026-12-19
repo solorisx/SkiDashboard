@@ -1,105 +1,206 @@
+import hashlib
+import hmac
 import json
 import logging
 import os
-import requests
+import time
 
+import requests
+from allauth.socialaccount.models import SocialAccount
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
-from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
 
 from ..models import Activity
 from ..tasks import delete_strava_activity_task, sync_strava_activity_task
 
 logger = logging.getLogger(__name__)
 
+MIN_PATH_TOKEN_LENGTH = 32
+MAX_FUTURE_EVENT_SECONDS = 300
+OBJECT_TYPES = {"activity", "athlete"}
+ASPECT_TYPES = {"create", "update", "delete"}
+# Strava expects an answer within 2 s, so a failing broker connection must give up quickly.
+ENQUEUE_RETRY_POLICY = {"max_retries": 2, "interval_start": 0, "interval_step": 0.1, "interval_max": 0.2}
+
+_signature_warning_logged = False
+
+
+def _secrets_match(received, expected):
+    """Constant-time comparison on bytes, so non-ASCII input cannot raise."""
+    return hmac.compare_digest(str(received).encode("utf-8"), str(expected).encode("utf-8"))
+
 
 @csrf_exempt
-def strava_webhook(request):
+@require_http_methods(["GET", "POST"])
+def strava_webhook(request, token):
     """Handle Strava webhook events."""
-    logger.info(f"Strava webhook received: {request}")
+    expected_token = settings.STRAVA_WEBHOOK_PATH_TOKEN
+    if len(expected_token) < MIN_PATH_TOKEN_LENGTH or not _secrets_match(token, expected_token):
+        logger.error("Strava webhook is not configured or the request path is not valid.")
+        return HttpResponse("Not Found", status=404)
 
     if request.method == "GET":
         return _handle_webhook_verification(request)
-    elif request.method == "POST":
-        return _handle_webhook_payload(request)
+    return _handle_webhook_payload(request)
+
+
+def strava_webhook_retired(request):
+    """The original callback URL without a path segment is no longer served."""
+    return HttpResponse("Not Found", status=404)
 
 
 def _handle_webhook_verification(request):
     """Handle webhook verification challenge from Strava."""
     mode = request.GET.get("hub.mode")
     challenge = request.GET.get("hub.challenge")
-    verify_token = request.GET.get("hub.verify_token")
+    verify_token = request.GET.get("hub.verify_token") or ""
+    expected = settings.STRAVA_VERIFY_TOKEN
 
-    if mode == "subscribe" and verify_token == os.getenv("STRAVA_VERIFY_TOKEN"):
+    if mode == "subscribe" and expected and _secrets_match(verify_token, expected):
         return JsonResponse({"hub.challenge": challenge})
-    else:
-        logger.warning("Strava webhook verification failed.")
-        logger.debug(f"Mode: {mode}, Verify Token: {verify_token}")
-        return HttpResponse("Verification failed.", status=403)
+    logger.warning("Strava webhook verification failed.")
+    return HttpResponse("Verification failed.", status=403)
+
+
+def _signature_is_valid(request):
+    """Check the optional ``X-Strava-Signature: t=<unix>,v1=<hex>`` header against the raw body."""
+    secret = settings.STRAVA_WEBHOOK_SIGNING_SECRET
+    if not secret:
+        return False
+    header = request.headers.get("X-Strava-Signature", "")
+    parts = {}
+    for item in header.split(","):
+        key, sep, value = item.strip().partition("=")
+        if sep:
+            parts[key] = value
+    try:
+        timestamp = int(parts["t"])
+        received = parts["v1"]
+    except (KeyError, ValueError):
+        return False
+    if abs(time.time() - timestamp) > settings.STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), f"{timestamp}.".encode() + request.body, hashlib.sha256).hexdigest()
+    return _secrets_match(received, expected)
+
+
+def _is_positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _parse_event(body):
+    """Return the validated event dict, or None when the body does not match the expected shape."""
+    try:
+        event = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    if event.get("object_type") not in OBJECT_TYPES or event.get("aspect_type") not in ASPECT_TYPES:
+        return None
+    if not all(_is_positive_int(event.get(key)) for key in ("object_id", "owner_id", "subscription_id", "event_time")):
+        return None
+    if "updates" in event and not isinstance(event["updates"], dict):
+        return None
+    return event
 
 
 def _handle_webhook_payload(request):
-    """Handle webhook payload from Strava."""
-    try:
-        payload = json.loads(request.body)
-        logger.debug(f"Received Strava webhook: {payload}")
+    """Validate a Strava event and queue the matching work."""
+    global _signature_warning_logged
 
-        if payload.get("object_type") != "activity":
-            return HttpResponse("OK")
+    if settings.STRAVA_WEBHOOK_SIGNING_SECRET or settings.STRAVA_WEBHOOK_REQUIRE_SIGNATURE:
+        if not _signature_is_valid(request):
+            logger.warning("Strava webhook event rejected: signature check failed.")
+            return HttpResponse("Forbidden", status=403)
+    elif not _signature_warning_logged:
+        _signature_warning_logged = True
+        logger.warning("Strava webhook signature check is not configured; events are accepted unsigned.")
 
-        activity_id = payload.get("object_id")
-        aspect_type = payload.get("aspect_type")
-
-        try:
-            user = get_user_model().objects.get(
-                socialaccount__uid=payload.get("owner_id"), socialaccount__provider="strava"
-            )
-        except get_user_model().DoesNotExist:
-            logger.error(f"No user found for Strava ID {payload.get('owner_id')}", exc_info=True, stack_info=True)
-            return HttpResponse("OK")
-
-        if aspect_type == "create":
-            return _handle_activity_create(user, activity_id, payload.get("owner_id"))
-        elif aspect_type == "delete":
-            return _handle_activity_delete(user, activity_id)
-
-        return HttpResponse("OK")
-
-    except json.JSONDecodeError:
-        logger.error("Invalid JSON in webhook payload", exc_info=True, stack_info=True)
+    event = _parse_event(request.body)
+    if event is None:
+        logger.warning("Strava webhook event rejected: invalid payload.")
         return HttpResponse("Bad Request", status=400)
-    except Exception as e:
-        logger.error(f"Error processing webhook: {e}", exc_info=True, stack_info=True)
-        return HttpResponse("Internal Server Error", status=500)
 
+    expected_subscription = settings.STRAVA_WEBHOOK_SUBSCRIPTION_ID
+    if expected_subscription is None or event["subscription_id"] != expected_subscription:
+        logger.warning("Strava webhook event rejected: subscription mismatch.")
+        return HttpResponse("Forbidden", status=403)
 
-def _handle_activity_create(user, activity_id, user_id):
-    """Handle creation of new activity."""
-    if Activity.objects.filter(user=user, strava_id=activity_id).exists():
-        logger.info(f"Activity {activity_id} for user {user.username} ({user_id}) already exists; skipping.")
+    age = time.time() - event["event_time"]
+    if age > settings.STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS or -age > MAX_FUTURE_EVENT_SECONDS:
+        logger.warning("Strava webhook event rejected: event time outside the accepted window.")
+        return HttpResponse("Forbidden", status=403)
+
+    # Athlete events and activity updates are acknowledged without side effects.
+    if event["object_type"] != "activity" or event["aspect_type"] == "update":
         return HttpResponse("OK")
 
-    sync_strava_activity_task.delay(user.id, activity_id)
-    logger.info(f"Enqueued sync for new activity for user {user.username} ({user_id})")
+    owner_id = event["owner_id"]
+    account = SocialAccount.objects.select_related("user").filter(provider="strava", uid=str(owner_id)).first()
+    if account is None:
+        logger.info(f"No user found for Strava owner_id {owner_id}")
+        return HttpResponse("OK")
+    user = account.user
+
+    if event["aspect_type"] == "create":
+        return _handle_activity_create(user, event)
+    return _handle_activity_delete(user, event)
+
+
+def _dedupe_key(event):
+    raw = ":".join(
+        str(event[key])
+        for key in ("subscription_id", "object_type", "aspect_type", "object_id", "owner_id", "event_time")
+    )
+    return "strava-webhook:" + hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _enqueue_once(event, task, user):
+    """Queue ``task`` unless this event was already accepted.
+
+    De-duplication is best-effort: the database cache culls old entries, so a key can vanish before its timeout.
+    The create task is idempotent and the delete task re-confirms with Strava, so a repeat is harmless.
+    """
+    key = _dedupe_key(event)
+    if not cache.add(key, 1, timeout=settings.STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS):
+        return HttpResponse("OK")
+    try:
+        task.apply_async(args=(user.id, event["object_id"]), retry=True, retry_policy=ENQUEUE_RETRY_POLICY)
+    except Exception:
+        cache.delete(key)
+        logger.error("Could not queue Strava webhook work; asking Strava to retry.", exc_info=True)
+        return HttpResponse("Service Unavailable", status=500)
     return HttpResponse("OK")
 
 
-def _handle_activity_delete(user, activity_id):
+def _handle_activity_create(user, event):
+    """Handle creation of new activity."""
+    if Activity.objects.filter(user=user, strava_id=event["object_id"]).exists():
+        logger.info(f"Activity {event['object_id']} for user {user.id} already exists; skipping.")
+        return HttpResponse("OK")
+    response = _enqueue_once(event, sync_strava_activity_task, user)
+    logger.info(f"Handled create event for user {user.id}")
+    return response
+
+
+def _handle_activity_delete(user, event):
     """Handle deletion of activity.
 
-    Strava webhook payloads are not signed, so the deletion is only enqueued for
-    the owner's activity and the task confirms with Strava that it is really gone.
+    The deletion is only queued for the owner's activity and the task confirms with Strava that it is really gone.
     """
-    if not Activity.objects.filter(user=user, strava_id=activity_id).exists():
-        logger.info(f"Activity {activity_id} not found for deletion.")
+    if not Activity.objects.filter(user=user, strava_id=event["object_id"]).exists():
+        logger.info(f"Activity {event['object_id']} not found for deletion.")
         return HttpResponse("OK")
-
-    delete_strava_activity_task.delay(user.id, activity_id)
-    logger.info(f"Enqueued deletion check for activity {activity_id} of user {user.username}")
-    return HttpResponse("OK")
+    response = _enqueue_once(event, delete_strava_activity_task, user)
+    logger.info(f"Handled delete event for user {user.id}")
+    return response
 
 
 @staff_member_required
@@ -109,13 +210,18 @@ def subscribe_strava_webhook(request):
 
     client_id = os.getenv("STRAVA_CLIENT_ID")
     client_secret = os.getenv("STRAVA_CLIENT_SECRET")
-    verify_token = os.getenv("STRAVA_VERIFY_TOKEN")
-    callback_url = os.getenv("STRAVA_WEBHOOK_CALLBACK_URL")
-
-    logger.info(f"Client ID: {client_id}, Callback URL: {callback_url}, Verify Token: {verify_token}")
+    verify_token = settings.STRAVA_VERIFY_TOKEN
+    callback_url = settings.STRAVA_WEBHOOK_CALLBACK_URL
+    path_token = settings.STRAVA_WEBHOOK_PATH_TOKEN
 
     if not all([client_id, client_secret, verify_token, callback_url]):
         messages.error(request, "Missing Strava webhook configuration in environment variables.")
+        return redirect("admin:index")
+
+    if len(path_token) < MIN_PATH_TOKEN_LENGTH or not callback_url.endswith(
+        f"/activities/strava/webhook/{path_token}/"
+    ):
+        messages.error(request, "The callback URL must end with the configured webhook path token.")
         return redirect("admin:index")
 
     response = requests.post(
@@ -126,13 +232,22 @@ def subscribe_strava_webhook(request):
             "callback_url": callback_url,
             "verify_token": verify_token,
         },
+        timeout=10,
     )
 
-    logger.info(f"Strava webhook subscription response: {response.status_code}, {response.text}")
+    logger.info(f"Strava webhook subscription response: {response.status_code}")
 
     if response.status_code == 201:
-        messages.success(request, "Successfully subscribed to Strava webhooks.")
+        try:
+            subscription_id = response.json().get("id")
+        except ValueError:
+            subscription_id = None
+        messages.success(
+            request,
+            f"Successfully subscribed to Strava webhooks (subscription id {subscription_id}). "
+            "Set STRAVA_WEBHOOK_SUBSCRIPTION_ID to this id and redeploy.",
+        )
     else:
-        messages.error(request, f"Failed to subscribe to Strava webhooks: {response.text}")
+        messages.error(request, f"Failed to subscribe to Strava webhooks (HTTP {response.status_code}).")
 
     return redirect("admin:index")
