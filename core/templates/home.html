@@ -302,9 +302,11 @@
             <a href="{% url 'strava-connection' %}" class="btn btn-primary rounded-pill px-4">
                 <i class="bi bi-link-45deg me-2"></i>Connect Strava
             </a>
-            <a href="{% url 'sync_strava' %}" class="btn btn-outline-secondary rounded-pill px-4">
-                <i class="bi bi-arrow-repeat me-2"></i>Sync Now
-            </a>
+            <form method="post" action="{% url 'sync_strava' %}" class="d-inline">{% csrf_token %}
+                <button type="submit" class="btn btn-outline-secondary rounded-pill px-4">
+                    <i class="bi bi-arrow-repeat me-2"></i>Sync Now
+                </button>
+            </form>
         </div>
     </div>
     {% endif %}

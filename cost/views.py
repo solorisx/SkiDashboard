@@ -9,6 +9,7 @@ import logging
 from osm.models import SkiAreaNetwork
 from django.db.models.functions import Round
 from core.premium import premium_required
+from django.views.decorators.http import require_POST
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,7 @@ def season_pass_detail(request, pass_id):
 
 @login_required
 @premium_required
+@require_POST
 def delete_season_pass(request, pass_id):
     season_pass = get_object_or_404(SeasonPass, id=pass_id, user=request.user)
     season_pass.delete()

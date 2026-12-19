@@ -127,7 +127,11 @@
         <h2>Actions</h2>
         <ul class="object-tools">
             <li><a href="{% url 'activity_detail' activity.id %}" class="viewlink">View Activity Details</a></li>
-            <li><a href="{% url 'reprocess_activity' activity.id %}" class="changelink">Reprocess Activity</a></li>
+            <li>
+                <form method="post" action="{% url 'reprocess_activity' activity.id %}" style="display:inline;">{% csrf_token %}
+                    <button type="submit" class="changelink" style="background:none;border:none;cursor:pointer;font:inherit;color:inherit;text-transform:uppercase;" onclick="return confirm('Reprocess this activity?')">Reprocess Activity</button>
+                </form>
+            </li>
             <li><a href="{% url 'activity_profiling_dashboard' %}" class="backlink">Back to Dashboard</a></li>
         </ul>
     </div>

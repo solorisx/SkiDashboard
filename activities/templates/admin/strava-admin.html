@@ -46,4 +46,14 @@
   so it's safe to run multiple times. Useful after updating badge assignment rules.
 </p>
 
+<hr/>
+
+<h2>Strava webhook subscription</h2>
+<form method="post" action="{% url 'strava_webhook_subscribe' %}" class="form">{% csrf_token %}
+  <button class="default" type="submit">Subscribe</button>
+</form>
+<p class="help">
+  Registers the webhook callback with Strava. Safe to run again; Strava reports an existing subscription.
+</p>
+
 {% endblock %}
