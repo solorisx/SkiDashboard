@@ -21,44 +21,49 @@ ADR-0004 §1 made `develop` the integration branch (agents merge into it) and ke
    < cd78b8d Accept ADR-0004 with the owner's answers to its open questions (#69)
    ```
 
-   `origin/main` (`c4cff0e`) and `origin/develop~1` (`bd49517`) have the **same tree** (`cb3ef0b`). The only real difference is #84, which touches docs and agent rules, not application code. `develop` requires linear history, so it can never take in `main`'s two duplicate commits.
+   On that date `origin/main` (`c4cff0e`) and `bd49517` on `develop` have the **same tree**. The only real difference was #84, which touches docs and agent rules, not application code. `develop` requires linear history, so it can never take in `main`'s two duplicate commits.
 
-2. **#67 works around this**, and the workarounds are the bulk of its complexity: every release goes through a `claude/release-<date>` branch with `origin/main` merged in, `main` must allow merge commits (linear history off), update-branch is banned on `main`/`develop` heads, release PRs are replaced rather than refreshed, conflict resolutions on release branches need their own Opus review, and hotfixes are squash-merged into `main` and back-ported to `develop` by cherry-pick PRs.
+2. **#67 works around this**, and the workarounds are the bulk of its complexity: every release goes through a `claude/release-<date>` branch with `origin/main` merged in, `main` must allow merge commits (linear history off), release PRs are replaced rather than refreshed, conflict resolutions on release branches need their own review, and hotfixes are squash-merged into `main` and back-ported to `develop` by cherry-pick PRs.
 
 Other facts from the repo that matter here:
 
 - **The default branch is `main`, and it is production.** Cloud sessions check out the default branch, Dependabot reads `.github/dependabot.yml` from it, Dependabot **security** PRs always target it, and closing keywords (`Closes …#N`) fire only on merges into it. Today the agent rules on `main` lag behind `develop` (`.claude/agents/*`, `docs/agents.md` and `CLAUDE.md` on `main` don't have #84 yet), so a session that starts from the default branch reads outdated rules.
-- **Open PRs show the split:** #73 and #74 (agent PRs) target `develop`; the Dependabot PRs #62 and #66 target `main`, because `.github/dependabot.yml` has no `target-branch`.
-- **CI** (`.github/workflows/ci.yml`) runs on every `pull_request` and on `push` to `main` only, with `concurrency: ci-${{ github.ref }}`. Required checks: `Lint & format`, `Dependency audit`, `Tests`.
-- **Deploys:** Railway builds the `Dockerfile`; `start.sh` runs `migrate --noinput` and `collectstatic` on every start, then gunicorn. So **every deploy applies all pending migrations**, and a code rollback never rolls the schema back. Railway settings (which branch each service tracks, "Wait for CI") live in the Railway dashboard, not in the repo; there is no `railway.toml`/`railway.json`. Production runs separate `web`, `worker` and `beat` services, and each one has its own branch setting.
+- **Open PRs show the split:** agent PRs target `develop`; Dependabot PRs (#62, #66) target `main`, because `.github/dependabot.yml` has no `target-branch`.
+- **CI** (`.github/workflows/ci.yml`) runs on every `pull_request` and on `push` to `main` only, with `concurrency: ci-${{ github.ref }}` and `cancel-in-progress: true`. So when two pushes land on `main` in quick succession, the run for the earlier SHA is cancelled and that SHA never gets green checks. Pushes to `develop` run no CI at all, so commits on `develop` have no check runs of their own. Required checks: `Lint & format`, `Dependency audit`, `Tests`.
+- **Deploys:** Railway builds the `Dockerfile`; `start.sh` runs `migrate --noinput` and `collectstatic` on every start, then gunicorn. So **every deploy applies all pending migrations**, and a code rollback never rolls the schema back. Railway settings (which branch each service tracks, "Wait for CI") live in the Railway dashboard, not in the repo; there is no `railway.toml`/`railway.json`. Production runs several services (web and the Celery services), and each one has its own branch setting.
 - **Staging (#68)** isn't set up yet. Nothing deploys `develop` today.
 
 Goal: integration and production can't diverge by construction, releases need no merge commits or release branches, and the owner still decides what reaches production.
 
 ## Options
 
-All three keep ADR-0004 §2–§5: the tiers, the merge gates, the Tier 1 veto window, the run log and the release summary content, child sessions and scheduling. They differ in which ref is production and how it moves.
+All options keep ADR-0004 §2–§5: the tiers and merge rules, the Tier 1 veto window, the run log and the release summary content, child sessions and scheduling. They differ in which ref is production and how it moves.
 
 ### A: Keep ADR-0004 §1 and implement #67 as written
 
 `develop` is integration, `main` is production; releases are owner-merged PRs from a `claude/release-<date>` branch.
 
-- **Railway:** production services (`web`, `worker`, `beat`) track `main`. Staging (#68) tracks `develop`.
+- **Railway:** every production service tracks `main`. Staging (#68) tracks `develop`.
 - **CI:** `on.push.branches: [main, develop]`. PRs unchanged.
-- **Dependabot:** `target-branch: develop` on all 3 ecosystems. Security updates still target the default branch (`main`, i.e. production) and need special handling (#67 gives them `needs-human`). #62 and #66 would need to be recreated against `develop`.
+- **Dependabot:** `target-branch: develop` on all 3 ecosystems. Security updates still target the default branch (`main`, i.e. production) and need special handling. #62 and #66 would need to be recreated against `develop`.
 - **Hotfix:** owner writes and squash-merges a PR into `main`; a child session back-ports it to `develop` by cherry-pick PR.
 - **Rollback:** Railway "Redeploy" of the last good deployment, then a revert PR, either on `develop` with a release, or on `main` as a hotfix plus back-port.
-- **Owner clicks:** turn off "Require linear history" on `main`; decide the `main` approval setting for agent-authored release branches (#67 owner steps); optionally make `develop` the default branch (then Railway production must stay pinned to `main`); set up staging on `develop`.
-- **Pros:** already specified, spec-reviewed and ready (#67); familiar GitFlow-like model; releases are visible as PRs with a diff.
+- **Owner clicks:** allow merge commits on `main` (linear history off); adjust `main`'s approval settings so release branches can be merged (#67 owner steps); optionally make `develop` the default branch (then Railway production must stay pinned to `main`); set up staging on `develop`.
+- **Pros:** already specified and spec-reviewed (#67); familiar GitFlow-like model; releases are visible as PRs with a diff.
 - **Cons:** every release is a merge commit and every hotfix a cherry-pick, so `main` and `develop` drift by design and the release branch carries conflict-resolution risk that only the owner sees. The default-branch problem stays: either production is the default branch (stale agent rules, Dependabot security PRs against production, `Closes` doesn't fire on agent merges), or `develop` is the default and Railway must be pinned elsewhere. The existing divergence is carried forever, not fixed.
 
 ### B: `main` is integration; `production` is a fast-forward-only branch the owner moves (preferred)
 
-Agents merge into `main` exactly as ADR-0004 lets them merge into `develop` today. Production deploys from a branch `production` that only ever moves **forward** to a commit that is already on `main` and has been checked on staging. Invariant: **`production` is always an ancestor of `main`.**
+Agents merge into `main` exactly as ADR-0004 lets them merge into `develop` today. Production deploys from a branch `production` that only ever moves **forward** to a commit that is already on `main` and is promotable (defined below). Invariant: **`production` is always an ancestor of `main`.**
 
-- **Railway:** every production service (`web`, `worker`, `beat`) tracks `production`, with "Wait for CI" on. The staging environment (#68: `web` and `worker`, no `beat`) tracks `main` and auto-deploys every merge.
-- **CI:** `pull_request` stays unfiltered; `push` stays on `main`. Whether `production` also needs a push trigger depends on how Railway's "Wait for CI" treats a fast-forward to a SHA that already has green checks from `main` (open question 5).
-- **Dependabot:** no change to `.github/dependabot.yml`. Version and security updates both target the default branch `main`, which is now the integration branch. #62 and #66 are already correctly targeted.
+- **Railway:** every service in the production environment tracks `production`, with "Wait for CI" on. The staging environment (#68: no `beat`) tracks `main` and auto-deploys every merge.
+- **CI:** `pull_request` stays unfiltered; `push` stays on `main`. Change `cancel-in-progress` so it applies to pull requests only (for example `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`), so that every SHA pushed to `main` gets a completed run. Whether pushes to `production` also need a trigger is settled during the migration (step 4).
+- **Dependabot:** no change to `.github/dependabot.yml`. Version and security updates both target the default branch `main`, which is now the integration branch.
+- **Promotable SHA:** a commit on `main` may be promoted only if all of these hold:
+  1. a completed (not cancelled) green CI run exists for that exact SHA;
+  2. staging has run that SHA;
+  3. every migration in `production..<sha>` is backward-compatible with the code currently in production (expand/contract: add tables, nullable columns or columns with a database default via `db_default`; drop or rename only after the code that stopped using them is already in production), so a Railway rollback to the previous deployment stays safe;
+  4. unfinished features in the range are behind a setting flag that is off (roadmap rule).
 - **Release (promotion):** the orchestrator writes the release summary (ADR-0004 §3 content: merged PRs by tier, migrations and reversibility, env vars, external steps, defaults taken, rollback note) for the range `production..<candidate SHA>`, where the candidate is the SHA staging is running. The owner checks staging, then fast-forwards `production` to that SHA. GitHub has no fast-forward button, and every PR merge method (merge commit, squash, rebase) writes a new commit that is not on `main` and would break the invariant, so **there are no PRs into `production`**. The fast-forward is a ref update, for example:
 
   ```
@@ -67,11 +72,15 @@ Agents merge into `main` exactly as ADR-0004 lets them merge into `develop` toda
   ```
 
   or the equivalent `PATCH /repos/{owner}/{repo}/git/refs/heads/production` with `force=false`. Both refuse a non-fast-forward. A one-click alternative (a manually triggered workflow) is open question 3.
-- **Hotfix:** a normal PR to `main` (the owner may write and merge it directly as Tier 2), check on staging, fast-forward `production`. If `main` already holds unreleased work that must not ship yet, revert that work on `main` first (squash revert PR), then promote. The roadmap rule "large changes go in behind a setting flag" is what keeps `main` promotable at any time. No cherry-picks, no back-ports.
-- **Rollback:** immediate mitigation is Railway's "Redeploy" of the last good production deployment (no git change). The fix is a revert PR on `main`, checked on staging and promoted. `production` never moves backwards in normal operation.
-- **Owner clicks:** see "Migration path" below: create `production`, add its ruleset, switch the Railway production services, move `main` onto `develop`'s history, retarget open PRs, delete `develop`, point staging at `main`.
+- **Hotfix:** a normal PR to `main` (the owner may write and merge it directly as Tier 2), checked on staging, then promoted. A promotion always takes everything on `main` up to the hotfix SHA, so the rule is:
+  - if everything in `production..<hotfix sha>` is promotable, promote it all;
+  - otherwise, first revert the unpromotable work on `main` (squash revert PR), then promote.
+
+  A **hotfix behind an unreleased migration** is the hard case: if that migration is backward-compatible, it ships with the hotfix. If it isn't, revert the PR that added it on `main` first; staging's database must then be migrated back (`migrate <app> <previous>`) before staging can check the hotfix. No cherry-picks, no back-ports, no commits made directly on `production`.
+- **Rollback:** immediate mitigation is Railway's "Redeploy" of the last good deployment, done for **every** production service at the same commit, so web and the Celery services never run different code. While rolled back, the `production` ref is ahead of what is live; the run log records that, with both SHAs, until the fix is promoted. The fix is a revert PR on `main`, checked on staging and promoted. `production` never moves backwards in normal operation.
+- **Owner clicks:** see "Migration path" below.
 - **Pros:** integration and production can't diverge: production is always a prefix of `main`. No release branches, merge commits, conflict resolution or back-ports. `main` keeps linear history. The default branch is where agents work, so cloud sessions, Dependabot (including security PRs) and closing keywords all behave as intended. The release diff is exactly `production..<sha>`, and the deployed SHA is the one staging ran. The trust boundary is one ref, which is easy for ADR-0006 to protect.
-- **Cons:** no release PR, so the release discussion lives in the planning-repo release summary, not on a GitHub PR. A promotion takes everything on `main` up to the chosen SHA, so unready work must be flagged off or reverted. The fast-forward is a command, not a button (until open question 3). `main` is no longer "production" for anyone used to that, so docs and habits change. The migration needs a one-time rewrite of `main`.
+- **Cons:** no release PR, so the release discussion lives in the planning-repo release summary, not on a GitHub PR. A promotion takes everything on `main` up to the chosen SHA, so unready work must be flagged off or reverted, and migrations must follow expand/contract. The fast-forward is a command, not a button (until open question 3). `main` is no longer "production" for anyone used to that, so docs and habits change. The migration needs a one-time rewrite of `main`.
 
 ### C: Production deploys from tags
 
@@ -86,7 +95,10 @@ Like B, `main` is integration and staging tracks `main`. Production deploys what
 - **Pros:** immutable, named releases; easy rollback to a named version; GitHub Releases can carry the notes.
 - **Cons:** the most moving parts: a new deploy workflow (Tier 2 infra), a long-lived deploy secret in CI, and deploys that bypass Railway's own GitHub integration. More to get wrong for a one-owner project.
 
-Considered and rejected: **production tracks `main` with Railway auto-deploy off**, the owner deploying by hand from the dashboard. That deploys whatever `main` is at click time, not the SHA that was checked on staging, and leaves no record in git of what is live.
+### Considered and rejected
+
+- **Keep the names: `develop` as integration, `main` as the fast-forward-only production branch.** Same mechanics as B and no rewrite of `main`'s name in docs or habits. But `main` stays the default branch, so cloud sessions, Dependabot security PRs and closing keywords keep landing on production, and making `develop` the default instead means every tool and habit that assumes "PRs go to the default branch, production is `main`" points the wrong way. `main` would also need its rules changed from "PR required" to "fast-forward only", which is the same amount of owner work as B. B fixes the default-branch problem; this variant doesn't.
+- **Production tracks `main` with Railway auto-deploy off**, the owner deploying by hand from the dashboard. That deploys whatever `main` is at click time, not the SHA that was checked on staging, and leaves no record in git of what is live.
 
 ## Decision
 
@@ -96,8 +108,8 @@ If accepted, ADR-0004 §1 is replaced by:
 
 | Branch | Who writes | How | Requires | Deploys to |
 |---|---|---|---|---|
-| `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | SHA is on `main`, checks green on that SHA, checked on staging | Production (Railway: `web`, `worker`, `beat`) |
-| `main` (default) | Orchestrator, owner | Squash merge of a PR | ADR-0004 §2 gates (as for `develop` today) | Staging (Railway, #68) |
+| `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (see option B) | Every service in the Railway production environment |
+| `main` (default) | Orchestrator, owner | Squash merge of a PR | ADR-0004 §2 rules, as for `develop` today | Staging (Railway, #68) |
 | `claude/...`, `dependabot/...` | Their author | Push | n/a | n/a |
 
 - All agent and Dependabot PRs target `main`.
@@ -107,51 +119,56 @@ If accepted, ADR-0004 §1 is replaced by:
 
 ### Migration path from today's diverged `develop`
 
-The trees of `origin/main` (`c4cff0e`) and `bd49517` on `develop` are identical, and `develop`'s only extra commit (`e0a3f05`, #84) has no application code. So the migration changes nothing that runs in production. In one sitting, with agent merging paused (`hold` on the log issue, ADR-0004 §3):
+Done by the owner in one sitting, with agent merging paused. The exact repository settings to change and restore are in an owner checklist in the planning repo, not here. Names used below: **`B`** is the commit on `develop` whose tree equals `main`'s tip (on 2026-12-19 that was `bd49517`), and **`T`** is the tip of `origin/develop` when the migration starts. Neither is hard-coded: both are read at migration time.
 
-1. **Pause:** add `hold` to the orchestrator log issue. Merge nothing into `main` or `develop` until step 7.
-2. **Verify:** `git rev-parse origin/main^{tree} bd49517^{tree}` prints the same tree twice. If `main` or `develop` moved since this ADR, stop and re-check.
-3. **Create `production` at `bd49517`** (not at `c4cff0e`): same tree as what is live, and it is on `develop`'s history, which becomes `main` in step 5. Add the `production` ruleset.
-4. **Switch Railway production:** change the branch of **every** production service (`web`, `worker`, `beat`) to `production`, with "Wait for CI" on. Do this **before** step 5; otherwise step 5 auto-deploys from `main`. Mixing branches across services would run different code in web and worker. A redeploy here is a no-op (identical tree).
-5. **Move `main` onto `develop`'s history:** update `main` to `e0a3f05` (`origin/develop`). This is a one-time non-fast-forward update of `main` that drops the two duplicate commits; nothing is lost, because their content is in `develop`'s history. It needs a one-time, owner-only relaxation of `main`'s force-push protection, restored immediately afterwards. Then give `main` the settings `develop` has today. Alternatives are listed under open question 4.
-6. **Retarget open PRs:** change the base of #73 and #74 from `develop` to `main` **before** deleting `develop` (deleting a base branch closes its open PRs). #62 and #66 already target `main`.
-7. **Retire `develop`:** delete the branch and its ruleset. Point the staging environment (#68) at `main`. Remove `hold`.
-8. **Follow-up PR (Tier 2, owner merges):** update docs and agent rules (see "Effect on #67"). No change to `.github/dependabot.yml`; `ci.yml` only if open question 5 says so.
+1. **Pause:** add `hold` to the orchestrator log issue (ADR-0004 §3). Merge nothing into `main` or `develop`, including Dependabot PRs, until step 9.
+2. **Find `B` and `T`, and check the precondition:**
+   - `git fetch origin`; `T = git rev-parse origin/develop`.
+   - `B` is the commit in `git log --format='%H %T' origin/develop` whose tree equals `git rev-parse origin/main^{tree}`. If no such commit exists, stop: `main` has something `develop` lacks, and the migration must be re-planned.
+   - `git diff --stat B T` shows what reaches `main` but not production. Expected: docs, agent rules and anything merged into `develop` since. Application code there is fine for the invariant, but it is unreleased work and goes into the first release summary.
+3. **Create `production` at `B`** (not at `main`'s tip): same tree as what is live, and on `develop`'s history, which becomes `main` in step 6. Tag `main`'s current tip as `pre-adr-0005-main` for the record. Add the `production` ruleset.
+4. **Get green checks on `B`:** commits on `develop` have no CI runs. Run CI on `production` with `workflow_dispatch` (for example `gh workflow run ci.yml --ref production`) and wait until all 3 checks are green. This also settles whether Railway's "Wait for CI" accepts these checks or needs a push-triggered run: if it doesn't accept them, the follow-up PR (step 10) adds `production` to `on.push.branches`, and the first deploy from `production` is triggered by hand (identical tree, so nothing changes).
+5. **Switch Railway production:** change the branch of **every** Railway service that deploys from `main` today to `production`, with "Wait for CI" on, and check each one shows `production` at `B`. Do this **before** step 6; otherwise step 6 auto-deploys `main`. Leaving one service on `main` would run different code in web and the Celery services.
+6. **Move `main` to `T`:** re-check that `origin/develop` is still `T`, then update `main` to `T`. This is a one-time non-fast-forward update of `main` that drops its duplicate commits; nothing is lost, because their content is in `develop`'s history and the old tip is tagged. It needs a temporary, owner-only exception to `main`'s branch rules, restored straight afterwards. Then give `main` the settings `develop` has today. Alternatives are under open question 4.
+7. **Retarget every open PR whose base is `develop`** to `main`, **before** deleting `develop` (deleting a base branch closes its open PRs). List them at migration time with `gh api 'repos/{owner}/{repo}/pulls?state=open&base=develop'`; on 2026-12-19 these were #73, #74, #85 and #86.
+8. **Refresh PRs that were based on the old `main`:** open Dependabot PRs (on 2026-12-19, #62 and #66) were cut from the old `main`, so after step 6 their diffs would also show the duplicate commits. Ask Dependabot to rebase each one (or recreate it). Agent PRs retargeted in step 7 get update-branch as usual.
+9. **Retire `develop`:** remove `develop`'s ruleset first (it blocks deletion), then delete the branch. Point the staging environment (#68) at `main`. Remove `hold`.
+10. **Follow-up PR (Tier 2, owner merges):** update docs and agent rules (see "Effect on #67"), change `cancel-in-progress` in `ci.yml` to pull requests only, and add `production` to `on.push.branches` if step 4 showed it's needed. No change to `.github/dependabot.yml`.
 
-After step 7, `git merge-base --is-ancestor origin/production origin/main` must succeed, and it must keep succeeding for every promotion.
+After step 9, `git merge-base --is-ancestor origin/production origin/main` must succeed, and it must keep succeeding for every promotion.
 
 ## Effect on #67
 
-If B is accepted, #67 should be re-specced against this ADR before it's implemented.
+If B is accepted, #67 is re-specced against this ADR before it's implemented. The details of the agent merge rules belong to the planning-repo re-spec of #67; at the level of this ADR:
 
 **#67 can drop:**
 
-- The whole release-branch flow: `claude/release-<date>` branches, `git merge origin/main`, conflict resolution and its Opus review, refresh by replacement, closing superseded release PRs, owner merge commits.
-- The owner step "turn off Require linear history on `main`" (linear history stays on), and the owner step about the approval setting for agent-authored release PRs into `main` (there are no release PRs).
-- Hotfix squash-merge rules and `claude/backport-<n>` cherry-pick PRs.
-- `target-branch: develop` in `.github/dependabot.yml` (the file stays as it is), and the special case "Dependabot PRs based on `main` get `needs-human`" (they are normal PRs now, tiered like any other).
+- The whole release-branch flow: `claude/release-<date>` branches, merging `main` into them, conflict resolution and its review, refresh by replacement, owner merge commits.
+- The owner steps that relax `main` for release PRs (linear history stays on; there are no release PRs).
+- Hotfix squash-merge rules and cherry-pick back-port PRs.
+- `target-branch: develop` in `.github/dependabot.yml` (the file stays as it is), and the special handling of Dependabot PRs based on `main` (they are normal PRs now, tiered like any other).
 - The optional owner step "make `develop` the default branch".
-- `ci.yml` `push: [main, develop]` (unless open question 5 adds `production`).
-- The ban on update-branch for PRs whose head is `main` or `develop` becomes unnecessary (no PR ever has those heads), though keeping it is harmless.
+- `ci.yml` `push: [main, develop]`.
 
 **#67 must change:**
 
-- Every `develop` in the merge gates, head-change rules, child-session prompts, implementer and grunt rules becomes `main`: branch from `origin/main`, PRs target `main`, gate 1 checks `base.ref == "main"`.
-- The write rule: never write to `production` by any route; the orchestrator's only write to `main` is the gated squash merge; push only your own `claude/...` branch.
-- "Releases": the orchestrator opens a release issue in the planning repo (not a PR) with the ADR-0004 §3 summary for `production..<candidate SHA>`, the staging URL, and the exact promotion command; label `needs-human`. After the owner promotes, the orchestrator records the promoted SHA in the run log.
+- Wherever the agent rules and prompts say `develop`, they say `main`: branch from `origin/main`, open PRs against `main`, merge into `main`.
+- No agent writes to `production`, by any route.
+- "Releases": the orchestrator opens a release issue in the planning repo (not a PR) with the ADR-0004 §3 summary for `production..<candidate SHA>`, a check of the promotable conditions, the staging URL and the promotion command; label `needs-human`. After the owner promotes, the orchestrator records the promoted SHA in the run log.
 - `CLAUDE.md` "Git Workflow" and "Continuous Integration", `docs/agents.md`, `docs/roadmap-2.0.md` Rules ("`main` stays deployable" becomes "`main` is staging and must stay promotable; `production` changes only by owner fast-forward").
 
-**#67 keeps unchanged:** the tier table, the Tier 2 path floor, the effective-tier rule, valid-comment rules, merge gates 2–8, the Tier 1 veto window, Dependabot command fallbacks, the kill switch, the run log, child sessions and the "Never" list (with `production` added).
+**#67 keeps everything else:** the tiers, the merge rules for the integration branch, the Tier 1 veto window, the kill switch, the run log and child sessions.
 
 **Other issues:** #68 tracks `main` instead of `develop`, and drops its dependency on "`develop` exists". #38 extends to the `production` ruleset and to Railway "Wait for CI" on the production services.
 
 ## Consequences
 
-- **Schema or migration impact:** none from this ADR. But promotion is when migrations hit production (`start.sh` runs `migrate` on every deploy), so the release summary must keep listing migrations and whether they're reversible (ADR-0004 §3). A Railway rollback to older code is safe only if that code runs on the newer schema; for example, a new non-null column needs a database default (`db_default`), because a Python-side `default` doesn't help code that doesn't know the column.
+- **ADR-0004** becomes partly superseded: when this ADR is accepted, its row in `docs/adr/README.md` reads "Accepted, §1 superseded by ADR-0005". ADR-0004 itself isn't edited.
+- **Schema or migration impact:** none from this ADR. But promotion is when migrations hit production (`start.sh` runs `migrate` on every deploy), so migrations must follow expand/contract (see "Promotable SHA"), and the release summary keeps listing migrations and whether they're reversible (ADR-0004 §3). A new non-null column needs a database default (`db_default`), because a Python-side `default` doesn't help older code that doesn't know the column.
 - **Easier:** releases are a one-line fast-forward with an exact diff; no merge commits, conflict resolution or back-ports; Dependabot and cloud sessions work on the default branch; production can't drift from `main`.
-- **Harder:** `main` must stay promotable at all times (setting flags, quick reverts); the owner needs a terminal (or the workflow from open question 3) to promote; there's no release PR to comment on.
+- **Harder:** `main` must stay promotable at all times (setting flags, expand/contract migrations, quick reverts); the owner needs a terminal (or the workflow from open question 3) to promote; there's no release PR to comment on.
 - **Interaction with ADR-0006 (#77, written in parallel):** ADR-0006 gives agents their own GitHub identity and moves gates into rulesets and `CODEOWNERS`. Under B, "only the owner updates `production`" becomes a single ruleset GitHub can enforce once agents no longer act as the owner, and `CODEOWNERS` on `main` can require the owner's approval for Tier 2 paths. Until then, both rely on written rules, as ADR-0004 already accepts. A one-click promotion workflow (open question 3) should wait for ADR-0006, so that agents can't trigger it.
-- **Follow-up issues:** re-spec #67 against this ADR; update #68 (staging tracks `main`); extend #38 (`production` ruleset, "Wait for CI" on production services); owner checklist for the migration steps; optional promotion workflow after ADR-0006.
+- **Follow-up issues:** re-spec #67 against this ADR; update #68 (staging tracks `main`); extend #38 (`production` ruleset, "Wait for CI" on production services); the follow-up PR from migration step 10; optional promotion workflow after ADR-0006.
 
 ## Open questions
 
@@ -159,11 +176,11 @@ Each has a recommended answer. The owner accepts or overrides when accepting thi
 
 1. **Which option: A, B or C?** Recommended: **B**.
 2. **Name of the production branch:** `production`, `prod` or `live`? Recommended: **`production`** (unambiguous, matches the Railway environment name).
-3. **How does the owner fast-forward?** (a) a local `git push <sha>:refs/heads/production` or the refs API with `force=false`; (b) a manually triggered "Promote" workflow that checks the SHA is on `main` and green, then moves the ref. Recommended: **(a) now**; consider (b) only after ADR-0006, because until then anything that can trigger it acts as the owner.
-4. **How to move `main` onto `develop`'s history (migration step 5)?** (a) one-time non-fast-forward update of `main` to `develop`'s tip; (b) rename branches (`main` → archive, `develop` → `main`), which has the same effect plus ruleset and default-branch side effects; (c) a merge commit joining both histories, which avoids rewriting `main` but adds a merge commit, needs linear history off once, and keeps the duplicate commits forever. Recommended: **(a)**, since the trees are identical and nothing is lost; keep the old tip as a tag (`pre-adr-0005-main`) for the record.
-5. **Does CI also run on `push` to `production`?** It depends on whether Railway's "Wait for CI" accepts the green checks the SHA already has from `main`, or waits for a workflow run triggered by the push to `production`. Recommended: **verify during the migration**; if Railway waits for a push-triggered run, add `production` to `on.push.branches` (one duplicate CI run per release is cheap).
+3. **How does the owner fast-forward?** (a) a local `git push <sha>:refs/heads/production` or the refs API with `force=false`; (b) a manually triggered "Promote" workflow that checks the SHA is on `main` and promotable, then moves the ref. Recommended: **(a) now**; consider (b) only after ADR-0006, because until then anything that can trigger it acts as the owner.
+4. **How to move `main` onto `develop`'s history (migration step 6)?** (a) one-time non-fast-forward update of `main` to `develop`'s tip; (b) rename branches (`main` → archive, `develop` → `main`), which has the same effect plus ruleset and default-branch side effects; (c) a merge commit joining both histories, which avoids rewriting `main` but adds a merge commit, needs linear history off once, and keeps the duplicate commits forever. Recommended: **(a)**, since the trees are identical and nothing is lost; the old tip is kept as the tag `pre-adr-0005-main`.
+5. **Does CI also run on `push` to `production`?** Recommended: **decide from migration step 4**. If Railway's "Wait for CI" accepts the checks a SHA already has, no; if it waits for a run triggered by the push, add `production` to `on.push.branches` (one duplicate CI run per release is cheap).
 6. **Tag each promotion?** Recommended: **not now**. The release summary records the promoted SHA and Railway lists deployments. Revisit if rollbacks to named versions become frequent (that's C's main benefit, without its deploy secret).
 7. **What replaces the release PR?** (a) a planning-repo release issue with the summary and the promotion command; (b) a never-merged PR `main` → `production` used only for its diff view. Recommended: **(a)**. A PR into `production` invites a merge that would break the invariant.
-8. **Hotfix while `main` has unready work:** revert on `main` first, or ship it if staging is green? Recommended: **ship if staging is green, otherwise revert on `main` first**. Never commit to `production` directly; a non-fast-forward reset of `production` is break-glass only, by the owner, and recorded in the run log.
+8. **Hotfix while `main` has work that isn't ready?** Recommended: **the rule under option B "Hotfix"**: promote everything up to the hotfix if all of it is promotable; otherwise revert the unpromotable work on `main` first. Never commit to `production` directly; a non-fast-forward reset of `production` is break-glass only, by the owner, and recorded in the run log.
 9. **Restrict the repo to squash merges?** Recommended: **yes**. With no branch-to-branch PRs left, merge commits and rebase merges have no use, and rebase merges are what caused the current divergence.
-10. **When to migrate?** Recommended: **before #67 is implemented and before #68 is set up**, while the divergence is docs-only and nothing deploys `develop`.
+10. **When to migrate?** Recommended: **before #67 is implemented and before #68 is set up**, while the divergence is small and nothing deploys `develop`.
