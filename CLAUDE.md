@@ -561,6 +561,14 @@ These checks only block merges and deploys once two settings are configured manu
 
 ---
 
+## Slopelog 2.0 Workflow
+
+Work is planned as GitHub milestones (phases) and issues (one agent session each):
+- Roadmap: `docs/roadmap-2.0.md`. Agent roles and models: `docs/agents.md`. Decisions: `docs/adr/`.
+- Subagents in `.claude/agents/`: `architect` (Opus), `implementer` (Sonnet), `reviewer` (Opus), `grunt` (Haiku).
+- Only pick up issues labelled `agent-ready`. Read the issue and its linked ADRs before touching code.
+- Never change the schema, a public API or the infrastructure without an Accepted ADR.
+
 ## Git Workflow
 
 **Main branch:** `main`
