@@ -566,7 +566,7 @@ These checks only block merges and deploys once two settings are configured manu
 Work is planned as GitHub milestones (phases) and issues (one agent session each):
 - Roadmap: `docs/roadmap-2.0.md`. Agent roles and models: `docs/agents.md`. Decisions: `docs/adr/`.
 - Subagents in `.claude/agents/`: `architect` (Opus), `implementer` (Sonnet), `reviewer` (Opus), `grunt` (Haiku).
-- Only pick up issues labelled `agent-ready`. Read the issue and its linked ADRs before touching code.
+- Implementation work (implementer, grunt) only picks up issues labelled `agent-ready`; the architect is the one who turns `needs-spec` issues into `agent-ready` specs. Read the issue and its linked ADRs before touching code.
 - Never change the schema, a public API or the infrastructure without an Accepted ADR.
 
 ## Git Workflow
