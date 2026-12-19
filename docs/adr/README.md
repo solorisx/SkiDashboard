@@ -10,3 +10,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | 0002 | Live tracking architecture | Not started |
 | 0003 | UI design direction | Not started |
 | [0004](0004-agent-autonomy-and-release-branch.md) | Agent autonomy, release branch and risk tiers | Accepted |
+| [0005](0005-main-integration-and-fast-forward-production-branch.md) | `main` as integration branch and a fast-forward-only `production` branch | Proposed |
