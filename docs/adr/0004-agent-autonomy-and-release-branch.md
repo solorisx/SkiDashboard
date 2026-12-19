@@ -75,9 +75,11 @@ Optional: a scheduled task runs the orchestrator (for example nightly), so the o
 - **The owner does once:**
   - Create `develop` from `main`.
   - Add rulesets: `main` requires a PR, owner approval and the CI checks, and only the owner can merge. `develop` requires a PR and the CI checks, with no human approval.
+  - The `develop` ruleset must **not** turn on "require extra approval for unattributed changes". The `main` ruleset has it on, and that is what blocks agent-pushed PRs today; on `develop` it would block every agent merge.
+  - Put the CI checks (`Lint & format`, `Dependency audit`, `Tests`) in the required status checks of both rulesets. The current `main` ruleset requires checks but lists none (see #38).
   - Make CI run on PRs to `develop`.
   - Optionally add a Railway staging service that deploys `develop`. This costs money.
-- **GitHub can't tell agent from owner** when agents use the owner's token. Owner-only merges to `main` are then enforced only by the orchestrator's rules. For real enforcement, give agents their own GitHub identity (a bot account or the Claude GitHub App) and restrict `main` merges to the owner in the ruleset.
+- **Accepted risk: agents share the owner's GitHub identity.** Agents act with the owner's token, so GitHub can't tell agent from owner. Owner-only merges to `main` are therefore enforced by the orchestrator's rules, not by GitHub. The owner accepted this risk on 2026-12-19 (review of #65). Revisit it if agents ever get broader access; the fix is a separate identity (a bot account or the Claude GitHub App) and a `main` ruleset that only the owner can merge under.
 - **Files to update once accepted** (one Tier 2 follow-up issue):
   - Rewrite `.claude/agents/orchestrator.md` with the tier table, merge rules, log and release summary, and child sessions.
   - Update `docs/agents.md`, the "Slopelog 2.0 Workflow" and "Git Workflow" sections of `CLAUDE.md`, the roadmap rule "Every PR ... passes CI", `.github/dependabot.yml` (`target-branch`) and `.github/workflows/ci.yml` (run on `develop`).
@@ -89,6 +91,9 @@ Optional: a scheduled task runs the orchestrator (for example nightly), so the o
 
 1. Branch name: `develop` (recommended) or `release`?
 2. Staging environment on Railway: yes (recommended, small cost) or no (owner tests from the release PR only)?
-3. Separate GitHub identity for agents now, or later?
-4. Release cadence: per milestone, weekly, or both (recommended: weekly while `develop` is ahead, plus at milestone end)?
-5. Should Tier 1 merges into `develop` wait a fixed window, for example 12 h, so the owner can veto, or merge right away?
+3. Release cadence: per milestone, weekly, or both (recommended: weekly while `develop` is ahead, plus at milestone end)?
+4. **Tier 1 visibility (must be settled before Accepted).** Payments, auth and webhook code in Tier 1 reaches `develop` before the owner sees it, and it is easy to miss in a large release PR. Options:
+   - (a) Move **payments and auth** (login, sessions, permissions model) to Tier 2. Webhooks, CSRF and per-view ownership checks stay in Tier 1.
+   - (b) Keep them in Tier 1, but give every Tier 1 merge a default **12 h veto window**. The orchestrator posts the PR link and the Opus review in the run log and merges after 12 h unless the owner adds `hold`.
+   - (c) Both.
+   - Recommendation: **(c)**. Payments and auth changes are rare, so Tier 2 costs little there. The veto window covers the more frequent webhook and ownership fixes without the owner having to act.
