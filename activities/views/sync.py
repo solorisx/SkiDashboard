@@ -7,8 +7,9 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
 
-from ..batch import parse_strava_activities, parse_strava_activity
+from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
 from ..models import Activity
 from ..tasks import (
@@ -116,26 +117,35 @@ def sync_strava_admin(request):
 
 
 @login_required
+@require_POST
 def sync_strava(request):
-    """Sync Strava activities for the current user."""
+    """Queue a sync of new Strava activities for the current user."""
+    if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
+        messages.error(request, "Connect your Strava account first.")
+        return redirect("strava-connection")
     try:
-        parse_strava_activities(user=request.user, all=False, update=False)
-        return HttpResponse("Strava activities sync started.")
+        sync_user_new_activities_task.delay(request.user.id, all=False, update=False)
     except Exception as e:
-        return HttpResponse(f"Error syncing Strava activities: {e}")
+        logger.error(f"Failed to queue Strava sync for user {request.user.id}: {e}", exc_info=True)
+        messages.error(request, "Could not start the Strava sync. Please try again later.")
+        return redirect("home")
+    messages.success(request, "Strava sync started. New activities will appear in a few minutes.")
+    return redirect("home")
 
 
 @staff_member_required
+@require_POST
 def sync_reprocess_all(request):
     """Reprocess all Strava activities for the current user."""
     try:
-        parse_strava_activities(user=request.user, update=True, all=True)
+        sync_user_new_activities_task.delay(request.user.id, all=True, update=True)
         return HttpResponse("Strava activities sync and reprocessing started")
     except Exception as e:
         return HttpResponse(f"Error syncing Strava activities: {e}")
 
 
 @staff_member_required
+@require_POST
 def reset_all(request):
     """Delete all activities for the current user."""
     Activity.objects.filter(user=request.user).delete()
@@ -143,16 +153,18 @@ def reset_all(request):
 
 
 @staff_member_required
+@require_POST
 def sync_strava_all(request):
     """Sync all Strava activities for the current user."""
     try:
-        parse_strava_activities(user=request.user, all=True, update=False)
+        sync_user_new_activities_task.delay(request.user.id, all=True, update=False)
         return HttpResponse("Strava activities synced.")
     except Exception as e:
         return HttpResponse(f"Error syncing Strava activities: {e}")
 
 
 @login_required
+@require_POST
 def reprocess_activity(request, activity_id, background=True):
     """Reprocess an activity to update its laps and lift rides."""
     # Clean up expired entries first
