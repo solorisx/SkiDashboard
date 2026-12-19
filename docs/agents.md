@@ -2,7 +2,7 @@
 
 ## Public and private
 
-This repository is public. Planning, reviews and security work happen in the **private planning repo `solorisx/slopelog-planning`**. Code, PRs, Accepted ADRs and docs stay here.
+This repository is public. Planning, reviews and security work happen in the **private planning repo `solorisx/slopelog-planning`**. Code, PRs, Accepted ADRs and docs stay here. **The public repo has no issues:** issues are not used there at all.
 
 | Goes to the private planning repo | Stays in the public repo |
 |---|---|
@@ -14,11 +14,14 @@ This repository is public. Planning, reviews and security work happen in the **p
 Rules for anything posted in the public repo:
 
 - **PR descriptions** say what changed for the user, how it was tested and the migration impact. Security fixes get a neutral title and description, for example "Validate Strava webhook requests". Don't describe the attack or say what was exploitable before the fix. Link the planning issue for details: `Closes solorisx/slopelog-planning#N`.
-- **Comments** are at most 5 lines: facts, links and the verdict block. Findings, options and reasoning go to the planning repo, with a link back.
+- **Comments** (on PRs only) are at most 5 lines: facts, links and the verdict block. Findings, options and reasoning go to the planning repo, with a link back.
+- **Commit messages and branch names** are public too. Use the issue number and a neutral slug, for example `claude/41-webhook-validation`, never one that names the weakness, for example `...-signature-bypass`.
+- **Code comments, tests and CI output** stay neutral: no "this endpoint used to trust any request" comments, and tests don't print secrets, tokens or real user data. Actions logs on a public repo can be read by anyone.
 - **Never post in public:** how to exploit something, which gates or checks an agent relies on, ruleset or bypass configuration, env var values, or details about users.
 - **Security findings** go to a planning issue labelled `area:security`. Never put them in a public issue, PR or comment. The owner decides whether to open a GitHub security advisory.
 - **Planning repo not reachable** (not attached to the session, or a 403/404): don't fall back to the public repo. Leave the item where it is and report it in the session reply.
-- **Transition:** open issues that were filed in the public repo before this rule finish where they are. New issues go to the planning repo. Don't add further security detail to existing public issues: put it in a planning issue and link it.
+- **No issues in the public repo.** Never create an issue there, or comment on, label or edit one. PR comments and labels are fine. Open public issues are being transferred to the planning repo, after which Issues is turned off. Until then, leave the remaining public issues alone and work from the planning repo.
+- **Enforced by a hook:** `.claude/hooks/block_public_issues.py` (wired in `.claude/settings.json`) blocks Bash calls that create or write to issues in the public repo. It's a safety net, not a replacement for the rules above.
 
 ## Orchestrator
 
@@ -35,6 +38,14 @@ Each run it plans up to 3 items, delegates them to the roles below, checks the r
 Your loop with it: run the orchestrator → work through `needs-human` in the planning repo → merge → run it again.
 
 Cloud sessions need the planning repo attached with push access: ask in the first message, e.g. "attach solorisx/slopelog-planning".
+
+## ADRs
+
+An ADR records one decision, not how to carry it out. Keep it to about 60 lines: context, real options, the decision and its consequences.
+
+- Owner setup steps, file lists and task checklists go in planning issues. They go stale once they're done.
+- How an agent carries out a decision (merge mechanics, commands) goes in `.claude/agents/`.
+- Security mechanisms and accepted risks get one line in the ADR, with the details in a planning issue it links to.
 
 ## Roles
 
