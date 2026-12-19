@@ -120,6 +120,9 @@ SOCIALACCOUNT_AUTO_SIGNUP = True
 # no account) and a tighter signup rate limit than allauth's default of 20/m/ip.
 ACCOUNT_SIGNUP_FORM_HONEYPOT_FIELD = "website"
 ACCOUNT_RATE_LIMITS = {"signup": "5/h/ip"}
+# One proxy (Railway) appends the client IP to X-Forwarded-For. From allauth 65.2x on, XFF is
+# ignored unless this is set, and REMOTE_ADDR (the proxy) would make the per-IP limit global.
+ALLAUTH_TRUSTED_PROXY_COUNT = 1
 # Optional Cloudflare Turnstile bot check on signup; disabled unless both keys are set
 TURNSTILE_SITE_KEY = os.getenv("TURNSTILE_SITE_KEY", "")
 TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "")
