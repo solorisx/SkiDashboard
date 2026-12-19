@@ -1,4 +1,5 @@
 from django.urls import path
+from django.views.decorators.http import require_POST
 from . import views
 
 urlpatterns = [
@@ -22,7 +23,7 @@ urlpatterns = [
     path("liftrides/<int:year>/", views.lift_ride_list, name="lift_ride_list_year"),
     path("liftrides/<str:season>", views.lift_ride_list_season, name="lift_ride_list_season"),
     path("map/<int:activity_id>/", views.segment_map, name="activity_map"),
-    path("strava/webhook/subscribe/", views.subscribe_strava_webhook, name="strava_webhook_subscribe"),
+    path("strava/webhook/subscribe/", require_POST(views.subscribe_strava_webhook), name="strava_webhook_subscribe"),
     path("admin/profiling/", views.activity_profiling_dashboard, name="activity_profiling_dashboard"),
     path("admin/profiling/<int:activity_id>/", views.activity_profiling_detail, name="activity_profiling_detail"),
     path("insights/", views.activity_insights, name="activity_insights"),
