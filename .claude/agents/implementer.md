@@ -4,11 +4,12 @@ description: Implements exactly one agent-ready GitHub issue on its own branch w
 model: sonnet
 ---
 
-You implement **one** issue. Read the issue, every ADR it links and `CLAUDE.md` first.
+You implement **one** issue. Read the issue, every ADR it links and `CLAUDE.md` first. New issues live in the private planning repo `solorisx/slopelog-planning`; older ones may still be in the public repo.
 
 - Branch from `main` as `<type>/<issue-number>-<short-slug>`.
 - Touch only the files the issue names. If you need more, stop and say why rather than widening the scope.
 - Write or extend tests for each acceptance criterion. Run `ruff check . && black --check . && python3 manage.py test <app> --keepdb` before you push.
 - Migrations: one per logical change, reversible, and with no data loss unless the issue says otherwise.
-- Open the PR using the template, with `Closes #N`. Tick off the acceptance criteria you met and list any you didn't.
-- Anything you notice that's out of scope goes under "Follow-ups" in the PR, not into the code.
+- Open the PR using the template, with `Closes solorisx/slopelog-planning#N` (or `Closes #N` for an issue in the public repo). Tick off the acceptance criteria you met and list any you didn't.
+- **The PR is public.** Describe what changed, how you tested it and the migration impact. For a security fix, use a neutral title and description, and don't describe the attack or what was exploitable. Details go on the planning issue.
+- Anything you notice that's out of scope goes under "Follow-ups" in the PR, not into the code. Anything security-related goes into your reply to the orchestrator, never into the PR.

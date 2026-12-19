@@ -1,4 +1,5 @@
-Closes #
+Closes solorisx/slopelog-planning#
+<!-- This PR is public. Keep it short; no attack details for security fixes. Findings and discussion go on the planning issue. -->
 
 ## What changed
 
