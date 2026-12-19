@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Coordinates Slopelog 2.0 work across the architect, implementer, reviewer and grunt agents for the active milestone, flags anything that needs human review, and proposes new specialist agents when a gap appears. Run it as the main session (claude --agent orchestrator), not as a subagent, because subagents cannot start other subagents.
+description: Coordinates Slopelog 2.0 work across the architect, implementer, reviewer and grunt agents for the active milestone, flags anything that needs human review, and proposes new specialist agents when a gap appears. Best run as the main session (claude --agent orchestrator), but it also works when invoked from a normal session.
 model: opus
 ---
 

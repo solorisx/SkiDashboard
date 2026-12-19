@@ -2,12 +2,11 @@
 
 ## Orchestrator
 
-`.claude/agents/orchestrator.md` (Opus) coordinates the other roles for the active milestone. Run it as the **main session**, because Claude Code subagents can't start other subagents:
+`.claude/agents/orchestrator.md` (Opus) coordinates the other roles for the active milestone. Ways to start it:
 
-```bash
-claude --agent orchestrator
-# then: "Run the next batch for P1"
-```
+- **Terminal:** `claude --agent orchestrator`, then e.g. "Run the next batch for P1".
+- **Any Claude Code session (desktop, web, VS Code):** ask "Use the orchestrator agent to run the next batch for P1". Subagents can start their own subagents (up to 3 levels), so this works too.
+- **Default for this repo:** `{ "agent": "orchestrator" }` in `.claude/settings.json` makes every session the orchestrator. Usually not what you want.
 
 Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never merges, deploys or accepts ADRs. It can propose new specialist agents, but only as a PR for you to review.
 
