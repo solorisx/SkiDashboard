@@ -1,5 +1,4 @@
 import logging
-from datetime import datetime
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, F, OuterRef, Subquery, Sum
 from django.db.models.functions import Round
@@ -12,7 +11,7 @@ from activities.models import LiftRide
 from osm.models import Aerialway, SkiArea
 
 from ..utils.queries import get_filter_query, get_user_activities_base_query
-from ..utils.seasons import get_seasons
+from ..utils.seasons import get_season_bounds, get_seasons
 from core.premium import filter_seasons_for_user, premium_season_required
 
 logger = logging.getLogger(__name__)
@@ -124,7 +123,7 @@ def lift_ride_list_season(request, season=None):
     logger.debug(f"Years: {years}")
 
     if years:
-        if not rides.filter(lap__activity__timestamp__lte=datetime(years[-1], 6, 30)):
+        if not rides.filter(lap__activity__timestamp__lte=get_season_bounds(years[-1] - 1, request.user)[1]):
             years.pop(len(years) - 1)
 
     seasons = [f"{y-1}-{y}" for y in years]
@@ -136,8 +135,7 @@ def lift_ride_list_season(request, season=None):
             return HttpResponse("Invalid season format. Use 'YYYY-YYYY'.")
         if year1 >= year2:
             year1, year2 = year2, year1
-        start_date = datetime(year1, 7, 1)
-        end_date = datetime(year2, 6, 30)
+        start_date, end_date = get_season_bounds(year1, request.user)
         rides = rides.filter(lap__activity__timestamp__range=(start_date, end_date))
 
     # Get sort parameter

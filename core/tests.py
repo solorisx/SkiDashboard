@@ -103,3 +103,54 @@ class DeleteUsersWithoutActivitiesMigrationTests(TestCase):
         migration.delete_users_without_activities(django_apps, None)
 
         self.assertEqual(set(User.objects.values_list("username", flat=True)), {"active", "admin", "premium"})
+
+
+class SendEmailAsyncRetryTests(TestCase):
+    """Permanent rejections must not be retried; transient failures still are."""
+
+    def _run(self, exc):
+        from core.tasks import send_email_async
+
+        with mock.patch("core.tasks.EmailMultiAlternatives") as msg_cls:
+            msg_cls.return_value.send.side_effect = exc
+            return send_email_async.apply(args=("s", "b", "from@example.com", ["to@example.com"]))
+
+    def test_permanent_smtp_rejection_is_not_retried(self):
+        import smtplib
+
+        with mock.patch("core.tasks.send_email_async.retry") as retry:
+            result = self._run(smtplib.SMTPDataError(554, b"5.7.1 to@example.com is rbl blacklisted"))
+        retry.assert_not_called()
+        self.assertIs(result.get(), False)
+
+    def test_refused_recipient_with_permanent_code_is_not_retried(self):
+        import smtplib
+
+        exc = smtplib.SMTPRecipientsRefused({"to@example.com": (550, b"5.1.1 mailbox unavailable")})
+        with mock.patch("core.tasks.send_email_async.retry") as retry:
+            result = self._run(exc)
+        retry.assert_not_called()
+        self.assertIs(result.get(), False)
+
+    def test_refused_recipient_with_temporary_code_is_retried(self):
+        import smtplib
+
+        exc = smtplib.SMTPRecipientsRefused({"to@example.com": (450, b"4.2.1 mailbox busy")})
+        with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
+            self._run(exc)
+        retry.assert_called_once()
+
+    def test_refused_recipients_with_mixed_codes_are_retried(self):
+        import smtplib
+
+        exc = smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"no"), "b@example.com": (450, b"later")})
+        with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
+            self._run(exc)
+        retry.assert_called_once()
+
+    def test_transient_smtp_failure_is_retried(self):
+        import smtplib
+
+        with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
+            self._run(smtplib.SMTPDataError(451, b"try again later"))
+        retry.assert_called_once()

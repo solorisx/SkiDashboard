@@ -460,24 +460,12 @@ def assign_badges(activity: Activity):
     # Season best and overall best badges
     from .utils.seasons import get_season_for_activity
 
-    season_years = get_season_for_activity(activity)
-    season_start_year, season_end_year = season_years
+    season_start_year, _ = get_season_for_activity(activity)
 
-    # Get season boundaries for filtering
-    if hasattr(activity.user, "userprofile"):
-        try:
-            season_start_date = activity.user.userprofile.get_season_start_date(season_start_year)
-            season_end_date = activity.user.userprofile.get_season_end_date(season_start_year)
-        except AttributeError:
-            from datetime import datetime
+    # Get season boundaries for filtering (timezone-aware, including the season's last day)
+    from .utils.seasons import get_season_bounds
 
-            season_start_date = datetime(season_start_year, 7, 1)
-            season_end_date = datetime(season_end_year, 6, 30)
-    else:
-        from datetime import datetime
-
-        season_start_date = datetime(season_start_year, 7, 1)
-        season_end_date = datetime(season_end_year, 6, 30)
+    season_start_date, season_end_date = get_season_bounds(season_start_year, activity.user)
 
     # Season best - lift rides
     if activity.num_lift_rides:

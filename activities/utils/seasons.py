@@ -44,6 +44,33 @@ def get_season_dates_containing(day, user=None):
     return season_start, season_end
 
 
+def get_season_bounds(start_year, user=None):
+    """Timezone-aware start and end of the season starting in ``start_year``.
+
+    Uses the user's season start (default 1 July) in the user's profile timezone; the end is the last moment
+    before the next season starts, so it can be used with ``__lte`` / ``__range``.
+    """
+    from datetime import date
+
+    tz = _user_timezone(user)
+    start_month, start_day = _season_start_month_day(user)
+    season_start, season_end = get_season_dates_containing(date(start_year, start_month, start_day), user)
+    return timezone.make_aware(season_start, tz), timezone.make_aware(season_end, tz)
+
+
+def _user_timezone(user=None):
+    """The user's profile timezone, falling back to Django's current timezone."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    name = getattr(getattr(user, "userprofile", None), "timezone", None) if user else None
+    if name:
+        try:
+            return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    return timezone.get_current_timezone()
+
+
 def get_season_dates(current=True, user=None):
     """Get start and end dates for current or previous season.
 
@@ -96,8 +123,10 @@ def get_season_for_activity(activity):
     Returns a tuple of (season_start_year, season_end_year).
     For example, an activity on 2023-12-25 might return (2023, 2024) if season starts July 1.
     """
-    activity_date = activity.start_time.date()
     user = activity.user
+    # Use the local date where the activity happened, so a run just after local midnight
+    # isn't counted on the previous (UTC) day
+    activity_date = timezone.localtime(activity.start_time, _activity_timezone(activity)).date()
 
     # Get season boundaries from user preferences or defaults
     if user and hasattr(user, "userprofile"):
@@ -125,6 +154,19 @@ def get_season_for_activity(activity):
 
     # Otherwise it's in the previous year's season
     return (activity_date.year - 1, activity_date.year)
+
+
+def _activity_timezone(activity):
+    """The activity's own timezone if known, else its user's profile timezone."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    name = getattr(activity, "timezone", None)
+    if name:
+        try:
+            return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    return _user_timezone(getattr(activity, "user", None))
 
 
 def get_seasons_from_activities(activities):

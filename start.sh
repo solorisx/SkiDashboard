@@ -8,4 +8,5 @@ echo "Collecting static files..."
 python manage.py collectstatic --noinput
 
 echo "Starting server..."
-exec gunicorn core.wsgi:application --bind 0.0.0.0:$PORT
+# gunicorn writes its own log to stderr by default, which Railway labels as errors; send it to stdout
+exec gunicorn core.wsgi:application --bind 0.0.0.0:$PORT --error-logfile /dev/stdout

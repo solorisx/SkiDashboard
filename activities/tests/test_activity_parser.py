@@ -426,3 +426,92 @@ class PerformanceTestCase(TestCase):
         self.assertLess(query_time, 1.0, f"Closest aerialway query took {query_time:.4f}s, expected < 1s")
 
         print(f"Closest aerialway query: {query_time:.4f}s")
+
+
+class StravaWritePermissionDuringImportTestCase(TestCase):
+    """A missing Strava write scope must not abort (and roll back) an activity import."""
+
+    def test_finalize_continues_when_description_update_lacks_write_permission(self):
+        from unittest.mock import MagicMock
+
+        from activities.strava_interface import StravaWritePermissionError
+
+        parser = ActivityParser()
+        activity = MagicMock()
+        activity.laps.aggregate.return_value = {"total_lift_rides": 0}
+        streams = {"altitude": MagicMock(), "latlng": MagicMock()}
+
+        steps = [
+            "calc_vertical_activity",
+            "calc_line_geom",
+            "calc_ridden_segments",
+            "_process_piste_rides",
+            "assign_cost",
+            "_calculate_completeness",
+        ]
+        with (
+            patch.multiple(parser, **{name: Mock() for name in steps}),
+            patch("activities.activity_parser.assign_badges"),
+            patch.object(parser, "update_strava_description", side_effect=StravaWritePermissionError("missing")),
+            patch.object(parser, "send_activity_summary_email") as send_email,
+        ):
+            parser._finalize_activity_processing(activity, streams, was_created=True)
+
+        # Processing carried on past the failed description update
+        send_email.assert_called_once_with(activity)
+
+    def test_log_performance_summary_skips_when_nothing_imported(self):
+        parser = ActivityParser()
+        with (
+            patch.object(parser.profiler, "persist_stats") as persist,
+            patch.object(parser.profiler, "notify_admin") as notify,
+        ):
+            parser.log_performance_summary()
+        persist.assert_not_called()
+        notify.assert_not_called()
+
+
+class SeasonBoundsTestCase(TestCase):
+    def test_bounds_are_aware_and_include_last_day(self):
+        from datetime import datetime
+
+        from django.utils import timezone
+
+        from activities.utils.seasons import get_season_bounds
+
+        start, end = get_season_bounds(2026)
+        self.assertTrue(timezone.is_aware(start) and timezone.is_aware(end))
+        self.assertEqual(timezone.make_naive(start), datetime(2026, 7, 1))
+        # 30 June 2027 during the day is still in the 2026-2027 season
+        self.assertLess(timezone.make_aware(datetime(2027, 6, 30, 15)), end)
+        self.assertLess(end, timezone.make_aware(datetime(2027, 7, 1)))
+
+    def test_bounds_use_profile_timezone(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from activities.utils.seasons import get_season_bounds
+        from core.models import UserProfile
+
+        user = User.objects.create_user(username="tzuser", email="tz@example.com", password="x")
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.timezone = "Europe/Zurich"
+        profile.save()
+        user.refresh_from_db()
+
+        start, _ = get_season_bounds(2026, user)
+        self.assertEqual(start, datetime(2026, 7, 1, tzinfo=ZoneInfo("Europe/Zurich")))
+
+    def test_season_for_activity_uses_local_date(self):
+        from datetime import datetime, timezone as dt_timezone
+        from types import SimpleNamespace
+
+        from activities.utils.seasons import get_season_for_activity
+
+        # 30 June 2026 23:30 UTC is already 1 July (new season) in Zurich
+        activity = SimpleNamespace(
+            start_time=datetime(2026, 6, 30, 23, 30, tzinfo=dt_timezone.utc), timezone="Europe/Zurich", user=None
+        )
+        self.assertEqual(get_season_for_activity(activity), (2026, 2027))
+        activity.timezone = "UTC"
+        self.assertEqual(get_season_for_activity(activity), (2025, 2026))

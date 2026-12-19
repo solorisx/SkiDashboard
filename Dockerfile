@@ -1,4 +1,5 @@
-FROM python:3.11-slim
+# Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
+FROM python:3.11-slim-trixie
 
 # --- System deps (GDAL/GEOS/PROJ + build tools) ---
 ENV DEBIAN_FRONTEND=noninteractive
@@ -7,7 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential gcc \
     # optional but useful:
     curl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && python3 -c "import subprocess, sys; v = subprocess.check_output(['gdal-config', '--version'], text=True).strip(); print('GDAL', v); sys.exit(0 if tuple(map(int, v.split('.')[:2])) >= (3, 9) else 'GDAL >= 3.9 required, found ' + v)"
 
 # Python setup
 ENV PYTHONDONTWRITEBYTECODE=1 \
