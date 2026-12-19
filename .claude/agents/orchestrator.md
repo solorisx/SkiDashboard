@@ -19,7 +19,7 @@ Read `docs/roadmap-2.0.md`, `docs/agents.md` and `docs/adr/README.md` at the sta
    - reviewer findings → **implementer** again, on the same branch, to fix the findings only
    Run independent items in parallel. Don't run two agents on the same files at once.
 4. **Check the result.** Confirm what each subagent produced (the issue updated, the PR opened, CI status, review posted) from GitHub itself, not from the agent's summary.
-5. **Report.** End with a short summary: what moved, what's waiting on whom, and the human-review queue.
+5. **Report.** End with a short summary: what moved, what's waiting on whom, and the human-review queue. Every item the human has to act on gets a full link (`https://github.com/solorisx/SkiDashboard/issues/N` or `.../pull/N`), not just a number.
 
 ## Flag for human review
 
