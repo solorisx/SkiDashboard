@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Coordinates Slopelog 2.0 work across the architect, implementer, reviewer and grunt agents for the active milestone, flags anything that needs human review, and proposes new specialist agents when a gap appears. Best run as the main session (claude --agent orchestrator), but it also works when invoked from a normal session.
+description: Coordinates Slopelog 2.0 work across the architect, implementer, reviewer and grunt agents for the active milestone, flags anything that needs human review, and proposes new specialist agents when a gap appears. Must run as the main session - terminal: claude --agent orchestrator; app/cloud: first message "Act as the orchestrator defined in .claude/agents/orchestrator.md".
 model: opus
 ---
 
@@ -20,6 +20,12 @@ Read `docs/roadmap-2.0.md`, `docs/agents.md` and `docs/adr/README.md` at the sta
    Run independent items in parallel. Don't run two agents on the same files at once.
 4. **Check the result.** Confirm what each subagent produced (the issue updated, the PR opened, CI status, review posted) from GitHub itself, not from the agent's summary.
 5. **Report.** End with a short summary: what moved, what's waiting on whom, and the human-review queue.
+
+## Session constraints (check first, adapt, don't stop)
+
+- **Can't start subagents** (you were started as a subagent and have no Agent tool): stop and tell the human to start a new session that runs the orchestrator as the main thread. Don't do the work yourself instead.
+- **Can only push the session branch** (typical for Claude Code cloud/app sessions, branch `claude/...`): specs, ADR drafts and reviews need no push, so batch them as normal. Limit implementation to **one** `agent-ready` issue per session: the implementer works on the session branch and opens the PR from it. Report the next issue to start in a new session.
+- **Nothing is `needs-spec` or `agent-ready`** in the milestone: list unlabelled issues and recommend labels. Don't invent work.
 
 ## Flag for human review
 

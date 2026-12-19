@@ -4,9 +4,11 @@
 
 `.claude/agents/orchestrator.md` (Opus) coordinates the other roles for the active milestone. Ways to start it:
 
+The orchestrator must be the **main session**, because it has to be able to start the other agents.
+
 - **Terminal:** `claude --agent orchestrator`, then e.g. "Run the next batch for P1".
-- **Any Claude Code session (desktop, web, VS Code):** ask "Use the orchestrator agent to run the next batch for P1". Subagents can start their own subagents (up to 3 levels), so this works too.
-- **Default for this repo:** `{ "agent": "orchestrator" }` in `.claude/settings.json` makes every session the orchestrator. Usually not what you want.
+- **Claude Code app / cloud session:** first message: `Act as the orchestrator defined in .claude/agents/orchestrator.md and run the next batch for P1.` Don't say "use the orchestrator agent": that starts it as a subagent, and there it can't start the other agents.
+- **Cloud sessions can only push their own `claude/...` branch.** Specs and reviews batch fine, but implementation is one issue per session. The orchestrator reports which issue to start next.
 
 Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never merges, deploys or accepts ADRs. It can propose new specialist agents, but only as a PR for you to review.
 
