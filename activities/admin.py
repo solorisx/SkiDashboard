@@ -92,13 +92,22 @@ class StravaSyncSettingsAdmin(admin.ModelAdmin):
         "enable_scheduled_sync",
         "schedule_every_minutes",
         "enable_webhook_sync",
+        "last_success_at",
+        "consecutive_failures",
         "updated_at",
     )
+    readonly_fields = ("last_run_at", "last_success_at", "last_users_queued", "consecutive_failures", "last_error")
     fieldsets = (
         (
             "Scheduling",
             {
                 "fields": ("enable_scheduled_sync", "schedule_every_minutes"),
+            },
+        ),
+        (
+            "Last scheduled run",
+            {
+                "fields": ("last_run_at", "last_success_at", "last_users_queued", "consecutive_failures", "last_error"),
             },
         ),
         (

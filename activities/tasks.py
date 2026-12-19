@@ -5,6 +5,8 @@ from .activity_parser import sync_strava_activity
 from .models import Activity, StravaSyncSettings
 import logging
 from datetime import timedelta, datetime
+from django.db.models import F
+from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount
 
 from core.models import UserProfile
@@ -24,14 +26,55 @@ def iter_strava_users():
     return User.objects.filter(id__in=user_ids)
 
 
-def run_scheduled_strava_sync(manual=False):
-    settings_row = StravaSyncSettings.objects.first()
-    if not manual and (not settings_row or not settings_row.enable_scheduled_sync):
-        return "Scheduled sync disabled."
+# Beat fires scheduled_strava_sync every minute; the interval itself comes from StravaSyncSettings
+SCHEDULED_SYNC_LOCK_KEY = "strava-scheduled-sync-lock"
+# Spread per-user syncs so a sweep doesn't burst Strava's 15-minute API rate limit
+SCHEDULED_SYNC_USER_STAGGER_SECONDS = 10
+# Re-scan this far back past the last sync so activities whose import failed are picked up again
+SYNC_RECONCILE_OVERLAP = timedelta(days=3)
 
-    for user in iter_strava_users():
-        sync_user_activities_task.delay(user.id)
-    return "Triggered per-user sync."
+
+def run_scheduled_strava_sync(manual=False):
+    from django.core.cache import cache
+
+    settings_row = StravaSyncSettings.objects.first()
+    if not manual:
+        if not settings_row or not settings_row.enable_scheduled_sync:
+            return "Scheduled sync disabled."
+        interval = timedelta(minutes=settings_row.schedule_every_minutes)
+        if settings_row.last_run_at and timezone.now() - settings_row.last_run_at < interval:
+            return "Scheduled sync not due."
+
+    # Only one sweep at a time, even if beat ticks again or an admin triggers a manual run meanwhile
+    if not cache.add(SCHEDULED_SYNC_LOCK_KEY, True, timeout=300):
+        return "Scheduled sync already running."
+    try:
+        now = timezone.now()
+        if settings_row:
+            settings_row.last_run_at = now
+            settings_row.save(update_fields=["last_run_at"])
+        try:
+            queued = 0
+            for user in iter_strava_users():
+                sync_user_activities_task.apply_async(
+                    args=(user.id,), countdown=queued * SCHEDULED_SYNC_USER_STAGGER_SECONDS
+                )
+                queued += 1
+        except Exception as exc:
+            logger.error(f"Scheduled Strava sync failed: {exc}", exc_info=True)
+            if settings_row:
+                StravaSyncSettings.objects.filter(pk=settings_row.pk).update(
+                    consecutive_failures=F("consecutive_failures") + 1, last_error=f"{now:%Y-%m-%d %H:%M} {exc}"
+                )
+            raise
+        if settings_row:
+            StravaSyncSettings.objects.filter(pk=settings_row.pk).update(
+                last_success_at=timezone.now(), last_users_queued=queued, consecutive_failures=0, last_error=""
+            )
+        logger.info(f"Scheduled Strava sync queued {queued} users")
+        return f"Triggered per-user sync for {queued} users."
+    finally:
+        cache.delete(SCHEDULED_SYNC_LOCK_KEY)
 
 
 @shared_task(rate_limit="10/m")
@@ -81,7 +124,7 @@ def parse_strava_activities_task(user_id, all=False, update=False):
             after = datetime.now() - timedelta(days=max_days)
     else:
         if profile.last_strava_sync:
-            after = profile.last_strava_sync
+            after = profile.last_strava_sync - SYNC_RECONCILE_OVERLAP
         else:
             after = datetime.now() - timedelta(days=90)
 
@@ -91,7 +134,10 @@ def parse_strava_activities_task(user_id, all=False, update=False):
         if activity.type == "AlpineSki":
             try:
                 activity_id = activity.id
-                if update and Activity.objects.filter(user=user, strava_id=activity_id).exists():
+                exists = Activity.objects.filter(user=user, strava_id=activity_id).exists()
+                if exists and not update:
+                    continue  # already imported (e.g. inside the reconcile overlap window)
+                if update and exists:
                     activity_obj = Activity.objects.get(user=user, strava_id=activity_id)
                     if activity_obj.manually_modified:
                         if all:
@@ -108,7 +154,7 @@ def parse_strava_activities_task(user_id, all=False, update=False):
                 )
                 continue
 
-    UserProfile.objects.filter(user=user).update(last_strava_sync=datetime.now())
+    UserProfile.objects.filter(user=user).update(last_strava_sync=timezone.now())
 
 
 @shared_task

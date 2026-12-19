@@ -281,6 +281,13 @@ class StravaSyncSettings(models.Model):
 
     updated_at = models.DateTimeField(auto_now=True)
 
+    # Scheduled sync run status (written by activities.tasks.run_scheduled_strava_sync)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+    last_users_queued = models.PositiveIntegerField(default=0)
+    consecutive_failures = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+
     def __str__(self):
         return "Strava Sync Settings"
 
