@@ -46,6 +46,7 @@ def home(request):
 
 
 @staff_member_required
+@require_http_methods(["POST"])
 def initialize_ski_area_networks(request):
     init_networks(request)
     return HttpResponse("Ski area networks initialized.")
