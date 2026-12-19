@@ -411,7 +411,7 @@ python3 manage.py shell
 - **App module:** `activities` (defined in `activities/celery.py`)
 - **Broker:** Redis (`REDIS_URL`)
 - **Scheduled Tasks (Beat):** `CELERY_BEAT_SCHEDULE` in `core/settings.py`:
-  - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Run status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin
+  - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
 

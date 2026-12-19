@@ -55,6 +55,33 @@ class ScheduledStravaSyncTests(TestCase):
         self.assertEqual(result, "Scheduled sync not due.")
         queue.assert_not_called()
 
+    def test_interval_rounds_up_to_whole_ticks(self):
+        # 7 minutes rounds up to 10: not due at the 5-minute tick, due at the 10-minute one
+        self.row.schedule_every_minutes = 7
+        self.row.last_run_at = timezone.now() - timedelta(minutes=5)
+        self.row.save()
+        result, queue = self.run_sync()
+        self.assertEqual(result, "Scheduled sync not due.")
+        queue.assert_not_called()
+
+        self.row.last_run_at = timezone.now() - timedelta(minutes=9, seconds=50)
+        self.row.save()
+        _, queue = self.run_sync()
+        queue.assert_called_once()
+
+    def test_second_invocation_reads_fresh_settings_and_does_not_requeue(self):
+        _, first = self.run_sync()
+        first.assert_called_once()
+        result, second = self.run_sync()
+        self.assertEqual(result, "Scheduled sync not due.")
+        second.assert_not_called()
+
+    def test_lock_released_after_early_return(self):
+        self.row.enable_scheduled_sync = False
+        self.row.save()
+        self.run_sync()
+        self.assertFalse(cache.get(SCHEDULED_SYNC_LOCK_KEY))
+
     def test_interval_below_five_minutes_is_rejected(self):
         from django.core.exceptions import ValidationError
 
