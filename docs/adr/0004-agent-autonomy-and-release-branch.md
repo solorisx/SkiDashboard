@@ -1,9 +1,9 @@
 # ADR-0004: Agent autonomy, release branch and risk tiers
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-19, owner; all open questions resolved with the recommended option)
 - **Date:** 2026-12-19
 - **Milestone:** 2.0 (all phases)
-- **Issues:** #13, #16, #17 (the first orchestrator run that showed the problem)
+- **Issues:** #13, #16, #17 (the first orchestrator run that showed the problem); rollout #67; staging #68
 
 ## Context
 
@@ -27,7 +27,7 @@ Agents (the orchestrator) merge into `develop` after AI review and green CI. The
 ### C: Agents merge straight to `main` with auto-deploy
 The fewest steps, but nobody looks before production. Rejected for an app that holds user data and payments.
 
-## Decision (proposed)
+## Decision
 
 **B**, with the following parts.
 
@@ -36,7 +36,7 @@ The fewest steps, but nobody looks before production. Rejected for an app that h
 | Branch | Who merges | Requires | Deploys to |
 |---|---|---|---|
 | `main` | Owner only | Release PR from `develop`, CI green, owner approval | Production (Railway) |
-| `develop` | Orchestrator | PR, CI green, AI review verdict "approve", no open blocker, not Tier 2 | Optional staging environment on Railway |
+| `develop` | Orchestrator | PR, CI green, AI review verdict "approve", no open blocker, not Tier 2 | Staging environment on Railway (#68) |
 | `claude/...`, `dependabot/...` | n/a | n/a | n/a |
 
 - All agent PRs and Dependabot PRs target `develop` (`target-branch: develop` in `.github/dependabot.yml`).
@@ -48,8 +48,8 @@ The fewest steps, but nobody looks before production. Rejected for an app that h
 | Tier | Examples | Spec | Code review | Merge to `develop` |
 |---|---|---|---|---|
 | **0 Routine** | Bug fixes, tests, docs, refactors in scope, patch/minor deps, Actions bumps | Architect | Sonnet reviewer | Orchestrator |
-| **1 Sensitive** | Auth, permissions, CSRF, webhooks, privacy, payments **code**, additive migrations covered by an Accepted ADR | Architect + **Opus spec review** | **Opus** reviewer | Orchestrator, listed first in the release summary |
-| **2 Major** | Accepting an ADR; destructive or data-rewriting migrations; deleting user data; infra/CI/deploy/secrets/GitHub/Railway settings; major dependency or Python upgrades; anything that costs money or touches external accounts (Strava/Polar apps, email); product policy (pricing, free tier, data retention); scope outside the milestone | Architect + Opus review, then **owner** | Opus | **Owner approval needed** (`needs-human`) |
+| **1 Sensitive** | Per-view permission and ownership checks, CSRF, webhooks, privacy, additive migrations covered by an Accepted ADR | Architect + **Opus spec review** | **Opus** reviewer | Orchestrator, after a **12 h veto window** (owner can add `hold`); listed first in the release summary |
+| **2 Major** | **Payments** code; **auth** (login, sessions, signup, the permissions model); accepting an ADR; destructive or data-rewriting migrations; deleting user data; infra/CI/deploy/secrets/GitHub/Railway settings; major dependency or Python upgrades; anything that costs money or touches external accounts (Strava/Polar apps, email); product policy (pricing, free tier, data retention); scope outside the milestone | Architect + Opus review, then **owner** | Opus | **Owner approval needed** (`needs-human`) |
 
 - **Product questions with a reversible answer:** the architect states a default, the spec reviewer checks it, and the orchestrator proceeds and records it in the decision log. The owner can override at release review. Only Tier 2 policy questions block.
 - **Escalation stays:** a reviewer blocker still open after 2 fix rounds, or an agent failing the same item twice, goes to the owner.
@@ -78,22 +78,20 @@ Optional: a scheduled task runs the orchestrator (for example nightly), so the o
   - The `develop` ruleset must **not** turn on "require extra approval for unattributed changes". The `main` ruleset has it on, and that is what blocks agent-pushed PRs today; on `develop` it would block every agent merge.
   - Put the CI checks (`Lint & format`, `Dependency audit`, `Tests`) in the required status checks of both rulesets. The current `main` ruleset requires checks but lists none (see #38).
   - Make CI run on PRs to `develop`.
-  - Optionally add a Railway staging service that deploys `develop`. This costs money.
+  - Set up the Railway staging environment that deploys `develop` (#68). It must never call Strava automatically.
 - **Accepted risk: agents share the owner's GitHub identity.** Agents act with the owner's token, so GitHub can't tell agent from owner. Owner-only merges to `main` are therefore enforced by the orchestrator's rules, not by GitHub. The owner accepted this risk on 2026-12-19 (review of #65). Revisit it if agents ever get broader access; the fix is a separate identity (a bot account or the Claude GitHub App) and a `main` ruleset that only the owner can merge under.
-- **Files to update once accepted** (one Tier 2 follow-up issue):
+- **Files to update** (#67, Tier 2):
   - Rewrite `.claude/agents/orchestrator.md` with the tier table, merge rules, log and release summary, and child sessions.
   - Update `docs/agents.md`, the "Slopelog 2.0 Workflow" and "Git Workflow" sections of `CLAUDE.md`, the roadmap rule "Every PR ... passes CI", `.github/dependabot.yml` (`target-branch`) and `.github/workflows/ci.yml` (run on `develop`).
   - Add `tier:0`, `tier:1`, `tier:2` and `hold` labels.
 - **Easier:** about 80–90 % of items need no owner action; the owner's review moves to one release PR, with a staging check if there is one.
 - **Harder:** `develop` can drift from `main`, so release often. A wrong AI merge reaches `develop`, but only reaches production after owner review, and reverting on `develop` is cheap.
 
-## Open questions
+## Resolved questions
 
-1. Branch name: `develop` (recommended) or `release`?
-2. Staging environment on Railway: yes (recommended, small cost) or no (owner tests from the release PR only)?
-3. Release cadence: per milestone, weekly, or both (recommended: weekly while `develop` is ahead, plus at milestone end)?
-4. **Tier 1 visibility (must be settled before Accepted).** Payments, auth and webhook code in Tier 1 reaches `develop` before the owner sees it, and it is easy to miss in a large release PR. Options:
-   - (a) Move **payments and auth** (login, sessions, permissions model) to Tier 2. Webhooks, CSRF and per-view ownership checks stay in Tier 1.
-   - (b) Keep them in Tier 1, but give every Tier 1 merge a default **12 h veto window**. The orchestrator posts the PR link and the Opus review in the run log and merges after 12 h unless the owner adds `hold`.
-   - (c) Both.
-   - Recommendation: **(c)**. Payments and auth changes are rare, so Tier 2 costs little there. The veto window covers the more frequent webhook and ownership fixes without the owner having to act.
+Accepted by the owner on 2026-12-19, each with the recommended option:
+
+1. **Branch name:** `develop`.
+2. **Staging:** yes, on Railway, as its own issue (#68). Constraint from the owner: staging makes no Strava call unless someone triggers it by hand. So staging has no `beat` service and a code-level switch for automatic Strava calls. The webhook endpoint stays on but fails closed. Staging uses a separate Strava API app and a fresh database, never a copy of production.
+3. **Release cadence:** weekly while `develop` is ahead of `main`, plus at the end of each milestone.
+4. **Tier 1 visibility:** both. Payments and auth are Tier 2, and every Tier 1 merge waits a 12 h veto window.
