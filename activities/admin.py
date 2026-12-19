@@ -92,13 +92,26 @@ class StravaSyncSettingsAdmin(admin.ModelAdmin):
         "enable_scheduled_sync",
         "schedule_every_minutes",
         "enable_webhook_sync",
+        "last_success_at",
+        "consecutive_failures",
         "updated_at",
     )
+    readonly_fields = ("last_run_at", "last_success_at", "last_users_queued", "consecutive_failures", "last_error")
     fieldsets = (
         (
             "Scheduling",
             {
                 "fields": ("enable_scheduled_sync", "schedule_every_minutes"),
+            },
+        ),
+        (
+            "Last scheduled dispatch",
+            {
+                "description": (
+                    "Whether the scheduled sweep queued each user's sync. It does not show whether those syncs "
+                    "succeeded: per-user errors (expired Strava tokens, API or import failures) are in the worker logs."
+                ),
+                "fields": ("last_run_at", "last_success_at", "last_users_queued", "consecutive_failures", "last_error"),
             },
         ),
         (

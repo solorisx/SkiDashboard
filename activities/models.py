@@ -266,7 +266,9 @@ class StravaSyncSettings(models.Model):
     # Singleton-ish: keep one row; enforce in admin/migrations or via get_solo()
     enable_scheduled_sync = models.BooleanField(default=False)
     schedule_every_minutes = models.PositiveIntegerField(
-        default=15, validators=[MinValueValidator(1), MaxValueValidator(1440)]
+        default=15,
+        validators=[MinValueValidator(5), MaxValueValidator(1440)],
+        help_text="Minutes between scheduled syncs (5–1440). Checked every 5 minutes, so it rounds up to a multiple of 5.",
     )
 
     enable_webhook_sync = models.BooleanField(default=False)
@@ -280,6 +282,18 @@ class StravaSyncSettings(models.Model):
     )
 
     updated_at = models.DateTimeField(auto_now=True)
+
+    # Scheduled sync dispatch status (written by activities.tasks.run_scheduled_strava_sync). This tracks whether
+    # the per-user sync tasks were queued, not whether each user's sync then succeeded.
+    last_run_at = models.DateTimeField(null=True, blank=True, verbose_name="Last dispatch started")
+    last_success_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="Last dispatch completed", help_text="All per-user syncs were queued."
+    )
+    last_users_queued = models.PositiveIntegerField(default=0, verbose_name="Users queued in last dispatch")
+    consecutive_failures = models.PositiveIntegerField(
+        default=0, verbose_name="Consecutive dispatch failures", help_text="Failures to queue the per-user syncs."
+    )
+    last_error = models.TextField(blank=True, verbose_name="Last dispatch error")
 
     def __str__(self):
         return "Strava Sync Settings"

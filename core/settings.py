@@ -120,6 +120,10 @@ SOCIALACCOUNT_AUTO_SIGNUP = True
 # no account) and a tighter signup rate limit than allauth's default of 20/m/ip.
 ACCOUNT_SIGNUP_FORM_HONEYPOT_FIELD = "website"
 ACCOUNT_RATE_LIMITS = {"signup": "5/h/ip"}
+# Optional Cloudflare Turnstile bot check on signup; disabled unless both keys are set
+TURNSTILE_SITE_KEY = os.getenv("TURNSTILE_SITE_KEY", "")
+TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "")
+ACCOUNT_FORMS = {"signup": "core.signup_forms.TurnstileSignupForm"}
 # Accounts that never verified their email, never linked Strava and have no activities are
 # removed after this many days (core.tasks.purge_unverified_users).
 UNVERIFIED_USER_RETENTION_DAYS = int(os.getenv("UNVERIFIED_USER_RETENTION_DAYS", 7))
@@ -404,6 +408,9 @@ broker_connection_retry_on_startup = True
 
 from celery.schedules import crontab
 
+# How often beat checks whether a scheduled Strava sync is due (sync interval granularity)
+STRAVA_SYNC_TICK_SECONDS = 300
+
 CELERY_BEAT_SCHEDULE = {
     "premium-expiry-reminders": {
         "task": "core.tasks.send_premium_expiry_reminders",
@@ -412,6 +419,12 @@ CELERY_BEAT_SCHEDULE = {
     "purge-unverified-users": {
         "task": "core.tasks.purge_unverified_users",
         "schedule": crontab(hour=3, minute=17),
+    },
+    # Ticks every STRAVA_SYNC_TICK_SECONDS; enable_scheduled_sync and schedule_every_minutes in
+    # StravaSyncSettings decide whether a sweep actually runs, so admins can change them without restarting beat
+    "strava-scheduled-sync": {
+        "task": "activities.tasks.scheduled_strava_sync",
+        "schedule": float(STRAVA_SYNC_TICK_SECONDS),
     },
 }
 

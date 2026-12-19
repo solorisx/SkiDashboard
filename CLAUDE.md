@@ -401,6 +401,7 @@ python3 manage.py shell
 - `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`
 
 **Optional:**
+- `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)
 - `ENABLE_SILK` — `true` to enable Django Silk profiling
 - `LOG_LEVEL` — `DEBUG`, `INFO`, `WARNING`, `ERROR`
 - `LOG_FORMATTER` — `verbose` or `json`
@@ -409,7 +410,10 @@ python3 manage.py shell
 
 - **App module:** `activities` (defined in `activities/celery.py`)
 - **Broker:** Redis (`REDIS_URL`)
-- **Scheduled Tasks (Beat):** Strava sync (configurable interval from `StravaSyncSettings`), badge recalculation, cache cleanup
+- **Scheduled Tasks (Beat):** `CELERY_BEAT_SCHEDULE` in `core/settings.py`:
+  - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
+  - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC
+  - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
 
 **Command reference:**
 ```bash
@@ -502,7 +506,7 @@ ENABLE_SILK=True  # in .env
 ## Security
 
 - Email-based authentication (no username/password login)
-- Spam signup protection: allauth honeypot field (`website`), signup rate limit `5/h/ip` (client IP taken from the proxy-appended `X-Forwarded-For` entry), and a daily `core.tasks.purge_unverified_users` task that deletes accounts older than `UNVERIFIED_USER_RETENTION_DAYS` (default 7) with no verified email, no Strava link and no activities
+- Spam signup protection: optional Cloudflare Turnstile check (`core/signup_forms.py`, fails open only if Cloudflare is unreachable), allauth honeypot field (`website`), signup rate limit `5/h/ip` (client IP taken from the proxy-appended `X-Forwarded-For` entry), and a daily `core.tasks.purge_unverified_users` task that deletes accounts older than `UNVERIFIED_USER_RETENTION_DAYS` (default 7) with no verified email, no Strava link and no activities
 - OAuth with Strava (django-allauth)
 - CSRF protection enabled
 - Proxy SSL headers for HTTPS
