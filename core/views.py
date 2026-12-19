@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import pytz
 from django.shortcuts import render, redirect
 from django.http import HttpResponse
 from activities.models import LiftRide, Lap, PisteRide
@@ -233,6 +234,41 @@ def _parse_int_id(value):
     return int(value)
 
 
+def _is_blank(value):
+    """True for the "not supplied" markers: absent (None) or an empty string."""
+    return value is None or (isinstance(value, str) and value == "")
+
+
+def _parse_hhmm(value):
+    """Parse an "HH:MM" string into a time; raises ValueError for anything else."""
+    if not isinstance(value, str):
+        raise ValueError("timestamp must be a string")
+    return datetime.strptime(value, "%H:%M").time()
+
+
+def _parse_uphill(value):
+    """Accept JSON booleans and the strings "true"/"false" (any case); raises ValueError otherwise."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    raise ValueError("invalid uphill value")
+
+
+def _local_time_to_utc(activity, time_of_day):
+    """Combine the activity's (UTC) date with a local time of day and convert it to UTC.
+
+    Uses the activity's timezone when set and valid, otherwise treats the time as UTC.
+    """
+    naive_dt = datetime.combine(activity.start_time.date(), time_of_day)
+    if activity.timezone:
+        try:
+            return pytz.timezone(activity.timezone).localize(naive_dt).astimezone(pytz.UTC)
+        except Exception as e:
+            logger.error(f"Error converting timestamp to timezone: {e}")
+    return pytz.UTC.localize(naive_dt)
+
+
 @require_http_methods(["POST", "PATCH", "DELETE"])
 @login_required
 def lift_ride_api(request, lift_ride_id=None):
@@ -264,22 +300,40 @@ def lift_ride_api(request, lift_ride_id=None):
 
     elif request.method == "PATCH":
         logger.debug("Received PATCH data: %s", request.body)
-        # Validate every reference before assigning or saving anything.
-        aerialway = None
-        if data.get("aerialway") is not None:
+        # Parse and validate every field before looking anything up, assigning or saving.
+        # Absent, null and "" all mean "leave unchanged".
+        aerialway_id = None
+        if not _is_blank(data.get("aerialway")):
             try:
                 aerialway_id = _parse_int_id(data["aerialway"])
             except (TypeError, ValueError):
                 return JsonResponse({"error": "Invalid aerialway id."}, status=400)
-            aerialway = Aerialway.objects.filter(id=aerialway_id).first()
-            if not aerialway:
-                return JsonResponse({"error": "Aerialway not found."}, status=404)
-        target_lap_id = None
-        if data.get("lap") is not None:
+        requested_lap_id = None
+        if not _is_blank(data.get("lap")):
             try:
                 requested_lap_id = _parse_int_id(data["lap"])
             except (TypeError, ValueError):
                 return JsonResponse({"error": "Invalid lap id."}, status=400)
+        time_of_day = None
+        if not _is_blank(data.get("timestamp")):
+            try:
+                time_of_day = _parse_hhmm(data["timestamp"])
+            except ValueError:
+                return JsonResponse({"error": "Invalid timestamp, expected HH:MM."}, status=400)
+        uphill = None
+        if not _is_blank(data.get("uphill")):
+            try:
+                uphill = _parse_uphill(data["uphill"])
+            except ValueError:
+                return JsonResponse({"error": "Invalid uphill value."}, status=400)
+
+        aerialway = None
+        if aerialway_id is not None:
+            aerialway = Aerialway.objects.filter(id=aerialway_id).first()
+            if not aerialway:
+                return JsonResponse({"error": "Aerialway not found."}, status=404)
+        target_lap_id = None
+        if requested_lap_id is not None:
             # Same-activity moves only; foreign and missing laps get an identical response.
             target_lap = Lap.objects.filter(
                 id=requested_lap_id,
@@ -289,41 +343,15 @@ def lift_ride_api(request, lift_ride_id=None):
             if not target_lap:
                 return JsonResponse({"error": "Lap not found or does not belong to this activity."}, status=404)
             target_lap_id = target_lap.id
+
         if aerialway:
             lift_ride.aerialway = aerialway
-        if data.get("timestamp"):
-            activity = lift_ride.lap.activity
-            activity_date = activity.start_time.date()
-            time_str = data["timestamp"]
-
-            # Create naive datetime from the date and time
-            naive_dt = datetime.strptime(f"{activity_date} {time_str}", "%Y-%m-%d %H:%M")
-
-            # Convert to timezone-aware datetime in activity's local timezone, then to UTC
-            if activity.timezone:
-                import pytz
-
-                try:
-                    local_tz = pytz.timezone(activity.timezone)
-                    # Localize to activity's timezone
-                    local_dt = local_tz.localize(naive_dt)
-                    # Convert to UTC
-                    lift_ride.timestamp = local_dt.astimezone(pytz.UTC)
-                except Exception as e:
-                    logger.error(f"Error converting timestamp to timezone: {e}")
-                    # Fallback to UTC if timezone conversion fails
-                    from django.utils import timezone as django_tz
-
-                    lift_ride.timestamp = django_tz.make_aware(naive_dt, pytz.UTC)
-            else:
-                # No timezone info, assume UTC
-                from django.utils import timezone as django_tz
-
-                lift_ride.timestamp = django_tz.make_aware(naive_dt, pytz.UTC)
+        if time_of_day is not None:
+            lift_ride.timestamp = _local_time_to_utc(lift_ride.lap.activity, time_of_day)
         if target_lap_id:
             lift_ride.lap_id = target_lap_id
-        if data.get("uphill"):
-            lift_ride.uphill = str(data["uphill"]).lower() == "true"
+        if uphill is not None:
+            lift_ride.uphill = uphill
         lift_ride.save()
         # Mark activity as manually modified
         activity = lift_ride.lap.activity
@@ -333,54 +361,43 @@ def lift_ride_api(request, lift_ride_id=None):
 
     elif request.method == "POST":
         logger.debug("Received lift ride data: %s", data)
-        if data.get("aerialway") and data.get("lap") and data.get("timestamp") and data.get("uphill"):
-            aerialway = Aerialway.objects.filter(id=data["aerialway"]).first()
-            if not aerialway:
-                return JsonResponse({"error": "Aerialway not found."}, status=404)
-            lap = Lap.objects.filter(id=data["lap"], activity__user=request.user).first()
-            if not lap:
-                return JsonResponse({"error": "Lap not found or does not belong to user."}, status=404)
+        required = ("aerialway", "lap", "timestamp", "uphill")
+        missing = [name for name in required if _is_blank(data.get(name))]
+        if missing:
+            return JsonResponse({"error": f"Missing required field(s): {', '.join(missing)}."}, status=400)
 
-            activity = lap.activity
-            time_str = data["timestamp"]
-            activity_date = activity.start_time.date()
+        try:
+            aerialway_id = _parse_int_id(data["aerialway"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Invalid aerialway id."}, status=400)
+        try:
+            lap_id = _parse_int_id(data["lap"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Invalid lap id."}, status=400)
+        try:
+            time_of_day = _parse_hhmm(data["timestamp"])
+        except ValueError:
+            return JsonResponse({"error": "Invalid timestamp, expected HH:MM."}, status=400)
+        try:
+            uphill = _parse_uphill(data["uphill"])
+        except ValueError:
+            return JsonResponse({"error": "Invalid uphill value."}, status=400)
 
-            # Create naive datetime from the date and time
-            naive_dt = datetime.strptime(f"{activity_date} {time_str}", "%Y-%m-%d %H:%M")
+        aerialway = Aerialway.objects.filter(id=aerialway_id).first()
+        if not aerialway:
+            return JsonResponse({"error": "Aerialway not found."}, status=404)
+        lap = Lap.objects.filter(id=lap_id, activity__user=request.user).first()
+        if not lap:
+            return JsonResponse({"error": "Lap not found or does not belong to user."}, status=404)
 
-            # Convert to timezone-aware datetime in activity's local timezone, then to UTC
-            if activity.timezone:
-                import pytz
-
-                try:
-                    local_tz = pytz.timezone(activity.timezone)
-                    # Localize to activity's timezone
-                    local_dt = local_tz.localize(naive_dt)
-                    # Convert to UTC for storage
-                    utc_dt = local_dt.astimezone(pytz.UTC)
-                except Exception as e:
-                    logger.error(f"Error converting timestamp to timezone: {e}")
-                    # Fallback to UTC if timezone conversion fails
-                    from django.utils import timezone as django_tz
-
-                    utc_dt = django_tz.make_aware(naive_dt, pytz.UTC)
-            else:
-                # No timezone info, assume UTC
-                from django.utils import timezone as django_tz
-
-                utc_dt = django_tz.make_aware(naive_dt, pytz.UTC)
-
-            uphill = str(data["uphill"]).lower() == "true"
-            lift_ride = LiftRide.objects.create(aerialway=aerialway, timestamp=utc_dt, lap=lap, uphill=uphill)
-            lift_ride.save()
-            # Mark activity as manually modified
-            activity.manually_modified = True
-            activity.save(update_fields=["manually_modified"])
-            activity.set_num_lift_rides()
-            return HttpResponse(status=201)
-
-        else:
-            return HttpResponse(status=400)
+        activity = lap.activity
+        utc_dt = _local_time_to_utc(activity, time_of_day)
+        LiftRide.objects.create(aerialway=aerialway, timestamp=utc_dt, lap=lap, uphill=uphill)
+        # Mark activity as manually modified
+        activity.manually_modified = True
+        activity.save(update_fields=["manually_modified"])
+        activity.set_num_lift_rides()
+        return HttpResponse(status=201)
 
 
 @require_http_methods(["DELETE"])
