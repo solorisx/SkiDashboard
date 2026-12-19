@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-An ADR records one decision: the context, the options considered, the choice and its consequences. Copy `0000-template.md`, take the next number and open a PR.
+An ADR records one decision: the context, the options considered, the choice and its consequences. Copy `0000-template.md`, take the next number and open a PR. Keep it to about 60 lines and record the decision only (see "ADRs" in `docs/agents.md`).
 
 Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded by ADR-XXXX`. Accepted ADRs aren't edited. Write a new one that supersedes them instead.
 

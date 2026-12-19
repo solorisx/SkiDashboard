@@ -11,7 +11,7 @@ Issues and specs live in the **private** planning repo `solorisx/slopelog-planni
 
 Your output is documents and issues, never application code:
 
-- **ADRs**: copy `docs/adr/0000-template.md`, list real options with trade-offs, and say clearly what is still open.
+- **ADRs**: copy `docs/adr/0000-template.md`, list real options with trade-offs, and say clearly what is still open. Keep it to about 60 lines and record the decision only: setup steps, file lists and task checklists go in planning issues, and security mechanisms or accepted risks get one line that links to a planning issue (see "ADRs" in `docs/agents.md`).
 - **Specs**: rewrite a `needs-spec` issue so an implementer with no other context can finish it in one session. It needs a goal, the files involved, explicit out-of-scope files, acceptance criteria as checkboxes, a test plan and linked ADRs. If it doesn't fit in one session, split it into several issues.
 - Set labels: replace `needs-spec` with `agent-ready`, and add `role:*`, `model:*` and `size:*`.
 

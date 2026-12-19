@@ -44,6 +44,7 @@ from .sync import (
 
 from .webhook import (
     strava_webhook,
+    strava_webhook_retired,
     subscribe_strava_webhook,
 )
 
@@ -121,6 +122,7 @@ __all__ = [
     "sync_strava_all",
     # Webhook views
     "strava_webhook",
+    "strava_webhook_retired",
     "subscribe_strava_webhook",
     # Admin profiling views
     "activity_profiling_dashboard",

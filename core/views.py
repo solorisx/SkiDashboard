@@ -46,6 +46,7 @@ def home(request):
 
 
 @staff_member_required
+@require_http_methods(["POST"])
 def initialize_ski_area_networks(request):
     init_networks(request)
     return HttpResponse("Ski area networks initialized.")
@@ -223,14 +224,34 @@ def toggle_dark_mode(request):
     return JsonResponse({"dark_mode": profile.dark_mode})
 
 
+def _parse_int_id(value):
+    """Parse a client-supplied id; raises TypeError/ValueError for anything that isn't an integer."""
+    if isinstance(value, (bool, float)):
+        raise TypeError("id must be an integer")
+    if not value:
+        raise ValueError("id must not be empty")
+    return int(value)
+
+
 @require_http_methods(["POST", "PATCH", "DELETE"])
 @login_required
 def lift_ride_api(request, lift_ride_id=None):
     """API endpoint to get, delete, or modify a lift ride by ID."""
+    if request.method in ("PATCH", "DELETE") and not lift_ride_id:
+        return JsonResponse({"error": "Lift ride id is required."}, status=400)
     if lift_ride_id:
         lift_ride = LiftRide.objects.filter(id=lift_ride_id, lap__activity__user=request.user).first()
         if not lift_ride:
             return JsonResponse({"error": "Lift ride not found or does not belong to user."}, status=404)
+
+    data = None
+    if request.method in ("PATCH", "POST"):
+        try:
+            data = json.loads(request.body)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Request body must be a JSON object."}, status=400)
 
     if request.method == "DELETE":
         # Mark activity as manually modified
@@ -243,11 +264,32 @@ def lift_ride_api(request, lift_ride_id=None):
 
     elif request.method == "PATCH":
         logger.debug("Received PATCH data: %s", request.body)
-        data = json.loads(request.body)
-        if data.get("aerialway"):
-            aerialway = Aerialway.objects.filter(id=data["aerialway"]).first()
+        # Validate every reference before assigning or saving anything.
+        aerialway = None
+        if data.get("aerialway") is not None:
+            try:
+                aerialway_id = _parse_int_id(data["aerialway"])
+            except (TypeError, ValueError):
+                return JsonResponse({"error": "Invalid aerialway id."}, status=400)
+            aerialway = Aerialway.objects.filter(id=aerialway_id).first()
             if not aerialway:
                 return JsonResponse({"error": "Aerialway not found."}, status=404)
+        target_lap_id = None
+        if data.get("lap") is not None:
+            try:
+                requested_lap_id = _parse_int_id(data["lap"])
+            except (TypeError, ValueError):
+                return JsonResponse({"error": "Invalid lap id."}, status=400)
+            # Same-activity moves only; foreign and missing laps get an identical response.
+            target_lap = Lap.objects.filter(
+                id=requested_lap_id,
+                activity_id=lift_ride.lap.activity_id,
+                activity__user=request.user,
+            ).first()
+            if not target_lap:
+                return JsonResponse({"error": "Lap not found or does not belong to this activity."}, status=404)
+            target_lap_id = target_lap.id
+        if aerialway:
             lift_ride.aerialway = aerialway
         if data.get("timestamp"):
             activity = lift_ride.lap.activity
@@ -278,8 +320,8 @@ def lift_ride_api(request, lift_ride_id=None):
                 from django.utils import timezone as django_tz
 
                 lift_ride.timestamp = django_tz.make_aware(naive_dt, pytz.UTC)
-        if data.get("lap"):
-            lift_ride.lap_id = int(data["lap"])
+        if target_lap_id:
+            lift_ride.lap_id = target_lap_id
         if data.get("uphill"):
             lift_ride.uphill = str(data["uphill"]).lower() == "true"
         lift_ride.save()
@@ -290,7 +332,6 @@ def lift_ride_api(request, lift_ride_id=None):
         return HttpResponse(status=204)
 
     elif request.method == "POST":
-        data = json.loads(request.body)
         logger.debug("Received lift ride data: %s", data)
         if data.get("aerialway") and data.get("lap") and data.get("timestamp") and data.get("uphill"):
             aerialway = Aerialway.objects.filter(id=data["aerialway"]).first()
