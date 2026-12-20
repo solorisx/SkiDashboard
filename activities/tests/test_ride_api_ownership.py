@@ -230,7 +230,7 @@ class LiftRideApiInputTests(RideApiFixtureMixin, TestCase):
     """Input validation for the lift-ride API."""
 
     BAD_IDS = ("abc", [1], {}, True, 1.5)
-    BAD_TIMES = ("25:00", "10", "abc", 1000, ["10:00"], "1:2", "01:2", "1:02", "\u0661\u0660:\u0660\u0660")
+    BAD_TIMES = ("25:00", "10", "abc", 1000, ["10:00"], "24:00", "1:2", "01:2", "1:02", "\u0661\u0660:\u0660\u0660")
 
     def post(self, **overrides):
         body = {
@@ -265,10 +265,12 @@ class LiftRideApiInputTests(RideApiFixtureMixin, TestCase):
                 self.assertEqual(LiftRide.objects.count(), before)
 
     def test_post_zero_padded_timestamp_accepted(self):
-        resp = self.post(timestamp="09:05")
-        self.assertEqual(resp.status_code, 201)
-        ride = LiftRide.objects.filter(lap=self.alice_lap_1a).latest("id")
-        self.assertEqual((ride.timestamp.hour, ride.timestamp.minute), (9, 5))
+        for value, expected in (("09:05", (9, 5)), ("23:59", (23, 59))):
+            with self.subTest(value=value):
+                resp = self.post(timestamp=value, lap=self.none_tz_lap.id)
+                self.assertEqual(resp.status_code, 201)
+                ride = LiftRide.objects.filter(lap=self.none_tz_lap).latest("id")
+                self.assertEqual(ride.timestamp, datetime(2025, 1, 15, *expected, tzinfo=dt_timezone.utc))
 
     def test_post_bad_uphill_rejected(self):
         before = LiftRide.objects.count()
