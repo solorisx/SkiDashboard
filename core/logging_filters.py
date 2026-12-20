@@ -3,7 +3,12 @@ import logging
 from django.conf import settings
 
 REDACTED = "[redacted]"
-_SECRET_SETTINGS = ("STRAVA_WEBHOOK_PATH_TOKEN", "STRAVA_VERIFY_TOKEN", "STRAVA_WEBHOOK_SIGNING_SECRET")
+_SECRET_SETTINGS = (
+    "STRAVA_WEBHOOK_PATH_TOKEN",
+    "STRAVA_VERIFY_TOKEN",
+    "STRAVA_WEBHOOK_SIGNING_SECRET",
+    "BUYMEACOFFEE_WEBHOOK_SECRET",
+)
 
 
 class RedactSecretsFilter(logging.Filter):
