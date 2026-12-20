@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,9 @@ def hit(action, user):
     """Check and consume one allowance for ``user``. Staff are never throttled; cache errors fail open."""
     if getattr(user, "is_staff", False):
         return RateLimitResult(True)
+    if action not in settings.USER_ACTION_RATE_LIMITS:
+        # A programming error, not a cache error: never fail open on it.
+        raise ImproperlyConfigured(f"Unknown rate limit action: {action!r}")
     bumped = []
     try:
         now = time.time()
@@ -88,8 +92,13 @@ def refund(result):
     for key, timeout in result.keys:
         try:
             value = cache.get(key)
-            if value is not None:
-                cache.set(key, max(value - 1, 0), timeout)
+            if value is None:
+                continue
+            if value <= 1:
+                # Delete rather than store 0, so the next hit goes through the atomic ``add`` again.
+                cache.delete(key)
+            else:
+                cache.set(key, value - 1, timeout)
         except Exception:
             logger.warning("Rate limit refund failed", exc_info=True)
 

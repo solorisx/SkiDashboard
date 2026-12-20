@@ -9,6 +9,7 @@ from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
 from django.core.cache import cache
+from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -86,15 +87,27 @@ class HelperTests(ClockMixin, TestCase):
         result = hit("strava_sync", self.user)
         self.assertFalse(hit("strava_sync", self.user).allowed)
         refund(result)
-        self.assertEqual(cache.get(rl_key("strava_sync", self.user, WINDOW)), 0)
-        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 0)
+        self.assertIsNone(cache.get(rl_key("strava_sync", self.user, WINDOW)))
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), None)
         self.assertTrue(hit("strava_sync", self.user).allowed)
+
+    def test_refund_deletes_the_key_so_next_hit_uses_add(self):
+        key = rl_key("strava_sync", self.user, WINDOW)
+        refund(hit("strava_sync", self.user))
+        self.assertIsNone(cache.get(key))
+        with mock.patch("django.core.cache.backends.db.DatabaseCache.add", return_value=True) as add:
+            self.assertTrue(hit("strava_sync", self.user).allowed)
+        self.assertIn(cache.make_key(key), [cache.make_key(c.args[0]) for c in add.call_args_list])
+
+    def test_unknown_action_raises_instead_of_failing_open(self):
+        with self.assertRaises(ImproperlyConfigured):
+            hit("no_such_action", self.user)
 
     def test_refund_never_goes_below_zero(self):
         result = hit("strava_sync", self.user)
         refund(result)
         refund(result)
-        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 0)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), None)
 
     def test_counters_keep_their_own_expiry(self):
         seconds_to_day_end = (int(PINNED // DAY) + 1) * DAY - PINNED
@@ -130,7 +143,7 @@ class HelperTests(ClockMixin, TestCase):
 
         self.assertFalse(result.allowed)
         self.assertGreater(result.retry_after, 0)
-        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), 0)  # undone
+        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), None)  # undone
         self.assertEqual(cache.get(daily_key), 30)  # the other request's hit stays
 
     def test_staff_are_never_throttled_and_touch_no_cache(self):
@@ -318,7 +331,7 @@ class ReprocessTests(ViewBase):
         self.mocks["parse_activity"].side_effect = Exception("broker down")
         self.post(activity)
         self.assertIsNone(cache.get(self.dedup_key(activity)))
-        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), 0)
+        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), None)
 
     def test_other_users_activity_is_404_and_uses_nothing(self):
         other = User.objects.create_user("other", "other@example.com", "pw")

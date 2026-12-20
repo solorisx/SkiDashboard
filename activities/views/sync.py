@@ -158,6 +158,13 @@ def sync_strava_all(request):
         return HttpResponse(f"Error syncing Strava activities: {e}")
 
 
+def _release_dedup_key(user, key):
+    try:
+        cache.delete(key)
+    except Exception:
+        logger.warning("Could not release reprocess de-duplication key for user %s", user.id)
+
+
 @login_required
 @require_POST
 def reprocess_activity(request, activity_id, background=True):
@@ -171,13 +178,18 @@ def reprocess_activity(request, activity_id, background=True):
     # Per-activity de-duplication, shared across processes through the cache (uses up no allowance)
     dedup_key = f"zz-reprocess:{request.user.id}:{activity.strava_id}"
     timeout = int(os.getenv("REPROCESSING_TIMEOUT", 300))  # Default to 5 minutes
-    if not cache.add(dedup_key, 1, timeout=timeout):
+    try:
+        newly_queued = cache.add(dedup_key, 1, timeout=timeout)
+    except Exception:
+        logger.warning("Reprocess de-duplication unavailable for user %s; allowing", request.user.id)
+        newly_queued = True
+    if not newly_queued:
         messages.info(request, f"Activity '{activity.name}' is already queued for reprocessing.")
         return redirect("activity_detail", activity_id=activity_id)
 
     limit = hit("strava_reprocess", request.user)
     if not limit.allowed:
-        cache.delete(dedup_key)
+        _release_dedup_key(request.user, dedup_key)
         messages.warning(
             request, f"You've reprocessed several activities recently. Please try again in {wait_text(limit)}."
         )
@@ -196,8 +208,8 @@ def reprocess_activity(request, activity_id, background=True):
 
     except Exception as e:
         # Allow an immediate retry if queuing failed
-        cache.delete(dedup_key)
         refund(limit)
+        _release_dedup_key(request.user, dedup_key)
         messages.error(request, f"Failed to queue activity '{activity.name}' for reprocessing: {e}")
         logger.error(f"Failed to queue activity {activity_id} for reprocessing: {e}", exc_info=True, stack_info=True)
 
