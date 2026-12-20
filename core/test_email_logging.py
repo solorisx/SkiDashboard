@@ -118,7 +118,7 @@ class AdapterLoggingTests(LogAssertionsMixin, TestCase):
         return AsyncEmailAccountAdapter().send_mail("account/email/welcome", ADDR, {"user": self.user, "request": None})
 
     def test_queue_success(self):
-        with mock.patch("core.account_adapter.send_email_async.delay") as delay:
+        with mock.patch("core.tasks.send_email_async.delay") as delay:
             with self.assertLogs("core", level="DEBUG") as cm:
                 self._send()
         self.assertNoAddress(cm)
@@ -127,7 +127,7 @@ class AdapterLoggingTests(LogAssertionsMixin, TestCase):
         self.assertEqual(delay.call_args.kwargs["to_emails"], [ADDR])
 
     def test_queue_failure_reraises_without_address(self):
-        with mock.patch("core.account_adapter.send_email_async.delay", side_effect=ConnectionError("broker down")):
+        with mock.patch("core.tasks.send_email_async.delay", side_effect=ConnectionError("broker down")):
             with self.assertLogs("core", level="DEBUG") as cm:
                 with self.assertRaises(ConnectionError):
                     self._send()
@@ -137,7 +137,7 @@ class AdapterLoggingTests(LogAssertionsMixin, TestCase):
     def test_confirm_email_logs_user_id(self):
         email_address = mock.Mock(user=self.user)
         with mock.patch.object(DefaultAccountAdapter, "confirm_email"):
-            with mock.patch("core.account_adapter.send_email_async.delay"):
+            with mock.patch("core.tasks.send_email_async.delay"):
                 with self.assertLogs("core", level="DEBUG") as cm:
                     AsyncEmailAccountAdapter().confirm_email(None, email_address)
         self.assertNoAddress(cm)
