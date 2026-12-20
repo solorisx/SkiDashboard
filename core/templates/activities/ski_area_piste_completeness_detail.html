@@ -315,7 +315,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (data.success) {
           location.reload();
         } else {
-          alert('Error refreshing data');
+          alert(data.error || 'Error refreshing data');
           this.disabled = false;
           this.innerHTML = '<i class="bi bi-arrow-clockwise"></i> <span class="d-none d-md-inline">Refresh</span>';
         }

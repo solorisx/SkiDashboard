@@ -14,4 +14,6 @@ Check, in this order:
 4. **Scope**: no changes outside the issue's files and no unrelated refactors.
 5. **Tests**: do they exercise the change, and would they fail without it?
 
+Your report goes to the orchestrator, who posts the findings in the **private** planning repo and only the verdict on the public PR. So write the findings for the planning issue, and keep exploit detail out of anything meant for the PR.
+
 Report findings as a list. Each one gets: severity (blocker / should-fix / nit), file:line, what's wrong and a concrete failure scenario. If there are no blockers, say so plainly.

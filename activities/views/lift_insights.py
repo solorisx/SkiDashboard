@@ -7,6 +7,8 @@ from django.shortcuts import render
 from django.http import JsonResponse
 from django.core.cache import cache
 
+from core.ratelimit import hit, wait_text
+
 from ..models import LiftRide, Activity
 from ..utils.completeness import calculate_ski_area_completeness, get_available_lifts_in_ski_area
 from ..utils.queries import get_filter_query, get_user_activities_base_query
@@ -318,6 +320,14 @@ def reload_ski_area_completeness(request, ski_area_id):
     """API endpoint to reload/refresh ski area completeness data."""
     if not request.headers.get("X-Requested-With") == "XMLHttpRequest":
         return JsonResponse({"error": "AJAX requests only"}, status=400)
+
+    limit = hit("completeness_reload", request.user)
+    if not limit.allowed:
+        response = JsonResponse(
+            {"success": False, "error": f"Too many requests. Please try again in {wait_text(limit)}."}, status=429
+        )
+        response["Retry-After"] = str(limit.retry_after)
+        return response
 
     try:
         ski_area = SkiArea.objects.get(id=ski_area_id)
