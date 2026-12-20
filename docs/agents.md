@@ -11,17 +11,11 @@ This repository is public. Planning, reviews and security work happen in the **p
 | Release issues: full release summary and promotion command | Review verdict block on the PR (`Tier`, `Verdict`, `Reviewed head`) |
 | **Anything security-related:** vulnerabilities, attack or failure scenarios for auth, webhooks, payments and permissions; live ruleset, bypass, hosting and secret settings; user data | Dependabot PRs |
 
-Rules for anything posted in the public repo:
+Rules (the 5-line summary is in `CLAUDE.md`):
 
-- **PR descriptions** say what changed for the user, how it was tested and the migration impact. Security fixes get a neutral title and description, for example "Validate Strava webhook requests". Don't describe the attack or say what was exploitable before the fix. Link the planning issue for details: `Closes solorisx/slopelog-planning#N`.
-- **Comments** (on PRs only) are at most 5 lines: facts, links and the verdict block. Findings, options and reasoning go to the planning repo, with a link back.
-- **Commit messages and branch names** are public too. Use the issue number and a neutral slug, for example `claude/41-webhook-validation`, never one that names the weakness, for example `...-signature-bypass`.
-- **Code comments, tests and CI output** stay neutral: no "this endpoint used to trust any request" comments, and tests don't print secrets, tokens or real user data. Actions logs on a public repo can be read by anyone.
-- **Never post in public:** how to exploit something, which gates or checks an agent relies on, ruleset or bypass configuration, env var values, or details about users.
-- **Security findings** go to a planning issue labelled `area:security`. Never put them in a public issue, PR or comment. The owner decides whether to open a GitHub security advisory.
-- **Planning repo not reachable** (not attached to the session, or a 403/404): don't fall back to the public repo. Leave the item where it is and report it in the session reply.
-- **No issues in the public repo.** Never create an issue there, or comment on, label or edit one. PR comments and labels are fine. Open public issues are being transferred to the planning repo, after which Issues is turned off. Until then, leave the remaining public issues alone and work from the planning repo.
-- **Enforced by a hook:** `.claude/hooks/block_public_issues.py` (wired in `.claude/settings.json`) blocks Bash calls that create or write to issues in the public repo. It's a safety net, not a replacement for the rules above.
+- **Neutral public text.** PR descriptions, commit messages, branch names, code comments and tests say what changed and how it was tested. Security fixes get a neutral title and link `solorisx/slopelog-planning#N`; branch slugs never name the weakness. Public PR comments are ≤5 lines: facts, links and `Review: approve @sha (tier N)`.
+- **Never post in public:** how to exploit something, which gates or checks an agent relies on, ruleset or bypass configuration, env var values, or details about users. Security findings go to a planning issue labelled `area:security`; the owner decides on an advisory.
+- **No issues in the public repo, and no fallback to it.** If the planning repo isn't reachable, leave the item and report it. A hook (`.claude/hooks/block_public_issues.py`) blocks public issue writes as a safety net.
 
 ## Orchestrator
 
@@ -35,13 +29,13 @@ The orchestrator must be the **main session**, because it has to be able to star
 
 Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
 
-Your loop with it: run the orchestrator → work through `needs-human` in the planning repo → merge → promote when a release issue is open → run it again.
+Your loop with it: run the orchestrator → answer the decision block in one line (like `1A 2B`), then approve the release → run it again. Reversible items you don't answer take their default at the next run; tier 2 never does.
 
 Cloud sessions need the planning repo attached with push access: ask in the first message, e.g. "attach solorisx/slopelog-planning".
 
 ## ADRs
 
-An ADR records one decision, not how to carry it out. Keep it to about 60 lines: context, real options, the decision and its consequences.
+An ADR records one decision, not how to carry it out. Keep it to ≤6 kB: context, real options, the decision and its consequences.
 
 - Owner setup steps, file lists and task checklists go in planning issues. They go stale once they're done.
 - How an agent carries out a decision (merge mechanics, commands) goes in `.claude/agents/`.
@@ -54,7 +48,7 @@ Decided in [ADR-0005](adr/0005-main-integration-and-fast-forward-production-bran
 | Branch | Who writes | How | Requires | Deploys to |
 |---|---|---|---|---|
 | `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
-| `main` (default) | Whoever merges PRs (merging rules: `.claude/agents/orchestrator.md`) | Squash merge of a PR | The 3 CI checks, ADR-0004 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
+| `main` (default) | Whoever merges PRs (merging rules: `.claude/agents/orchestrator.md`) | Squash merge of a PR | The 3 CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
 | `claude/...`, `dependabot/...` | Their author | Push | n/a | n/a |
 
 - `production` is always an ancestor of `main`.
@@ -69,7 +63,7 @@ There are four roles. Each has a matching subagent in `.claude/agents/`, so in C
 |------|-------|------|------------|
 | **Architect** | Opus | Writes ADRs, splits a milestone into issues, writes acceptance criteria, makes the call on design questions | Writes production code |
 | **Implementer** | Sonnet | Implements exactly one `agent-ready` issue on its own branch, adds tests, opens the PR | Changes scope, edits ADRs, touches files the issue marks out of scope |
-| **Reviewer** | Opus (Sonnet for routine PRs) | Checks a PR against its issue and the ADRs in a fresh session: correctness, security, migrations, tests | Rewrites the PR itself; it leaves findings |
+| **Reviewer** | Opus for tier 1–2, Sonnet for tier 0 and delta checks | Checks a PR against its issue and the ADRs in a fresh session: correctness, security, migrations, tests | Rewrites the PR itself; it leaves findings |
 | **Grunt** | Haiku | Test scaffolding, fixtures, docstrings, changelog, template conversions, log triage | Design decisions, migrations, security code |
 
 Use a Mythos-tier model (Fable) only for a single review pass on a major ADR such as ADR-0001, and only if it's worth the extra cost.
@@ -86,8 +80,8 @@ Issues, labels and milestones below live in the planning repo (see "Public and p
 
 1. **Architect** picks up `needs-spec` issues in the current milestone, fills in the template, adds `role:` / `model:` labels and moves the issue to `agent-ready`.
 2. **Implementer** starts a *fresh session* per issue: `Implement #N. Read the issue, the ADRs it links and CLAUDE.md first.`
-3. **Reviewer** starts a fresh session: `Review PR #M against issue #N and the linked ADRs.` Schema, migration, auth and webhook changes always get an Opus review. The full findings go to the planning issue; only the verdict block goes on the public PR.
-4. Findings become fix-up commits on the same PR. Anything out of scope becomes a new `needs-spec` issue.
+3. **Reviewer** starts a fresh session after Copilot's first review: `Review PR #M against issue #N and the linked ADRs.` Copilot's findings are input. Schema, migration, auth and webhook changes always get Opus. The full findings go to the planning issue; only the verdict goes on the public PR.
+4. One fix round on the same PR, then one delta check (Sonnet for tier 0–1, Opus for tier 2 or after a blocker), then the owner. A blocker still open after that goes to the owner. Anything out of scope becomes a new `needs-spec` issue.
 
 ## Saving usage
 
@@ -96,6 +90,19 @@ Issues, labels and milestones below live in the planning repo (see "Public and p
 - Issues name the files involved. Agents shouldn't read `activity_parser.py` (~1700 lines) in full unless the issue needs it.
 - Use the Explore subagent for "where is X" questions instead of reading whole directories.
 - Decisions live in ADRs, so they don't get debated again in every session.
+- Length budgets (ADR-0007): spec ≤4 kB with ≤10 acceptance criteria and `file:line` links instead of quoted code; review ≤2 kB, findings only; run log ≤1.5 kB; ADR ≤6 kB; `CLAUDE.md` ≤10 kB.
+- No re-review for base-only updates or for fixes that only touch tests or docs: the orchestrator checks CI and the diff paths.
+- No round-2 spec reviews; spec review only for tier 2 and for schema or auth changes.
+
+## Metrics
+
+Recorded weekly in the orchestrator run log (ADR-0007):
+
+1. Tokens (or $) per merged PR, by tier and model.
+2. Review rounds per PR, and the share of rounds with at least one should-fix.
+3. Planning text per item (kB of spec and comments).
+4. Owner decisions per run, and how long `needs-human` items wait.
+5. Escaped defects: hotfixes or reverts after a release.
 
 ## Labels
 

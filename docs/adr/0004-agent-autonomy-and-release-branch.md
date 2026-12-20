@@ -1,6 +1,7 @@
 # ADR-0004: Agent autonomy, release branch and risk tiers
 
 - **Status:** Accepted (2026-12-19, owner; all open questions resolved with the recommended option)
+- **Amended by [ADR-0007](0007-lean-agent-workflow.md) (Proposed):** §2 tier table, veto window and §4 child-session rule.
 - **Date:** 2026-12-19
 - **Milestone:** 2.0 (all phases)
 - **Issues:** #13, #16, #17 (the first orchestrator run that showed the problem); rollout #67; staging #68

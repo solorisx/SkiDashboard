@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-An ADR records one decision: the context, the options considered, the choice and its consequences. Copy `0000-template.md`, take the next number and open a PR. Keep it to about 60 lines and record the decision only (see "ADRs" in `docs/agents.md`).
+An ADR records one decision: the context, the options considered, the choice and its consequences. Copy `0000-template.md`, take the next number and open a PR. Keep it to ≤6 kB and record the decision only (see "ADRs" in `docs/agents.md`).
 
 Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded by ADR-XXXX`. Accepted ADRs aren't edited. Write a new one that supersedes them instead.
 
@@ -12,3 +12,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0004](0004-agent-autonomy-and-release-branch.md) | Agent autonomy, release branch and risk tiers | Accepted, §1 superseded by ADR-0005; shared-identity risk superseded by ADR-0006 |
 | [0005](0005-main-integration-and-fast-forward-production-branch.md) | `main` as integration branch and a fast-forward-only `production` branch | Accepted |
 | [0006](0006-agent-github-identity.md) | Agent GitHub identity and enforced merge gates | Accepted |
+| [0007](0007-lean-agent-workflow.md) | Lean agent workflow | Proposed |
