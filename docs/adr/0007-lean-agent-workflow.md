@@ -20,7 +20,7 @@ A tier 1 item took 6–10 agent sessions: 2 spec reviews, 3 code reviews and 2 f
 ## Decision
 
 1. **Spec review:** one round, no round 2; the architect folds findings in and the orchestrator checks the diff. Required only for tier 2 and for specs that touch schema or auth. A tier 1 spec ends with a ≤10-line architect self-check (risks, framework semantics, concurrency).
-2. **Code review:** one full review per PR, after Copilot's first review, with Copilot's findings as input. All fixes happen in **one** fix round, followed by one delta check: Sonnet for tier 0–1, Opus for tier 2 or after a blocker, none for tier 0. A blocker still open after that goes to the owner.
+2. **Code review:** one full review per PR, after Copilot's first review, with Copilot's findings as input. All fixes happen in **one** fix round, followed by one delta check: Sonnet for tier 1, Opus for tier 2 or after a blocker, none for tier 0. A blocker still open after that goes to the owner.
 3. **No re-review** for base-only updates or fixes that touch only tests or docs. The orchestrator checks CI and the diff paths.
 4. **Copilot** reviews once, when the PR opens. Automatic re-review on every push is off (owner-only repository setting).
 5. **Models:** Opus for full tier 1–2 reviews and all spec work; Sonnet for tier 0 reviews and delta checks; Haiku does no reviews.
@@ -35,7 +35,7 @@ A tier 1 item took 6–10 agent sessions: 2 spec reviews, 3 code reviews and 2 f
 | 2 | Auth, payments, destructive migrations, infra/CI/secrets, external accounts, policy, ADR acceptance | Opus, 1 round | Opus | Owner |
 
    The owner gate for tier 1 is the release PR, which replaces the 12 h veto window.
-9. **Public/private:** kept. The policy is one 5-line block in `CLAUDE.md`; role files link to it and prompts need not restate it. The public verdict is one line: `Review: approve @sha (tier N)`.
+9. **Public/private:** kept. The policy is one short block in `CLAUDE.md`; role files link to it and prompts need not restate it. The public verdict is one line: `Review: approve @sha (tier N)`.
 10. **Owner interaction:** one "Owner decisions" block per run, ≤5 items of ≤3 lines (question, recommendation, default), answered in one line like `1A 2B`. A reversible item takes its default at the next run if unanswered; tier 2 never defaults. Per issue, only the `needs-human` label and a one-line pointer.
 
 ## Owner decisions (2026-12-20)

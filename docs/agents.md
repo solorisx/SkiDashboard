@@ -8,12 +8,13 @@ This repository is public. Planning, reviews and security work happen in the **p
 |---|---|
 | New issues and specs, spec reviews, code-review findings | Code and PRs (short descriptions, see below) |
 | Orchestrator run log, `needs-human` requests, escalations | ADRs and docs (no exploit details) |
-| Release issues: full release summary and promotion command | Review verdict block on the PR (`Tier`, `Verdict`, `Reviewed head`) |
+| Release issues: full release summary and promotion command | One-line review verdict on the PR (`Review: approve @sha (tier N)`) |
 | **Anything security-related:** vulnerabilities, attack or failure scenarios for auth, webhooks, payments and permissions; live ruleset, bypass, hosting and secret settings; user data | Dependabot PRs |
 
-Rules (the 5-line summary is in `CLAUDE.md`):
+Rules (the short summary is in `CLAUDE.md`):
 
 - **Neutral public text.** PR descriptions, commit messages, branch names, code comments and tests say what changed and how it was tested. Security fixes get a neutral title and link `solorisx/slopelog-planning#N`; branch slugs never name the weakness. Public PR comments are ≤5 lines: facts, links and `Review: approve @sha (tier N)`.
+- **Tests and CI output** never print secrets, tokens or real user data: Actions logs on a public repo are world-readable.
 - **Never post in public:** how to exploit something, which gates or checks an agent relies on, ruleset or bypass configuration, env var values, or details about users. Security findings go to a planning issue labelled `area:security`; the owner decides on an advisory.
 - **No issues in the public repo, and no fallback to it.** If the planning repo isn't reachable, leave the item and report it. A hook (`.claude/hooks/block_public_issues.py`) blocks public issue writes as a safety net.
 
@@ -81,7 +82,7 @@ Issues, labels and milestones below live in the planning repo (see "Public and p
 1. **Architect** picks up `needs-spec` issues in the current milestone, fills in the template, adds `role:` / `model:` labels and moves the issue to `agent-ready`.
 2. **Implementer** starts a *fresh session* per issue: `Implement #N. Read the issue, the ADRs it links and CLAUDE.md first.`
 3. **Reviewer** starts a fresh session after Copilot's first review: `Review PR #M against issue #N and the linked ADRs.` Copilot's findings are input. Schema, migration, auth and webhook changes always get Opus. The full findings go to the planning issue; only the verdict goes on the public PR.
-4. One fix round on the same PR, then one delta check (Sonnet for tier 0–1, Opus for tier 2 or after a blocker), then the owner. A blocker still open after that goes to the owner. Anything out of scope becomes a new `needs-spec` issue.
+4. One fix round on the same PR, then one delta check (Sonnet for tier 1, Opus for tier 2 or after a blocker; none for tier 0). A blocker still open after that goes to the owner. Anything out of scope becomes a new `needs-spec` issue.
 
 ## Saving usage
 

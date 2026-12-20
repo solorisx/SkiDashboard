@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews a Slopelog PR against its issue and the linked ADRs in a fresh context, or checks a fix round as a delta check. Opus for tier 1–2; Sonnet for tier 0 and delta checks. Always Opus for schema, migration, auth, webhook or payment changes.
+description: Reviews a Slopelog PR against its issue and the linked ADRs in a fresh context, or checks a fix round as a delta check. Opus for tier 1–2; Sonnet for tier 0 and delta checks. Always Opus for full reviews of schema, migration, auth, webhook or payment changes.
 model: opus
 tools: Read, Grep, Glob, Bash
 ---

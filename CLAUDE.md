@@ -92,6 +92,7 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 ## Security
 
 - All maps get their base layer from `static/js/map-tiles.js` (`SlopelogMap.addBaseLayer(map)`); never hard-code a tile URL
+- `MAP_TILE_ATTRIBUTION` is inserted as HTML: it must never come from user input. If a CSP is ever added, `img-src` must allow the `MAP_TILE_URL` host
 - Email-based authentication (no username/password login)
 - Spam signup protection: optional Cloudflare Turnstile check (`core/signup_forms.py`, fails open only if Cloudflare is unreachable), allauth honeypot field (`website`), signup rate limit `5/h/ip` (client IP taken from the proxy-appended `X-Forwarded-For` entry), and a daily `core.tasks.purge_unverified_users` task that deletes accounts older than `UNVERIFIED_USER_RETENTION_DAYS` (default 7) with no verified email, no Strava link and no activities
 - OAuth with Strava (django-allauth)
@@ -137,8 +138,9 @@ Work is planned as GitHub milestones (phases) and issues (one agent session each
 1. This repo is **public**; the planning repo `solorisx/slopelog-planning` is **private**. This repo has no issues: never create or touch one.
 2. Issues, specs, reviews, findings, the run log, `needs-human` requests and anything security-related (attack scenarios, ruleset, bypass, hosting or secret settings, user data) go to the planning repo, never the public one.
 3. PRs, commits and branch names are public: short, neutral, no exploit details. A security fix gets a neutral title and links `solorisx/slopelog-planning#N`.
-4. Public PR comments are ≤5 lines: facts, links and the verdict `Review: approve @sha (tier N)`.
-5. If the planning repo isn't reachable, don't fall back to the public one: leave the item and say so. Full rules: `docs/agents.md` → "Public and private".
+4. Tests and CI output never print secrets, tokens or real user data (public Actions logs are readable by anyone).
+5. Public PR comments are ≤5 lines: facts, links and the verdict `Review: approve @sha (tier N)`.
+6. If the planning repo isn't reachable, don't fall back to the public one: leave the item and say so. Full rules: `docs/agents.md` → "Public and private".
 
 ## Git Workflow
 
