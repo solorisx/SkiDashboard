@@ -469,7 +469,40 @@ FREE_TIER_MAX_SYNC_DAYS = int(os.getenv("FREE_TIER_MAX_SYNC_DAYS", 365))
 BUYMEACOFFEE_WEBHOOK_SECRET = os.getenv("BUYMEACOFFEE_WEBHOOK_SECRET", "")
 BUYMEACOFFEE_PREMIUM_THRESHOLD_USD = float(os.getenv("BUYMEACOFFEE_PREMIUM_THRESHOLD_USD", 20))
 
+
 # --- Strava webhook ---
+def _fraction_setting(name, default):
+    """Read a 0 < f <= 1 fraction from the environment, refusing to start on anything else."""
+    raw = os.getenv(name, "").strip()
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be a number")
+    if not 0 < value <= 1:
+        raise ImproperlyConfigured(f"{name} must be greater than 0 and at most 1")
+    return value
+
+
+def _positive_int_setting(name, default):
+    raw = os.getenv(name, "").strip()
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be an integer")
+    if value <= 0:
+        raise ImproperlyConfigured(f"{name} must be positive")
+    return value
+
+
+# Strava API usage. Background Strava work is deferred to the next window once the share of the 15-minute or
+# daily limit used reaches these fractions. The limits are only a fallback for when no usage headers have been seen.
+STRAVA_WORKER_SHORT_FRACTION = _fraction_setting("STRAVA_WORKER_SHORT_FRACTION", 0.90)
+STRAVA_WORKER_DAILY_FRACTION = _fraction_setting("STRAVA_WORKER_DAILY_FRACTION", 0.95)
+STRAVA_API_LIMIT_15MIN = _positive_int_setting("STRAVA_API_LIMIT_15MIN", 100)
+STRAVA_API_LIMIT_DAILY = _positive_int_setting("STRAVA_API_LIMIT_DAILY", 1000)
+# Gap between the per-activity imports queued by one sync. Kept far below the broker's visibility timeout.
+STRAVA_FANOUT_STAGGER_SECONDS = _positive_int_setting("STRAVA_FANOUT_STAGGER_SECONDS", 60)
+
 STRAVA_WEBHOOK_PATH_TOKEN = os.getenv("STRAVA_WEBHOOK_PATH_TOKEN", "")
 STRAVA_VERIFY_TOKEN = os.getenv("STRAVA_VERIFY_TOKEN", "")
 STRAVA_WEBHOOK_CALLBACK_URL = os.getenv("STRAVA_WEBHOOK_CALLBACK_URL", "")

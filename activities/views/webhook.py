@@ -164,7 +164,7 @@ def _dedupe_key(event):
         str(event[key])
         for key in ("subscription_id", "object_type", "aspect_type", "object_id", "owner_id", "event_time")
     )
-    return "strava-webhook:" + hashlib.sha256(raw.encode()).hexdigest()
+    return "zz-strava-webhook:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
 def _enqueue_once(event, task, user):

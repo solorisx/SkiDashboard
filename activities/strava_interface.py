@@ -1,4 +1,6 @@
 from stravalib import Client
+
+from .strava_quota import RecordingRateLimiter
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from datetime import datetime, timedelta
 from pytz import UTC
@@ -9,11 +11,16 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _client(access_token=None):
+    """Build a stravalib client that records API usage and never sleeps on Strava's rate limits."""
+    return Client(access_token, rate_limiter=RecordingRateLimiter())
+
+
 def refresh_strava_token(user, token, app):
     """
     Refreshes the Strava access token using the refresh token.
     """
-    client = Client()
+    client = _client()
     try:
         refresh_response = client.refresh_access_token(
             client_id=app.client_id, client_secret=app.secret, refresh_token=token.token_secret
@@ -59,7 +66,7 @@ def deauthorize_strava(user):
     Deauthorizes the Strava token for a given user.
     """
     access_token = get_access_token(user)
-    client = Client(access_token)
+    client = _client(access_token)
     response = client.deauthorize()
     logger.info("Deauthorized Strava token for user %s", user.username)
     return response
@@ -67,21 +74,21 @@ def deauthorize_strava(user):
 
 def load_activities(User, before=None, after=None):
     access_token = get_access_token(User)
-    client = Client(access_token)
+    client = _client(access_token)
     activities = client.get_activities(before=before, after=after)
     return activities
 
 
 def load_activity(User, activity_id):
     access_token = get_access_token(User)
-    client = Client(access_token)
+    client = _client(access_token)
     activity = client.get_activity(activity_id)
     return activity
 
 
 def load_activity_streams(User, activity_id):
     access_token = get_access_token(User)
-    client = Client(access_token)
+    client = _client(access_token)
     streams = client.get_activity_streams(
         activity_id,
         types=[
@@ -103,7 +110,7 @@ def load_activity_streams(User, activity_id):
 
 def load_activity_laps(User, activity_id):
     access_token = get_access_token(User)
-    client = Client(access_token)
+    client = _client(access_token)
     laps = client.get_activity_laps(activity_id)
     return laps
 
@@ -122,7 +129,7 @@ def update_activity_description(user, activity_id, description):
     """
     try:
         access_token = get_access_token(user)
-        client = Client(access_token)
+        client = _client(access_token)
         client.update_activity(activity_id, description=description)
         logger.info(f"Updated Strava activity {activity_id} description for user {user.username}")
         return True
