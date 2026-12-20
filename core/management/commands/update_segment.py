@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand
 from osm.osm_segments import update_piste_segments
 from osm.models import PisteSegment, SkiArea, Piste
-from activities.models import ActivityPisteSegment
+from activities.models import Activity, ActivityPisteSegment
 from activities.activity_parser import calc_ridden_segments
 import logging
 
@@ -21,21 +21,22 @@ class Command(BaseCommand):
         if not area:
             raise ValueError(f"Area with OSM ID {osm_id} not found")
         pistes = Piste.objects.filter(geom__coveredby=area.geom)
+        affected = set()
         if options["reset"]:
             segments = PisteSegment.objects.filter(piste__in=pistes)
             logger.info(f"Deleting all piste segments ({segments.count()})")
             activity_segments = ActivityPisteSegment.objects.filter(piste_segment__in=segments)
-            activities = activity_segments.values("activity").distinct()
-            logger.info(f"Affected activities: {len(activities)}")
+            affected |= set(activity_segments.order_by().values_list("activity_id", flat=True).distinct())
+            logger.info(f"Affected activities: {len(affected)}")
             activity_segments.delete()
             segments.delete()
 
         logger.debug("Updating all piste segments")
         for piste in pistes:
-            update_piste_segments(piste.way.osm_id, force=True)
+            affected |= update_piste_segments(piste.way.osm_id, force=True)
 
         logger.debug("Updated segments. Recalculating ridden segments")
-        for activity in activities:
+        for activity in Activity.objects.filter(id__in=affected):
             calc_ridden_segments(activity)
             logger.info(f"Reprocessed activity {activity.strava_id} due to reset of piste segments")
 
