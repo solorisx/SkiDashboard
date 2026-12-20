@@ -11,6 +11,7 @@ from django.http import HttpResponseNotFound
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.http import require_POST
 
 from dal import autocomplete
 
@@ -218,6 +219,7 @@ def segment_map(request, osm_id):
 
 
 @staff_member_required
+@require_POST
 def update_segments(request, osm_id=None):
     try:
         update_piste_segments(osm_id)

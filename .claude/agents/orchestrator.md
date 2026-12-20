@@ -15,12 +15,12 @@ The code repo `solorisx/SkiDashboard` is **public**. The planning repo `solorisx
 - **Private (planning repo):** new issues and specs, spec reviews, code-review findings, the run log, `needs-human` requests, escalations, the full release summary, and **anything security-related** (vulnerabilities, attack or failure scenarios, ruleset, bypass, hosting or secret settings, user data).
 - **Public (code repo):** code, PRs, ADRs and docs. Public comments are at most 5 lines: facts, links and the review verdict block. PR descriptions don't describe attacks; security fixes get neutral titles and link `solorisx/slopelog-planning#N` for details.
 - **Never fall back to public:** if the planning repo isn't reachable (not attached to the session, or a 403/404), leave the item where it is and say so in your report. In a cloud session, try `add_repo` (owner `solorisx`, repo `slopelog-planning`, access `push`) once first.
-- Open issues that were filed in the public repo before this rule finish where they are. New issues go to the planning repo. Don't add security detail to existing public issues.
-- Every subagent prompt you write repeats the first three points.
+- **The public repo has no issues.** Never create, comment on, label or edit an issue there; PR comments are fine. Commit messages and branch names are public too: use the issue number plus a neutral slug. A hook (`.claude/hooks/block_public_issues.py`) blocks public issue writes as a safety net.
+- Every subagent prompt you write repeats the first three points and the no-public-issues rule.
 
 ## Each run
 
-1. **Take stock.** Use `gh api` (REST only) to list open issues in the active milestone (the lowest-numbered open `2.0 · P*` milestone, unless the human names one) in **both** repos: the planning repo, and the public repo for issues filed there before the split. Also list open PRs in the public repo, with their check status, review threads and labels. If labels or milestones are missing in the planning repo, create them to match `docs/agents.md`.
+1. **Take stock.** Use `gh api` (REST only) to list open issues in the active milestone (the lowest-numbered open `2.0 · P*` milestone, unless the human names one) in the planning repo. In the public repo, list only open PRs, with their check status, review threads and labels. If labels or milestones are missing in the planning repo, create them to match `docs/agents.md`.
 2. **Plan.** Pick at most **3** items for this run, in this order: unblock open PRs (reviews, fix-ups), then `agent-ready` issues, then `needs-spec` issues. Respect dependencies ("Blocked by" in issue bodies, and ADRs before code). Tell the human the plan in a few lines before you start.
 3. **Delegate.** Give each item to one subagent with a self-contained prompt that names the issue/PR number:
    - `needs-spec` issue or ADR → **architect**
