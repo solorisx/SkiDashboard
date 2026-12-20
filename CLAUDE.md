@@ -417,6 +417,14 @@ python3 manage.py shell
 - `STRAVA_WEBHOOK_SIGNING_SECRET`, `STRAVA_WEBHOOK_REQUIRE_SIGNATURE` (optional)
 - `STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS` (default 300), `STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS` (default 86400)
 
+**Map tiles** (all maps share one base layer, see `core/map_tiles.py` and `static/js/map-tiles.js`):
+- `MAP_TILE_URL` — default `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (OSM standard, keyless); may contain `{apikey}`
+- `MAP_TILE_ATTRIBUTION` (default: OSM), `MAP_TILE_SUBDOMAINS` (default empty; `abcd` for CARTO), `MAP_TILE_MAX_ZOOM` (default 19, invalid values fall back to 19), `MAP_TILE_API_KEY` (default empty)
+- If the URL contains `{apikey}` but the key is empty (typical in dev), the default OSM config is used and one warning (host only) is logged
+- A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
+- Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
+- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host
+
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)
 - `ENABLE_SILK` — `true` to enable Django Silk profiling
@@ -522,6 +530,7 @@ ENABLE_SILK=True  # in .env
 
 ## Security
 
+- All maps get their base layer from `static/js/map-tiles.js` (`SlopelogMap.addBaseLayer(map)`); never hard-code a tile URL
 - Email-based authentication (no username/password login)
 - Spam signup protection: optional Cloudflare Turnstile check (`core/signup_forms.py`, fails open only if Cloudflare is unreachable), allauth honeypot field (`website`), signup rate limit `5/h/ip` (client IP taken from the proxy-appended `X-Forwarded-For` entry), and a daily `core.tasks.purge_unverified_users` task that deletes accounts older than `UNVERIFIED_USER_RETENTION_DAYS` (default 7) with no verified email, no Strava link and no activities
 - OAuth with Strava (django-allauth)

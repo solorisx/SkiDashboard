@@ -173,9 +173,9 @@ class ActivityCardManager {
         keyboard: false
       }).setView([activityData.lat, activityData.lng], 13);
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: false
-      }).addTo(map);
+      if (window.SlopelogMap) {
+        window.SlopelogMap.addBaseLayer(map);
+      }
 
       if (activityData.track) {
         const trackLayer = L.geoJSON(activityData.track, {
