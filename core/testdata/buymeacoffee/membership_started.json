@@ -1,0 +1,16 @@
+{
+  "event_id": 987004,
+  "type": "membership.started",
+  "live_mode": true,
+  "created": 1766200100,
+  "attempt": 1,
+  "data": {
+    "id": 9001,
+    "object": "membership",
+    "status": "active",
+    "amount": 5,
+    "currency": "USD",
+    "supporter_email": "supporter@example.com",
+    "supporter_name": "Test Supporter Name"
+  }
+}
