@@ -2,8 +2,47 @@ from celery import shared_task
 from django.core.mail import EmailMultiAlternatives
 from datetime import timedelta
 import logging
+import re
+import smtplib
+import traceback
+
+try:
+    from anymail.exceptions import AnymailError
+except ImportError:  # anymail is optional
+    AnymailError = None
 
 logger = logging.getLogger(__name__)
+
+_EMAIL_RE = re.compile(r"[^\s<>()\[\]{},;:'\"]+@[^\s<>()\[\]{},;:'\"]+")
+
+
+def _redact_addresses(text):
+    """Replace anything that looks like an email address with ``[email]``.
+
+    Known, accepted over-redaction: our own sender address is redacted too (e.g. SMTPSenderRefused), and an address
+    followed by a literal ``\\r\\n`` inside a bytes repr can swallow the next word. Percent-encoded (%40) addresses
+    are not caught.
+    """
+    return _EMAIL_RE.sub("[email]", text)
+
+
+def _describe_email_error(exc):
+    """Log-safe description of a mail error: type name plus text with addresses redacted."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        # str() of this exception is the dict of refused addresses; describe the replies instead
+        replies = sorted(
+            {
+                (code, _redact_addresses(msg.decode(errors="replace") if isinstance(msg, bytes) else str(msg)))
+                for code, msg in exc.recipients.values()
+            }
+        )
+        return f"{type(exc).__name__} replies={replies}"
+    return f"{type(exc).__name__}: {_redact_addresses(str(exc))}"
+
+
+def _is_mail_error(exc):
+    mail_errors = (smtplib.SMTPException,) + ((AnymailError,) if AnymailError else ())
+    return isinstance(exc, mail_errors)
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
@@ -19,7 +58,7 @@ def send_email_async(self, subject, body, from_email, to_emails, html_body=None)
         html_body: Optional HTML version of the email body
     """
     try:
-        logger.info(f"Sending email to {to_emails} with subject: {subject}")
+        logger.info(f"Sending email to {len(to_emails)} recipient(s) with subject: {subject}")
 
         msg = EmailMultiAlternatives(subject=subject, body=body, from_email=from_email, to=to_emails)
 
@@ -28,15 +67,25 @@ def send_email_async(self, subject, body, from_email, to_emails, html_body=None)
 
         msg.send()
 
-        logger.info(f"Email sent successfully to {to_emails}")
+        logger.info(f"Email sent successfully to {len(to_emails)} recipient(s) with subject: {subject}")
         return True
 
     except Exception as exc:
         if _is_permanent_email_failure(exc):
             # e.g. "554 5.7.1 ... is rbl blacklisted": retrying only repeats the rejection and hurts sender reputation
-            logger.warning(f"Permanent failure sending email to {to_emails}, not retrying: {exc}")
+            logger.warning(
+                f"Permanent failure sending email with subject: {subject}, not retrying: {_describe_email_error(exc)}"
+            )
             return False
-        logger.error(f"Failed to send email to {to_emails}: {exc}", exc_info=True)
+        # No exc_info: the traceback ends with the unredacted exception text. Frames carry no address,
+        # so keep them for non-mail errors (backend misconfiguration, code bugs).
+        message = (
+            f"Failed to send email with subject: {subject} "
+            f"(attempt {self.request.retries + 1} of {self.max_retries + 1}): {_describe_email_error(exc)}"
+        )
+        if not _is_mail_error(exc):
+            message += "\n" + "".join(traceback.format_tb(exc.__traceback__))
+        logger.error(message)
         raise self.retry(exc=exc)
 
 
@@ -85,7 +134,7 @@ def send_premium_expiry_reminders():
         send_email_async.delay(subject, body, from_email, [profile.user.email])
         profile.premium_expiry_30d_notified = True
         profile.save(update_fields=["premium_expiry_30d_notified"])
-        logger.info(f"Sent 30-day expiry reminder to {profile.user.email}")
+        logger.info(f"Queued 30-day expiry reminder for user {profile.user_id}")
 
     # 7-day reminders
     for profile in UserProfile.objects.filter(
@@ -104,7 +153,7 @@ def send_premium_expiry_reminders():
         send_email_async.delay(subject, body, from_email, [profile.user.email])
         profile.premium_expiry_7d_notified = True
         profile.save(update_fields=["premium_expiry_7d_notified"])
-        logger.info(f"Sent 7-day expiry reminder to {profile.user.email}")
+        logger.info(f"Queued 7-day expiry reminder for user {profile.user_id}")
 
 
 @shared_task

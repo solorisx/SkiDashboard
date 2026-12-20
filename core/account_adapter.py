@@ -79,15 +79,15 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
         from_email = self.get_from_email()
 
         # Send email asynchronously via Celery
-        logger.info(f"Queueing email to {email} with subject: {subject}")
+        logger.info(f"Queueing email {template_prefix} with subject: {subject}")
 
         try:
             send_email_async.delay(
                 subject=subject, body=body, from_email=from_email, to_emails=[email], html_body=html_body
             )
-            logger.info(f"Email queued successfully to {email}")
+            logger.info(f"Email {template_prefix} queued successfully")
         except Exception as e:
-            logger.error(f"Failed to queue email to {email}: {e}", exc_info=True)
+            logger.error(f"Failed to queue email {template_prefix}: {type(e).__name__}", exc_info=True)
             # Re-raise so allauth knows the email failed
             raise
 
@@ -115,7 +115,7 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
 
         # Send welcome email
         user = email_address.user
-        logger.info(f"Sending welcome email to {user.email}")
+        logger.info(f"Sending welcome email to user {user.pk}")
 
         # Use send_mail to send welcome email asynchronously
         context = {
