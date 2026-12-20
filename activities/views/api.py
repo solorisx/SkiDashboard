@@ -9,6 +9,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from core.ratelimit import hit, wait_text
 from cost.models import SeasonPass
 from osm.models import SkiArea
 
@@ -411,6 +412,14 @@ def update_strava_description_api(request, activity_id):
         # Check if activity has a Strava ID
         if not activity.strava_id:
             return JsonResponse({"error": "Activity does not have a Strava ID"}, status=400)
+
+        limit = hit("strava_description", request.user)
+        if not limit.allowed:
+            response = JsonResponse(
+                {"error": f"Too many requests. Please try again in {wait_text(limit)}."}, status=429
+            )
+            response["Retry-After"] = str(limit.retry_after)
+            return response
 
         # Import and use the activity parser to update description
         from ..activity_parser import ActivityParser
