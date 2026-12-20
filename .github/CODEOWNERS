@@ -1,0 +1,27 @@
+# Owner approval required (ADR-0006). Everything else follows ADR-0004 tiers.
+/.claude/                 @solorisx
+/.github/                 @solorisx
+/docs/adr/                @solorisx
+/docs/agents.md           @solorisx
+/docs/roadmap-2.0.md      @solorisx
+/CLAUDE.md                @solorisx
+
+# Build, deploy, tooling and runtime config
+/Dockerfile               @solorisx
+/.dockerignore            @solorisx
+/docker-compose*.yaml     @solorisx
+/start.sh                 @solorisx
+/.python-version          @solorisx
+/pyproject.toml           @solorisx
+/railway.toml             @solorisx
+/railway.json             @solorisx
+/nixpacks.toml            @solorisx
+/Procfile                 @solorisx
+
+# Auth, secrets, payments and user-data deletion (Tier 2 in ADR-0004)
+/core/settings.py         @solorisx
+/core/account_adapter.py  @solorisx
+/core/signup_forms.py     @solorisx
+/core/strava_adapter.py   @solorisx
+/core/premium.py          @solorisx
+/core/tasks.py            @solorisx

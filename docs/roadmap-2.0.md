@@ -25,5 +25,5 @@ Each phase depends on the one before. Phase 5 can start once the API contracts f
 
 - **ADR before code** for anything that changes the schema, a public API or the infrastructure. ADRs live in `docs/adr/`.
 - **One issue → one branch → one PR.** Small enough for one agent session.
-- `main` stays deployable. Large changes go in behind a setting flag until they're finished.
+- `main` must stay promotable: any commit on it may be fast-forwarded to `production`. Large changes go in behind a setting flag that is off until they're finished, and migrations are expand/contract (ADR-0005). `production` changes only when the owner fast-forwards it.
 - Every PR states which issue it closes (`Closes solorisx/slopelog-planning#N`) and passes CI.

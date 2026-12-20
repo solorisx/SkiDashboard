@@ -486,6 +486,7 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Set `DATABASE_URL` with PostGIS-enabled database
 - Set `REDIS_URL` for Celery
 - Static files served via WhiteNoise (no separate static server needed)
+- Railway production services deploy the `production` branch (see Git Workflow)
 
 ---
 
@@ -569,7 +570,7 @@ ENABLE_SILK=True  # in .env
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Superseded PR runs are cancelled; push runs always complete, so every commit on `main` gets its own result:
 
 | Job | What it runs |
 |-----|--------------|
@@ -585,9 +586,7 @@ ruff check . && black --check .
 pip-audit -r requirements.txt
 ```
 
-These checks only block merges and deploys once two settings are configured manually:
-- **GitHub branch protection** on `main` requiring the `Lint & format`, `Dependency audit` and `Tests` checks
-- **Railway "Wait for CI"** on the service, so pushes to `main` deploy only after the checks pass
+The 3 checks are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
 
 ---
 
@@ -600,16 +599,20 @@ Work is planned as GitHub milestones (phases) and issues (one agent session each
 - Items labelled `needs-human` are waiting on the owner. Don't continue work on them.
 - Implementation work (implementer, grunt) only picks up issues labelled `agent-ready`; the architect is the one who turns `needs-spec` issues into `agent-ready` specs. Read the issue and its linked ADRs before touching code.
 - Never change the schema, a public API or the infrastructure without an Accepted ADR.
+- Releases: a release issue in the planning repo; the owner fast-forwards `production` (ADR-0005).
 
 ## Git Workflow
 
-**Main branch:** `main`
+Branch model: [ADR-0005](docs/adr/0005-main-integration-and-fast-forward-production-branch.md).
 
-1. Create feature branch from `main`
+- **`main`** is the default and integration branch (and what staging will deploy once it exists, solorisx/slopelog-planning#53). PRs are squash-merged into it.
+- **`production`** is what Railway production deploys. Only the owner moves it, by fast-forward to a commit on `main`. There are no PRs into `production`.
+
+1. Create a feature branch from `main`
 2. Write tests for new functionality
 3. Ensure all tests pass
 4. Update this documentation if needed
-5. Create pull request to `main`
+5. Create a pull request to `main`
 
 ---
 

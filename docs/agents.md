@@ -8,7 +8,7 @@ This repository is public. Planning, reviews and security work happen in the **p
 |---|---|
 | New issues and specs, spec reviews, code-review findings | Code and PRs (short descriptions, see below) |
 | Orchestrator run log, `needs-human` requests, escalations | ADRs and docs (no exploit details) |
-| Full release summary (the release PR links to it) | Review verdict block on the PR (`Tier`, `Verdict`, `Reviewed head`) |
+| Release issues: full release summary and promotion command | Review verdict block on the PR (`Tier`, `Verdict`, `Reviewed head`) |
 | **Anything security-related:** vulnerabilities, attack or failure scenarios for auth, webhooks, payments and permissions; live ruleset, bypass, hosting and secret settings; user data | Dependabot PRs |
 
 Rules for anything posted in the public repo:
@@ -33,9 +33,9 @@ The orchestrator must be the **main session**, because it has to be able to star
 - **Claude Code app / cloud session:** first message: `Act as the orchestrator defined in .claude/agents/orchestrator.md and run the next batch for P1.` Don't say "use the orchestrator agent": that starts it as a subagent, and there it can't start the other agents.
 - **Cloud sessions can only push their own `claude/...` branch.** Specs and reviews batch fine, but implementation is one issue per session. The orchestrator reports which issue to start next.
 
-Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never merges, deploys or accepts ADRs. It can propose new specialist agents, but only as a PR for you to review.
+Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
 
-Your loop with it: run the orchestrator → work through `needs-human` in the planning repo → merge → run it again.
+Your loop with it: run the orchestrator → work through `needs-human` in the planning repo → merge → promote when a release issue is open → run it again.
 
 Cloud sessions need the planning repo attached with push access: ask in the first message, e.g. "attach solorisx/slopelog-planning".
 
@@ -46,6 +46,20 @@ An ADR records one decision, not how to carry it out. Keep it to about 60 lines:
 - Owner setup steps, file lists and task checklists go in planning issues. They go stale once they're done.
 - How an agent carries out a decision (merge mechanics, commands) goes in `.claude/agents/`.
 - Security mechanisms and accepted risks get one line in the ADR, with the details in a planning issue it links to.
+
+## Branches and releases
+
+Decided in [ADR-0005](adr/0005-main-integration-and-fast-forward-production-branch.md):
+
+| Branch | Who writes | How | Requires | Deploys to |
+|---|---|---|---|---|
+| `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
+| `main` (default) | Whoever merges PRs (merging rules: `.claude/agents/orchestrator.md`) | Squash merge of a PR | The 3 CI checks, ADR-0004 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
+| `claude/...`, `dependabot/...` | Their author | Push | n/a | n/a |
+
+- `production` is always an ancestor of `main`.
+- A release is the owner fast-forwarding `production` to the SHA named in a release issue in the planning repo.
+- Agents act as `solorisx-agent` and can't update `production`.
 
 ## Roles
 
@@ -90,3 +104,6 @@ Issues, labels and milestones below live in the planning repo (see "Public and p
 - Model hint: `model:opus`, `model:sonnet`, `model:haiku`
 - Area: `area:model`, `area:ingest`, `area:live`, `area:perf`, `area:ui`, `area:security`, `area:infra`
 - Size: `size:S` (< 1 session), `size:M` (1 session), `size:L` (split it, the architect's job)
+- Tier: `tier:0`, `tier:1`, `tier:2` (risk tiers, ADR-0004)
+- `hold`: the owner pauses an item; agents don't remove it
+- `orchestrator-log`: the planning issue that holds the orchestrator's run log

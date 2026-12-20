@@ -8,7 +8,7 @@ Closes solorisx/slopelog-planning#
 - [ ]
 
 ## Migrations / data impact
-<!-- None, or: which migration, reversible?, run time on prod data -->
+<!-- None, or: which migration, reversible?, backward-compatible with the code in production?, run time on prod data -->
 
 ## How it was tested
 
