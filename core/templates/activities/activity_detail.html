@@ -1182,11 +1182,7 @@ document.addEventListener("DOMContentLoaded", function() {
     keyboard: true
   }).setView([{{ activity.geom.centroid.y|unlocalize }}, {{ activity.geom.centroid.x|unlocalize }}], 13);
 
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-    subdomains: 'abcd',
-    maxZoom: 20
-  }).addTo(map);
+  SlopelogMap.addBaseLayer(map);
 
   var track = {{ activity.geom.geojson|json_js }};
   var trackLayer = L.geoJSON(track, {

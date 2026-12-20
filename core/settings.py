@@ -126,6 +126,25 @@ ALLAUTH_TRUSTED_PROXY_COUNT = 1
 # Optional Cloudflare Turnstile bot check on signup; disabled unless both keys are set
 TURNSTILE_SITE_KEY = os.getenv("TURNSTILE_SITE_KEY", "")
 TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "")
+
+
+def _int_env(name, default):
+    """Parse an integer env var; a missing or invalid value falls back to the default."""
+    try:
+        return int(os.getenv(name, ""))
+    except ValueError:
+        return default
+
+
+# Map base layer (raw env values; resolution and fallback live in core/map_tiles.py)
+MAP_TILE_URL = os.getenv("MAP_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+MAP_TILE_ATTRIBUTION = os.getenv(
+    "MAP_TILE_ATTRIBUTION",
+    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+)
+MAP_TILE_SUBDOMAINS = os.getenv("MAP_TILE_SUBDOMAINS", "")
+MAP_TILE_MAX_ZOOM = _int_env("MAP_TILE_MAX_ZOOM", 19)
+MAP_TILE_API_KEY = os.getenv("MAP_TILE_API_KEY", "")
 ACCOUNT_FORMS = {"signup": "core.signup_forms.TurnstileSignupForm"}
 # Accounts that never verified their email, never linked Strava and have no activities are
 # removed after this many days (core.tasks.purge_unverified_users).
@@ -186,6 +205,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.premium_status",
+                "core.context_processors.map_tiles",
             ],
         },
     },

@@ -349,7 +349,7 @@ document.addEventListener('DOMContentLoaded', function () {
         scrollWheelZoom: false, doubleClickZoom: false,
         touchZoom: false, dragging: false, boxZoom: false, keyboard: false
       }).setView([{{ activity.geom_centroid.y|unlocalize }}, {{ activity.geom_centroid.x|unlocalize }}], 13);
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png').addTo(map);
+      SlopelogMap.addBaseLayer(map);
       var track = {{ activity.geom_geojson|json_js }};
       if (track && track.coordinates && track.coordinates.length > 0) {
         var layer = L.geoJSON(track, {
