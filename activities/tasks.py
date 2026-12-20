@@ -214,3 +214,65 @@ def recalculate_completeness_task(user_id=None, skiarea_id=None):
         for season in get_seasons(user=user):
             result = calculate_ski_area_completeness(user, skiarea, season=season, force_calc=True)
         logger.info(f"Recalculated completeness for {'user ' + str(user) if user else 'all users'}. Result: {result}")
+
+
+RECOMPUTE_SEGMENTS_CHUNK = 50
+RECOMPUTE_SEGMENTS_REQUEUE_SECONDS = 30
+
+
+@shared_task
+def recompute_activity_segments_task(activity_ids):
+    """
+    Rebuild piste segment links from stored geometry for a chunk of activities (no Strava call; laps and rides
+    are untouched). Remaining ids are re-queued, also when something in this chunk failed.
+    """
+    from .activity_parser import calc_ridden_segments
+
+    chunk = list(activity_ids[:RECOMPUTE_SEGMENTS_CHUNK])
+    rest = list(activity_ids[RECOMPUTE_SEGMENTS_CHUNK:])
+    done = missing = failed = 0
+    processed = 0
+    try:
+        activities = Activity.objects.in_bulk(chunk)
+        for activity_id in chunk:
+            activity = activities.get(activity_id)
+            if activity is None:
+                missing += 1
+                processed += 1
+                continue
+            try:
+                calc_ridden_segments(activity)
+                done += 1
+            except Exception:
+                failed += 1
+                logger.exception(f"Segment recompute failed for activity {activity_id}")
+            processed += 1
+    finally:
+        # also re-queue the unprocessed part of this chunk if something escaped the loop
+        remaining = chunk[processed:] + rest
+        if remaining:
+            recompute_activity_segments_task.apply_async(
+                args=(remaining,), countdown=RECOMPUTE_SEGMENTS_REQUEUE_SECONDS
+            )
+    logger.info(f"Recomputed segments: done={done} missing={missing} failed={failed} remaining={len(remaining)}")
+
+
+@shared_task
+def update_strava_description_task(activity_id):
+    """Update the Strava description of one activity (queued with a stagger by the admin action)."""
+    from .activity_parser import ActivityParser
+    from .strava_interface import StravaWritePermissionError
+
+    activity = Activity.objects.filter(id=activity_id).first()
+    if activity is None:
+        logger.info(f"Strava description update: activity {activity_id} not found")
+        return
+    try:
+        updated = ActivityParser().update_strava_description(activity)
+    except StravaWritePermissionError as e:
+        logger.warning(f"Strava description update for activity {activity_id}: missing write permission ({e})")
+        return
+    if updated:
+        logger.info(f"Strava description updated for activity {activity_id}")
+    else:
+        logger.info(f"Strava description update skipped or failed for activity {activity_id}")

@@ -4,6 +4,7 @@ import logging
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.serializers import serialize
 from django.db import transaction
 from django.db.models import Count, Q
@@ -34,8 +35,13 @@ from .models import (
     Way,
 )
 from .osm_interface import load_osm_data
-from .osm_segments import update_piste_segments
-from .tasks import parse_osm_file_task, update_piste_geometry_task, create_aerialway_stations_task
+from .tasks import (
+    parse_osm_file_task,
+    segment_update_lock_key,
+    update_piste_segments_task,
+    update_piste_geometry_task,
+    create_aerialway_stations_task,
+)
 
 logger = logging.getLogger("core")
 
@@ -220,12 +226,24 @@ def segment_map(request, osm_id):
 
 @staff_member_required
 @require_POST
-def update_segments(request, osm_id=None):
+def update_segments(request):
+    form = SegmentUpdateForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Invalid OSM ID.")
+        return redirect("sync_osm")
+    osm_id = form.cleaned_data.get("osm_id") or None
+    target = f"piste {osm_id}" if osm_id else "all pistes"
+    lock_key = segment_update_lock_key(osm_id)
+    if not cache.add(lock_key, 1, timeout=6 * 3600):
+        messages.info(request, f"A segment update for {target} is already queued or running.")
+        return redirect("sync_osm")
     try:
-        update_piste_segments(osm_id)
-        messages.success(request, f"Updated segments for piste {osm_id}")
+        update_piste_segments_task.delay(osm_id)
     except Exception as e:
-        messages.error(request, f"Error updating segments: {e}")
+        cache.delete(lock_key)
+        messages.error(request, f"Could not queue segment update: {e}")
+        return redirect("sync_osm")
+    messages.success(request, f"Queued segment update for {target}.")
     return redirect("sync_osm")
 
 
