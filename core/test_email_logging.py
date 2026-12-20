@@ -92,11 +92,14 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
 class ExpiryReminderLoggingTests(LogAssertionsMixin, TestCase):
     def test_reminders_log_user_id_only(self):
         user = User.objects.create_user("pii-user", email=ADDR)
-        UserProfile.objects.filter(user=user).update(
-            is_premium=True,
-            premium_expires_at=timezone.now() + timedelta(days=5),
-            premium_expiry_30d_notified=False,
-            premium_expiry_7d_notified=False,
+        UserProfile.objects.update_or_create(
+            user=user,
+            defaults={
+                "is_premium": True,
+                "premium_expires_at": timezone.now() + timedelta(days=5),
+                "premium_expiry_30d_notified": False,
+                "premium_expiry_7d_notified": False,
+            },
         )
         with mock.patch("core.tasks.send_email_async.delay") as delay:
             with self.assertLogs("core", level="DEBUG") as cm:
