@@ -3,37 +3,30 @@ from django.contrib import messages
 from .models import Activity, ActivityBadge, Badge
 from .models import StravaSyncSettings
 
+MAX_STRAVA_DESCRIPTION_BATCH = 50
+STRAVA_DESCRIPTION_STAGGER_SECONDS = 30
+
 
 def update_strava_descriptions(modeladmin, request, queryset):
-    """Admin action to update Strava activity descriptions for selected activities."""
-    from .activity_parser import ActivityParser
+    """Admin action: queue one paced Strava description update per selected activity."""
+    from .tasks import update_strava_description_task
 
-    parser = ActivityParser()
-    success_count = 0
-    error_count = 0
-    skipped_count = 0
-
-    for activity in queryset:
-        if not activity.strava_id:
-            skipped_count += 1
-            continue
-
-        try:
-            success = parser.update_strava_description(activity)
-            if success:
-                success_count += 1
-            else:
-                skipped_count += 1
-        except Exception as e:
-            error_count += 1
-            messages.error(request, f"Error updating activity {activity.id}: {str(e)}")
-
-    if success_count > 0:
-        messages.success(request, f"Successfully updated {success_count} Strava description(s).")
-    if skipped_count > 0:
-        messages.info(request, f"Skipped {skipped_count} activity/activities (no Strava ID or user opted out).")
-    if error_count > 0:
-        messages.error(request, f"Failed to update {error_count} activity/activities.")
+    activity_ids = list(queryset.exclude(strava_id__isnull=True).values_list("id", flat=True))
+    if len(activity_ids) > MAX_STRAVA_DESCRIPTION_BATCH:
+        messages.warning(
+            request,
+            f"Select at most {MAX_STRAVA_DESCRIPTION_BATCH} activities with a Strava ID "
+            f"({len(activity_ids)} selected). Nothing was queued.",
+        )
+        return
+    for index, activity_id in enumerate(activity_ids):
+        update_strava_description_task.apply_async(
+            args=(activity_id,), countdown=index * STRAVA_DESCRIPTION_STAGGER_SECONDS
+        )
+    minutes = max(1, round(len(activity_ids) * STRAVA_DESCRIPTION_STAGGER_SECONDS / 60))
+    messages.success(
+        request, f"Queued Strava description update for {len(activity_ids)} activities (about {minutes} minutes)."
+    )
 
 
 update_strava_descriptions.short_description = "Update Strava descriptions for selected activities"

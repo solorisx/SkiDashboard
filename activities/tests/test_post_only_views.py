@@ -35,7 +35,7 @@ class PostOnlyViewsBase(TestCase):
             "sync_task": mock.patch("activities.views.sync.sync_user_new_activities_task"),
             "parse_activity": mock.patch("activities.views.sync.parse_strava_activity"),
             "init_networks": mock.patch("core.views.init_networks"),
-            "update_pistes": mock.patch("osm.views.update_piste_segments"),
+            "update_pistes": mock.patch("osm.views.update_piste_segments_task"),
             "requests_post": mock.patch("activities.views.webhook.requests.post"),
         }
         self.mocks = {}
@@ -132,7 +132,7 @@ class PostWorksTests(PostOnlyViewsBase):
         self.client.post("/init_networks/")
         self.mocks["init_networks"].assert_called_once()
         self.client.post("/osm/admin/update_segments/")
-        self.mocks["update_pistes"].assert_called_once()
+        self.mocks["update_pistes"].delay.assert_called_once_with(None)
 
     def test_subscribe_post_is_not_rejected(self):
         # Only the method restriction is owned here; the view body belongs to #13.

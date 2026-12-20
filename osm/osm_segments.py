@@ -1,12 +1,16 @@
 import logging
-from .models import Piste, PisteSegment
-from activities.batch import parse_strava_activity
+from activities.models import Activity
+from .models import Piste
 
 logger = logging.getLogger("core")
 
 
 def update_piste_segments(osm_id=None, force=False):
-    # Update segments
+    """Regenerate piste segments; return the set of activity ids whose segment links are now stale.
+
+    Callers recompute those links from stored geometry (calc_ridden_segments); nothing is reprocessed here.
+    """
+    affected_ids = set()
     if osm_id:
         pistes = Piste.objects.filter(way__osm_id=osm_id)
     else:
@@ -20,17 +24,21 @@ def update_piste_segments(osm_id=None, force=False):
             piste.generate_segments(regenerate=True)
             logger.debug(f"Generated segments for piste {piste.id} - {piste.way.osm_id} - {piste.name}")
         else:
-            if force or piste.is_geom_outdated:
+            if force or piste.is_geom_outdated():
                 logger.debug(f"Geom for piste {piste.id} is outdated")
                 old_geom = piste.geom
                 new_geom = piste.update_geometry()
                 if force or old_geom != new_geom:
-                    activities = PisteSegment.objects.filter(piste=piste).values("activity").distinct()
-                    logger.debug(f"Affected activities: {len(activities)}")
+                    activity_ids = list(
+                        Activity.objects.filter(piste_segments__piste_segment__piste=piste)
+                        .order_by()
+                        .values_list("id", flat=True)
+                        .distinct()
+                    )
+                    logger.debug(f"Affected activities: {len(activity_ids)}")
                     piste.generate_segments(regenerate=True)
+                    affected_ids.update(activity_ids)
                     logger.info(f"Updated geometry and segments for piste {piste.id}")
-                    for activity in activities:
-                        parse_strava_activity(user=activity.user, activity_id=activity.strava_id, update=True)
-                        logger.info(f"Reprocessed activity {activity.strava_id} due to update of piste segments")
                 else:
                     logger.debug(f"Geometry for piste {piste.id} is the same")
+    return affected_ids

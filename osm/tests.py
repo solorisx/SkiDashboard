@@ -1,1 +1,148 @@
-# Create your tests here.
+from datetime import timedelta
+from unittest import mock
+
+from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString, Point
+from django.core.cache import cache
+from django.test import TestCase
+from django.utils import timezone
+
+from activities.models import ActivityPisteSegment
+from activities.tests.test_dashboard import make_activity
+from core.models import UserProfile
+from osm.models import Node, Piste, PisteSegment, Way, WayNode
+from osm.osm_segments import update_piste_segments
+from osm.tasks import segment_update_lock_key, update_piste_segments_task
+
+URL = "/osm/admin/update_segments/"
+
+
+def make_piste(osm_id=1, geom_updated_on=None, with_nodes=True, piste_type="downhill"):
+    way = Way.objects.create(osm_id=osm_id)
+    if with_nodes:
+        for seq in range(2):
+            node = Node.objects.create(osm_id=osm_id * 10 + seq, geom=Point(7.0 + seq * 0.01, 46.0, srid=4326))
+            WayNode.objects.create(way=way, node=node, sequence=seq)
+    return Piste.objects.create(way=way, piste_type=piste_type, geom_updated_on=geom_updated_on)
+
+
+class UpdateSegmentsViewTests(TestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user("staff", "staff@example.com", "pw", is_staff=True)
+        UserProfile.objects.create(user=self.staff, profile_confirmed=True)
+        self.client.force_login(self.staff)
+        cache.clear()
+        patcher = mock.patch("osm.views.update_piste_segments_task")
+        self.task = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(cache.clear)
+
+    def test_valid_osm_id_is_queued(self):
+        self.client.post(URL, {"osm_id": "123"})
+        self.task.delay.assert_called_once_with(123)
+
+    def test_empty_and_zero_queue_all(self):
+        self.client.post(URL, {"osm_id": ""})
+        self.task.delay.assert_called_once_with(None)
+        cache.delete(segment_update_lock_key(None))
+        self.task.reset_mock()
+        self.client.post(URL, {"osm_id": "0"})
+        self.task.delay.assert_called_once_with(None)
+
+    def test_invalid_osm_id_queues_nothing(self):
+        resp = self.client.post(URL, {"osm_id": "abc"}, follow=True)
+        self.task.delay.assert_not_called()
+        self.assertTrue(any("Invalid" in str(m) for m in resp.context["messages"]))
+
+    def test_second_post_while_locked_queues_nothing(self):
+        self.client.post(URL, {"osm_id": "123"})
+        self.client.post(URL, {"osm_id": "123"})
+        self.task.delay.assert_called_once_with(123)
+
+    def test_empty_zero_and_none_share_lock_key(self):
+        self.assertEqual(segment_update_lock_key(None), segment_update_lock_key(0))
+        self.assertEqual(segment_update_lock_key(None), "zz-lock:update-segments:all")
+        self.client.post(URL, {"osm_id": ""})
+        self.client.post(URL, {"osm_id": "0"})
+        self.task.delay.assert_called_once_with(None)
+
+    def test_delay_failure_releases_lock(self):
+        self.task.delay.side_effect = RuntimeError("broker down")
+        self.client.post(URL, {"osm_id": "123"})
+        self.assertIsNone(cache.get(segment_update_lock_key(123)))
+
+    def test_segments_not_run_in_request(self):
+        with mock.patch("osm.osm_segments.update_piste_segments") as inline:
+            self.client.post(URL, {"osm_id": "123"})
+        inline.assert_not_called()
+
+
+class UpdatePisteSegmentsTaskTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    @mock.patch("osm.osm_segments.update_piste_segments", side_effect=RuntimeError("boom"))
+    def test_lock_released_when_update_raises(self, _update):
+        cache.add(segment_update_lock_key(7), 1, timeout=60)
+        with self.assertRaises(RuntimeError):
+            update_piste_segments_task(7)
+        self.assertIsNone(cache.get(segment_update_lock_key(7)))
+
+    @mock.patch("activities.tasks.recompute_activity_segments_task")
+    @mock.patch("osm.osm_segments.update_piste_segments")
+    def test_queues_exactly_one_recompute_with_all_ids(self, update, recompute):
+        update.return_value = set(range(120, 0, -1))
+        update_piste_segments_task(None)
+        recompute.delay.assert_called_once_with(list(range(1, 121)))
+
+    @mock.patch("activities.tasks.recompute_activity_segments_task")
+    @mock.patch("osm.osm_segments.update_piste_segments", return_value=set())
+    def test_no_dispatch_without_ids(self, _update, recompute):
+        update_piste_segments_task(None)
+        recompute.delay.assert_not_called()
+
+
+class UpdatePisteSegmentsQueryTests(TestCase):
+    def test_returns_affected_activity_ids_without_strava_calls(self):
+        old = timezone.now() - timedelta(days=30)
+        piste = make_piste(osm_id=5, geom_updated_on=old, with_nodes=True)
+        piste.geom = LineString((7.0, 46.0), (7.0, 46.01), srid=4326)
+        piste.save()
+        segment = PisteSegment.objects.create(geom=LineString((7.0, 46.0), (7.0, 46.01), srid=4326))
+        segment.piste.add(piste)
+        users = [User.objects.create_user(f"u{i}", f"u{i}@example.com", "pw") for i in range(2)]
+        activities = [make_activity(u, timezone.now(), 9000 + i) for i, u in enumerate(users)]
+        for activity in activities:
+            ActivityPisteSegment.objects.create(activity=activity, piste_segment=segment)
+
+        new_line = LineString((7.0, 46.0), (7.0, 46.02), srid=4326)
+        with (
+            mock.patch.object(Piste, "update_geometry", return_value=new_line),
+            mock.patch.object(Piste, "generate_segments") as generate,
+            mock.patch("activities.tasks.sync_strava_activity_task") as sync_task,
+            mock.patch("activities.batch.parse_strava_activity") as parse,
+        ):
+            ids = update_piste_segments(5)
+
+        self.assertEqual(ids, {a.id for a in activities})
+        generate.assert_called_once_with(regenerate=True)
+        sync_task.assert_not_called()
+        sync_task.delay.assert_not_called()
+        parse.assert_not_called()
+
+
+class IsGeomOutdatedTests(TestCase):
+    def test_no_nodes_is_not_outdated(self):
+        self.assertFalse(make_piste(osm_id=1, with_nodes=False).is_geom_outdated())
+
+    def test_null_geom_updated_on_with_nodes_is_outdated(self):
+        self.assertTrue(make_piste(osm_id=2, geom_updated_on=None).is_geom_outdated())
+
+    def test_newer_node_is_outdated(self):
+        piste = make_piste(osm_id=3, geom_updated_on=timezone.now() - timedelta(days=1))
+        self.assertTrue(piste.is_geom_outdated())
+
+    def test_older_node_is_not_outdated(self):
+        piste = make_piste(osm_id=4, geom_updated_on=timezone.now() + timedelta(days=1))
+        self.assertFalse(piste.is_geom_outdated())

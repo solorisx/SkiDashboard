@@ -302,10 +302,12 @@ class Piste(models.Model):
         Returns:
             bool: True if the last node update is more recent than the geometry update, False otherwise.
         """
-        last_node_update = self.way.nodes.all().order_by("-modified_on").first().modified_on
-        if not last_node_update:
+        latest_node = self.way.nodes.all().order_by("-modified_on").first()
+        if latest_node is None or not latest_node.modified_on:
             return False
-        return last_node_update > self.geom_updated_on
+        if self.geom_updated_on is None:
+            return True
+        return latest_node.modified_on > self.geom_updated_on
 
     def update_geometry(self):
         """
