@@ -1,13 +1,15 @@
 import logging
-import time
 import os
 from allauth.socialaccount.models import SocialAccount
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+
+from core.ratelimit import hit, refund, wait_text
 
 from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
@@ -20,22 +22,6 @@ from ..tasks import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Track activities currently being reprocessed with timestamps to avoid duplicates
-_reprocessing_activities = {}
-
-
-def _clean_completed_reprocessing_tasks():
-    """Clean up completed reprocessing tasks from tracking dict."""
-    current_time = time.time()
-    timeout = int(os.getenv("REPROCESSING_TIMEOUT", 300))  # Default to 5 minutes
-    # Remove entries older than timeout
-    expired_keys = [key for key, timestamp in _reprocessing_activities.items() if current_time - timestamp > timeout]
-    for key in expired_keys:
-        _reprocessing_activities.pop(key, None)
-
-    if expired_keys:
-        logger.info(f"Cleaned up {len(expired_keys)} expired reprocessing entries")
 
 
 @staff_member_required
@@ -123,9 +109,18 @@ def sync_strava(request):
     if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
         messages.error(request, "Connect your Strava account first.")
         return redirect("strava-connection")
+    limit = hit("strava_sync", request.user)
+    if not limit.allowed:
+        messages.warning(
+            request,
+            f"You synced with Strava recently. You can sync again in {wait_text(limit)}. "
+            "New activities also arrive automatically.",
+        )
+        return redirect("home")
     try:
         sync_user_new_activities_task.delay(request.user.id, all=False, update=False)
     except Exception as e:
+        refund(limit)
         logger.error(f"Failed to queue Strava sync for user {request.user.id}: {e}", exc_info=True)
         messages.error(request, "Could not start the Strava sync. Please try again later.")
         return redirect("home")
@@ -167,25 +162,28 @@ def sync_strava_all(request):
 @require_POST
 def reprocess_activity(request, activity_id, background=True):
     """Reprocess an activity to update its laps and lift rides."""
-    # Clean up expired entries first
-    _clean_completed_reprocessing_tasks()
-
     activity = get_object_or_404(Activity, id=activity_id, user=request.user)
 
     if not activity.strava_id:
         messages.error(request, f"Activity '{activity.name}' has no Strava ID and cannot be reprocessed.")
         return redirect("activity_detail", activity_id=activity_id)
 
-    # Check if activity is already being processed
-    activity_key = f"{request.user.id}_{activity.strava_id}"
-    if activity_key in _reprocessing_activities:
+    # Per-activity de-duplication, shared across processes through the cache (uses up no allowance)
+    dedup_key = f"zz-reprocess:{request.user.id}:{activity.strava_id}"
+    timeout = int(os.getenv("REPROCESSING_TIMEOUT", 300))  # Default to 5 minutes
+    if not cache.add(dedup_key, 1, timeout=timeout):
         messages.info(request, f"Activity '{activity.name}' is already queued for reprocessing.")
         return redirect("activity_detail", activity_id=activity_id)
 
-    try:
-        # Add to reprocessing dict with timestamp to prevent duplicates
-        _reprocessing_activities[activity_key] = time.time()
+    limit = hit("strava_reprocess", request.user)
+    if not limit.allowed:
+        cache.delete(dedup_key)
+        messages.warning(
+            request, f"You've reprocessed several activities recently. Please try again in {wait_text(limit)}."
+        )
+        return redirect("activity_detail", activity_id=activity_id)
 
+    try:
         # Queue the reprocessing task
         parse_strava_activity(user=request.user, activity_id=activity.strava_id, update=True, background=background)
 
@@ -197,8 +195,9 @@ def reprocess_activity(request, activity_id, background=True):
         )
 
     except Exception as e:
-        # Remove from dict if queuing failed
-        _reprocessing_activities.pop(activity_key, None)
+        # Allow an immediate retry if queuing failed
+        cache.delete(dedup_key)
+        refund(limit)
         messages.error(request, f"Failed to queue activity '{activity.name}' for reprocessing: {e}")
         logger.error(f"Failed to queue activity {activity_id} for reprocessing: {e}", exc_info=True, stack_info=True)
 

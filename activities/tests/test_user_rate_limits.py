@@ -1,0 +1,411 @@
+"""Per-user limits on user-triggered Strava and recompute actions (core/ratelimit.py)."""
+
+import inspect
+from datetime import datetime
+from datetime import timezone as dt_timezone
+from unittest import mock
+
+from allauth.socialaccount.models import SocialAccount
+from django.contrib.auth.models import User
+from django.contrib.messages import get_messages
+from django.core.cache import cache
+from django.db import DatabaseError, connection
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from activities.models import Activity
+from activities.tests.test_dashboard import make_activity
+from core import ratelimit
+from core.models import UserProfile
+from core.ratelimit import RateLimitResult, hit, refund, wait_text
+
+# 10:03:00 UTC: well inside the 10:00-10:10 window, the 10:00-11:00 hour and the UTC day.
+PINNED = datetime(2026, 3, 10, 10, 3, 0, tzinfo=dt_timezone.utc).timestamp()
+WINDOW = 600
+HOUR = 3600
+DAY = 86400
+WHEN = datetime(2026, 2, 10, 10, tzinfo=dt_timezone.utc)
+
+
+def rl_key(action, user, window, now=PINNED):
+    return f"zz-rl:{action}:{user.id}:{window}:{int(now // window)}"
+
+
+class ClockMixin:
+    """Pin the time seen by core.ratelimit (the DB cache itself uses the real clock)."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch("core.ratelimit.time")
+        self.clock = patcher.start().time
+        self.addCleanup(patcher.stop)
+        self.clock.return_value = PINNED
+
+    def at(self, seconds_after_pinned):
+        self.clock.return_value = PINNED + seconds_after_pinned
+
+
+def remaining_lifetime(key):
+    """Seconds until the DB cache row expires, measured against the real clock."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT expires FROM django_cache_table WHERE cache_key = %s", [cache.make_key(key)])
+        row = cursor.fetchone()
+    return (row[0] - timezone.now()).total_seconds()
+
+
+class HelperTests(ClockMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user("skier", "skier@example.com", "pw")
+
+    def test_allowed_until_limit_then_denied_then_next_window(self):
+        self.assertTrue(hit("strava_sync", self.user).allowed)
+        denied = hit("strava_sync", self.user)
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.retry_after, 7 * 60)  # 10:03 -> 10:10
+        self.at(WINDOW)  # 10:13, next window
+        self.assertTrue(hit("strava_sync", self.user).allowed)
+
+    def test_denied_attempts_increment_nothing(self):
+        for _ in range(5):
+            hit("strava_sync", self.user)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, WINDOW)), 1)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 1)
+
+    def test_retry_after_is_the_longest_denying_window(self):
+        for i in range(10):
+            self.at(i * WINDOW)
+            self.assertTrue(hit("strava_sync", self.user).allowed)
+        self.at(10 * WINDOW)  # fresh short window, daily limit reached
+        denied = hit("strava_sync", self.user)
+        self.assertFalse(denied.allowed)
+        self.assertGreater(denied.retry_after, 3600)
+
+    def test_refund_restores_allowance(self):
+        result = hit("strava_sync", self.user)
+        self.assertFalse(hit("strava_sync", self.user).allowed)
+        refund(result)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, WINDOW)), 0)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 0)
+        self.assertTrue(hit("strava_sync", self.user).allowed)
+
+    def test_refund_never_goes_below_zero(self):
+        result = hit("strava_sync", self.user)
+        refund(result)
+        refund(result)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 0)
+
+    def test_counters_keep_their_own_expiry(self):
+        seconds_to_day_end = (int(PINNED // DAY) + 1) * DAY - PINNED
+        seconds_to_window_end = (int(PINNED // HOUR) + 1) * HOUR - PINNED
+        day_key = rl_key("strava_reprocess", self.user, DAY)
+        hour_key = rl_key("strava_reprocess", self.user, HOUR)
+
+        hit("strava_reprocess", self.user)
+        self.assertAlmostEqual(remaining_lifetime(day_key), seconds_to_day_end + 60, delta=2)
+        self.assertAlmostEqual(remaining_lifetime(hour_key), seconds_to_window_end + 60, delta=2)
+        self.assertGreater(remaining_lifetime(day_key), 900)
+
+        # A second bump of a multi-hit window must not reset the expiry to the default timeout.
+        hit("strava_reprocess", self.user)
+        self.assertEqual(cache.get(day_key), 2)
+        self.assertAlmostEqual(remaining_lifetime(day_key), seconds_to_day_end + 60, delta=2)
+        self.assertAlmostEqual(remaining_lifetime(hour_key), seconds_to_window_end + 60, delta=2)
+
+    def test_incr_is_not_used(self):
+        self.assertNotIn(".incr(", inspect.getsource(ratelimit))
+
+    def test_lost_race_undoes_all_bumps_and_denies(self):
+        real_bump = ratelimit._bump
+        daily_key = rl_key("strava_reprocess", self.user, DAY)
+
+        def racing_bump(key, timeout):
+            if key == daily_key:
+                cache.set(key, 30, timeout)  # another request got in between check and bump
+            return real_bump(key, timeout)
+
+        with mock.patch("core.ratelimit._bump", side_effect=racing_bump):
+            result = hit("strava_reprocess", self.user)
+
+        self.assertFalse(result.allowed)
+        self.assertGreater(result.retry_after, 0)
+        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), 0)  # undone
+        self.assertEqual(cache.get(daily_key), 30)  # the other request's hit stays
+
+    def test_staff_are_never_throttled_and_touch_no_cache(self):
+        staff = User.objects.create_user("staff", "staff@example.com", "pw", is_staff=True)
+        with mock.patch("core.ratelimit.cache") as fake_cache:
+            for _ in range(50):
+                self.assertTrue(hit("strava_sync", staff).allowed)
+        fake_cache.add.assert_not_called()
+        fake_cache.get.assert_not_called()
+
+    def test_fails_open_and_logs_when_cache_raises(self):
+        with mock.patch("django.core.cache.backends.db.DatabaseCache.add", side_effect=DatabaseError("boom")):
+            with self.assertLogs("core.ratelimit", level="WARNING") as logs:
+                result = hit("strava_sync", self.user)
+        self.assertTrue(result.allowed)
+        self.assertIn(str(self.user.id), logs.output[0])
+
+    def test_keys_survive_culling(self):
+        small = {
+            "default": {
+                "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+                "LOCATION": "django_cache_table",
+                "TIMEOUT": 900,
+                "OPTIONS": {"MAX_ENTRIES": 10, "CULL_FREQUENCY": 3},
+            }
+        }
+        with override_settings(CACHES=small):
+            self.assertTrue(hit("strava_sync", self.user).allowed)
+            for i in range(40):
+                cache.set(f"completeness_{self.user.id}_{i}", {"x": i}, 900)
+            self.assertIsNone(cache.get(f"completeness_{self.user.id}_0"))  # the cull really ran
+            self.assertEqual(cache.get(rl_key("strava_sync", self.user, WINDOW)), 1)
+            self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 1)
+
+    def test_wait_text(self):
+        self.assertEqual(wait_text(RateLimitResult(False, 1)), "about 1 minute")
+        self.assertEqual(wait_text(RateLimitResult(False, 59 * 60)), "about 59 minutes")
+        self.assertEqual(wait_text(RateLimitResult(False, 89 * 60)), "about 89 minutes")
+        self.assertEqual(wait_text(RateLimitResult(False, 5 * 3600)), "about 5 hours")
+
+
+class ViewBase(ClockMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user("owner", "owner@example.com", "pw")
+        self.staff = User.objects.create_user("staff", "staff@example.com", "pw", is_staff=True)
+        for u in (self.user, self.staff):
+            UserProfile.objects.create(
+                user=u, profile_confirmed=True, is_premium=True, premium_expires_at=None, opt_in_strava_write=True
+            )
+            SocialAccount.objects.create(user=u, provider="strava", uid=f"strava-{u.id}")
+        self.client.force_login(self.user)
+
+        patchers = {
+            "sync_task": mock.patch("activities.views.sync.sync_user_new_activities_task"),
+            "parse_activity": mock.patch("activities.views.sync.parse_strava_activity"),
+            "update_description": mock.patch("activities.activity_parser.ActivityParser.update_strava_description"),
+            "lift_completeness": mock.patch("activities.views.lift_insights.calculate_ski_area_completeness"),
+            "piste_completeness": mock.patch("activities.views.piste_insights.calculate_ski_area_piste_completeness"),
+        }
+        self.mocks = {}
+        for name, patcher in patchers.items():
+            self.mocks[name] = patcher.start()
+            self.addCleanup(patcher.stop)
+        self.mocks["lift_completeness"].return_value = {}
+        self.mocks["piste_completeness"].return_value = {}
+        self.mocks["update_description"].return_value = True
+
+    def messages_of(self, response):
+        return [str(m) for m in get_messages(response.wsgi_request)]
+
+
+class SyncStravaTests(ViewBase):
+    def post(self, client=None):
+        return (client or self.client).post(reverse("sync_strava"))
+
+    def test_second_sync_in_same_window_is_refused(self):
+        first = self.post()
+        self.assertRedirects(first, reverse("home"), fetch_redirect_response=False)
+        second = self.post()
+        self.assertRedirects(second, reverse("home"), fetch_redirect_response=False)
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 1)
+        message = self.messages_of(second)[-1]
+        self.assertIn("You synced with Strava recently", message)
+        self.assertIn("about 7 minutes", message)
+
+    def test_next_window_is_allowed_again(self):
+        self.post()
+        self.at(WINDOW)
+        self.post()
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 2)
+
+    def test_eleventh_sync_of_the_day_is_refused(self):
+        for i in range(10):
+            self.at(i * WINDOW)
+            self.post()
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 10)
+        self.at(10 * WINDOW)
+        response = self.post()
+        self.assertRedirects(response, reverse("home"), fetch_redirect_response=False)
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 10)
+        self.assertIn("You synced with Strava recently", self.messages_of(response)[-1])
+
+    def test_refused_attempts_use_no_allowance(self):
+        for _ in range(5):
+            self.post()
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 1)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, WINDOW)), 1)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 1)
+
+    def test_broker_failure_refunds_the_allowance(self):
+        self.mocks["sync_task"].delay.side_effect = Exception("broker down")
+        response = self.post()
+        self.assertIn("Could not start", self.messages_of(response)[-1])
+        self.mocks["sync_task"].delay.side_effect = None
+        self.post()
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 2)
+        self.assertEqual(cache.get(rl_key("strava_sync", self.user, DAY)), 1)
+
+    def test_users_have_separate_allowances(self):
+        other = User.objects.create_user("other", "other@example.com", "pw")
+        UserProfile.objects.create(user=other, profile_confirmed=True, is_premium=True)
+        SocialAccount.objects.create(user=other, provider="strava", uid="strava-other")
+        self.post()
+        self.client.force_login(other)
+        self.post()
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 2)
+
+    def test_staff_are_not_throttled(self):
+        self.client.force_login(self.staff)
+        for _ in range(12):
+            self.post()
+        self.assertEqual(self.mocks["sync_task"].delay.call_count, 12)
+
+
+class ReprocessTests(ViewBase):
+    def setUp(self):
+        super().setUp()
+        self.activities = [make_activity(self.user, WHEN, 2000 + i) for i in range(12)]
+
+    def post(self, activity):
+        return self.client.post(reverse("reprocess_activity", args=[activity.id]))
+
+    def dedup_key(self, activity):
+        return f"zz-reprocess:{self.user.id}:{activity.strava_id}"
+
+    def test_module_level_tracking_is_gone(self):
+        from activities.views import sync
+
+        self.assertFalse(hasattr(sync, "_reprocessing_activities"))
+        self.assertFalse(hasattr(sync, "_clean_completed_reprocessing_tasks"))
+
+    def test_second_post_is_already_queued_via_cache(self):
+        activity = self.activities[0]
+        self.post(activity)
+        response = self.post(activity)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 1)
+        self.assertIn("already queued", self.messages_of(response)[-1])
+        # Only the first POST used allowance.
+        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), 1)
+
+        cache.delete(self.dedup_key(activity))  # the key expired
+        self.post(activity)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 2)
+
+    def test_eleventh_distinct_reprocess_in_the_hour_is_refused(self):
+        for activity in self.activities[:10]:
+            self.post(activity)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 10)
+        eleventh = self.activities[10]
+        response = self.post(eleventh)
+        self.assertRedirects(response, reverse("activity_detail", args=[eleventh.id]), fetch_redirect_response=False)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 10)
+        self.assertIn("reprocessed several activities recently", self.messages_of(response)[-1])
+        self.assertIsNone(cache.get(self.dedup_key(eleventh)))
+        self.assertIsNotNone(cache.get(self.dedup_key(self.activities[0])))
+
+        # Once the window moves on the same activity is not blocked as "already queued".
+        self.at(HOUR)
+        self.post(eleventh)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 11)
+
+    def test_queue_failure_releases_key_and_allowance(self):
+        activity = self.activities[0]
+        self.mocks["parse_activity"].side_effect = Exception("broker down")
+        self.post(activity)
+        self.assertIsNone(cache.get(self.dedup_key(activity)))
+        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), 0)
+
+    def test_other_users_activity_is_404_and_uses_nothing(self):
+        other = User.objects.create_user("other", "other@example.com", "pw")
+        foreign = make_activity(other, WHEN, 9999)
+        self.assertEqual(self.post(foreign).status_code, 404)
+        self.assertIsNone(cache.get(rl_key("strava_reprocess", self.user, HOUR)))
+
+    def test_staff_are_not_throttled(self):
+        self.client.force_login(self.staff)
+        mine = [make_activity(self.staff, WHEN, 5000 + i) for i in range(12)]
+        for activity in mine:
+            self.post(activity)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 12)
+
+
+class DescriptionApiTests(ViewBase):
+    def setUp(self):
+        super().setUp()
+        self.activity = make_activity(self.user, WHEN, 3001)
+        Activity.objects.filter(pk=self.activity.pk).update(manually_modified=True)
+        self.url = reverse("update_strava_description_api", args=[self.activity.id])
+
+    def test_eleventh_call_in_an_hour_returns_429_and_skips_strava(self):
+        for _ in range(10):
+            self.assertEqual(self.client.post(self.url).status_code, 200)
+        self.assertEqual(self.mocks["update_description"].call_count, 10)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("Too many requests", response.json()["error"])
+        self.assertEqual(response["Retry-After"], str(HOUR - 180))
+        self.assertEqual(self.mocks["update_description"].call_count, 10)
+
+    def test_validation_failures_use_no_allowance(self):
+        Activity.objects.filter(pk=self.activity.pk).update(manually_modified=False)
+        self.assertEqual(self.client.post(self.url).status_code, 400)
+        self.assertIsNone(cache.get(rl_key("strava_description", self.user, HOUR)))
+
+    def test_staff_are_not_throttled(self):
+        self.client.force_login(self.staff)
+        activity = make_activity(self.staff, WHEN, 3002)
+        Activity.objects.filter(pk=activity.pk).update(manually_modified=True)
+        url = reverse("update_strava_description_api", args=[activity.id])
+        for _ in range(12):
+            self.assertEqual(self.client.post(url).status_code, 200)
+        self.assertEqual(self.mocks["update_description"].call_count, 12)
+
+
+class CompletenessReloadTests(ViewBase):
+    AJAX = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
+
+    def setUp(self):
+        super().setUp()
+        from osm.models import SkiArea
+
+        self.area = SkiArea.objects.create(osm_id=424242, name="Test Area")
+        self.lift_url = reverse("reload_ski_area_completeness", args=[self.area.id])
+        self.piste_url = reverse("reload_ski_area_piste_completeness", args=[self.area.id])
+
+    def test_seventh_call_across_both_views_returns_429(self):
+        urls = [self.lift_url, self.piste_url] * 3
+        for url in urls:
+            self.assertEqual(self.client.get(url, **self.AJAX).status_code, 200)
+        self.assertEqual(self.mocks["lift_completeness"].call_count, 3)
+        self.assertEqual(self.mocks["piste_completeness"].call_count, 3)
+
+        for url in (self.lift_url, self.piste_url):
+            response = self.client.get(url, **self.AJAX)
+            self.assertEqual(response.status_code, 429)
+            body = response.json()
+            self.assertIs(body["success"], False)
+            self.assertIn("Too many requests", body["error"])
+            self.assertEqual(response["Retry-After"], str(7 * 60))
+        self.assertEqual(self.mocks["lift_completeness"].call_count, 3)
+        self.assertEqual(self.mocks["piste_completeness"].call_count, 3)
+
+    def test_requests_without_ajax_header_use_no_allowance(self):
+        self.assertEqual(self.client.get(self.lift_url).status_code, 400)
+        self.assertIsNone(cache.get(rl_key("completeness_reload", self.user, WINDOW)))
+
+    def test_next_window_is_allowed_again(self):
+        for _ in range(6):
+            self.client.get(self.lift_url, **self.AJAX)
+        self.assertEqual(self.client.get(self.lift_url, **self.AJAX).status_code, 429)
+        self.at(WINDOW)
+        self.assertEqual(self.client.get(self.lift_url, **self.AJAX).status_code, 200)
+
+    def test_staff_are_not_throttled(self):
+        self.client.force_login(self.staff)
+        for _ in range(10):
+            self.assertEqual(self.client.get(self.piste_url, **self.AJAX).status_code, 200)
