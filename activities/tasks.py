@@ -3,6 +3,7 @@ from celery import shared_task
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
 from .models import Activity, StravaSyncSettings
+import functools
 import logging
 from datetime import timedelta, datetime
 from django.db.models import F
@@ -10,6 +11,7 @@ from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount
 
 from core.models import UserProfile
+from . import strava_quota
 from .strava_interface import load_activities, load_activity
 
 User = get_user_model()
@@ -30,11 +32,47 @@ def iter_strava_users():
 # StravaSyncSettings and is rounded up to whole ticks. A sweep then counts as due half a tick early, so e.g. a
 # 15-minute interval runs every 15 minutes rather than slipping to 20 because the previous run finished a few
 # seconds after its tick, while a 7-minute interval runs every 10 minutes, never more often than configured.
-SCHEDULED_SYNC_LOCK_KEY = "strava-scheduled-sync-lock"
+SCHEDULED_SYNC_LOCK_KEY = "zz-strava-scheduled-sync-lock"
 # Spread per-user syncs so a sweep doesn't burst Strava's 15-minute API rate limit
 SCHEDULED_SYNC_USER_STAGGER_SECONDS = 10
 # Re-scan this far back past the last sync so activities whose import failed are picked up again
 SYNC_RECONCILE_OVERLAP = timedelta(days=3)
+
+
+# A task that finds Strava usage high (or gets a 429) re-queues itself for the next window instead of calling Strava.
+# Deferrals have their own budget (the _deferrals kwarg), so the covered tasks set max_retries=None on the decorator:
+# Celery falls back to the task's own max_retries when retry() is given None, so it can't be passed there.
+MAX_STRAVA_DEFERRALS = 120  # more than a day of daily-limit deferrals
+
+
+def _run_with_usage_backstop(task, deferrals, retry_kwargs, body, label):
+    """Run ``body()`` unless Strava usage is high; in that case (or on a 429) defer the task via ``task.retry``.
+
+    Usage seen during the run is flushed in ``finally``, i.e. after any rolled-back import transaction.
+    """
+    can_defer = not task.request.called_directly
+
+    def defer(wait):
+        if deferrals >= MAX_STRAVA_DEFERRALS:
+            logger.warning(f"{label}: dropped after {deferrals} deferrals; the next scheduled sync reconciles")
+            return
+        logger.info(f"{label}: Strava API usage high, deferring {wait}s (deferral {deferrals + 1})")
+        task.retry(args=(), kwargs={**retry_kwargs, "_deferrals": deferrals + 1}, countdown=wait)
+
+    try:
+        wait = strava_quota.worker_defer_seconds() if can_defer else None
+        if wait is not None:
+            return defer(wait)
+        try:
+            return body()
+        except Exception as exc:
+            if can_defer and strava_quota.is_rate_limited(exc):
+                logger.warning(f"{label}: Strava answered 429")
+                strava_quota.mark_exhausted()
+                return defer(strava_quota.worker_defer_seconds() or 900)
+            raise
+    finally:
+        strava_quota.flush_pending()
 
 
 def _scheduled_sync_due(settings_row, now):
@@ -69,6 +107,8 @@ def run_scheduled_strava_sync(manual=False):
                 return "Scheduled sync disabled."
             if not _scheduled_sync_due(settings_row, now):
                 return "Scheduled sync not due."
+            if strava_quota.worker_defer_seconds() is not None:
+                return "Strava API usage high; sweep skipped."
 
         if settings_row:
             settings_row.last_run_at = now
@@ -97,32 +137,40 @@ def run_scheduled_strava_sync(manual=False):
         cache.delete(SCHEDULED_SYNC_LOCK_KEY)
 
 
-@shared_task(rate_limit="10/m")
-def sync_strava_activity_task(user_id, activity_id, update=False):
-    try:
-        user = User.objects.get(id=user_id)
-        sync_strava_activity(user, activity_id, update=update)
-    except Exception as e:
-        import logging
+@shared_task(bind=True, max_retries=None, rate_limit="10/m")
+def sync_strava_activity_task(self, user_id, activity_id, update=False, _deferrals=0):
+    def body():
+        try:
+            user = User.objects.get(id=user_id)
+            sync_strava_activity(user, activity_id, update=update)
+        except Exception as e:
+            if not strava_quota.is_rate_limited(e):
+                logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
+            raise
 
-        logger = logging.getLogger(__name__)
-        logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
-        raise
+    kwargs = {"user_id": user_id, "activity_id": activity_id, "update": update}
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava import of activity {activity_id}")
 
 
-@shared_task(rate_limit="10/m")
-def delete_strava_activity_task(user_id, activity_id):
+@shared_task(bind=True, max_retries=None, rate_limit="10/m")
+def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
     """Delete a user's activity after confirming with Strava that it no longer exists."""
     from stravalib.exc import ObjectNotFound
 
-    user = User.objects.get(id=user_id)
-    try:
-        load_activity(user, activity_id)
-    except ObjectNotFound:
-        deleted, _ = Activity.objects.filter(user=user, strava_id=activity_id).delete()
-        logger.info(f"Deleted activity {activity_id} of user {user.username} as per Strava webhook ({deleted} rows).")
-        return
-    logger.warning(f"Ignoring delete webhook for activity {activity_id}: it still exists on Strava.")
+    def body():
+        user = User.objects.get(id=user_id)
+        try:
+            load_activity(user, activity_id)
+        except ObjectNotFound:
+            deleted, _ = Activity.objects.filter(user=user, strava_id=activity_id).delete()
+            logger.info(
+                f"Deleted activity {activity_id} of user {user.username} as per Strava webhook ({deleted} rows)."
+            )
+            return
+        logger.warning(f"Ignoring delete webhook for activity {activity_id}: it still exists on Strava.")
+
+    kwargs = {"user_id": user_id, "activity_id": activity_id}
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava delete check of activity {activity_id}")
 
 
 @shared_task
@@ -130,8 +178,14 @@ def sync_user_activities_task(user_id, all=False, update=False):
     parse_strava_activities_task.delay(user_id, all=all, update=update)
 
 
-@shared_task
-def parse_strava_activities_task(user_id, all=False, update=False):
+@shared_task(bind=True, max_retries=None)
+def parse_strava_activities_task(self, user_id, all=False, update=False, _deferrals=0):
+    kwargs = {"user_id": user_id, "all": all, "update": update}
+    body = functools.partial(_list_and_queue_strava_activities, user_id, all, update)
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava listing for user {user_id}")
+
+
+def _list_and_queue_strava_activities(user_id, all, update):
     from django.conf import settings as django_settings
 
     user = User.objects.get(id=user_id)
@@ -148,8 +202,11 @@ def parse_strava_activities_task(user_id, all=False, update=False):
         else:
             after = datetime.now() - timedelta(days=90)
 
+    # The listing is lazy: if Strava answers 429 part-way, the retry starts again at page 1. That is accepted, as
+    # the scan is bounded by `after`.
     activities = load_activities(user, after=after)
 
+    activity_ids = []
     for activity in activities:
         if activity.type == "AlpineSki":
             try:
@@ -167,14 +224,41 @@ def parse_strava_activities_task(user_id, all=False, update=False):
                             logger.info(
                                 f"Updating manually modified activity {activity_id} for user {user} due to per activity sync"
                             )
-                sync_strava_activity_task.delay(user.id, activity_id, update)
+                activity_ids.append(activity_id)
             except Exception as e:
-                logger.error(
-                    f"Failed to queue task for Strava activity {activity_id}: {e}", exc_info=True, stack_info=True
-                )
+                logger.error(f"Failed to check Strava activity {activity_id}: {e}", exc_info=True, stack_info=True)
                 continue
 
+    if activity_ids:
+        drain_strava_sync_task.delay(user.id, activity_ids, update)
+
     UserProfile.objects.filter(user=user).update(last_strava_sync=timezone.now())
+
+
+@shared_task(bind=True, max_retries=None)
+def drain_strava_sync_task(self, user_id, activity_ids, update=False, _deferrals=0):
+    """Queue the imports of one sync a minute apart, so a long history can't burst Strava's rate limit."""
+    from django.conf import settings as django_settings
+
+    def body():
+        ids = list(activity_ids)
+        if not update:
+            # Chains of consecutive syncs can overlap (the reconcile window re-lists ids not reached yet)
+            while ids and Activity.objects.filter(user_id=user_id, strava_id=ids[0]).exists():
+                ids.pop(0)
+        if not ids:
+            return
+        try:
+            sync_strava_activity_task.delay(user_id, ids[0], update)
+        except Exception as e:
+            logger.warning(f"Could not queue Strava import of activity {ids[0]} for user {user_id}: {e}")
+        if ids[1:]:
+            drain_strava_sync_task.apply_async(
+                args=(user_id, ids[1:], update), countdown=django_settings.STRAVA_FANOUT_STAGGER_SECONDS
+            )
+
+    kwargs = {"user_id": user_id, "activity_ids": list(activity_ids), "update": update}
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava import queue for user {user_id}")
 
 
 @shared_task(ignore_result=True)  # runs every few minutes; nothing reads its result
@@ -257,9 +341,19 @@ def recompute_activity_segments_task(activity_ids):
     logger.info(f"Recomputed segments: done={done} missing={missing} failed={failed} remaining={len(remaining)}")
 
 
-@shared_task
-def update_strava_description_task(activity_id):
+@shared_task(bind=True, max_retries=None)
+def update_strava_description_task(self, activity_id, _deferrals=0):
     """Update the Strava description of one activity (queued with a stagger by the admin action)."""
+    return _run_with_usage_backstop(
+        self,
+        _deferrals,
+        {"activity_id": activity_id},
+        functools.partial(_update_strava_description, activity_id),
+        f"Strava description update of activity {activity_id}",
+    )
+
+
+def _update_strava_description(activity_id):
     from .activity_parser import ActivityParser
     from .strava_interface import StravaWritePermissionError
 

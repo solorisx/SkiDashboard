@@ -170,7 +170,7 @@ class ParseStravaActivitiesReconcileTests(TestCase):
         new = SimpleNamespace(id=222, type="AlpineSki")
         with (
             mock.patch("activities.tasks.load_activities", return_value=[existing, new]) as load,
-            mock.patch("activities.tasks.sync_strava_activity_task.delay") as sync_one,
+            mock.patch("activities.tasks.drain_strava_sync_task.delay") as drain,
             mock.patch.object(
                 Activity.objects, "filter", side_effect=lambda **kw: mock.Mock(exists=lambda: kw["strava_id"] == 111)
             ),
@@ -178,6 +178,6 @@ class ParseStravaActivitiesReconcileTests(TestCase):
             parse_strava_activities_task(self.user.id)
 
         self.assertEqual(load.call_args.kwargs["after"], self.last_sync - SYNC_RECONCILE_OVERLAP)
-        sync_one.assert_called_once_with(self.user.id, 222, False)
+        drain.assert_called_once_with(self.user.id, [222], False)
         self.profile.refresh_from_db()
         self.assertGreater(self.profile.last_strava_sync, self.last_sync)
