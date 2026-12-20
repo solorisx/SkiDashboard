@@ -143,8 +143,8 @@ class HelperTests(ClockMixin, TestCase):
 
         self.assertFalse(result.allowed)
         self.assertGreater(result.retry_after, 0)
-        self.assertEqual(cache.get(rl_key("strava_reprocess", self.user, HOUR)), None)  # undone
-        self.assertEqual(cache.get(daily_key), 30)  # the other request's hit stays
+        self.assertIsNone(cache.get(rl_key("strava_reprocess", self.user, HOUR)))  # under-limit window undone
+        self.assertEqual(cache.get(daily_key), 31)  # the overflowing counter is left alone
 
     def test_staff_are_never_throttled_and_touch_no_cache(self):
         staff = User.objects.create_user("staff", "staff@example.com", "pw", is_staff=True)
@@ -160,6 +160,22 @@ class HelperTests(ClockMixin, TestCase):
                 result = hit("strava_sync", self.user)
         self.assertTrue(result.allowed)
         self.assertIn(str(self.user.id), logs.output[0])
+
+    def test_fail_open_keeps_already_bumped_keys_for_refund(self):
+        real_bump = ratelimit._bump
+        daily_key = rl_key("strava_sync", self.user, DAY)
+
+        def failing_bump(key, timeout):
+            if key == daily_key:
+                raise DatabaseError("boom")
+            return real_bump(key, timeout)
+
+        with mock.patch("core.ratelimit._bump", side_effect=failing_bump):
+            result = hit("strava_sync", self.user)
+        self.assertTrue(result.allowed)
+        self.assertEqual([k for k, _t in result.keys], [rl_key("strava_sync", self.user, WINDOW)])
+        refund(result)
+        self.assertIsNone(cache.get(rl_key("strava_sync", self.user, WINDOW)))
 
     def test_keys_survive_culling(self):
         small = {
@@ -325,6 +341,34 @@ class ReprocessTests(ViewBase):
         self.at(HOUR)
         self.post(eleventh)
         self.assertEqual(self.mocks["parse_activity"].call_count, 11)
+
+    def test_dedup_cache_error_fails_open_and_releases_nothing(self):
+        activity = self.activities[0]
+        with mock.patch("django.core.cache.backends.db.DatabaseCache.add", side_effect=DatabaseError("boom")):
+            with mock.patch("django.core.cache.backends.db.DatabaseCache.delete") as delete:
+                self.mocks["parse_activity"].side_effect = Exception("broker down")
+                response = self.post(activity)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 1)
+        # Not acquired by this request, so it is not released (the failing throttle bump also fails open).
+        delete.assert_not_called()
+
+    def test_failing_cleanup_does_not_turn_the_response_into_a_500(self):
+        activity = self.activities[0]
+        self.mocks["parse_activity"].side_effect = Exception("broker down")
+        with mock.patch("django.core.cache.backends.db.DatabaseCache.delete", side_effect=DatabaseError("boom")):
+            response = self.post(activity)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("Failed to queue", self.messages_of(response)[-1])
+
+    def test_throttle_refusal_does_not_release_a_key_it_did_not_acquire(self):
+        for activity in self.activities[:10]:
+            self.post(activity)
+        activity = self.activities[10]
+        with mock.patch("django.core.cache.backends.db.DatabaseCache.delete", side_effect=DatabaseError("boom")):
+            response = self.post(activity)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.mocks["parse_activity"].call_count, 10)
 
     def test_queue_failure_releases_key_and_allowance(self):
         activity = self.activities[0]

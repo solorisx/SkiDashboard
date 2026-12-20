@@ -7,9 +7,11 @@ counter's expiry to the default timeout. Counters are bumped with ``_bump`` and 
 Limits are fixed (calendar-aligned) windows, configured in ``settings.USER_ACTION_RATE_LIMITS`` as
 ``{action: [(limit, window_seconds), ...]}``.
 
-Concurrency: ``cache.add`` on a missing key is atomic, so a window with ``limit == 1`` is race-free.
-For larger limits the ``get`` + ``set`` in ``_bump`` can lose updates, so N concurrent requests can
-overshoot a window by up to N - 1. That is accepted.
+Concurrency: ``cache.add`` on a missing key is atomic, but the ``get`` + ``set`` that follows when the key
+exists is not, and a refund is a read-modify-write too. Concurrent requests can therefore overshoot a window
+(by up to N - 1 for N simultaneous requests) and, rarely, a refund can erase another request's bump. The leak
+is bounded by the number of requests in flight and expires with the window. This is a best-effort throttle,
+not a hard guarantee; an atomic backend (Redis) would remove the gap.
 """
 
 import logging
@@ -79,12 +81,15 @@ def hit(action, user):
             value = _bump(key, timeout)
             bumped.append((key, timeout))
             if value > limit:
-                refund(RateLimitResult(True, keys=tuple(bumped)))
+                # Undo only the windows that were still under their limit; the overflowing counter is left
+                # alone, because it is shared with the request that got in first.
+                refund(RateLimitResult(True, keys=tuple(bumped[:-1])))
                 return RateLimitResult(False, retry)
         return RateLimitResult(True, keys=tuple(bumped))
     except Exception:
         logger.warning("Rate limit check failed for action %s, user %s; allowing", action, user.id, exc_info=True)
-        return RateLimitResult(True)
+        # Keep what was already bumped so a later refund() can still undo it.
+        return RateLimitResult(True, keys=tuple(bumped))
 
 
 def refund(result):
