@@ -1,4 +1,5 @@
 import smtplib
+import time
 from datetime import timedelta
 from unittest import mock
 
@@ -69,7 +70,15 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
         self.assertTrue(any("AnymailRecipientsRefused" in m for m in self._messages(cm)))
 
     def test_retryable_failure_anymail_multiline(self):
-        cm = self._run(AnymailAPIError(f'Mailgun said: {{"to": "{ADDR}"}}\nmore'), retry_raises=True)
+        cm = self._run(
+            AnymailAPIError(
+                f'Mailgun said: {{"to": "{ADDR}"}}\nmore',
+                status_code=400,
+                esp_name="Mailgun",
+                response=mock.Mock(status_code=400, reason="Bad Request", json=lambda: {"to": [ADDR]}),
+            ),
+            retry_raises=True,
+        )
         self.assertNoAddress(cm)
         errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
         self.assertTrue(any("AnymailAPIError" in m for m in errors))
@@ -81,10 +90,24 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
         errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
         self.assertTrue(any('File "' in m for m in errors))
 
+    def test_last_attempt_reraises_original_exception(self):
+        exc = smtplib.SMTPDataError(451, f"try later {ADDR}".encode())
+        with mock.patch("core.tasks.EmailMultiAlternatives") as msg_cls:
+            msg_cls.return_value.send.side_effect = exc
+            with self.assertLogs("core", level="DEBUG") as cm:
+                result = send_email_async.apply(args=("Subj", "b", "from@example.com", [ADDR]), retries=3)
+        self.assertNoAddress(cm)
+        self.assertEqual(result.state, "FAILURE")
+        self.assertIsInstance(result.result, smtplib.SMTPDataError)
+        errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
+        self.assertTrue(any("attempt 4 of 4" in m for m in errors))
+
     def test_many_identical_refusals_give_one_entry(self):
         refused = {f"user{i}@example.test": (550, b"5.1.1 mailbox unavailable") for i in range(50)}
         cm = self._run(smtplib.SMTPRecipientsRefused(refused))
         self.assertNoAddress(cm)
+        for line in cm.output:
+            self.assertNotIn("@example.test", line)
         warning = [r.getMessage() for r in cm.records if r.levelname == "WARNING"][0]
         self.assertEqual(warning.count("(550,"), 1)
 
@@ -153,3 +176,9 @@ class RedactAddressesTests(TestCase):
         out = _redact_addresses(text)
         self.assertNotIn(ADDR, out)
         self.assertEqual(out, "to <[email]> and '[email]' and \"[email]\" and [email] done")
+
+    def test_long_input_without_separators_is_fast(self):
+        start = time.monotonic()
+        out = _redact_addresses("a" * 100_000 + "@example.test")
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(out, "[email]")

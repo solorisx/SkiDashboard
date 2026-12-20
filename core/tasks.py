@@ -13,7 +13,7 @@ except ImportError:  # anymail is optional
 
 logger = logging.getLogger(__name__)
 
-_EMAIL_RE = re.compile(r"[^\s<>()\[\]{},;:'\"]+@[^\s<>()\[\]{},;:'\"]+")
+_EMAIL_RE = re.compile(r"(?<![^\s<>()\[\]{},;:'\"])[^\s<>()\[\]{},;:'\"]+@[^\s<>()\[\]{},;:'\"]+")
 
 
 def _redact_addresses(text):
