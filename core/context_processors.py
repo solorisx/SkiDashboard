@@ -5,3 +5,9 @@ def premium_status(request):
         except Exception:
             return {"user_is_premium": False}
     return {"user_is_premium": False}
+
+
+def map_tiles(request):
+    from core.map_tiles import get_map_tile_config
+
+    return {"map_tile_config": get_map_tile_config()}
