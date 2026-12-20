@@ -1,6 +1,6 @@
 # Slopelog 2.0 Roadmap
 
-Slopelog 2.0 is a set of phases. Each phase is a GitHub **milestone** and each piece of work is an **issue**. Issues are written as specs that an agent can carry out without extra context (see `docs/agents.md`).
+Slopelog 2.0 is a set of phases. Each phase is a GitHub **milestone** and each piece of work is an **issue**, both in the private planning repo `solorisx/slopelog-planning` (see "Public and private" in `docs/agents.md`). Issues are written as specs that an agent can carry out without extra context (see `docs/agents.md`).
 
 ## Goals
 
@@ -26,4 +26,4 @@ Each phase depends on the one before. Phase 5 can start once the API contracts f
 - **ADR before code** for anything that changes the schema, a public API or the infrastructure. ADRs live in `docs/adr/`.
 - **One issue → one branch → one PR.** Small enough for one agent session.
 - `main` stays deployable. Large changes go in behind a setting flag until they're finished.
-- Every PR states which issue it closes (`Closes #N`) and passes CI.
+- Every PR states which issue it closes (`Closes solorisx/slopelog-planning#N`) and passes CI.

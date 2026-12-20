@@ -1,5 +1,28 @@
 # Working with agents
 
+## Public and private
+
+This repository is public. Planning, reviews and security work happen in the **private planning repo `solorisx/slopelog-planning`**. Code, PRs, Accepted ADRs and docs stay here. **The public repo has no issues:** issues are not used there at all.
+
+| Goes to the private planning repo | Stays in the public repo |
+|---|---|
+| New issues and specs, spec reviews, code-review findings | Code and PRs (short descriptions, see below) |
+| Orchestrator run log, `needs-human` requests, escalations | ADRs and docs (no exploit details) |
+| Full release summary (the release PR links to it) | Review verdict block on the PR (`Tier`, `Verdict`, `Reviewed head`) |
+| **Anything security-related:** vulnerabilities, attack or failure scenarios for auth, webhooks, payments and permissions; live ruleset, bypass, hosting and secret settings; user data | Dependabot PRs |
+
+Rules for anything posted in the public repo:
+
+- **PR descriptions** say what changed for the user, how it was tested and the migration impact. Security fixes get a neutral title and description, for example "Validate Strava webhook requests". Don't describe the attack or say what was exploitable before the fix. Link the planning issue for details: `Closes solorisx/slopelog-planning#N`.
+- **Comments** (on PRs only) are at most 5 lines: facts, links and the verdict block. Findings, options and reasoning go to the planning repo, with a link back.
+- **Commit messages and branch names** are public too. Use the issue number and a neutral slug, for example `claude/41-webhook-validation`, never one that names the weakness, for example `...-signature-bypass`.
+- **Code comments, tests and CI output** stay neutral: no "this endpoint used to trust any request" comments, and tests don't print secrets, tokens or real user data. Actions logs on a public repo can be read by anyone.
+- **Never post in public:** how to exploit something, which gates or checks an agent relies on, ruleset or bypass configuration, env var values, or details about users.
+- **Security findings** go to a planning issue labelled `area:security`. Never put them in a public issue, PR or comment. The owner decides whether to open a GitHub security advisory.
+- **Planning repo not reachable** (not attached to the session, or a 403/404): don't fall back to the public repo. Leave the item where it is and report it in the session reply.
+- **No issues in the public repo.** Never create an issue there, or comment on, label or edit one. PR comments and labels are fine. Open public issues are being transferred to the planning repo, after which Issues is turned off. Until then, leave the remaining public issues alone and work from the planning repo.
+- **Enforced by a hook:** `.claude/hooks/block_public_issues.py` (wired in `.claude/settings.json`) blocks Bash calls that create or write to issues in the public repo. It's a safety net, not a replacement for the rules above.
+
 ## Orchestrator
 
 `.claude/agents/orchestrator.md` (Opus) coordinates the other roles for the active milestone. Ways to start it:
@@ -12,7 +35,17 @@ The orchestrator must be the **main session**, because it has to be able to star
 
 Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never merges, deploys or accepts ADRs. It can propose new specialist agents, but only as a PR for you to review.
 
-Your loop with it: run the orchestrator → work through `needs-human` → merge → run it again.
+Your loop with it: run the orchestrator → work through `needs-human` in the planning repo → merge → run it again.
+
+Cloud sessions need the planning repo attached with push access: ask in the first message, e.g. "attach solorisx/slopelog-planning".
+
+## ADRs
+
+An ADR records one decision, not how to carry it out. Keep it to about 60 lines: context, real options, the decision and its consequences.
+
+- Owner setup steps, file lists and task checklists go in planning issues. They go stale once they're done.
+- How an agent carries out a decision (merge mechanics, commands) goes in `.claude/agents/`.
+- Security mechanisms and accepted risks get one line in the ADR, with the details in a planning issue it links to.
 
 ## Roles
 
@@ -35,9 +68,11 @@ needs-spec ──Architect──▶ agent-ready ──Implementer──▶ PR �
                                    └──────── findings ◀───────────┘
 ```
 
+Issues, labels and milestones below live in the planning repo (see "Public and private").
+
 1. **Architect** picks up `needs-spec` issues in the current milestone, fills in the template, adds `role:` / `model:` labels and moves the issue to `agent-ready`.
 2. **Implementer** starts a *fresh session* per issue: `Implement #N. Read the issue, the ADRs it links and CLAUDE.md first.`
-3. **Reviewer** starts a fresh session: `Review PR #M against issue #N and the linked ADRs.` Schema, migration, auth and webhook changes always get an Opus review.
+3. **Reviewer** starts a fresh session: `Review PR #M against issue #N and the linked ADRs.` Schema, migration, auth and webhook changes always get an Opus review. The full findings go to the planning issue; only the verdict block goes on the public PR.
 4. Findings become fix-up commits on the same PR. Anything out of scope becomes a new `needs-spec` issue.
 
 ## Saving usage

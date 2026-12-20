@@ -259,6 +259,15 @@ CACHES = {
     }
 }
 
+# Per-user limits for user-triggered Strava / recompute actions (see core/ratelimit.py).
+# Each entry is a list of (limit, window_seconds); staff are exempt.
+USER_ACTION_RATE_LIMITS = {
+    "strava_sync": [(1, 600), (10, 86400)],
+    "strava_reprocess": [(10, 3600), (30, 86400)],
+    "strava_description": [(10, 3600), (30, 86400)],
+    "completeness_reload": [(6, 600)],
+}
+
 
 # Password validation
 # https://docs.djangoproject.com/en/5.0/ref/settings/#auth-password-validators

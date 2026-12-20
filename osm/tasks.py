@@ -1,4 +1,5 @@
 from celery import shared_task
+from django.core.cache import cache
 import logging
 
 from osm.osm_downloader import load_osm
@@ -7,6 +8,31 @@ from .models import Aerialway, Piste
 import os
 
 logger = logging.getLogger(__name__)
+
+
+def segment_update_lock_key(osm_id=None):
+    return f"zz-lock:update-segments:{osm_id or 'all'}"
+
+
+@shared_task
+def update_piste_segments_task(osm_id=None):
+    """Regenerate piste segments, then queue one recompute of the affected activities' segment links."""
+    from time import monotonic
+
+    from activities.tasks import recompute_activity_segments_task
+    from .osm_segments import update_piste_segments
+
+    started = monotonic()
+    try:
+        affected_ids = update_piste_segments(osm_id)
+        if affected_ids:
+            recompute_activity_segments_task.delay(sorted(affected_ids))
+        logger.info(
+            f"Updated piste segments for {osm_id or 'all pistes'}: {len(affected_ids)} activities queued "
+            f"({monotonic() - started:.0f}s)"
+        )
+    finally:
+        cache.delete(segment_update_lock_key(osm_id))
 
 
 @shared_task
