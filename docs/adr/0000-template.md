@@ -1,7 +1,7 @@
 # ADR-XXXX: Title
 
 <!--
-About 60 lines. Record the decision, not how to carry it out:
+Up to 6 kB. Record the decision, not how to carry it out:
 - Owner setup steps, file lists and task checklists go in planning issues.
 - Security mechanisms and accepted risks: one line here, details in a planning issue (this repo is public).
 Delete this comment.
