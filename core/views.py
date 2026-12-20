@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import pytz
 from django.shortcuts import render, redirect
 from django.http import HttpResponse
@@ -243,6 +244,8 @@ def _parse_hhmm(value):
     """Parse an "HH:MM" string into a time; raises ValueError for anything else."""
     if not isinstance(value, str):
         raise ValueError("timestamp must be a string")
+    if not re.fullmatch(r"[0-9]{2}:[0-9]{2}", value):
+        raise ValueError("timestamp must be HH:MM")
     return datetime.strptime(value, "%H:%M").time()
 
 
