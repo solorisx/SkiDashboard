@@ -1,19 +1,20 @@
+from datetime import timedelta
 from io import StringIO
 from unittest import mock
 
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import LineString, MultiPolygon, Polygon
+from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from activities.models import Activity, Lap, LiftRide, PisteRide
+from activities.models import Activity, ActivityPisteSegment, Lap, LiftRide, PisteRide
 from activities.strava_interface import StravaWritePermissionError
 from activities.tasks import recompute_activity_segments_task, update_strava_description_task
 from activities.tests.test_dashboard import make_activity
 from core.models import UserProfile
-from osm.models import Node, Piste, SkiArea, Way
+from osm.models import Aerialway, Node, Piste, PisteSegment, SkiArea, Way
 
 
 class RecomputeActivitySegmentsTaskTests(TestCase):
@@ -61,11 +62,46 @@ class RecomputeActivitySegmentsTaskTests(TestCase):
         recompute_activity_segments_task(self.ids)
         self.assertEqual(self.calc.call_count, 2)
 
-    def test_laps_and_rides_untouched(self):
-        counts = lambda: (Lap.objects.count(), LiftRide.objects.count(), PisteRide.objects.count())  # noqa: E731
+    def test_escaping_exception_requeues_unprocessed_ids(self):
+        self.calc.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            recompute_activity_segments_task(self.ids)
+        self.requeue.assert_called_once_with(args=(self.ids,), countdown=30)
+
+
+class RecomputeLeavesRidesUntouchedTests(TestCase):
+    def test_laps_and_rides_untouched_without_mocks(self):
+        user = User.objects.create_user("skier", "skier@example.com", "pw")
+        activity = make_activity(user, timezone.now(), 5100)
+        track = LineString((7.0, 46.0), (7.0, 46.01), srid=4326)
+        Activity.objects.filter(id=activity.id).update(geom=track)
+        now = timezone.now()
+        lap = Lap.objects.create(
+            activity=activity,
+            geom=track,
+            timestamp=now,
+            start_time=now,
+            start_position=Point(7.0, 46.0, srid=4326),
+            end_position=Point(7.0, 46.01, srid=4326),
+            total_elapsed_time=timedelta(minutes=5),
+            total_timer_time=timedelta(minutes=5),
+            total_distance=1000,
+        )
+        aerialway = Aerialway.objects.create(aerialway="chair_lift", geom=track)
+        piste = Piste.objects.create(way=Way.objects.create(osm_id=31), piste_type="downhill", geom=track)
+        LiftRide.objects.create(lap=lap, aerialway=aerialway, uphill=True, timestamp=now)
+        PisteRide.objects.create(lap=lap, piste=piste, timestamp=now)
+        segment = PisteSegment.objects.create(geom=track)
+        segment.piste.add(piste)
+
+        def counts():
+            return (Lap.objects.count(), LiftRide.objects.count(), PisteRide.objects.count())
+
         before = counts()
-        recompute_activity_segments_task(self.ids)
+        self.assertEqual(before, (1, 1, 1))
+        recompute_activity_segments_task([activity.id])
         self.assertEqual(before, counts())
+        self.assertEqual(ActivityPisteSegment.objects.filter(activity=activity).count(), 1)
 
 
 class UpdateSegmentCommandTests(TestCase):
@@ -123,6 +159,14 @@ class AdminStravaDescriptionActionTests(TestCase):
         strava.assert_not_called()
         self.assertEqual(queue.call_count, 3)
         self.assertEqual(sorted(c.kwargs["countdown"] for c in queue.call_args_list), [0, 30, 60])
+
+    def test_no_eligible_activities_shows_info(self):
+        activity = make_activity(self.user, timezone.now(), 8500)
+        Activity.objects.filter(id=activity.id).update(strava_id=None)
+        with mock.patch("activities.tasks.update_strava_description_task.apply_async") as queue:
+            resp = self._post([activity])
+        queue.assert_not_called()
+        self.assertTrue(any("Nothing was queued" in str(m) for m in resp.context["messages"]))
 
     def test_over_50_is_refused(self):
         activities = [make_activity(self.user, timezone.now(), 8000 + i) for i in range(51)]

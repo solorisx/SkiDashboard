@@ -75,6 +75,7 @@ class UpdateSegmentsViewTests(TestCase):
         with mock.patch("osm.osm_segments.update_piste_segments") as inline:
             self.client.post(URL, {"osm_id": "123"})
         inline.assert_not_called()
+        self.task.delay.assert_called_once_with(123)
 
 
 class UpdatePisteSegmentsTaskTests(TestCase):
@@ -130,6 +131,25 @@ class UpdatePisteSegmentsQueryTests(TestCase):
         sync_task.assert_not_called()
         sync_task.delay.assert_not_called()
         parse.assert_not_called()
+
+
+class UpdatePisteSegmentsFailureIsolationTests(TestCase):
+    def test_failing_piste_does_not_lose_other_ids(self):
+        pistes = [make_piste(osm_id=100 + i) for i in range(3)]
+        expected = {pistes[0].id: {1}, pistes[2].id: {3}}
+
+        def fake_update(piste, force):
+            if piste.id == pistes[1].id:
+                raise RuntimeError("boom")
+            return expected[piste.id]
+
+        with (
+            mock.patch("osm.osm_segments._update_one_piste", side_effect=fake_update),
+            self.assertLogs("core", level="ERROR") as logs,
+        ):
+            ids = update_piste_segments()
+        self.assertEqual(ids, {1, 3})
+        self.assertIn(f"piste {pistes[1].id}", "\n".join(logs.output))
 
 
 class IsGeomOutdatedTests(TestCase):

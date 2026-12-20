@@ -231,11 +231,14 @@ def recompute_activity_segments_task(activity_ids):
     chunk = list(activity_ids[:RECOMPUTE_SEGMENTS_CHUNK])
     rest = list(activity_ids[RECOMPUTE_SEGMENTS_CHUNK:])
     done = missing = failed = 0
+    processed = 0
     try:
+        activities = Activity.objects.in_bulk(chunk)
         for activity_id in chunk:
-            activity = Activity.objects.filter(id=activity_id).first()
+            activity = activities.get(activity_id)
             if activity is None:
                 missing += 1
+                processed += 1
                 continue
             try:
                 calc_ridden_segments(activity)
@@ -243,10 +246,15 @@ def recompute_activity_segments_task(activity_ids):
             except Exception:
                 failed += 1
                 logger.exception(f"Segment recompute failed for activity {activity_id}")
+            processed += 1
     finally:
-        if rest:
-            recompute_activity_segments_task.apply_async(args=(rest,), countdown=RECOMPUTE_SEGMENTS_REQUEUE_SECONDS)
-    logger.info(f"Recomputed segments: done={done} missing={missing} failed={failed} remaining={len(rest)}")
+        # also re-queue the unprocessed part of this chunk if something escaped the loop
+        remaining = chunk[processed:] + rest
+        if remaining:
+            recompute_activity_segments_task.apply_async(
+                args=(remaining,), countdown=RECOMPUTE_SEGMENTS_REQUEUE_SECONDS
+            )
+    logger.info(f"Recomputed segments: done={done} missing={missing} failed={failed} remaining={len(remaining)}")
 
 
 @shared_task

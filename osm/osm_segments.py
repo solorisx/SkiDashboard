@@ -5,6 +5,37 @@ from .models import Piste
 logger = logging.getLogger("core")
 
 
+def _update_one_piste(piste, force):
+    """Update one piste; return the ids of activities whose segment links are stale."""
+    affected_ids = set()
+    if piste.piste_type != "downhill":
+        logger.debug(f"Skipping piste {piste.id} - {piste.way.osm_id} with type {piste.piste_type}")
+        return affected_ids
+    if not piste.segments.all():
+        logger.debug(f"No segments for piste {piste.id}")
+        piste.generate_segments(regenerate=True)
+        logger.debug(f"Generated segments for piste {piste.id} - {piste.way.osm_id} - {piste.name}")
+    else:
+        if force or piste.is_geom_outdated():
+            logger.debug(f"Geom for piste {piste.id} is outdated")
+            old_geom = piste.geom
+            new_geom = piste.update_geometry()
+            if force or old_geom != new_geom:
+                activity_ids = list(
+                    Activity.objects.filter(piste_segments__piste_segment__piste=piste)
+                    .order_by()
+                    .values_list("id", flat=True)
+                    .distinct()
+                )
+                logger.debug(f"Affected activities: {len(activity_ids)}")
+                piste.generate_segments(regenerate=True)
+                affected_ids.update(activity_ids)
+                logger.info(f"Updated geometry and segments for piste {piste.id}")
+            else:
+                logger.debug(f"Geometry for piste {piste.id} is the same")
+    return affected_ids
+
+
 def update_piste_segments(osm_id=None, force=False):
     """Regenerate piste segments; return the set of activity ids whose segment links are now stale.
 
@@ -16,29 +47,9 @@ def update_piste_segments(osm_id=None, force=False):
     else:
         pistes = Piste.objects.all()
     for piste in pistes:
-        if piste.piste_type != "downhill":
-            logger.debug(f"Skipping piste {piste.id} - {piste.way.osm_id} with type {piste.piste_type}")
-            continue
-        if not piste.segments.all():
-            logger.debug(f"No segments for piste {piste.id}")
-            piste.generate_segments(regenerate=True)
-            logger.debug(f"Generated segments for piste {piste.id} - {piste.way.osm_id} - {piste.name}")
-        else:
-            if force or piste.is_geom_outdated():
-                logger.debug(f"Geom for piste {piste.id} is outdated")
-                old_geom = piste.geom
-                new_geom = piste.update_geometry()
-                if force or old_geom != new_geom:
-                    activity_ids = list(
-                        Activity.objects.filter(piste_segments__piste_segment__piste=piste)
-                        .order_by()
-                        .values_list("id", flat=True)
-                        .distinct()
-                    )
-                    logger.debug(f"Affected activities: {len(activity_ids)}")
-                    piste.generate_segments(regenerate=True)
-                    affected_ids.update(activity_ids)
-                    logger.info(f"Updated geometry and segments for piste {piste.id}")
-                else:
-                    logger.debug(f"Geometry for piste {piste.id} is the same")
+        try:
+            affected_ids |= _update_one_piste(piste, force)
+        except Exception:
+            logger.exception(f"Segment update failed for piste {piste.id}")
+
     return affected_ids

@@ -12,6 +12,9 @@ def update_strava_descriptions(modeladmin, request, queryset):
     from .tasks import update_strava_description_task
 
     activity_ids = list(queryset.exclude(strava_id__isnull=True).values_list("id", flat=True))
+    if not activity_ids:
+        messages.info(request, "None of the selected activities has a Strava ID. Nothing was queued.")
+        return
     if len(activity_ids) > MAX_STRAVA_DESCRIPTION_BATCH:
         messages.warning(
             request,
