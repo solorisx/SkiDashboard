@@ -12,6 +12,8 @@ _PLAN_DURATIONS = {
     "monthly": 30,
     "yearly": 365,
 }
+# Public alias for callers outside this module.
+PLAN_DURATIONS = _PLAN_DURATIONS
 
 
 def grant_premium(user, source, plan="yearly", granted_by=None):
@@ -39,7 +41,7 @@ def grant_premium(user, source, plan="yearly", granted_by=None):
             "premium_expiry_7d_notified",
         ]
     )
-    logger.info(f"Granted {plan} premium to {user.email} via {source}, expires {profile.premium_expires_at}")
+    logger.info(f"Granted {plan} premium to user {user.pk} via {source}, expires {profile.premium_expires_at}")
 
 
 def revoke_premium(user):
@@ -48,7 +50,7 @@ def revoke_premium(user):
     profile.is_premium = False
     profile.premium_expires_at = None
     profile.save(update_fields=["is_premium", "premium_expires_at"])
-    logger.info(f"Revoked premium for {user.email}")
+    logger.info(f"Revoked premium for user {user.pk}")
 
 
 def get_current_season_label(user):

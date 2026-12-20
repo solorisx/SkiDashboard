@@ -1,11 +1,9 @@
-import hashlib
-import hmac
 import json
 from unittest import mock
 
 from django.contrib.auth.models import User
 from django.template import Context, Template
-from django.test import TestCase, override_settings
+from django.test import TestCase
 
 
 class JsonJsFilterTests(TestCase):
@@ -48,27 +46,3 @@ class StravaWebhookDeleteTests(TestCase):
             qs.return_value.delete.return_value = (1, {})
             delete_strava_activity_task(self.owner.id, 999)
         qs.assert_called_once_with(user=self.owner, strava_id=999)
-
-
-class BuyMeACoffeeWebhookTests(TestCase):
-    body = json.dumps({"supporter_email": "x@example.com", "amount": 100}).encode()
-
-    @override_settings(BUYMEACOFFEE_WEBHOOK_SECRET="")
-    def test_rejected_when_secret_not_configured(self):
-        resp = self.client.post("/webhooks/buymeacoffee/", self.body, content_type="application/json")
-        self.assertEqual(resp.status_code, 403)
-
-    @override_settings(BUYMEACOFFEE_WEBHOOK_SECRET="s3cret")
-    def test_rejected_with_bad_signature(self):
-        resp = self.client.post(
-            "/webhooks/buymeacoffee/", self.body, content_type="application/json", HTTP_X_SIGNATURE_SHA256="bad"
-        )
-        self.assertEqual(resp.status_code, 403)
-
-    @override_settings(BUYMEACOFFEE_WEBHOOK_SECRET="s3cret")
-    def test_accepts_valid_signature(self):
-        sig = hmac.new(b"s3cret", self.body, hashlib.sha256).hexdigest()
-        resp = self.client.post(
-            "/webhooks/buymeacoffee/", self.body, content_type="application/json", HTTP_X_SIGNATURE_SHA256=sig
-        )
-        self.assertNotEqual(resp.status_code, 403)

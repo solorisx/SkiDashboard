@@ -1,6 +1,4 @@
 from datetime import datetime, timedelta
-import hashlib
-import hmac
 import json
 import logging
 import re
@@ -552,11 +550,39 @@ def premium_info(request):
     return render(request, "premium/premium_info.html", context)
 
 
+def _bmc_find_users(email):
+    """Ids of active users with a verified address matching ``email`` (case-insensitive)."""
+    from allauth.account.models import EmailAddress
+
+    return sorted(
+        set(
+            EmailAddress.objects.filter(email__iexact=email, verified=True, user__is_active=True).values_list(
+                "user_id", flat=True
+            )
+        )
+    )
+
+
+def _bmc_already_covered(profile, plan, now):
+    """True when a grant would not extend access the profile already has."""
+    from core.premium import PLAN_DURATIONS
+
+    if not profile.is_premium_active():
+        return False
+    if profile.premium_expires_at is None:
+        return True
+    return profile.premium_expires_at >= now + timedelta(days=PLAN_DURATIONS[plan])
+
+
 @csrf_exempt
 def buymeacoffee_webhook(request):
-    """Handle BuyMeACoffee payment webhooks to grant premium."""
+    """Handle Buy Me a Coffee payment webhooks to grant premium."""
     from django.conf import settings as django_settings
     from django.contrib.auth.models import User
+    from django.utils import timezone
+
+    from core import buymeacoffee as bmc
+    from core.models import PremiumConfig
     from core.premium import grant_premium
 
     if request.method != "POST":
@@ -564,50 +590,78 @@ def buymeacoffee_webhook(request):
 
     secret = getattr(django_settings, "BUYMEACOFFEE_WEBHOOK_SECRET", "")
     if not secret:
-        # Without a secret anyone could POST a fake payment and grant themselves premium.
-        logger.error("BuyMeACoffee webhook rejected: BUYMEACOFFEE_WEBHOOK_SECRET is not configured")
+        logger.error("BMC webhook rejected: signing secret not configured")
         return HttpResponse(status=403)
-    sig = request.headers.get("X-Signature-SHA256", "")
-    expected = hmac.new(secret.encode(), request.body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected):
-        logger.warning("BuyMeACoffee webhook signature mismatch")
+    raw = request.body
+    if not bmc.verify_signature(raw, request.headers.get("X-Signature-SHA256", ""), secret):
+        logger.warning("BMC webhook signature mismatch")
         return HttpResponse(status=403)
 
     try:
-        payload = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        event = bmc.parse_event(raw)
+    except bmc.InvalidEvent as exc:
+        logger.warning("BMC webhook body rejected: %s", exc)
         return HttpResponse(status=400)
 
-    email = payload.get("supporter_email") or payload.get("payer_email", "")
-    try:
-        amount = float(payload.get("amount", 0))
-    except (TypeError, ValueError):
-        amount = 0.0
+    payment_id = bmc.payment_id_of(event.data)
 
-    if not email:
+    if not event.live_mode:
+        logger.info("BMC test event ignored: type=%s event_id=%s", event.type, event.event_id)
         return HttpResponse("OK")
 
-    from core.models import PremiumConfig
+    if event.type != "donation.created":
+        logger.info("BMC event ignored: type=%s event_id=%s payment_id=%s", event.type, event.event_id, payment_id)
+        if event.type == "donation.refunded":
+            email = event.data.get("supporter_email")
+            matched = _bmc_find_users(email.strip()) if isinstance(email, str) and email.strip() else []
+            logger.warning(
+                "BMC refund received; review manually: payment_id=%s user_id=%s",
+                payment_id,
+                matched[0] if len(matched) == 1 else None,
+            )
+        return HttpResponse("OK")
+
+    payment = bmc.parse_donation(event.data)
+    reason = bmc.eligibility_reason(payment)
+    if reason == "unsupported_currency":
+        currency = payment.currency if isinstance(payment.currency, str) and len(payment.currency) <= 8 else None
+        logger.warning("BMC payment not eligible: reason=%s currency=%r payment_id=%s", reason, currency, payment_id)
+        return HttpResponse("OK")
+    if reason:
+        logger.warning("BMC payment not eligible: reason=%s payment_id=%s", reason, payment_id)
+        return HttpResponse("OK")
 
     config = PremiumConfig.get_config()
-    yearly_threshold = float(config.yearly_threshold_usd)
-    monthly_threshold = float(config.monthly_threshold_usd)
-
-    if amount >= yearly_threshold:
+    if payment.amount >= config.yearly_threshold_usd:
         plan = "yearly"
-    elif amount >= monthly_threshold:
+    elif payment.amount >= config.monthly_threshold_usd:
         plan = "monthly"
     else:
-        logger.info(f"BMC webhook: amount {amount} below monthly threshold {monthly_threshold} for {email}")
+        logger.info("BMC payment not granted: reason=below_threshold payment_id=%s", payment_id)
         return HttpResponse("OK")
 
-    try:
-        user = User.objects.get(email__iexact=email)
-    except User.DoesNotExist:
-        logger.info(f"BMC webhook: no user found for email {email}")
+    user_ids = _bmc_find_users(payment.supporter_email)
+    if not user_ids:
+        logger.warning("BMC payment not granted: reason=unmatched payment_id=%s", payment_id)
+        return HttpResponse("OK")
+    if len(user_ids) > 1:
+        logger.warning(
+            "BMC payment not granted: reason=ambiguous_email payment_id=%s count=%d", payment_id, len(user_ids)
+        )
+        return HttpResponse("OK")
+
+    user = User.objects.get(pk=user_ids[0])
+    if _bmc_already_covered(user.userprofile, plan, timezone.now()):
+        logger.info(
+            "BMC payment not granted: reason=already_covered plan=%s user_id=%s payment_id=%s",
+            plan,
+            user.pk,
+            payment_id,
+        )
         return HttpResponse("OK")
 
     grant_premium(user, source="buymeacoffee", plan=plan)
+    logger.info("BMC payment granted: plan=%s user_id=%s payment_id=%s", plan, user.pk, payment_id)
     return HttpResponse("OK")
 
 

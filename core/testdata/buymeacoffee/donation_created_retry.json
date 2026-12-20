@@ -1,0 +1,27 @@
+{
+  "event_id": 987002,
+  "type": "donation.created",
+  "live_mode": true,
+  "created": 1766200000,
+  "attempt": 2,
+  "data": {
+    "id": 424242,
+    "object": "payment",
+    "transaction_id": "pi_TESTFAKE0001",
+    "status": "succeeded",
+    "refunded": "false",
+    "amount": 50,
+    "currency": "USD",
+    "total_amount_charged": 52.5,
+    "application_fee": 2.5,
+    "coffee_count": 1,
+    "coffee_price": 50,
+    "supporter_id": 777001,
+    "supporter_email": "supporter@example.com",
+    "supporter_name": "Test Supporter Name",
+    "support_note": "Test support note text",
+    "message": "Test Supporter Name bought a coffee",
+    "created_at": "2026-12-20T09:00:00Z",
+    "refunded_at": null
+  }
+}

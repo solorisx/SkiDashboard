@@ -319,6 +319,9 @@ python3 manage.py shell
 - `STRAVA_WEBHOOK_SIGNING_SECRET`, `STRAVA_WEBHOOK_REQUIRE_SIGNATURE` (optional)
 - `STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS` (default 300), `STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS` (default 86400)
 
+**Buy Me a Coffee webhook:**
+- `BUYMEACOFFEE_WEBHOOK_SECRET` — signing secret from the BMC webhook details page; the endpoint fails closed (403) without it
+
 **Map tiles** (all maps share one base layer, see `core/map_tiles.py` and `static/js/map-tiles.js`):
 - `MAP_TILE_URL` — default `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (OSM standard, keyless); may contain `{apikey}`
 - `MAP_TILE_ATTRIBUTION` (default: OSM), `MAP_TILE_SUBDOMAINS` (default empty; `abcd` for CARTO), `MAP_TILE_MAX_ZOOM` (default 19, invalid values fall back to 19), `MAP_TILE_API_KEY` (default empty)
