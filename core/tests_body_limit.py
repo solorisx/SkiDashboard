@@ -64,6 +64,21 @@ class BodyLimitTests(SimpleTestCase):
             request.META["wsgi.input"] = ExplodingInput()
             self.assertEqual(self.middleware(request).status_code, 413)
 
+    def test_huge_digit_string_is_oversize(self):
+        self.assertEqual(self.post("/x/", "9" * 5000).status_code, 413)
+        self.assertEqual(self.post("/x/", "0" * 5000 + "5").status_code, 413)  # padded zeros: conservative
+
+    def test_head_and_options(self):
+        for method in ("head", "options"):
+            request = getattr(self.factory, method)("/x/")
+            request.META["CONTENT_LENGTH"] = str(DEFAULT + 1)
+            request.META["wsgi.input"] = ExplodingInput()
+            self.assertEqual(self.middleware(request).status_code, 413)
+
+    def test_padded_length_accepted_after_strip(self):
+        self.assertEqual(self.post("/x/", " 5 ").status_code, 200)
+        self.assertEqual(self.post("/x/", f" {DEFAULT + 1} ").status_code, 413)
+
     def test_malformed_length(self):
         for value in ("+5", "1_0", "-1", "1.5", "abc", "\u0665"):
             self.assertEqual(self.post("/x/", value).status_code, 400, value)

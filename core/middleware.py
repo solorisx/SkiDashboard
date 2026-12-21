@@ -31,7 +31,8 @@ class RequestBodyLimitMiddleware:
                 return self._reject(request, 400, "Bad request.", raw_length)
             limits = getattr(settings, "REQUEST_BODY_PATH_MAX_BYTES", {})
             limit = limits.get(request.path_info, settings.REQUEST_BODY_MAX_BYTES)
-            if int(raw_length) > limit:
+            # Compare by digit count first: int() on a huge digit string raises ValueError.
+            if len(raw_length) > len(str(limit)) or int(raw_length) > limit:
                 return self._reject(request, 413, "Request body too large.", raw_length)
         return self.get_response(request)
 
