@@ -12,7 +12,7 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from activities.models import Lap, LiftRide, PisteRide
-from activities.tests.test_season_access import make_activity, make_lift_ride
+from activities.tests.helpers import make_activity, make_lift_ride
 from activities.utils import completeness
 from osm.models import Aerialway, Piste, SkiArea, Way
 
@@ -126,4 +126,30 @@ class ActivityCompletenessTests(TestCase):
 
         self.assertEqual(result["distance_skied_today"], 500)
         self.assertEqual(result["new_distance_discovered"], 500)
+        self.assertEqual(result["daily_completion_percentage"], 100.0)
+
+    def test_new_pistes_count_only_available_pistes(self):
+        activity = self._activity(0, [self.l1])
+        lap = Lap.objects.get(activity=activity)
+        for piste in (self.inside, self.outside):
+            PisteRide.objects.create(lap=lap, piste=piste, timestamp=activity.start_time)
+
+        result = completeness.calculate_activity_piste_completeness(activity)
+
+        self.assertEqual(result["new_pistes_discovered"], 1)
+
+    def test_piste_total_comes_from_the_current_piste_set(self):
+        """After a re-import the total and the distance skied must come from the same pistes."""
+        first = self._activity(0, [self.l1])
+        completeness.calculate_activity_piste_completeness(first)
+        second = self._activity(1, [self.l1])
+        for piste in (self.inside, self.outside):
+            PisteRide.objects.create(lap=Lap.objects.get(activity=second), piste=piste, timestamp=second.start_time)
+        completeness.get_available_pistes_in_ski_area.return_value = Piste.objects.filter(
+            pk__in=[self.inside.pk, self.outside.pk]
+        )
+
+        result = completeness.calculate_activity_piste_completeness(second)
+
+        self.assertEqual(result["total_distance_available"], 1000)
         self.assertEqual(result["daily_completion_percentage"], 100.0)
