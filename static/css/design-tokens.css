@@ -24,8 +24,31 @@
     /* Light mode text */
     --sl-text-primary:  #0f172a;   /* slate-900 */
     --sl-text-secondary:#334155;   /* slate-700 */
-    --sl-text-muted:    #64748b;   /* slate-500 */
-    --sl-text-faint:    #94a3b8;   /* slate-400 */
+    --sl-text-muted:    #475569;   /* slate-600, 7.2:1 on page */
+    --sl-text-faint:    #5b6b81;   /* >= 4.5:1 on page, card and subtle */
+
+    /* Text-safe action and status colours (>= 4.5:1 as text; brand tokens above are for non-text use) */
+    --sl-link:              #0369a1;   /* sky-700 */
+    --sl-link-hover:        #075985;   /* sky-800 */
+    --sl-btn-primary-bg:    #0369a1;   /* white text >= 4.5:1 */
+    --sl-btn-primary-hover: #075985;
+    --sl-btn-primary-active:#0c4a6e;
+    --sl-success-text:      #047857;   /* emerald-700 */
+    --sl-danger-text:       #b91c1c;   /* red-700 */
+    --sl-warning-text:      #92400e;   /* amber-800 */
+    --sl-focus-ring:        rgba(3, 105, 161, 0.35);
+
+    /* RGB triples for Bootstrap's rgba(var(--bs-*-rgb), alpha) utilities */
+    --sl-bg-page-rgb:         248, 250, 252;
+    --sl-bg-subtle-rgb:       241, 245, 249;
+    --sl-text-primary-rgb:    15, 23, 42;
+    --sl-text-muted-rgb:      71, 85, 105;
+    --sl-border-rgb:          226, 232, 240;
+    --sl-link-rgb:            3, 105, 161;
+    --sl-btn-primary-bg-rgb:  3, 105, 161;
+    --sl-success-text-rgb:    4, 120, 87;
+    --sl-danger-text-rgb:     185, 28, 28;
+    --sl-warning-text-rgb:    146, 64, 14;
 
     /* Light mode borders */
     --sl-border:        #e2e8f0;   /* slate-200 */
@@ -44,7 +67,7 @@
     --sl-sidebar-item-hover:  #f1f5f9;
     --sl-sidebar-item-active: #e0f2fe;
     --sl-sidebar-text:        #334155;
-    --sl-sidebar-text-active: #0ea5e9;
+    --sl-sidebar-text-active: #0369a1;
 
     /* Chart colours */
     --sl-chart-1: #0ea5e9;
@@ -72,7 +95,8 @@
 }
 
 /* ── Dark mode ─────────────────────────────────────── */
-html.dark {
+html.dark,
+[data-bs-theme="dark"] {
     --sl-bg-page:       #0f172a;   /* slate-900 */
     --sl-bg-card:       #1e293b;   /* slate-800 */
     --sl-bg-subtle:     #334155;   /* slate-700 */
@@ -80,8 +104,29 @@ html.dark {
 
     --sl-text-primary:  #f1f5f9;   /* slate-100 */
     --sl-text-secondary:#cbd5e1;   /* slate-300 */
-    --sl-text-muted:    #94a3b8;   /* slate-400 */
-    --sl-text-faint:    #64748b;   /* slate-500 */
+    --sl-text-muted:    #b6c2d2;
+    --sl-text-faint:    #a3b1c6;   /* >= 4.5:1 on page, card and subtle */
+
+    --sl-link:              #7dd3fc;   /* sky-300 */
+    --sl-link-hover:        #bae6fd;   /* sky-200 */
+    --sl-btn-primary-bg:    #0369a1;   /* white text >= 4.5:1 */
+    --sl-btn-primary-hover: #075985;
+    --sl-btn-primary-active:#0c4a6e;
+    --sl-success-text:      #6ee7b7;   /* emerald-300 */
+    --sl-danger-text:       #fca5a5;   /* red-300 */
+    --sl-warning-text:      #fcd34d;   /* amber-300 */
+    --sl-focus-ring:        rgba(125, 211, 252, 0.45);
+
+    --sl-bg-page-rgb:         15, 23, 42;
+    --sl-bg-subtle-rgb:       51, 65, 85;
+    --sl-text-primary-rgb:    241, 245, 249;
+    --sl-text-muted-rgb:      182, 194, 210;
+    --sl-border-rgb:          51, 65, 85;
+    --sl-link-rgb:            125, 211, 252;
+    --sl-btn-primary-bg-rgb:  3, 105, 161;
+    --sl-success-text-rgb:    110, 231, 183;
+    --sl-danger-text-rgb:     252, 165, 165;
+    --sl-warning-text-rgb:    252, 211, 77;
 
     --sl-border:        #334155;   /* slate-700 */
     --sl-border-strong: #475569;   /* slate-600 */

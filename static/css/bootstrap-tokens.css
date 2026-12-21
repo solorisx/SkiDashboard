@@ -1,0 +1,257 @@
+/* Maps --sl-* design tokens onto Bootstrap 5.3 variables (ADR-0003).
+   Loaded after bootstrap.min.css and design-tokens.css. Only var(--sl-*) / var(--bs-*) here, no colour literals. */
+
+:root,
+[data-bs-theme] {
+    --bs-body-bg: var(--sl-bg-page);
+    --bs-body-bg-rgb: var(--sl-bg-page-rgb);
+    --bs-body-color: var(--sl-text-primary);
+    --bs-body-color-rgb: var(--sl-text-primary-rgb);
+    --bs-emphasis-color: var(--sl-text-primary);
+    --bs-emphasis-color-rgb: var(--sl-text-primary-rgb);
+    --bs-secondary-color: var(--sl-text-muted);
+    --bs-secondary-color-rgb: var(--sl-text-muted-rgb);
+    --bs-tertiary-color: var(--sl-text-faint);
+    --bs-secondary-bg: var(--sl-bg-subtle);
+    --bs-secondary-bg-rgb: var(--sl-bg-subtle-rgb);
+    --bs-tertiary-bg: var(--sl-bg-subtle);
+    --bs-tertiary-bg-rgb: var(--sl-bg-subtle-rgb);
+    --bs-border-color: var(--sl-border);
+    --bs-border-color-translucent: var(--sl-border);
+
+    --bs-link-color: var(--sl-link);
+    --bs-link-color-rgb: var(--sl-link-rgb);
+    --bs-link-hover-color: var(--sl-link-hover);
+    --bs-link-hover-color-rgb: var(--sl-link-rgb);
+
+    /* Text-safe: .text-primary etc. read these as text colours */
+    --bs-primary: var(--sl-link);
+    --bs-primary-rgb: var(--sl-link-rgb);
+    --bs-primary-text-emphasis: var(--sl-link);
+    --bs-primary-bg-subtle: var(--sl-slope-light);
+    --bs-primary-border-subtle: var(--sl-slope-light);
+    --bs-info-rgb: var(--sl-link-rgb);
+    --bs-info-text-emphasis: var(--sl-link);
+    --bs-info-bg-subtle: var(--sl-slope-light);
+    --bs-info-border-subtle: var(--sl-slope-light);
+    --bs-success: var(--sl-success-text);
+    --bs-success-rgb: var(--sl-success-text-rgb);
+    --bs-success-text-emphasis: var(--sl-success-text);
+    --bs-success-bg-subtle: var(--sl-pine-light);
+    --bs-success-border-subtle: var(--sl-pine-light);
+    --bs-danger: var(--sl-danger-text);
+    --bs-danger-rgb: var(--sl-danger-text-rgb);
+    --bs-danger-text-emphasis: var(--sl-danger-text);
+    --bs-danger-bg-subtle: var(--sl-danger-light);
+    --bs-danger-border-subtle: var(--sl-danger-light);
+    --bs-warning: var(--sl-warning-text);
+    --bs-warning-rgb: var(--sl-warning-text-rgb);
+    --bs-warning-text-emphasis: var(--sl-warning-text);
+    --bs-warning-bg-subtle: var(--sl-sun-light);
+    --bs-warning-border-subtle: var(--sl-sun-light);
+    --bs-secondary-text-emphasis: var(--sl-text-secondary);
+    --bs-secondary-bg-subtle: var(--sl-bg-subtle);
+    --bs-secondary-border-subtle: var(--sl-border);
+    --bs-light-bg-subtle: var(--sl-bg-subtle);
+    --bs-dark-bg-subtle: var(--sl-bg-subtle);
+
+    --bs-focus-ring-color: var(--sl-focus-ring);
+    --bs-form-valid-color: var(--sl-success-text);
+    --bs-form-invalid-color: var(--sl-danger-text);
+}
+
+/* .bg-primary is the button blue (white text); the other .bg-* keep Bootstrap's rgba(var(--bs-*-rgb), opacity) so
+   bg-opacity tints still work. */
+.bg-primary { background-color: rgba(var(--sl-btn-primary-bg-rgb), var(--bs-bg-opacity, 1)) !important; }
+.bg-light { background-color: var(--sl-bg-subtle) !important; }
+.bg-white { background-color: var(--sl-bg-card) !important; }
+/* Bootstrap's .text-dark is fixed near-black: unreadable on dark surfaces unless it sits on its own .bg-* */
+[data-bs-theme="dark"] .text-dark:not([class*="bg-"]) { color: var(--sl-text-primary) !important; }
+
+/* Buttons: Bootstrap sets --bs-btn-* per variant, so each used variant is mapped */
+.btn-primary {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--sl-btn-primary-bg);
+    --bs-btn-border-color: var(--sl-btn-primary-bg);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--sl-btn-primary-hover);
+    --bs-btn-hover-border-color: var(--sl-btn-primary-hover);
+    --bs-btn-focus-shadow-rgb: var(--sl-btn-primary-bg-rgb);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--sl-btn-primary-active);
+    --bs-btn-active-border-color: var(--sl-btn-primary-active);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--sl-btn-primary-bg);
+    --bs-btn-disabled-border-color: var(--sl-btn-primary-bg);
+}
+.btn-outline-primary {
+    --bs-btn-color: var(--sl-link);
+    --bs-btn-border-color: var(--sl-link);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--sl-btn-primary-bg);
+    --bs-btn-hover-border-color: var(--sl-btn-primary-bg);
+    --bs-btn-focus-shadow-rgb: var(--sl-btn-primary-bg-rgb);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--sl-btn-primary-active);
+    --bs-btn-active-border-color: var(--sl-btn-primary-active);
+    --bs-btn-disabled-color: var(--sl-link);
+    --bs-btn-disabled-border-color: var(--sl-link);
+}
+.btn-outline-secondary {
+    --bs-btn-color: var(--sl-text-muted);
+    --bs-btn-border-color: var(--sl-border-strong);
+    --bs-btn-hover-color: var(--sl-text-primary);
+    --bs-btn-hover-bg: var(--sl-bg-subtle);
+    --bs-btn-hover-border-color: var(--sl-border-strong);
+    --bs-btn-active-color: var(--sl-text-primary);
+    --bs-btn-active-bg: var(--sl-bg-subtle);
+    --bs-btn-active-border-color: var(--sl-border-strong);
+    --bs-btn-disabled-color: var(--sl-text-muted);
+    --bs-btn-disabled-border-color: var(--sl-border-strong);
+}
+.btn-outline-success { --bs-btn-color: var(--sl-success-text); --bs-btn-border-color: var(--sl-success-text); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-success-text); --bs-btn-hover-border-color: var(--sl-success-text); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-success-text); --bs-btn-active-border-color: var(--sl-success-text); --bs-btn-disabled-color: var(--sl-success-text); --bs-btn-disabled-border-color: var(--sl-success-text); }
+.btn-outline-danger { --bs-btn-color: var(--sl-danger-text); --bs-btn-border-color: var(--sl-danger-text); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-danger-text); --bs-btn-hover-border-color: var(--sl-danger-text); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-danger-text); --bs-btn-active-border-color: var(--sl-danger-text); --bs-btn-disabled-color: var(--sl-danger-text); --bs-btn-disabled-border-color: var(--sl-danger-text); }
+.btn-outline-warning { --bs-btn-color: var(--sl-warning-text); --bs-btn-border-color: var(--sl-warning-text); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-warning-text); --bs-btn-hover-border-color: var(--sl-warning-text); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-warning-text); --bs-btn-active-border-color: var(--sl-warning-text); --bs-btn-disabled-color: var(--sl-warning-text); --bs-btn-disabled-border-color: var(--sl-warning-text); }
+.btn-outline-info { --bs-btn-color: var(--sl-link); --bs-btn-border-color: var(--sl-link); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-link); --bs-btn-hover-border-color: var(--sl-link); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-link); --bs-btn-active-border-color: var(--sl-link); --bs-btn-disabled-color: var(--sl-link); --bs-btn-disabled-border-color: var(--sl-link); }
+/* Solid secondary/success/warning/danger/info buttons: text colour follows the card so it contrasts in both themes */
+.btn-secondary { --bs-btn-color: var(--sl-text-primary); --bs-btn-bg: var(--sl-bg-subtle); --bs-btn-border-color: var(--sl-border-strong); --bs-btn-hover-color: var(--sl-text-primary); --bs-btn-hover-bg: var(--sl-border); --bs-btn-hover-border-color: var(--sl-border-strong); --bs-btn-active-color: var(--sl-text-primary); --bs-btn-active-bg: var(--sl-border-strong); --bs-btn-active-border-color: var(--sl-border-strong); --bs-btn-disabled-color: var(--sl-text-muted); --bs-btn-disabled-bg: var(--sl-bg-subtle); --bs-btn-disabled-border-color: var(--sl-border-strong); }
+.btn-success { --bs-btn-color: var(--sl-bg-card); --bs-btn-bg: var(--sl-success-text); --bs-btn-border-color: var(--sl-success-text); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-success-text); --bs-btn-hover-border-color: var(--sl-success-text); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-success-text); --bs-btn-active-border-color: var(--sl-success-text); --bs-btn-disabled-color: var(--sl-bg-card); --bs-btn-disabled-bg: var(--sl-success-text); --bs-btn-disabled-border-color: var(--sl-success-text); }
+.btn-danger { --bs-btn-color: var(--sl-bg-card); --bs-btn-bg: var(--sl-danger-text); --bs-btn-border-color: var(--sl-danger-text); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-danger-text); --bs-btn-hover-border-color: var(--sl-danger-text); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-danger-text); --bs-btn-active-border-color: var(--sl-danger-text); --bs-btn-disabled-color: var(--sl-bg-card); --bs-btn-disabled-bg: var(--sl-danger-text); --bs-btn-disabled-border-color: var(--sl-danger-text); }
+.btn-warning { --bs-btn-color: var(--sl-bg-card); --bs-btn-bg: var(--sl-warning-text); --bs-btn-border-color: var(--sl-warning-text); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-warning-text); --bs-btn-hover-border-color: var(--sl-warning-text); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-warning-text); --bs-btn-active-border-color: var(--sl-warning-text); --bs-btn-disabled-color: var(--sl-bg-card); --bs-btn-disabled-bg: var(--sl-warning-text); --bs-btn-disabled-border-color: var(--sl-warning-text); }
+.btn-info { --bs-btn-color: var(--sl-bg-card); --bs-btn-bg: var(--sl-link); --bs-btn-border-color: var(--sl-link); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-link-hover); --bs-btn-hover-border-color: var(--sl-link-hover); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-link-hover); --bs-btn-active-border-color: var(--sl-link-hover); --bs-btn-disabled-color: var(--sl-bg-card); --bs-btn-disabled-bg: var(--sl-link); --bs-btn-disabled-border-color: var(--sl-link); }
+.btn-outline-dark { --bs-btn-color: var(--sl-text-primary); --bs-btn-border-color: var(--sl-text-primary); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-text-primary); --bs-btn-hover-border-color: var(--sl-text-primary); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-text-primary); --bs-btn-active-border-color: var(--sl-text-primary); --bs-btn-disabled-color: var(--sl-text-primary); --bs-btn-disabled-border-color: var(--sl-text-primary); }
+.btn-dark { --bs-btn-color: var(--sl-bg-card); --bs-btn-bg: var(--sl-text-primary); --bs-btn-border-color: var(--sl-text-primary); --bs-btn-hover-color: var(--sl-bg-card); --bs-btn-hover-bg: var(--sl-text-secondary); --bs-btn-hover-border-color: var(--sl-text-secondary); --bs-btn-active-color: var(--sl-bg-card); --bs-btn-active-bg: var(--sl-text-secondary); --bs-btn-active-border-color: var(--sl-text-secondary); --bs-btn-disabled-color: var(--sl-bg-card); --bs-btn-disabled-bg: var(--sl-text-primary); --bs-btn-disabled-border-color: var(--sl-text-primary); }
+
+/* Forms */
+.form-control,
+.form-select {
+    --bs-body-bg: var(--sl-bg-input);
+    background-color: var(--sl-bg-input);
+    border-color: var(--sl-border-strong);
+    color: var(--sl-text-primary);
+}
+.form-control::placeholder { color: var(--sl-text-faint); }
+.form-control:focus,
+.form-select:focus {
+    background-color: var(--sl-bg-input);
+    color: var(--sl-text-primary);
+    border-color: var(--sl-link);
+    box-shadow: 0 0 0 0.25rem var(--bs-focus-ring-color);
+}
+.form-control:disabled,
+.form-select:disabled { background-color: var(--sl-bg-subtle); }
+.form-check-input { background-color: var(--sl-bg-input); border-color: var(--sl-border-strong); }
+.form-check-input:checked { background-color: var(--sl-btn-primary-bg); border-color: var(--sl-btn-primary-bg); }
+.form-check-input:focus { border-color: var(--sl-link); box-shadow: 0 0 0 0.25rem var(--bs-focus-ring-color); }
+.form-text { color: var(--sl-text-muted); }
+.input-group-text { background-color: var(--sl-bg-subtle); border-color: var(--sl-border-strong); color: var(--sl-text-muted); }
+
+/* Card */
+.card {
+    --bs-card-bg: var(--sl-bg-card);
+    --bs-card-color: var(--sl-text-primary);
+    --bs-card-border-color: var(--sl-border);
+    --bs-card-cap-bg: var(--sl-bg-subtle);
+    --bs-card-cap-color: var(--sl-text-primary);
+}
+
+/* Table */
+.table {
+    --bs-table-color: var(--sl-text-primary);
+    --bs-table-bg: transparent;
+    --bs-table-border-color: var(--sl-border);
+    --bs-table-striped-bg: var(--sl-bg-subtle);
+    --bs-table-striped-color: var(--sl-text-primary);
+    --bs-table-hover-bg: var(--sl-bg-subtle);
+    --bs-table-hover-color: var(--sl-text-primary);
+    --bs-table-active-bg: var(--sl-bg-subtle);
+    --bs-table-active-color: var(--sl-text-primary);
+}
+.table-light { --bs-table-color: var(--sl-text-primary); --bs-table-bg: var(--sl-bg-subtle); --bs-table-border-color: var(--sl-border); --bs-table-striped-bg: var(--sl-bg-subtle); --bs-table-hover-bg: var(--sl-bg-subtle); }
+.table-warning { --bs-table-color: var(--sl-text-primary); --bs-table-bg: var(--sl-sun-light); --bs-table-border-color: var(--sl-border); --bs-table-striped-bg: var(--sl-sun-light); --bs-table-hover-bg: var(--sl-sun-light); }
+
+/* Modal */
+.modal-content {
+    --bs-modal-bg: var(--sl-bg-card);
+    --bs-modal-color: var(--sl-text-primary);
+    --bs-modal-border-color: var(--sl-border);
+    --bs-modal-header-border-color: var(--sl-border);
+    --bs-modal-footer-border-color: var(--sl-border);
+}
+[data-bs-theme="dark"] .btn-close { filter: invert(1) grayscale(100%) brightness(200%); }
+
+/* Dropdown */
+.dropdown-menu {
+    --bs-dropdown-bg: var(--sl-bg-card);
+    --bs-dropdown-color: var(--sl-text-primary);
+    --bs-dropdown-border-color: var(--sl-border);
+    --bs-dropdown-divider-bg: var(--sl-border);
+    --bs-dropdown-link-color: var(--sl-text-primary);
+    --bs-dropdown-link-hover-color: var(--sl-text-primary);
+    --bs-dropdown-link-hover-bg: var(--sl-bg-subtle);
+    --bs-dropdown-link-active-color: #fff;
+    --bs-dropdown-link-active-bg: var(--sl-btn-primary-bg);
+    --bs-dropdown-link-disabled-color: var(--sl-text-faint);
+    --bs-dropdown-header-color: var(--sl-text-muted);
+}
+
+/* Alert: base first, then each variant (same specificity, later wins) */
+.alert {
+    --bs-alert-color: var(--sl-text-primary);
+    --bs-alert-bg: var(--sl-bg-subtle);
+    --bs-alert-border-color: var(--sl-border);
+    --bs-alert-link-color: var(--sl-link);
+}
+.alert-primary,
+.alert-info { --bs-alert-color: var(--sl-link); --bs-alert-bg: var(--sl-slope-light); --bs-alert-border-color: var(--sl-slope-light); --bs-alert-link-color: var(--sl-link); }
+.alert-success { --bs-alert-color: var(--sl-success-text); --bs-alert-bg: var(--sl-pine-light); --bs-alert-border-color: var(--sl-pine-light); --bs-alert-link-color: var(--sl-success-text); }
+.alert-danger { --bs-alert-color: var(--sl-danger-text); --bs-alert-bg: var(--sl-danger-light); --bs-alert-border-color: var(--sl-danger-light); --bs-alert-link-color: var(--sl-danger-text); }
+.alert-warning { --bs-alert-color: var(--sl-warning-text); --bs-alert-bg: var(--sl-sun-light); --bs-alert-border-color: var(--sl-sun-light); --bs-alert-link-color: var(--sl-warning-text); }
+.alert-light { --bs-alert-color: var(--sl-text-primary); --bs-alert-bg: var(--sl-bg-subtle); --bs-alert-border-color: var(--sl-border); }
+
+/* Pagination */
+.pagination {
+    --bs-pagination-color: var(--sl-link);
+    --bs-pagination-bg: var(--sl-bg-card);
+    --bs-pagination-border-color: var(--sl-border);
+    --bs-pagination-hover-color: var(--sl-link-hover);
+    --bs-pagination-hover-bg: var(--sl-bg-subtle);
+    --bs-pagination-hover-border-color: var(--sl-border);
+    --bs-pagination-focus-color: var(--sl-link-hover);
+    --bs-pagination-focus-bg: var(--sl-bg-subtle);
+    --bs-pagination-active-color: #fff;
+    --bs-pagination-active-bg: var(--sl-btn-primary-bg);
+    --bs-pagination-active-border-color: var(--sl-btn-primary-bg);
+    --bs-pagination-disabled-color: var(--sl-text-muted);
+    --bs-pagination-disabled-bg: var(--sl-bg-subtle);
+    --bs-pagination-disabled-border-color: var(--sl-border);
+}
+
+/* Nav tabs */
+.nav-tabs {
+    --bs-nav-tabs-border-color: var(--sl-border);
+    --bs-nav-tabs-link-hover-border-color: var(--sl-border) var(--sl-border) var(--sl-border);
+    --bs-nav-tabs-link-active-color: var(--sl-text-primary);
+    --bs-nav-tabs-link-active-bg: var(--sl-bg-page);
+    --bs-nav-tabs-link-active-border-color: var(--sl-border) var(--sl-border) var(--sl-bg-page);
+    --bs-nav-link-color: var(--sl-link);
+    --bs-nav-link-hover-color: var(--sl-link-hover);
+    --bs-nav-link-disabled-color: var(--sl-text-muted);
+}
+
+/* List group */
+.list-group {
+    --bs-list-group-color: var(--sl-text-primary);
+    --bs-list-group-bg: var(--sl-bg-card);
+    --bs-list-group-border-color: var(--sl-border);
+    --bs-list-group-action-color: var(--sl-text-secondary);
+    --bs-list-group-action-hover-color: var(--sl-text-primary);
+    --bs-list-group-action-hover-bg: var(--sl-bg-subtle);
+    --bs-list-group-action-active-color: var(--sl-text-primary);
+    --bs-list-group-action-active-bg: var(--sl-bg-subtle);
+    --bs-list-group-active-color: #fff;
+    --bs-list-group-active-bg: var(--sl-btn-primary-bg);
+    --bs-list-group-active-border-color: var(--sl-btn-primary-bg);
+    --bs-list-group-disabled-color: var(--sl-text-muted);
+    --bs-list-group-disabled-bg: var(--sl-bg-card);
+}
