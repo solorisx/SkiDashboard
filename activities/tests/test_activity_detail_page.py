@@ -347,6 +347,10 @@ class ActivityDetailRedesignTests(TestCase):
             self.assertIn('<li class="ad-empty" id="%s">%s</li>' % (row_id, text), template)
         for heading in ("liftRidesHeading", "pisteRidesHeading"):
             self.assertIn('<h2 id="%s" tabindex="-1">' % heading, template)
+        # Focus moves to the neighbour row's Delete button, not to Edit (the first button on lift rows).
+        self.assertIn("""neighbour.querySelector('button[onclick^="delete"]')""", source)
+        for handler in ("deleteLiftRide", "deletePisteRide"):
+            self.assertIn('onclick="%s(' % handler, template)
 
     def test_back_button_class_and_static_actions_menu(self):
         template = (Path(settings.BASE_DIR) / "core/templates/activities/activity_detail.html").read_text()

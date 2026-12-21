@@ -143,10 +143,10 @@
     <div class="col-12 col-lg-8">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-2 d-flex align-items-center justify-content-between flex-wrap gap-2">
-          <h5 class="fw-bold mb-0">
+          <h2 class="h5 fw-bold mb-0">
             <i class="bi bi-bar-chart me-2 text-primary"></i>
             Monthly Breakdown
-          </h5>
+          </h2>
           <div class="btn-group btn-group-sm" id="monthlyChartToggle">
             <button class="btn btn-primary" data-metric="count">Days</button>
             <button class="btn btn-outline-primary" data-metric="descent">Descent</button>
@@ -169,10 +169,10 @@
     <div class="col-12 col-lg-4">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-2">
-          <h5 class="fw-bold mb-0">
+          <h2 class="h5 fw-bold mb-0">
             <i class="bi bi-arrow-left-right me-2 text-info"></i>
             Season Comparison
-          </h5>
+          </h2>
         </div>
         <div class="card-body p-3">
           {% if prior_season_stats %}
@@ -244,10 +244,10 @@
     <div class="col-12">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-2 d-flex align-items-center justify-content-between flex-wrap gap-2">
-          <h5 class="fw-bold mb-0">
+          <h2 class="h5 fw-bold mb-0">
             <i class="bi bi-calendar3 me-2 text-success"></i>
             Activity Calendar
-          </h5>
+          </h2>
           <div class="d-flex align-items-center gap-2">
             <span class="text-muted small">Less</span>
             <div class="d-flex gap-1 align-items-center">
@@ -272,10 +272,10 @@
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-clock-history me-2 text-primary"></i>
             Most Recent Activities
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           {% if recent_activities %}
@@ -286,13 +286,13 @@
                     <div class="card-body p-3">
                       <div class="d-flex justify-content-between align-items-start mb-2">
                         <div>
-                          <h6 class="mb-1 fw-bold">{{ activity.name }}</h6>
+                          <h3 class="h6 mb-1 fw-bold">{{ activity.name }}</h3>
                           {% load tz %}
                           {% timezone activity.timezone %}
                           <small class="text-muted">{{ activity.start_time|date:"DATE_FORMAT" }} • {{ activity.ski_area.name }}</small>
                           {% endtimezone %}
                         </div>
-                        <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary">
+                        <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}">
                           <i class="bi bi-eye"></i>
                         </a>
                       </div>
@@ -329,10 +329,10 @@
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-trophy me-2 text-warning"></i>
             Personal Records
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           <!-- Most Vertical -->
@@ -340,11 +340,11 @@
           <div class="card border border-warning border-opacity-25 mb-3">
             <div class="card-body p-3">
               <div class="d-flex justify-content-between align-items-center mb-2">
-                <h6 class="mb-0 fw-bold text-warning">
+                <h3 class="h6 mb-0 fw-bold text-warning">
                   <i class="bi bi-mountain me-1"></i>
                   Most Vertical in a Day
-                </h6>
-                <a href="{% url 'activity_detail' most_vertical_activity.id %}" class="btn btn-sm btn-outline-warning">
+                </h3>
+                <a href="{% url 'activity_detail' most_vertical_activity.id %}" class="btn btn-sm btn-outline-warning" aria-label="View the activity with the most vertical in a day">
                   <i class="bi bi-eye"></i>
                 </a>
               </div>
@@ -365,11 +365,11 @@
           <div class="card border border-info border-opacity-25">
             <div class="card-body p-3">
               <div class="d-flex justify-content-between align-items-center mb-2">
-                <h6 class="mb-0 fw-bold text-info">
+                <h3 class="h6 mb-0 fw-bold text-info">
                   <i class="bi bi-cable-car me-1"></i>
                   Most Lift Rides in a Day
-                </h6>
-                <a href="{% url 'activity_detail' most_lifts_activity.id %}" class="btn btn-sm btn-outline-info">
+                </h3>
+                <a href="{% url 'activity_detail' most_lifts_activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View the activity with the most lift rides in a day">
                   <i class="bi bi-eye"></i>
                 </a>
               </div>
@@ -399,17 +399,17 @@
     <div class="col-12">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-award me-2 text-success"></i>
             Badge Collection
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           {% if total_badges_count > 0 %}
             <!-- Badge Rarity Distribution -->
             <div class="row g-4 mb-4">
               <div class="col-12">
-                <h6 class="fw-bold mb-4">Badge Rarity Distribution</h6>
+                <h3 class="h6 fw-bold mb-4">Badge Rarity Distribution</h3>
                 <div class="row g-4">
                   {% for rarity_name, rarity_data in rarity_breakdown.items %}
                     <div class="col-6 col-md-4 col-lg-2">
@@ -430,7 +430,7 @@
             <!-- Unique Badges -->
             <div class="row g-3">
               <div class="col-12">
-                <h6 class="fw-bold mb-3">Badge Collection ({{ unique_badges|length }} unique types)</h6>
+                <h3 class="h6 fw-bold mb-3">Badge Collection ({{ unique_badges|length }} unique types)</h3>
                 <div class="row g-3">
                   {% for badge in unique_badges %}
                     <div class="col-6 col-md-4 col-lg-3">
@@ -439,7 +439,7 @@
                           <div class="badge-icon-{{ badge.badge__rarity }} rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 60px; height: 60px;">
                             <i class="{{ badge.badge__icon }} fs-3"></i>
                           </div>
-                          <h6 class="fw-bold mb-2">{{ badge.badge__name }}</h6>
+                          <h3 class="h6 fw-bold mb-2">{{ badge.badge__name }}</h3>
                           <p class="text-muted small mb-2">{{ badge.badge__description }}</p>
                           <div class="badge badge-rarity-pill-{{ badge.badge__rarity }}">
                             Earned {{ badge.count }}x
@@ -454,7 +454,7 @@
           {% else %}
             <div class="text-center text-muted py-5">
               <i class="bi bi-award display-1 mb-4"></i>
-              <h4 class="mb-3">No badges earned yet</h4>
+              <h3 class="h4 mb-3">No badges earned yet</h3>
               <p class="mb-0">Start skiing to unlock achievements and earn badges!</p>
             </div>
           {% endif %}

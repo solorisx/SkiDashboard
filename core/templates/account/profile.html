@@ -8,7 +8,7 @@
   <div class="p-4 bg-white rounded shadow-sm">
     {% if is_first_time %}
     <div class="alert alert-info" role="alert">
-      <h4 class="alert-heading"><i class="bi bi-info-circle me-2"></i>{% trans "Welcome to SlopeLog!" %}</h4>
+      <h2 class="h4 alert-heading"><i class="bi bi-info-circle me-2"></i>{% trans "Welcome to SlopeLog!" %}</h2>
       <p>{% trans "Please review and confirm your profile settings below. You can change these anytime from your profile page." %}</p>
     </div>
     {% endif %}
@@ -24,7 +24,7 @@
       <!-- Account Information -->
       <div class="card mb-4">
         <div class="card-header bg-light">
-          <h5 class="mb-0">{% trans "Account Information" %}</h5>
+          <h2 class="h5 mb-0">{% trans "Account Information" %}</h2>
         </div>
         <div class="card-body">
           <p class="text-muted mb-3">
@@ -64,7 +64,7 @@
       <!-- Season Settings -->
       <div class="card mb-4">
         <div class="card-header bg-light">
-          <h5 class="mb-0">{% trans "Season Settings" %}</h5>
+          <h2 class="h5 mb-0">{% trans "Season Settings" %}</h2>
         </div>
         <div class="card-body">
           <p class="text-muted mb-3">
@@ -72,7 +72,7 @@
           </p>
           <div class="row">
             <div class="col-md-6">
-              <h6 class="fw-bold">{% trans "Season Start" %}</h6>
+              <h3 class="h6 fw-bold">{% trans "Season Start" %}</h3>
               <div class="row">
                 <div class="col-6">
                   <div class="mb-3">
@@ -105,7 +105,7 @@
       <!-- Lift Type Preferences -->
       <div class="card mb-4">
         <div class="card-header bg-light">
-          <h5 class="mb-0">{% trans "Lift Type Preferences" %}</h5>
+          <h2 class="h5 mb-0">{% trans "Lift Type Preferences" %}</h2>
         </div>
         <div class="card-body">
           <p class="text-muted mb-3">
@@ -137,7 +137,7 @@
       <!-- Email & Communication Preferences -->
       <div class="card mb-4">
         <div class="card-header bg-light">
-          <h5 class="mb-0">{% trans "Email & Communication Preferences" %}</h5>
+          <h2 class="h5 mb-0">{% trans "Email & Communication Preferences" %}</h2>
         </div>
         <div class="card-body">
           <p class="text-muted mb-3">
@@ -165,7 +165,7 @@
       <!-- Strava Integration -->
       <div class="card mb-4">
         <div class="card-header bg-light d-flex justify-content-between align-items-center">
-          <h5 class="mb-0">{% trans "Strava Integration" %}</h5>
+          <h2 class="h5 mb-0">{% trans "Strava Integration" %}</h2>
           {% if has_strava %}
           <span class="badge bg-success">
             <i class="bi bi-check-circle me-1"></i>{% trans "Connected" %}
@@ -179,7 +179,7 @@
         <div class="card-body">
           {% if not has_strava %}
           <div class="alert alert-warning" role="alert">
-            <h6 class="alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>{% trans "Strava Not Connected" %}</h6>
+            <h3 class="h6 alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>{% trans "Strava Not Connected" %}</h3>
             <p class="mb-2">{% trans "Connect your Strava account to automatically import your ski activities." %}</p>
             <a href="{% url 'strava-connection' %}" class="btn btn-primary btn-sm">
               <i class="bi bi-link-45deg me-1"></i>{% trans "Connect to Strava" %}
@@ -256,7 +256,7 @@
     <!-- Membership Status (read-only) -->
     <div class="card mb-4 mt-4">
         <div class="card-header bg-light d-flex justify-content-between align-items-center">
-            <h5 class="mb-0"><i class="bi bi-star-fill text-warning me-2"></i>{% trans "Membership" %}</h5>
+            <h2 class="h5 mb-0"><i class="bi bi-star-fill text-warning me-2"></i>{% trans "Membership" %}</h2>
         </div>
         <div class="card-body">
             {% if user_is_premium %}

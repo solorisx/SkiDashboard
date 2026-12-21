@@ -68,37 +68,37 @@
                 {% csrf_token %}
                 <input type="hidden" name="action" value="update_config">
                 <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Monthly price (USD)</label>
+                    <label for="id_monthly_price_usd" class="form-label small fw-semibold">Monthly price (USD)</label>
                     <div class="input-group">
                         <span class="input-group-text">$</span>
-                        <input type="number" step="0.01" min="0" name="monthly_price_usd"
+                        <input type="number" step="0.01" min="0" id="id_monthly_price_usd" name="monthly_price_usd"
                                value="{{ premium_config.monthly_price_usd }}" class="form-control" required>
                     </div>
                     <div class="form-text">Displayed on the upgrade page.</div>
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Yearly price (USD)</label>
+                    <label for="id_yearly_price_usd" class="form-label small fw-semibold">Yearly price (USD)</label>
                     <div class="input-group">
                         <span class="input-group-text">$</span>
-                        <input type="number" step="0.01" min="0" name="yearly_price_usd"
+                        <input type="number" step="0.01" min="0" id="id_yearly_price_usd" name="yearly_price_usd"
                                value="{{ premium_config.yearly_price_usd }}" class="form-control" required>
                     </div>
                     <div class="form-text">Displayed on the upgrade page.</div>
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label small fw-semibold">BMC monthly threshold (USD)</label>
+                    <label for="id_monthly_threshold_usd" class="form-label small fw-semibold">BMC monthly threshold (USD)</label>
                     <div class="input-group">
                         <span class="input-group-text">$</span>
-                        <input type="number" step="0.01" min="0" name="monthly_threshold_usd"
+                        <input type="number" step="0.01" min="0" id="id_monthly_threshold_usd" name="monthly_threshold_usd"
                                value="{{ premium_config.monthly_threshold_usd }}" class="form-control" required>
                     </div>
                     <div class="form-text">Min. donation to grant 30 days.</div>
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label small fw-semibold">BMC yearly threshold (USD)</label>
+                    <label for="id_yearly_threshold_usd" class="form-label small fw-semibold">BMC yearly threshold (USD)</label>
                     <div class="input-group">
                         <span class="input-group-text">$</span>
-                        <input type="number" step="0.01" min="0" name="yearly_threshold_usd"
+                        <input type="number" step="0.01" min="0" id="id_yearly_threshold_usd" name="yearly_threshold_usd"
                                value="{{ premium_config.yearly_threshold_usd }}" class="form-control" required>
                     </div>
                     <div class="form-text">Min. donation to grant 365 days.</div>
@@ -122,8 +122,8 @@
                 {% csrf_token %}
                 <input type="hidden" name="action" value="grant">
                 <div class="col-md-5">
-                    <label class="form-label small fw-semibold">Select User</label>
-                    <select name="user_id" class="form-select" required>
+                    <label for="id_grant_user" class="form-label small fw-semibold">Select User</label>
+                    <select id="id_grant_user" name="user_id" class="form-select" required>
                         <option value="">— Choose a user —</option>
                         {% for u in all_users %}
                         <option value="{{ u.id }}">
@@ -133,8 +133,8 @@
                     </select>
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Plan</label>
-                    <select name="plan" class="form-select" required>
+                    <label for="id_grant_plan" class="form-label small fw-semibold">Plan</label>
+                    <select id="id_grant_plan" name="plan" class="form-select" required>
                         <option value="yearly">Yearly (365 days)</option>
                         <option value="monthly">Monthly (30 days)</option>
                     </select>

@@ -82,10 +82,10 @@
     <div class="col-12 col-lg-8">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-2">
-          <h5 class="fw-bold mb-0">
+          <h2 class="h5 fw-bold mb-0">
             <i class="bi bi-graph-up me-2 text-info"></i>
             Lift Rides Per Week
-          </h5>
+          </h2>
         </div>
         <div class="card-body" style="min-height: 220px;">
           <canvas id="weeklyLiftsChart" style="max-height: 200px;"></canvas>
@@ -95,10 +95,10 @@
     <div class="col-12 col-lg-4">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-2">
-          <h5 class="fw-bold mb-0">
+          <h2 class="h5 fw-bold mb-0">
             <i class="bi bi-pie-chart-fill me-2 text-primary"></i>
             Lift Type Breakdown
-          </h5>
+          </h2>
         </div>
         <div class="card-body d-flex align-items-center justify-content-center" style="min-height: 220px;">
           <canvas id="liftTypeDonut" style="max-height: 200px; max-width: 200px;"></canvas>
@@ -112,10 +112,10 @@
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-clock-history me-2 text-primary"></i>
             Recent Lift Rides
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           {% if recent_rides %}
@@ -126,7 +126,7 @@
                     <div class="card-body p-3">
                       <div class="d-flex justify-content-between align-items-start">
                         <div>
-                          <h6 class="mb-1 fw-bold">{{ ride.aerialway.name }}</h6>
+                          <h3 class="h6 mb-1 fw-bold">{{ ride.aerialway.name }}</h3>
                           <small class="text-muted">
                             {{ ride.lap.activity.ski_area.name }} •
                             {% load tz %}
@@ -135,7 +135,7 @@
                             {% endtimezone %}
                           </small>
                         </div>
-                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info">
+                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View {{ ride.lap.activity.name }}">
                           <i class="bi bi-eye"></i>
                         </a>
                       </div>
@@ -158,20 +158,20 @@
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-trophy me-2 text-warning"></i>
             Personal Records
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           <!-- Most Ridden Lift -->
           {% if most_ridden_lift_ever %}
           <div class="card border border-warning border-opacity-25 mb-3">
             <div class="card-body p-3">
-              <h6 class="mb-0 fw-bold text-warning">
+              <h3 class="h6 mb-0 fw-bold text-warning">
                 <i class="bi bi-star me-1"></i>
                 Favorite Lift
-              </h6>
+              </h3>
               <div class="mt-2">
                 <div class="fs-5 fw-bold">{{ most_ridden_lift_ever.aerialway__name }}</div>
                 <div class="text-muted">{{ most_ridden_lift_ever.ride_count }} rides all-{% if selected_season %}season{% else %}time{% endif %}</div>
@@ -185,11 +185,11 @@
           <div class="card border border-success border-opacity-25 mb-3">
             <div class="card-body p-3">
               <div class="d-flex justify-content-between align-items-center">
-                <h6 class="mb-0 fw-bold text-success">
+                <h3 class="h6 mb-0 fw-bold text-success">
                   <i class="bi bi-calendar-check me-1"></i>
                   Most Rides in One Day
-                </h6>
-                <a href="{% url 'activity_detail' best_single_day_activity.id %}" class="btn btn-sm btn-outline-success">
+                </h3>
+                <a href="{% url 'activity_detail' best_single_day_activity.id %}" class="btn btn-sm btn-outline-success" aria-label="View the activity with the most lift rides in one day">
                   <i class="bi bi-eye"></i>
                 </a>
               </div>
@@ -210,11 +210,11 @@
           <div class="card border border-info border-opacity-25">
             <div class="card-body p-3">
               <div class="d-flex justify-content-between align-items-center">
-                <h6 class="mb-0 fw-bold text-info">
+                <h3 class="h6 mb-0 fw-bold text-info">
                   <i class="bi bi-collection me-1"></i>
                   Most Unique Lifts in One Day
-                </h6>
-                <a href="{% url 'activity_detail' most_unique_lifts_day.0.id %}" class="btn btn-sm btn-outline-info">
+                </h3>
+                <a href="{% url 'activity_detail' most_unique_lifts_day.0.id %}" class="btn btn-sm btn-outline-info" aria-label="View the activity with the most unique lifts in one day">
                   <i class="bi bi-eye"></i>
                 </a>
               </div>
@@ -244,10 +244,10 @@
     <div class="col-12">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-pie-chart me-2 text-success"></i>
             Ski Area Completeness (all-time)
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           {% if ski_area_completeness %}
@@ -257,7 +257,7 @@
                   <a href="{% if selected_season %}{% url 'ski_area_completeness_detail_season' area_data.ski_area.id selected_season %}{% else %}{% url 'ski_area_completeness_detail' area_data.ski_area.id %}{% endif %}" class="text-decoration-none">
                     <div class="card border completeness-card h-100 hover-card">
                       <div class="card-body p-4 text-center">
-                        <h6 class="fw-bold mb-3 text-dark">{{ area_data.ski_area.name }}</h6>
+                        <h3 class="h6 fw-bold mb-3 text-dark">{{ area_data.ski_area.name }}</h3>
 
                         <!-- Progress Ring -->
                         <div class="progress-ring progress-ring-lg completeness-ring mb-3 mx-auto
@@ -314,7 +314,7 @@
           {% else %}
             <div class="text-center text-muted py-5">
               <i class="bi bi-pie-chart display-1 mb-4"></i>
-              <h4 class="mb-3">No completeness data available</h4>
+              <h3 class="h4 mb-3">No completeness data available</h3>
               <p class="mb-0">Start skiing to track your exploration progress!</p>
             </div>
           {% endif %}
@@ -327,10 +327,10 @@
     <div class="col-12">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-bar-chart me-2 text-info"></i>
             Lift Type Usage
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           <div class="row g-3 align-items-center">

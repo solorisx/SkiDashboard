@@ -96,10 +96,10 @@
     <div class="col-12 col-lg-8">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-2 d-flex align-items-center justify-content-between flex-wrap gap-2">
-          <h5 class="fw-bold mb-0">
+          <h2 class="h5 fw-bold mb-0">
             <i class="bi bi-bar-chart me-2 text-primary"></i>
             Daily Breakdown
-          </h5>
+          </h2>
           <div class="btn-group btn-group-sm" id="dailyChartToggle">
             <button class="btn btn-warning" data-metric="descent">Descent</button>
             <button class="btn btn-outline-warning" data-metric="lifts">Lifts</button>
@@ -118,7 +118,7 @@
         <div class="card-body p-4 d-flex flex-column justify-content-center">
           <div class="d-flex align-items-center gap-2 mb-3">
             <i class="bi bi-trophy-fill text-warning fs-3"></i>
-            <h5 class="fw-bold mb-0">Best Day</h5>
+            <h2 class="h5 fw-bold mb-0">Best Day</h2>
           </div>
           {% for activity in activities %}{% if forloop.counter0 == best_day_index %}
           <div class="fw-bold fs-5 mb-1">{{ activity.name }}</div>
@@ -158,10 +158,10 @@
     <div class="col-12">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-0">
+          <h2 class="h5 fw-bold mb-0">
             <i class="bi bi-table me-2 text-success"></i>
             Day-by-Day Stats
-          </h5>
+          </h2>
         </div>
         <div class="card-body p-0">
           <div class="table-responsive">
@@ -220,7 +220,7 @@
   {% if activities %}
   <div class="row g-4">
     {% for activity in activities %}
-      {% include 'activities/activity_card.html' with is_grouped=False %}
+      {% include 'activities/activity_card.html' with is_grouped=False heading_level=3 %}
     {% endfor %}
   </div>
   {% else %}
