@@ -45,6 +45,14 @@ def service_worker(request):
     return response
 
 
+@require_http_methods(["GET", "HEAD"])
+def web_manifest(request):
+    """Serve the web app manifest with its proper media type (WhiteNoise would send octet-stream)."""
+    response = render(request, "pwa/manifest.webmanifest", content_type="application/manifest+json")
+    response["Cache-Control"] = "public, max-age=3600"
+    return response
+
+
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")

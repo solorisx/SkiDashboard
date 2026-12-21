@@ -28,6 +28,7 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("home/", views.home, name="home"),
     path("sw.js", views.service_worker, name="service_worker"),
+    path("manifest.webmanifest", views.web_manifest, name="web_manifest"),
     # Custom Strava OAuth URLs must come BEFORE allauth.urls
     path("accounts/strava/login/", include("core.strava_urls")),
     path("accounts/", include("allauth.urls")),

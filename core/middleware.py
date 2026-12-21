@@ -4,6 +4,9 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Exact matches only (not prefixes). A redirected service worker script fails to register.
+EXACT_EXEMPT_PATHS = frozenset({"/sw.js", "/manifest.webmanifest"})
+
 
 class ProfileConfirmationMiddleware:
     """
@@ -24,13 +27,14 @@ class ProfileConfirmationMiddleware:
                 reverse("account_delete"),
                 "/admin/",  # Django admin
                 "/static/",  # Static files
-                "/sw.js",  # PWA service worker (a redirected worker script fails to register)
                 "/media/",  # Media files
             ]
 
             # Check if current path should be skipped
             current_path = request.path
-            is_exempt = any(current_path.startswith(path) for path in exempt_paths)
+            is_exempt = current_path in EXACT_EXEMPT_PATHS or any(
+                current_path.startswith(path) for path in exempt_paths
+            )
 
             if not is_exempt:
                 try:

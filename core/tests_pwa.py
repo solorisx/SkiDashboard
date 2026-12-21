@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 from django.conf import settings
@@ -9,7 +10,9 @@ from django.urls import reverse
 from core.models import UserProfile
 
 PWA_DIR = Path(settings.BASE_DIR) / "static" / "pwa"
-ICON_FILES = ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]
+MANIFEST_TEMPLATE = Path(settings.BASE_DIR) / "core" / "templates" / "pwa" / "manifest.webmanifest"
+ICON_FILES_ORDERED = ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]
+ICON_FILES = ICON_FILES_ORDERED
 
 
 def make_user(email, confirmed):
@@ -45,6 +48,13 @@ class ServiceWorkerViewTests(TestCase):
     def test_url_name_resolves_to_root(self):
         self.assertEqual(reverse("service_worker"), "/sw.js")
 
+    def test_precache_list_is_exactly_offline_page_and_icons(self):
+        body = self.client.get("/sw.js").content.decode()
+        block = re.search(r"PRECACHE_URLS = \[(.*?)\];", body, re.S).group(1)
+        urls = re.findall(r'"([^"]+)"|\b(OFFLINE_URL)\b', block)
+        urls = [quoted or "/static/pwa/offline.html" for quoted, _ in urls]
+        self.assertEqual(urls, ["/static/pwa/offline.html"] + [f"/static/pwa/{i}" for i in ICON_FILES_ORDERED])
+
     def test_worker_policy(self):
         body = self.client.get("/sw.js").content.decode()
         self.assertIn("CACHE_VERSION", body)
@@ -63,7 +73,7 @@ class ServiceWorkerViewTests(TestCase):
 
 class ManifestTests(TestCase):
     def test_manifest_is_valid_and_complete(self):
-        manifest = json.loads((PWA_DIR / "manifest.webmanifest").read_text())
+        manifest = json.loads(MANIFEST_TEMPLATE.read_text())
         for key in ("name", "short_name", "start_url", "scope", "display", "theme_color", "background_color", "icons"):
             self.assertIn(key, manifest)
         self.assertEqual(manifest["start_url"], "/home/")
@@ -76,7 +86,7 @@ class ManifestTests(TestCase):
         self.assertIn(("512x512", "maskable"), sizes)
 
     def test_icon_files_exist(self):
-        manifest = json.loads((PWA_DIR / "manifest.webmanifest").read_text())
+        manifest = json.loads(MANIFEST_TEMPLATE.read_text())
         for icon in manifest["icons"]:
             self.assertTrue((PWA_DIR / Path(icon["src"]).name).is_file(), icon["src"])
         for name in ICON_FILES:
@@ -89,9 +99,34 @@ class ManifestTests(TestCase):
         self.assertIn("<style>", html)
 
 
+class ManifestViewTests(TestCase):
+    def test_served_with_exact_content_type(self):
+        response = self.client.get("/manifest.webmanifest")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/manifest+json")
+        self.assertIn("max-age", response["Cache-Control"])
+        manifest = json.loads(response.content)
+        for key in ("name", "start_url", "display", "icons"):
+            self.assertIn(key, manifest)
+
+    def test_available_to_unconfirmed_user_without_redirect(self):
+        self.client.force_login(make_user("unconfirmed2@example.test", False))
+        self.assertEqual(self.client.get("/manifest.webmanifest").status_code, 200)
+
+
+class MiddlewareExemptionTests(TestCase):
+    def test_exemption_is_exact(self):
+        self.client.force_login(make_user("unconfirmed3@example.test", False))
+        for path in ("/sw.js.evil", "/sw.jsx", "/sw.js/x", "/manifest.webmanifest.x"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response["Location"], reverse("profile_management"))
+
+
 class HeadMarkupTests(TestCase):
     def assert_pwa_markup(self, html):
-        self.assertIn('rel="manifest" href="/static/pwa/manifest.webmanifest"', html)
+        self.assertIn('rel="manifest" href="/manifest.webmanifest"', html)
         self.assertIn('rel="apple-touch-icon" href="/static/pwa/apple-touch-icon.png"', html)
         self.assertIn('name="theme-color" content="#0ea5e9"', html)
         self.assertIn('name="apple-mobile-web-app-capable"', html)
