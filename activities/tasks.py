@@ -393,13 +393,15 @@ def recalculate_completeness_task(user_id=None, skiarea_id=None):
 
 RECOMPUTE_SEGMENTS_CHUNK = 50
 RECOMPUTE_SEGMENTS_REQUEUE_SECONDS = 30
+RECOMPUTE_SEGMENTS_MAX_FAILURES = 5
 
 
 @shared_task
-def recompute_activity_segments_task(activity_ids):
+def recompute_activity_segments_task(activity_ids, _failures=0):
     """
     Rebuild piste segment links from stored geometry for a chunk of activities (no Strava call; laps and rides
-    are untouched). Remaining ids are re-queued, also when something in this chunk failed.
+    are untouched). Remaining ids are re-queued, also when something in this chunk failed; after
+    RECOMPUTE_SEGMENTS_MAX_FAILURES consecutive failed runs the remaining ids are dropped and logged.
     """
     from .activity_parser import calc_ridden_segments
 
@@ -426,9 +428,22 @@ def recompute_activity_segments_task(activity_ids):
         # also re-queue the unprocessed part of this chunk if something escaped the loop
         remaining = chunk[processed:] + rest
         if remaining:
-            recompute_activity_segments_task.apply_async(
-                args=(remaining,), countdown=RECOMPUTE_SEGMENTS_REQUEUE_SECONDS
-            )
+            if processed < len(chunk):
+                failures = _failures + 1
+                if failures > RECOMPUTE_SEGMENTS_MAX_FAILURES:
+                    logger.error(
+                        f"Segment recompute gave up after {_failures} failed runs; dropped {len(remaining)} ids"
+                    )
+                else:
+                    recompute_activity_segments_task.apply_async(
+                        args=(remaining,),
+                        kwargs={"_failures": failures},
+                        countdown=RECOMPUTE_SEGMENTS_REQUEUE_SECONDS * 2 ** (failures - 1),
+                    )
+            else:
+                recompute_activity_segments_task.apply_async(
+                    args=(remaining,), countdown=RECOMPUTE_SEGMENTS_REQUEUE_SECONDS
+                )
     logger.info(f"Recomputed segments: done={done} missing={missing} failed={failed} remaining={len(remaining)}")
 
 
