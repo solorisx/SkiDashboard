@@ -39,7 +39,7 @@ The owner wants "lifts today" on their phone while skiing, by mid-February 2027.
 
 ## Consequences
 
-- Schema: two new tables and a provider value; Opus review on #45. Location data is personal data.
+- Schema: three new tables and a provider value; Opus review on #45. Location data is personal data.
 - Cost: Capacitor and the community plugin are free; Railway adds seconds of worker CPU per re-parse (~150 per ski day). No new services. Many users would need #46.
 - The later Strava copy attaches and becomes canonical (ADR-0001 §3).
 - Follow-ups: #45 and #47 specs, new issue "Capacitor live-lite client".
