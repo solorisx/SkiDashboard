@@ -173,6 +173,91 @@ def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava delete check of activity {activity_id}")
 
 
+@shared_task(bind=True, max_retries=None, rate_limit="10/m")
+def remove_non_ski_activity_task(self, user_id, activity_id, _deferrals=0):
+    """Delete a user's activity after confirming with Strava that its type is no longer AlpineSki."""
+
+    def body():
+        user = User.objects.get(id=user_id)
+        activity = load_activity(user, activity_id)
+        if str(getattr(activity, "type", None)) != "AlpineSki":
+            deleted, _ = Activity.objects.filter(user=user, strava_id=activity_id).delete()
+            logger.info(f"Deleted activity {activity_id} of user {user_id}: type changed on Strava ({deleted} rows).")
+            return
+        logger.info(f"Keeping activity {activity_id} of user {user_id}: still a ski activity on Strava.")
+
+    kwargs = {"user_id": user_id, "activity_id": activity_id}
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava type check of activity {activity_id}")
+
+
+DEAUTH_MAX_RETRIES = 5
+DEAUTH_RETRY_SECONDS = 300
+
+
+@shared_task(bind=True, max_retries=None, rate_limit="10/m")
+def handle_strava_deauthorization_task(self, user_id, owner_id, _deferrals=0, _errors=0):
+    """Drop the Strava link and tokens of a user once Strava confirms the authorization is revoked.
+
+    Activities, trips and the profile stay. Only the account ``owner_id`` and the token row that was checked are
+    removed, so a reconnect that happened while the task was waiting survives.
+    """
+    from allauth.socialaccount.models import SocialToken
+    from django.db import transaction
+    from stravalib.exc import AccessUnauthorized, Fault
+
+    from .strava_interface import _client, get_access_token
+
+    def revoked(account, token_pk, checked_token):
+        with transaction.atomic():
+            deleted, _ = SocialToken.objects.filter(pk=token_pk, account=account, token=checked_token).delete()
+            if deleted:
+                SocialAccount.objects.filter(pk=account.pk, uid=str(owner_id)).delete()
+        if deleted:
+            logger.info(f"Removed the Strava link of user {user_id}: authorization revoked.")
+        else:
+            logger.info(f"Keeping the Strava link of user {user_id}: the token changed meanwhile.")
+
+    def body():
+        account = (
+            SocialAccount.objects.select_related("user")
+            .filter(provider="strava", uid=str(owner_id), user_id=user_id)
+            .first()
+        )
+        token = SocialToken.objects.filter(account=account).first() if account else None
+        if token is None:
+            logger.info(f"Strava deauthorization for user {user_id}: no link to remove.")
+            return
+        token_pk, original_token = token.pk, token.token
+        try:
+            try:
+                access_token = get_access_token(account.user)
+            except Fault as exc:
+                if strava_quota.is_rate_limited(exc):
+                    raise
+                # Strava rejected the refresh token (400): the grant is gone.
+                return revoked(account, token_pk, original_token)
+            try:
+                _client(access_token).get_athlete()
+            except AccessUnauthorized:
+                return revoked(account, token_pk, access_token)
+            logger.info(f"Strava deauthorization for user {user_id}: token still works; nothing removed.")
+        except Exception as exc:
+            if strava_quota.is_rate_limited(exc):
+                raise
+            if _errors >= DEAUTH_MAX_RETRIES:
+                logger.error(f"Strava deauthorization check for user {user_id} failed; giving up: {type(exc).__name__}")
+                return
+            logger.warning(f"Strava deauthorization check for user {user_id} failed; retrying: {type(exc).__name__}")
+            self.retry(
+                args=(),
+                kwargs={"user_id": user_id, "owner_id": owner_id, "_deferrals": _deferrals, "_errors": _errors + 1},
+                countdown=DEAUTH_RETRY_SECONDS,
+            )
+
+    kwargs = {"user_id": user_id, "owner_id": owner_id, "_errors": _errors}
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava deauthorization check for user {user_id}")
+
+
 @shared_task
 def sync_user_activities_task(user_id, all=False, update=False):
     parse_strava_activities_task.delay(user_id, all=all, update=update)

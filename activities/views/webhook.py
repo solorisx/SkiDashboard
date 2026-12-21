@@ -17,7 +17,12 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from ..models import Activity
-from ..tasks import delete_strava_activity_task, sync_strava_activity_task
+from ..tasks import (
+    delete_strava_activity_task,
+    handle_strava_deauthorization_task,
+    remove_non_ski_activity_task,
+    sync_strava_activity_task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,8 +148,9 @@ def _handle_webhook_payload(request):
         logger.warning("Strava webhook event rejected: event time outside the accepted window.")
         return HttpResponse("Forbidden", status=403)
 
-    # Athlete events and activity updates are acknowledged without side effects.
-    if event["object_type"] != "activity" or event["aspect_type"] == "update":
+    if event["object_type"] == "athlete" and not (
+        event["aspect_type"] == "update" and event.get("updates", {}).get("authorized") == "false"
+    ):
         return HttpResponse("OK")
 
     owner_id = event["owner_id"]
@@ -154,24 +160,35 @@ def _handle_webhook_payload(request):
         return HttpResponse("OK")
     user = account.user
 
+    if event["object_type"] == "athlete":
+        return _handle_deauthorization(user, event)
+    if event["aspect_type"] == "update":
+        return _handle_activity_update(user, event)
     if event["aspect_type"] == "create":
         return _handle_activity_create(user, event)
     return _handle_activity_delete(user, event)
 
 
 def _dedupe_key(event):
-    raw = ":".join(
+    parts = [
         str(event[key])
         for key in ("subscription_id", "object_type", "aspect_type", "object_id", "owner_id", "event_time")
-    )
+    ]
+    if event["aspect_type"] == "update":
+        # Different updates to the same object in the same second are different events.
+        parts.append(json.dumps(event.get("updates", {}), sort_keys=True))
+    raw = ":".join(parts)
     return "zz-strava-webhook:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _enqueue_once(event, task, user):
+def _enqueue_once(event, task, user, args=None, kwargs=None):
     """Queue ``task`` unless this event was already accepted.
 
-    The create task is idempotent and the delete task re-confirms with Strava, so queueing a repeat is harmless.
+    ``args`` default to ``(user.id, object_id)``. The queued tasks are idempotent or re-confirm with Strava, so
+    queueing a repeat is harmless.
     """
+    if args is None:
+        args = (user.id, event["object_id"])
     key = _dedupe_key(event)
     if not cache.add(key, 1, timeout=settings.STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS):
         # add() also returns False when the cache write itself failed, so confirm the key exists.
@@ -188,7 +205,8 @@ def _enqueue_once(event, task, user):
             },
         ) as connection:
             task.apply_async(
-                args=(user.id, event["object_id"]),
+                args=args,
+                kwargs=kwargs or {},
                 connection=connection,
                 retry=True,
                 retry_policy=ENQUEUE_RETRY_POLICY,
@@ -220,6 +238,29 @@ def _handle_activity_delete(user, event):
         return HttpResponse("OK")
     response = _enqueue_once(event, delete_strava_activity_task, user)
     logger.info(f"Handled delete event for user {user.id}")
+    return response
+
+
+def _handle_deauthorization(user, event):
+    """Queue a check of the athlete's Strava authorization; the task only unlinks if Strava confirms the revocation."""
+    response = _enqueue_once(event, handle_strava_deauthorization_task, user, args=(user.id, event["owner_id"]))
+    logger.info(f"Handled deauthorization event for user {user.id}")
+    return response
+
+
+def _handle_activity_update(user, event):
+    """Act on activity type changes; other updates (title, privacy) have nothing to refresh and are ignored."""
+    new_type = event.get("updates", {}).get("type")
+    if not isinstance(new_type, str):
+        return HttpResponse("OK")
+    exists = Activity.objects.filter(user=user, strava_id=event["object_id"]).exists()
+    if not exists and new_type == "AlpineSki":
+        response = _enqueue_once(event, sync_strava_activity_task, user)
+    elif exists and new_type != "AlpineSki":
+        response = _enqueue_once(event, remove_non_ski_activity_task, user)
+    else:
+        return HttpResponse("OK")
+    logger.info(f"Handled type change event for user {user.id}")
     return response
 
 
