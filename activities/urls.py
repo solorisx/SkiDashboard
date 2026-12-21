@@ -5,6 +5,7 @@ from . import views
 urlpatterns = [
     path("admin/", views.sync_strava_admin, name="sync_strava_admin"),
     path("", views.activity_list, name="activity_list"),
+    path("upload/", views.activity_upload, name="activity_upload"),
     path("<int:activity_id>/", views.activity_detail, name="activity_detail"),
     path("<int:activity_id>/map/", views.activity_map, name="activity_map_view"),
     path("<int:activity_id>/share-image/", views.generate_share_image, name="generate_share_image"),
