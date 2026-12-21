@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 {% load static %}
-<html lang="en" {% if user.is_authenticated and user.userprofile.dark_mode %}class="dark"{% endif %}>
+{% if user.is_authenticated and user.userprofile.dark_mode %}<html lang="en" class="dark" data-bs-theme="dark">{% else %}<html lang="en" data-bs-theme="light">{% endif %}
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -48,6 +48,7 @@
 
     <!-- Custom CSS -->
     <link rel="stylesheet" href="{% static 'css/design-tokens.css' %}">
+    <link rel="stylesheet" href="{% static 'css/bootstrap-tokens.css' %}">
     <link rel="stylesheet" href="{% static 'css/components/progress-circles.css' %}">
     <link rel="stylesheet" href="{% static 'css/components/badges.css' %}">
     <link rel="stylesheet" href="{% static 'css/components/cards.css' %}">
@@ -103,31 +104,6 @@
             box-shadow: var(--sl-shadow-md) !important;
         }
 
-        /* Bootstrap overrides for dark mode */
-        html.dark .text-muted { color: var(--sl-text-muted) !important; }
-        html.dark .bg-light { background-color: var(--sl-bg-subtle) !important; }
-        html.dark .bg-white { background-color: var(--sl-bg-card) !important; }
-        html.dark .border-top, html.dark .border-bottom, html.dark .border { border-color: var(--sl-border) !important; }
-        html.dark .table { color: var(--sl-text-primary); --bs-table-bg: transparent; --bs-table-border-color: var(--sl-border); }
-        html.dark .table thead th, html.dark .table td { border-color: var(--sl-border); }
-        html.dark .table-hover > tbody > tr:hover > * { background-color: var(--sl-bg-subtle); }
-        html.dark .modal-content { background-color: var(--sl-bg-card); color: var(--sl-text-primary); }
-        html.dark .dropdown-menu { background-color: var(--sl-bg-card); border-color: var(--sl-border); }
-        html.dark .dropdown-item { color: var(--sl-text-primary); }
-        html.dark .dropdown-item:hover { background-color: var(--sl-bg-subtle); }
-        html.dark .form-control, html.dark .form-select {
-            background-color: var(--sl-bg-input);
-            border-color: var(--sl-border);
-            color: var(--sl-text-primary);
-        }
-        html.dark .form-control:focus, html.dark .form-select:focus {
-            background-color: var(--sl-bg-input);
-            color: var(--sl-text-primary);
-            border-color: var(--sl-slope);
-        }
-        html.dark .alert { background-color: var(--sl-bg-subtle); border-color: var(--sl-border); }
-        html.dark .input-group-text { background-color: var(--sl-bg-subtle); border-color: var(--sl-border); color: var(--sl-text-muted); }
-
         /* Hover effects */
         .hover-lift { transition: transform 0.2s ease, box-shadow 0.2s ease; }
         .hover-lift:hover { transform: translateY(-4px); box-shadow: var(--sl-shadow-lg) !important; }
@@ -154,23 +130,17 @@
             color: var(--sl-text-primary);
         }
         .pagination .page-link:hover:not(.active .page-link) {
-            background-color: var(--sl-slope);
+            background-color: var(--sl-btn-primary-bg);
             color: white;
             transform: translateY(-1px);
         }
         .pagination .page-item.active .page-link {
-            background-color: var(--sl-slope);
-            border-color: var(--sl-slope);
+            background-color: var(--sl-btn-primary-bg);
+            border-color: var(--sl-btn-primary-bg);
         }
 
         /* Alerts */
         .alert { border-radius: 0.75rem; border: none; box-shadow: var(--sl-shadow-sm); }
-
-        /* Forms */
-        .form-control:focus, .form-select:focus {
-            border-color: var(--sl-slope);
-            box-shadow: 0 0 0 0.2rem rgba(14, 165, 233, 0.25);
-        }
 
         /* Select2 */
         .select2-container--default .select2-selection--single {
