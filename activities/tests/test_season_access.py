@@ -253,3 +253,136 @@ class PremiumUserSeasonTests(SeasonAccessBase):
         self.assertEqual(self.client.get("/api/season-stats/?season=previous", **AJAX).status_code, 200)
         url = reverse("reload_ski_area_completeness", args=[self.area.id])
         self.assertEqual(self.client.get(url, {"season": PAST}, **AJAX).status_code, 200)
+
+
+class ActivityListSeasonTests(SeasonAccessBase):
+    url = "/activities/"
+
+    def ids(self, resp):
+        if resp.context["is_grouped"]:
+            return {a.id for g in resp.context["grouped_activities"] for a in g["activities"]}
+        return {a.id for a in resp.context["page_obj"]}
+
+    def user_ids(self, user, current_only):
+        qs = Activity.objects.filter(user=user)
+        if current_only:
+            qs = qs.filter(timestamp__year=2026)
+        return set(qs.values_list("id", flat=True))
+
+    def test_url_prefix_matches_route(self):
+        self.assertEqual(reverse("activity_list"), self.url)
+
+    # Free users
+    def test_free_without_season_shows_current_season_only(self):
+        self.login(self.free)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.ids(resp), self.user_ids(self.free, True))
+        self.assertEqual(len(self.ids(resp)), 2)
+        self.assertIsNone(resp.context["current_season_filter"])
+
+    def test_free_current_season_label_same_result_without_redirect(self):
+        self.login(self.free)
+        resp = self.client.get(self.url, {"season": CURRENT})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.ids(resp), self.user_ids(self.free, True))
+        self.assertEqual(resp.context["current_season_filter"], CURRENT)
+
+    def test_free_past_season_redirects_to_premium_info(self):
+        self.login(self.free)
+        resp = self.client.get(self.url, {"season": PAST})
+        self.assertRedirects(resp, reverse("premium_info"), fetch_redirect_response=False)
+        messages = [str(m) for m in resp.wsgi_request._messages]
+        self.assertIn("Upgrade to Premium to view past seasons.", messages)
+
+    def test_free_malformed_season_falls_back_to_current_season(self):
+        self.login(self.free)
+        for bad in ("abc", "2025", "2026-2025", "2025-2027", "1-2-3"):
+            with self.subTest(season=bad):
+                resp = self.client.get(self.url, {"season": bad})
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(self.ids(resp), self.user_ids(self.free, True))
+                self.assertIsNone(resp.context["current_season_filter"])
+
+    def test_free_user_without_profile_gets_free_rules(self):
+        user = User.objects.create_user("noprofile", "noprofile@example.com", "pw")
+        for n, when in enumerate(
+            (datetime(2026, 2, 1, 10, tzinfo=dt_timezone.utc), datetime(2025, 2, 1, 10, tzinfo=dt_timezone.utc))
+        ):
+            make_activity(user, when, 900 + n)
+        self.login(user)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.ids(resp), self.user_ids(user, True))
+        self.assertEqual(len(self.ids(resp)), 1)
+        resp = self.client.get(self.url, {"season": PAST})
+        self.assertRedirects(resp, reverse("premium_info"), fetch_redirect_response=False)
+
+    def test_free_custom_season_start_is_respected(self):
+        # Season starting 1 January: on 2026-02-15 the current season is 2026-2027
+        UserProfile.objects.filter(user=self.free).update(season_start_month=1, season_start_day=1)
+        self.login(self.free)
+        resp = self.client.get(self.url)
+        self.assertEqual(self.ids(resp), self.user_ids(self.free, True))
+        resp = self.client.get(self.url, {"season": CURRENT})
+        self.assertRedirects(resp, reverse("premium_info"), fetch_redirect_response=False)
+        resp = self.client.get(self.url, {"season": "2026-2027"})
+        self.assertEqual(self.ids(resp), self.user_ids(self.free, True))
+
+    def test_free_grouped_view_stays_in_current_season(self):
+        self.login(self.free)
+        resp = self.client.get(self.url, {"group_by": "ski_area"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.context["is_grouped"])
+        self.assertEqual(resp.context["total_activities"], 2)
+        self.assertEqual(self.ids(resp), self.user_ids(self.free, True))
+
+    def test_free_ski_area_filter_stays_in_current_season(self):
+        Activity.objects.filter(user=self.free).update(ski_area=self.area)  # includes the past-season activity
+        self.login(self.free)
+        resp = self.client.get(self.url, {"ski_area": self.area.id})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.ids(resp), self.user_ids(self.free, True))
+        resp = self.client.get(self.url, {"ski_area": self.area.id, "group_by": "ski_area"})
+        self.assertEqual(resp.context["total_activities"], 2)
+
+    def test_free_pagination_stays_in_current_season(self):
+        for n in range(13):
+            make_activity(self.free, datetime(2026, 1, 1 + n, 10, tzinfo=dt_timezone.utc), 500 + n)
+        self.login(self.free)
+        resp = self.client.get(self.url)
+        paginator = resp.context["page_obj"].paginator
+        self.assertEqual(paginator.count, 15)  # 2 + 13 current-season activities, none of the past one
+        self.assertEqual(paginator.num_pages, 2)
+        page2 = self.client.get(self.url, {"page": 2})
+        self.assertEqual(len(self.ids(page2)), 3)
+        past_id = Activity.objects.get(user=self.free, timestamp__year=2025).id
+        self.assertNotIn(past_id, self.ids(resp) | self.ids(page2))
+
+    def test_free_template_has_no_all_seasons_option(self):
+        self.login(self.free)
+        resp = self.client.get(self.url)
+        self.assertNotContains(resp, "All Seasons")
+        self.assertEqual(resp.context["available_seasons"], [CURRENT])
+
+    # Premium users
+    def test_premium_without_season_shows_all_seasons(self):
+        self.login(self.premium)
+        resp = self.client.get(self.url)
+        self.assertEqual(self.ids(resp), self.user_ids(self.premium, False))
+        self.assertEqual(len(self.ids(resp)), 3)
+        self.assertContains(resp, "All Seasons")
+
+    def test_premium_valid_seasons_filter_as_before(self):
+        self.login(self.premium)
+        resp = self.client.get(self.url, {"season": PAST})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(self.ids(resp)), 1)
+        resp = self.client.get(self.url, {"season": CURRENT})
+        self.assertEqual(self.ids(resp), self.user_ids(self.premium, True))
+        self.assertEqual(resp.context["current_season_filter"], CURRENT)
+
+    def test_premium_grouped_view_includes_all_seasons(self):
+        self.login(self.premium)
+        resp = self.client.get(self.url, {"group_by": "ski_area"})
+        self.assertEqual(resp.context["total_activities"], 3)

@@ -94,7 +94,7 @@
               <div class="col-auto">
                 <label for="seasonFilter" class="form-label fw-medium text-muted small mb-1">Filter by Season</label>
                 <select name="season" id="seasonFilter" class="form-select form-select-sm">
-                  <option value="">All Seasons</option>
+                  {% if user_is_premium %}<option value="">All Seasons</option>{% endif %}
                   {% for season in available_seasons %}
                     <option value="{{ season }}" {% if current_season_filter == season %}selected{% endif %}>
                       {{ season }}

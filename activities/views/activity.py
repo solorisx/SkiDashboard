@@ -10,6 +10,7 @@ from django.db.models import F, Q, Exists, OuterRef
 from django.db.models.functions import Round
 from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
 from django.http import Http404, HttpResponse
+from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from itertools import groupby
 from operator import attrgetter
@@ -32,6 +33,8 @@ from cost.models import SeasonPass
 from osm.models import Aerialway, Piste, PisteSegment, SkiArea
 from osm.osm_util import get_aerialways_with_distance
 
+from core.premium import get_current_season_label, is_premium_user, is_valid_season_label
+
 from ..models import Activity
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import get_seasons, parse_season_string
@@ -52,8 +55,6 @@ def activity_list(request):
 
     # Check for delete success message
     if request.GET.get("deleted") == "1":
-        from django.contrib import messages
-
         messages.success(request, "Activity deleted successfully!")
 
     # Get filter parameters
@@ -61,6 +62,20 @@ def activity_list(request):
     season_filter = request.GET.get("season")
     group_by_ski_area = request.GET.get("group_by") == "ski_area"
     group_sort = request.GET.get("group_sort", "name")  # 'name' or 'visits'
+
+    # Free accounts only see the current season; premium accounts may see every season.
+    is_premium = is_premium_user(request.user)
+    effective_season = season_filter
+    current_season_label = None
+    if not is_premium:
+        current_season_label = get_current_season_label(request.user)
+        if season_filter and is_valid_season_label(season_filter) and season_filter != current_season_label:
+            messages.warning(request, "Upgrade to Premium to view past seasons.")
+            return redirect("premium_info")
+        # No season or a malformed one: fall back to the current season
+        effective_season = current_season_label
+        if season_filter != current_season_label:
+            season_filter = None
 
     activities = get_user_activities_base_query(request.user).order_by("-timestamp")
 
@@ -74,9 +89,9 @@ def activity_list(request):
             pass
 
     # Apply season filter if specified
-    if season_filter:
+    if effective_season:
         try:
-            start_date, end_date = parse_season_string(season_filter, request.user)
+            start_date, end_date = parse_season_string(effective_season, request.user)
             if start_date and end_date:
                 activities = activities.filter(timestamp__range=[start_date, end_date])
         except (ValueError, TypeError):
@@ -99,7 +114,7 @@ def activity_list(request):
     # Get available ski areas and seasons for the filter dropdowns
     available_ski_areas = SkiArea.objects.filter(activity__user=request.user).distinct().order_by("name")
 
-    available_seasons = get_seasons(request.user)
+    available_seasons = get_seasons(request.user) if is_premium else [current_season_label]
 
     # Pre-calculate selected ski area to avoid O(n) template lookups
     selected_ski_area = None
