@@ -15,6 +15,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from itertools import groupby
 from operator import attrgetter
 import os
+from django.urls import reverse
+from django.utils import timezone as django_timezone
 
 # Conditionally import silk_profile only if Silk is enabled
 if os.getenv("ENABLE_SILK", "false").lower() == "true":
@@ -224,6 +226,52 @@ def activity_list(request):
     return render(request, "activities/activity_list.html", context)
 
 
+def _lap_start_times(activity, laps):
+    """Map lap id -> local 'HH:MM' start time in the activity's timezone."""
+    from zoneinfo import ZoneInfo
+
+    tz = None
+    if activity.timezone:
+        try:
+            tz = ZoneInfo(activity.timezone)
+        except Exception:
+            tz = None
+    result = {}
+    for lap in laps:
+        if lap.start_time is None:
+            continue
+        result[str(lap.id)] = django_timezone.localtime(lap.start_time, tz).strftime("%H:%M")
+    return result
+
+
+def _build_activity_detail_page_data(activity, laps, lap_chart_data):
+    """Data for the activity detail page script, rendered with ``json_script``."""
+    import json as _json
+
+    geom = activity.geom
+    centroid = geom.centroid if geom else activity.start_position
+    return {
+        "activityId": activity.id,
+        "centroid": {"lat": centroid.y, "lng": centroid.x},
+        "geojson": _json.loads(geom.geojson) if geom else None,
+        "lapChartData": lap_chart_data,
+        "lapStartTimes": _lap_start_times(activity, laps),
+        "urls": {
+            "activityApi": reverse("activity_api", args=[activity.id]),
+            "activityList": reverse("activity_list"),
+            "completenessApi": reverse("activity_completeness_api", args=[activity.id]),
+            "skiAreaCompleteness": (
+                reverse("ski_area_completeness_detail", args=[activity.ski_area_id]) if activity.ski_area_id else None
+            ),
+            "updateStravaDescription": reverse("update_strava_description_api", args=[activity.id]),
+            "liftRideCreate": reverse("lift_ride_api"),
+            # Detail URLs end in /0/; the script swaps in the real id.
+            "liftRideDetail": reverse("lift_ride_api", args=[0]),
+            "pisteRideDetail": reverse("piste_ride_api", args=[0]),
+        },
+    }
+
+
 @login_required
 def activity_detail(request, activity_id):
     """Show details of a single activity, including laps and lift rides."""
@@ -311,10 +359,13 @@ def activity_detail(request, activity_id):
         if best["descent"]:
             best_lap_index = best["lap"]
 
+    page_data = _build_activity_detail_page_data(activity, laps, lap_chart_data)
+
     return render(
         request,
         "activities/activity_detail.html",
         {
+            "page_data": page_data,
             "activity": activity,
             "laps": laps,
             "lift_rides": lift_rides,
