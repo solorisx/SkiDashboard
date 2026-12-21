@@ -1,6 +1,6 @@
 # ADR-0008: Unattended orchestrator runs and owner notifications
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Milestone:** 2.0 (all phases)
 - **Issues:** planning #71 (merge rules), planning #106 (rollout)
