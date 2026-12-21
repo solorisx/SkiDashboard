@@ -16,7 +16,7 @@ from django.shortcuts import redirect
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from ..models import Activity
+from ..sources import find_strava_import
 from ..tasks import (
     delete_strava_activity_task,
     handle_strava_deauthorization_task,
@@ -220,7 +220,7 @@ def _enqueue_once(event, task, user, args=None, kwargs=None):
 
 def _handle_activity_create(user, event):
     """Handle creation of new activity."""
-    if Activity.objects.filter(user=user, strava_id=event["object_id"]).exists():
+    if find_strava_import(user, event["object_id"]) is not None:
         logger.info(f"Activity {event['object_id']} for user {user.id} already exists; skipping.")
         return HttpResponse("OK")
     response = _enqueue_once(event, sync_strava_activity_task, user)
@@ -233,7 +233,7 @@ def _handle_activity_delete(user, event):
 
     The deletion is only queued for the owner's activity and the task confirms with Strava that it is really gone.
     """
-    if not Activity.objects.filter(user=user, strava_id=event["object_id"]).exists():
+    if find_strava_import(user, event["object_id"]) is None:
         logger.info(f"Activity {event['object_id']} not found for deletion.")
         return HttpResponse("OK")
     response = _enqueue_once(event, delete_strava_activity_task, user)
@@ -253,7 +253,7 @@ def _handle_activity_update(user, event):
     new_type = event.get("updates", {}).get("type")
     if not isinstance(new_type, str):
         return HttpResponse("OK")
-    exists = Activity.objects.filter(user=user, strava_id=event["object_id"]).exists()
+    exists = find_strava_import(user, event["object_id"]) is not None
     if not exists and new_type == "AlpineSki":
         response = _enqueue_once(event, sync_strava_activity_task, user)
     elif exists and new_type != "AlpineSki":

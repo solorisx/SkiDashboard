@@ -5,6 +5,7 @@ from .activity_parser import sync_strava_activity
 from .ingest.uploads import import_upload
 from .models import Activity, StravaSyncSettings
 from .reprocess import reprocess_from_upload
+from .sources import delete_strava_import, find_strava_import
 import functools
 import logging
 from datetime import timedelta, datetime
@@ -164,10 +165,8 @@ def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
         try:
             load_activity(user, activity_id)
         except ObjectNotFound:
-            deleted, _ = Activity.objects.filter(user=user, strava_id=activity_id).delete()
-            logger.info(
-                f"Deleted activity {activity_id} of user {user.username} as per Strava webhook ({deleted} rows)."
-            )
+            deleted = delete_strava_import(user, activity_id)
+            logger.info(f"Deleted activity {activity_id} of user {user_id} as per Strava webhook ({deleted} rows).")
             return
         logger.warning(f"Ignoring delete webhook for activity {activity_id}: it still exists on Strava.")
 
@@ -187,7 +186,7 @@ def remove_non_ski_activity_task(self, user_id, activity_id, _deferrals=0):
         except ObjectNotFound:
             activity = None
         if activity is None or activity.type != "AlpineSki":
-            deleted, _ = Activity.objects.filter(user=user, strava_id=activity_id).delete()
+            deleted = delete_strava_import(user, activity_id)
             logger.info(
                 f"Deleted activity {activity_id} of user {user_id}: no longer a ski activity on Strava ({deleted} rows)."
             )
@@ -304,12 +303,11 @@ def _list_and_queue_strava_activities(user_id, all, update):
         if activity.type == "AlpineSki":
             try:
                 activity_id = activity.id
-                exists = Activity.objects.filter(user=user, strava_id=activity_id).exists()
-                if exists and not update:
+                existing = find_strava_import(user, activity_id)
+                if existing is not None and not update:
                     continue  # already imported (e.g. inside the reconcile overlap window)
-                if update and exists:
-                    activity_obj = Activity.objects.get(user=user, strava_id=activity_id)
-                    if activity_obj.manually_modified:
+                if update and existing is not None:
+                    if existing.manually_modified:
                         if all:
                             logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
                             continue
@@ -337,7 +335,7 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, _deferrals
         ids = list(activity_ids)
         if not update:
             # Chains of consecutive syncs can overlap (the reconcile window re-lists ids not reached yet)
-            while ids and Activity.objects.filter(user_id=user_id, strava_id=ids[0]).exists():
+            while ids and find_strava_import(user_id, ids[0]) is not None:
                 ids.pop(0)
         if not ids:
             return
