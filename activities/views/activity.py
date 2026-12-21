@@ -409,9 +409,9 @@ def activity_map(request, activity_id):
 
     # Find pistes that intersected but didn't qualify (below 80% threshold)
     # Buffer the activity geometry to find all intersecting pistes
+    # Use same buffer as activity_parser (200 meters)
+    buffer_width = 200 / 40000000 * 360  # ~200 meters in degrees
     if activity.geom:
-        # Use same buffer as activity_parser (200 meters)
-        buffer_width = 200 / 40000000 * 360  # ~200 meters in degrees
         buffered_geom = activity.geom.buffer(buffer_width)
 
         # Find all intersecting pistes
@@ -458,7 +458,7 @@ def activity_map(request, activity_id):
             feature = {
                 "type": "Feature",
                 "geometry": json.loads(lift.geom.geojson),
-                "properties": {"name": lift.name or "Unnamed Lift", "type": lift.aerialway_type or "Unknown"},
+                "properties": {"name": lift.name or "Unnamed Lift", "type": lift.aerialway or "Unknown"},
             }
             lift_rides_geojson["features"].append(feature)
 
