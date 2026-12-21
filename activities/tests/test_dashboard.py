@@ -1,7 +1,10 @@
+import re
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
+from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
 from django.test import TestCase
@@ -10,6 +13,7 @@ from django.utils import timezone
 from activities.models import Activity
 from activities.utils.seasons import get_season_dates
 from core.models import UserProfile
+from osm.models import SkiArea
 
 
 def make_activity(user, when, strava_id):
@@ -90,3 +94,100 @@ class DashboardSkiAreaTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertIsNone(resp.context["skiarea"])
+
+
+class DashboardRedesignTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("skier", "skier@example.com", "pw")
+        UserProfile.objects.create(user=self.user, profile_confirmed=True)
+        self.client.force_login(self.user)
+
+    def add_days(self, name="Verbier", current=2, previous=1):
+        area = SkiArea.objects.create(name=name, osm_id=1)
+        now = timezone.now()
+        start, _ = get_season_dates(current=False, user=self.user)
+        last_season = timezone.make_aware(start + timedelta(days=200))
+        for i, when in enumerate([now] * current + [last_season] * previous):
+            activity = make_activity(self.user, when, 100 + i)
+            activity.ski_area = area
+            activity.save()
+
+    def page(self):
+        resp = self.client.get("/home/")
+        self.assertEqual(resp.status_code, 200)
+        return resp.content.decode()
+
+    def main(self):
+        return self.page().split("<main>", 1)[1].split("</main>", 1)[0]
+
+    def test_no_inline_styles_or_colours(self):
+        self.add_days()
+        template = (Path(settings.BASE_DIR) / "core/templates/home.html").read_text()
+        for html in (template, self.main()):
+            self.assertNotIn("<style", html)
+            self.assertNotIn("style=", html)
+            self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", html))
+        self.assertNotIn("classList.contains('dark')", template)
+
+    def test_page_css_and_chart_theme_use_tokens_only(self):
+        for path in ("static/css/pages/dashboard.css", "static/js/chart-theme.js"):
+            source = (Path(settings.BASE_DIR) / path).read_text()
+            self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", source), path)
+
+    def test_charts_use_the_shared_theme_and_follow_theme_changes(self):
+        self.add_days()
+        html = self.page()
+        self.assertIn("js/chart-theme", html)
+        self.assertEqual(html.count("SlopelogCharts.register(chart"), 2)
+        self.assertIn("new CustomEvent('sl:themechange')", html)
+        theme = (Path(settings.BASE_DIR) / "static/js/chart-theme.js").read_text()
+        self.assertIn("addEventListener('sl:themechange'", theme)
+
+    def test_charts_have_labels_and_text_alternatives(self):
+        self.add_days()
+        main = self.main()
+        canvases = re.findall(r"<canvas[^>]*>", main)
+        self.assertEqual(len(canvases), 2)
+        for canvas in canvases:
+            self.assertIn('role="img"', canvas)
+            self.assertIn("aria-label=", canvas)
+        self.assertIn('id="weeklyDescentTable"', main)
+        self.assertIn("Total descent", main)
+        self.assertIn('<th scope="row">Verbier</th><td>8000 m</td>', main)
+
+    def test_headings(self):
+        self.add_days()
+        html = self.page()
+        self.assertEqual(len(re.findall(r"<h1\b", html)), 1)
+        for title in ("Season totals", "Weekly Descent", "Descent by Area", "Favourite Resort", "Quick Actions"):
+            self.assertRegex(html, rf"<h2[^>]*>(\s*<i[^>]*></i>)?\s*{title}")
+        self.assertIn('id="aboutModal"', html)
+
+    def test_deltas_are_not_colour_only(self):
+        self.add_days(current=2, previous=1)
+        main = self.main()
+        self.assertIn("up vs last season:", main)
+        self.assertIn('<i class="bi bi-arrow-up" aria-hidden="true"></i>', main)
+
+    def test_lower_and_equal_deltas(self):
+        self.add_days(current=1, previous=2)
+        main = self.main()
+        self.assertIn("down vs last season:", main)
+        self.assertIn('<i class="bi bi-arrow-down" aria-hidden="true"></i>', main)
+        # one ski area in both seasons
+        self.assertIn("no change vs last season:", main)
+
+    def test_user_strings_are_escaped(self):
+        name = "</script><img src=x onerror=alert(1)>"
+        self.add_days(name=name)
+        html = self.page()
+        self.assertNotIn("<img src=x", html)
+        self.assertIn("&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;", html)
+        self.assertIn("\\u003C/script\\u003E\\u003Cimg src=x", html)
+
+    def test_empty_state(self):
+        html = self.page()
+        self.assertIn("No activities yet", html)
+        self.assertIn('id="aboutModal"', html)
+        self.assertNotIn("<canvas", html)
+        self.assertEqual(len(re.findall(r"<h1\b", html)), 1)
