@@ -26,12 +26,12 @@ SlopeLog is a Django GIS web application that tracks ski activities, analyzes GP
 
 ### Activity Processing Pipeline
 1. **Strava API** → Import via webhook or scheduled sync (`StravaSyncSettings`)
-2. **GPS track analysis** → Lap detection, turning points (`activity_parser.py`)
+2. **GPS track analysis** → Lap detection, turning points (`activities/activity_parser.py`)
 3. **Spatial matching** → Identify lifts/pistes via PostGIS intersection
-4. **Segment matching** → Fine-grained piste tracking (`segment_matcher.py`)
+4. **Segment matching** → Fine-grained piste tracking (`activities/segment_matcher.py`)
 5. **Cost calculation** → Season pass value analysis (`cost/seasonpass.py`)
-6. **Badge assignment** → Achievement tracking (`badges.py`)
-7. **Trip clustering** → Group activities into trips (`trips.py`)
+6. **Badge assignment** → Achievement tracking (`activities/badges.py`)
+7. **Trip clustering** → Group activities into trips (`activities/trips.py`)
 
 ### Trips Feature
 Activities are automatically grouped into trips by `cluster_activities_into_trips()`:
@@ -59,6 +59,13 @@ In `osm/models.py`:
 ### Automatic Station Creation
 During OSM parsing, if an aerialway way has no associated station nodes, stations are automatically created from the way's endpoint nodes. This handles missing OSM data gracefully.
 
+### Premium
+- `PremiumConfig` singleton and `UserProfile.is_premium*` / `is_premium_active()`: `core/models.py`
+- Helpers and view decorators: `core/premium.py` (free users see only the current season)
+- Buy Me a Coffee webhook: `core/buymeacoffee.py`, `core/views.py`; fails closed without `BUYMEACOFFEE_WEBHOOK_SECRET`
+- Staff page `membership_admin` in `core/views.py` (`/manage/membership/`)
+- Expiry reminders: `send_premium_expiry_reminders` in `core/tasks.py`
+
 ### Strava Integration
 - OAuth via django-allauth (Strava social provider)
 - Automatic token refresh
@@ -85,7 +92,7 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 - Tests live in `*/tests/` directories
 - Activity parser has a comprehensive unit test suite
 - Performance tests use real OSM data — use `--keepdb` to preserve it between runs
-- Use `test_performance_real_data.py` to benchmark against realistic datasets
+- Use `activities/tests/test_performance_real_data.py` to benchmark against realistic datasets
 
 ---
 
@@ -109,7 +116,7 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 - **Python:** PEP 8, Black formatting (line length 120)
 - **Django naming conventions** throughout
 - Descriptive variable names for spatial operations
-- Comments in complex algorithms (especially `activity_parser.py`)
+- Comments in complex algorithms (especially `activities/activity_parser.py`)
 - Money fields use `djmoney.MoneyField` with CHF as default currency
 - Activities link to `SkiArea` via spatial intersection (not a direct FK during import)
 - Season pass can cover either a `SkiArea` OR a `SkiAreaNetwork`, not both (enforced in `clean()`)

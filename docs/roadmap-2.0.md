@@ -11,15 +11,25 @@ Slopelog 2.0 is a set of phases. Each phase is a GitHub **milestone** and each p
 | Efficiency | Measured gains in parse time, page load and worker memory against a recorded baseline. The app runs comfortably on self-hosted hardware. |
 | UI overhaul | One consistent design system (`static/css/design-tokens.css`), mobile-first, applied to all main pages. |
 
-## Phases (in order)
+## Phases and order
 
-Each phase depends on the one before. Phase 5 can start once the API contracts from phase 2 are stable.
+Context: there are no users yet and it is ski season. Value for the owner and for the beta comes before hardening for scale, and anything to be tested on the slopes must work by mid-February. Issue numbers (`#N`) refer to the planning repo.
 
-1. **2.0 · P1 Hardening**: close the open security and privacy issues, add secret scanning and enforce CI on `main`. Nothing new gets built on an unsafe base.
-2. **2.0 · P2 Source-agnostic model**: ADR-0001, canonical schema, adapter interface, port Strava, add file upload and Polar, migrate existing data.
-3. **2.0 · P3 Efficiency**: baseline first, then simplified geometries, query audit and Celery task granularity. It comes right after P2 because the data is being reshaped anyway.
-4. **2.0 · P4 Live tracking**: ADR-0002 (protocol, websockets vs polling, hosting limits), ingest API, incremental parser, live map.
-5. **2.0 · P5 UI overhaul**: ADR-0003 (design direction), component inventory, then page-by-page redesign.
+Phases (milestones):
+
+1. **2.0 · P1 Hardening**: security and privacy fixes, secret scanning, CI enforced on `main`.
+2. **2.0 · P2 Source-agnostic model**: ADR-0001, canonical schema, adapters, file upload, data migration.
+3. **2.0 · P3 Efficiency**: baseline, simplified geometries, query audit, Celery task granularity.
+4. **2.0 · P4 Live tracking**: ADR-0002, ingest API, incremental parser, live map.
+5. **2.0 · P5 UI overhaul**: ADR-0003 (design direction), component inventory, page-by-page redesign.
+
+Work order (phase numbers are names, not the order):
+
+1. **P1 keep list**: #16, #75, #67, #105, #76, #61, then #32 and #29 (#71 is done).
+2. **P2 minimum + PWA**: #35 → #36 → #38, plus #91 (PWA). #37 (Strava port), #39 (Polar) and #60 (parser split) wait until after the beta (`hold`).
+3. **P4 "live lite"** (target mid-February): #44 (ADR-0002) evaluates only a thin native wrapper (Capacitor + background location) that sends points to #45, plus a server re-parse of the partial track every 2–5 min with the existing lift detection, shown on a basic #47 page ("lifts today"). #46 (incremental parser) is deferred. An Apple developer account costs money, so it is a separate tier 2 decision.
+4. **P5 redesign**: #48 → #49 → #50, then #85, #87, #88. #91 and P5 come before full P4.
+5. **Deferred hardening before the beta (#95)**: #15, #78, #103, #64, #104, #10, #53 and all of P3 except #63. These are labelled `hold` until then.
 
 ## Rules
 
