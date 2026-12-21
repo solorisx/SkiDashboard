@@ -13,12 +13,14 @@ from core.ratelimit import hit, refund, wait_text
 
 from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
-from ..models import Activity
+from ..models import Activity, ActivitySource
+from ..reprocess import reprocess_provider
 from ..tasks import (
     scheduled_strava_sync,
     sync_strava_activity_task,
     sync_user_activities_task as sync_user_new_activities_task,
     reassign_badges_task,
+    reprocess_uploaded_activity_task,
 )
 
 logger = logging.getLogger(__name__)
@@ -171,12 +173,14 @@ def reprocess_activity(request, activity_id, background=True):
     """Reprocess an activity to update its laps and lift rides."""
     activity = get_object_or_404(Activity, id=activity_id, user=request.user)
 
-    if not activity.strava_id:
-        messages.error(request, f"Activity '{activity.name}' has no Strava ID and cannot be reprocessed.")
+    provider = reprocess_provider(activity)
+    from_file = provider == ActivitySource.Provider.FILE
+    if not (from_file or (provider == ActivitySource.Provider.STRAVA and activity.strava_id)):
+        messages.error(request, f"Activity '{activity.name}' cannot be reprocessed.")
         return redirect("activity_detail", activity_id=activity_id)
 
     # Per-activity de-duplication, shared across processes through the cache (uses up no allowance)
-    dedup_key = f"zz-reprocess:{request.user.id}:{activity.strava_id}"
+    dedup_key = f"zz-reprocess:{request.user.id}:{activity.id}"
     timeout = int(os.getenv("REPROCESSING_TIMEOUT", 300))  # Default to 5 minutes
     acquired = False  # whether THIS request holds the de-duplication key
     try:
@@ -200,14 +204,15 @@ def reprocess_activity(request, activity_id, background=True):
 
     try:
         # Queue the reprocessing task
-        parse_strava_activity(user=request.user, activity_id=activity.strava_id, update=True, background=background)
+        if from_file:
+            reprocess_uploaded_activity_task.delay(activity.id, force=True)
+        else:
+            parse_strava_activity(user=request.user, activity_id=activity.strava_id, update=True, background=background)
 
         messages.success(
             request, f"Activity '{activity.name}' has been queued for reprocessing. This may take a few minutes."
         )
-        logger.info(
-            f"Queued activity {activity_id} (Strava ID: {activity.strava_id}) for reprocessing by user {request.user.username}"
-        )
+        logger.info("Queued activity %s for reprocessing by user %s", activity_id, request.user.id)
 
     except Exception as e:
         # Allow an immediate retry if queuing failed

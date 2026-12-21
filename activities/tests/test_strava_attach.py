@@ -325,6 +325,17 @@ class RemovalTests(TestCase):
         self.assertFalse(Activity.objects.filter(pk=activity.pk).exists())
         self.assertTrue(Activity.objects.filter(pk=self.upload.pk).exists())
 
+    def test_delete_takes_the_user_lock(self):
+        with mock.patch("activities.sources.lock_user_imports", wraps=sources_module.lock_user_imports) as lock:
+            delete_strava_import(self.user, 42)
+        lock.assert_called_once_with(self.user.id)
+
+    def test_source_on_another_users_activity_is_not_used(self):
+        other = User.objects.create_user("b", "b@example.com")
+        ActivitySource.objects.filter(activity=self.upload).update(user=other)
+
+        self.assertIsNone(find_strava_import(other, "42"))
+
     def test_other_users_data_is_not_touched(self):
         other = User.objects.create_user("b", "b@example.com")
         activity = make_activity(other, strava_id=7)

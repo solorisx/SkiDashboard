@@ -76,7 +76,12 @@ def find_strava_import(user, strava_id) -> Optional[Activity]:
     if activity is not None:
         return activity
     source = (
-        ActivitySource.objects.filter(user=user, provider=ActivitySource.Provider.STRAVA, external_id=str(strava_id))
+        ActivitySource.objects.filter(
+            user=user,
+            activity__user=user,
+            provider=ActivitySource.Provider.STRAVA,
+            external_id=str(strava_id),
+        )
         .select_related("activity")
         .first()
     )
@@ -88,8 +93,9 @@ def delete_strava_import(user, strava_id) -> int:
     """Remove Strava activity ``strava_id`` from the user's data and return the number of rows deleted.
 
     An activity imported from Strava is deleted. An activity the Strava data is only attached to stays and loses
-    just that source.
+    just that source. Takes the user's import lock, so it cannot run beside an import of the same id.
     """
+    lock_user_imports(user.id)
     attached, _ = ActivitySource.objects.filter(
         user=user, provider=ActivitySource.Provider.STRAVA, external_id=str(strava_id), canonical=False
     ).delete()

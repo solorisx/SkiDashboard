@@ -1,779 +1,405 @@
 {% extends '../base/base.html' %}
-{% load custom_filters %}
 {% load l10n %}
 {% load static %}
+{% load tz %}
 
-{% block pagetitle %} {{ activity.name }} - Activity Details {% endblock %}
-{% block extra_head %}
+{% block title %}{{ activity.name }} - Activity Details{% endblock %}
+{% block extra_css %}
 <link rel="stylesheet" href="{% static 'css/pages/activity-detail.css' %}">
 {% endblock %}
+{# The header below carries the page's only h1. #}
+{% block page_heading %}{% endblock %}
 {% block content %}
+<div class="ad-page">
 
-<!-- Sticky Header -->
-<div class="sticky-header">
-  <div class="container-fluid px-3 px-md-4">
-    <div class="row">
-      <div class="col-12">
-        <div class="sticky-header-content">
-          <!-- Back Button -->
-          <a href="{% url 'activity_list' %}" class="btn btn-outline-primary btn-sm btn-back-mobile d-lg-inline-block">
-            <i class="bi bi-arrow-left"></i><span class="d-none d-sm-inline"> Back</span>
-          </a>
+<header class="sticky-header">
+  <div class="sticky-header-content">
+    <a href="{% url 'activity_list' %}" class="btn btn-outline-primary ad-btn btn-back-mobile">
+      <i class="bi bi-arrow-left" aria-hidden="true"></i><span class="ms-1">Back</span>
+    </a>
 
-          <!-- Title and Device Attribution Section -->
-          <div class="header-title-section">
-            <div>
-              <div class="d-flex align-items-center gap-2">
-                <h1 class="activity-title text-dark mb-0" id="activityTitle">{{ activity.name }}</h1>
-                <button class="btn btn-sm btn-link text-muted p-0"
-                        id="editTitleBtn"
-                        onclick="editActivityTitle()"
-                        title="Edit activity name"
-                        style="font-size: 1rem; line-height: 1;">
-                  <i class="bi bi-pencil"></i>
-                </button>
-              </div>
-              {% if activity.device_name %}
-              <div class="device-attribution">
-                <i class="bi bi-watch me-1"></i>{{ activity.device_name }}
-              </div>
-              {% endif %}
-            </div>
-          </div>
-
-          <!-- Badges and Info Section -->
-          <div class="header-right">
-            <span class="badge bg-primary header-badge">
-              <i class="bi bi-snow me-1"></i>{{ activity.ski_area.name }}
-            </span>
-            {% if activity.has_season_pass %}
-            <span class="badge bg-success text-white header-badge"
-                  title="This activity is covered by a valid season pass"
-                  data-bs-toggle="tooltip"
-                  data-bs-placement="top">
-              <i class="bi bi-ticket-perforated me-1"></i><span class="d-none d-sm-inline">Season Pass</span><span class="d-inline d-sm-none">Pass</span>
-            </span>
-            {% endif %}
-            {% load tz %}
-            {% timezone activity.timezone %}
-            <span class="text-muted d-none d-md-inline">
-              <i class="bi bi-clock me-1"></i>{{ activity.start_time|date:"DATETIME_FORMAT" }}
-            </span>
-            <span class="text-muted d-inline d-md-none small">
-              <i class="bi bi-clock me-1"></i>{{ activity.start_time|date:"SHORT_DATETIME_FORMAT" }}
-            </span>
-            {% endtimezone %}
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="container-fluid px-4 py-3">
-
-  <!-- Stats Overview Cards -->
-  <div class="row row-cols-2 row-cols-sm-2 row-cols-md-3 row-cols-xl-5 g-3 g-md-4 mb-4 mb-md-5">
-    <div class="col">
-      <div class="card bg-primary bg-opacity-10 border-primary border-2 h-100">
-        <div class="card-body text-center stats-card-body">
-          <i class="bi bi-arrow-down-circle display-4 text-primary mb-2 stats-card-icon"></i>
-          <h3 class="fw-bold text-primary mb-1 stats-card-value">{{ activity.total_descent|round_to:0 }}</h3>
-          <small class="text-muted fw-medium stats-card-label">Total Descent (m)</small>
-        </div>
-      </div>
-    </div>
-    <div class="col">
-      <div class="card bg-success bg-opacity-10 border-success border-2 h-100">
-        <div class="card-body text-center stats-card-body">
-          <i class="bi bi-geo-alt display-4 text-success mb-2 stats-card-icon"></i>
-          <h3 class="fw-bold text-success mb-1 stats-card-value">{{ activity.total_distance_km }}</h3>
-          <small class="text-muted fw-medium stats-card-label">Distance (km)</small>
-        </div>
-      </div>
-    </div>
-    <div class="col">
-      <div class="card bg-info bg-opacity-10 border-info border-2 h-100">
-        <div class="card-body text-center stats-card-body">
-          <i class="bi bi-arrow-up-circle display-4 text-info mb-2 stats-card-icon"></i>
-          <h3 class="fw-bold text-info mb-1 stats-card-value">{{ activity.num_lift_rides }}</h3>
-          <small class="text-muted fw-medium stats-card-label">Lift Rides</small>
-        </div>
-      </div>
-    </div>
-    <div class="col">
-      <div class="card bg-warning bg-opacity-10 border-warning border-2 h-100">
-        <div class="card-body text-center stats-card-body">
-          <i class="bi bi-award display-4 text-warning mb-2 stats-card-icon"></i>
-          <h3 class="fw-bold text-warning mb-1 stats-card-value">{{ badges|length }}</h3>
-          <small class="text-muted fw-medium stats-card-label">Badges Earned</small>
-        </div>
-      </div>
-    </div>
-    {% if activity.ski_area %}
-    <div class="col">
-      <div class="card bg-secondary bg-opacity-10 border-secondary border-2 h-100">
-        <div class="card-body text-center stats-card-body">
-          <div id="completeness-{{ activity.id }}"
-               data-activity-id="{{ activity.id }}"
-               data-ski-area-id="{{ activity.ski_area.id }}"
-               class="d-flex flex-column align-items-center justify-content-center h-100 text-center">
-            <div class="spinner-border spinner-border-sm text-secondary mb-2" role="status">
-              <span class="visually-hidden">Loading...</span>
-            </div>
-            <small class="text-muted fw-medium stats-card-label">Loading...</small>
-          </div>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-  </div>
-
-  <!-- Extra stats row: speed, HR, calories (if available) -->
-  {% if activity.avg_speed or activity.avg_heart_rate or activity.total_calories %}
-  <div class="row row-cols-2 row-cols-sm-3 row-cols-md-5 g-3 mb-4">
-    {% if activity.max_speed %}
-    <div class="col">
-      <div class="card border-0 h-100" style="background:var(--sl-bg-card);border:1px solid var(--sl-border)!important;">
-        <div class="card-body text-center py-3 px-2">
-          <i class="bi bi-speedometer2 fs-3 mb-1" style="color:var(--sl-slope)"></i>
-          <div class="fw-bold" style="font-size:1.2rem;color:var(--sl-text-primary);">{{ activity.max_speed|floatformat:0 }} <small class="text-muted fw-normal" style="font-size:.75rem">km/h</small></div>
-          <small class="text-muted" style="font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;">Max Speed</small>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-    {% if activity.avg_speed %}
-    <div class="col">
-      <div class="card border-0 h-100" style="background:var(--sl-bg-card);border:1px solid var(--sl-border)!important;">
-        <div class="card-body text-center py-3 px-2">
-          <i class="bi bi-wind fs-3 mb-1" style="color:var(--sl-pine)"></i>
-          <div class="fw-bold" style="font-size:1.2rem;color:var(--sl-text-primary);">{{ activity.avg_speed|floatformat:1 }} <small class="text-muted fw-normal" style="font-size:.75rem">km/h</small></div>
-          <small class="text-muted" style="font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;">Avg Speed</small>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-    {% if activity.avg_heart_rate %}
-    <div class="col">
-      <div class="card border-0 h-100" style="background:var(--sl-bg-card);border:1px solid var(--sl-border)!important;">
-        <div class="card-body text-center py-3 px-2">
-          <i class="bi bi-heart-pulse fs-3 mb-1" style="color:var(--sl-danger)"></i>
-          <div class="fw-bold" style="font-size:1.2rem;color:var(--sl-text-primary);">{{ activity.avg_heart_rate }} <small class="text-muted fw-normal" style="font-size:.75rem">bpm</small></div>
-          <small class="text-muted" style="font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;">Avg Heart Rate</small>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-    {% if activity.max_heart_rate %}
-    <div class="col">
-      <div class="card border-0 h-100" style="background:var(--sl-bg-card);border:1px solid var(--sl-border)!important;">
-        <div class="card-body text-center py-3 px-2">
-          <i class="bi bi-heart fs-3 mb-1" style="color:var(--sl-danger)"></i>
-          <div class="fw-bold" style="font-size:1.2rem;color:var(--sl-text-primary);">{{ activity.max_heart_rate }} <small class="text-muted fw-normal" style="font-size:.75rem">bpm</small></div>
-          <small class="text-muted" style="font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;">Max Heart Rate</small>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-    {% if activity.total_calories %}
-    <div class="col">
-      <div class="card border-0 h-100" style="background:var(--sl-bg-card);border:1px solid var(--sl-border)!important;">
-        <div class="card-body text-center py-3 px-2">
-          <i class="bi bi-fire fs-3 mb-1" style="color:var(--sl-sun)"></i>
-          <div class="fw-bold" style="font-size:1.2rem;color:var(--sl-text-primary);">{{ activity.total_calories|floatformat:0 }} <small class="text-muted fw-normal" style="font-size:.75rem">kcal</small></div>
-          <small class="text-muted" style="font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;">Calories</small>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-  </div>
-  {% endif %}
-
-  <!-- Piste Completeness Summary Card -->
-  {% if piste_completeness and activity.ski_area %}
-  <div class="row mb-4">
-    <div class="col-12">
-      <div class="card border-0 shadow-sm bg-gradient" style="background: linear-gradient(135deg, rgba(25, 135, 84, 0.05) 0%, rgba(13, 110, 253, 0.05) 100%);">
-        <div class="card-body p-4">
-          <div class="row align-items-center g-3">
-            <!-- Title and Icon -->
-            <div class="col-12 col-md-3">
-              <div class="d-flex align-items-center">
-                <div class="bg-success bg-opacity-10 rounded-circle p-3 me-3">
-                  <i class="bi bi-pie-chart fs-2 text-success"></i>
-                </div>
-                <div>
-                  <h5 class="fw-bold mb-0">Piste Completeness</h5>
-                  <small class="text-muted">Distance-based</small>
-                </div>
-              </div>
-            </div>
-
-            <!-- Key Stats -->
-            <div class="col-6 col-md-2 text-center">
-              <div class="fs-3 fw-bold text-info">{% widthratio piste_completeness.distance_skied_today 1000 1 %}km</div>
-              <small class="text-muted">Skied Today</small>
-            </div>
-
-            <div class="col-6 col-md-2 text-center">
-              <div class="fs-3 fw-bold text-success">{{ piste_completeness.daily_completion_percentage|floatformat:1 }}%</div>
-              <small class="text-muted">Area Completed</small>
-            </div>
-
-            <div class="col-6 col-md-2 text-center">
-              <div class="fs-3 fw-bold text-warning">{% widthratio piste_completeness.new_distance_discovered 1000 1 %}km</div>
-              <small class="text-muted">New Pistes</small>
-            </div>
-
-            <div class="col-6 col-md-3 text-center">
-              <a href="{% url 'ski_area_piste_completeness_detail' activity.ski_area.id %}"
-                 class="btn btn-success w-100">
-                <i class="bi bi-bar-chart me-1"></i>View Full Details
-              </a>
-            </div>
-          </div>
-
-          <!-- Quick Progress Bar -->
-          <div class="mt-3">
-            <div class="progress" style="height: 8px; border-radius: 10px;">
-              <div class="progress-bar bg-success" role="progressbar"
-                   style="width: {{ piste_completeness.daily_completion_percentage }}%"
-                   aria-valuenow="{{ piste_completeness.daily_completion_percentage }}"
-                   aria-valuemin="0"
-                   aria-valuemax="100"></div>
-            </div>
-            <div class="d-flex justify-content-between mt-1">
-              <small class="text-muted">{% widthratio piste_completeness.total_distance_ridden 1000 1 %}km ridden</small>
-              <small class="text-muted">{% widthratio piste_completeness.total_distance_available 1000 1 %}km total</small>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  {% endif %}
-
-  <!-- Map Section -->
-  <div class="row mb-5">
-    <div class="col-12">
-      <div class="card border-0 shadow-sm">
-        <div class="card-header bg-white border-bottom-0 py-3">
-          <h4 class="card-title mb-0 fw-bold">
-            <i class="bi bi-map me-2 text-primary"></i>Activity Track
-          </h4>
-        </div>
-        <div class="card-body p-0">
-          <div id="mainMap" style="height: 400px; border-radius: 0 0 0.375rem 0.375rem;"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Elevation Profile Chart -->
-  {% if lap_chart_data and lap_chart_data != "[]" %}
-  <div class="row mb-4">
-    <div class="col-12">
-      <div class="card border-0 shadow-sm" style="background:var(--sl-bg-card);border-color:var(--sl-border)!important;">
-        <div class="card-header border-bottom d-flex align-items-center justify-content-between" style="background:var(--sl-bg-card);border-color:var(--sl-border)!important;">
-          <h4 class="card-title mb-0 fw-bold" style="font-size:.95rem;color:var(--sl-text-primary);">
-            <i class="bi bi-graph-down me-2" style="color:var(--sl-slope)"></i>Elevation Profile by Lap
-          </h4>
-          <span style="font-size:.75rem;color:var(--sl-text-muted);">Descent per run</span>
-        </div>
-        <div class="card-body" style="padding:1rem 1.25rem;">
-          <div style="height:200px;position:relative;">
-            <canvas id="elevationChart"></canvas>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  {% endif %}
-
-  <!-- Main Content Grid -->
-  <div class="row g-4">
-    <!-- Laps Section — enhanced per-lap cards -->
-    <div class="col-12 col-xl-6">
-      <div class="card border-0 shadow-sm h-100" style="background:var(--sl-bg-card);border-color:var(--sl-border)!important;">
-        <div class="card-header border-bottom py-3 d-flex align-items-center justify-content-between" style="background:var(--sl-bg-card);border-color:var(--sl-border)!important;">
-          <h4 class="card-title mb-0 fw-bold" style="font-size:.95rem;color:var(--sl-text-primary);">
-            <i class="bi bi-stopwatch me-2" style="color:var(--sl-pine)"></i>Laps
-          </h4>
-          <span class="badge rounded-pill" style="background:var(--sl-pine-light);color:var(--sl-pine-dark);font-size:.75rem;">{{ laps|length }} runs</span>
-        </div>
-        <div class="card-body p-0" style="overflow-y:auto;max-height:400px;">
-          {% if laps %}
-          <div class="list-group list-group-flush">
-            {% for lap in laps %}
-            <div class="list-group-item border-0 px-3 py-2" style="background:var(--sl-bg-card);border-bottom:1px solid var(--sl-border)!important;">
-              <div class="d-flex align-items-center gap-2">
-                <span class="badge rounded-pill px-2 py-1 flex-shrink-0
-                  {% if lap.lap_index == best_lap_index %}
-                  " style="background:var(--sl-sun-light);color:var(--sl-sun);font-size:.7rem;font-weight:700;"
-                  {% else %}
-                  " style="background:var(--sl-slope-light);color:var(--sl-slope);font-size:.7rem;font-weight:700;"
-                  {% endif %}
-                >
-                  {% if lap.lap_index == best_lap_index %}<i class="bi bi-star-fill me-1"></i>{% endif %}Lap {{ lap.lap_index }}
-                </span>
-                <div class="flex-grow-1" style="min-width:0;">
-                  <div class="d-flex flex-wrap gap-3">
-                    {% if lap.total_descent %}
-                    <span style="font-size:.8rem;color:var(--sl-text-primary);font-weight:600;">
-                      <i class="bi bi-arrow-down" style="color:var(--sl-slope)"></i> {{ lap.total_descent|floatformat:0 }}m
-                    </span>
-                    {% endif %}
-                    {% if lap.total_distance %}
-                    <span style="font-size:.8rem;color:var(--sl-text-muted);">
-                      <i class="bi bi-arrows-expand"></i> {{ lap.total_distance|floatformat:0 }}m
-                    </span>
-                    {% endif %}
-                    {% if lap.max_speed %}
-                    <span style="font-size:.8rem;color:var(--sl-text-muted);">
-                      <i class="bi bi-speedometer2"></i> {{ lap.max_speed|floatformat:0 }} km/h
-                    </span>
-                    {% endif %}
-                    {% if lap.avg_heart_rate %}
-                    <span style="font-size:.8rem;color:var(--sl-text-muted);">
-                      <i class="bi bi-heart-pulse" style="color:var(--sl-danger)"></i> {{ lap.avg_heart_rate }} bpm
-                    </span>
-                    {% endif %}
-                    <span style="font-size:.8rem;color:var(--sl-text-muted);">
-                      <i class="bi bi-clock"></i> {{ lap.total_elapsed_time }}
-                    </span>
-                  </div>
-                  {% if lap.min_altitude and lap.max_altitude %}
-                  <div style="font-size:.72rem;color:var(--sl-text-faint);margin-top:2px;">
-                    {{ lap.min_altitude|floatformat:0 }}–{{ lap.max_altitude|floatformat:0 }} m asl
-                  </div>
-                  {% endif %}
-                </div>
-              </div>
-            </div>
-            {% endfor %}
-          </div>
-          {% else %}
-          <div class="text-center py-4" style="color:var(--sl-text-muted);">
-            <i class="bi bi-info-circle me-2"></i>No laps recorded
-          </div>
-          {% endif %}
-        </div>
-      </div>
-    </div>
-
-    <!-- Lift Rides Section -->
-    <div class="col-12 col-xl-6">
-      <div class="card border-0 shadow-sm h-100">
-        <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
-          <h4 class="card-title mb-0 fw-bold">
-            <i class="bi bi-arrow-up-circle me-2 text-info"></i>Lift Rides
-          </h4>
-          <button class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#addLiftRideModal">
-            <i class="bi bi-plus-circle me-1"></i>Add Ride
+    <div class="header-title-section">
+      <div>
+        <div class="d-flex align-items-center gap-1">
+          <h1 class="activity-title mb-0" id="activityTitle">{{ activity.name }}</h1>
+          <button type="button" class="btn btn-link ad-icon-btn" id="editTitleBtn" onclick="editActivityTitle()"
+                  title="Edit activity name" aria-label="Edit activity name">
+            <i class="bi bi-pencil" aria-hidden="true"></i>
           </button>
         </div>
-        <div class="card-body p-0">
-          <div class="table-responsive">
-            <table class="table table-hover mb-0" id="liftRidesTable">
-              <thead class="table-light">
-                <tr>
-                  <th class="fw-bold">Lap</th>
-                  <th class="fw-bold">Lift</th>
-                  <th class="fw-bold">Direction</th>
-                  <th class="fw-bold">Time</th>
-                  <th class="fw-bold" style="width: 100px;">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="liftRidesBody">
-                {% for lift_ride in lift_rides %}
-                <tr class="table-row-hover lift-ride-row" data-lift-id="{{ lift_ride.id }}">
-                  <td>
-                    <span class="badge bg-primary-subtle text-primary px-2 py-1">
-                      {{ lift_ride.lap.lap_index }}
-                    </span>
-                  </td>
-                  <td class="fw-medium">{{ lift_ride.aerialway.name }}</td>
-                  <td>
-                    <span class="badge {% if lift_ride.uphill %}bg-success-subtle text-success{% elif lift_ride.uphill == False %}bg-danger-subtle text-danger{% else %}bg-warning-subtle text-warning{% endif %} px-2 py-1">
-                      <i class="bi {% if lift_ride.uphill %}bi-arrow-up{% elif lift_ride.uphill == False %}bi-arrow-down{% else %}bi-question{% endif %} me-1"></i>
-                      {% if lift_ride.uphill %}Uphill{% elif lift_ride.uphill == False %}Downhill{% else %}Unknown{% endif %}
-                    </span>
-                  </td>
-                  <td class="text-muted">
-                    {% timezone activity.timezone %}
-                    {{ lift_ride.timestamp|date:"H:i:s" }}
-                    {% endtimezone %}
-                  </td>
-                  <td>
-                    <div class="btn-group" role="group">
-                      <button class="btn btn-outline-primary btn-sm"
-                              onclick="editLiftRide({{ lift_ride.id }}, this)"
-                              data-lap-id="{{ lift_ride.lap.id }}"
-                              data-aerialway-id="{{ lift_ride.aerialway.id }}"
-                              data-uphill="{{ lift_ride.uphill|yesno:'true,false,' }}"
-                              data-timestamp="{% timezone activity.timezone %}{{ lift_ride.timestamp|date:'H:i' }}{% endtimezone %}"
-                              title="Edit">
-                        <i class="bi bi-pencil"></i>
-                      </button>
-                      <button class="btn btn-outline-danger btn-sm" onclick="deleteLiftRide({{ lift_ride.id }}, this)" title="Delete">
-                        <i class="bi bi-trash"></i>
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-                {% empty %}
-                <tr id="noLiftRidesRow">
-                  <td colspan="6" class="text-center py-4 text-muted">
-                    <i class="bi bi-info-circle me-2"></i>No lift rides recorded
-                  </td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
+        {% if activity.device_name %}
+        <div class="device-attribution">
+          <i class="bi bi-watch me-1" aria-hidden="true"></i>{{ activity.device_name }}
         </div>
+        {% endif %}
       </div>
     </div>
 
-    <!-- Piste Rides Section -->
-    <div class="col-12 col-xl-6">
-      <div class="card border-0 shadow-sm h-100">
-        <div class="card-header bg-white border-bottom py-3">
-          <h4 class="card-title mb-0 fw-bold">
-            <i class="bi bi-snow me-2 text-primary"></i>Piste Rides
-          </h4>
-        </div>
-        <div class="card-body p-0">
-          <div class="table-responsive">
-            <table class="table table-hover mb-0">
-              <thead class="table-light">
-                <tr>
-                  <th class="fw-bold">Lap</th>
-                  <th class="fw-bold">Piste</th>
-                  <th class="fw-bold">Difficulty</th>
-                  <th class="fw-bold">Length</th>
-                  <th class="fw-bold">Time</th>
-                  <th class="fw-bold">OSM</th>
-                  <th class="fw-bold" style="width: 60px;">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="pisteRidesBody">
-                {% for piste_ride in piste_rides %}
-                <tr class="table-row-hover piste-ride-row" data-piste-id="{{ piste_ride.id }}">
-                  <td>
-                    <span class="badge bg-primary-subtle text-primary px-2 py-1">
-                      {{ piste_ride.lap.lap_index }}
-                    </span>
-                  </td>
-                  <td class="fw-medium">{{ piste_ride.piste.name|default:piste_ride.piste.ref|default:"Unnamed Piste" }}</td>
-                  <td>
-                    {% if piste_ride.piste.piste_difficulty %}
-                      {% if piste_ride.piste.piste_difficulty == "novice" or piste_ride.piste.piste_difficulty == "easy" %}
-                        <span class="badge bg-success-subtle text-success px-2 py-1">
-                          <i class="bi bi-circle-fill me-1"></i>{{ piste_ride.piste.piste_difficulty|title }}
-                        </span>
-                      {% elif piste_ride.piste.piste_difficulty == "intermediate" %}
-                        <span class="badge bg-primary-subtle text-primary px-2 py-1">
-                          <i class="bi bi-square-fill me-1"></i>{{ piste_ride.piste.piste_difficulty|title }}
-                        </span>
-                      {% elif piste_ride.piste.piste_difficulty == "advanced" %}
-                        <span class="badge bg-danger-subtle text-danger px-2 py-1">
-                          <i class="bi bi-diamond-fill me-1"></i>{{ piste_ride.piste.piste_difficulty|title }}
-                        </span>
-                      {% elif piste_ride.piste.piste_difficulty == "expert" or piste_ride.piste.piste_difficulty == "freeride" %}
-                        <span class="badge bg-dark text-white px-2 py-1">
-                          <i class="bi bi-diamond-fill me-1"></i>{{ piste_ride.piste.piste_difficulty|title }}
-                        </span>
-                      {% else %}
-                        <span class="badge bg-secondary-subtle text-secondary px-2 py-1">
-                          {{ piste_ride.piste.piste_difficulty|title }}
-                        </span>
-                      {% endif %}
-                    {% else %}
-                      <span class="text-muted small">Unknown</span>
-                    {% endif %}
-                  </td>
-                  <td class="text-muted">
-                    {% if piste_ride.length_meters %}
-                      {{ piste_ride.length_meters }}m
-                    {% else %}
-                      <span class="text-muted small">N/A</span>
-                    {% endif %}
-                  </td>
-                  <td class="text-muted">
-                    {% timezone activity.timezone %}
-                    {{ piste_ride.timestamp|date:"H:i:s" }}
-                    {% endtimezone %}
-                  </td>
-                  <td>
-                    <a href="https://www.openstreetmap.org/way/{{ piste_ride.piste.way.osm_id }}"
-                       target="_blank"
-                       class="text-decoration-none"
-                       title="View on OpenStreetMap">
-                      <i class="bi bi-box-arrow-up-right text-primary"></i>
-                    </a>
-                  </td>
-                  <td>
-                    <button class="btn btn-outline-danger btn-sm" onclick="deletePisteRide({{ piste_ride.id }}, this)" title="Delete">
-                      <i class="bi bi-trash"></i>
-                    </button>
-                  </td>
-                </tr>
-                {% empty %}
-                <tr id="noPisteRidesRow">
-                  <td colspan="7" class="text-center py-4 text-muted">
-                    <i class="bi bi-info-circle me-2"></i>No piste rides recorded
-                  </td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+    <div class="header-right">
+      {% timezone activity.timezone %}
+      <span class="ad-muted">
+        <i class="bi bi-clock me-1" aria-hidden="true"></i><span class="d-none d-md-inline">{{ activity.start_time|date:"DATETIME_FORMAT" }}</span><span class="d-md-none">{{ activity.start_time|date:"SHORT_DATETIME_FORMAT" }}</span>
+      </span>
+      {% endtimezone %}
+      {% if activity.ski_area %}
+      <span class="badge bg-primary header-badge"><i class="bi bi-snow me-1" aria-hidden="true"></i>{{ activity.ski_area.name }}</span>
+      {% endif %}
+      {% if activity.has_season_pass %}
+      <span class="badge bg-success header-badge" title="This activity is covered by a valid season pass">
+        <i class="bi bi-ticket-perforated me-1" aria-hidden="true"></i>Season Pass
+      </span>
+      {% endif %}
     </div>
+  </div>
+</header>
 
-    <!-- Piste Completeness Section -->
-    {% if piste_completeness and activity.ski_area %}
-    <div class="col-12">
-      <div class="card border-0 shadow-sm">
-        <div class="card-header bg-white border-bottom py-3">
-          <h4 class="card-title mb-0 fw-bold">
-            <i class="bi bi-pie-chart me-2 text-success"></i>Piste Completeness (Distance-based)
-          </h4>
-        </div>
-        <div class="card-body">
-          <div class="row g-4">
-            <!-- Distance Skied Today -->
-            <div class="col-12 col-md-3">
-              <div class="card border-0 bg-info bg-opacity-10 h-100">
-                <div class="card-body text-center p-3">
-                  <div class="fs-4 fw-bold text-info mb-1">{% widthratio piste_completeness.distance_skied_today 1000 1 %}km</div>
-                  <div class="text-muted small">Distance Skied Today</div>
-                </div>
-              </div>
-            </div>
+<div class="container-fluid px-3 px-md-4 pb-4">
 
-            <!-- Daily Completion -->
-            <div class="col-12 col-md-3">
-              <div class="card border-0 bg-success bg-opacity-10 h-100">
-                <div class="card-body text-center p-3">
-                  <div class="fs-4 fw-bold text-success mb-1">{{ piste_completeness.daily_completion_percentage }}%</div>
-                  <div class="text-muted small">Of Ski Area Completed</div>
-                </div>
-              </div>
-            </div>
+  <section aria-labelledby="summaryHeading">
+    <h2 class="visually-hidden" id="summaryHeading">Summary</h2>
 
-            <!-- New Pistes Discovered -->
-            <div class="col-12 col-md-3">
-              <div class="card border-0 bg-warning bg-opacity-10 h-100">
-                <div class="card-body text-center p-3">
-                  <div class="fs-4 fw-bold text-warning mb-1">{{ piste_completeness.new_pistes_discovered }}</div>
-                  <div class="text-muted small">New Pistes Discovered</div>
-                </div>
-              </div>
-            </div>
+    <dl class="ad-key-stats">
+      <div class="ad-stat">
+        <dt class="stats-card-label">Total descent</dt>
+        <dd class="stats-card-value">{% if activity.total_descent is None %}–{% else %}{{ activity.total_descent|floatformat:0 }} <small>m</small>{% endif %}</dd>
+      </div>
+      <div class="ad-stat">
+        <dt class="stats-card-label">Distance</dt>
+        <dd class="stats-card-value">{{ activity.total_distance_km }} <small>km</small></dd>
+      </div>
+      <div class="ad-stat">
+        <dt class="stats-card-label">Lift rides</dt>
+        <dd class="stats-card-value">{{ activity.num_lift_rides }}</dd>
+      </div>
+      <div class="ad-stat">
+        <dt class="stats-card-label">Runs</dt>
+        <dd class="stats-card-value">{{ laps|length }}</dd>
+      </div>
+    </dl>
 
-            <!-- New Distance Discovered -->
-            <div class="col-12 col-md-3">
-              <div class="card border-0 bg-primary bg-opacity-10 h-100">
-                <div class="card-body text-center p-3">
-                  <div class="fs-4 fw-bold text-primary mb-1">{% widthratio piste_completeness.new_distance_discovered 1000 1 %}km</div>
-                  <div class="text-muted small">New Distance Discovered</div>
-                </div>
-              </div>
-            </div>
-          </div>
+    <dl class="ad-more-stats">
+      {% if activity.max_speed %}
+      <div class="ad-stat">
+        <dt class="stats-card-label">Max speed</dt>
+        <dd>{{ activity.max_speed|floatformat:0 }} <small>km/h</small></dd>
+      </div>
+      {% endif %}
+      {% if activity.avg_speed %}
+      <div class="ad-stat">
+        <dt class="stats-card-label">Avg speed</dt>
+        <dd>{{ activity.avg_speed|floatformat:1 }} <small>km/h</small></dd>
+      </div>
+      {% endif %}
+      {% if activity.avg_heart_rate %}
+      <div class="ad-stat">
+        <dt class="stats-card-label">Avg heart rate</dt>
+        <dd>{{ activity.avg_heart_rate }} <small>bpm</small></dd>
+      </div>
+      {% endif %}
+      {% if activity.max_heart_rate %}
+      <div class="ad-stat">
+        <dt class="stats-card-label">Max heart rate</dt>
+        <dd>{{ activity.max_heart_rate }} <small>bpm</small></dd>
+      </div>
+      {% endif %}
+      {% if activity.total_calories %}
+      <div class="ad-stat">
+        <dt class="stats-card-label">Calories</dt>
+        <dd>{{ activity.total_calories|floatformat:0 }} <small>kcal</small></dd>
+      </div>
+      {% endif %}
+      <div class="ad-stat">
+        <dt class="stats-card-label">Badges earned</dt>
+        <dd>{{ badges|length }}</dd>
+      </div>
+    </dl>
 
-          <!-- Progress Bar -->
-          <div class="mt-4">
-            <div class="d-flex justify-content-between mb-2">
-              <span class="text-muted small">Ski Area Progress</span>
-              <span class="text-muted small">{% widthratio piste_completeness.total_distance_ridden 1000 1 %}km / {% widthratio piste_completeness.total_distance_available 1000 1 %}km</span>
-            </div>
-            <div class="progress" style="height: 10px;">
-              <div class="progress-bar bg-success" role="progressbar"
-                   style="width: {{ piste_completeness.daily_completion_percentage }}%"
-                   aria-valuenow="{{ piste_completeness.daily_completion_percentage }}"
-                   aria-valuemin="0"
-                   aria-valuemax="100"></div>
-            </div>
-          </div>
-
-          {% if activity.ski_area %}
-          <div class="mt-3 text-center">
-            <a href="{% url 'ski_area_piste_completeness_detail' activity.ski_area.id %}"
-               class="btn btn-outline-success btn-sm">
-              <i class="bi bi-bar-chart me-1"></i>
-              View Full Piste Completeness for {{ activity.ski_area.name }}
-            </a>
-          </div>
-          {% endif %}
+    {% if activity.ski_area %}
+    <div class="ad-card ad-area-card">
+      <div id="completeness-{{ activity.id }}"
+           data-activity-id="{{ activity.id }}"
+           data-ski-area-id="{{ activity.ski_area.id }}">
+        <div class="ad-area-summary">
+          <span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Loading...</span></span>
+          <span class="ad-muted">Loading area completeness…</span>
         </div>
       </div>
     </div>
     {% endif %}
+  </section>
 
-    <!-- Badges Section -->
-    <div class="col-12">
-      <div class="card border-0 shadow-sm">
-        <div class="card-header bg-white border-bottom py-3">
-          <h4 class="card-title mb-0 fw-bold">
-            <i class="bi bi-award me-2 text-warning"></i>Badges Earned
-          </h4>
-        </div>
-        <div class="card-body">
-          {% if badges %}
-            <div class="row g-3">
-              {% for badge in badges %}
-              <div class="col-12 col-md-6 col-lg-4">
-                <div class="badge-card badge-rarity-{{ badge.badge.rarity }} rounded-3 p-3 h-100 position-relative">
-                  <div class="d-flex align-items-start">
-                    <div class="badge-icon badge-icon-{{ badge.badge.rarity }} rounded-circle p-3 me-3 flex-shrink-0">
-                      <i class="{{ badge.badge.icon }} fs-3"></i>
-                    </div>
-                    <div class="flex-grow-1">
-                      <div class="d-flex justify-content-between align-items-start mb-1">
-                        <h6 class="fw-bold mb-0">{{ badge.badge.name }}</h6>
-                        <span class="badge badge-rarity-pill-{{ badge.badge.rarity }} px-2 py-1 text-uppercase fw-bold" style="font-size: 0.7rem;">{{ badge.badge.rarity }}</span>
-                      </div>
-                      <p class="text-muted small mb-2">{{ badge.badge.description }}</p>
-                      <small class="text-muted" style="font-size: 0.75rem;">
-                        <i class="bi bi-calendar-event me-1"></i>{{ badge.achieved_on|date:"DATE_FORMAT" }}
-                      </small>
-                    </div>
-                  </div>
-                  <div class="badge-glow badge-glow-{{ badge.badge.rarity }}"></div>
-                </div>
-              </div>
-              {% endfor %}
-            </div>
-          {% else %}
-            <div class="text-center py-4 text-muted">
-              <i class="bi bi-award display-4 mb-3"></i>
-              <p class="mb-0">No badges earned for this activity</p>
-            </div>
-          {% endif %}
-        </div>
-      </div>
-    </div>
+  <section class="ad-actions" aria-labelledby="actionsHeading">
+    <h2 class="visually-hidden" id="actionsHeading">Actions</h2>
 
-<!-- Actions -->
-<div class="card border-0 shadow-sm">
-  <div class="card-header bg-white border-bottom py-3">
-    <h4 class="card-title mb-0 fw-bold">
-      <i class="bi bi-gear me-2 text-secondary"></i>Actions
-    </h4>
-  </div>
+    <a href="{% url 'generate_share_image' activity.id %}" class="btn btn-primary ad-btn" download>
+      <i class="bi bi-download me-1" aria-hidden="true"></i>Share image
+    </a>
+    {% if activity.get_strava_url %}
+    <a href="{{ activity.get_strava_url }}" target="_blank" rel="noopener" class="btn btn-outline-primary ad-btn">
+      <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Open in Strava
+    </a>
+    {% endif %}
+    {% if user_opt_in_strava_write and activity.strava_id and not activity.strava_description_updated %}
+    <button type="button" class="btn btn-outline-primary ad-btn" id="updateStravaBtn"
+            onclick="updateStravaDescription({{ activity.id }})">
+      <i class="bi bi-cloud-upload me-1" aria-hidden="true"></i>Update Strava description
+    </button>
+    {% endif %}
 
-  <div class="card-body">
-    <div class="row g-3 row-cols-1 row-cols-md-2 row-cols-lg-4">
-
-      <!-- Reprocess -->
-      <div class="col">
-        <div class="h-100 p-3 rounded-3 bg-danger bg-opacity-10 border border-danger border-opacity-25">
-          <h6 class="fw-bold mb-1 text-danger text-center">Reprocess</h6>
-          <p class="text-muted small mb-3 text-center">Re-analyze activity data</p>
+    <div class="dropdown ad-more">
+      <button type="button" class="btn btn-outline-secondary ad-btn dropdown-toggle d-md-none" id="moreActionsBtn"
+              data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+        <i class="bi bi-three-dots me-1" aria-hidden="true"></i>More actions
+      </button>
+      <ul class="dropdown-menu ad-more-menu">
+        <li>
           <form action="{% url 'reprocess_activity' activity.id %}" method="POST">
             {% csrf_token %}
-            <button type="submit" class="btn btn-danger btn-sm w-100 fw-medium"
-              onclick="return confirm('Are you sure you want to reprocess this activity?')">
-              <i class="bi bi-arrow-clockwise me-1"></i>Start
+            <button type="submit" class="dropdown-item ad-btn" onclick="return confirm('Are you sure you want to reprocess this activity?')">
+              <i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>Reprocess
             </button>
           </form>
-        </div>
-      </div>
-
-      <!-- Strava -->
-      <div class="col">
-        <div class="h-100 p-3 rounded-3 bg-warning bg-opacity-10 border border-warning border-opacity-25">
-          <h6 class="fw-bold mb-1 text-warning text-center">Strava</h6>
-          <p class="text-muted small mb-3 text-center">View detailed metrics</p>
-          <a href="{{ activity.get_strava_url }}" target="_blank"
-             class="btn btn-outline-warning btn-sm w-100 fw-medium">
-            <i class="bi bi-box-arrow-up-right me-1"></i>Open
+        </li>
+        <li>
+          <a href="{% url 'activity_list' %}" class="dropdown-item ad-btn">
+            <i class="bi bi-list me-2" aria-hidden="true"></i>All activities
           </a>
-        </div>
-      </div>
-
-      <!-- Share Image -->
-      <div class="col">
-        <div class="h-100 p-3 rounded-3 bg-success bg-opacity-10 border border-success border-opacity-25">
-          <h6 class="fw-bold mb-1 text-success text-center">Share Image</h6>
-          <p class="text-muted small mb-3 text-center">Download shareable story image</p>
-          <a href="{% url 'generate_share_image' activity.id %}"
-             class="btn btn-outline-success btn-sm w-100 fw-medium"
-             download>
-            <i class="bi bi-download me-1"></i>Download
+        </li>
+        {% if user.is_staff %}
+        <li>
+          <a href="{% url 'activity_map_view' activity.id %}" class="dropdown-item ad-btn">
+            <i class="bi bi-map me-2" aria-hidden="true"></i>Map view (staff)
           </a>
-        </div>
-      </div>
+        </li>
+        {% endif %}
+        <li>
+          <button type="button" class="dropdown-item ad-btn ad-danger" id="deleteActivityBtn" onclick="deleteActivity({{ activity.id }})">
+            <i class="bi bi-trash me-2" aria-hidden="true"></i>Delete activity
+          </button>
+        </li>
+      </ul>
+    </div>
+  </section>
 
-      <!-- Update Strava Description -->
-      {% if user_opt_in_strava_write and activity.strava_id and not activity.strava_description_updated %}
-      <div class="col">
-        <div class="h-100 p-3 rounded-3 bg-info bg-opacity-10 border border-info border-opacity-25">
-          <h6 class="fw-bold mb-1 text-info text-center">Update Strava</h6>
-          <p class="text-muted small mb-3 text-center">Update activity description with lift rides</p>
-          <button type="button" class="btn btn-outline-info btn-sm w-100 fw-medium"
-                  id="updateStravaBtn" onclick="updateStravaDescription({{ activity.id }})">
-            <i class="bi bi-cloud-upload me-1"></i>Update
+  <section class="ad-card ad-section" aria-labelledby="trackHeading">
+    <div class="ad-section-header">
+      <h2 id="trackHeading"><i class="bi bi-map" aria-hidden="true"></i>Activity track</h2>
+    </div>
+    <div id="mainMap" class="ad-map" role="region" aria-label="Map of the activity track"></div>
+  </section>
+
+  {% if best_lap_index %}
+  <section class="ad-card ad-section" aria-labelledby="elevationHeading">
+    <div class="ad-section-header">
+      <h2 id="elevationHeading"><i class="bi bi-graph-down" aria-hidden="true"></i>Elevation profile by lap</h2>
+    </div>
+    <div class="ad-section-body">
+      {% for lap in laps %}{% if lap.lap_index == best_lap_index %}
+      <p class="ad-muted" id="elevationSummary">{{ laps|length }} lap{{ laps|length|pluralize }}. Max descent {{ lap.total_descent|floatformat:0 }} m (lap {{ lap.lap_index }}).</p>
+      <div class="ad-chart">
+        <canvas id="elevationChart" role="img"
+                aria-label="Bar chart of descent per lap: {{ laps|length }} lap{{ laps|length|pluralize }}, max descent {{ lap.total_descent|floatformat:0 }} metres on lap {{ lap.lap_index }}."></canvas>
+      </div>
+      {% endif %}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <div class="row g-3">
+    <div class="col-12 col-xl-6">
+      <section class="ad-card ad-section h-100" aria-labelledby="lapsHeading">
+        <div class="ad-section-header">
+          <h2 id="lapsHeading"><i class="bi bi-stopwatch" aria-hidden="true"></i>Laps</h2>
+          <span class="ad-muted">{{ laps|length }} run{{ laps|length|pluralize }}</span>
+        </div>
+        {% if laps %}
+        <ul class="ad-list">
+          {% for lap in laps %}
+          <li class="ad-item">
+            <span class="ad-chip{% if lap.lap_index == best_lap_index %} ad-chip-best{% endif %}">
+              {% if lap.lap_index == best_lap_index %}<i class="bi bi-star-fill me-1" aria-hidden="true"></i><span class="visually-hidden">Best lap: </span>{% endif %}Lap {{ lap.lap_index }}
+            </span>
+            <div class="ad-item-main">
+              <div class="ad-meta">
+                {% if lap.total_descent %}<span class="ad-strong"><span class="visually-hidden">Descent </span><i class="bi bi-arrow-down" aria-hidden="true"></i> {{ lap.total_descent|floatformat:0 }} m</span>{% endif %}
+                {% if lap.total_distance %}<span><span class="visually-hidden">Distance </span><i class="bi bi-arrows-expand" aria-hidden="true"></i> {{ lap.total_distance|floatformat:0 }} m</span>{% endif %}
+                {% if lap.max_speed %}<span><span class="visually-hidden">Max speed </span><i class="bi bi-speedometer2" aria-hidden="true"></i> {{ lap.max_speed|floatformat:0 }} km/h</span>{% endif %}
+                {% if lap.avg_heart_rate %}<span><span class="visually-hidden">Average heart rate </span><i class="bi bi-heart-pulse" aria-hidden="true"></i> {{ lap.avg_heart_rate }} bpm</span>{% endif %}
+                <span><span class="visually-hidden">Duration </span><i class="bi bi-clock" aria-hidden="true"></i> {{ lap.total_elapsed_time }}</span>
+              </div>
+              {% if lap.min_altitude and lap.max_altitude %}
+              <div class="ad-meta">{{ lap.min_altitude|floatformat:0 }}–{{ lap.max_altitude|floatformat:0 }} m asl</div>
+              {% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="ad-empty">No laps recorded</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <div class="col-12 col-xl-6">
+      <section class="ad-card ad-section h-100" aria-labelledby="liftRidesHeading">
+        <div class="ad-section-header">
+          <h2 id="liftRidesHeading"><i class="bi bi-arrow-up-circle" aria-hidden="true"></i>Lift rides</h2>
+          <button type="button" class="btn btn-outline-primary ad-btn" data-bs-toggle="modal" data-bs-target="#addLiftRideModal">
+            <i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Add ride
           </button>
         </div>
-      </div>
-      {% endif %}
+        <ul class="ad-list" id="liftRidesBody">
+          {% for lift_ride in lift_rides %}
+          <li class="ad-item lift-ride-row" data-lift-id="{{ lift_ride.id }}">
+            <span class="ad-chip">Lap {{ lift_ride.lap.lap_index }}</span>
+            <div class="ad-item-main">
+              <div class="ad-name">{{ lift_ride.aerialway.name|default:"Unnamed lift" }}</div>
+              <div class="ad-meta">
+                <span>
+                  <i class="bi {% if lift_ride.uphill %}bi-arrow-up{% elif lift_ride.uphill == False %}bi-arrow-down{% else %}bi-question{% endif %}" aria-hidden="true"></i>
+                  {% if lift_ride.uphill %}Uphill{% elif lift_ride.uphill == False %}Downhill{% else %}Unknown{% endif %}
+                </span>
+                <span>{% timezone activity.timezone %}{{ lift_ride.timestamp|date:"H:i:s" }}{% endtimezone %}</span>
+              </div>
+            </div>
+            <div class="ad-item-actions">
+              <button type="button" class="btn btn-outline-primary ad-icon-btn"
+                      onclick="editLiftRide({{ lift_ride.id }}, this)"
+                      data-lap-id="{{ lift_ride.lap.id }}"
+                      data-aerialway-id="{{ lift_ride.aerialway.id }}"
+                      data-uphill="{{ lift_ride.uphill|yesno:'true,false,' }}"
+                      data-timestamp="{% timezone activity.timezone %}{{ lift_ride.timestamp|date:'H:i' }}{% endtimezone %}"
+                      title="Edit" aria-label="Edit ride on {{ lift_ride.aerialway.name|default:"Unnamed lift" }}, lap {{ lift_ride.lap.lap_index }}">
+                <i class="bi bi-pencil" aria-hidden="true"></i>
+              </button>
+              <button type="button" class="btn btn-outline-danger ad-icon-btn" onclick="deleteLiftRide({{ lift_ride.id }}, this)"
+                      title="Delete" aria-label="Delete ride on {{ lift_ride.aerialway.name|default:"Unnamed lift" }}, lap {{ lift_ride.lap.lap_index }}">
+                <i class="bi bi-trash" aria-hidden="true"></i>
+              </button>
+            </div>
+          </li>
+          {% empty %}
+          <li class="ad-empty" id="noLiftRidesRow">No lift rides recorded</li>
+          {% endfor %}
+        </ul>
+      </section>
+    </div>
 
-      <!-- Delete -->
-      <div class="col">
-        <div class="h-100 p-3 rounded-3 bg-danger bg-opacity-10 border border-danger border-opacity-25">
-          <h6 class="fw-bold mb-1 text-danger text-center">Delete</h6>
-          <p class="text-muted small mb-3 text-center">Permanently remove activity</p>
-          <button type="button" class="btn btn-outline-danger btn-sm w-100 fw-medium"
-                  id="deleteActivityBtn" onclick="deleteActivity({{ activity.id }})">
-            <i class="bi bi-trash me-1"></i>Delete
-          </button>
+    <div class="col-12">
+      <section class="ad-card ad-section" aria-labelledby="pisteRidesHeading">
+        <div class="ad-section-header">
+          <h2 id="pisteRidesHeading"><i class="bi bi-snow" aria-hidden="true"></i>Piste rides</h2>
         </div>
-      </div>
+        <ul class="ad-list" id="pisteRidesBody">
+          {% for piste_ride in piste_rides %}
+          {% with piste_name=piste_ride.piste.name|default:piste_ride.piste.ref|default:"Unnamed Piste" difficulty=piste_ride.piste.piste_difficulty %}
+          <li class="ad-item piste-ride-row" data-piste-id="{{ piste_ride.id }}">
+            <span class="ad-chip">Lap {{ piste_ride.lap.lap_index }}</span>
+            <div class="ad-item-main">
+              <div class="ad-name">{{ piste_name }}</div>
+              <div class="ad-meta">
+                <span class="ad-diff" data-difficulty="{{ difficulty|default:'' }}">
+                  <span class="ad-diff-mark" aria-hidden="true"></span>{{ difficulty|default:"Unknown"|title }}
+                </span>
+                <span>{% if piste_ride.length_meters %}{{ piste_ride.length_meters }} m{% else %}Length N/A{% endif %}</span>
+                <span>{% timezone activity.timezone %}{{ piste_ride.timestamp|date:"H:i:s" }}{% endtimezone %}</span>
+              </div>
+            </div>
+            <div class="ad-item-actions">
+              <a href="https://www.openstreetmap.org/way/{{ piste_ride.piste.way.osm_id }}" target="_blank" rel="noopener"
+                 class="btn btn-outline-secondary ad-icon-btn" title="View on OpenStreetMap" aria-label="View {{ piste_name }} on OpenStreetMap">
+                <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+              </a>
+              <button type="button" class="btn btn-outline-danger ad-icon-btn" onclick="deletePisteRide({{ piste_ride.id }}, this)"
+                      title="Delete" aria-label="Delete ride on {{ piste_name }}, lap {{ piste_ride.lap.lap_index }}">
+                <i class="bi bi-trash" aria-hidden="true"></i>
+              </button>
+            </div>
+          </li>
+          {% endwith %}
+          {% empty %}
+          <li class="ad-empty" id="noPisteRidesRow">No piste rides recorded</li>
+          {% endfor %}
+        </ul>
+      </section>
+    </div>
 
-      <!-- Activities -->
-      <div class="col">
-        <div class="h-100 p-3 rounded-3 bg-primary bg-opacity-10 border border-primary border-opacity-25">
-          <h6 class="fw-bold mb-1 text-primary text-center">Activities</h6>
-          <p class="text-muted small mb-3 text-center">Browse all activities</p>
-          <a href="{% url 'activity_list' %}" class="btn btn-outline-primary btn-sm w-100 fw-medium">
-            <i class="bi bi-list me-1"></i>Browse
+    {% if piste_completeness and activity.ski_area %}
+    <div class="col-12">
+      <section class="ad-card ad-section" aria-labelledby="completenessHeading">
+        <div class="ad-section-header">
+          <h2 id="completenessHeading"><i class="bi bi-pie-chart" aria-hidden="true"></i>Piste completeness</h2>
+          <span class="ad-muted">Distance-based</span>
+        </div>
+        <div class="ad-section-body">
+          <dl class="ad-more-stats">
+            <div class="ad-stat">
+              <dt class="stats-card-label">Skied today</dt>
+              <dd>{% widthratio piste_completeness.distance_skied_today 1000 1 %} <small>km</small></dd>
+            </div>
+            <div class="ad-stat">
+              <dt class="stats-card-label">Area completed</dt>
+              <dd>{{ piste_completeness.daily_completion_percentage|floatformat:1 }}%</dd>
+            </div>
+            <div class="ad-stat">
+              <dt class="stats-card-label">New pistes</dt>
+              <dd>{{ piste_completeness.new_pistes_discovered }}</dd>
+            </div>
+            <div class="ad-stat">
+              <dt class="stats-card-label">New distance</dt>
+              <dd>{% widthratio piste_completeness.new_distance_discovered 1000 1 %} <small>km</small></dd>
+            </div>
+          </dl>
+          <div class="progress ad-progress">
+            <div class="progress-bar" role="progressbar" aria-label="Ski area progress"
+                 style="width: {{ piste_completeness.daily_completion_percentage|unlocalize }}%"
+                 aria-valuenow="{{ piste_completeness.daily_completion_percentage|unlocalize }}"
+                 aria-valuemin="0" aria-valuemax="100"></div>
+          </div>
+          <p class="ad-muted">{% widthratio piste_completeness.total_distance_available 1000 1 %} km of pistes in the ski area</p>
+          <a href="{% url 'ski_area_piste_completeness_detail' activity.ski_area.id %}" class="btn btn-outline-primary ad-btn">
+            <i class="bi bi-bar-chart me-1" aria-hidden="true"></i>View full piste completeness for {{ activity.ski_area.name }}
           </a>
         </div>
-      </div>
+      </section>
+    </div>
+    {% endif %}
 
-      <!-- Map View (Staff Only) -->
-      {% if user.is_staff %}
-      <div class="col">
-        <div class="h-100 p-3 rounded-3 bg-secondary bg-opacity-10 border border-secondary border-opacity-25">
-          <h6 class="fw-bold mb-1 text-secondary text-center">Map View</h6>
-          <p class="text-muted small mb-3 text-center">View detailed map (Staff)</p>
-          <a href="{% url 'activity_map_view' activity.id %}" class="btn btn-outline-secondary btn-sm w-100 fw-medium">
-            <i class="bi bi-map me-1"></i>Open Map
-          </a>
+    <div class="col-12">
+      <section class="ad-card ad-section" aria-labelledby="badgesHeading">
+        <div class="ad-section-header">
+          <h2 id="badgesHeading"><i class="bi bi-award" aria-hidden="true"></i>Badges earned</h2>
         </div>
-      </div>
-      {% endif %}
-
+        {% if badges %}
+        <ul class="ad-badges">
+          {% for badge in badges %}
+          <li class="ad-badge" data-rarity="{{ badge.badge.rarity }}">
+            <span class="ad-badge-icon" aria-hidden="true"><i class="{{ badge.badge.icon }}"></i></span>
+            <div class="ad-item-main">
+              <h3 class="ad-name">{{ badge.badge.name }}</h3>
+              <p class="ad-muted">{{ badge.badge.description }}</p>
+              <p class="ad-meta"><span class="ad-strong">{{ badge.badge.rarity|title }}</span><span>{{ badge.achieved_on|date:"DATE_FORMAT" }}</span></p>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="ad-empty">No badges earned for this activity</p>
+        {% endif %}
+      </section>
     </div>
   </div>
 </div>
-
 
 <!-- Add Lift Ride Modal -->
 <div class="modal fade" id="addLiftRideModal" tabindex="-1" aria-labelledby="addLiftRideModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-lg">
+  <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">
     <div class="modal-content">
-      <div class="modal-header bg-primary text-white">
-        <h5 class="modal-title fw-bold" id="addLiftRideModalLabel">
-          <i class="bi bi-plus-circle me-2"></i>Add New Lift Ride
-        </h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      <div class="modal-header">
+        <h2 class="modal-title fs-5 fw-bold" id="addLiftRideModalLabel">
+          <i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Add New Lift Ride
+        </h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
         <form id="addLiftRideForm">
@@ -812,9 +438,9 @@
         </form>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn btn-primary" id="saveLiftRideBtn" onclick="saveLiftRide()">
-          <i class="bi bi-check-circle me-1"></i>Add Lift Ride
+        <button type="button" class="btn btn-secondary ad-btn" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary ad-btn" id="saveLiftRideBtn" onclick="saveLiftRide()">
+          <i class="bi bi-check-circle me-1" aria-hidden="true"></i>Add Lift Ride
         </button>
       </div>
     </div>
@@ -823,12 +449,12 @@
 
 <!-- Edit Lift Ride Modal -->
 <div class="modal fade" id="editLiftRideModal" tabindex="-1" aria-labelledby="editLiftRideModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-lg">
+  <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">
     <div class="modal-content">
-      <div class="modal-header bg-warning text-dark">
-        <h5 class="modal-title fw-bold" id="editLiftRideModalLabel">
-          <i class="bi bi-pencil me-2"></i>Edit Lift Ride
-        </h5>
+      <div class="modal-header">
+        <h2 class="modal-title fs-5 fw-bold" id="editLiftRideModalLabel">
+          <i class="bi bi-pencil me-2" aria-hidden="true"></i>Edit Lift Ride
+        </h2>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
@@ -869,53 +495,45 @@
         </form>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn btn-warning" id="updateLiftRideBtn" onclick="updateLiftRide()">
-          <i class="bi bi-check-circle me-1"></i>Update Lift Ride
+        <button type="button" class="btn btn-secondary ad-btn" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary ad-btn" id="updateLiftRideBtn" onclick="updateLiftRide()">
+          <i class="bi bi-check-circle me-1" aria-hidden="true"></i>Update Lift Ride
         </button>
       </div>
     </div>
   </div>
 </div>
 
-<!-- Success Toast -->
-<div class="position-fixed bottom-0 end-0 p-3" style="z-index: 1100">
+<div class="toast-container position-fixed end-0 p-3 ad-toasts">
   <div id="successToast" class="toast align-items-center text-bg-success border-0" role="alert" aria-live="assertive" aria-atomic="true">
     <div class="d-flex">
       <div class="toast-body">
         ✅ Success!
       </div>
-      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+      <button type="button" class="btn-close me-2 m-auto btn-close-white" data-bs-dismiss="toast" aria-label="Close"></button>
     </div>
   </div>
-</div>
-
-<!-- Error Toast -->
-<div class="position-fixed bottom-0 end-0 p-3" style="z-index: 1100">
   <div id="errorToast" class="toast align-items-center text-bg-danger border-0" role="alert" aria-live="assertive" aria-atomic="true">
     <div class="d-flex">
       <div class="toast-body">
         ❌ Something went wrong.
       </div>
-      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+      <button type="button" class="btn-close me-2 m-auto btn-close-white" data-bs-dismiss="toast" aria-label="Close"></button>
     </div>
   </div>
-</div>
-
-<!-- Info Toast -->
-<div class="position-fixed bottom-0 end-0 p-3" style="z-index: 1100">
   <div id="infoToast" class="toast align-items-center text-bg-info border-0" role="alert" aria-live="assertive" aria-atomic="true">
     <div class="d-flex">
       <div class="toast-body">
         ℹ️ Info message.
       </div>
-      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+      <button type="button" class="btn-close me-2 m-auto btn-close-white" data-bs-dismiss="toast" aria-label="Close"></button>
     </div>
   </div>
+</div>
 
+</div>
 
 {{ page_data|json_script:"activity-detail-data" }}
+<script src="{% static 'js/chart-theme.js' %}" defer></script>
 <script src="{% static 'js/pages/activity-detail.js' %}" defer></script>
-
-
 {% endblock %}

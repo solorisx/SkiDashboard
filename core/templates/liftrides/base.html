@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="/static/css/components/display-toggles.css">
 {% endblock %}
 
-{% block pagetitle %}Lift Ride Statistics {% block header %}{% endblock %}{% endblock %}
+{% block page_heading %}<h1 class="visually-hidden">{% block pagetitle %}Lift Ride Statistics {% block header %}{% endblock %}{% endblock %}</h1>{% endblock %}
 
 {% block content %}
 <div class="container-fluid px-4 py-2">
@@ -40,7 +40,7 @@
   {% endblock %}
 
   <!-- Season/Year Navigation -->
-  <nav class="mb-4">
+  <nav class="mb-4" aria-label="Period and sorting">
     {% block navigation %}{% endblock %}
   </nav>
 
@@ -132,7 +132,7 @@
         <div class="empty-state-icon">
           <i class="bi bi-arrow-up-circle"></i>
         </div>
-        <h3 class="empty-state-title">No Lift Rides Found</h3>
+        <h2 class="empty-state-title h3">No Lift Rides Found</h2>
         <p class="empty-state-description">
           {% if selected_year or selected_season %}
             No lift ride data for this time period. Try selecting a different year or season.

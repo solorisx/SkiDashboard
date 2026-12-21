@@ -45,6 +45,8 @@
     --sl-danger-bg:         #b91c1c;
     --sl-info-bg:           #0369a1;
     --sl-warning-bg:        #f59e0b;
+    --sl-neutral-bg:        #475569;   /* slate-600 */
+    --sl-accent-bg:         #4f46e5;   /* indigo-600 */
     --sl-success-bg-rgb:    4, 120, 87;
     --sl-danger-bg-rgb:     185, 28, 28;
     --sl-info-bg-rgb:       3, 105, 161;
@@ -83,11 +85,12 @@
 
     /* Chart colours */
     --sl-chart-1: #0284c7;
-    --sl-chart-2: #10b981;
+    --sl-chart-2: #059669;
     --sl-chart-3: #6366f1;
     --sl-chart-4: #d97706;
     --sl-chart-5: #ef4444;
-    --sl-chart-1-alpha: rgba(14, 165, 233, 0.15);
+    --sl-chart-6: #db2777;
+    --sl-chart-1-alpha: rgba(2, 132, 199, 0.15);
     --sl-chart-2-alpha: rgba(16, 185, 129, 0.15);
 
     /* Difficulty colours */
@@ -144,7 +147,10 @@ html.dark,
     --sl-border-strong: #475569;   /* slate-600 */
 
     --sl-chart-1: #0ea5e9;
+    --sl-chart-2: #10b981;
     --sl-chart-4: #f59e0b;
+    --sl-chart-6: #ec4899;
+    --sl-chart-1-alpha: rgba(14, 165, 233, 0.15);
 
     --sl-shadow-sm: 0 1px 3px rgba(0,0,0,.3), 0 1px 2px rgba(0,0,0,.2);
     --sl-shadow-md: 0 4px 12px rgba(0,0,0,.4), 0 2px 4px rgba(0,0,0,.2);

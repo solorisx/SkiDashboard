@@ -98,44 +98,44 @@
 
 /* Status badges - reusable for any status */
 .status-active {
-  background-color: #28a745 !important;
-  color: white !important;
+  background-color: var(--sl-success-bg) !important;
+  color: var(--sl-on-primary) !important;
 }
 
 .status-inactive {
-  background-color: #6c757d !important;
-  color: white !important;
+  background-color: var(--sl-neutral-bg) !important;
+  color: var(--sl-on-primary) !important;
 }
 
 .status-pending {
-  background-color: #ffc107 !important;
-  color: #212529 !important;
+  background-color: var(--sl-warning-bg) !important;
+  color: var(--sl-on-warning) !important;
 }
 
 .status-error {
-  background-color: #dc3545 !important;
-  color: white !important;
+  background-color: var(--sl-danger-bg) !important;
+  color: var(--sl-on-primary) !important;
 }
 
 /* Type/category badges */
 .type-primary {
-  background-color: #007bff !important;
-  color: white !important;
+  background-color: var(--sl-accent-bg) !important;
+  color: var(--sl-on-primary) !important;
 }
 
 .type-secondary {
-  background-color: #6c757d !important;
-  color: white !important;
+  background-color: var(--sl-neutral-bg) !important;
+  color: var(--sl-on-primary) !important;
 }
 
 .type-info {
-  background-color: #17a2b8 !important;
-  color: white !important;
+  background-color: var(--sl-info-bg) !important;
+  color: var(--sl-on-primary) !important;
 }
 
 .type-success {
-  background-color: #28a745 !important;
-  color: white !important;
+  background-color: var(--sl-success-bg) !important;
+  color: var(--sl-on-primary) !important;
 }
 
 /* Responsive adjustments */

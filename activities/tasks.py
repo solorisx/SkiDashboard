@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
 from .ingest.uploads import import_upload
 from .models import Activity, StravaSyncSettings
+from .reprocess import reprocess_from_upload
 from .sources import delete_strava_import, find_strava_import
 import functools
 import logging
@@ -480,3 +481,12 @@ def _update_strava_description(activity_id):
 @shared_task
 def import_uploaded_file_task(upload_id):
     import_upload(upload_id)
+
+
+@shared_task(ignore_result=True)
+def reprocess_uploaded_activity_task(activity_id, force=False):
+    try:
+        reprocess_from_upload(activity_id, force)
+    except Exception:
+        # Caught outside the transaction, which has rolled back by now. No retry.
+        logger.error("Reprocess of activity %s failed", activity_id)
