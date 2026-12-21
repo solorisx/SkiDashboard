@@ -52,7 +52,7 @@
 <main>
 {% endif %}
 
-<h1 class="bd-title visually-hidden" id="content">{% block pagetitle %}{% endblock %}</h1>
+{% block page_heading %}<h1 class="bd-title visually-hidden" id="content">{% block pagetitle %}{% endblock %}</h1>{% endblock %}
 {% block content %}{% endblock %}
 
 {% if user.is_authenticated %}
@@ -137,6 +137,7 @@ function toggleDarkMode() {
             document.documentElement.classList.remove('dark');
         }
         document.documentElement.setAttribute('data-bs-theme', data.dark_mode ? 'dark' : 'light');
+        document.dispatchEvent(new CustomEvent('sl:themechange'));
     });
 }
 </script>

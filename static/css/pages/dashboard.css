@@ -1,0 +1,233 @@
+/* Dashboard (home). Mobile first; colours come from design tokens only. */
+
+.dash-title {
+    margin: 0;
+    color: var(--sl-text-primary);
+    font-size: 1.5rem;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+}
+
+.dash-subtitle {
+    margin: 0.25rem 0 0;
+    color: var(--sl-text-muted);
+    font-size: 0.875rem;
+}
+
+.dash .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+}
+
+/* ── Cards ───────────────────────────────────────── */
+.kpi-card,
+.chart-card,
+.highlight-card,
+.no-data-card {
+    background: var(--sl-bg-card);
+    border: 1px solid var(--sl-border);
+    border-radius: 14px;
+    box-shadow: var(--sl-shadow-sm);
+}
+
+.kpi-card {
+    height: 100%;
+    padding: 0.875rem;
+    transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.kpi-label {
+    color: var(--sl-text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.kpi-value {
+    color: var(--sl-text-primary);
+    font-size: 1.5rem;
+    font-weight: 800;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+
+.kpi-unit {
+    color: var(--sl-text-muted);
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.kpi-delta {
+    display: inline-block;
+    margin-top: 0.25rem;
+    padding: 2px 8px;
+    border-radius: 0.75rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.kpi-delta.up   { background: var(--sl-pine-light); color: var(--sl-success-text); }
+.kpi-delta.down { background: var(--sl-danger-light); color: var(--sl-danger-text); }
+.kpi-delta.flat { background: var(--sl-bg-subtle); color: var(--sl-text-muted); }
+
+/* Decorative icon accents */
+.accent-slope  { color: var(--sl-slope); }
+.accent-pine   { color: var(--sl-pine); }
+.accent-summit { color: var(--sl-summit); }
+.accent-sun    { color: var(--sl-sun); }
+.accent-danger { color: var(--sl-danger); }
+
+/* ── Charts ──────────────────────────────────────── */
+.chart-card { overflow: hidden; }
+
+.chart-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 1rem 1.25rem 0.75rem;
+    border-bottom: 1px solid var(--sl-border);
+}
+
+.dash-section-title {
+    margin: 0;
+    color: var(--sl-text-primary);
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.chart-card-body { padding: 1rem; }
+
+.chart-frame {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    height: 220px;
+}
+
+.chart-frame-donut { height: 240px; }
+
+.chart-legend {
+    display: flex;
+    gap: 0.75rem;
+    color: var(--sl-text-muted);
+    font-size: 0.75rem;
+}
+
+.chart-key {
+    display: inline-block;
+    width: 12px;
+    height: 8px;
+    margin-right: 4px;
+    border: 1px solid var(--sl-link);
+    border-radius: 2px;
+    background: var(--sl-chart-1);
+}
+
+.chart-key-previous {
+    border-color: var(--sl-text-faint);
+    background: var(--sl-border-strong);
+}
+
+/* ── Highlights ──────────────────────────────────── */
+.highlight-card {
+    height: 100%;
+    padding: 1.25rem;
+}
+
+.highlight-title {
+    margin-bottom: 0.75rem;
+    color: var(--sl-text-muted);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.favorite-resort {
+    padding: 1.25rem;
+    border-left: 4px solid var(--sl-sun);
+    border-radius: 12px;
+    background: var(--sl-sun-light);
+    color: var(--sl-text-primary);
+    overflow-wrap: anywhere;
+}
+
+.favorite-resort-name {
+    margin-bottom: 0.25rem;
+    font-size: 1.4rem;
+    font-weight: 800;
+}
+
+.favorite-resort-meta { font-size: 0.875rem; }
+
+.pass-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--sl-border);
+}
+
+.pass-name {
+    color: var(--sl-text-primary);
+    font-size: 0.875rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.pass-meta {
+    color: var(--sl-text-muted);
+    font-size: 0.78rem;
+}
+
+.pass-cost {
+    flex-shrink: 0;
+    color: var(--sl-link);
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.pass-cost small {
+    margin-left: 2px;
+    font-size: 0.7rem;
+    font-weight: 500;
+}
+
+/* ── Empty state ─────────────────────────────────── */
+.no-data-card {
+    padding: 3rem 1.25rem;
+    border: 2px dashed var(--sl-border);
+    text-align: center;
+}
+
+.no-data-icon {
+    display: block;
+    margin-bottom: 1rem;
+    color: var(--sl-text-faint);
+    font-size: 3.5rem;
+}
+
+@media (min-width: 576px) {
+    .kpi-card { padding: 1.25rem; }
+    .kpi-value { font-size: 2rem; }
+    .chart-card-body { padding: 1rem 1.25rem; }
+}
+
+@media (hover: hover) {
+    .kpi-card:hover {
+        box-shadow: var(--sl-shadow-md);
+        transform: translateY(-2px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .kpi-card,
+    .dash .btn { transition: none; }
+    .kpi-card:hover { transform: none; }
+}
