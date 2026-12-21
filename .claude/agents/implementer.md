@@ -8,7 +8,7 @@ You implement **one** issue. Read the issue, every ADR it links and `CLAUDE.md` 
 
 - Branch from `origin/main` as `claude/<issue-number>-<short-slug>` (or use the session's own `claude/...` branch), and open the PR against `main`. Never branch from, push to or target `production`. Never name a weakness in a slug (`webhook-validation`, not `signature-bypass`).
 - Touch only the files the issue names. If you need more, stop and say why rather than widening the scope.
-- Write or extend tests for each acceptance criterion. Run `ruff check . && black --check . && python3 manage.py test <app> --keepdb` before you push.
+- Write or extend tests for each acceptance criterion. Push `WIP: AC n` after each acceptance criterion (checks optional then; ADR-0008 §6). Run `ruff check . && black --check . && python3 manage.py test <app> --keepdb`: it must pass before the PR and before every later push. On a takeover, read the old branch's commits first and work on the new branch (addition, not in ADR-0008).
 - Migrations: one per logical change, reversible, and with no data loss unless the issue says otherwise. They must be backward-compatible with the code in production (expand/contract: new tables, nullable columns or `db_default`; drop or rename only after the code that stopped using them is in production).
 - Unfinished features go behind a setting flag that is off.
 - Open the PR using the template, with `Closes solorisx/slopelog-planning#N`. Tick off the acceptance criteria you met and list any you didn't.
