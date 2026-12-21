@@ -35,11 +35,11 @@
             <!-- Trip name + rename button -->
             <div class="d-flex align-items-start justify-content-between mb-3">
               <div class="flex-grow-1 me-2">
-                <h5 class="card-title fw-bold text-dark mb-1 trip-name-display"
+                <h2 class="h5 card-title fw-bold text-dark mb-1 trip-name-display"
                     data-trip-id="{{ trip.id }}"
                     style="cursor: text;" title="Click to rename">
                   {{ trip.name }}
-                </h5>
+                </h2>
                 <small class="text-muted">
                   <i class="bi bi-calendar me-1"></i>
                   {{ trip.start_date|date:"M j" }}
@@ -118,7 +118,7 @@
           <div class="mb-4">
             <i class="bi bi-map display-1 text-muted"></i>
           </div>
-          <h3 class="text-muted mb-3">No trips yet</h3>
+          <h2 class="h3 text-muted mb-3">No trips yet</h2>
           <p class="text-muted mb-4">Trips are automatically created by grouping your activities. Sync some activities from Strava first, then come back!</p>
           <button class="btn btn-primary" id="reclusterBtnEmpty">
             <i class="bi bi-arrow-repeat me-1"></i>Cluster activities into trips

@@ -56,7 +56,7 @@
           <a href="{% if selected_season %}{% url 'ski_area_piste_completeness_detail_season' area_data.ski_area.id selected_season %}{% else %}{% url 'ski_area_piste_completeness_detail' area_data.ski_area.id %}{% endif %}" class="text-decoration-none">
             <div class="card border completeness-card h-100 hover-card">
               <div class="card-body p-4 text-center">
-                <h6 class="fw-bold mb-3 text-dark">{{ area_data.ski_area.name }}</h6>
+                <h2 class="h6 fw-bold mb-3 text-dark">{{ area_data.ski_area.name }}</h2>
 
                 <!-- Progress Ring -->
                 <div class="progress-ring progress-ring-lg progress-ring-center completeness-ring mb-3
@@ -103,7 +103,7 @@
                     {% elif area_data.completeness.completion_percentage >= 50 %}bg-info
                     {% elif area_data.completeness.completion_percentage >= 25 %}bg-primary
                     {% else %}bg-secondary{% endif %}"
-                    role="progressbar"
+                    role="progressbar" aria-label="{{ area_data.ski_area.name }} completeness"
                     style="width: {{ area_data.completeness.completion_percentage }}%"
                     aria-valuenow="{{ area_data.completeness.completion_percentage }}"
                     aria-valuemin="0"
@@ -126,7 +126,7 @@
       <div class="col-12">
         <div class="text-center text-muted py-5">
           <i class="bi bi-pie-chart display-1 mb-4"></i>
-          <h4 class="mb-3">No ski areas found</h4>
+          <h2 class="h4 mb-3">No ski areas found</h2>
           <p class="mb-0">Start skiing to track your piste exploration progress!</p>
         </div>
       </div>

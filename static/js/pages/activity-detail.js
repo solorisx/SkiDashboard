@@ -368,7 +368,7 @@
       list.appendChild(empty);
     }
 
-    var target = neighbour && neighbour.querySelector('button');
+    var target = neighbour && neighbour.querySelector('button[onclick^="delete"]');
     (target || list.closest('section').querySelector('h2')).focus();
   }
 

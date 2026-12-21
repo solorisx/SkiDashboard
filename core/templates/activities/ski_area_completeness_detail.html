@@ -55,10 +55,10 @@
     <div class="col-12 col-md-8">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-body p-4">
-          <h5 class="fw-bold mb-4">
+          <h2 class="h5 fw-bold mb-4">
             <i class="bi bi-pie-chart me-2 text-primary"></i>
             Completeness Overview
-          </h5>
+          </h2>
 
           <div class="row g-4 align-items-center">
             <div class="col-md-6">
@@ -77,7 +77,7 @@
                   </svg>
                   <div class="progress-ring__label">{{ completeness.completion_percentage }}%</div>
                 </div>
-                <h4 class="text-primary fw-bold text-center">Overall Completion</h4>
+                <h3 class="h4 text-primary fw-bold text-center">Overall Completion</h3>
               </div>
             </div>
 
@@ -118,10 +118,10 @@
       <div class="card border-0 shadow-sm h-100">
         <div class="card-body p-4">
           <div class="d-flex justify-content-between align-items-center mb-3">
-            <h6 class="fw-bold mb-0">
+            <h2 class="h6 fw-bold mb-0">
               <i class="bi bi-bar-chart me-2 text-info"></i>
               Lift Types
-            </h6>
+            </h2>
             <button type="button" class="btn btn-link p-0 text-muted" data-bs-toggle="modal" data-bs-target="#liftTypesInfoModal" title="About lift types">
               <i class="bi bi-info-circle"></i>
             </button>
@@ -136,7 +136,7 @@
                     <small class="text-muted">{{ data.ridden }}/{{ data.total }}</small>
                   </div>
                   <div class="progress" style="height: 8px;">
-                    <div class="progress-bar bg-info lift-type-progress" role="progressbar"
+                    <div class="progress-bar bg-info lift-type-progress" role="progressbar" aria-label="{{ lift_type|title }} completeness"
                          data-percentage="{{ data.percentage }}"
                          style="width: 0%;"
                          aria-valuenow="{{ data.percentage }}"
@@ -163,10 +163,10 @@
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-check-circle me-2 text-success"></i>
             Lifts Ridden ({{ ridden_lifts_with_stats|length }})
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           {% if ridden_lifts_with_stats %}
@@ -177,7 +177,7 @@
                     <div class="card-body p-3">
                       <div class="d-flex justify-content-between align-items-start mb-2">
                         <div>
-                          <h6 class="mb-1 fw-bold">{{ lift_data.lift.name }}</h6>
+                          <h3 class="h6 mb-1 fw-bold">{{ lift_data.lift.name }}</h3>
                           <small class="text-muted">{{ lift_data.lift.aerialway|title }}</small>
                         </div>
                         <span class="badge bg-success">{{ lift_data.total_rides }} rides</span>
@@ -215,10 +215,10 @@
     <div class="col-12 col-xl-6">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-circle me-2 text-warning"></i>
             Still to Explore ({{ not_ridden_lifts|length }})
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           {% if not_ridden_lifts %}
@@ -229,7 +229,7 @@
                     <div class="card-body p-3">
                       <div class="d-flex justify-content-between align-items-center">
                         <div>
-                          <h6 class="mb-1 fw-bold">{{ lift.name }}</h6>
+                          <h3 class="h6 mb-1 fw-bold">{{ lift.name }}</h3>
                           <small class="text-muted">{{ lift.aerialway|title }}</small>
                         </div>
                         <span class="badge bg-warning text-dark">
@@ -244,7 +244,7 @@
           {% else %}
             <div class="text-center text-success py-4">
               <i class="bi bi-trophy display-4 mb-3"></i>
-              <h4 class="mb-3">Congratulations! 🎉</h4>
+              <h3 class="h4 mb-3">Congratulations! 🎉</h3>
               <p class="mb-0">You've ridden all available lifts in this ski area!</p>
             </div>
           {% endif %}
@@ -257,10 +257,10 @@
     <div class="col-12">
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-transparent border-0 pb-0">
-          <h5 class="fw-bold mb-3">
+          <h2 class="h5 fw-bold mb-3">
             <i class="bi bi-clock-history me-2 text-info"></i>
             Recent Activities at {{ ski_area.name }}
-          </h5>
+          </h2>
         </div>
         <div class="card-body">
           <div class="row g-3">
@@ -270,13 +270,13 @@
                   <div class="card-body p-3">
                     <div class="d-flex justify-content-between align-items-start mb-2">
                       <div>
-                        <h6 class="mb-1 fw-bold">{{ activity.name }}</h6>
+                        <h3 class="h6 mb-1 fw-bold">{{ activity.name }}</h3>
                         {% load tz %}
                         {% timezone activity.timezone %}
                         <small class="text-muted">{{ activity.start_time|date:"DATE_FORMAT" }}</small>
                         {% endtimezone %}
                       </div>
-                      <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary">
+                      <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}">
                         <i class="bi bi-eye"></i>
                       </a>
                     </div>
@@ -308,15 +308,15 @@
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content">
       <div class="modal-header border-0">
-        <h5 class="modal-title fw-bold" id="liftTypesInfoModalLabel">
+        <h2 class="h5 modal-title fw-bold" id="liftTypesInfoModalLabel">
           <i class="bi bi-info-circle me-2 text-info"></i>
           About Lift Types
-        </h5>
+        </h2>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
         <div class="mb-4">
-          <h6 class="fw-bold mb-2">Completeness calculation</h6>
+          <h3 class="h6 fw-bold mb-2">Completeness calculation</h3>
           <p class="text-muted mb-0">
             Your lift completeness percentage is calculated based on all available lift types in this ski area.
             This includes chairlifts, gondolas, funiculars, surface lifts, and other aerial transportation. The type of lift is determined by the <code>aerialway</code> tag in OpenStreetMap. If a lift does not have the correct type, I encourage you to contribute to OpenStreetMap and add or correct the <code>aerialway</code> tag for better data quality.
@@ -327,7 +327,7 @@
           <div class="d-flex align-items-start">
             <i class="bi bi-lightbulb me-2 text-info mt-1"></i>
             <div>
-              <h6 class="fw-bold mb-2">Adding filters</h6>
+              <h3 class="h6 fw-bold mb-2">Adding filters</h3>
               <p class="mb-2">
                 You can exclude specific lift types from your completeness calculations in your profile preferences.
                 For example, if you prefer to skip surface lifts such as platter lifts, magic carpets or rope tows, you can exclude them in your preferences.
