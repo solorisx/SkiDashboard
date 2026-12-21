@@ -12,7 +12,12 @@ from ..models import PisteRide, Activity
 from ..utils.completeness import calculate_ski_area_piste_completeness, get_available_pistes_in_ski_area
 from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import get_seasons
-from core.premium import filter_seasons_for_user, premium_season_required
+from core.premium import (
+    filter_seasons_for_user,
+    get_current_season_label,
+    is_premium_user,
+    premium_season_required,
+)
 from osm.models import SkiArea, Piste
 
 logger = logging.getLogger(__name__)
@@ -403,8 +408,13 @@ def reload_ski_area_piste_completeness(request, ski_area_id):
     try:
         ski_area = SkiArea.objects.get(id=ski_area_id)
 
-        # Get season from request if provided
+        # Get season from request if provided; free users are limited to the current season
         season = request.GET.get("season")
+        if not is_premium_user(request.user):
+            current_season = get_current_season_label(request.user)
+            if season and season != current_season:
+                return JsonResponse({"error": "Premium required for past seasons"}, status=403)
+            season = current_season
 
         # Clear cache for this ski area piste completeness
         cache_key = f"piste_completeness_{request.user.id}_{ski_area.id}"

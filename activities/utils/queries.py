@@ -7,7 +7,7 @@ def get_filter_query(request, season):
     filter_query = Q()
 
     if season:
-        start_date, end_date = parse_season_string(season)
+        start_date, end_date = parse_season_string(season, request.user)
         filter_query = Q(timestamp__range=(start_date, end_date))
 
     return filter_query

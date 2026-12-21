@@ -9,6 +9,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from core.premium import is_premium_user
 from core.ratelimit import hit, wait_text
 from cost.models import SeasonPass
 from osm.models import SkiArea
@@ -37,6 +38,8 @@ def season_stats(request):
     # Get season from query parameter
     season_param = request.GET.get("season", "current")
     current = season_param == "current"
+    if not current and not is_premium_user(request.user):
+        return JsonResponse({"error": "Premium required for past seasons"}, status=403)
 
     # Calculate season dates
     season_start, season_end = get_season_dates(current, user=request.user)

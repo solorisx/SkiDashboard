@@ -10,10 +10,12 @@
         <i class="bi bi-snow2 me-1"></i>Filter by season:
       </span>
       <div class="btn-group" role="group" aria-label="Season filter">
+        {% if user_is_premium %}
         <a href="{% url 'lift_ride_list_season_all' %}{% if sort_by %}?sort={{ sort_by }}{% endif %}" 
            class="btn {% if not selected_season %}btn-primary{% else %}btn-outline-primary{% endif %}">
           <i class="bi bi-calendar-range me-1"></i>All Seasons
         </a>
+        {% endif %}
         {% for season in seasons %}
           <a href="{% url 'lift_ride_list_season' season=season %}{% if sort_by %}?sort={{ sort_by }}{% endif %}" 
              class="btn {% if selected_season == season %}btn-primary{% else %}btn-outline-primary{% endif %}">
