@@ -208,6 +208,17 @@ class ActivityParserTestCase(TestCase):
                 self.assertEqual(result, mock_replacement)
                 mock_get.assert_called_once_with(way__osm_id=20011874)
 
+    def test_apply_exceptions_lift_without_way(self):
+        """A lift without an OSM way is returned unchanged"""
+        aerialway = Aerialway.objects.create(
+            way=None,
+            geom=LineString([self.test_point_1, self.test_point_2]),
+            aerialway="chairlift",
+            name="Manual Lift",
+        )
+
+        self.assertIs(self.parser.apply_exceptions(aerialway), aerialway)
+
 
 class GraphBuildingTestCase(TestCase):
 

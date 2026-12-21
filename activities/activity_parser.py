@@ -240,7 +240,7 @@ class ActivityParser:
     def apply_exceptions(self, aerialway: Aerialway) -> Aerialway:
 
         # replace Parsennhüttenbahn with Totalp - next to each other
-        if aerialway.way.osm_id == 29258980:
+        if aerialway.way and aerialway.way.osm_id == 29258980:
             return Aerialway.objects.get(way__osm_id=20011874)
 
         return aerialway
