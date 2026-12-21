@@ -1,6 +1,6 @@
 # ADR-0001: Source-agnostic activity model
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Milestone:** 2.0 · P2 Source-agnostic model
 - **Issues:** slopelog-planning #34, #35, #36, #38, #109
