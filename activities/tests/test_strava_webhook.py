@@ -63,10 +63,14 @@ class WebhookBase(TestCase):
         self.other.socialaccount_set.create(provider="strava", uid="222")
         patcher_sync = mock.patch("activities.views.webhook.sync_strava_activity_task")
         patcher_delete = mock.patch("activities.views.webhook.delete_strava_activity_task")
+        patcher_deauth = mock.patch("activities.views.webhook.handle_strava_deauthorization_task")
+        patcher_remove = mock.patch("activities.views.webhook.remove_non_ski_activity_task")
         self.sync = patcher_sync.start()
         self.delete = patcher_delete.start()
-        self.addCleanup(patcher_sync.stop)
-        self.addCleanup(patcher_delete.stop)
+        self.deauth = patcher_deauth.start()
+        self.remove = patcher_remove.start()
+        for patcher in (patcher_sync, patcher_delete, patcher_deauth, patcher_remove):
+            self.addCleanup(patcher.stop)
 
     def post(self, payload, url=URL, **extra):
         body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
@@ -75,6 +79,8 @@ class WebhookBase(TestCase):
     def assert_no_side_effects(self):
         self.sync.apply_async.assert_not_called()
         self.delete.apply_async.assert_not_called()
+        self.deauth.apply_async.assert_not_called()
+        self.remove.apply_async.assert_not_called()
 
     def post_rejected(self, payload, status, **extra):
         with self.assertNumQueries(0):
@@ -173,15 +179,91 @@ class AcceptedEventTests(WebhookBase):
         self.assertEqual(self.post(ev).status_code, 200)
         self.assertEqual(self.sync.apply_async.call_count, 2)
 
-    def test_athlete_and_update_events_have_no_side_effects(self):
+    def test_irrelevant_athlete_and_update_events_have_no_side_effects(self):
         self.make_activity(self.owner, 999)
-        for ev in (event(object_type="athlete"), event(aspect_type="update")):
+        for ev in (
+            event(object_type="athlete", aspect_type="update", object_id=111, updates={"authorized": "true"}),
+            event(object_type="athlete", aspect_type="update", object_id=111, updates={"authorized": False}),
+            event(object_type="athlete", aspect_type="update", object_id=111, updates={}),
+            event(object_type="athlete", aspect_type="create"),
+            event(aspect_type="update", updates={"private": "true"}),
+            event(aspect_type="update", updates={"title": "New title"}),
+            event(aspect_type="update", updates={}),
+            event(aspect_type="update", updates={"type": 5}),
+        ):
             self.assertEqual(self.post(ev).status_code, 200)
         self.assert_no_side_effects()
 
     def test_unknown_owner_is_acknowledged(self):
         self.assertEqual(self.post(event(owner_id=333)).status_code, 200)
         self.assert_no_side_effects()
+
+
+class DeauthorizationEventTests(WebhookBase):
+    def deauth_event(self, **overrides):
+        return event(
+            object_type="athlete", aspect_type="update", object_id=111, updates={"authorized": "false"}, **overrides
+        )
+
+    def test_deauthorization_is_queued_for_the_owner(self):
+        self.assertEqual(self.post(self.deauth_event()).status_code, 200)
+        self.deauth.apply_async.assert_called_once()
+        self.assertEqual(self.deauth.apply_async.call_args.kwargs["args"], (self.owner.id, 111))
+        self.sync.apply_async.assert_not_called()
+        self.delete.apply_async.assert_not_called()
+
+    def test_deauthorization_for_unknown_owner_is_ignored(self):
+        self.assertEqual(self.post(self.deauth_event(owner_id=333)).status_code, 200)
+        self.assert_no_side_effects()
+
+    def test_deauthorization_with_unsigned_forged_owner_only_queues_a_check(self):
+        # The task re-confirms with Strava; the webhook itself changes no data.
+        self.post(self.deauth_event(owner_id=222))
+        self.assertEqual(self.deauth.apply_async.call_args.kwargs["args"], (self.other.id, 222))
+        self.assertTrue(self.other.socialaccount_set.filter(provider="strava").exists())
+
+
+class ActivityUpdateEventTests(WebhookBase):
+    def test_type_change_to_non_ski_queues_removal_for_existing_activity(self):
+        self.make_activity(self.owner, 999)
+        self.assertEqual(self.post(event(aspect_type="update", updates={"type": "Run"})).status_code, 200)
+        self.remove.apply_async.assert_called_once()
+        self.assertEqual(self.remove.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
+        self.sync.apply_async.assert_not_called()
+
+    def test_type_change_to_non_ski_without_local_activity_is_ignored(self):
+        self.assertEqual(self.post(event(aspect_type="update", updates={"type": "Run"})).status_code, 200)
+        self.assert_no_side_effects()
+
+    def test_type_change_to_ski_imports_missing_activity(self):
+        self.assertEqual(self.post(event(aspect_type="update", updates={"type": "AlpineSki"})).status_code, 200)
+        self.sync.apply_async.assert_called_once()
+        self.assertEqual(self.sync.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
+        self.remove.apply_async.assert_not_called()
+
+    def test_type_change_to_ski_for_existing_activity_is_ignored(self):
+        self.make_activity(self.owner, 999)
+        self.post(event(aspect_type="update", updates={"type": "AlpineSki"}))
+        self.assert_no_side_effects()
+
+    def test_type_takes_precedence_over_private(self):
+        self.make_activity(self.owner, 999)
+        self.post(event(aspect_type="update", updates={"type": "Run", "private": "true"}))
+        self.remove.apply_async.assert_called_once()
+
+    def test_updates_in_the_same_second_are_both_queued(self):
+        self.make_activity(self.owner, 999)
+        now = int(time.time())
+        self.post(event(aspect_type="update", event_time=now, updates={"type": "Run"}))
+        self.post(event(aspect_type="update", event_time=now, updates={"type": "Ride"}))
+        self.assertEqual(self.remove.apply_async.call_count, 2)
+
+    def test_redelivery_of_an_update_is_queued_once(self):
+        self.make_activity(self.owner, 999)
+        ev = event(aspect_type="update", updates={"type": "Run"})
+        self.post(ev)
+        self.post(ev)
+        self.remove.apply_async.assert_called_once()
 
 
 class RoutingTests(WebhookBase):
