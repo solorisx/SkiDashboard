@@ -1,3 +1,7 @@
+from datetime import datetime, timedelta
+from typing import Optional
+
+from django.db import connection
 from django.utils import timezone
 
 from activities.models import Activity, ActivitySource
@@ -61,3 +65,38 @@ def ensure_source(activity: Activity, provider: str, external_id: str, canonical
         source.canonical = not ActivitySource.objects.filter(activity=activity, canonical=True).exists()
     source.save()
     return source
+
+
+# First key of the two-key advisory lock; the second is the user id.
+USER_IMPORT_LOCK_NAMESPACE = 0x53494D50  # "SIMP"
+MIN_OVERLAP_RATIO = 0.5
+# Activity.timestamp can differ from start_time, and a long recording may start well before the new span
+OVERLAP_PREFILTER_MARGIN = timedelta(days=2)
+
+
+def lock_user_imports(user_id: int) -> None:
+    """Serialize imports of one user until the current transaction ends. Call inside ``transaction.atomic()``."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user_id])
+
+
+def find_overlapping_activity(user, start: datetime, end: datetime, provider: str) -> Optional[Activity]:
+    """The user's activity, without a ``provider`` source yet, that a ``[start, end]`` import duplicates (ADR-0001 §3).
+
+    A match needs an intersection of at least half the shorter span; zero-length spans never match. The largest
+    intersection wins, then the lowest id. For ``strava``, activities with a ``strava_id`` are skipped instead,
+    so one activity can hold several non-canonical Strava sources.
+    """
+    candidates = Activity.objects.filter(user=user, timestamp__gte=start - OVERLAP_PREFILTER_MARGIN, timestamp__lte=end)
+    if provider == ActivitySource.Provider.STRAVA:
+        candidates = candidates.filter(strava_id__isnull=True)
+    else:
+        candidates = candidates.exclude(sources__provider=provider)
+
+    best_id, best_overlap = None, timedelta(0)
+    for pk, other_start, elapsed in candidates.order_by("pk").values_list("pk", "start_time", "total_elapsed_time"):
+        shorter = min(end - start, elapsed)
+        overlap = min(end, other_start + elapsed) - max(start, other_start)
+        if shorter > timedelta(0) and overlap >= shorter * MIN_OVERLAP_RATIO and overlap > best_overlap:
+            best_id, best_overlap = pk, overlap
+    return Activity.objects.get(pk=best_id) if best_id is not None else None
