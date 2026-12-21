@@ -1,0 +1,20 @@
+# gitleaks config for the CI "Secret scan" job and for local runs (see docs/dev-guide.md).
+# Each entry: exact path + regex + one-line reason the value is not a secret. Keep it narrow.
+title = "SlopeLog gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "badge sort_key ordering strings (e.g. 100_lifts_5_day), not credentials"
+targetRules = ["generic-api-key"]
+paths = ['''^activities/badges\.py$''']
+regexTarget = "line"
+regexes = ['''sort_key["']?\s*[:=]\s*["'][0-9]+_[a-z0-9_]+["']''']
+
+[[allowlists]]
+description = "fake signup passwords in unit tests (form-field test data)"
+targetRules = ["generic-api-key"]
+paths = ['''^core/tests\.py$''']
+regexTarget = "line"
+regexes = ['''"password[12]"\s*:\s*"S3cure-pass-123"''']

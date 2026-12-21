@@ -437,6 +437,7 @@ ENABLE_SILK=True  # in .env
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
 | Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) |
 | Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test` against a PostGIS 16-3.4 service |
+| Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code |
 
 Run the same checks locally before pushing:
 
@@ -444,6 +445,8 @@ Run the same checks locally before pushing:
 python3 -m pip install -r requirements-dev.txt
 ruff check . && black --check .
 pip-audit -r requirements.txt
+# optional, needs the gitleaks binary (v8.19+): scan the working tree and the full history
+gitleaks dir . --redact && gitleaks git --redact --log-opts="--all" .
 ```
 
 The 3 checks are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
