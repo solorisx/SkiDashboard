@@ -28,14 +28,10 @@
   function initElevationChart() {
     var lapData = pageData.lapChartData;
     var ctx = document.getElementById('elevationChart');
-    if (!ctx || !lapData || !lapData.length || typeof Chart === 'undefined') return;
+    if (!ctx || !lapData || !lapData.length || typeof Chart === 'undefined' || !window.SlopelogCharts) return;
 
     var hasDescent = lapData.some(function (d) { return d.descent; });
     if (!hasDescent) return;
-
-    var isDark = document.documentElement.classList.contains('dark');
-    var gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)';
-    var tickColor = isDark ? '#94a3b8' : '#64748b';
 
     var labels = lapData.map(function (d) { return 'Lap ' + d.lap; });
     var descents = lapData.map(function (d) { return d.descent || 0; });
@@ -46,8 +42,6 @@
       {
         label: 'Descent (m)',
         data: descents,
-        backgroundColor: 'rgba(14,165,233,0.55)',
-        borderColor: '#0ea5e9',
         borderWidth: 1.5,
         borderRadius: 5,
         type: 'bar',
@@ -59,35 +53,32 @@
       datasets.push({
         label: 'Max speed (km/h)',
         data: maxSpeeds,
-        borderColor: '#f59e0b',
         backgroundColor: 'transparent',
         borderWidth: 2,
         type: 'line',
         yAxisID: 'y2',
         tension: 0.3,
         pointRadius: 3,
-        pointBackgroundColor: '#f59e0b',
       });
     }
 
     var scales = {
-      x: { grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
+      x: { grid: { display: false }, ticks: { font: { size: 11 } } },
       y: {
-        grid: { color: gridColor },
-        ticks: { color: tickColor, font: { size: 11 } },
-        title: { display: true, text: 'Descent (m)', color: tickColor, font: { size: 10 } },
+        ticks: { font: { size: 11 } },
+        title: { display: true, text: 'Descent (m)', font: { size: 11 } },
       },
     };
     if (hasSpeed) {
       scales.y2 = {
         position: 'right',
         grid: { display: false },
-        ticks: { color: '#f59e0b', font: { size: 11 } },
-        title: { display: true, text: 'Speed (km/h)', color: '#f59e0b', font: { size: 10 } },
+        ticks: { font: { size: 11 } },
+        title: { display: true, text: 'Speed (km/h)', font: { size: 11 } },
       };
     }
 
-    new Chart(ctx, {
+    var chart = new Chart(ctx, {
       data: { labels: labels, datasets: datasets },
       options: {
         responsive: true,
@@ -95,7 +86,7 @@
         plugins: {
           legend: {
             display: hasSpeed,
-            labels: { color: tickColor, font: { size: 11 } },
+            labels: { font: { size: 11 } },
           },
           tooltip: {
             callbacks: {
@@ -110,6 +101,25 @@
         scales: scales,
       },
     });
+
+    SlopelogCharts.register(chart, function (c, theme) {
+      var bars = c.data.datasets[0];
+      bars.backgroundColor = theme.colors[0];
+      bars.borderColor = theme.primaryOutline;
+      var line = c.data.datasets[1];
+      if (line) {
+        line.borderColor = theme.colors[3];
+        line.pointBackgroundColor = theme.colors[3];
+      }
+      var s = c.options.scales;
+      [s.x, s.y, s.y2].forEach(function (axis) {
+        if (!axis) return;
+        axis.ticks.color = theme.muted;
+        if (axis.title) axis.title.color = theme.muted;
+      });
+      s.y.grid.color = theme.grid;
+      c.options.plugins.legend.labels.color = theme.text;
+    });
   }
 
   // ---- Map ----
@@ -122,13 +132,15 @@
       touchZoom: true,
       boxZoom: true,
       keyboard: true,
+      zoomAnimation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     }).setView([pageData.centroid.lat, pageData.centroid.lng], 13);
 
     SlopelogMap.addBaseLayer(map);
 
     var trackLayer = L.geoJSON(pageData.geojson, {
       style: {
-        color: '#0d6efd',
+        // Tiles stay light in both themes, so this token is the same dark blue in both.
+        color: getComputedStyle(document.documentElement).getPropertyValue('--sl-btn-primary-bg').trim(),
         weight: 4,
         opacity: 0.8,
         lineCap: 'round',
@@ -155,10 +167,10 @@
         var totalLifts = Number(data.total_lifts_available) || 0;
         var newLifts = Number(data.new_lifts_discovered) || 0;
 
-        var badgeClass = 'secondary';
+        var badgeClass = 'body-secondary';
         if (percentage >= 75) badgeClass = 'success';
         else if (percentage >= 50) badgeClass = 'warning';
-        else if (percentage >= 25) badgeClass = 'info';
+        else if (percentage >= 25) badgeClass = 'primary';
 
         var badgeIcon = 'pie-chart';
         if (percentage >= 75) badgeIcon = 'trophy';
@@ -166,12 +178,12 @@
 
         // Only numbers and fixed class names are interpolated here.
         card.innerHTML =
-          '<a class="text-decoration-none d-flex flex-column align-items-center justify-content-center h-100 text-center">' +
-          '<i class="bi bi-' + badgeIcon + ' display-4 text-' + badgeClass + ' mb-2"></i>' +
-          '<h3 class="fw-bold text-' + badgeClass + ' mb-1">' + percentage + '%</h3>' +
-          '<small class="text-muted fw-medium">Area Completeness</small>' +
-          '<div class="text-muted small mt-1">' + liftsUsed + ' / ' + totalLifts + ' lifts used</div>' +
-          (newLifts > 0 ? '<div class="badge bg-success text-white small mt-1">+' + newLifts + ' new!</div>' : '') +
+          '<a class="ad-area-summary">' +
+          '<i class="bi bi-' + badgeIcon + ' fs-4 text-' + badgeClass + '" aria-hidden="true"></i>' +
+          '<span class="ad-area-percentage">' + percentage + '%</span>' +
+          '<span class="ad-strong">Area Completeness</span>' +
+          '<span class="ad-muted">' + liftsUsed + ' / ' + totalLifts + ' lifts used</span>' +
+          (newLifts > 0 ? '<span class="badge bg-success">+' + newLifts + ' new!</span>' : '') +
           '</a>';
         if (urls.skiAreaCompleteness) {
           card.querySelector('a').setAttribute('href', urls.skiAreaCompleteness);
@@ -180,10 +192,9 @@
       .catch(function (error) {
         console.error('Error loading completeness:', error);
         card.innerHTML =
-          '<div class="d-flex flex-column align-items-center justify-content-center h-100 text-center">' +
-          '<i class="bi bi-exclamation-triangle display-4 text-muted mb-2"></i>' +
-          '<h3 class="fw-bold text-muted mb-1">--</h3>' +
-          '<small class="text-muted fw-medium">Completeness unavailable</small>' +
+          '<div class="ad-area-summary">' +
+          '<i class="bi bi-exclamation-triangle" aria-hidden="true"></i>' +
+          '<span class="ad-muted">Completeness unavailable</span>' +
           '</div>';
       });
   }
@@ -272,7 +283,10 @@
     document.getElementById('editLiftSelect').value = btn.dataset.aerialwayId;
     document.getElementById('editDirectionSelect').value = btn.dataset.uphill;
     document.getElementById('editTimestampInput').value = btn.dataset.timestamp;
-    new bootstrap.Modal(document.getElementById('editLiftRideModal')).show();
+    var modal = document.getElementById('editLiftRideModal');
+    // Return focus to the row's button when the dialog closes.
+    modal.addEventListener('hidden.bs.modal', function () { btn.focus(); }, { once: true });
+    bootstrap.Modal.getOrCreateInstance(modal).show();
   };
 
   window.saveLiftRide = async function () {
@@ -468,29 +482,37 @@
     var input = document.createElement('input');
     input.type = 'text';
     input.value = currentTitle;
-    input.className = 'form-control form-control-sm';
-    input.style.fontSize = titleElement.style.fontSize || '1.5rem';
-    input.style.fontWeight = '700';
+    input.className = 'form-control ad-title-input';
+    input.setAttribute('aria-label', 'Activity name');
     input.maxLength = 100;
 
     var btnContainer = document.createElement('div');
     btnContainer.className = 'd-flex gap-1';
 
     var saveBtn = document.createElement('button');
-    saveBtn.className = 'btn btn-sm btn-success';
-    saveBtn.innerHTML = '<i class="bi bi-check"></i>';
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn btn-success ad-icon-btn';
+    saveBtn.innerHTML = '<i class="bi bi-check" aria-hidden="true"></i>';
     saveBtn.title = 'Save';
+    saveBtn.setAttribute('aria-label', 'Save name');
 
     var cancelBtn = document.createElement('button');
-    cancelBtn.className = 'btn btn-sm btn-secondary';
-    cancelBtn.innerHTML = '<i class="bi bi-x"></i>';
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn-secondary ad-icon-btn';
+    cancelBtn.innerHTML = '<i class="bi bi-x" aria-hidden="true"></i>';
     cancelBtn.title = 'Cancel';
+    cancelBtn.setAttribute('aria-label', 'Cancel renaming');
 
     btnContainer.appendChild(saveBtn);
     btnContainer.appendChild(cancelBtn);
 
     var container = titleElement.parentElement;
     container.innerHTML = '';
+    // Keep a page heading while the visible one is swapped for the input.
+    var hiddenHeading = document.createElement('h1');
+    hiddenHeading.className = 'visually-hidden';
+    hiddenHeading.textContent = currentTitle;
+    container.appendChild(hiddenHeading);
     container.appendChild(input);
     container.appendChild(btnContainer);
     input.focus();
@@ -499,11 +521,12 @@
     function renderTitle(text) {
       container.innerHTML = '';
       var h1 = document.createElement('h1');
-      h1.className = 'activity-title text-dark mb-0';
+      h1.className = 'activity-title mb-0';
       h1.id = 'activityTitle';
       h1.textContent = text;
       container.appendChild(h1);
       container.appendChild(editBtn);
+      editBtn.focus();
     }
 
     function cancelEdit() { renderTitle(currentTitle); }

@@ -12,8 +12,9 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from activities.models import Activity, Lap
+from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide
 from core.models import UserProfile
+from osm.models import Aerialway, Piste, SkiArea, Way
 
 EVIL_NAME = "</script><script>alert(1)</script>"
 DATA_ID = "activity-detail-data"
@@ -94,7 +95,6 @@ class ActivityDetailPageTests(TestCase):
         content = html[html.index('id="%s"' % DATA_ID) - 200 :]
         self.assertNotIn("<style", content)
         self.assertIn("js/pages/activity-detail.js", html)
-        # The stylesheet link lives in the extra_head block (not rendered by base.html today, as before).
         template = (Path(settings.BASE_DIR) / "core/templates/activities/activity_detail.html").read_text()
         self.assertIn("css/pages/activity-detail.css", template)
         self.assertNotIn("<style", template)
@@ -198,3 +198,140 @@ class ActivityDetailStaticFilesTests(TestCase):
         self.assertNotIn("<style", css)
         self.assertIn(".sticky-header", css)
         self.assertIn(".stats-card-label", css)
+
+
+HOSTILE = '"><img src=x onerror=alert(1)>'
+HEX = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b")
+STYLE_ATTR = re.compile(r'style="([^"]*)"')
+
+
+def make_piste(osm_id, difficulty, name=None):
+    way = Way.objects.create(osm_id=osm_id)
+    track = LineString((7.1, 46.5), (7.1, 46.52), srid=4326)
+    return Piste.objects.create(way=way, geom=track, name=name, piste_difficulty=difficulty, piste_type="downhill")
+
+
+class ActivityDetailRedesignTests(TestCase):
+    TEMPLATE = Path(settings.BASE_DIR) / "core" / "templates" / "activities" / "activity_detail.html"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user("carol", "carol@example.com", "pw")
+        UserProfile.objects.create(user=cls.user, profile_confirmed=True)
+        cls.area = SkiArea.objects.create(osm_id=9001, name="Test Area")
+        cls.activity = make_activity(cls.user, 9101, name="Ski day")
+        Activity.objects.filter(pk=cls.activity.pk).update(ski_area=cls.area, total_descent=840)
+        start = datetime(2025, 1, 15, 12, 0, tzinfo=dt_timezone.utc)
+        cls.lap = make_lap(cls.activity, 1, start)
+        cls.lift = Aerialway.objects.create(aerialway="chair_lift", name=HOSTILE)
+        LiftRide.objects.create(lap=cls.lap, aerialway=cls.lift, uphill=True, timestamp=start)
+        difficulties = ["novice", "easy", "intermediate", "advanced", "expert", "freeride", None]
+        for index, difficulty in enumerate(difficulties):
+            name = HOSTILE if difficulty is None else None
+            PisteRide.objects.create(lap=cls.lap, piste=make_piste(9200 + index, difficulty, name), timestamp=start)
+        badge = Badge.objects.create(natural_key="t-gold", name="Test Badge", description="d", rarity="gold")
+        ActivityBadge.objects.create(activity=cls.activity, badge=badge, achieved_on=start)
+
+    def render(self, activity=None):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("activity_detail", args=[(activity or self.activity).id]))
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def own_markup(self):
+        """The page's own markup, without the layout around it."""
+        html = self.render()
+        return html[html.index('<div class="ad-page">') : html.index('<script id="%s"' % DATA_ID)]
+
+    def test_no_hex_colour_styles_or_fixed_theme_utilities(self):
+        markup = self.own_markup()
+        template = self.TEMPLATE.read_text()
+        for source in (markup, template):
+            for value in STYLE_ATTR.findall(source):
+                self.assertNotRegex(value, r"color|background|border|#|rgb|hsl|height: *400px")
+            for utility in ("text-dark", "bg-white", "bg-light"):
+                self.assertNotIn(utility, source)
+        self.assertIsNone(re.search(r"(?<!&)%s" % HEX.pattern, template.replace('"#addLiftRideModal"', "")))
+
+    def test_static_files_use_tokens_only(self):
+        css = ActivityDetailStaticFilesTests.CSS.read_text()
+        js = ActivityDetailStaticFilesTests.JS.read_text()
+        for source in (css, js):
+            self.assertIsNone(HEX.search(source))
+            self.assertNotIn("rgb", source)
+        self.assertNotIn("classList.contains('dark')", js)
+        self.assertIn("var(--sl-", css)
+        self.assertIn("SlopelogCharts.register(", js)
+
+    def test_hover_rules_are_gated_and_motion_is_reduced(self):
+        css = ActivityDetailStaticFilesTests.CSS.read_text()
+        outside = re.sub(r"@media \(hover: hover\) \{.*?\n\}", "", css, flags=re.S)
+        self.assertNotIn(":hover", outside)
+        self.assertIn("prefers-reduced-motion: reduce", css)
+
+    def test_one_h1_and_section_headings(self):
+        html = self.render()
+        self.assertEqual(len(re.findall(r"<h1\b", html)), 1)
+        headings = re.findall(r"<h2[^>]*>(?:<i[^>]*></i>)?([^<]+)</h2>", html)
+        for heading in ("Activity track", "Elevation profile by lap", "Laps", "Lift rides", "Piste rides"):
+            self.assertIn(heading, headings)
+        self.assertIn("Badges earned", headings)
+
+    def test_key_facts_come_first(self):
+        markup = self.own_markup()
+        key = markup[markup.index('class="ad-key-stats"') : markup.index('class="ad-more-stats"')]
+        self.assertEqual(re.findall(r"<dt[^>]*>([^<]+)</dt>", key), ["Total descent", "Distance", "Lift rides", "Runs"])
+        self.assertLess(markup.index("activityTitle"), markup.index("ad-key-stats"))
+        self.assertLess(markup.index("Test Area"), markup.index("ad-key-stats"))
+
+    def test_difficulty_has_text_labels_and_token_colours(self):
+        markup = self.own_markup()
+        css = ActivityDetailStaticFilesTests.CSS.read_text()
+        labels = re.findall(r'class="ad-diff-mark" aria-hidden="true"></span>([^<]+?)\s*</span>', markup)
+        self.assertEqual(
+            sorted(labels), ["Advanced", "Easy", "Expert", "Freeride", "Intermediate", "Novice", "Unknown"]
+        )
+        for level in ("novice", "easy", "intermediate", "advanced", "expert", "freeride"):
+            self.assertIn("var(--sl-diff-%s)" % level, css)
+
+    def test_chart_has_role_label_and_summary(self):
+        markup = self.own_markup()
+        canvas = re.search(r'<canvas id="elevationChart" role="img"\s+aria-label="([^"]+)"', markup)
+        self.assertIsNotNone(canvas)
+        self.assertIn("1 lap, max descent 120 metres", canvas.group(1))
+        self.assertIn("1 lap. Max descent 120 m (lap 1).", markup)
+
+    def test_icon_only_buttons_are_labelled_and_modals_fullscreen_on_phones(self):
+        markup = self.own_markup()
+        icon_only = re.findall(r"<(?:button|a)\b([^>]*)>\s*<i [^>]*></i>\s*</(?:button|a)>", markup)
+        self.assertGreater(len(icon_only), 5)
+        for attrs in icon_only:
+            self.assertIn("aria-label=", attrs)
+        self.assertEqual(markup.count("modal-fullscreen-sm-down"), 2)
+        self.assertEqual(markup.count('id="moreActionsBtn"'), 1)
+
+    def test_completeness_link_is_kept(self):
+        url = reverse("ski_area_piste_completeness_detail", args=[self.area.id])
+        self.assertIn('href="%s"' % url, self.own_markup())
+
+    def test_user_strings_are_escaped(self):
+        html = self.render()
+        self.assertNotIn(HOSTILE, html)
+        self.assertIn("&quot;&gt;&lt;img src=x onerror=alert(1)&gt;", html)
+
+    def test_staff_map_link_is_staff_only(self):
+        url = reverse("activity_map_view", args=[self.activity.id])
+        self.assertNotIn(url, self.render())
+        self.user.is_staff = True
+        self.user.save()
+        self.assertIn(url, self.render())
+
+    def test_renders_without_laps_rides_ski_area_or_heart_rate(self):
+        bare = make_activity(self.user, 9102)
+        html = self.render(bare)
+        for text in ("No laps recorded", "No lift rides recorded", "No piste rides recorded"):
+            self.assertIn(text, html)
+        self.assertNotIn('id="elevationChart"', html)
+        self.assertNotIn("header-badge", html)
+        self.assertNotIn("completeness-%s" % bare.id, html)
+        self.assertNotIn("heart rate</dt>", html)
