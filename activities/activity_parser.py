@@ -25,6 +25,7 @@ import numpy as np
 from .utils import get_turning_points, completeness
 from .badges import assign_badges
 from .sources import ensure_source
+from .ingest.track import Track, track_to_streams
 from cost.prices import get_daypass_price
 from cost.seasonpass import has_seasonpass
 
@@ -1075,6 +1076,123 @@ class ActivityParser:
             logger.error(f"Error parsing Strava activity {activity_id}: {str(e)}", exc_info=True, stack_info=True)
             raise
 
+    def _find_ski_area(self, start_point: Point, reference: str) -> Optional[SkiArea]:
+        """Ski area at the start point, else the one related to the nearest lift."""
+        start_lift = self.get_closest_aerialway(start_point, in_ski_area=True, max_distance=2000)
+        ski_area = self.get_ski_area(start_point)
+
+        if not ski_area and start_lift:
+            logger.warning(f"No ski area found for activity: {reference}, searching relations")
+            ski_area = SkiArea.objects.filter(ways=start_lift.way).first()
+            logger.debug(f"Found ski area from relation: {ski_area}")
+        return ski_area
+
+    @transaction.atomic
+    def process_track(
+        self,
+        user: User,
+        track: Track,
+        activity: Optional[Activity] = None,
+        final: bool = True,
+        force: bool = False,
+        notify: Optional[bool] = None,
+    ) -> Activity:
+        """Build (or, with ``activity``, reprocess) an Activity from a Track. No Strava calls.
+
+        ``final=False`` (live recording) skips badges and the summary email. ``notify`` controls the email on a
+        final run; by default it is sent only if this call created the activity.
+        """
+        start_time = time.time()
+        if not track.external_id:
+            raise ValueError("Track has no external_id")
+        streams = track_to_streams(track)
+
+        created = activity is None
+        if not created:
+            if activity.user_id != user.id:
+                raise ValueError("Activity does not belong to this user")
+            # Lock the row so concurrent reprocessing can't interleave lap deletion and creation
+            activity = Activity.objects.select_for_update().get(pk=activity.pk)
+            if activity.manually_modified and not force:
+                return activity
+
+        fields = self._activity_fields_from_track(user, track, streams)
+        if created:
+            local_start = fields["start_time"].astimezone(self._resolve_timezone(fields["timezone"]) or pytz.UTC)
+            name = track.name or f"Ski day {local_start.date().isoformat()}"
+            activity = Activity.objects.create(
+                user=user, name=name[: Activity._meta.get_field("name").max_length], **fields
+            )
+        else:
+            activity.laps.all().delete()
+            activity.version += 1
+            for key, value in fields.items():
+                setattr(activity, key, value)
+            activity.save()
+        ensure_source(activity, track.provider, track.external_id, canonical=True)
+        self.activity = activity
+
+        self.split_activity(activity, streams)
+        # split_activity replaces the distance with the sum of the laps; keep the whole track's distance
+        activity.total_distance = fields["total_distance"]
+        self._process_lift_rides(activity, streams)
+        self._finalize_activity_processing(
+            activity, streams, was_created=created if notify is None else notify, final=final, write_back=False
+        )
+
+        activity.processing_time = timedelta(seconds=time.time() - start_time)
+        activity.processed_on = timezone.now()
+        activity.save()
+        return activity
+
+    @staticmethod
+    def _resolve_timezone(name: Optional[str]):
+        """pytz timezone for an IANA name, or None if empty or unknown."""
+        try:
+            return pytz.timezone(name) if name else None
+        except pytz.UnknownTimeZoneError:
+            return None
+
+    def _activity_fields_from_track(self, user: User, track: Track, streams: Dict[str, Any]) -> Dict[str, Any]:
+        """Activity field values (everything but user and name) derived from a track."""
+        timezone_name = track.timezone if self._resolve_timezone(track.timezone) else None
+        if not timezone_name:
+            latest = (
+                Activity.objects.filter(user=user, timezone__isnull=False)
+                .exclude(timezone="")
+                .order_by("-timestamp")
+                .first()
+            )
+            timezone_name = latest.timezone if latest else None
+
+        start_time = track.start_time.astimezone(pytz.UTC)
+        lat, lon = streams["latlng"].data[0]
+        start_point = Point(lon, lat, srid=4326)
+        distance = streams["distance"].data[-1]
+        seconds = track.duration.total_seconds()
+        speeds = [p.speed for p in track.points if p.speed is not None]
+        heart_rates = [p.heart_rate for p in track.points if p.heart_rate is not None]
+        device_name = track.device.get("creator")
+
+        return {
+            "type": "AlpineSki",
+            "start_time": start_time,
+            "timestamp": start_time,
+            "timezone": timezone_name,
+            "summary_polyline": None,
+            "polyline": None,
+            "total_elapsed_time": track.duration,
+            "total_timer_time": track.duration,
+            "total_distance": distance,
+            "avg_speed": distance / seconds if seconds else None,
+            "max_speed": max(speeds) if speeds else None,
+            "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
+            "max_heart_rate": max(heart_rates) if heart_rates else None,
+            "start_position": start_point,
+            "ski_area": self._find_ski_area(start_point, f"{track.provider}:{track.external_id}"),
+            "device_name": str(device_name)[:255] if device_name else None,
+        }
+
     def _process_strava_activity(
         self, activity, activity_streams, activity_laps, user: User, activity_id: str, update: bool
     ) -> Tuple[Activity, bool]:
@@ -1089,13 +1207,7 @@ class ActivityParser:
         lat, lon = activity_streams["latlng"].data[0]
         start_point = Point(lon, lat)
 
-        start_lift = self.get_closest_aerialway(start_point, in_ski_area=True, max_distance=2000)
-        ski_area = self.get_ski_area(start_point)
-
-        if not ski_area and start_lift:
-            logger.warning(f"No ski area found for activity: {activity_id}, searching relations")
-            ski_area = SkiArea.objects.filter(ways=start_lift.way).first()
-            logger.debug(f"Found ski area from relation: {ski_area}")
+        ski_area = self._find_ski_area(start_point, activity_id)
 
         # Create activity data structure
         logger.debug("Raw Strava activity data:")
@@ -1445,27 +1557,28 @@ class ActivityParser:
         completeness.calculate_activity_piste_completeness(activity_instance)
         self.profiler.end_operation("calculate_activity_piste_completeness")
 
-        self.profiler.start_operation("calculate_ski_area_completeness")
-        completeness.calculate_ski_area_completeness(
-            user=activity_instance.user, ski_area=activity_instance.ski_area, force_calc=True
-        )
-        self.profiler.end_operation("calculate_ski_area_completeness")
+        if activity_instance.ski_area:
+            self.profiler.start_operation("calculate_ski_area_completeness")
+            completeness.calculate_ski_area_completeness(
+                user=activity_instance.user, ski_area=activity_instance.ski_area, force_calc=True
+            )
+            self.profiler.end_operation("calculate_ski_area_completeness")
 
-        self.profiler.start_operation("calculate_ski_area_piste_completeness")
-        completeness.calculate_ski_area_piste_completeness(
-            user=activity_instance.user, ski_area=activity_instance.ski_area, force_calc=True
-        )
-        self.profiler.end_operation("calculate_ski_area_piste_completeness")
+            self.profiler.start_operation("calculate_ski_area_piste_completeness")
+            completeness.calculate_ski_area_piste_completeness(
+                user=activity_instance.user, ski_area=activity_instance.ski_area, force_calc=True
+            )
+            self.profiler.end_operation("calculate_ski_area_piste_completeness")
 
-        from .utils.seasons import get_season_for_activity
+            from .utils.seasons import get_season_for_activity
 
-        self.profiler.start_operation("calculate_ski_area_completeness")
-        season_tuple = get_season_for_activity(activity_instance)
-        season = f"{season_tuple[0]}-{season_tuple[1]}"
-        completeness.calculate_ski_area_completeness(
-            user=activity_instance.user, ski_area=activity_instance.ski_area, season=season, force_calc=True
-        )
-        self.profiler.end_operation("calculate_ski_area_completeness")
+            self.profiler.start_operation("calculate_ski_area_completeness")
+            season_tuple = get_season_for_activity(activity_instance)
+            season = f"{season_tuple[0]}-{season_tuple[1]}"
+            completeness.calculate_ski_area_completeness(
+                user=activity_instance.user, ski_area=activity_instance.ski_area, season=season, force_calc=True
+            )
+            self.profiler.end_operation("calculate_ski_area_completeness")
 
         self.profiler.end_operation("calculate_completeness")
 
@@ -1731,7 +1844,13 @@ Manage your preferences: {context['settings_url']}
             return False
 
     def _finalize_activity_processing(
-        self, activity_instance: Activity, activity_streams: Dict, was_created: bool = False
+        self,
+        activity_instance: Activity,
+        activity_streams: Dict,
+        was_created: bool = False,
+        *,
+        final: bool = True,
+        write_back: bool = True,
     ) -> None:
         """Finalize activity processing with calculations and badges.
 
@@ -1739,6 +1858,8 @@ Manage your preferences: {context['settings_url']}
             activity_instance: The activity to finalize
             activity_streams: Activity stream data
             was_created: True if this is a newly created activity (not a reprocessing)
+            final: False while the track is still incomplete; skips badges, write-back and email
+            write_back: Whether to update the Strava description
         """
         self.profiler.start_operation("finalize_activity_processing")
 
@@ -1767,26 +1888,28 @@ Manage your preferences: {context['settings_url']}
 
         self._calculate_completeness(activity_instance)
 
-        # Assign badges
-        assign_badges(activity_instance)
-        logger.info(f"Assigned badges to activity {activity_instance.id}")
+        if final:
+            # Assign badges
+            assign_badges(activity_instance)
+            logger.info(f"Assigned badges to activity {activity_instance.id}")
 
         # Update Strava description if user has opted in. A missing write scope must not abort the import:
         # this runs inside sync_strava_activity's transaction, so re-raising would roll back the whole activity.
-        try:
-            self.update_strava_description(activity_instance)
-        except StravaWritePermissionError:
-            logger.warning(
-                f"Skipped Strava description update for activity {activity_instance.id}: "
-                "token is missing activity:write_permission"
-            )
+        if final and write_back:
+            try:
+                self.update_strava_description(activity_instance)
+            except StravaWritePermissionError:
+                logger.warning(
+                    f"Skipped Strava description update for activity {activity_instance.id}: "
+                    "token is missing activity:write_permission"
+                )
 
         # Send activity summary email if user has opted in (only on initial creation)
-        if was_created:
+        if final and was_created:
             self.send_activity_summary_email(activity_instance)
             logger.info(f"Sent activity summary email for newly created activity {activity_instance.id}")
         else:
-            logger.debug(f"Skipping activity summary email for reprocessed activity {activity_instance.id}")
+            logger.debug(f"Skipping activity summary email for activity {activity_instance.id}")
 
         self.profiler.end_operation("finalize_activity_processing")
 
@@ -1815,6 +1938,22 @@ def sync_strava_activity(user: User, activity_id: str, update: bool = False) -> 
     parser = ActivityParser()
     result = parser.sync_strava_activity(user, activity_id, update)
     # Log performance summary for the main operation
+    parser.log_performance_summary()
+    return result
+
+
+@transaction.atomic
+def process_track(
+    user: User,
+    track: Track,
+    activity: Optional[Activity] = None,
+    final: bool = True,
+    force: bool = False,
+    notify: Optional[bool] = None,
+) -> Activity:
+    """Build or reprocess an activity from a Track; see ``ActivityParser.process_track``."""
+    parser = ActivityParser()
+    result = parser.process_track(user, track, activity=activity, final=final, force=force, notify=notify)
     parser.log_performance_summary()
     return result
 
