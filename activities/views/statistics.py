@@ -1,16 +1,13 @@
 import logging
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, F, OuterRef, Subquery, Sum
-from django.db.models.functions import Round
+from django.db.models import Count
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
-from django.db import models
+from django.shortcuts import redirect, render
 from collections import defaultdict
 
 from activities.models import LiftRide
-from osm.models import Aerialway, SkiArea
+from osm.models import Aerialway
 
-from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import get_season_bounds, get_seasons
 from core.premium import filter_seasons_for_user, is_premium_user, premium_season_required
 
@@ -192,76 +189,3 @@ def lift_ride_list_season(request, season=None):
     }
 
     return render(request, "liftrides/statistics_season.html", context)
-
-
-@login_required
-def activity_list_skiarea_detail(request, skiarea_id, season=None):
-    """Show detailed activity statistics for a specific ski area."""
-    skiarea = get_object_or_404(SkiArea, id=skiarea_id)
-    filter_query = get_filter_query(request, season)
-    activities = (
-        get_user_activities_base_query(request.user).filter(filter_query, ski_area=skiarea).order_by("-timestamp")
-    )
-
-    activities = activities.annotate(
-        total_distance_km=Round(F("total_distance") / 1000, 2),
-        num_distinct_lift_rides=Count("laps__lift_rides__id", distinct=True),
-    )
-
-    # Debug logging for lift rides
-    for activity in activities:
-        for lap in activity.laps.all():
-            for lift_ride in lap.lift_rides.all():
-                logger.debug(f"Lift: {lift_ride.aerialway}")
-        logger.debug(f"Activity: {activity}, {activity.num_distinct_lift_rides}")
-
-    seasons = filter_seasons_for_user(get_seasons(request.user), request.user)
-
-    # Calculate total statistics for the ski area
-    total_activities = activities.aggregate(
-        sum_descent=Sum("total_descent"),
-        total_distance_km=Sum("total_distance") / 1000,
-        total_num_laps=Count("laps"),
-        num_act=Count("id"),
-    )
-    total_activities["total_num_lift_rides"] = sum(
-        lap.lift_rides.count() for activity in activities for lap in activity.laps.all()
-    )
-
-    # Get all aerialways in the ski area
-    if skiarea.geom:
-        aerialways = Aerialway.objects.filter(station_nodes__node__geom__within=skiarea.geom).distinct()
-    else:
-        aerialways = Aerialway.objects.filter(way__in=skiarea.ways).distinct()
-
-    # Annotate aerialways with lift ride counts
-    lift_rides_count = (
-        LiftRide.objects.filter(
-            filter_query,
-            aerialway=OuterRef("pk"),
-        )
-        .values("aerialway")
-        .annotate(num_rides=Count("id"))
-        .values("num_rides")
-    )
-
-    aerialways = aerialways.annotate(num_rides=Subquery(lift_rides_count, output_field=models.IntegerField()))
-
-    num_area_rides = aerialways.count()
-    logger.debug(f"Num area rides: {num_area_rides}")
-
-    # Calculate progress for each activity
-    if num_area_rides:
-        activities = activities.annotate(
-            progress=Round(F("num_distinct_lift_rides") * 100.0 / num_area_rides, 1),
-        )
-
-    context = {
-        "skiarea": skiarea,
-        "activities": activities,
-        "total_activities": total_activities,
-        "aerialways": aerialways,
-        "seasons": seasons,
-    }
-
-    return render(request, "activities/skiarea/skiarea_detail.html", context)
