@@ -21,3 +21,5 @@ Copilot's review findings are input: confirm or reject each one, and don't repea
 Your report goes to the orchestrator, who posts the findings in the **private** planning repo and only the verdict on the public PR. So write the findings for the planning issue, and keep exploit detail out of anything meant for the PR.
 
 Report findings only, ≤2 kB, with no restated diff and no praise. Use a list. Each one gets: severity (blocker / should-fix / nit), file:line, what's wrong and a concrete failure scenario. If there are no blockers, say so plainly.
+
+Verdict `approve` only when the 3 CI checks are green on the reviewed SHA, Copilot's first review is in and no review thread is unresolved; an approve can trigger auto-merge. Otherwise say what's missing.
