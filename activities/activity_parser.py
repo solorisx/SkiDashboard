@@ -23,12 +23,11 @@ from django.core.cache import cache
 from django.db import transaction
 import numpy as np
 from .utils import get_turning_points, completeness, completeness_cache
-from .utils.seasons import local_date
 from .badges import assign_badges
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
 from .ingest.track import Track, track_to_streams
-from cost.prices import get_daypass_price
-from cost.seasonpass import has_seasonpass
+from cost.costing import compute_activity_cost
+from cost.models import user_season_passes
 
 
 from .strava_interface import (
@@ -919,24 +918,12 @@ class ActivityParser:
         """Assign cost to an activity based on ski area pricing."""
         self.profiler.start_operation("assign_cost")
 
-        skiarea = activity.ski_area
-        if not skiarea:
+        if not activity.ski_area:
             logger.warning(f"No ski area found for activity, no cost assigned: {activity.id}")
             self.profiler.end_operation("assign_cost")
             return
 
-        user = activity.user
-        date = local_date(activity)
-        cost = get_daypass_price(skiarea, date, user)
-
-        seasonpass = has_seasonpass(user, skiarea, date)
-        if seasonpass:
-            logger.debug(f"User {user.username} has a season pass for ski area {skiarea.name}")
-            activity.cost = 0
-            activity.value = cost
-        else:
-            activity.cost = cost
-            activity.value = cost
+        activity.cost, activity.value = compute_activity_cost(activity, user_season_passes(activity.user))
         activity.save()
         logger.info(f"Assigned cost {activity.cost} to activity {activity.id}")
         self.profiler.end_operation("assign_cost")

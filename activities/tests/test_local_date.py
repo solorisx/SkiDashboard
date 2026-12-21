@@ -12,6 +12,7 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from djmoney.money import Money
 
 from activities.activity_parser import ActivityParser
 from activities.models import Activity, Trip
@@ -195,15 +196,18 @@ class CalendarLocalDateTests(LocalDateTestCase):
 
 
 class AssignCostLocalDateTests(LocalDateTestCase):
-    @mock.patch("activities.activity_parser.has_seasonpass", return_value=False)
-    @mock.patch("activities.activity_parser.get_daypass_price", return_value=None)
-    def test_price_and_season_pass_use_the_local_date(self, get_price, has_pass):
+    @mock.patch("activities.activity_parser.user_season_passes")
+    @mock.patch("cost.costing.get_daypass_price", return_value=Money(70, "CHF"))
+    def test_price_and_season_pass_use_the_local_date(self, get_price, passes):
         # Stored times come back from the database in UTC, as when an activity is reprocessed
         skiarea = SimpleNamespace(name="Test area")
         activity = mock.MagicMock(user=self.user, ski_area=skiarea, timezone="Asia/Tokyo")
         activity.start_time = tokyo(10).astimezone(ZoneInfo("UTC"))
+        season_pass = mock.Mock()
+        season_pass.covers.return_value = False
+        passes.return_value = [season_pass]
 
         ActivityParser().assign_cost(activity)
 
         get_price.assert_called_once_with(skiarea, date(2026, 1, 10), self.user)
-        has_pass.assert_called_once_with(self.user, skiarea, date(2026, 1, 10))
+        season_pass.covers.assert_called_once_with(activity)

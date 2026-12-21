@@ -70,17 +70,18 @@
                 </div>
               </div>
               <div class="data-card-body">
+                {% with usage=p.usage %}
                 <div class="metrics-grid">
                   <div class="metric-item">
                     <span class="metric-value">{{ p.price|default:"—" }}</span>
                     <span class="metric-label">Price</span>
                   </div>
                   <div class="metric-item">
-                    <span class="metric-value">{{ p.covered_activities.count|default:"0" }}</span>
+                    <span class="metric-value">{{ usage.activities|length }}</span>
                     <span class="metric-label">Activities</span>
                   </div>
                   <div class="metric-item">
-                    <span class="metric-value">{{ p.cost_per_day|default:"—" }}</span>
+                    <span class="metric-value">{{ usage.cost_per_day|default:"—" }}</span>
                     <span class="metric-label">Avg Cost / Day</span>
                   </div>
                   <div class="metric-item">
@@ -92,6 +93,7 @@
                     <span class="metric-label">Valid Until</span>
                   </div>
                 </div>
+                {% endwith %}
               </div>
               
               <div class="data-card-footer">

@@ -195,22 +195,17 @@ def home_stats(request):
     season_pass_stats = {}
     ski_days_with_pass = set()
     for sp in season_passes:
-        act_count = sp.covered_activities(season_start, season_end).count()
-        if act_count > 0:
-            days = sp.covered_dates(season_start, season_end)
-            ski_days_with_pass |= days
-            cost_per_day = None
-            try:
-                cost_per_day = {
-                    "amount": round(float(sp.price.amount) / len(days), 2),
-                    "currency": str(sp.price.currency),
-                }
-            except Exception:
-                pass
+        usage = sp.usage(season_start, season_end)
+        if usage.activities:
+            # Per-day figures divide the full price, so they count the pass's days in every season it spans
+            ski_days_with_pass |= usage.all_days
             season_pass_stats[sp] = {
                 "name": sp.skiarea.name if sp.skiarea else str(sp.skiarea_network),
-                "activities": act_count,
-                "cost_per_day": cost_per_day,
+                "activities": len(usage.activities),
+                "cost_per_day": {
+                    "amount": float(usage.cost_per_day.amount),
+                    "currency": str(usage.cost_per_day.currency),
+                },
             }
 
     # Unique ski areas this season and prior

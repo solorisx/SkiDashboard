@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db.models import prefetch_related_objects
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
+from typing import NamedTuple
 from activities.models import Activity
 from activities.utils.seasons import local_date
 
@@ -45,6 +46,14 @@ class TicketPrice(models.Model):
         ):
             raise ValidationError("A price for this ski area, type and date range already exists")
         super().clean()
+
+
+class PassUsage(NamedTuple):
+    """What a pass was used for, from one read of its covered activities."""
+
+    activities: list  # within the window
+    all_days: set  # local dates with a covered activity, over the whole pass
+    cost_per_day: object  # price per day in all_days (Money), or None without one
 
 
 class SeasonPass(models.Model):
@@ -124,7 +133,23 @@ class SeasonPass(models.Model):
         return len(self.covered_dates(date_from, date_until))
 
     def covered_dates(self, date_from=None, date_until=None):
+        """The distinct local dates with a covered activity, within the optional window (both ends included)."""
         return {local_date(a) for a in self._covered(date_from, date_until)}
+
+    def usage(self, date_from=None, date_until=None):
+        """Reads the covered activities once, for pages that show several figures about a pass.
+
+        Only ``activities`` is limited to the window: ``all_days`` and ``cost_per_day`` cover the whole pass, so
+        they match the pass detail page also when the window holds only part of the pass.
+        """
+        start, end = _as_date(date_from) or date.min, _as_date(date_until) or date.max
+        dated = [(local_date(a), a) for a in self._covered()]
+        all_days = {day for day, _ in dated}
+        return PassUsage(
+            activities=[a for day, a in dated if start <= day <= end],
+            all_days=all_days,
+            cost_per_day=self._price_per_day(len(all_days)),
+        )
 
     def get_valid_areas(self):
         """
@@ -139,7 +164,9 @@ class SeasonPass(models.Model):
 
     @property
     def cost_per_day(self):
-        days = self.covered_days()
+        return self._price_per_day(self.covered_days())
+
+    def _price_per_day(self, days):
         if days > 0:
             return round(self.price / days, 2)
         return None
