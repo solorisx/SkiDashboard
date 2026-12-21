@@ -182,14 +182,15 @@
               </div>
               <h3 class="fw-bold mb-0">Maps</h3>
             </div>
-            <p class="text-muted">When a page shows a map, your browser loads map tiles directly from
-              <strong>OpenStreetMap</strong> (OpenStreetMap Foundation, OSMF;
-              <a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy" target="_blank" rel="noopener noreferrer">privacy policy</a>)
-              and the Leaflet map library from the <strong>unpkg</strong> CDN
+            <p class="text-muted">Every page loads the Leaflet map library from the <strong>unpkg</strong> CDN
               (<a href="https://unpkg.com/" target="_blank" rel="noopener noreferrer">unpkg.com</a>, which delivers npm packages;
-              <a href="https://github.com/mjackson/unpkg" target="_blank" rel="noopener noreferrer">project information</a>).
-              These requests are made by your browser, so these providers receive your IP address, your browser's user agent and
-              the address of our site as referrer (origin only, no activity details). We do not send them your account data.</p>
+              <a href="https://github.com/unpkg/unpkg" target="_blank" rel="noopener noreferrer">project information</a>).
+              Your browser requests it directly, so unpkg receives your IP address and browser user agent on every page view.</p>
+            <p class="text-muted">When a page shows a map, your browser also loads map tiles directly from
+              <strong>OpenStreetMap</strong> (OpenStreetMap Foundation, OSMF;
+              <a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy" target="_blank" rel="noopener noreferrer">privacy policy</a>).
+              The tile servers receive your IP address, your browser's user agent and the address of our site as referrer
+              (origin only, no activity details). We do not send either provider your account data.</p>
           </section>
 
           <!-- Your Rights -->

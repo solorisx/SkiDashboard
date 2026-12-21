@@ -16,3 +16,9 @@ class PrivacyPageMapProvidersTests(TestCase):
     def test_named_cdn_matches_leaflet_host_in_head(self):
         response = self.client.get(reverse("privacy_policy"))
         self.assertContains(response, "https://unpkg.com/leaflet@")
+
+    def test_unpkg_is_described_as_loaded_on_every_page(self):
+        response = self.client.get(reverse("privacy_policy"))
+        self.assertContains(response, "on every page view")
+        self.assertContains(response, "https://github.com/unpkg/unpkg")
+        self.assertNotContains(response, "mjackson/unpkg")
