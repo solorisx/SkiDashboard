@@ -1,5 +1,5 @@
 import gzip
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.messages import get_messages
@@ -16,6 +16,7 @@ from activities.reprocess import reprocess_from_upload, reprocess_provider
 from activities.sources import ensure_source
 from activities.tasks import reprocess_uploaded_activity_task
 from activities.tests.test_ingest_uploads import START, User, UploadTestCase, make_activity, make_gpx
+from activities.utils.seasons import local_date
 from core.models import UserProfile
 
 
@@ -221,6 +222,20 @@ class EndToEndTests(ReprocessTestCase):
             patcher = patch.object(ActivityParser, attribute)
             setattr(self, attribute, patcher.start())
             self.addCleanup(patcher.stop)
+
+    def test_reprocess_keeps_the_activity_timezone(self):
+        upload = self.store(make_gpx(start=START.replace(hour=20))).upload
+        import_upload(upload.pk)
+        activity = Activity.objects.get()
+        Activity.objects.filter(pk=activity.pk).update(timezone="Asia/Tokyo")
+        make_activity(self.user, start=START + timedelta(days=30), timezone="Europe/Zurich")
+
+        reprocess_from_upload(activity.pk, force=True)
+
+        reprocessed = Activity.objects.get(pk=activity.pk)
+        self.assertEqual(reprocessed.version, activity.version + 1)
+        self.assertEqual(reprocessed.timezone, "Asia/Tokyo")
+        self.assertEqual(local_date(reprocessed), date(2026, 1, 11))
 
     def test_reprocess_keeps_the_activity_and_sends_no_email(self):
         upload = self.store().upload
