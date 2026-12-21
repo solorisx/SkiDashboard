@@ -175,14 +175,20 @@ def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
 
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
 def remove_non_ski_activity_task(self, user_id, activity_id, _deferrals=0):
-    """Delete a user's activity after confirming with Strava that its type is no longer AlpineSki."""
+    """Delete a user's activity after confirming with Strava that it is gone or no longer AlpineSki."""
+    from stravalib.exc import ObjectNotFound
 
     def body():
         user = User.objects.get(id=user_id)
-        activity = load_activity(user, activity_id)
-        if str(getattr(activity, "type", None)) != "AlpineSki":
+        try:
+            activity = load_activity(user, activity_id)
+        except ObjectNotFound:
+            activity = None
+        if activity is None or activity.type != "AlpineSki":
             deleted, _ = Activity.objects.filter(user=user, strava_id=activity_id).delete()
-            logger.info(f"Deleted activity {activity_id} of user {user_id}: type changed on Strava ({deleted} rows).")
+            logger.info(
+                f"Deleted activity {activity_id} of user {user_id}: no longer a ski activity on Strava ({deleted} rows)."
+            )
             return
         logger.info(f"Keeping activity {activity_id} of user {user_id}: still a ski activity on Strava.")
 
@@ -232,9 +238,9 @@ def handle_strava_deauthorization_task(self, user_id, owner_id, _deferrals=0, _e
             try:
                 access_token = get_access_token(account.user)
             except Fault as exc:
-                if strava_quota.is_rate_limited(exc):
+                # Only a rejected refresh token (400/401) means the grant is gone; 5xx, 403 etc. are retried.
+                if getattr(getattr(exc, "response", None), "status_code", None) not in (400, 401):
                     raise
-                # Strava rejected the refresh token (400): the grant is gone.
                 return revoked(account, token_pk, original_token)
             try:
                 _client(access_token).get_athlete()

@@ -8,7 +8,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
 from django.test import TestCase
 from django.utils import timezone
-from stravalib.exc import AccessUnauthorized, Fault
+from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
+from stravalib.model import DetailedActivity
 
 from activities.models import Activity
 from activities.tasks import (
@@ -77,10 +78,27 @@ class DeauthorizationTaskTests(TestCase):
         self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
 
     def test_refresh_fault_counts_as_revoked(self):
-        self.get_token.side_effect = Fault("400 Bad Request")
-        self.run_task()
-        self.assertFalse(SocialAccount.objects.filter(pk=self.account.pk).exists())
-        self.assert_activities_kept()
+        for status in (400, 401):
+            with self.subTest(status=status):
+                self.get_token.side_effect = Fault("rejected", response=SimpleNamespace(status_code=status))
+                self.run_task()
+                self.assertFalse(SocialAccount.objects.filter(pk=self.account.pk).exists())
+                self.assert_activities_kept()
+                self.account = SocialAccount.objects.create(user=self.user, provider="strava", uid=str(OWNER_ID))
+                self.token = SocialToken.objects.create(
+                    app=self.app, account=self.account, token="access-1", token_secret="refresh-1"
+                )
+
+    def test_refresh_server_error_or_forbidden_keeps_the_link_and_retries(self):
+        for status in (500, 403, None):
+            with self.subTest(status=status):
+                response = SimpleNamespace(status_code=status) if status else None
+                self.get_token.side_effect = Fault("failed", response=response)
+                with mock.patch.object(handle_strava_deauthorization_task, "retry", side_effect=Retry()) as retry:
+                    with self.assertRaises(Retry):
+                        self.run_task()
+                retry.assert_called_once()
+                self.assert_link_kept()
 
     def test_working_token_removes_nothing(self):
         self.client_mock.get_athlete.return_value = SimpleNamespace(id=OWNER_ID)
@@ -162,9 +180,18 @@ class RemoveNonSkiActivityTests(TestCase):
         self.user = User.objects.create_user("skier", "skier@example.com")
         self.activity = make_activity(self.user, 5)
 
-    def run_task(self, strava_type):
-        with mock.patch("activities.tasks.load_activity", return_value=SimpleNamespace(type=strava_type)):
+    def run_task(self, strava_type=None, error=None):
+        if error:
+            patch = mock.patch("activities.tasks.load_activity", side_effect=error)
+        else:
+            strava_activity = DetailedActivity.model_validate({"id": 5, "type": strava_type})
+            patch = mock.patch("activities.tasks.load_activity", return_value=strava_activity)
+        with patch:
             remove_non_ski_activity_task.run(self.user.id, 5)
+
+    def test_activity_gone_from_strava_is_deleted_locally(self):
+        self.run_task(error=ObjectNotFound("404"))
+        self.assertFalse(Activity.objects.filter(pk=self.activity.pk).exists())
 
     def test_non_ski_type_deletes_the_local_activity(self):
         self.run_task("Run")
