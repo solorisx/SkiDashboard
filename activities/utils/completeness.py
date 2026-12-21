@@ -1,6 +1,6 @@
 import logging
 from django.core.cache import cache
-from django.db.models import Count
+from django.db.models import Count, Min
 
 from activities.models import LiftRide, PisteRide
 from activities.utils import completeness_cache
@@ -330,12 +330,14 @@ def calculate_activity_completeness(activity):
         logger.debug(f"Using cached completeness for activity {activity.id}")
         return cached_result
 
-    # Get lifts used in this activity
-    activity_lifts = LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True).distinct()
-
     # Get all available lifts in the ski area (with user exclusions)
     available_lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user)
-    total_available = available_lifts.count()
+    available_lift_ids = set(available_lifts.values_list("id", flat=True))
+    total_available = len(available_lift_ids)
+
+    # Lifts used in this activity; lifts outside the available set don't count
+    activity_lifts = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True))
+    activity_lifts &= available_lift_ids
 
     # Calculate daily completion percentage
     daily_percentage = 0
@@ -353,7 +355,7 @@ def calculate_activity_completeness(activity):
         .distinct()
     )
 
-    new_lifts = set(activity_lifts) - set(previous_lifts)
+    new_lifts = activity_lifts - set(previous_lifts)
 
     result = {
         "lifts_used_today": len(activity_lifts),
@@ -420,33 +422,23 @@ def calculate_batch_activity_completeness(activities, user):
     for ride in all_lift_rides:
         activity_lifts[ride["lap__activity_id"]].add(ride["aerialway"])
 
-    # Pre-calculate previous lifts for new lifts discovery (batch query)
-    previous_lifts_by_ski_area = {}
-    for ski_area_id, ski_area_activities in activities_by_ski_area.items():
-        # Get earliest activity timestamp for this ski area
-        earliest_timestamp = min(a.start_time for a in ski_area_activities)
-
-        cache_key = completeness_cache.key("previous_lifts", user.id, ski_area_id, earliest_timestamp.isoformat())
-        cached_previous = cache.get(cache_key)
-
-        if cached_previous is not None:
-            previous_lifts_by_ski_area[ski_area_id] = cached_previous
-        else:
-            # Get all lifts ridden before the earliest activity in this batch
-            previous_lifts = (
-                LiftRide.objects.filter(
-                    lap__activity__user=user,
-                    lap__activity__ski_area_id=ski_area_id,
-                    lap__activity__start_time__lt=earliest_timestamp,
-                )
-                .values_list("aerialway", flat=True)
-                .distinct()
+    # First time each lift was ridden per ski area, up to the latest activity of the batch (one query)
+    first_rides = []
+    if activities_by_ski_area:
+        latest_start = max(a.start_time for group in activities_by_ski_area.values() for a in group)
+        first_rides = (
+            LiftRide.objects.filter(
+                lap__activity__user=user,
+                lap__activity__ski_area_id__in=activities_by_ski_area.keys(),
+                lap__activity__start_time__lt=latest_start,
             )
+            .values_list("lap__activity__ski_area_id", "aerialway")
+            .annotate(first_start=Min("lap__activity__start_time"))
+        )
 
-            previous_lifts_set = set(previous_lifts)
-            previous_lifts_by_ski_area[ski_area_id] = previous_lifts_set
-            # Cache for 30 minutes
-            cache.set(cache_key, previous_lifts_set, 1800)
+    first_rides_by_ski_area = defaultdict(dict)
+    for ski_area_id, aerialway_id, first_start in first_rides:
+        first_rides_by_ski_area[ski_area_id][aerialway_id] = first_start
 
     # Calculate completeness for each activity
     results = {}
@@ -465,8 +457,12 @@ def calculate_batch_activity_completeness(activities, user):
         try:
             # Get pre-calculated data
             available_lift_ids = ski_area_lifts_cache.get(activity.ski_area.id, set())
-            activity_lift_ids = activity_lifts.get(activity.id, set())
-            previous_lift_ids = previous_lifts_by_ski_area.get(activity.ski_area.id, set())
+            activity_lift_ids = activity_lifts.get(activity.id, set()) & available_lift_ids
+            previous_lift_ids = {
+                lift_id
+                for lift_id, first_start in first_rides_by_ski_area.get(activity.ski_area.id, {}).items()
+                if first_start < activity.start_time
+            }
 
             total_available = len(available_lift_ids)
             lifts_used_today = len(activity_lift_ids)
@@ -821,10 +817,12 @@ def calculate_activity_piste_completeness(activity):
     activity_piste_rides = PisteRide.objects.filter(lap__activity=activity).select_related("piste")
 
     activity_piste_ids = activity_piste_rides.values_list("piste", flat=True).distinct()
-    activity_pistes = Piste.objects.filter(id__in=activity_piste_ids)
+    # Distances only count pistes that are part of the area total (available, line-based)
+    available_pistes = get_available_pistes_in_ski_area(activity.ski_area, user=activity.user)
 
-    # Calculate distance skied today (only line-based pistes)
-    distance_skied_today = sum(p.length for p in activity_pistes if p.length and not p.is_area())
+    # Calculate distance skied today
+    activity_pistes = available_pistes.filter(id__in=activity_piste_ids)
+    distance_skied_today = sum(p.length for p in activity_pistes if p.length)
 
     # Get total available piste distance for ski area (cached)
     total_distance_available = get_ski_area_total_distance_cached(activity.ski_area, activity.user)
@@ -846,9 +844,9 @@ def calculate_activity_piste_completeness(activity):
     )
 
     new_piste_ids = set(activity_piste_ids) - set(previous_piste_rides)
-    new_pistes = Piste.objects.filter(id__in=new_piste_ids)
+    new_pistes = available_pistes.filter(id__in=new_piste_ids)
 
-    new_distance_discovered = sum(p.length for p in new_pistes if p.length and not p.is_area())
+    new_distance_discovered = sum(p.length for p in new_pistes if p.length)
 
     result = {
         "distance_skied_today": round(distance_skied_today, 1),
