@@ -15,27 +15,26 @@
 
 {% if user.is_authenticated %}
 <!-- ── Authenticated layout: sidebar + main area ───── -->
+{% load nav_tags %}
+{% nav_section as active_nav %}
 <div class="app-layout">
 
     <!-- Sidebar -->
     {% include './sidebar.html' %}
 
     <!-- Overlay (mobile) -->
-    <div class="sidebar-overlay" id="sidebarOverlay" onclick="closeSidebar()"></div>
+    <button type="button" class="sidebar-overlay" id="sidebarOverlay" aria-label="Close menu" onclick="closeSidebar()"></button>
 
     <!-- Main area -->
     <div class="main-area" id="mainArea">
 
         <!-- Mobile top bar -->
         <div class="mobile-topbar">
-            <button class="btn btn-sm btn-link p-0 text-muted" onclick="openSidebar()" aria-label="Open menu">
-                <i class="bi bi-list fs-4"></i>
-            </button>
             <a href="{% url 'home' %}" class="mobile-topbar-brand">
                 <i class="bi bi-snow text-primary me-1"></i>SlopeLog
             </a>
-            <a href="{% url 'profile_management' %}" class="btn btn-sm btn-link p-0 text-muted">
-                <i class="bi bi-person-circle fs-5"></i>
+            <a href="{% url 'profile_management' %}" class="btn btn-sm btn-link p-0 text-muted" aria-label="Profile">
+                <i class="bi bi-person-circle fs-5" aria-hidden="true"></i>
             </a>
         </div>
 
@@ -61,6 +60,8 @@
 
         {% include './footer.html' %}
     </div><!-- /.main-area -->
+
+    {% include './tabbar.html' %}
 </div><!-- /.app-layout -->
 {% else %}
 </main>
@@ -81,16 +82,26 @@ function toggleSidebar() {
     localStorage.setItem('sidebarCollapsed', sidebar.classList.contains('collapsed') ? '1' : '0');
 }
 
-// Sidebar open/close (mobile)
+// Sidebar open/close (mobile drawer, opened by "More" in the tab bar)
+function setSidebarOpen(open) {
+    const sidebar = document.getElementById('sidebar');
+    sidebar.classList.toggle('mobile-open', open);
+    document.getElementById('sidebarOverlay').classList.toggle('show', open);
+    document.getElementById('sidebarMore').setAttribute('aria-expanded', String(open));
+    // Keep focus and assistive tech inside the drawer while it is open
+    document.getElementById('mainArea').inert = open;
+    document.getElementById('tabbar').inert = open;
+    document.body.style.overflow = open ? 'hidden' : '';
+}
 function openSidebar() {
-    document.getElementById('sidebar').classList.add('mobile-open');
-    document.getElementById('sidebarOverlay').classList.add('show');
-    document.body.style.overflow = 'hidden';
+    setSidebarOpen(true);
+    document.querySelector('#sidebar a[href]').focus();
 }
 function closeSidebar() {
-    document.getElementById('sidebar').classList.remove('mobile-open');
-    document.getElementById('sidebarOverlay').classList.remove('show');
-    document.body.style.overflow = '';
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar || !sidebar.classList.contains('mobile-open')) return;
+    setSidebarOpen(false);
+    document.getElementById('sidebarMore').focus();
 }
 
 // Restore collapsed state on desktop
@@ -100,6 +111,10 @@ document.addEventListener('DOMContentLoaded', function() {
     if (window.innerWidth >= 992 && localStorage.getItem('sidebarCollapsed') === '1') {
         sidebar.classList.add('collapsed');
     }
+    // The drawer only exists below 992px: release it if the window grows
+    window.matchMedia('(min-width: 992px)').addEventListener('change', function(e) {
+        if (e.matches) closeSidebar();
+    });
     document.addEventListener('keydown', function(e) {
         if (e.key === 'Escape') closeSidebar();
     });

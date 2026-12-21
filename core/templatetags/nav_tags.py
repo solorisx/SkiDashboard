@@ -1,0 +1,33 @@
+from django import template
+
+register = template.Library()
+
+# URL name -> navigation section, shared by the sidebar and the tab bar.
+NAV_SECTIONS = {
+    "home": "home",
+    "activity_list": "activities",
+    "activity_detail": "activities",
+    "trip_list": "trips",
+    "trip_detail": "trips",
+    "activity_insights": "insights",
+    "activity_insights_season": "insights",
+    "lift_insights": "lift_insights",
+    "lift_insights_season": "lift_insights",
+    "piste_insights": "piste_insights",
+    "piste_insights_season": "piste_insights",
+    "lift_ride_list": "lift_statistics",
+    "lift_ride_list_all": "lift_statistics",
+    "lift_ride_list_year": "lift_statistics",
+    "lift_ride_list_season": "lift_statistics",
+    "lift_ride_list_season_all": "lift_statistics",
+    "cost": "season_passes",
+    "cost_home": "season_passes",
+    "season_pass_detail": "season_passes",
+}
+
+
+@register.simple_tag(takes_context=True)
+def nav_section(context):
+    """Return the navigation section of the current page, or "" if it has none."""
+    match = getattr(context.get("request"), "resolver_match", None)
+    return NAV_SECTIONS.get(match.url_name, "") if match else ""

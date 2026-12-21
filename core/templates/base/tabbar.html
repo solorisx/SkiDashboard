@@ -1,0 +1,23 @@
+<!-- Bottom tab bar (below 992px). Expects `active_nav` from the nav_section tag. -->
+<nav class="sl-tabbar" id="tabbar" aria-label="Primary">
+    <a href="{% url 'home' %}" class="sl-tab{% if active_nav == 'home' %} active{% endif %}"{% if active_nav == 'home' %} aria-current="page"{% endif %}>
+        <i class="bi bi-house-door" aria-hidden="true"></i>
+        <span>Home</span>
+    </a>
+    <a href="{% url 'activity_list' %}" class="sl-tab{% if active_nav == 'activities' %} active{% endif %}"{% if active_nav == 'activities' %} aria-current="page"{% endif %}>
+        <i class="bi bi-list-ul" aria-hidden="true"></i>
+        <span>Activities</span>
+    </a>
+    <a href="{% url 'trip_list' %}" class="sl-tab{% if active_nav == 'trips' %} active{% endif %}"{% if active_nav == 'trips' %} aria-current="page"{% endif %}>
+        <i class="bi bi-map" aria-hidden="true"></i>
+        <span>Trips</span>
+    </a>
+    <a href="{% url 'activity_insights' %}" class="sl-tab{% if active_nav == 'insights' %} active{% endif %}"{% if active_nav == 'insights' %} aria-current="page"{% endif %}>
+        <i class="bi bi-graph-up" aria-hidden="true"></i>
+        <span>Insights</span>
+    </a>
+    <button type="button" class="sl-tab" id="sidebarMore" aria-controls="sidebar" aria-expanded="false" onclick="openSidebar()">
+        <i class="bi bi-three-dots" aria-hidden="true"></i>
+        <span>More</span>
+    </button>
+</nav>
