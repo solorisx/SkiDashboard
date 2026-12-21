@@ -28,7 +28,7 @@ The orchestrator must be the **main session**, because it has to be able to star
 - **Claude Code app / cloud session:** first message: `Act as the orchestrator defined in .claude/agents/orchestrator.md and run the next batch for P1.` Don't say "use the orchestrator agent": that starts it as a subagent, and there it can't start the other agents.
 - **Cloud sessions can only push their own `claude/...` branch.** Specs and reviews batch fine, but implementation is one issue per session. The orchestrator reports which issue to start next.
 
-Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It merges tier 0/1 PRs into `main` with auto-merge once they're approved; you merge tier 2 and owned-path PRs and promote `production`. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
+Each run it works through eligible items (at most 3 child sessions at once) until nothing is eligible, its budget is used up, or only `needs-human`/tier 2 items are left; it delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It merges tier 0/1 PRs into `main` once they're approved; you merge tier 2 and owned-path PRs and promote `production`. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
 
 Your loop with it: run the orchestrator → answer the decision block in one line (like `1A 2B`), then approve the release → run it again. Reversible items you don't answer take their default at the next run; tier 2 never does.
 
@@ -49,7 +49,7 @@ Decided in [ADR-0005](adr/0005-main-integration-and-fast-forward-production-bran
 | Branch | Who writes | How | Requires | Deploys to |
 |---|---|---|---|---|
 | `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
-| `main` (default) | Orchestrator (tier 0/1, auto-merge) or owner (tier 2, owned paths); rules in `.claude/agents/orchestrator.md` | Squash merge of a PR | The 3 CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
+| `main` (default) | Orchestrator (tier 0/1, pinned to the approved SHA) or owner (tier 2, owned paths); rules in `.claude/agents/orchestrator.md` | Squash merge of a PR | The 3 CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
 | `claude/...`, `dependabot/...` | Their author | Push | n/a | n/a |
 
 - `production` is always an ancestor of `main`.
@@ -81,7 +81,7 @@ Issues, labels and milestones below live in the planning repo (see "Public and p
 
 1. **Architect** picks up `needs-spec` issues in the current milestone, fills in the template, adds `role:` / `model:` labels and moves the issue to `agent-ready`.
 2. **Implementer** starts a *fresh session* per issue: `Implement #N. Read the issue, the ADRs it links and CLAUDE.md first.`
-3. **Reviewer** starts a fresh session after Copilot's first review: `Review PR #M against issue #N and the linked ADRs.` Copilot's findings are input. Schema, migration, auth and webhook changes always get Opus. The full findings go to the planning issue; only the verdict goes on the public PR.
+3. **Reviewer** starts a fresh session after Copilot's first review (if Copilot reviews are on): `Review PR #M against issue #N and the linked ADRs.` Copilot's findings are input. Schema, migration, auth and webhook changes always get Opus. The full findings go to the planning issue; only the verdict goes on the public PR.
 4. One fix round on the same PR, then one delta check (Sonnet for tier 1, Opus for tier 2 or after a blocker; none for tier 0). A blocker still open after that goes to the owner. Anything out of scope becomes a new `needs-spec` issue.
 
 ## Saving usage
