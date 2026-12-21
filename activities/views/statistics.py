@@ -129,6 +129,7 @@ def lift_ride_list_season(request, season=None):
             years.pop(len(years) - 1)
 
     seasons = [f"{y-1}-{y}" for y in years]
+    seasons = filter_seasons_for_user(seasons, request.user)
 
     if season:
         try:

@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from activities.models import Activity
 from core.account_adapter import AsyncEmailAccountAdapter
+from core.forms import UserProfileForm
 from core.models import UserProfile
 from core.tasks import purge_unverified_users
 
@@ -215,3 +216,34 @@ class SignupTurnstileTests(TestCase):
         ):
             self.signup(**{"cf-turnstile-response": "tok"})
         self.assertTrue(User.objects.filter(email="user@example.com").exists())
+
+
+class SeasonStartFormTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user("formuser", "formuser@example.com", "pw")
+        cls.profile = UserProfile.objects.create(user=cls.user, profile_confirmed=True)
+
+    def form(self, month, day):
+        data = {"username": "formuser", "season_start_month": month, "season_start_day": day}
+        return UserProfileForm(data=data, instance=self.profile)
+
+    def test_rejects_dates_that_do_not_exist_every_year(self):
+        for month, day in ((2, 29), (2, 30), (4, 31), (6, 31), (9, 31), (11, 31), (13, 1), (1, 0)):
+            with self.subTest(month=month, day=day):
+                form = self.form(month, day)
+                self.assertFalse(form.is_valid())
+                self.assertIn("season_start_day", form.errors)
+
+    def test_accepts_dates_that_exist_every_year(self):
+        for month, day in ((2, 28), (4, 30), (7, 1), (7, 31)):
+            with self.subTest(month=month, day=day):
+                form = self.form(month, day)
+                form.is_valid()
+                self.assertNotIn("season_start_day", form.errors)
+                self.assertNotIn("season_start_month", form.errors)
+
+    def test_missing_fields_do_not_raise(self):
+        form = UserProfileForm(data={"username": "formuser"}, instance=self.profile)
+        self.assertFalse(form.is_valid())
+        self.assertIn("season_start_month", form.errors)
