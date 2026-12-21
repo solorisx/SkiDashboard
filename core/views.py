@@ -586,7 +586,7 @@ def buymeacoffee_webhook(request):
     from core.premium import grant_premium
 
     if request.method != "POST":
-        return HttpResponse(status=405)
+        return HttpResponse(status=405, headers={"Allow": "POST"})
 
     secret = getattr(django_settings, "BUYMEACOFFEE_WEBHOOK_SECRET", "")
     if not secret:
@@ -651,7 +651,8 @@ def buymeacoffee_webhook(request):
         return HttpResponse("OK")
 
     user = User.objects.get(pk=user_ids[0])
-    if _bmc_already_covered(user.userprofile, plan, timezone.now()):
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    if _bmc_already_covered(profile, plan, timezone.now()):
         logger.info(
             "BMC payment not granted: reason=already_covered plan=%s user_id=%s payment_id=%s",
             plan,
