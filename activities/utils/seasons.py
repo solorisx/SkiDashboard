@@ -12,7 +12,13 @@ def get_seasons(user):
     activities = (
         Activity.objects.filter(user=user)
         .select_related("user", "user__userprofile")
-        .only("start_time", "user__userprofile__season_start_month", "user__userprofile__season_start_day")
+        .only(
+            "start_time",
+            "timezone",
+            "user__userprofile__season_start_month",
+            "user__userprofile__season_start_day",
+            "user__userprofile__timezone",
+        )
     )
     seasons = get_seasons_from_activities(activities)
     seasons = [f"{a}-{b}" for (a, b) in seasons]
@@ -125,9 +131,7 @@ def get_season_for_activity(activity):
     For example, an activity on 2023-12-25 might return (2023, 2024) if season starts July 1.
     """
     user = activity.user
-    # Use the local date where the activity happened, so a run just after local midnight
-    # isn't counted on the previous (UTC) day
-    activity_date = timezone.localtime(activity.start_time, _activity_timezone(activity)).date()
+    activity_date = local_date(activity)
 
     # Season start from user preferences or the default; the season ends the day before the next start
     start_month, start_day = _season_start_month_day(user)
@@ -135,6 +139,14 @@ def get_season_for_activity(activity):
     if activity_date >= season_start_datetime(year, start_month, start_day).date():
         return (year, year + 1)
     return (year - 1, year)
+
+
+def local_date(activity):
+    """The date where the activity happened, so a run just after local midnight isn't counted on the (UTC) day before.
+
+    Load activities with ``select_related("user__userprofile")`` when calling this in a loop.
+    """
+    return timezone.localtime(activity.start_time, _activity_timezone(activity)).date()
 
 
 def _activity_timezone(activity):

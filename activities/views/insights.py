@@ -1,5 +1,6 @@
 import json
 import logging
+from collections import defaultdict
 from datetime import date, datetime
 
 from django.contrib.auth.decorators import login_required
@@ -9,9 +10,9 @@ from django.db.models.functions import Round, TruncMonth
 from django.http import HttpResponse
 from django.shortcuts import render
 
-from ..models import ActivityBadge
+from ..models import Activity, ActivityBadge
 from ..utils.queries import get_filter_query, get_user_activities_base_query
-from ..utils.seasons import get_seasons, get_season_dates, parse_season_string
+from ..utils.seasons import get_seasons, get_season_dates, local_date, parse_season_string
 from core.premium import filter_seasons_for_user, is_premium_user, premium_required, premium_season_required
 
 logger = logging.getLogger(__name__)
@@ -192,8 +193,17 @@ def activity_insights(request, season=None):
     ]
 
     # Calendar heatmap data (date → descent) for the current view
-    calendar_raw = activities.values("timestamp__date").annotate(descent=Sum("total_descent"))
-    calendar_data = {str(row["timestamp__date"]): round(row["descent"] or 0) for row in calendar_raw}
+    # Grouped in Python: the day is the local date where each activity happened, not the UTC date
+    descent_by_day = defaultdict(float)
+    # Its own lean query: the base query would load ski area geometry and badge counts for every activity
+    calendar_activities = (
+        Activity.objects.filter(get_filter_query(request, season), user=request.user)
+        .select_related("user__userprofile")
+        .only("start_time", "timezone", "total_descent", "user__userprofile__timezone")
+    )
+    for activity in calendar_activities:
+        descent_by_day[str(local_date(activity))] += activity.total_descent or 0
+    calendar_data = {day: round(descent) for day, descent in descent_by_day.items()}
 
     # Determine which season label to use for the share link
     if season:
