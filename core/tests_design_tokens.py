@@ -157,15 +157,20 @@ class ContrastTests(SimpleTestCase):
                 with self.subTest(theme=theme, selector=selector):
                     self.assertGreaterEqual(contrast(lookup(token, tokens), lookup(background, tokens)), MIN_RATIO)
 
-    def test_bronze_pill_text_meets_aa(self):
-        # Both colours are literals, so the ratio is the same in the light and dark themes.
-        css = (BASE / "components" / "badges.css").read_text()
-        rules = re.findall(r"\.badge-rarity-pill-bronze\s*\{([^{}]*)\}", css)
-        fill = re.search(r"background-color:\s*(#\w+)", rules[0]).group(1)
-        text = re.search(r"(?<![\w-])color:\s*(#\w+)", rules[0]).group(1)
-        self.assertGreaterEqual(contrast(text, fill), MIN_RATIO)
-        for rule in rules[1:]:  # the small-screen override only resizes
-            self.assertNotRegex(rule, r"color|background")
+    def test_solid_rarity_pill_text_meets_aa(self):
+        # Fills and text are literals, so every declared text colour must work on the fill in both themes.
+        css = re.sub(r"/\*.*?\*/", "", (BASE / "components" / "badges.css").read_text(), flags=re.S)
+        for rarity in ["bronze", "silver", "gold", "platinum"]:
+            selector = re.compile(r"\.badge-rarity-pill-%s\b" % rarity)
+            body = ";".join(b for s, b in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if selector.search(s))
+            fills = re.findall(r"background(?:-color)?:\s*(#\w+)", body)
+            texts = re.findall(r"(?<![\w-])color:\s*(#\w+|white)", body)
+            self.assertEqual(len(fills), 1, rarity)
+            self.assertTrue(texts, rarity)
+            for text in texts:
+                with self.subTest(rarity=rarity, text=text):
+                    ratio = contrast("#ffffff" if text == "white" else text, fills[0])
+                    self.assertGreaterEqual(ratio, MIN_RATIO)
 
     def test_primary_and_info_badges_differ(self):
         css = (BASE / "components" / "cards.css").read_text()
