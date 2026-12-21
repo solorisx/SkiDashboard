@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from django.db import connection
+from django.db import connection, transaction
 from django.utils import timezone
 
 from activities.models import Activity, ActivitySource
@@ -65,6 +65,36 @@ def ensure_source(activity: Activity, provider: str, external_id: str, canonical
         source.canonical = not ActivitySource.objects.filter(activity=activity, canonical=True).exists()
     source.save()
     return source
+
+
+def find_strava_import(user, strava_id) -> Optional[Activity]:
+    """The user's activity that already holds Strava activity ``strava_id``, as its canonical data or attached to it.
+
+    ``user`` may be a user or a user id.
+    """
+    activity = Activity.objects.filter(user=user, strava_id=strava_id).first()
+    if activity is not None:
+        return activity
+    source = (
+        ActivitySource.objects.filter(user=user, provider=ActivitySource.Provider.STRAVA, external_id=str(strava_id))
+        .select_related("activity")
+        .first()
+    )
+    return source.activity if source is not None else None
+
+
+@transaction.atomic
+def delete_strava_import(user, strava_id) -> int:
+    """Remove Strava activity ``strava_id`` from the user's data and return the number of rows deleted.
+
+    An activity imported from Strava is deleted. An activity the Strava data is only attached to stays and loses
+    just that source.
+    """
+    attached, _ = ActivitySource.objects.filter(
+        user=user, provider=ActivitySource.Provider.STRAVA, external_id=str(strava_id), canonical=False
+    ).delete()
+    deleted, _ = Activity.objects.filter(user=user, strava_id=strava_id).delete()
+    return attached + deleted
 
 
 # First key of the two-key advisory lock; the second is the user id.

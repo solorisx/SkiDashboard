@@ -11,7 +11,7 @@ import polyline
 from django.utils import timezone
 import pytz
 import re
-from activities.models import Activity, Lap, LiftRide, ActivityPisteSegment, PisteRide
+from activities.models import Activity, ActivitySource, Lap, LiftRide, ActivityPisteSegment, PisteRide
 from osm.models import Node, Aerialway, SkiArea, Station, SkiAreaBoundary, PisteSegment, Piste
 from core.models import UserProfile
 from django.contrib.auth.models import User
@@ -24,7 +24,7 @@ from django.db import transaction
 import numpy as np
 from .utils import get_turning_points, completeness
 from .badges import assign_badges
-from .sources import ensure_source
+from .sources import ensure_source, find_overlapping_activity, lock_user_imports
 from .ingest.track import Track, track_to_streams
 from cost.prices import get_daypass_price
 from cost.seasonpass import has_seasonpass
@@ -1036,15 +1036,33 @@ class ActivityParser:
     @transaction.atomic
     def sync_strava_activity(self, user: User, activity_id: str, update: bool = False) -> Optional[Activity]:
         start_time = time.time()
-        logger.info(f"Starting to parse Strava activity: {activity_id} for user: {user.username}, update: {update}")
+        logger.info(f"Starting to parse Strava activity: {activity_id} for user: {user.id}, update: {update}")
 
         try:
+            # Held to the end of the transaction, so the checks below see every earlier import of this user
+            lock_user_imports(user.id)
+
             exists = Activity.objects.filter(strava_id=activity_id).exists()
             logger.debug(f"Activity {activity_id} exists: {exists}")
 
             if not update and exists:
                 logger.info(f"Strava activity {activity_id} already exists in the database.")
                 return Activity.objects.get(strava_id=activity_id)
+
+            attached = (
+                ActivitySource.objects.filter(
+                    user=user,
+                    provider=ActivitySource.Provider.STRAVA,
+                    external_id=str(activity_id),
+                    activity__strava_id__isnull=True,
+                )
+                .select_related("activity")
+                .first()
+            )
+            if attached is not None:
+                ensure_source(attached.activity, attached.provider, attached.external_id)
+                logger.info(f"Strava activity {activity_id} is attached to activity {attached.activity_id}.")
+                return attached.activity
 
             # Load Strava data
             activity = load_activity(user, activity_id)
@@ -1055,6 +1073,14 @@ class ActivityParser:
             if not activity.type == "AlpineSki":
                 logger.warning(f"Strava activity {activity_id} is not an AlpineSki activity.")
                 return None
+
+            if not exists:
+                end_time = activity.start_date + timedelta(seconds=activity.elapsed_time)
+                match = find_overlapping_activity(user, activity.start_date, end_time, ActivitySource.Provider.STRAVA)
+                if match is not None:
+                    ensure_source(match, ActivitySource.Provider.STRAVA.value, str(activity_id), canonical=False)
+                    logger.info(f"Attached Strava activity {activity_id} to activity {match.id}.")
+                    return match
 
             activity_streams = load_activity_streams(user, activity_id)
             activity_laps = load_activity_laps(user, activity_id)
