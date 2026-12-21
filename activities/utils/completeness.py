@@ -9,7 +9,7 @@ from osm.models import Aerialway, SkiArea, LiftFilterConfig, Piste
 logger = logging.getLogger(__name__)
 
 
-def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None):
+def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None, raise_errors=False):
     """Helper function to find lifts using constructed geometry intersection."""
     try:
         # First try to get a reasonable subset of aerialways near this ski area
@@ -65,14 +65,17 @@ def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None):
             return Aerialway.objects.none()
 
     except Exception as e:
+        if raise_errors:
+            raise
         logger.warning(f"Error in constructed geometry search for ski area {ski_area.id}: {e}")
         return Aerialway.objects.none()
 
 
-def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback=True):
+def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback=True, raise_errors=False):
     """Get all available lifts in a ski area, respecting user exclusions.
 
     With ``include_ridden_fallback``, an area without mapped lifts counts the lifts any user has ridden there.
+    A failed lookup returns no lifts; with ``raise_errors`` it raises, so it can be told apart from an unmapped area.
     """
     try:
         lifts = Aerialway.objects.none()
@@ -89,7 +92,7 @@ def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback
             else:
                 # No aerialway geometries, try constructed geometry approach
                 logger.info(f"No aerialway geometries available, using constructed geometry for ski area {ski_area.id}")
-                lifts = _find_lifts_by_constructed_geometry(ski_area, ski_area.geom, user)
+                lifts = _find_lifts_by_constructed_geometry(ski_area, ski_area.geom, user, raise_errors)
 
         # If no lifts found yet and we have a boundary way, try constructed geometry
         if not lifts.exists() and ski_area.way:
@@ -98,7 +101,7 @@ def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback
                 f"Ski area {ski_area.id} has way {ski_area.way.osm_id}, constructed_geom: {type(boundary_geom)}"
             )
             if boundary_geom:
-                lifts = _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user)
+                lifts = _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user, raise_errors)
 
         # If still no lifts found, try way relationships as fallback
         if not lifts.exists():
@@ -154,6 +157,8 @@ def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback
 
         return lifts
     except Exception as e:
+        if raise_errors:
+            raise
         logger.warning(f"Error finding lifts in ski area {ski_area.id}: {e}")
         # Fallback to empty queryset
         return Aerialway.objects.none()

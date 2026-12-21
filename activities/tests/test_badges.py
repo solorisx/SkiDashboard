@@ -6,7 +6,7 @@ from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -14,7 +14,7 @@ from activities.badges import BADGE_CONFIGS, assign_badges, reassign_all_badges
 from activities.models import ActivityBadge
 from activities.tests.helpers import make_activity, make_lift_ride
 from activities.utils import completeness
-from osm.models import Aerialway, SkiArea, Way
+from osm.models import Aerialway, LiftFilterConfig, SkiArea, Way
 
 WHEN = datetime(2026, 2, 1, 10, tzinfo=dt_timezone.utc)
 DAY = timedelta(days=1)
@@ -101,16 +101,54 @@ class CompletenessBadgeTests(BadgeTestCase):
         self.assertEqual(self._keys(self.c, "COMPLETENESS_"), set())
 
     def test_query_count_is_bounded(self):
+        """Neither later activities nor a long run of earlier days may add queries."""
+
+        def queries():
+            with CaptureQueriesContext(connection) as context:
+                assign_badges(self.c)
+            return len(context)
+
+        def add_days(first, last):
+            for offset in range(first, last):
+                self._activity(self.c.start_time - offset * DAY, self.lifts[:1])
+                self._activity(self.c.start_time + offset * DAY, self.lifts)
+
+        add_days(1, 11)
+        assign_badges(self.c)  # creates the badge rows
         assign_badges(self.c)
-        with CaptureQueriesContext(connection) as before:
-            assign_badges(self.c)
-        for day in range(15, 25):
-            self._activity(WHEN + day * DAY, self.lifts)
+        with_n_days = queries()
+        add_days(11, 31)
+        assign_badges(self.c)  # the longer streak and the moved thresholds are new badges
+        with_3n_days = queries()
 
-        with CaptureQueriesContext(connection) as after:
-            assign_badges(self.c)
+        self.assertLessEqual(with_n_days, 60)
+        self.assertLessEqual(with_3n_days, 60)
 
-        self.assertLessEqual(len(after), len(before))
+
+class FailedLookupTests(BadgeTestCase):
+    def _assert_badges_survive(self, lifts_to_map):
+        with mock.patch.object(completeness, "get_available_lifts_in_ski_area", return_value=lifts_to_map):
+            activity = self._activity(WHEN, self.lifts)
+            assign_badges(activity)
+        before = self._keys(activity)
+        self.assertIn("COMPLETENESS_100", before)
+        self.assertIn("DAILY_COMPLETENESS_100", before)
+
+        # The test area's lifts aren't mapped, so the real lookup reaches the lift type filter
+        with mock.patch.object(LiftFilterConfig, "filter_lifts_queryset", side_effect=OperationalError("timeout")):
+            assign_badges(activity)
+            reassign_all_badges(self.user)
+
+        self.assertEqual(self._keys(activity), before)
+
+    def test_badges_survive_a_failed_lookup(self):
+        self._assert_badges_survive(Aerialway.objects.filter(pk__in=[lift.pk for lift in self.lifts]))
+
+    def test_only_badge_callers_see_the_error(self):
+        with mock.patch.object(LiftFilterConfig, "filter_lifts_queryset", side_effect=OperationalError("timeout")):
+            self.assertFalse(completeness.get_available_lifts_in_ski_area(self.area).exists())
+            with self.assertRaises(OperationalError):
+                completeness.get_available_lifts_in_ski_area(self.area, raise_errors=True)
 
 
 class UnmappedAreaTests(BadgeTestCase):

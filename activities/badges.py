@@ -1,8 +1,12 @@
+import logging
 from datetime import timedelta
 
+from django.db import transaction
 from django.db.models import Q
 
 from .models import Activity, Badge, ActivityBadge, LiftRide
+
+logger = logging.getLogger(__name__)
 
 BADGE_CONFIGS = {
     # Lift ride badges
@@ -248,29 +252,34 @@ DAY_BADGE_KEYS = [
     for tiers in (LIFT_RIDE_TIERS, ELEVATION_TIERS, DAILY_COMPLETENESS_TIERS, LIFT_VARIETY_TIERS)
     for _, key in tiers
 ]
+DAILY_COMPLETENESS_KEYS = [key for _, key in DAILY_COMPLETENESS_TIERS]
+LIFT_VARIETY_KEYS = [key for _, key in LIFT_VARIETY_TIERS]
 COMPLETENESS_KEYS = [key for _, key in COMPLETENESS_TIERS]
 
 
-def _mapped_lift_ids(activity, lift_ids_cache):
-    """Ids of the lifts mapped in the activity's ski area; the "lifts somebody rode" fallback doesn't count."""
+def _available_lift_ids(activity, **options):
+    """Ids of the available lifts in the activity's ski area, or None if the lookup failed."""
     from .utils.completeness import get_available_lifts_in_ski_area
 
+    try:
+        # A savepoint, so a failed query doesn't break a surrounding transaction
+        with transaction.atomic():
+            lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user, raise_errors=True, **options)
+            return set(lifts.values_list("id", flat=True))
+    except Exception:
+        logger.warning(f"Lift lookup failed for ski area {activity.ski_area_id}, keeping its badges", exc_info=True)
+        return None
+
+
+def _mapped_lift_ids(activity, lift_ids_cache):
+    """Ids of the mapped lifts (the "lifts somebody rode" fallback doesn't count), or None if the lookup failed."""
     key = (activity.user_id, activity.ski_area_id)
     if key not in lift_ids_cache:
-        lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user, include_ridden_fallback=False)
-        lift_ids_cache[key] = set(lifts.values_list("id", flat=True))
+        lift_ids = _available_lift_ids(activity, include_ridden_fallback=False)
+        if lift_ids is None:
+            return None
+        lift_ids_cache[key] = lift_ids
     return lift_ids_cache[key]
-
-
-def _variety_lift_count(activity, mapped_ids):
-    """Distinct lifts used. Areas without mapped lifts still count the ridden ones."""
-    from .utils.completeness import get_available_lifts_in_ski_area
-
-    if not mapped_ids:
-        lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user)
-        mapped_ids = set(lifts.values_list("id", flat=True))
-    used = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True))
-    return len(used & mapped_ids)
 
 
 def _streak_length(day, days):
@@ -308,8 +317,13 @@ def _streak_badges(activity):
 
 
 def _day_badges(activity, mapped_ids):
-    """Every badge the activity earns on its own, as {natural_key: config} (empty config: see BADGE_CONFIGS)."""
+    """Badges the activity earns on its own.
+
+    Returns ``(badges, unknown_keys)``: ``badges`` is {natural_key: config} (empty config: see BADGE_CONFIGS),
+    ``unknown_keys`` are those that can't be judged because the lift lookup failed.
+    """
     badges = {}
+    unknown_keys = set()
     for minimum, natural_key in LIFT_RIDE_TIERS:
         if (activity.num_lift_rides or 0) >= minimum:
             badges[natural_key] = {}
@@ -318,20 +332,26 @@ def _day_badges(activity, mapped_ids):
             badges[natural_key] = {}
 
     if activity.ski_area:
-        if mapped_ids:
+        # Lift variety also counts in areas without mapped lifts, using the ridden ones
+        variety_ids = mapped_ids if mapped_ids or mapped_ids is None else _available_lift_ids(activity)
+        if mapped_ids is None:
+            unknown_keys.update(DAILY_COMPLETENESS_KEYS)
+        if variety_ids is None:
+            unknown_keys.update(LIFT_VARIETY_KEYS)
+        else:
             used = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True))
-            for percent, natural_key in DAILY_COMPLETENESS_TIERS:
-                if len(used & mapped_ids) * 100 >= percent * len(mapped_ids):
+            if mapped_ids:
+                for percent, natural_key in DAILY_COMPLETENESS_TIERS:
+                    if len(used & mapped_ids) * 100 >= percent * len(mapped_ids):
+                        badges[natural_key] = {}
+                        break
+            for minimum, natural_key in LIFT_VARIETY_TIERS:
+                if len(used & variety_ids) >= minimum:
                     badges[natural_key] = {}
                     break
-        variety = _variety_lift_count(activity, mapped_ids)
-        for minimum, natural_key in LIFT_VARIETY_TIERS:
-            if variety >= minimum:
-                badges[natural_key] = {}
-                break
 
     badges.update(_streak_badges(activity))
-    return badges
+    return badges, unknown_keys
 
 
 def _completeness_crossings(activity, mapped_ids):
@@ -391,9 +411,10 @@ def assign_badges(activity: Activity, lift_ids_cache=None):
         lift_ids_cache = {}
     mapped_ids = _mapped_lift_ids(activity, lift_ids_cache) if activity.ski_area else set()
 
-    day_badges = _day_badges(activity, mapped_ids)
+    day_badges, unknown_keys = _day_badges(activity, mapped_ids)
+    judged_keys = [key for key in DAY_BADGE_KEYS if key not in unknown_keys]
     ActivityBadge.objects.filter(
-        Q(badge__natural_key__in=DAY_BADGE_KEYS) | Q(badge__natural_key__startswith="STREAK_"), activity=activity
+        Q(badge__natural_key__in=judged_keys) | Q(badge__natural_key__startswith="STREAK_"), activity=activity
     ).exclude(badge__natural_key__in=day_badges).delete()
     for natural_key, config in day_badges.items():
         badge, _ = get_or_create_badge_by_natural_key(natural_key, **config)
@@ -421,7 +442,8 @@ def assign_badges(activity: Activity, lift_ids_cache=None):
         )
         ActivityBadge.objects.filter(badge=badge, activity__in=later_activities_same_area).delete()
 
-    _assign_completeness_badges(activity, mapped_ids)
+    if mapped_ids is not None:
+        _assign_completeness_badges(activity, mapped_ids)
 
     # Season best and overall best badges
     from .utils.seasons import get_season_for_activity
@@ -521,9 +543,7 @@ def reassign_all_badges(user=None):
         dict: Statistics about the reassignment process
     """
     from django.contrib.auth import get_user_model
-    import logging
 
-    logger = logging.getLogger(__name__)
     User = get_user_model()
 
     if user:
