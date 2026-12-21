@@ -32,10 +32,12 @@
         <div class="dropdown">
           <button class="btn btn-outline-primary btn-lg dropdown-toggle d-flex align-items-center gap-2" type="button" id="seasonDropdown" data-bs-toggle="dropdown" aria-expanded="false">
             <i class="bi bi-calendar-event"></i>
-            {% if selected_season %}Season {{ selected_season }}{% else %}All Seasons{% endif %}
+            {% if selected_season %}Season {{ selected_season }}{% elif user_is_premium %}All Seasons{% endif %}
           </button>
           <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="seasonDropdown">
+            {% if user_is_premium %}
             <li><a class="dropdown-item {% if not selected_season %}active{% endif %}" href="{% url 'ski_area_completeness_all' %}">All Seasons</a></li>
+            {% endif %}
             {% for season in seasons %}
               <li><a class="dropdown-item {% if selected_season == season %}active{% endif %}" href="{% url 'ski_area_completeness_all_season' season %}">Season {{ season }}</a></li>
             {% endfor %}

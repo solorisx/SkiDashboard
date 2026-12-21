@@ -3,7 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count, F, OuterRef, Subquery, Sum
 from django.db.models.functions import Round
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.db import models
 from collections import defaultdict
 
@@ -12,14 +12,16 @@ from osm.models import Aerialway, SkiArea
 
 from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import get_season_bounds, get_seasons
-from core.premium import filter_seasons_for_user, premium_season_required
+from core.premium import filter_seasons_for_user, is_premium_user, premium_season_required
 
 logger = logging.getLogger(__name__)
 
 
 @login_required
 def lift_ride_list(request, year=None):
-    """Show lift ride statistics by year."""
+    """Show lift ride statistics by year. Premium only; free users see the current season instead."""
+    if not is_premium_user(request.user):
+        return redirect("lift_ride_list")
     rides = LiftRide.objects.filter(lap__activity__user=request.user)
     years = set(rides.dates("lap__activity__timestamp", "year", order="DESC"))
     years = [y.year for y in years]

@@ -1,8 +1,10 @@
 import logging
+import re
 from datetime import timedelta
 from functools import wraps
 
 from django.contrib import messages
+from django.http import Http404
 from django.shortcuts import redirect
 from django.utils import timezone
 
@@ -90,22 +92,42 @@ def premium_required(view_func):
     return wrapped
 
 
+_SEASON_RE = re.compile(r"^(\d{4})-(\d{4})$")
+
+
+def is_premium_user(user):
+    """True if the user has an active premium membership. Fails closed when there is no profile."""
+    try:
+        return bool(user.userprofile.is_premium_active())
+    except Exception:
+        return False
+
+
+def is_valid_season_label(season):
+    """True for 'YYYY-YYYY' where the second year is the first plus one."""
+    match = _SEASON_RE.match(season or "")
+    return bool(match) and int(match.group(2)) == int(match.group(1)) + 1
+
+
 def premium_season_required(view_func):
-    """Decorator: redirect free users away from past-season views."""
+    """Decorator: validate the season, restrict free users to the current season.
+
+    A malformed season gives a 404 for everyone. Free users without a season get the current season;
+    free users asking for another season are redirected to the premium info page.
+    """
 
     @wraps(view_func)
     def wrapped(request, *args, **kwargs):
         season = kwargs.get("season")
-        if season and request.user.is_authenticated:
-            try:
-                is_premium = request.user.userprofile.is_premium_active()
-            except Exception:
-                is_premium = False
-            if not is_premium:
-                current = get_current_season_label(request.user)
-                if season != current:
-                    messages.warning(request, "Upgrade to Premium to view past seasons.")
-                    return redirect("premium_info")
+        if season and not is_valid_season_label(season):
+            raise Http404("Invalid season")
+        if request.user.is_authenticated and not is_premium_user(request.user):
+            current = get_current_season_label(request.user)
+            if not season:
+                kwargs["season"] = current
+            elif season != current:
+                messages.warning(request, "Upgrade to Premium to view past seasons.")
+                return redirect("premium_info")
         return view_func(request, *args, **kwargs)
 
     return wrapped

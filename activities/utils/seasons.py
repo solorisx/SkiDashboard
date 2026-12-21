@@ -97,22 +97,10 @@ def parse_season_string(season, user=None):
     if year1 >= year2:
         year1, year2 = year2, year1
 
-    # Use user's custom season boundaries or defaults
-    if user and hasattr(user, "userprofile"):
-        try:
-            start_month = user.userprofile.season_start_month
-            start_day = user.userprofile.season_start_day
-            end_month = user.userprofile.season_end_month
-            end_day = user.userprofile.season_end_day
-        except AttributeError:
-            start_month, start_day = 7, 1
-            end_month, end_day = 6, 30
-    else:
-        start_month, start_day = 7, 1
-        end_month, end_day = 6, 30
-
+    # Use the user's custom season start (default 1 July); the season ends just before the next one starts
+    start_month, start_day = _season_start_month_day(user)
     start_date = datetime(year1, start_month, start_day)
-    end_date = datetime(year2, end_month, end_day)
+    end_date = datetime(year2, start_month, start_day) - timedelta(microseconds=1)
 
     return start_date, end_date
 
