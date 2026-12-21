@@ -5,17 +5,17 @@
 .page-header {
   margin-bottom: 2rem;
   padding-bottom: 1rem;
-  border-bottom: 1px solid #e9ecef;
+  border-bottom: 1px solid var(--sl-border);
 }
 
 .page-header h1 {
   margin-bottom: 0.5rem;
   font-weight: 600;
-  color: #212529;
+  color: var(--sl-text-primary);
 }
 
 .page-header p {
-  color: #6c757d;
+  color: var(--sl-text-muted);
   margin-bottom: 0;
   font-size: 1rem;
 }
@@ -44,7 +44,7 @@
   align-items: center;
   gap: 0.5rem;
   margin-top: 0.5rem;
-  color: #6c757d;
+  color: var(--sl-text-muted);
   font-size: 0.9rem;
 }
 
@@ -56,18 +56,18 @@
 .section-header {
   margin: 2rem 0 1.5rem 0;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid #f1f3f4;
+  border-bottom: 1px solid var(--sl-border);
 }
 
 .section-header h2 {
   font-size: 1.25rem;
   font-weight: 600;
-  color: #495057;
+  color: var(--sl-text-secondary);
   margin-bottom: 0.25rem;
 }
 
 .section-header p {
-  color: #6c757d;
+  color: var(--sl-text-muted);
   font-size: 0.9rem;
   margin-bottom: 0;
 }
@@ -91,7 +91,7 @@
 
 /* Stats summary bar */
 .stats-summary {
-  background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+  background: linear-gradient(135deg, var(--sl-bg-subtle) 0%, var(--sl-border) 100%);
   padding: 1rem;
   border-radius: 0.5rem;
   margin-bottom: 1.5rem;
@@ -111,14 +111,14 @@
   display: block;
   font-size: 1.5rem;
   font-weight: 600;
-  color: #495057;
+  color: var(--sl-text-secondary);
   line-height: 1;
 }
 
 .stats-summary-label {
   display: block;
   font-size: 0.75rem;
-  color: #6c757d;
+  color: var(--sl-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin-top: 0.25rem;

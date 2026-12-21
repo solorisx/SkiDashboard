@@ -13,7 +13,8 @@
   }
 
   .map-legend {
-    background: white;
+    background: var(--sl-bg-card);
+    color: var(--sl-text-primary);
     padding: 15px;
     border-radius: 8px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.2);
@@ -39,7 +40,8 @@
   .legend-line.below-threshold { background-color: #ffa500; }
 
   .stats-container {
-    background: white;
+    background: var(--sl-bg-card);
+    color: var(--sl-text-primary);
     padding: 15px;
     border-radius: 8px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.1);
@@ -50,20 +52,20 @@
     display: inline-block;
     margin-right: 20px;
     padding: 8px 15px;
-    background: #f8f9fa;
+    background: var(--sl-bg-subtle);
     border-radius: 5px;
   }
 
   .stat-label {
     font-size: 12px;
-    color: #6c757d;
+    color: var(--sl-text-muted);
     font-weight: 500;
   }
 
   .stat-value {
     font-size: 18px;
     font-weight: bold;
-    color: #212529;
+    color: var(--sl-text-primary);
   }
 </style>
 {% endblock %}
@@ -94,19 +96,19 @@
   <div class="stats-container">
     <div class="stat-item">
       <div class="stat-label">Lap Tracks</div>
-      <div class="stat-value" style="color: #000000;">{{ activity.laps.count }} lap{{ activity.laps.count|pluralize }}</div>
+      <div class="stat-value">{{ activity.laps.count }} lap{{ activity.laps.count|pluralize }}</div>
     </div>
     <div class="stat-item">
       <div class="stat-label">Unique Lifts</div>
-      <div class="stat-value" style="color: #0066ff;">{{ unique_lifts_count }}</div>
+      <div class="stat-value text-primary">{{ unique_lifts_count }}</div>
     </div>
     <div class="stat-item">
       <div class="stat-label">Qualified Pistes (≥80%)</div>
-      <div class="stat-value" style="color: #ff0000;">{{ unique_pistes_count }}</div>
+      <div class="stat-value text-danger">{{ unique_pistes_count }}</div>
     </div>
     <div class="stat-item">
       <div class="stat-label">Below Threshold (&lt;80%)</div>
-      <div class="stat-value" style="color: #ffa500;">{{ below_threshold_count }}</div>
+      <div class="stat-value text-warning">{{ below_threshold_count }}</div>
     </div>
   </div>
 

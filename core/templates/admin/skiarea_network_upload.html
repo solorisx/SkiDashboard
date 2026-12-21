@@ -5,20 +5,20 @@
 {% block extra_css %}
 <style>
     .upload-form {
-        border: 2px dashed #3498db;
+        border: 2px dashed var(--sl-slope);
         border-radius: 8px;
         padding: 40px;
         text-align: center;
         transition: all 0.3s ease;
-        background: #f8f9ff;
+        background: var(--sl-bg-subtle);
     }
     .upload-form:hover {
-        border-color: #2980b9;
-        background: #f0f6ff;
+        border-color: var(--sl-slope-dark);
+        background: var(--sl-slope-light);
     }
     .upload-form.dragover {
-        border-color: #27ae60;
-        background: #f0fff0;
+        border-color: var(--sl-pine);
+        background: var(--sl-pine-light);
     }
     .file-input {
         display: none;
@@ -58,13 +58,13 @@
     .file-info {
         margin-top: 20px;
         padding: 15px;
-        background: #e8f5e8;
+        background: var(--sl-pine-light);
         border-radius: 6px;
         display: none;
     }
     .json-example {
-        background: #f8f9fa;
-        border: 1px solid #e9ecef;
+        background: var(--sl-bg-subtle);
+        border: 1px solid var(--sl-border);
         border-radius: 6px;
         padding: 20px;
         margin-top: 20px;
@@ -73,15 +73,15 @@
         overflow-x: auto;
     }
     .format-info {
-        background: #fff3cd;
-        border: 1px solid #ffeaa7;
+        background: var(--sl-sun-light);
+        border: 1px solid var(--sl-sun-light);
         border-radius: 6px;
         padding: 15px;
         margin-top: 20px;
     }
     .format-info h3 {
         margin-top: 0;
-        color: #856404;
+        color: var(--sl-warning-text);
     }
 </style>
 

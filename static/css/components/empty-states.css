@@ -5,9 +5,9 @@
 .empty-state {
   text-align: center;
   padding: 3rem 1.5rem;
-  background: #f8f9fa;
+  background: var(--sl-bg-subtle);
   border-radius: 0.5rem;
-  border: 2px dashed #dee2e6;
+  border: 2px dashed var(--sl-border);
   margin: 2rem 0;
 }
 
@@ -17,16 +17,16 @@
 
 .empty-state-icon i {
   opacity: 0.3;
-  color: #6c757d;
+  color: var(--sl-text-muted);
 }
 
 .empty-state h3, .empty-state h4 {
-  color: #495057;
+  color: var(--sl-text-secondary);
   margin-bottom: 1rem;
 }
 
 .empty-state p {
-  color: #6c757d;
+  color: var(--sl-text-muted);
   margin-bottom: 1.5rem;
   max-width: 400px;
   margin-left: auto;
@@ -59,9 +59,9 @@
 
 /* Loading state variant */
 .empty-state.loading {
-  background: white;
+  background: var(--sl-bg-card);
   border-style: solid;
-  border-color: #e9ecef;
+  border-color: var(--sl-border);
 }
 
 .empty-state.loading .empty-state-icon i {
