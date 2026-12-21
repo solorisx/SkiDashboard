@@ -4,7 +4,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}SlopeLog{% endblock %}</title>
 
     <!-- PWA -->
     <link rel="manifest" href="{% url 'web_manifest' %}">
@@ -55,9 +54,6 @@
     <link rel="stylesheet" href="{% static 'css/components/action-cards.css' %}">
     <link rel="stylesheet" href="{% static 'css/components/area-completeness.css' %}">
     <link rel="stylesheet" href="{% static 'css/layouts/sidebar.css' %}">
-
-    {% block extra_head %}{% endblock %}
-    {% block extra_css %}{% endblock %}
 
     <style>
         html {
@@ -209,4 +205,4 @@
             .main-area { margin-left: 0 !important; }
         }
     </style>
-</head>
+{# </head> is closed in base.html, after the child-overridable blocks #}
