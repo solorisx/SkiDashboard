@@ -1,0 +1,359 @@
+import gzip
+import hashlib
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.contrib.gis.geos import Point
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+
+from activities.ingest import files, uploads
+from activities.ingest.uploads import import_upload, store_upload
+from activities.models import Activity, ActivitySource, UploadedFile
+from activities.sources import ensure_source, find_overlapping_activity
+from activities.tasks import import_uploaded_file_task
+
+User = get_user_model()
+
+START = datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc)
+
+
+def make_gpx(start=START, minutes=100, name="Run"):
+    """A synthetic track from ``start`` lasting ``minutes``, one point a minute."""
+    points = "".join(
+        f'<trkpt lat="{46 + i * 0.0001:.4f}" lon="8.0"><ele>{1200 + abs(i % 50 - 25) * 16}</ele>'
+        f"<time>{(start + timedelta(minutes=i)).isoformat()}</time></trkpt>"
+        for i in range(minutes + 1)
+    )
+    return (
+        '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="test">'
+        f"<trk><name>{name}</name><trkseg>{points}</trkseg></trk></gpx>"
+    ).encode()
+
+
+def make_activity(user, start=START, minutes=100, **kwargs):
+    fields = dict(
+        user=user,
+        name="Existing",
+        timestamp=start,
+        start_time=start,
+        total_elapsed_time=timedelta(minutes=minutes),
+        total_timer_time=timedelta(minutes=minutes),
+        total_distance=1000,
+        start_position=Point(8.0, 46.0),
+    )
+    fields.update(kwargs)
+    return Activity.objects.create(**fields)
+
+
+def fake_process_track(user, track):
+    activity = make_activity(user, start=track.start_time)
+    ensure_source(activity, track.provider, track.external_id, canonical=True)
+    return activity
+
+
+class UploadTestCase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+        patcher = patch.object(import_uploaded_file_task, "delay")
+        self.delay = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def patch_process_track(self, **kwargs):
+        kwargs.setdefault("side_effect", fake_process_track)
+        patcher = patch.object(uploads, "process_track", **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def store(self, data=None, filename="day.gpx", user=None):
+        with self.captureOnCommitCallbacks(execute=True):
+            return store_upload(user or self.user, filename, make_gpx() if data is None else data)
+
+    def age(self, upload, minutes=31):
+        created = upload.created_on - timedelta(minutes=minutes)
+        UploadedFile.objects.filter(pk=upload.pk).update(created_on=created)
+
+
+class StoreUploadTests(UploadTestCase):
+    def test_queued(self):
+        data = make_gpx()
+        result = self.store(data)
+
+        self.assertEqual((result.status, result.message), ("queued", uploads.MSG_QUEUED))
+        upload = UploadedFile.objects.get()
+        self.assertEqual(result.upload, upload)
+        self.assertEqual(upload.status, "pending")
+        self.assertEqual(upload.sha256, hashlib.sha256(data).hexdigest())
+        self.assertEqual(gzip.decompress(bytes(upload.data)), data)
+        self.assertEqual((upload.size_bytes, upload.compressed_bytes), (len(data), len(bytes(upload.data))))
+        self.delay.assert_called_once_with(upload.pk)
+
+    def test_task_is_queued_only_on_commit(self):
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            store_upload(self.user, "day.gpx", make_gpx())
+        self.delay.assert_not_called()
+        self.assertEqual(len(callbacks), 1)
+
+    def test_original_name_is_cleaned(self):
+        result = self.store(filename="..\\dir/sub/a\x00b\n\u202ec" + "x" * 300)
+        self.assertEqual(result.upload.original_name, "abc" + "x" * 252)
+
+    def test_same_file_twice(self):
+        first = self.store()
+        second = self.store(filename="other.gpx")
+
+        self.assertEqual((second.status, second.message), ("duplicate", uploads.MSG_DUPLICATE))
+        self.assertEqual(second.upload, first.upload)
+        self.assertIsNone(second.activity)
+        self.assertEqual(UploadedFile.objects.count(), 1)
+        self.delay.assert_called_once()
+
+    def test_file_source_with_the_hash_is_a_duplicate(self):
+        data = make_gpx()
+        activity = make_activity(self.user)
+        ensure_source(activity, "file", hashlib.sha256(data).hexdigest(), canonical=True)
+
+        result = self.store(data)
+
+        self.assertEqual((result.status, result.activity, result.upload), ("duplicate", activity, None))
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+    def test_two_users_same_file(self):
+        other = User.objects.create_user("b", "b@example.com")
+        self.assertEqual(self.store().status, "queued")
+        self.assertEqual(self.store(user=other).status, "queued")
+        self.assertEqual(UploadedFile.objects.count(), 2)
+
+    def test_cap_exceeded(self):
+        first = self.store()
+        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", first.upload.compressed_bytes):
+            result = self.store(make_gpx(name="Another"))
+
+        self.assertEqual((result.status, result.message), ("rejected", uploads.MSG_STORAGE_FULL))
+        self.assertEqual(UploadedFile.objects.count(), 1)
+
+    def test_oversize(self):
+        with patch.object(uploads, "MAX_FILE_BYTES", 10):
+            result = self.store()
+
+        self.assertEqual((result.status, result.message), ("rejected", files.MSG_TOO_LARGE))
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+    def test_locks(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.store()
+        sql = [query["sql"] for query in queries]
+
+        self.assertTrue(any("auth_user" in q and "FOR NO KEY UPDATE" in q for q in sql))
+        self.assertTrue(any("activities_uploadedfile" in q and "SKIP LOCKED" in q for q in sql))
+
+    def test_stale_pending_is_failed_and_can_be_uploaded_again(self):
+        stale = self.store().upload
+        self.age(stale)
+        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", stale.compressed_bytes):
+            result = self.store()  # fits only if the stale row no longer counts
+
+        self.assertEqual(result.status, "queued")
+        stale.refresh_from_db()
+        self.assertEqual((stale.status, stale.error, bytes(stale.data)), ("failed", uploads.MSG_STALE, b""))
+        self.assertIsNotNone(stale.processed_on)
+
+    def test_recent_and_other_users_pending_rows_are_kept(self):
+        recent = self.store().upload
+        self.age(recent, minutes=29)
+        other = User.objects.create_user("b", "b@example.com")
+        theirs = self.store(user=other).upload
+        self.age(theirs)
+
+        self.store(make_gpx(name="Another"))
+
+        self.assertEqual(UploadedFile.objects.filter(status="pending").count(), 3)
+
+
+class ImportUploadTests(UploadTestCase):
+    def assert_failed(self, upload, error):
+        upload.refresh_from_db()
+        self.assertEqual((upload.status, upload.error, bytes(upload.data)), ("failed", error, b""))
+        self.assertIsNone(upload.source)
+        self.assertIsNotNone(upload.processed_on)
+
+    def test_new_activity(self):
+        process = self.patch_process_track()
+        upload = self.store().upload
+
+        import_uploaded_file_task(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual(upload.status, "done")
+        self.assertIsNotNone(upload.processed_on)
+        self.assertEqual((upload.source.provider, upload.source.external_id), ("file", upload.sha256))
+        self.assertTrue(upload.source.canonical)
+        process.assert_called_once()
+        duplicate = self.store()
+        self.assertEqual((duplicate.status, duplicate.activity), ("duplicate", upload.source.activity))
+
+    def test_real_process_track(self):
+        upload = self.store().upload
+
+        import_upload(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual(upload.status, "done")
+        self.assertEqual(upload.source.activity.type, "AlpineSki")
+
+    def test_second_run_does_nothing(self):
+        process = self.patch_process_track()
+        upload = self.store().upload
+
+        import_upload(upload.pk)
+        import_upload(upload.pk)
+        import_upload(upload.pk + 1000)
+
+        process.assert_called_once()
+
+    def test_locks_are_taken_before_processing(self):
+        def process(user, track):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = %s", [user.pk])
+                self.assertEqual(cursor.fetchone()[0], 1)
+            return fake_process_track(user, track)
+
+        self.patch_process_track(side_effect=process)
+        upload = self.store().upload
+
+        with CaptureQueriesContext(connection) as queries:
+            import_upload(upload.pk)
+
+        sql = [query["sql"] for query in queries]
+        self.assertTrue(any("activities_uploadedfile" in q and "FOR UPDATE" in q for q in sql))
+        lock = next(i for i, q in enumerate(sql) if "pg_advisory_xact_lock" in q)
+        overlap = next(i for i, q in enumerate(sql) if 'FROM "activities_activity"' in q)
+        self.assertLess(lock, overlap)
+        upload.refresh_from_db()
+        self.assertEqual(upload.status, "done")
+
+    def test_overlap_attaches_without_parsing_the_activity_again(self):
+        process = self.patch_process_track()
+        activity = make_activity(self.user, start=START + timedelta(minutes=40), strava_id=1)
+        ensure_source(activity, "strava", "1", canonical=True)
+        upload = self.store().upload  # 60 % of the shorter span
+
+        import_upload(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual(upload.status, "attached")
+        self.assertIsNotNone(upload.processed_on)
+        self.assertEqual((upload.source.activity, upload.source.canonical), (activity, False))
+        self.assertEqual(Activity.objects.count(), 1)
+        process.assert_not_called()
+
+    def test_small_overlap_creates_an_activity(self):
+        self.patch_process_track()
+        make_activity(self.user, start=START + timedelta(minutes=60))  # 40 %
+        upload = self.store().upload
+
+        import_upload(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual((upload.status, Activity.objects.count()), ("done", 2))
+
+    def test_parse_error(self):
+        upload = self.store(b"not xml").upload
+
+        import_upload(upload.pk)
+
+        self.assert_failed(upload, files.MSG_MALFORMED)
+        self.assertEqual(self.store(b"not xml").status, "queued")
+
+    def test_other_error_logs_only_the_upload_id(self):
+        self.patch_process_track(side_effect=RuntimeError("secret detail"))
+        upload = self.store().upload
+
+        with self.assertLogs(uploads.logger, "ERROR") as logs:
+            import_upload(upload.pk)
+
+        self.assert_failed(upload, uploads.MSG_IMPORT_FAILED)
+        self.assertEqual(logs.output, [f"ERROR:{uploads.__name__}:Import of upload {upload.pk} failed"])
+
+    def test_integrity_error_in_ensure_source(self):
+        activity = make_activity(self.user)
+        ensure_source(activity, "strava", "1", canonical=True)
+
+        def violate(*args, **kwargs):
+            ActivitySource.objects.create(activity=activity, user=self.user, provider="strava", external_id="1")
+
+        upload = self.store().upload
+        with patch.object(uploads, "ensure_source", side_effect=violate), self.assertLogs(uploads.logger, "ERROR"):
+            import_upload(upload.pk)
+
+        self.assert_failed(upload, uploads.MSG_IMPORT_FAILED)
+
+    def test_cascades(self):
+        self.patch_process_track()
+        upload = self.store().upload
+        import_upload(upload.pk)
+        upload.refresh_from_db()
+
+        upload.source.activity.delete()
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+        self.store(make_gpx(name="Another"))
+        self.user.delete()
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+
+class FindOverlappingActivityTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+
+    def find(self, offset=0, minutes=100, provider="file"):
+        start = START + timedelta(minutes=offset)
+        return find_overlapping_activity(self.user, start, start + timedelta(minutes=minutes), provider)
+
+    def test_threshold(self):
+        activity = make_activity(self.user)
+
+        self.assertEqual(self.find(offset=40), activity)  # 60 %
+        self.assertEqual(self.find(offset=-50), activity)  # exactly 50 %
+        self.assertIsNone(self.find(offset=60))  # 40 %
+        self.assertIsNone(self.find(offset=200))  # 0 %
+        self.assertEqual(self.find(offset=10, minutes=10), activity)  # measured against the shorter span
+
+    def test_zero_length_never_matches(self):
+        make_activity(self.user, minutes=0)
+        self.assertIsNone(self.find())
+        make_activity(self.user)
+        self.assertIsNone(self.find(offset=10, minutes=0))
+
+    def test_other_users_activity(self):
+        make_activity(User.objects.create_user("b", "b@example.com"))
+        self.assertIsNone(self.find())
+
+    def test_largest_overlap_wins_then_lowest_id(self):
+        make_activity(self.user, start=START + timedelta(minutes=30))
+        first = make_activity(self.user, start=START + timedelta(minutes=10))
+        make_activity(self.user, start=START - timedelta(minutes=10))
+
+        self.assertEqual(self.find(), first)
+
+    def test_long_activity_started_before_the_import(self):
+        activity = make_activity(self.user, start=START - timedelta(hours=30), minutes=40 * 60)
+        self.assertEqual(self.find(), activity)
+
+    def test_activity_with_a_source_of_the_provider_is_skipped(self):
+        activity = make_activity(self.user)
+        ensure_source(activity, "file", "a" * 64, canonical=True)
+
+        self.assertIsNone(self.find())
+        self.assertEqual(self.find(provider="strava"), activity)
+
+    def test_strava_skips_activities_with_a_strava_id_only(self):
+        activity = make_activity(self.user)
+        ensure_source(activity, "strava", "2")
+        self.assertEqual(self.find(provider="strava"), activity)
+
+        activity.strava_id = 1
+        activity.save()
+        self.assertIsNone(self.find(provider="strava"))

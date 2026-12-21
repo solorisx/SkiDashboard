@@ -2,6 +2,7 @@
 from celery import shared_task
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
+from .ingest.uploads import import_upload
 from .models import Activity, StravaSyncSettings
 import functools
 import logging
@@ -476,3 +477,8 @@ def _update_strava_description(activity_id):
         logger.info(f"Strava description updated for activity {activity_id}")
     else:
         logger.info(f"Strava description update skipped or failed for activity {activity_id}")
+
+
+@shared_task
+def import_uploaded_file_task(upload_id):
+    import_upload(upload_id)

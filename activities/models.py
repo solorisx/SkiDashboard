@@ -166,6 +166,41 @@ class ActivitySource(models.Model):
         return f"{self.provider}:{self.external_id}"
 
 
+class UploadedFile(models.Model):
+    """A file a user uploaded, stored gzipped so it can be reprocessed (ADR-0001 §2)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        DONE = "done", "Done"
+        ATTACHED = "attached", "Attached"
+        FAILED = "failed", "Failed"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    sha256 = models.CharField(max_length=64)
+    original_name = models.CharField(max_length=255)
+    data = models.BinaryField()  # gzip; defer("data") in lists
+    size_bytes = models.PositiveIntegerField()
+    compressed_bytes = models.PositiveIntegerField()
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    error = models.CharField(max_length=200, blank=True)
+    source = models.OneToOneField(
+        ActivitySource, on_delete=models.CASCADE, null=True, blank=True, related_name="uploaded_file"
+    )
+    created_on = models.DateTimeField(auto_now_add=True)
+    processed_on = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "sha256"], condition=~models.Q(status="failed"), name="uploadedfile_unique_user_sha"
+            ),
+        ]
+        indexes = [models.Index(fields=["user", "-created_on"], name="uploadedfile_user_created_idx")]
+
+    def __str__(self):
+        return f"{self.original_name} ({self.status})"
+
+
 class Lap(models.Model):
     activity = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name="laps")
     geom = models.LineStringField(null=True)
