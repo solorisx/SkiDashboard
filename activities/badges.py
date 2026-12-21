@@ -1,5 +1,8 @@
 from datetime import timedelta
-from .models import Activity, Badge, ActivityBadge
+
+from django.db.models import Q
+
+from .models import Activity, Badge, ActivityBadge, LiftRide
 
 BADGE_CONFIGS = {
     # Lift ride badges
@@ -26,15 +29,15 @@ BADGE_CONFIGS = {
     },
     # Elevation badges
     "ELEVATION_10K_DAY": {
-        "name": "10'000hm in a Day",
-        "description": "You climbed 10'000m in a single day!",
+        "name": "10'000 m skied in a day",
+        "description": "You skied 10'000 m of vertical in a single day!",
         "icon": "fa-solid fa-mountain",
         "rarity": "gold",
         "sort_key": "300_elevation_10k_day",
     },
     "ELEVATION_20K_DAY": {
-        "name": "20'000hm in a Day",
-        "description": "You climbed 20'000m in a single day!",
+        "name": "20'000 m skied in a day",
+        "description": "You skied 20'000 m of vertical in a single day!",
         "icon": "fa-solid fa-mountain-sun",
         "rarity": "platinum",
         "sort_key": "400_elevation_20k_day",
@@ -222,39 +225,168 @@ def get_or_create_badge_by_natural_key(natural_key, **defaults):
         return badge, _
 
 
-def assign_badges(activity: Activity):
+# (minimum value, natural key), highest first where only the highest tier is awarded
+LIFT_RIDE_TIERS = ((5, "LIFTS_5_DAY"), (10, "LIFTS_10_DAY"), (20, "LIFTS_20_DAY"))
+ELEVATION_TIERS = ((10000, "ELEVATION_10K_DAY"), (20000, "ELEVATION_20K_DAY"))
+DAILY_COMPLETENESS_TIERS = tuple((percent, f"DAILY_COMPLETENESS_{percent}") for percent in (100, 75, 50, 25))
+LIFT_VARIETY_TIERS = tuple((count, f"LIFT_VARIETY_{count}") for count in (30, 20, 15, 10, 5))
+COMPLETENESS_TIERS = tuple((percent, f"COMPLETENESS_{percent}") for percent in (25, 50, 75, 100))
 
-    # 5 rides in a day
-    if activity.num_lift_rides and activity.num_lift_rides >= 5:
-        badge, _ = get_or_create_badge_by_natural_key("LIFTS_5_DAY")
-        ActivityBadge.objects.get_or_create(
-            activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
+# Badges that describe one activity alone: removed from it when it no longer qualifies
+DAY_BADGE_KEYS = [
+    key
+    for tiers in (LIFT_RIDE_TIERS, ELEVATION_TIERS, DAILY_COMPLETENESS_TIERS, LIFT_VARIETY_TIERS)
+    for _, key in tiers
+]
+COMPLETENESS_KEYS = [key for _, key in COMPLETENESS_TIERS]
+
+
+def _mapped_lift_ids(activity, lift_ids_cache):
+    """Ids of the lifts mapped in the activity's ski area; the "lifts somebody rode" fallback doesn't count."""
+    from .utils.completeness import get_available_lifts_in_ski_area
+
+    key = (activity.user_id, activity.ski_area_id)
+    if key not in lift_ids_cache:
+        lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user, include_ridden_fallback=False)
+        lift_ids_cache[key] = set(lifts.values_list("id", flat=True))
+    return lift_ids_cache[key]
+
+
+def _variety_lift_count(activity, mapped_ids):
+    """Distinct lifts used. Areas without mapped lifts still count the ridden ones."""
+    from .utils.completeness import get_available_lifts_in_ski_area
+
+    if not mapped_ids:
+        lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user)
+        mapped_ids = set(lifts.values_list("id", flat=True))
+    used = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True))
+    return len(used & mapped_ids)
+
+
+def _streak_length(day, days):
+    """Number of consecutive days in ``days`` ending on ``day``."""
+    length = 1
+    while day - timedelta(days=length) in days:
+        length += 1
+    return length
+
+
+def _streak_badges(activity):
+    """Streak badges of the activity as {natural_key: config}, counted in local days."""
+    from .utils.seasons import local_date
+
+    day = local_date(activity)
+    # A local date is at most a day away from the UTC date, so this bound keeps every earlier local day
+    others = (
+        Activity.objects.filter(user=activity.user, start_time__lt=activity.start_time + timedelta(days=2))
+        .select_related("user__userprofile")
+        .only("start_time", "timezone", "ski_area", "user", "user__userprofile__timezone")
+    )
+    dated = [(local_date(other), other.ski_area_id) for other in others]
+
+    badges = {}
+    if activity.ski_area_id:
+        length = _streak_length(day, {date for date, area_id in dated if area_id == activity.ski_area_id})
+        if length > 1:
+            natural_key, config = get_streak_badge_config(length, ski_area_specific=True)
+            badges[natural_key] = config
+    length = _streak_length(day, {date for date, _ in dated})
+    if length > 1:
+        natural_key, config = get_streak_badge_config(length, ski_area_specific=False)
+        badges[natural_key] = config
+    return badges
+
+
+def _day_badges(activity, mapped_ids):
+    """Every badge the activity earns on its own, as {natural_key: config} (empty config: see BADGE_CONFIGS)."""
+    badges = {}
+    for minimum, natural_key in LIFT_RIDE_TIERS:
+        if (activity.num_lift_rides or 0) >= minimum:
+            badges[natural_key] = {}
+    for minimum, natural_key in ELEVATION_TIERS:
+        if (activity.total_descent or 0) >= minimum:
+            badges[natural_key] = {}
+
+    if activity.ski_area:
+        if mapped_ids:
+            used = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True))
+            for percent, natural_key in DAILY_COMPLETENESS_TIERS:
+                if len(used & mapped_ids) * 100 >= percent * len(mapped_ids):
+                    badges[natural_key] = {}
+                    break
+        variety = _variety_lift_count(activity, mapped_ids)
+        for minimum, natural_key in LIFT_VARIETY_TIERS:
+            if variety >= minimum:
+                badges[natural_key] = {}
+                break
+
+    badges.update(_streak_badges(activity))
+    return badges
+
+
+def _completeness_crossings(activity, mapped_ids):
+    """Map each completeness badge key to the (activity id, start time) that first reached it in this ski area."""
+    if not mapped_ids:
+        return {}
+    rides = (
+        LiftRide.objects.filter(
+            lap__activity__user=activity.user,
+            lap__activity__ski_area=activity.ski_area,
+            aerialway__in=mapped_ids,
         )
+        .order_by("lap__activity__start_time", "lap__activity_id")
+        .values_list("lap__activity_id", "lap__activity__start_time", "aerialway")
+    )
+    ridden = set()
+    crossings = {}
+    for activity_id, start_time, aerialway_id in rides:
+        ridden.add(aerialway_id)
+        for percent, natural_key in COMPLETENESS_TIERS:
+            # Within one activity the set only grows, so the first ride reaching a threshold names the activity
+            if natural_key not in crossings and len(ridden) * 100 >= percent * len(mapped_ids):
+                crossings[natural_key] = (activity_id, start_time)
+    return crossings
 
-    # 10 rides in a day
-    if activity.num_lift_rides and activity.num_lift_rides >= 10:
-        badge, _ = get_or_create_badge_by_natural_key("LIFTS_10_DAY")
-        ActivityBadge.objects.get_or_create(
-            activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-        )
 
-    # 20 rides in a day
-    if activity.num_lift_rides and activity.num_lift_rides >= 20:
-        badge, _ = get_or_create_badge_by_natural_key("LIFTS_20_DAY")
-        ActivityBadge.objects.get_or_create(
-            activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-        )
+def _assign_completeness_badges(activity, mapped_ids):
+    """Put each completeness badge of the activity's ski area on the activity that first crossed the threshold."""
+    crossings = _completeness_crossings(activity, mapped_ids)
 
-    # 10'000hm in a day
-    if activity.total_ascent and activity.total_ascent >= 10000:
-        badge, _ = get_or_create_badge_by_natural_key("ELEVATION_10K_DAY")
-        ActivityBadge.objects.get_or_create(
-            activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-        )
+    # This activity may carry badges from a ski area it has since left
+    ActivityBadge.objects.filter(activity=activity, badge__natural_key__in=COMPLETENESS_KEYS).exclude(
+        badge__natural_key__in=[key for key, (activity_id, _) in crossings.items() if activity_id == activity.id]
+    ).delete()
+    if not activity.ski_area:
+        return
 
-    # 20'000hm in a day
-    if activity.total_ascent and activity.total_ascent >= 20000:
-        badge, _ = get_or_create_badge_by_natural_key("ELEVATION_20K_DAY")
+    area_badges = ActivityBadge.objects.filter(activity__user=activity.user, activity__ski_area=activity.ski_area)
+    for natural_key in COMPLETENESS_KEYS:
+        if natural_key not in crossings:
+            area_badges.filter(badge__natural_key=natural_key).delete()
+            continue
+        activity_id, start_time = crossings[natural_key]
+        area_badges.filter(badge__natural_key=natural_key).exclude(activity_id=activity_id).delete()
+        badge, _ = get_or_create_badge_by_natural_key(natural_key)
+        ActivityBadge.objects.get_or_create(activity_id=activity_id, badge=badge, defaults={"achieved_on": start_time})
+
+
+def assign_badges(activity: Activity, lift_ids_cache=None):
+    """Bring the badges of an activity up to date. Rerunnable.
+
+    Args:
+        activity: The activity.
+        lift_ids_cache: Optional dict shared between calls to look up each ski area's lifts only once.
+    """
+    if lift_ids_cache is None:
+        lift_ids_cache = {}
+    mapped_ids = _mapped_lift_ids(activity, lift_ids_cache) if activity.ski_area else set()
+
+    day_badges = _day_badges(activity, mapped_ids)
+    ActivityBadge.objects.filter(
+        Q(badge__natural_key__in=DAY_BADGE_KEYS) | Q(badge__natural_key__startswith="STREAK_"), activity=activity
+    ).exclude(badge__natural_key__in=day_badges).delete()
+    for natural_key, config in day_badges.items():
+        badge, _ = get_or_create_badge_by_natural_key(natural_key, **config)
         ActivityBadge.objects.get_or_create(
             activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
         )
@@ -279,183 +411,7 @@ def assign_badges(activity: Activity):
         )
         ActivityBadge.objects.filter(badge=badge, activity__in=later_activities_same_area).delete()
 
-    # x days in a row in a ski area
-    i = 1
-    while Activity.objects.filter(
-        user=activity.user, ski_area=activity.ski_area, start_time__date=activity.start_time.date() - timedelta(days=i)
-    ).exists():
-        i += 1
-    if i > 1:
-        natural_key, config = get_streak_badge_config(i, ski_area_specific=True)
-        badge, _ = get_or_create_badge_by_natural_key(natural_key, **config)
-        ActivityBadge.objects.get_or_create(
-            activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-        )
-
-    # x days in a row
-    i = 1
-    while Activity.objects.filter(
-        user=activity.user, start_time__date=activity.start_time.date() - timedelta(days=i)
-    ).exists():
-        i += 1
-    if i > 1:
-        natural_key, config = get_streak_badge_config(i, ski_area_specific=False)
-        badge, _ = get_or_create_badge_by_natural_key(natural_key, **config)
-        ActivityBadge.objects.get_or_create(
-            activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-        )
-
-    # Completeness and lift variety badges
-    if activity.ski_area:
-        from .utils.completeness import calculate_activity_completeness, calculate_ski_area_completeness
-
-        # Daily completeness badges
-        daily_completeness = calculate_activity_completeness(activity)
-        daily_percentage = daily_completeness["daily_completion_percentage"]
-
-        if daily_percentage >= 100:
-            badge, _ = get_or_create_badge_by_natural_key("DAILY_COMPLETENESS_100")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-        elif daily_percentage >= 75:
-            badge, _ = get_or_create_badge_by_natural_key("DAILY_COMPLETENESS_75")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-        elif daily_percentage >= 50:
-            badge, _ = get_or_create_badge_by_natural_key("DAILY_COMPLETENESS_50")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-        elif daily_percentage >= 25:
-            badge, _ = get_or_create_badge_by_natural_key("DAILY_COMPLETENESS_25")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-
-        # Lift variety badges
-        unique_lifts_today = daily_completeness["lifts_used_today"]
-        if unique_lifts_today >= 30:
-            badge, _ = get_or_create_badge_by_natural_key("LIFT_VARIETY_30")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-        elif unique_lifts_today >= 20:
-            badge, _ = get_or_create_badge_by_natural_key("LIFT_VARIETY_20")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-        elif unique_lifts_today >= 15:
-            badge, _ = get_or_create_badge_by_natural_key("LIFT_VARIETY_15")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-        elif unique_lifts_today >= 10:
-            badge, _ = get_or_create_badge_by_natural_key("LIFT_VARIETY_10")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-        elif unique_lifts_today >= 5:
-            badge, _ = get_or_create_badge_by_natural_key("LIFT_VARIETY_5")
-            ActivityBadge.objects.get_or_create(
-                activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-            )
-
-        # Overall completeness badges (check current state after this activity)
-        overall_completeness = calculate_ski_area_completeness(activity.user, activity.ski_area)
-        completion_percentage = overall_completeness["completion_percentage"]
-
-        # Award badges only to the first activity that achieved each threshold
-        # We check if this activity achieved a threshold by seeing if we have the percentage now
-        # and if there are no earlier activities with this badge already
-
-        if completion_percentage >= 100:
-            badge, _ = get_or_create_badge_by_natural_key("COMPLETENESS_100")
-            # Check if this badge was already awarded to an earlier activity
-            earlier_badge = ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__lt=activity.start_time,
-            ).first()
-
-            if not earlier_badge:
-                # This is the first activity to achieve this threshold
-                ActivityBadge.objects.get_or_create(
-                    activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-                )
-
-            # Remove from any later activities
-            ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__gt=activity.start_time,
-            ).delete()
-
-        if completion_percentage >= 75:
-            badge, _ = get_or_create_badge_by_natural_key("COMPLETENESS_75")
-            earlier_badge = ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__lt=activity.start_time,
-            ).first()
-
-            if not earlier_badge:
-                ActivityBadge.objects.get_or_create(
-                    activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-                )
-
-            ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__gt=activity.start_time,
-            ).delete()
-
-        if completion_percentage >= 50:
-            badge, _ = get_or_create_badge_by_natural_key("COMPLETENESS_50")
-            earlier_badge = ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__lt=activity.start_time,
-            ).first()
-
-            if not earlier_badge:
-                ActivityBadge.objects.get_or_create(
-                    activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-                )
-
-            ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__gt=activity.start_time,
-            ).delete()
-
-        if completion_percentage >= 25:
-            badge, _ = get_or_create_badge_by_natural_key("COMPLETENESS_25")
-            earlier_badge = ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__lt=activity.start_time,
-            ).first()
-
-            if not earlier_badge:
-                ActivityBadge.objects.get_or_create(
-                    activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
-                )
-
-            ActivityBadge.objects.filter(
-                badge=badge,
-                activity__user=activity.user,
-                activity__ski_area=activity.ski_area,
-                activity__start_time__gt=activity.start_time,
-            ).delete()
+    _assign_completeness_badges(activity, mapped_ids)
 
     # Season best and overall best badges
     from .utils.seasons import get_season_for_activity
@@ -570,6 +526,7 @@ def reassign_all_badges(user=None):
     badges_before = ActivityBadge.objects.count()
 
     logger.info(f"Starting badge reassignment for {len(users)} users")
+    lift_ids_cache = {}
 
     for user_obj in users:
         # Get all activities for this user, ordered by start_time to ensure proper badge assignment
@@ -578,7 +535,7 @@ def reassign_all_badges(user=None):
         logger.info(f"Processing {activities.count()} activities for user {user_obj.username}")
 
         for activity in activities:
-            assign_badges(activity)
+            assign_badges(activity, lift_ids_cache)
             total_activities += 1
 
     badges_after = ActivityBadge.objects.count()

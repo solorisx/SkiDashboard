@@ -69,8 +69,11 @@ def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None):
         return Aerialway.objects.none()
 
 
-def get_available_lifts_in_ski_area(ski_area, user=None):
-    """Get all available lifts in a ski area, respecting user exclusions."""
+def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback=True):
+    """Get all available lifts in a ski area, respecting user exclusions.
+
+    With ``include_ridden_fallback``, an area without mapped lifts counts the lifts any user has ridden there.
+    """
     try:
         lifts = Aerialway.objects.none()
 
@@ -133,7 +136,7 @@ def get_available_lifts_in_ski_area(ski_area, user=None):
         # If no lifts found through spatial/way relationships,
         # include lifts that users have actually ridden in this ski area
         # this will only really work once there is enough user data
-        if not lifts.exists():
+        if include_ridden_fallback and not lifts.exists():
             logger.info(
                 f"No lifts found via geometry/way relationships for ski area {ski_area.id}, checking actual ride data"
             )
@@ -753,33 +756,6 @@ def calculate_ski_area_piste_completeness(user, ski_area, force_calc=False, seas
     return result
 
 
-def get_ski_area_total_distance_cached(ski_area, user):
-    """
-    Get total available piste distance for a ski area with caching.
-
-    Args:
-        ski_area: SkiArea object
-        user: User object
-
-    Returns:
-        float: total_distance_available
-    """
-    cache_key = completeness_cache.key("available_pistes_distance", user.id, ski_area.id)
-    cached_result = cache.get(cache_key)
-
-    if cached_result is not None:
-        logger.debug(f"Using cached available pistes distance for ski area {ski_area.id}")
-        return cached_result
-
-    available_pistes = get_available_pistes_in_ski_area(ski_area, user=user)
-    total_distance_available = sum(p.length for p in available_pistes if p.length)
-
-    # Cache for 1 hour
-    cache.set(cache_key, total_distance_available, 3600)
-
-    return total_distance_available
-
-
 def calculate_activity_piste_completeness(activity):
     """
     Calculate piste completeness for a single activity.
@@ -814,18 +790,13 @@ def calculate_activity_piste_completeness(activity):
         return cached_result
 
     # Get pistes ridden in this activity
-    activity_piste_rides = PisteRide.objects.filter(lap__activity=activity).select_related("piste")
+    activity_piste_ids = set(PisteRide.objects.filter(lap__activity=activity).values_list("piste", flat=True))
 
-    activity_piste_ids = activity_piste_rides.values_list("piste", flat=True).distinct()
-    # Distances only count pistes that are part of the area total (available, line-based)
-    available_pistes = get_available_pistes_in_ski_area(activity.ski_area, user=activity.user)
-
-    # Calculate distance skied today
-    activity_pistes = available_pistes.filter(id__in=activity_piste_ids)
+    # Total, distances and counts all come from this one set of available, line-based pistes
+    available_pistes = list(get_available_pistes_in_ski_area(activity.ski_area, user=activity.user))
+    total_distance_available = sum(p.length for p in available_pistes if p.length)
+    activity_pistes = [p for p in available_pistes if p.id in activity_piste_ids]
     distance_skied_today = sum(p.length for p in activity_pistes if p.length)
-
-    # Get total available piste distance for ski area (cached)
-    total_distance_available = get_ski_area_total_distance_cached(activity.ski_area, activity.user)
 
     # Calculate daily completion percentage
     daily_percentage = 0
@@ -843,8 +814,8 @@ def calculate_activity_piste_completeness(activity):
         .distinct()
     )
 
-    new_piste_ids = set(activity_piste_ids) - set(previous_piste_rides)
-    new_pistes = available_pistes.filter(id__in=new_piste_ids)
+    previous_piste_ids = set(previous_piste_rides)
+    new_pistes = [p for p in activity_pistes if p.id not in previous_piste_ids]
 
     new_distance_discovered = sum(p.length for p in new_pistes if p.length)
 
@@ -852,7 +823,7 @@ def calculate_activity_piste_completeness(activity):
         "distance_skied_today": round(distance_skied_today, 1),
         "total_distance_available": round(total_distance_available, 1),
         "daily_completion_percentage": daily_percentage,
-        "new_pistes_discovered": len(new_piste_ids),
+        "new_pistes_discovered": len(new_pistes),
         "new_distance_discovered": round(new_distance_discovered, 1),
     }
 
