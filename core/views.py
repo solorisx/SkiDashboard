@@ -17,10 +17,14 @@ from django.contrib.admin.views.decorators import staff_member_required
 from activities.views import home_stats, season_stats
 
 from activities.strava_interface import deauthorize_strava
+from activities.trips import cluster_activities_into_trips
+from activities.utils import completeness_cache
+from cost.tasks import recompute_activity_costs
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.contrib.auth import logout
+from django.db import transaction
 from django.urls import reverse
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
@@ -153,6 +157,17 @@ def terms_of_service(request):
     return render(request, "base/terms.html")
 
 
+def _refresh_date_dependent_data(user, timezone_changed):
+    """Refresh what depends on the profile time zone or the season start."""
+    # UserProfile.save() already bumps the completeness cache when the season start changes
+    if timezone_changed:
+        completeness_cache.bump(user.id)
+    cluster_activities_into_trips(user)
+    user_id = user.id
+    # Robust, so an unreachable broker doesn't fail the save
+    transaction.on_commit(lambda: recompute_activity_costs.delay(user_id), robust=True)
+
+
 @login_required
 def profile_management(request):
     """User profile management view."""
@@ -173,6 +188,9 @@ def profile_management(request):
         form = UserProfileForm(request.POST, instance=profile)
         if form.is_valid():
             updated_profile = form.save()
+
+            if {"timezone", "season_start_month", "season_start_day"} & set(form.changed_data):
+                _refresh_date_dependent_data(request.user, timezone_changed="timezone" in form.changed_data)
 
             # Mark profile as confirmed on first save
             if is_first_time:
