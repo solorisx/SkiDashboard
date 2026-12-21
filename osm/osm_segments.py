@@ -1,4 +1,7 @@
 import logging
+
+from django.db import transaction
+
 from activities.models import Activity
 from .models import Piste
 
@@ -48,7 +51,10 @@ def update_piste_segments(osm_id=None, force=False):
         pistes = Piste.objects.all()
     for piste in pistes:
         try:
-            affected_ids |= _update_one_piste(piste, force)
+            # Atomic inside try: a failure rolls back this piste's changes before it is logged.
+            with transaction.atomic():
+                piste_affected_ids = _update_one_piste(piste, force)
+            affected_ids |= piste_affected_ids
         except Exception:
             logger.exception(f"Segment update failed for piste {piste.id}")
 

@@ -20,7 +20,7 @@ Rules (the short summary is in `CLAUDE.md`):
 
 ## Orchestrator
 
-`.claude/agents/orchestrator.md` (Opus) coordinates the other roles for the active milestone. Ways to start it:
+`.claude/agents/orchestrator.md` (Sonnet) coordinates the other roles for the active milestone. Ways to start it:
 
 The orchestrator must be the **main session**, because it has to be able to start the other agents.
 
@@ -28,9 +28,11 @@ The orchestrator must be the **main session**, because it has to be able to star
 - **Claude Code app / cloud session:** first message: `Act as the orchestrator defined in .claude/agents/orchestrator.md and run the next batch for P1.` Don't say "use the orchestrator agent": that starts it as a subagent, and there it can't start the other agents.
 - **Cloud sessions can only push their own `claude/...` branch.** Specs and reviews batch fine, but implementation is one issue per session. The orchestrator reports which issue to start next.
 
-Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It merges tier 0/1 PRs into `main` once they're approved; you merge tier 2 and owned-path PRs and promote `production`. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
+Each run it works through eligible items (at most 3 child sessions at once) until nothing is eligible, its budget is used up, or only `needs-human`/tier 2 items are left; it delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It merges tier 0/1 PRs into `main` once they're approved; you merge tier 2 and owned-path PRs and promote `production`. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
 
-Your loop with it: run the orchestrator → answer the decision block in one line (like `1A 2B`), then approve the release → run it again. Reversible items you don't answer take their default at the next run; tier 2 never does.
+A scheduled task starts it about every 6 h with `Act as the orchestrator defined in .claude/agents/orchestrator.md and run.` (set the task's model to Sonnet). Each run writes a `planned` log entry, completes it at the end, and claims each item before work (stale after 6 h; ADR-0008 §6).
+
+Your loop with it: answer the owner inbox (the planning issue labelled `owner-inbox`; remove `needs-human` on answered items, or comment the item and answer there), approve each milestone once with an unedited inbox comment (one line: issues and tiers), and promote one release a week. Reversible items you don't answer take their default at the next run; tier 2 never does. You're @mentioned only in the inbox, when an item is added or a run is stuck >12 h.
 
 Cloud sessions need the planning repo attached with push access: ask in the first message, e.g. "attach solorisx/slopelog-planning".
 
@@ -104,6 +106,8 @@ Recorded weekly in the orchestrator run log (ADR-0007):
 3. Planning text per item (kB of spec and comments).
 4. Owner decisions per run, and how long `needs-human` items wait.
 5. Escaped defects: hotfixes or reverts after a release.
+6. Merges without the owner per week.
+7. Stale claims taken over per week.
 
 ## Labels
 
@@ -115,3 +119,4 @@ Recorded weekly in the orchestrator run log (ADR-0007):
 - Tier: `tier:0`, `tier:1`, `tier:2` (risk tiers, ADR-0004)
 - `hold`: the owner pauses an item; agents don't remove it
 - `orchestrator-log`: the planning issue that holds the orchestrator's run log
+- `owner-inbox`: the planning issue that holds everything the owner has to act on

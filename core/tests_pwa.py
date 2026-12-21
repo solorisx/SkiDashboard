@@ -1,0 +1,144 @@
+import json
+import re
+from pathlib import Path
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.test import Client, TestCase
+from django.urls import reverse
+
+from core.models import UserProfile
+
+PWA_DIR = Path(settings.BASE_DIR) / "static" / "pwa"
+MANIFEST_TEMPLATE = Path(settings.BASE_DIR) / "core" / "templates" / "pwa" / "manifest.webmanifest"
+ICON_FILES_ORDERED = ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]
+ICON_FILES = ICON_FILES_ORDERED
+
+
+def make_user(email, confirmed):
+    user = User.objects.create_user(username=email, email=email, password="pw-not-a-secret")
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    profile.profile_confirmed = confirmed
+    profile.save()
+    return user
+
+
+class ServiceWorkerViewTests(TestCase):
+    def fetch_all_states(self):
+        confirmed = make_user("confirmed@example.test", True)
+        unconfirmed = make_user("unconfirmed@example.test", False)
+        responses = {"anonymous": self.client.get("/sw.js")}
+        for label, user in (("confirmed", confirmed), ("unconfirmed", unconfirmed)):
+            client = Client()
+            client.force_login(user)
+            responses[label] = client.get("/sw.js")
+        return responses
+
+    def test_status_and_headers_for_all_user_states(self):
+        for label, response in self.fetch_all_states().items():
+            with self.subTest(user=label):
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"].split(";")[0], "application/javascript")
+                self.assertEqual(response["Cache-Control"], "no-cache")
+
+    def test_body_identical_for_all_user_states(self):
+        bodies = {label: r.content for label, r in self.fetch_all_states().items()}
+        self.assertEqual(len(set(bodies.values())), 1, bodies.keys())
+
+    def test_url_name_resolves_to_root(self):
+        self.assertEqual(reverse("service_worker"), "/sw.js")
+
+    def test_precache_list_is_exactly_offline_page_and_icons(self):
+        body = self.client.get("/sw.js").content.decode()
+        block = re.search(r"PRECACHE_URLS = \[(.*?)\];", body, re.S).group(1)
+        urls = re.findall(r'"([^"]+)"|\b(OFFLINE_URL)\b', block)
+        urls = [quoted or "/static/pwa/offline.html" for quoted, _ in urls]
+        self.assertEqual(urls, ["/static/pwa/offline.html"] + [f"/static/pwa/{i}" for i in ICON_FILES_ORDERED])
+
+    def test_worker_policy(self):
+        body = self.client.get("/sw.js").content.decode()
+        self.assertIn("CACHE_VERSION", body)
+        self.assertIn("caches.delete", body)  # old caches removed in activate
+        self.assertIn("/static/pwa/offline.html", body)
+        for icon in ICON_FILES:
+            self.assertIn(f"/static/pwa/{icon}", body)
+        # only navigations are answered; non-GET and other paths are left to the browser
+        self.assertIn('request.method !== "GET"', body)
+        self.assertEqual(body.count("respondWith("), 1)
+        for prefix in ("/api/", "/admin/", "/accounts/", "/static/"):
+            self.assertIn(prefix, body)
+        # nothing is ever written to the cache at runtime
+        self.assertNotIn("cache.put", body)
+
+
+class ManifestTests(TestCase):
+    def test_manifest_is_valid_and_complete(self):
+        manifest = json.loads(MANIFEST_TEMPLATE.read_text())
+        for key in ("name", "short_name", "start_url", "scope", "display", "theme_color", "background_color", "icons"):
+            self.assertIn(key, manifest)
+        self.assertEqual(manifest["start_url"], "/home/")
+        self.assertEqual(manifest["scope"], "/")
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(manifest["theme_color"], "#0ea5e9")
+        sizes = {(i["sizes"], i["purpose"]) for i in manifest["icons"]}
+        self.assertIn(("192x192", "any"), sizes)
+        self.assertIn(("512x512", "any"), sizes)
+        self.assertIn(("512x512", "maskable"), sizes)
+
+    def test_icon_files_exist(self):
+        manifest = json.loads(MANIFEST_TEMPLATE.read_text())
+        for icon in manifest["icons"]:
+            self.assertTrue((PWA_DIR / Path(icon["src"]).name).is_file(), icon["src"])
+        for name in ICON_FILES:
+            self.assertTrue((PWA_DIR / name).is_file(), name)
+
+    def test_offline_page_is_self_contained(self):
+        html = (PWA_DIR / "offline.html").read_text()
+        self.assertNotIn("http://", html)
+        self.assertNotIn("https://", html)
+        self.assertIn("<style>", html)
+
+
+class ManifestViewTests(TestCase):
+    def test_served_with_exact_content_type(self):
+        response = self.client.get("/manifest.webmanifest")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/manifest+json")
+        self.assertIn("max-age", response["Cache-Control"])
+        manifest = json.loads(response.content)
+        for key in ("name", "start_url", "display", "icons"):
+            self.assertIn(key, manifest)
+
+    def test_available_to_unconfirmed_user_without_redirect(self):
+        self.client.force_login(make_user("unconfirmed2@example.test", False))
+        self.assertEqual(self.client.get("/manifest.webmanifest").status_code, 200)
+
+
+class MiddlewareExemptionTests(TestCase):
+    def test_exemption_is_exact(self):
+        self.client.force_login(make_user("unconfirmed3@example.test", False))
+        for path in ("/sw.js.evil", "/sw.jsx", "/sw.js/x", "/manifest.webmanifest.x"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response["Location"], reverse("profile_management"))
+
+
+class HeadMarkupTests(TestCase):
+    def assert_pwa_markup(self, html):
+        self.assertIn('rel="manifest" href="/manifest.webmanifest"', html)
+        self.assertIn('rel="apple-touch-icon" href="/static/pwa/apple-touch-icon.png"', html)
+        self.assertIn('name="theme-color" content="#0ea5e9"', html)
+        self.assertIn('name="apple-mobile-web-app-capable"', html)
+        self.assertIn("'serviceWorker' in navigator", html)
+        self.assertIn("register(\"/sw.js\", { scope: '/' })", html)
+
+    def test_landing_page(self):
+        self.assert_pwa_markup(self.client.get("/").content.decode())
+
+    def test_home_page(self):
+        user = make_user("home@example.test", True)
+        self.client.force_login(user)
+        response = self.client.get("/home/")
+        self.assertEqual(response.status_code, 200)
+        self.assert_pwa_markup(response.content.decode())
