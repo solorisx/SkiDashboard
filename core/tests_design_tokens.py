@@ -206,3 +206,63 @@ class BootstrapMappingTests(SimpleTestCase):
         self.assertIn("--bs-success: var(--sl-success-bg);", self.css)
         self.assertIn("--bs-warning-rgb: var(--sl-warning-bg-rgb);", self.css)
         self.assertIn(".text-warning { color: rgba(var(--sl-warning-text-rgb)", self.css)
+
+
+PAGE_CSS = [
+    "static/css/pages/activity-detail.css",
+    "static/css/layouts/page-header.css",
+    "static/css/components/empty-states.css",
+]
+PAGE_TEMPLATES = [
+    "core/templates/activities/activity_map.html",
+    "core/templates/admin/skiarea_network_upload.html",
+]
+# Theme-independent fills: coloured buttons and map data colours in the legend
+FIXED_COLOUR_SELECTORS = (".upload-button", ".submit-button", ".legend-line")
+COLOUR_PROPERTY = re.compile(r"^(color|background(-color)?|border(-(top|right|bottom|left))?(-color)?)$")
+LITERAL_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(white|black)\b|rgba?\(")
+
+
+def literal_colours(css):
+    """Return 'selector { property: value }' for every hard-coded colour outside FIXED_COLOUR_SELECTORS."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    found = []
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        selector = " ".join(selector.split())
+        if all(part.strip().startswith(FIXED_COLOUR_SELECTORS) for part in selector.split(",")):
+            continue
+        for declaration in body.split(";"):
+            prop, _, value = declaration.partition(":")
+            if COLOUR_PROPERTY.match(prop.strip()) and LITERAL_COLOUR.search(value):
+                found.append("%s { %s: %s }" % (selector, prop.strip(), value.strip()))
+    return found
+
+
+class PageCssTokenTests(SimpleTestCase):
+    def read(self, path):
+        return (Path(settings.BASE_DIR) / path).read_text()
+
+    def test_page_stylesheets_use_tokens(self):
+        for path in PAGE_CSS:
+            with self.subTest(path=path):
+                self.assertEqual(literal_colours(self.read(path)), [])
+
+    def test_template_styles_use_tokens(self):
+        for path in PAGE_TEMPLATES:
+            with self.subTest(path=path):
+                style = re.search(r"<style>(.*?)</style>", self.read(path), re.S)
+                self.assertIsNotNone(style)
+                self.assertEqual(literal_colours(style.group(1)), [])
+
+    def test_leaflet_and_stats_boxes_set_text_colour(self):
+        css = self.read("core/templates/activities/activity_map.html")
+        for selector in [".map-legend", ".stats-container"]:
+            body = re.search(re.escape(selector) + r"\s*\{([^{}]*)\}", css).group(1)
+            self.assertRegex(body, r"(?<![\w-])color:\s*var\(--sl-text-primary\)", selector)
+
+    def test_activity_map_stat_values_have_no_inline_colour(self):
+        # Popup markup in the page script is left alone: Leaflet popups are white in both themes.
+        html = self.read("core/templates/activities/activity_map.html")
+        tags = re.findall(r'<div class="stat-value[^>]*>', html)
+        self.assertEqual(len(tags), 4)
+        self.assertEqual([tag for tag in tags if "style=" in tag], [])
