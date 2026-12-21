@@ -571,7 +571,7 @@ def create_season_share_image(
     Args:
         season_label:     str like "2025-2026"
         season_start/end: datetime objects for the season boundaries
-        stats:            dict – total_activities, total_descent, total_distance_km,
+        stats:            dict – ski_days, total_descent, total_distance_km,
                           total_lift_rides (all numeric, 0 if missing)
         top_ski_areas:    list of dicts {ski_area__name, count}, up to 3
         best_activity:    Activity instance or None (highest single-day descent)
@@ -682,7 +682,7 @@ def create_season_share_image(
     y += 28
 
     secondary = [
-        (str(int(stats.get("total_activities") or 0)), "Ski Days"),
+        (str(int(stats.get("ski_days") or 0)), "Ski Days"),
         (str(int(stats.get("total_lift_rides") or 0)), "Lift Rides"),
         (f"{float(stats.get('total_distance_km') or 0):.0f} km", "Distance"),
     ]

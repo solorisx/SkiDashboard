@@ -9,10 +9,11 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_http_methods
 
-from activities.models import Trip
+from activities.models import Activity, Trip
 from activities.trips import cluster_activities_into_trips
 from cost.models import SeasonPass
 from ..utils.queries import get_user_activities_base_query
+from ..utils.seasons import count_ski_days
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,7 @@ def trip_detail(request, trip_id):
             "total_distance_km": round((stats.get("total_distance") or 0) / 1000, 1),
             "total_lift_rides": stats.get("total_lift_rides") or 0,
             "activity_count": stats.get("activity_count") or 0,
+            "ski_days": count_ski_days(Activity.objects.filter(user=request.user, trip=trip)),
             "daily_stats_json": json.dumps(daily_stats),
             "best_day_index": best_day_index,
         },

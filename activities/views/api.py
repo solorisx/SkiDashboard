@@ -22,7 +22,7 @@ from ..utils.completeness import (
 )
 from ..models import Activity
 from ..utils.queries import get_user_activities_base_query
-from ..utils.seasons import get_season_dates, get_season_dates_containing
+from ..utils.seasons import count_ski_days, get_season_dates, get_season_dates_containing
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +146,7 @@ def home_stats(request):
     for key in total_stats:
         if total_stats[key] is None:
             total_stats[key] = 0
+    total_stats["total_ski_days"] = count_ski_days(activities)
 
     # Prior season totals for YoY deltas
     prev_stats = prev_activities.aggregate(
@@ -157,6 +158,7 @@ def home_stats(request):
     for key in prev_stats:
         if prev_stats[key] is None:
             prev_stats[key] = 0
+    prev_stats["total_ski_days"] = count_ski_days(prev_activities)
 
     # Weekly descent for line chart (current + prior season)
     def weekly_descent_series(qs, start):
@@ -239,7 +241,7 @@ def home_stats(request):
         "descent": fmt_delta(total_stats["total_descent"], prev_stats["total_descent"]),
         "distance_km": fmt_delta(total_stats["total_distance_km"], prev_stats["total_distance_km"], 1),
         "lift_rides": fmt_delta(total_stats["total_num_lift_rides"], prev_stats["total_num_lift_rides"]),
-        "days": fmt_delta(total_stats["total_num_activities"], prev_stats["total_num_activities"]),
+        "days": fmt_delta(total_stats["total_ski_days"], prev_stats["total_ski_days"]),
         "areas": fmt_delta(unique_areas, prev_unique_areas),
     }
 
