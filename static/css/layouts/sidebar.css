@@ -62,7 +62,7 @@
     color: var(--sl-text-primary);
     flex-shrink: 0;
 }
-.sl-sidebar-brand:hover { color: var(--sl-slope); }
+.sl-sidebar-brand:hover { color: var(--sl-link); }
 
 .sl-brand-icon {
     width: 36px;
@@ -296,7 +296,7 @@
         box-shadow: var(--sl-shadow-sm);
     }
     .mobile-topbar-brand { font-weight: 700; font-size: 1rem; color: var(--sl-text-primary); text-decoration: none; }
-    .mobile-topbar-brand:hover { color: var(--sl-slope); }
+    .mobile-topbar-brand:hover { color: var(--sl-link); }
 }
 
 @media (min-width: 992px) {

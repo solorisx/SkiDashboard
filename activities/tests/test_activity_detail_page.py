@@ -335,3 +335,21 @@ class ActivityDetailRedesignTests(TestCase):
         self.assertNotIn("header-badge", html)
         self.assertNotIn("completeness-%s" % bare.id, html)
         self.assertNotIn("heart rate</dt>", html)
+
+    def test_delete_keeps_focus_and_restores_empty_row(self):
+        source = ActivityDetailStaticFilesTests.JS.read_text()
+        template = (Path(settings.BASE_DIR) / "core/templates/activities/activity_detail.html").read_text()
+        for row_id, text in [
+            ("noLiftRidesRow", "No lift rides recorded"),
+            ("noPisteRidesRow", "No piste rides recorded"),
+        ]:
+            self.assertIn("removeRideRow(row, '%s', '%s')" % (row_id, text), source)
+            self.assertIn('<li class="ad-empty" id="%s">%s</li>' % (row_id, text), template)
+        for heading in ("liftRidesHeading", "pisteRidesHeading"):
+            self.assertIn('<h2 id="%s" tabindex="-1">' % heading, template)
+
+    def test_back_button_class_and_static_actions_menu(self):
+        template = (Path(settings.BASE_DIR) / "core/templates/activities/activity_detail.html").read_text()
+        self.assertNotIn("btn-back-mobile", template + ActivityDetailStaticFilesTests.CSS.read_text())
+        self.assertIn("btn-back-desktop", template)
+        self.assertIn('data-bs-display="static"', template)

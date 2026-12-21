@@ -398,12 +398,12 @@ class DrainTests(QuotaTestMixin, TestCase):
             mock.patch("activities.tasks.sync_strava_activity_task.delay", side_effect=delay_side_effect) as delay,
             mock.patch("activities.tasks.drain_strava_sync_task.apply_async") as requeue,
             mock.patch(
-                "activities.tasks.Activity.objects.filter",
-                side_effect=lambda **kw: mock.Mock(exists=lambda: kw["strava_id"] in existing),
-            ) as exists,
+                "activities.tasks.find_strava_import",
+                side_effect=lambda user, strava_id: object() if strava_id in existing else None,
+            ) as lookup,
         ):
             drain_strava_sync_task(1, ids, update)
-        return delay, requeue, exists
+        return delay, requeue, lookup
 
     def test_one_import_per_run_and_requeue_with_countdown(self):
         delay, requeue, _ = self.run_drain([10, 11, 12])
@@ -421,9 +421,9 @@ class DrainTests(QuotaTestMixin, TestCase):
         delay.assert_called_once_with(1, 11, False)
         requeue.assert_called_once_with(args=(1, [12], False), countdown=60)
 
-        delay, requeue, exists = self.run_drain([10, 11], update=True, existing={10})
+        delay, requeue, lookup = self.run_drain([10, 11], update=True, existing={10})
         delay.assert_called_once_with(1, 10, True)
-        exists.assert_not_called()
+        lookup.assert_not_called()
 
     def test_all_existing_ids_end_the_chain(self):
         delay, requeue, _ = self.run_drain([10, 11], existing={10, 11})

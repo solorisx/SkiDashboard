@@ -14,7 +14,7 @@
 
 <header class="sticky-header">
   <div class="sticky-header-content">
-    <a href="{% url 'activity_list' %}" class="btn btn-outline-primary ad-btn btn-back-mobile">
+    <a href="{% url 'activity_list' %}" class="btn btn-outline-primary ad-btn btn-back-desktop">
       <i class="bi bi-arrow-left" aria-hidden="true"></i><span class="ms-1">Back</span>
     </a>
 
@@ -148,7 +148,7 @@
 
     <div class="dropdown ad-more">
       <button type="button" class="btn btn-outline-secondary ad-btn dropdown-toggle d-md-none" id="moreActionsBtn"
-              data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+              data-bs-toggle="dropdown" data-bs-display="static" data-bs-auto-close="outside" aria-expanded="false">
         <i class="bi bi-three-dots me-1" aria-hidden="true"></i>More actions
       </button>
       <ul class="dropdown-menu ad-more-menu">
@@ -243,7 +243,7 @@
     <div class="col-12 col-xl-6">
       <section class="ad-card ad-section h-100" aria-labelledby="liftRidesHeading">
         <div class="ad-section-header">
-          <h2 id="liftRidesHeading"><i class="bi bi-arrow-up-circle" aria-hidden="true"></i>Lift rides</h2>
+          <h2 id="liftRidesHeading" tabindex="-1"><i class="bi bi-arrow-up-circle" aria-hidden="true"></i>Lift rides</h2>
           <button type="button" class="btn btn-outline-primary ad-btn" data-bs-toggle="modal" data-bs-target="#addLiftRideModal">
             <i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Add ride
           </button>
@@ -288,7 +288,7 @@
     <div class="col-12">
       <section class="ad-card ad-section" aria-labelledby="pisteRidesHeading">
         <div class="ad-section-header">
-          <h2 id="pisteRidesHeading"><i class="bi bi-snow" aria-hidden="true"></i>Piste rides</h2>
+          <h2 id="pisteRidesHeading" tabindex="-1"><i class="bi bi-snow" aria-hidden="true"></i>Piste rides</h2>
         </div>
         <ul class="ad-list" id="pisteRidesBody">
           {% for piste_ride in piste_rides %}

@@ -104,6 +104,18 @@ class TabBarTests(TestCase):
                 self.assertEqual(current_hrefs(page.tabbar), [reverse(section)])
                 self.assertEqual(current_hrefs(page.sidebar), [reverse(section)])
 
+    def test_upload_is_marked_in_sidebar_only(self):
+        page = NavParser(self.get(reverse("activity_upload")))
+        self.assertEqual(current_hrefs(page.tabbar), [])
+        self.assertEqual(current_hrefs(page.sidebar), [reverse("activity_upload")])
+
+    def test_public_navbar_has_no_upload_link(self):
+        self.client.logout()
+        html = self.get(reverse("landing"))
+        self.assertNotIn('href="%s"' % reverse("activity_upload"), html)
+        navbar = (Path(settings.BASE_DIR) / "core/templates/base/navbar.html").read_text()
+        self.assertNotIn("activity_upload", navbar)
+
     def test_sidebar_only_section_marks_no_tab(self):
         page = NavParser(self.get(reverse("lift_insights")))
         self.assertEqual(current_hrefs(page.tabbar), [])

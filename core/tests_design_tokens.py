@@ -134,6 +134,29 @@ class ContrastTests(SimpleTestCase):
                 actual = re.findall(r"\d+", tokens["--sl-chart-1-alpha"])[:3]
                 self.assertEqual([int(c) for c in actual], expected)
 
+    def test_second_chart_alpha_matches_second_chart_colour(self):
+        for theme, tokens in theme_tokens().items():
+            with self.subTest(theme=theme):
+                expected = [round(c * 255) for c in to_rgb(lookup("--sl-chart-2", tokens))]
+                actual = re.findall(r"\d+", tokens["--sl-chart-2-alpha"])[:3]
+                self.assertEqual([int(c) for c in actual], expected)
+
+    def test_sixth_chart_colour_is_slate(self):
+        themes = theme_tokens()
+        self.assertEqual(lookup("--sl-chart-6", themes["light"]), "#64748b")
+        self.assertEqual(lookup("--sl-chart-6", themes["dark"]), "#94a3b8")
+
+    def test_brand_hover_meets_aa_on_both_brand_backgrounds(self):
+        css = (BASE / "layouts" / "sidebar.css").read_text()
+        for selector, background in [
+            (".sl-sidebar-brand:hover", "--sl-sidebar-bg"),
+            (".mobile-topbar-brand:hover", "--sl-bg-card"),
+        ]:
+            token = re.search(re.escape(selector) + r"\s*\{\s*color:\s*var\((--[\w-]+)\)", css).group(1)
+            for theme, tokens in theme_tokens().items():
+                with self.subTest(theme=theme, selector=selector):
+                    self.assertGreaterEqual(contrast(lookup(token, tokens), lookup(background, tokens)), MIN_RATIO)
+
     def test_primary_and_info_badges_differ(self):
         css = (BASE / "components" / "cards.css").read_text()
         fills = [

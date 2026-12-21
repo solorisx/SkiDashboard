@@ -354,6 +354,24 @@
     }
   };
 
+  // Remove a ride row without dropping focus to <body>: next row, else previous, else the section heading.
+  function removeRideRow(row, emptyId, emptyText) {
+    var list = row.parentElement;
+    var neighbour = row.nextElementSibling || row.previousElementSibling;
+    row.remove();
+
+    if (!list.querySelector('.ad-item')) {
+      var empty = document.createElement('li');
+      empty.className = 'ad-empty';
+      empty.id = emptyId;
+      empty.textContent = emptyText;
+      list.appendChild(empty);
+    }
+
+    var target = neighbour && neighbour.querySelector('button');
+    (target || list.closest('section').querySelector('h2')).focus();
+  }
+
   window.deleteLiftRide = async function (liftRideId, btn) {
     if (!confirm('Are you sure you want to delete this lift ride?')) return;
     var original = btnLoading(btn, '');
@@ -366,7 +384,7 @@
 
       if (res.status === 204) {
         var row = document.querySelector('[data-lift-id="' + liftRideId + '"]');
-        if (row) row.remove();
+        if (row) removeRideRow(row, 'noLiftRidesRow', 'No lift rides recorded');
         showSuccessToast('Lift ride deleted successfully!');
         return;
       }
@@ -396,7 +414,7 @@
 
       if (res.status === 204) {
         var row = document.querySelector('[data-piste-id="' + pisteRideId + '"]');
-        if (row) row.remove();
+        if (row) removeRideRow(row, 'noPisteRidesRow', 'No piste rides recorded');
         showSuccessToast('Piste ride deleted successfully!');
         return;
       }

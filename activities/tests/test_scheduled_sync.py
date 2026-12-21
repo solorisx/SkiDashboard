@@ -164,15 +164,14 @@ class ParseStravaActivitiesReconcileTests(TestCase):
         self.profile.save()
 
     def test_rescans_overlap_and_skips_already_imported(self):
-        from activities.models import Activity
-
         existing = SimpleNamespace(id=111, type="AlpineSki")
         new = SimpleNamespace(id=222, type="AlpineSki")
         with (
             mock.patch("activities.tasks.load_activities", return_value=[existing, new]) as load,
             mock.patch("activities.tasks.drain_strava_sync_task.delay") as drain,
-            mock.patch.object(
-                Activity.objects, "filter", side_effect=lambda **kw: mock.Mock(exists=lambda: kw["strava_id"] == 111)
+            mock.patch(
+                "activities.tasks.find_strava_import",
+                side_effect=lambda user, strava_id: object() if strava_id == 111 else None,
             ),
         ):
             parse_strava_activities_task(self.user.id)
