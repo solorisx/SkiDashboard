@@ -53,8 +53,8 @@ def cluster_activities_into_trips(user):
     between their dates (i.e. the gap between consecutive activity dates is ≤ 2 days).
 
     Dates are local to where each activity happened. A cluster updates the trip with
-    exactly its date range, or else the unused trip its earliest activity belongs to,
-    so names modified by the user are preserved.
+    exactly its date range, or else an unused trip one of its activities belongs to
+    (a renamed one first, then the earliest), so names modified by the user are preserved.
     """
     from .models import Activity, Trip
 
@@ -100,10 +100,13 @@ def cluster_activities_into_trips(user):
 
     for index, cluster in enumerate(clusters):
         if matches[index] is None:
-            trip = trips_by_id.get(cluster[0].trip_id)
-            if trip and trip.id not in used_trip_ids:
-                matches[index] = trip
-                used_trip_ids.add(trip.id)
+            # Unused trips of the cluster's activities, earliest first; a renamed one wins (max keeps the first tie)
+            candidates = [
+                trips_by_id[a.trip_id] for a in cluster if a.trip_id in trips_by_id and a.trip_id not in used_trip_ids
+            ]
+            if candidates:
+                matches[index] = max(candidates, key=lambda t: t.name_modified)
+                used_trip_ids.add(matches[index].id)
 
     # --- Create/update trips ---
     for cluster, (start_date, end_date), trip in zip(clusters, date_ranges, matches):

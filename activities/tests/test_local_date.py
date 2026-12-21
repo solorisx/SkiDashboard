@@ -8,7 +8,9 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from activities.activity_parser import ActivityParser
@@ -103,6 +105,31 @@ class TripLocalDateTests(LocalDateTestCase):
         self.assertEqual((renamed.start_date, renamed.end_date), (date(2026, 1, 10), date(2026, 1, 10)))
         self.assertTrue(renamed.auto_name.endswith("Jan 10, 2026"))
 
+    def test_renamed_trip_survives_an_older_activity_imported_later(self):
+        self.make_activity(tokyo(11))
+        trip = Trip.objects.get(user=self.user)
+        self.rename_trip(trip, date(2026, 1, 11), date(2026, 1, 11))
+
+        older = self.make_activity(tokyo(10))
+
+        renamed = Trip.objects.get(user=self.user)
+        self.assertEqual((renamed.pk, renamed.name), (trip.pk, "Powder week"))
+        self.assertEqual((renamed.start_date, renamed.end_date), (date(2026, 1, 10), date(2026, 1, 11)))
+        older.refresh_from_db()
+        self.assertEqual(older.trip_id, trip.pk)
+
+    def test_renamed_trip_is_preferred_when_clusters_merge(self):
+        self.make_activity(tokyo(10))
+        later = self.make_activity(tokyo(14))
+        later.refresh_from_db()
+        renamed = later.trip
+        self.rename_trip(renamed, date(2026, 1, 14), date(2026, 1, 14))
+
+        self.make_activity(tokyo(12))  # bridges the gap
+
+        trip = Trip.objects.get(user=self.user)
+        self.assertEqual((trip.pk, trip.name), (renamed.pk, "Powder week"))
+
     def test_one_trip_is_not_reused_for_two_clusters(self):
         first = self.make_activity(tokyo(10))
         second = self.make_activity(tokyo(20))
@@ -145,6 +172,26 @@ class CalendarLocalDateTests(LocalDateTestCase):
         response = self.client.get(reverse("activity_insights"))
 
         self.assertEqual(json.loads(response.context["calendar_data"]), {"2026-01-10": 1500})
+
+    def test_heatmap_query_is_lean(self):
+        self.make_activity(tokyo(10))
+        grant_premium(self.user, source="test")
+        self.client.force_login(self.user)
+
+        with CaptureQueriesContext(connection) as captured:
+            self.client.get(reverse("activity_insights"))
+
+        selects = [q["sql"].split(" FROM ")[0] for q in captured.captured_queries]
+        queries = [
+            q["sql"]
+            for q, select in zip(captured.captured_queries, selects)
+            if '"core_userprofile"."timezone"' in select and '"activities_activity"."total_descent"' in select
+            # the other activity lists load whole rows
+            and '"activities_activity"."name"' not in select
+        ]
+        self.assertEqual(len(queries), 1)
+        self.assertNotIn("osm_skiarea", queries[0])
+        self.assertNotIn("activitybadge", queries[0])
 
 
 class AssignCostLocalDateTests(LocalDateTestCase):
