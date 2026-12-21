@@ -1,3 +1,4 @@
+import calendar
 from datetime import datetime, timedelta
 
 from django.utils import timezone
@@ -20,15 +21,24 @@ def get_seasons(user):
 
 
 def _season_start_month_day(user=None):
-    """Month and day the ski season starts, from the user's profile or the 1 July default."""
+    """Month and day the ski season starts, from the user's profile or the 1 July default. Never raises."""
     profile = getattr(user, "userprofile", None) if user else None
     if profile is not None:
-        try:
-            start = profile.get_season_start_date(2000)  # Year doesn't matter here
-            return start.month, start.day
-        except AttributeError:
-            pass
+        month = getattr(profile, "season_start_month", None)
+        day = getattr(profile, "season_start_day", None)
+        if isinstance(month, int) and isinstance(day, int) and 1 <= month <= 12 and day >= 1:
+            return month, day
     return 7, 1
+
+
+def season_start_datetime(year, month, day):
+    """Naive datetime for a season start, clamping ``day`` to the last valid day of ``month`` in ``year``.
+
+    A month outside 1-12 or a day below 1 falls back to the 1 July default.
+    """
+    if not 1 <= month <= 12 or day < 1:
+        month, day = 7, 1
+    return datetime(year, month, min(day, calendar.monthrange(year, month)[1]))
 
 
 def get_season_dates_containing(day, user=None):
@@ -38,9 +48,12 @@ def get_season_dates_containing(day, user=None):
     final day are included when filtering with ``timestamp__lte=end``.
     """
     start_month, start_day = _season_start_month_day(user)
-    start_year = day.year if (day.month, day.day) >= (start_month, start_day) else day.year - 1
-    season_start = datetime(start_year, start_month, start_day)
-    season_end = datetime(start_year + 1, start_month, start_day) - timedelta(microseconds=1)
+    day_date = day.date() if isinstance(day, datetime) else day
+    start_year = (
+        day.year if day_date >= season_start_datetime(day.year, start_month, start_day).date() else day.year - 1
+    )
+    season_start = season_start_datetime(start_year, start_month, start_day)
+    season_end = season_start_datetime(start_year + 1, start_month, start_day) - timedelta(microseconds=1)
     return season_start, season_end
 
 
@@ -50,11 +63,11 @@ def get_season_bounds(start_year, user=None):
     Uses the user's season start (default 1 July) in the user's profile timezone; the end is the last moment
     before the next season starts, so it can be used with ``__lte`` / ``__range``.
     """
-    from datetime import date
-
     tz = _user_timezone(user)
     start_month, start_day = _season_start_month_day(user)
-    season_start, season_end = get_season_dates_containing(date(start_year, start_month, start_day), user)
+    season_start, season_end = get_season_dates_containing(
+        season_start_datetime(start_year, start_month, start_day).date(), user
+    )
     return timezone.make_aware(season_start, tz), timezone.make_aware(season_end, tz)
 
 
@@ -99,8 +112,8 @@ def parse_season_string(season, user=None):
 
     # Use the user's custom season start (default 1 July); the season ends just before the next one starts
     start_month, start_day = _season_start_month_day(user)
-    start_date = datetime(year1, start_month, start_day)
-    end_date = datetime(year2, start_month, start_day) - timedelta(microseconds=1)
+    start_date = season_start_datetime(year1, start_month, start_day)
+    end_date = season_start_datetime(year2, start_month, start_day) - timedelta(microseconds=1)
 
     return start_date, end_date
 
@@ -116,32 +129,12 @@ def get_season_for_activity(activity):
     # isn't counted on the previous (UTC) day
     activity_date = timezone.localtime(activity.start_time, _activity_timezone(activity)).date()
 
-    # Get season boundaries from user preferences or defaults
-    if user and hasattr(user, "userprofile"):
-        try:
-            start_date = user.userprofile.get_season_start_date(2000)  # Year doesn't matter here
-            end_date = user.userprofile.get_season_end_date(2000)
-            start_month = start_date.month
-            start_day = start_date.day
-            end_month = end_date.month
-            end_day = end_date.day
-        except AttributeError:
-            start_month, start_day = 7, 1
-            end_month, end_day = 6, 30
-    else:
-        start_month, start_day = 7, 1
-        end_month, end_day = 6, 30
-
-    # Check which season the activity falls into
-    # Try current year's season first
-    season_start_current = datetime(activity_date.year, start_month, start_day).date()
-    season_end_current = datetime(activity_date.year + 1, end_month, end_day).date()
-
-    if season_start_current <= activity_date <= season_end_current:
-        return (activity_date.year, activity_date.year + 1)
-
-    # Otherwise it's in the previous year's season
-    return (activity_date.year - 1, activity_date.year)
+    # Season start from user preferences or the default; the season ends the day before the next start
+    start_month, start_day = _season_start_month_day(user)
+    year = activity_date.year
+    if activity_date >= season_start_datetime(year, start_month, start_day).date():
+        return (year, year + 1)
+    return (year - 1, year)
 
 
 def _activity_timezone(activity):

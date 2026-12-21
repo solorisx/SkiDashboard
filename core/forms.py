@@ -4,6 +4,7 @@ from osm.models import LiftFilterConfig
 from allauth.socialaccount.models import SocialAccount
 
 import logging
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,18 @@ class UserProfileForm(forms.ModelForm):
                 raise forms.ValidationError("This username is already taken. Please choose another one.")
 
         return username
+
+    def clean(self):
+        """Reject a season start that doesn't exist every year (e.g. 29 Feb, 31 Apr)."""
+        cleaned = super().clean()
+        month = cleaned.get("season_start_month")
+        day = cleaned.get("season_start_day")
+        if month is not None and day is not None:
+            try:
+                datetime(2001, month, day)  # 2001 is not a leap year
+            except ValueError:
+                self.add_error("season_start_day", "This day doesn't exist in the chosen month every year.")
+        return cleaned
 
     def clean_opt_in_strava_write(self):
         """Validate that user has Strava connected before enabling write access."""

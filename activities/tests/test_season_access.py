@@ -8,6 +8,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from activities.models import Activity, Lap, LiftRide
+from activities.utils.seasons import (
+    get_season_bounds,
+    get_season_dates,
+    get_season_for_activity,
+    parse_season_string,
+)
 from core.models import UserProfile
 from core.premium import grant_premium
 from osm.models import Aerialway, SkiArea, Way
@@ -109,6 +115,13 @@ class FreeUserSeasonTests(SeasonAccessBase):
         self.assertEqual(len(resp.context["recent_activities"]), 2)
         self.assertNotContains(resp, "All Seasons")
 
+    def test_prior_season_stats_hidden_for_free_user(self):
+        for url in ("/activities/insights/", f"/activities/insights/{CURRENT}/"):
+            with self.subTest(url=url):
+                resp = self.client.get(url)
+                self.assertEqual(resp.status_code, 200)
+                self.assertIsNone(resp.context["prior_season_stats"])
+
     def test_lift_insights_without_season_shows_current_season_only(self):
         resp = self.client.get("/activities/lift-insights/")
         self.assertEqual(resp.status_code, 200)
@@ -146,6 +159,26 @@ class FreeUserSeasonTests(SeasonAccessBase):
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(resp.context["selected_season"], CURRENT)
                 self.assertNotContains(resp, "All Seasons")
+
+    def test_completeness_detail_without_season_counts_current_season_only(self):
+        Activity.objects.filter(user=self.free).update(ski_area=self.area)  # 2 current, 1 prior
+        resp = self.client.get(f"/activities/ski-area-completeness/{self.area.id}/")
+        self.assertEqual(resp.context["selected_season"], CURRENT)
+        self.assertEqual(resp.context["total_visits"], 2)
+        self.assertEqual(resp.context["ridden_lifts_with_stats"][0]["total_rides"], 2)
+        self.assertEqual(resp.context["completeness"]["total_ridden"], 1)
+
+    def test_completeness_without_season_ignores_prior_season_lifts(self):
+        # The lift was ridden only in the prior season: it must not count as ridden for a free user
+        LiftRide.objects.filter(lap__activity__user=self.free, lap__activity__timestamp__year=2026).delete()
+        resp = self.client.get(f"/activities/ski-area-completeness/{self.area.id}/")
+        self.assertEqual(resp.context["completeness"]["total_ridden"], 0)
+        resp = self.client.get(f"/activities/ski-area-completeness/{self.area.id}/{PAST}/")
+        self.assertRedirects(resp, reverse("premium_info"), fetch_redirect_response=False)
+        url = reverse("reload_ski_area_completeness", args=[self.area.id])
+        resp = self.client.get(url, **AJAX)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["completeness"]["total_ridden"], 0)
 
     def test_explicit_current_season_works(self):
         resp = self.client.get(f"/activities/insights/{CURRENT}/")
@@ -197,7 +230,15 @@ class FreeUserSeasonTests(SeasonAccessBase):
         user = User.objects.create_user("noprofile", "np@example.com", "pw")
         self.client.force_login(user)
         resp = self.client.get(f"/activities/insights/{PAST}/")
-        self.assertEqual(resp.status_code, 302)
+        self.assertRedirects(resp, reverse("premium_info"), fetch_redirect_response=False)
+
+    def test_liftrides_season_buttons_only_offer_current_season(self):
+        resp = self.client.get("/activities/liftrides")
+        self.assertEqual(resp.context["seasons"], [CURRENT])
+
+    def test_stored_leap_day_start_does_not_break_free_user(self):
+        UserProfile.objects.filter(user=self.free).update(season_start_month=2, season_start_day=29)
+        self.assertEqual(self.client.get("/activities/insights/").status_code, 200)
 
     def test_custom_season_start_gives_current_season_bounds(self):
         # Season starts 1 Feb: on 15 Feb 2026 the current season is 2026-2027 and starts on 1 Feb 2026
@@ -222,6 +263,10 @@ class PremiumUserSeasonTests(SeasonAccessBase):
         self.assertTrue(resp.context["is_all_seasons"])
         self.assertEqual(resp.context["overall_stats"]["total_activities"], 3)
         self.assertContains(resp, "All Seasons")
+
+    def test_prior_season_stats_for_specific_season(self):
+        resp = self.client.get(f"/activities/insights/{CURRENT}/")
+        self.assertEqual(resp.context["prior_season_stats"]["total_activities"], 1)
 
     def test_lift_insights_and_liftrides_all_seasons(self):
         resp = self.client.get("/activities/lift-insights/")
@@ -386,3 +431,63 @@ class ActivityListSeasonTests(SeasonAccessBase):
         self.login(self.premium)
         resp = self.client.get(self.url, {"group_by": "ski_area"})
         self.assertEqual(resp.context["total_activities"], 3)
+
+
+class SeasonStartClampTests(TestCase):
+    """Stored season starts that don't exist every year are clamped instead of raising."""
+
+    def user_with_start(self, month, day):
+        user = User.objects.create_user(f"u{month}_{day}", f"u{month}_{day}@example.com", "pw")
+        UserProfile.objects.create(user=user, profile_confirmed=True, season_start_month=month, season_start_day=day)
+        return User.objects.get(pk=user.pk)
+
+    def test_leap_day_start_clamps_to_28_feb_in_non_leap_year(self):
+        user = self.user_with_start(2, 29)
+        start, end = get_season_bounds(2025, user)  # season 2025-2026: 28 Feb 2025 to 28 Feb 2026 (clamped)
+        self.assertEqual((start.year, start.month, start.day), (2025, 2, 28))
+        self.assertEqual((end.year, end.month, end.day), (2026, 2, 27))
+        parsed_start, parsed_end = parse_season_string("2025-2026", user)
+        self.assertEqual(parsed_start.date(), date(2025, 2, 28))
+        self.assertEqual(parsed_end.date(), date(2026, 2, 27))
+
+    def test_leap_day_start_uses_29_feb_in_leap_year(self):
+        user = self.user_with_start(2, 29)
+        parsed_start, parsed_end = parse_season_string("2023-2024", user)
+        self.assertEqual(parsed_start.date(), date(2023, 2, 28))
+        self.assertEqual(parsed_end.date(), date(2024, 2, 28))
+
+    def test_get_season_dates_does_not_raise(self):
+        user = self.user_with_start(2, 29)
+        with mock.patch("activities.utils.seasons.timezone.localdate", return_value=date(2026, 2, 28)):
+            start, end = get_season_dates(current=True, user=user)
+            self.assertEqual(start.date(), date(2026, 2, 28))
+            prior_start, _ = get_season_dates(current=False, user=user)
+            self.assertEqual(prior_start.date(), date(2025, 2, 28))
+
+    def test_get_season_for_activity_does_not_raise(self):
+        user = self.user_with_start(2, 29)
+        for when, expected in (
+            (datetime(2026, 2, 27, 12, tzinfo=dt_timezone.utc), (2025, 2026)),
+            (datetime(2026, 2, 28, 12, tzinfo=dt_timezone.utc), (2026, 2027)),
+        ):
+            activity = Activity(user=user, start_time=when)
+            self.assertEqual(get_season_for_activity(activity), expected)
+
+    def test_31_april_start_clamps_to_30_april(self):
+        user = self.user_with_start(4, 31)
+        start, _ = get_season_bounds(2025, user)
+        self.assertEqual((start.month, start.day), (4, 30))
+        self.assertEqual(parse_season_string("2025-2026", user)[0].date(), date(2025, 4, 30))
+
+    def test_invalid_month_or_day_falls_back_to_default(self):
+        for month, day in ((13, 1), (0, 1), (7, 0), (-1, 5)):
+            with self.subTest(month=month, day=day):
+                user = self.user_with_start(month, day)
+                start, _ = get_season_bounds(2025, user)
+                self.assertEqual((start.month, start.day), (7, 1))
+                self.assertEqual(parse_season_string("2025-2026", user)[0].date(), date(2025, 7, 1))
+
+    def test_default_start_unchanged(self):
+        start, end = parse_season_string("2025-2026")
+        self.assertEqual(start, datetime(2025, 7, 1))
+        self.assertEqual(end, datetime(2026, 7, 1) - timedelta(microseconds=1))

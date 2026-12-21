@@ -12,7 +12,7 @@ from django.shortcuts import render
 from ..models import ActivityBadge
 from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import get_seasons, get_season_dates, parse_season_string
-from core.premium import filter_seasons_for_user, premium_required, premium_season_required
+from core.premium import filter_seasons_for_user, is_premium_user, premium_required, premium_season_required
 
 logger = logging.getLogger(__name__)
 
@@ -130,9 +130,9 @@ def activity_insights(request, season=None):
         if overall_stats[key] is None:
             overall_stats[key] = 0
 
-    # Prior season stats for YoY comparison (skip for All Seasons view)
+    # Prior season stats for YoY comparison (premium only; skipped for All Seasons view)
     prior_season_stats = None
-    if not is_all_seasons:
+    if not is_all_seasons and is_premium_user(request.user):
         season_length = season_end - season_start
         prev_start = season_start - season_length
         prev_end = season_end - season_length
