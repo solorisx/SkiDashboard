@@ -12,7 +12,7 @@ from activities.tests.test_dashboard import make_activity
 from core.models import UserProfile
 from osm.models import Node, Piste, PisteSegment, Way, WayNode
 from osm.osm_segments import update_piste_segments
-from osm.tasks import segment_update_lock_key, update_piste_segments_task
+from osm.tasks import SEGMENT_UPDATE_LOCK_SECONDS, segment_update_lock_key, update_piste_segments_task
 
 URL = "/osm/admin/update_segments/"
 
@@ -40,6 +40,11 @@ class UpdateSegmentsViewTests(TestCase):
     def test_valid_osm_id_is_queued(self):
         self.client.post(URL, {"osm_id": "123"})
         self.task.delay.assert_called_once_with(123)
+
+    def test_lock_ttl_is_the_shared_constant(self):
+        with mock.patch("osm.views.cache.add", return_value=True) as add:
+            self.client.post(URL, {"osm_id": "123"})
+        add.assert_called_once_with(segment_update_lock_key(123), 1, timeout=SEGMENT_UPDATE_LOCK_SECONDS)
 
     def test_empty_and_zero_queue_all(self):
         self.client.post(URL, {"osm_id": ""})
@@ -82,6 +87,10 @@ class UpdatePisteSegmentsTaskTests(TestCase):
     def setUp(self):
         cache.clear()
         self.addCleanup(cache.clear)
+
+    def test_time_limit_is_below_lock_lifetime(self):
+        self.assertEqual(SEGMENT_UPDATE_LOCK_SECONDS, 2 * 3600)
+        self.assertEqual(update_piste_segments_task.time_limit, SEGMENT_UPDATE_LOCK_SECONDS - 300)
 
     @mock.patch("osm.osm_segments.update_piste_segments", side_effect=RuntimeError("boom"))
     def test_lock_released_when_update_raises(self, _update):

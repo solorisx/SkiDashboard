@@ -3,7 +3,6 @@ import logging
 
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
-from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.core.serializers import serialize
 from django.db import transaction
@@ -37,6 +36,7 @@ from .models import (
 from .osm_interface import load_osm_data
 from .tasks import (
     parse_osm_file_task,
+    SEGMENT_UPDATE_LOCK_SECONDS,
     segment_update_lock_key,
     update_piste_segments_task,
     update_piste_geometry_task,
@@ -173,23 +173,17 @@ class SkiAreaNetworkAutocomplete(autocomplete.Select2QuerySetView):
         return qs
 
 
-@login_required
+@staff_member_required
 def map(request, osm_id):
     way = get_object_or_404(Way, osm_id=osm_id)
     piste = Piste.objects.filter(way=way).first()
     if not piste:
         return HttpResponseNotFound(f"No piste found for way {way}")
-    if piste.is_geom_outdated:
-        piste.generate_segments(regenerate=True)
-        logger.debug(f"Updated geometry for piste {piste}")
-    if not piste.segments.all():
-        logger.debug(f"No segments for piste {piste}")
-        piste.generate_segments()
-        logger.debug(f"Generated segments for piste {piste}")
     nodes = piste.way.nodes.all()
     way_geojson = serialize("geojson", [piste], geometry_field="geom")
     segments_geojson = serialize("geojson", PisteSegment.objects.filter(piste=piste), geometry_field="geom")
     nodes_geojson = serialize("geojson", nodes, geometry_field="geom")
+    notice = "" if piste.segments.exists() else "No segments yet. Staff can regenerate them from the OSM admin page."
 
     return render(
         request,
@@ -199,6 +193,7 @@ def map(request, osm_id):
             "way_geojson": way_geojson,
             "segments_geojson": segments_geojson,
             "nodes_geojson": nodes_geojson,
+            "notice": notice,
         },
     )
 
@@ -234,7 +229,7 @@ def update_segments(request):
     osm_id = form.cleaned_data.get("osm_id") or None
     target = f"piste {osm_id}" if osm_id else "all pistes"
     lock_key = segment_update_lock_key(osm_id)
-    if not cache.add(lock_key, 1, timeout=6 * 3600):
+    if not cache.add(lock_key, 1, timeout=SEGMENT_UPDATE_LOCK_SECONDS):
         messages.info(request, f"A segment update for {target} is already queued or running.")
         return redirect("sync_osm")
     try:
