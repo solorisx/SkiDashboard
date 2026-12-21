@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 class TicketPrice(models.Model):
     skiarea = models.ForeignKey(SkiArea, on_delete=models.CASCADE)
     name = models.CharField(max_length=255, null=True, blank=True)
-    type = models.TextChoices("Type", "daypass multidaypass seasonpass")
     price = MoneyField(max_digits=14, decimal_places=2, default_currency="CHF")
     valid_from = models.DateField()
     valid_until = models.DateField()
@@ -30,15 +29,19 @@ class TicketPrice(models.Model):
         return self.valid_from <= date <= self.valid_until
 
     def clean(self):
+        # Django also calls clean() when a field failed validation; the field error is reported then.
+        if self.valid_from is None or self.valid_until is None or self.price is None:
+            return super().clean()
         if self.valid_from > self.valid_until:
             raise ValidationError("valid_from must be before valid_until")
         if self.price.amount < 0:
             raise ValidationError("price must be positive")
         if (
-            TicketPrice.objects.filter(skiarea=self.skiarea, type=self.type)
-            .filter(
-                Q(valid_to__gte=self.valid_from, valid_to__lte=self.valid_to)  # Overlaps with valid_to
-                | Q(valid_from__lte=self.valid_to, valid_from__gte=self.valid_from)  # Overlaps with valid_from
+            TicketPrice.objects.filter(
+                skiarea_id=self.skiarea_id,
+                user_id=self.user_id,
+                valid_from__lte=self.valid_until,
+                valid_until__gte=self.valid_from,
             )
             .exclude(pk=self.pk)
             .exists()
