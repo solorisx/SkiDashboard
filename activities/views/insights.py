@@ -6,7 +6,7 @@ from datetime import date, datetime
 from django.contrib.auth.decorators import login_required
 from django.db import models
 from django.db.models import Count, F, Max, Sum
-from django.db.models.functions import Round, TruncMonth
+from django.db.models.functions import Round
 from django.http import HttpResponse
 from django.shortcuts import render
 
@@ -130,7 +130,6 @@ def activity_insights(request, season=None):
     for key in overall_stats:
         if overall_stats[key] is None:
             overall_stats[key] = 0
-    overall_stats["ski_days"] = count_ski_days(activities)
 
     # Prior season stats for YoY comparison (premium only; skipped for All Seasons view)
     prior_season_stats = None
@@ -155,44 +154,42 @@ def activity_insights(request, season=None):
         except Exception:
             prior_season_stats = None
 
-    # Monthly breakdown for bar charts (ski days, descent and lifts by month)
-    monthly_raw = (
-        activities.annotate(month=TruncMonth("timestamp"))
-        .values("month")
-        .annotate(descent=Sum("total_descent"), lifts=Sum("num_lift_rides"))
-        .order_by("month")
-    )
-    monthly_by_key = {row["month"].strftime("%b %Y"): row for row in monthly_raw if row["month"]}
-
-    # Calendar heatmap data (date → descent) for the current view
-    # Grouped in Python: the day is the local date where each activity happened, not the UTC date
+    # Calendar heatmap (date → descent) and monthly bar charts for the current view
+    # Grouped in Python: day and month are the local date where each activity happened, not the UTC date
     descent_by_day = defaultdict(float)
+    monthly_by_key = defaultdict(lambda: {"descent": 0.0, "lifts": 0})
     # Its own lean query: the base query would load ski area geometry and badge counts for every activity
     calendar_activities = (
         Activity.objects.filter(get_filter_query(request, season), user=request.user)
         .select_related("user__userprofile")
-        .only("start_time", "timezone", "total_descent", "user__userprofile__timezone")
+        .only("start_time", "timezone", "total_descent", "num_lift_rides", "user__userprofile__timezone")
     )
     for activity in calendar_activities:
-        descent_by_day[str(local_date(activity))] += activity.total_descent or 0
+        day = local_date(activity)
+        descent_by_day[str(day)] += activity.total_descent or 0
+        month = monthly_by_key[day.strftime("%b %Y")]
+        month["descent"] += activity.total_descent or 0
+        month["lifts"] += activity.num_lift_rides or 0
     calendar_data = {day: round(descent) for day, descent in descent_by_day.items()}
+    overall_stats["ski_days"] = len(calendar_data)
 
     ski_days_by_month = Counter(date.fromisoformat(day).strftime("%b %Y") for day in calendar_data)
 
     # Build full month range; for all-seasons use the data's own span
     now = datetime.now()
-    season_months = []
-    if is_all_seasons and monthly_by_key:
-        all_months = sorted(
-            monthly_by_key.keys() | ski_days_by_month.keys(), key=lambda m: datetime.strptime(m, "%b %Y")
-        )
-        first_month = datetime.strptime(all_months[0], "%b %Y")
-        cur = date(first_month.year, first_month.month, 1)
+    data_months = sorted(datetime.strptime(m, "%b %Y").date() for m in monthly_by_key)
+    if is_all_seasons and data_months:
+        cur = data_months[0]
         end_month = date(now.year, now.month, 1)
     else:
         cur = date(season_start.year, season_start.month, 1)
         end_cap = min(season_end, now)
         end_month = date(end_cap.year, end_cap.month, 1)
+    # The season filter uses UTC, so a local month can fall just outside the season: keep it on the chart
+    if data_months:
+        cur = min(cur, data_months[0])
+        end_month = max(end_month, data_months[-1])
+    season_months = []
     while cur <= end_month:
         season_months.append(cur.strftime("%b %Y"))
         if cur.month == 12:
@@ -204,7 +201,7 @@ def activity_insights(request, season=None):
         {
             "month": m,
             "count": ski_days_by_month[m],
-            "descent": round(monthly_by_key[m]["descent"] or 0) if m in monthly_by_key else 0,
+            "descent": round(monthly_by_key[m]["descent"]) if m in monthly_by_key else 0,
             "lifts": monthly_by_key[m]["lifts"] if m in monthly_by_key else 0,
         }
         for m in season_months
@@ -256,20 +253,27 @@ def generate_season_share_image_view(request, season):
     for key in stats:
         if stats[key] is None:
             stats[key] = 0
-    stats["ski_days"] = count_ski_days(activities)
 
-    from django.db.models.functions import TruncDate
-    from ..models import Activity
-
-    # Use a clean queryset (no badge JOIN from the base query) to avoid inflated counts.
-    top_ski_areas = list(
-        Activity.objects.filter(user=request.user, ski_area__isnull=False)
-        .filter(filter_query)
-        .annotate(day=TruncDate("timestamp"))
-        .values("ski_area__name")
-        .annotate(count=Count("day", distinct=True))
-        .order_by("-count")[:5]
+    # Days, months and days per ski area follow each activity's local date, not the UTC date
+    days = set()
+    days_by_area = defaultdict(set)
+    descent_by_month = defaultdict(float)
+    local_activities = (
+        Activity.objects.filter(filter_query, user=request.user)
+        .select_related("ski_area", "user__userprofile")
+        .only("start_time", "timezone", "total_descent", "ski_area__name", "user__userprofile__timezone")
     )
+    for activity in local_activities:
+        day = local_date(activity)
+        days.add(day)
+        descent_by_month[(day.year, day.month)] += activity.total_descent or 0
+        if activity.ski_area:
+            days_by_area[activity.ski_area.name].add(day)
+    stats["ski_days"] = len(days)
+    top_ski_areas = [
+        {"ski_area__name": name, "count": len(area_days)}
+        for name, area_days in sorted(days_by_area.items(), key=lambda item: (-len(item[1]), item[0] or ""))[:5]
+    ]
 
     best_activity = activities.select_related("ski_area").order_by("-total_descent").first()
 
@@ -280,16 +284,9 @@ def generate_season_share_image_view(request, season):
     }
     total_badge_count = activity_badges.count()
 
-    monthly_raw = (
-        activities.annotate(month=TruncMonth("timestamp"))
-        .values("month")
-        .annotate(descent=Sum("total_descent"))
-        .order_by("month")
-    )
     monthly_stats = [
-        {"month": row["month"].strftime("%b"), "descent": round(row["descent"] or 0)}
-        for row in monthly_raw
-        if row["month"]
+        {"month": date(year, month, 1).strftime("%b"), "descent": round(descent)}
+        for (year, month), descent in sorted(descent_by_month.items())
     ]
 
     img_bytes = generate_season_share_image_bytes(

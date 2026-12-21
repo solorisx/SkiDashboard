@@ -1,10 +1,11 @@
 import json
 import logging
+from collections import defaultdict
 from datetime import timedelta
 
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, F, Sum
-from django.db.models.functions import Round, TruncWeek
+from django.db.models.functions import Round
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -22,7 +23,7 @@ from ..utils.completeness import (
 )
 from ..models import Activity
 from ..utils.queries import get_user_activities_base_query
-from ..utils.seasons import count_ski_days, get_season_dates, get_season_dates_containing
+from ..utils.seasons import count_ski_days, get_season_dates, get_season_dates_containing, local_date
 
 logger = logging.getLogger(__name__)
 
@@ -162,17 +163,20 @@ def home_stats(request):
 
     # Weekly descent for line chart (current + prior season)
     def weekly_descent_series(qs, start):
-        rows = (
-            qs.annotate(week=TruncWeek("timestamp"))
-            .values("week")
-            .annotate(descent=Sum("total_descent"))
-            .order_by("week")
+        # Grouped in Python: the week is that of the activity's local date, not the UTC date
+        lean = (
+            Activity.objects.filter(pk__in=qs.order_by().values("pk"))
+            .select_related("user__userprofile")
+            .only("start_time", "timezone", "total_descent", "user__userprofile__timezone")
         )
-        result = []
-        for row in rows:
-            offset_days = (row["week"].date() - start.date()).days
-            result.append({"offset": offset_days, "descent": round(row["descent"] or 0)})
-        return result
+        descent_by_week = defaultdict(float)
+        for activity in lean:
+            day = local_date(activity)
+            descent_by_week[day - timedelta(days=day.weekday())] += activity.total_descent or 0
+        return [
+            {"offset": (monday - start.date()).days, "descent": round(descent)}
+            for monday, descent in sorted(descent_by_week.items())
+        ]
 
     weekly_current = weekly_descent_series(activities, season_start)
     weekly_prior = weekly_descent_series(prev_activities, prev_start)
