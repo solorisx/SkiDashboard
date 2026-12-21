@@ -29,19 +29,20 @@ window.SlopelogCharts = (function () {
         };
     }
 
-    function paint(entry, mode) {
+    function paint(entry) {
         entry.apply(entry.chart, theme());
-        entry.chart.update(mode);
+        // Not update('none'): that leaves the elements' shared options (colours) stale
+        entry.chart.update();
     }
 
     function register(chart, apply) {
         const entry = { chart, apply };
         registered.push(entry);
-        paint(entry, 'none');
+        paint(entry);
         return chart;
     }
 
-    document.addEventListener('sl:themechange', () => registered.forEach(entry => paint(entry)));
+    document.addEventListener('sl:themechange', () => registered.forEach(paint));
 
     return { theme, register };
 })();
