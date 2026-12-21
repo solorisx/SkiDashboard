@@ -3,6 +3,7 @@ from django.core.cache import cache
 from django.db.models import Count
 
 from activities.models import LiftRide, PisteRide
+from activities.utils import completeness_cache
 from osm.models import Aerialway, SkiArea, LiftFilterConfig, Piste
 
 logger = logging.getLogger(__name__)
@@ -174,9 +175,8 @@ def calculate_ski_area_completeness(user, ski_area, force_calc=False, season=Non
     )
 
     # Include season in cache key if specified
-    cache_key = f"completeness_{user.id}_{ski_area.id}"
-    if season:
-        cache_key += f"_{season}"
+    parts = [ski_area.id, season] if season else [ski_area.id]
+    cache_key = completeness_cache.key("completeness", user.id, *parts)
 
     if not force_calc:
         cached_result = cache.get(cache_key)
@@ -248,7 +248,7 @@ def calculate_ski_area_completeness(user, ski_area, force_calc=False, season=Non
         "lift_type_breakdown": lift_type_breakdown,
     }
 
-    cache.set(cache_key, result, None)  # Cache indefinitely, clear on data change
+    cache.set(cache_key, result, completeness_cache.TIMEOUT)  # Invalidated by the user's cache version
     return result
 
 
@@ -259,7 +259,7 @@ def calculate_overall_completeness(user):
     Returns:
         dict: Overall completeness statistics
     """
-    cache_key = f"overall_completeness_{user.id}"
+    cache_key = completeness_cache.key("overall_completeness", user.id)
     cached_result = cache.get(cache_key)
     if cached_result:
         return cached_result
@@ -323,7 +323,7 @@ def calculate_activity_completeness(activity):
         }
 
     # Check cache first - data only changes if activity is reprocessed or manually modified
-    cache_key = f"activity_completeness_{activity.id}"
+    cache_key = completeness_cache.key("activity_completeness", activity.user_id, activity.id)
     cached_result = cache.get(cache_key)
 
     if cached_result is not None:
@@ -362,8 +362,8 @@ def calculate_activity_completeness(activity):
         "new_lifts_discovered": len(new_lifts),
     }
 
-    # Cache indefinitely - only changes if activity is reprocessed or manually modified
-    cache.set(cache_key, result, None)
+    # Invalidated by the user's cache version
+    cache.set(cache_key, result, completeness_cache.TIMEOUT)
     logger.debug(f"Cached completeness for activity {activity.id}")
 
     return result
@@ -395,7 +395,7 @@ def calculate_batch_activity_completeness(activities, user):
     # Pre-calculate available lifts for each unique ski area
     ski_area_lifts_cache = {}
     for ski_area_id in activities_by_ski_area.keys():
-        cache_key = f"ski_area_lifts_{ski_area_id}_{user.id}"
+        cache_key = completeness_cache.key("ski_area_lifts", user.id, ski_area_id)
         cached_lifts = cache.get(cache_key)
 
         if cached_lifts is not None:
@@ -426,7 +426,7 @@ def calculate_batch_activity_completeness(activities, user):
         # Get earliest activity timestamp for this ski area
         earliest_timestamp = min(a.start_time for a in ski_area_activities)
 
-        cache_key = f"previous_lifts_{user.id}_{ski_area_id}_{earliest_timestamp.isoformat()}"
+        cache_key = completeness_cache.key("previous_lifts", user.id, ski_area_id, earliest_timestamp.isoformat())
         cached_previous = cache.get(cache_key)
 
         if cached_previous is not None:
@@ -541,23 +541,6 @@ def get_lift_statistics(user, ski_area=None):
     }
 
 
-def clear_completeness_cache(user_id, ski_area_id=None, season=None):
-    """Clear completeness cache for a user."""
-    cache.delete(f"overall_completeness_{user_id}")
-
-    if ski_area_id:
-        if season:
-            cache.delete(f"completeness_{user_id}_{ski_area_id}_{season}")
-        else:
-            # Clear all season-specific caches for this ski area
-            # Note: This is a simplified approach. In production, consider cache versioning
-            cache.delete(f"completeness_{user_id}_{ski_area_id}")
-    else:
-        # Clear all ski area caches for this user (less efficient but comprehensive)
-        # In production, you might want to use cache versioning instead
-        pass
-
-
 # ============================================================================
 # PISTE COMPLETENESS FUNCTIONS
 # ============================================================================
@@ -578,7 +561,7 @@ def get_available_pistes_in_ski_area(ski_area, user=None):
         QuerySet of Piste objects (downhill, line-based only, with cached length)
     """
     # Check cache first
-    cache_key = f"available_pistes_{ski_area.id}_{user.id if user else 'anon'}"
+    cache_key = completeness_cache.key("available_pistes", user.id if user else "anon", ski_area.id)
     cached_piste_ids = cache.get(cache_key)
     if cached_piste_ids:
         logger.debug(f"Using cached available pistes for ski area {ski_area.id}")
@@ -698,9 +681,8 @@ def calculate_ski_area_piste_completeness(user, ski_area, force_calc=False, seas
     logger.debug(f"Calculating piste completeness for user {user.id} in ski area {ski_area.id}, season={season}")
 
     # Cache key includes season
-    cache_key = f"piste_completeness_{user.id}_{ski_area.id}"
-    if season:
-        cache_key += f"_{season}"
+    parts = [ski_area.id, season] if season else [ski_area.id]
+    cache_key = completeness_cache.key("piste_completeness", user.id, *parts)
 
     if not force_calc:
         cached_result = cache.get(cache_key)
@@ -770,8 +752,8 @@ def calculate_ski_area_piste_completeness(user, ski_area, force_calc=False, seas
         "pistes_not_ridden": pistes_not_ridden_list,
     }
 
-    # Cache indefinitely, clear on data change
-    cache.set(cache_key, result, None)
+    # Invalidated by the user's cache version
+    cache.set(cache_key, result, completeness_cache.TIMEOUT)
     return result
 
 
@@ -786,7 +768,7 @@ def get_ski_area_total_distance_cached(ski_area, user):
     Returns:
         float: total_distance_available
     """
-    cache_key = f"available_pistes_distance_{ski_area.id}_{user.id}"
+    cache_key = completeness_cache.key("available_pistes_distance", user.id, ski_area.id)
     cached_result = cache.get(cache_key)
 
     if cached_result is not None:
@@ -828,7 +810,7 @@ def calculate_activity_piste_completeness(activity):
         }
 
     # Check cache first - data only changes if activity is reprocessed or manually modified
-    cache_key = f"activity_piste_completeness_{activity.id}"
+    cache_key = completeness_cache.key("activity_piste_completeness", activity.user_id, activity.id)
     cached_result = cache.get(cache_key)
 
     if cached_result is not None:
@@ -876,8 +858,8 @@ def calculate_activity_piste_completeness(activity):
         "new_distance_discovered": round(new_distance_discovered, 1),
     }
 
-    # Cache indefinitely - only changes if activity is reprocessed or manually modified
-    cache.set(cache_key, result, None)
+    # Invalidated by the user's cache version
+    cache.set(cache_key, result, completeness_cache.TIMEOUT)
     logger.debug(f"Cached piste completeness for activity {activity.id}")
 
     return result
@@ -912,7 +894,7 @@ def calculate_overall_piste_completeness(user):
     Returns:
         dict: Overall completeness statistics
     """
-    cache_key = f"overall_piste_completeness_{user.id}"
+    cache_key = completeness_cache.key("overall_piste_completeness", user.id)
     cached_result = cache.get(cache_key)
     if cached_result:
         logger.debug(f"Using cached overall piste completeness for user {user.id}")
@@ -958,12 +940,3 @@ def calculate_overall_piste_completeness(user):
 
     cache.set(cache_key, result, 3600)  # 1 hour cache
     return result
-
-
-def clear_piste_completeness_cache(user_id, ski_area_id=None, season=None):
-    """Clear piste completeness cache for a user."""
-    cache.delete(f"overall_piste_completeness_{user_id}")
-
-    if ski_area_id:
-        cache.delete(f"piste_completeness_{user_id}_{ski_area_id}_{season or ''}")
-        cache.delete(f"available_pistes_{ski_area_id}_{user_id}")

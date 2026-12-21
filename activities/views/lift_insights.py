@@ -5,7 +5,6 @@ from django.db.models import Count, Max, Min, Sum
 from django.db.models.functions import TruncWeek
 from django.shortcuts import render
 from django.http import JsonResponse
-from django.core.cache import cache
 
 from core.ratelimit import hit, wait_text
 
@@ -319,12 +318,6 @@ def reload_ski_area_completeness(request, ski_area_id):
             if season and season != current_season:
                 return JsonResponse({"error": "Premium required for past seasons"}, status=403)
             season = current_season
-
-        # Clear cache for this ski area completeness
-        cache_key = f"completeness_{request.user.id}_{ski_area.id}"
-        if season:
-            cache_key += f"_{season}"
-        cache.delete(cache_key)
 
         # Recalculate with force_calc=True
         completeness = calculate_ski_area_completeness(request.user, ski_area, force_calc=True, season=season)

@@ -116,6 +116,9 @@ class UserProfile(models.Model):
                 )
                 super().save(*args, **kwargs)
                 from activities.tasks import recalculate_completeness_task, reassign_badges_task
+                from activities.utils import completeness_cache
+
+                completeness_cache.bump(self.user_id)
 
                 recalculate_completeness_task.delay(self.user.id)
                 reassign_badges_task.delay(self.user.id)
