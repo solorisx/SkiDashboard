@@ -82,10 +82,10 @@
     --sl-sidebar-text-active: #0369a1;
 
     /* Chart colours */
-    --sl-chart-1: #0ea5e9;
+    --sl-chart-1: #0284c7;
     --sl-chart-2: #10b981;
     --sl-chart-3: #6366f1;
-    --sl-chart-4: #f59e0b;
+    --sl-chart-4: #d97706;
     --sl-chart-5: #ef4444;
     --sl-chart-1-alpha: rgba(14, 165, 233, 0.15);
     --sl-chart-2-alpha: rgba(16, 185, 129, 0.15);
@@ -142,6 +142,9 @@ html.dark,
 
     --sl-border:        #334155;   /* slate-700 */
     --sl-border-strong: #475569;   /* slate-600 */
+
+    --sl-chart-1: #0ea5e9;
+    --sl-chart-4: #f59e0b;
 
     --sl-shadow-sm: 0 1px 3px rgba(0,0,0,.3), 0 1px 2px rgba(0,0,0,.2);
     --sl-shadow-md: 0 4px 12px rgba(0,0,0,.4), 0 2px 4px rgba(0,0,0,.2);

@@ -108,6 +108,15 @@ class ContrastTests(SimpleTestCase):
                     failures.append("%s: %s on %s = %.2f" % (theme, fg, bg, ratio))
         self.assertEqual(failures, [])
 
+    def test_first_and_fourth_chart_colours_are_visible_on_cards(self):
+        themes = theme_tokens()
+        for name in ["--sl-chart-1", "--sl-chart-4"]:
+            for theme, tokens in themes.items():
+                with self.subTest(theme=theme, token=name):
+                    self.assertGreaterEqual(contrast(lookup(name, tokens), lookup("--sl-bg-card", tokens)), 3)
+        self.assertEqual(themes["dark"]["--sl-chart-1"], "#0ea5e9")
+        self.assertEqual(themes["dark"]["--sl-chart-4"], "#f59e0b")
+
     def test_unknown_token_fails(self):
         with self.assertRaises(AssertionError):
             lookup("--sl-does-not-exist", theme_tokens()["light"])
@@ -134,7 +143,7 @@ class ContrastTests(SimpleTestCase):
             "--sl-summit": "#6366f1",
             "--sl-sun": "#f59e0b",
             "--sl-danger": "#ef4444",
-            "--sl-chart-1": "#0ea5e9",
+            "--sl-chart-1": "#0284c7",
             "--sl-chart-5": "#ef4444",
             "--sl-diff-novice": "#4ade80",
             "--sl-diff-expert": "#1e293b",
@@ -212,13 +221,14 @@ PAGE_CSS = [
     "static/css/pages/activity-detail.css",
     "static/css/layouts/page-header.css",
     "static/css/components/empty-states.css",
+    "static/css/components/cards.css",
 ]
 PAGE_TEMPLATES = [
     "core/templates/activities/activity_map.html",
     "core/templates/admin/skiarea_network_upload.html",
 ]
-# Theme-independent fills: coloured buttons and map data colours in the legend
-FIXED_COLOUR_SELECTORS = (".upload-button", ".submit-button", ".legend-line")
+# Theme-independent fills: coloured buttons, badges and map data colours in the legend
+FIXED_COLOUR_SELECTORS = (".upload-button", ".submit-button", ".legend-line", ".status-", ".type-")
 COLOUR_PROPERTY = re.compile(r"^(color|background(-color)?|border(-(top|right|bottom|left))?(-color)?)$")
 LITERAL_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(white|black)\b|rgba?\(")
 
@@ -266,3 +276,24 @@ class PageCssTokenTests(SimpleTestCase):
         tags = re.findall(r'<div class="stat-value[^>]*>', html)
         self.assertEqual(len(tags), 4)
         self.assertEqual([tag for tag in tags if "style=" in tag], [])
+
+    def rule(self, css, selector):
+        return re.search(r"(?m)^\s*" + re.escape(selector) + r"\s*\{([^{}]*)\}", css).group(1)
+
+    def test_border_and_background_differ(self):
+        for path, selector in [
+            ("static/css/components/empty-states.css", ".empty-state"),
+            ("core/templates/admin/skiarea_network_upload.html", ".format-info"),
+        ]:
+            with self.subTest(selector=selector):
+                body = self.rule(self.read(path), selector)
+                background = re.search(r"background:\s*var\((--[\w-]+)\)", body).group(1)
+                border = re.search(r"border:[^;]*var\((--[\w-]+)\)", body).group(1)
+                self.assertNotEqual(background, border)
+
+    def test_stats_summary_gradient_ends_differ_in_both_themes(self):
+        body = self.rule(self.read("static/css/layouts/page-header.css"), ".stats-summary")
+        start, end = re.findall(r"var\((--[\w-]+)\)", re.search(r"linear-gradient\((.*?)\);", body).group(1))
+        for theme, tokens in theme_tokens().items():
+            with self.subTest(theme=theme):
+                self.assertNotEqual(lookup(start, tokens), lookup(end, tokens))

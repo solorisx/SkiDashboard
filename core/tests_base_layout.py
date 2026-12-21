@@ -45,3 +45,24 @@ class BaseLayoutHeadTests(TestCase):
     def test_landing_title(self):
         response = self.client.get(reverse("landing"))
         self.assertContains(response, "<title>SlopeLog - Track Your Adventures</title>", html=False)
+
+
+class BaseLayoutLandmarkTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user(username="landmark", email="landmark@example.com", password="x")
+        request = RequestFactory().get("/")
+        request.user = user
+        self.html = Template("{% extends 'base/base.html' %}").render(RequestContext(request))
+
+    def test_top_bar_is_inside_header(self):
+        self.assertEqual(self.html.count("<header"), 1)
+        self.assertIn('<header class="mobile-topbar">', self.html)
+
+    def test_footer_column_titles_are_h2(self):
+        footer = self.html[self.html.index("<footer") : self.html.index("</footer>")]
+        self.assertNotIn("<h6", footer)
+        self.assertEqual(footer.count('<h2 class="h6 '), 3)
+
+    def test_sidebar_links_use_text_safe_tokens(self):
+        for token, label in [("--sl-warning-text", "Go Premium"), ("--sl-danger-text", "Logout")]:
+            self.assertIn('style="color:var(%s)" data-label="%s"' % (token, label), self.html)

@@ -91,7 +91,7 @@
 
 /* Stats summary bar */
 .stats-summary {
-  background: linear-gradient(135deg, var(--sl-bg-subtle) 0%, var(--sl-border) 100%);
+  background: linear-gradient(135deg, var(--sl-bg-card) 0%, var(--sl-bg-subtle) 100%);
   padding: 1rem;
   border-radius: 0.5rem;
   margin-bottom: 1.5rem;
