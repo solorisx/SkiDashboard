@@ -62,7 +62,10 @@ celery -A activities beat -l info
 ```
 SkiDashboard/
 ├── core/                        # User management, auth, Django settings
-│   ├── models.py               # UserProfile
+│   ├── models.py               # UserProfile, PremiumConfig
+│   ├── views.py                # Core views, lift/piste/season-pass CRUD APIs, membership admin, BMC webhook
+│   ├── premium.py              # Premium helpers and view decorators
+│   ├── buymeacoffee.py         # Buy Me a Coffee webhook handling
 │   ├── settings.py             # Django configuration
 │   ├── strava_adapter.py       # Custom Strava OAuth adapter
 │   ├── account_adapter.py      # Async email adapter
@@ -95,7 +98,7 @@ SkiDashboard/
 │   ├── views/
 │   │   ├── activity.py         # Activity list, detail, map
 │   │   ├── admin_profiling.py  # Parser profiling dashboard
-│   │   ├── api.py              # JSON API endpoints (lift/piste/season-pass CRUD)
+│   │   ├── api.py              # season_stats/home_stats helpers, completeness and Strava-description APIs
 │   │   ├── insights.py         # Activity statistics/insights
 │   │   ├── lift_insights.py    # Lift-specific analytics
 │   │   ├── piste_insights.py   # Piste-specific analytics
@@ -145,7 +148,8 @@ SkiDashboard/
 ## Database Models
 
 ### Core App
-- **UserProfile** — User preferences: language, timezone, units, excluded lift types, season boundaries
+- **UserProfile** — User preferences: language, timezone, units, excluded lift types, season boundaries, premium fields (`is_premium*`, `is_premium_active()`)
+- **PremiumConfig** — Singleton premium settings
 
 ### Activities App
 - **Trip** — Groups of consecutive activities (auto-clustered). Has `name`, `auto_name`, `name_modified` flag, `start_date`, `end_date`
