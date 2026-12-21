@@ -3,7 +3,7 @@
 {% if user.is_authenticated and user.userprofile.dark_mode %}<html lang="en" class="dark" data-bs-theme="dark">{% else %}<html lang="en" data-bs-theme="light">{% endif %}
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0{% if user.is_authenticated %}, viewport-fit=cover{% endif %}">
 
     <!-- PWA -->
     <link rel="manifest" href="{% url 'web_manifest' %}">
@@ -55,6 +55,7 @@
     <link rel="stylesheet" href="{% static 'css/components/action-cards.css' %}">
     <link rel="stylesheet" href="{% static 'css/components/area-completeness.css' %}">
     <link rel="stylesheet" href="{% static 'css/layouts/sidebar.css' %}">
+    <link rel="stylesheet" href="{% static 'css/layouts/tabbar.css' %}">
 
     <style>
         html {

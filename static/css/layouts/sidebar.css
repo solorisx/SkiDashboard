@@ -255,19 +255,29 @@
     position: fixed;
     inset: 0;
     background: rgba(0,0,0,0.5);
+    border: 0;
+    padding: 0;
     z-index: 1039;
 }
+.sidebar-overlay:focus-visible { outline: 3px solid var(--sl-link); outline-offset: -3px; }
 .sidebar-overlay.show { display: block; }
 
 /* ── Mobile: drawer from left ──────────────────────── */
-@media (max-width: 991px) {
+@media (max-width: 991.98px) {
     .sidebar {
         transform: translateX(-100%);
         width: var(--sl-sidebar-width) !important;
+        height: 100dvh;
+        padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+        /* hidden while closed so the off-screen links can't be focused */
+        visibility: hidden;
+        transition: transform 0.25s ease, visibility 0s linear 0.25s;
     }
     .sidebar.mobile-open {
         transform: translateX(0);
         box-shadow: var(--sl-shadow-lg);
+        visibility: visible;
+        transition: transform 0.25s ease;
     }
 
     .main-area { margin-left: 0 !important; }
@@ -291,6 +301,12 @@
 
 @media (min-width: 992px) {
     .mobile-topbar { display: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .main-area,
+    .sidebar,
+    .sidebar.mobile-open { transition: none; }
 }
 
 /* ── Public pages (not authenticated) — top navbar ── */

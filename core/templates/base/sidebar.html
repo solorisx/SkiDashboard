@@ -1,5 +1,4 @@
 {% load static %}
-{% with request_path=request.path %}
 <aside class="sidebar" id="sidebar">
 
     <!-- Brand -->
@@ -22,7 +21,7 @@
     <nav class="sl-nav">
 
         <a href="{% url 'home' %}"
-           class="sl-nav-item {% if request_path == '/' %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'home' %}active{% endif %}"{% if active_nav == 'home' %} aria-current="page"{% endif %}
            data-label="Dashboard">
             <i class="bi bi-house-door"></i>
             <span class="sl-nav-label">Dashboard</span>
@@ -31,14 +30,14 @@
         <div class="sl-section-label">Activities</div>
 
         <a href="{% url 'activity_list' %}"
-           class="sl-nav-item {% if '/activities/' in request_path and 'insights' not in request_path %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'activities' %}active{% endif %}"{% if active_nav == 'activities' %} aria-current="page"{% endif %}
            data-label="All Activities">
             <i class="bi bi-list-ul"></i>
             <span class="sl-nav-label">All Activities</span>
         </a>
 
         <a href="{% url 'trip_list' %}"
-           class="sl-nav-item {% if '/trips/' in request_path %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'trips' %}active{% endif %}"{% if active_nav == 'trips' %} aria-current="page"{% endif %}
            data-label="Trips">
             <i class="bi bi-map"></i>
             <span class="sl-nav-label">Trips</span>
@@ -47,21 +46,21 @@
         <div class="sl-section-label">Analytics</div>
 
         <a href="{% url 'activity_insights' %}"
-           class="sl-nav-item {% if 'insights' in request_path and 'lift' not in request_path and 'piste' not in request_path %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'insights' %}active{% endif %}"{% if active_nav == 'insights' %} aria-current="page"{% endif %}
            data-label="Overview">
             <i class="bi bi-graph-up"></i>
             <span class="sl-nav-label">Overview</span>
         </a>
 
         <a href="{% url 'lift_insights' %}"
-           class="sl-nav-item {% if 'lift-insights' in request_path %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'lift_insights' %}active{% endif %}"{% if active_nav == 'lift_insights' %} aria-current="page"{% endif %}
            data-label="Lift Analysis">
             <i class="bi bi-arrow-up-circle"></i>
             <span class="sl-nav-label">Lift Analysis</span>
         </a>
 
         <a href="{% url 'piste_insights' %}"
-           class="sl-nav-item {% if 'piste-insights' in request_path %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'piste_insights' %}active{% endif %}"{% if active_nav == 'piste_insights' %} aria-current="page"{% endif %}
            data-label="Piste Analysis">
             <i class="bi bi-arrow-down-circle"></i>
             <span class="sl-nav-label">Piste Analysis</span>
@@ -70,14 +69,14 @@
         <div class="sl-section-label">More</div>
 
         <a href="{% url 'lift_ride_list_season_all' %}"
-           class="sl-nav-item {% if 'statistics' in request_path %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'lift_statistics' %}active{% endif %}"{% if active_nav == 'lift_statistics' %} aria-current="page"{% endif %}
            data-label="Lift Statistics">
             <i class="bi bi-bar-chart"></i>
             <span class="sl-nav-label">Lift Statistics</span>
         </a>
 
         <a href="{% url 'cost_home' %}"
-           class="sl-nav-item {% if '/cost/' in request_path %}active{% endif %}"
+           class="sl-nav-item {% if active_nav == 'season_passes' %}active{% endif %}"{% if active_nav == 'season_passes' %} aria-current="page"{% endif %}
            data-label="Season Passes">
             <i class="bi bi-ticket-perforated"></i>
             <span class="sl-nav-label">Season Passes</span>
@@ -142,7 +141,6 @@
     </div>
 
 </aside>
-{% endwith %}
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
