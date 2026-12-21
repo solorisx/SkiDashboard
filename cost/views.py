@@ -1,8 +1,7 @@
 from django.shortcuts import render
-from django.db.models import Sum, Avg
+from django.db.models import Sum
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect
-from activities.models import Activity
 from .forms import SeasonPassForm
 from .models import SeasonPass
 import logging
@@ -12,45 +11,6 @@ from core.premium import premium_required
 from django.views.decorators.http import require_POST
 
 logger = logging.getLogger(__name__)
-
-
-@login_required
-def cost_detail(request, season=None):
-    activities = Activity.objects.filter(user=request.user)
-    context = {
-        "activities": activities,
-        "sum_cost": activities.aggregate(Sum("cost"))["cost__sum"],
-        "sum_value": activities.aggregate(Sum("value"))["value__sum"],
-        "avg_cost": activities.aggregate(Avg("cost"))["cost__avg"],
-    }
-
-    return render(request, "core/cost/cost_detail.html", context)
-
-
-@login_required
-def cost_detail_network(request, season=None):
-    activities = Activity.objects.filter(user=request.user)
-
-    networks = (
-        activities.ski_area_main.values("network")
-        .annotate(
-            total_cost=Sum("cost"),
-            total_value=Sum("value"),
-            avg_cost=Avg("cost"),
-        )
-        .order_by("-total_cost")
-    )
-
-    context = {
-        "activities": activities,
-        "networks": networks,
-        "count": activities.count(),
-        "sum_cost": activities.aggregate(Sum("cost"))["cost__sum"],
-        "sum_value": activities.aggregate(Sum("value"))["value__sum"],
-        "avg_cost": activities.aggregate(Avg("cost"))["cost__avg"],
-    }
-
-    return render(request, "cost/cost_detail_network.html", context)
 
 
 @login_required
@@ -73,10 +33,6 @@ def cost_home(request):
 
     passes = SeasonPass.objects.filter(user=request.user).order_by("-valid_until")
 
-    for p in passes:
-        logger.debug(p.count_valid_activities())
-        logger.debug(p.get_valid_activities())
-
     context = {
         "passes": passes,
         "networks_dropdown": SkiAreaNetwork.objects.all().order_by("name"),
@@ -90,27 +46,14 @@ def cost_home(request):
 @premium_required
 def season_pass_detail(request, pass_id):
     season_pass = get_object_or_404(SeasonPass, id=pass_id, user=request.user)
-    if season_pass.skiarea_network:
-        activities = Activity.objects.filter(
-            user=request.user,
-            ski_area__in=season_pass.skiarea_network.members.values_list("member", flat=True),
-            start_time__gte=season_pass.valid_from,
-            start_time__lte=season_pass.valid_until,
-        ).order_by("-timestamp")
-    else:
-        activities = Activity.objects.filter(
-            user=request.user,
-            ski_area=season_pass.skiarea,
-            start_time__gte=season_pass.valid_from,
-            start_time__lte=season_pass.valid_until,
-        ).order_by("-timestamp")
+    activities = season_pass.covered_activities().order_by("-timestamp")
 
     activities = activities.annotate(total_distance_km=Round(Sum("total_distance") / 1000, 2))
 
     context = {
         "season_pass": season_pass,
         "activities": activities,
-        "cost_per_day": round(season_pass.price / activities.count(), 2) if activities.count() > 0 else None,
+        "cost_per_day": season_pass.cost_per_day,
         "sum_cost": activities.aggregate(Sum("cost"))["cost__sum"],
         "sum_value": activities.aggregate(Sum("value"))["value__sum"],
     }

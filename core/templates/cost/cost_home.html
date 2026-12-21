@@ -76,7 +76,7 @@
                     <span class="metric-label">Price</span>
                   </div>
                   <div class="metric-item">
-                    <span class="metric-value">{{ p.count_valid_activities|default:"0" }}</span>
+                    <span class="metric-value">{{ p.covered_activities.count|default:"0" }}</span>
                     <span class="metric-label">Activities</span>
                   </div>
                   <div class="metric-item">

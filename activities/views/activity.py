@@ -6,7 +6,7 @@ from django.http import JsonResponse
 from django.core.paginator import Paginator
 from django.core.serializers import serialize
 from django.contrib.gis.geos import LineString, Point
-from django.db.models import F, Q, Exists, OuterRef
+from django.db.models import F
 from django.db.models.functions import Round
 from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
 from django.http import Http404, HttpResponse
@@ -31,7 +31,7 @@ else:
 
 
 from activities.models import LiftRide, PisteRide
-from cost.models import SeasonPass
+from cost.models import mark_season_pass
 from osm.models import Aerialway, Piste, PisteSegment, SkiArea
 from osm.osm_util import get_aerialways_with_distance
 
@@ -100,17 +100,8 @@ def activity_list(request):
             # Invalid season parameter, ignore it
             pass
 
-    # Create a subquery to check for valid season passes
-    season_pass_subquery = SeasonPass.objects.filter(
-        user=request.user, valid_from__lte=OuterRef("timestamp__date"), valid_until__gte=OuterRef("timestamp__date")
-    ).filter(
-        Q(skiarea=OuterRef("ski_area"))  # Direct ski area match
-        | Q(skiarea_network__members__member=OuterRef("ski_area"))  # Ski area network match through members
-    )
-
     activities = activities.annotate(
         total_distance_km=Round(F("total_distance") / 1000, 2),
-        has_season_pass=Exists(season_pass_subquery),
     )
 
     # Get available ski areas and seasons for the filter dropdowns
@@ -166,7 +157,6 @@ def activity_list(request):
                 .filter(id__in=activity_ids)
                 .annotate(
                     total_distance_km=Round(F("total_distance") / 1000, 2),
-                    has_season_pass=Exists(season_pass_subquery),
                     geom_geojson=AsGeoJSON("geom"),
                     geom_centroid=Centroid("geom"),
                 )
@@ -176,6 +166,8 @@ def activity_list(request):
             activity_dict = {act.id: act for act in paginated_activities}
             for group in grouped_activities:
                 group["activities"] = [activity_dict.get(act.id, act) for act in group["activities"]]
+
+        mark_season_pass([act for group in grouped_activities for act in group["activities"]], request.user)
 
         context = {
             "grouped_activities": grouped_activities,
@@ -203,7 +195,6 @@ def activity_list(request):
             .filter(id__in=activity_ids)
             .annotate(
                 total_distance_km=Round(F("total_distance") / 1000, 2),
-                has_season_pass=Exists(season_pass_subquery),
                 geom_geojson=AsGeoJSON("geom"),
                 geom_centroid=Centroid("geom"),
             )
@@ -212,6 +203,7 @@ def activity_list(request):
         # Replace page_obj items with fully annotated versions, preserving order
         activity_dict = {act.id: act for act in paginated_activities}
         page_obj.object_list = [activity_dict[aid] for aid in activity_ids if aid in activity_dict]
+        mark_season_pass(page_obj.object_list, request.user)
 
         context = {
             "page_obj": page_obj,
@@ -276,20 +268,12 @@ def _build_activity_detail_page_data(activity, laps, lap_chart_data):
 def activity_detail(request, activity_id):
     """Show details of a single activity, including laps and lift rides."""
     try:
-        # Create a subquery to check for valid season passes
-        season_pass_subquery = SeasonPass.objects.filter(
-            user=request.user, valid_from__lte=OuterRef("timestamp__date"), valid_until__gte=OuterRef("timestamp__date")
-        ).filter(
-            Q(skiarea=OuterRef("ski_area"))  # Direct ski area match
-            | Q(skiarea_network__members__member=OuterRef("ski_area"))  # Ski area network match through members
-        )
-
         activity = Activity.objects.annotate(
             total_distance_km=Round(F("total_distance") / 1000.0, 2),
-            has_season_pass=Exists(season_pass_subquery),
         ).get(id=activity_id, user=request.user)
     except Activity.DoesNotExist:
         raise Http404("Activity not found")
+    mark_season_pass([activity], request.user)
 
     laps = activity.laps.all().order_by("lap_index")
     lift_rides = LiftRide.objects.filter(lap__activity=activity).order_by("lap__lap_index", "timestamp")

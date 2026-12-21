@@ -3,7 +3,7 @@ import logging
 
 from django.contrib.auth.decorators import login_required
 from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
-from django.db.models import F, Q, Exists, OuterRef, Sum, Count
+from django.db.models import F, Sum, Count
 from django.db.models.functions import Round
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -11,7 +11,7 @@ from django.views.decorators.http import require_http_methods
 
 from activities.models import Activity, Trip
 from activities.trips import cluster_activities_into_trips
-from cost.models import SeasonPass
+from cost.models import mark_season_pass
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import count_ski_days
 
@@ -72,23 +72,17 @@ def trip_detail(request, trip_id):
     """Show details of a single trip with all its activities."""
     trip = get_object_or_404(Trip, pk=trip_id, user=request.user)
 
-    season_pass_subquery = SeasonPass.objects.filter(
-        user=request.user,
-        valid_from__lte=OuterRef("timestamp__date"),
-        valid_until__gte=OuterRef("timestamp__date"),
-    ).filter(Q(skiarea=OuterRef("ski_area")) | Q(skiarea_network__members__member=OuterRef("ski_area")))
-
     activities = (
         get_user_activities_base_query(request.user)
         .filter(trip=trip)
         .annotate(
             total_distance_km=Round(F("total_distance") / 1000, 2),
-            has_season_pass=Exists(season_pass_subquery),
             geom_geojson=AsGeoJSON("geom"),
             geom_centroid=Centroid("geom"),
         )
         .order_by("timestamp")
     )
+    mark_season_pass(activities, request.user)  # evaluates the queryset; later loops reuse these instances
 
     # Aggregate stats for the trip
     stats = activities.aggregate(
