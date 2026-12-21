@@ -66,7 +66,37 @@ class RecomputeActivitySegmentsTaskTests(TestCase):
         self.calc.side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
             recompute_activity_segments_task(self.ids)
-        self.requeue.assert_called_once_with(args=(self.ids,), countdown=30)
+        self.requeue.assert_called_once_with(args=(self.ids,), kwargs={"_failures": 1}, countdown=30)
+
+    def test_in_bulk_raising_requeues_chunk_and_rest_with_failure_count(self):
+        ids = list(range(1000, 1060))
+        with mock.patch("activities.tasks.Activity.objects.in_bulk", side_effect=RuntimeError("db")):
+            with self.assertRaises(RuntimeError):
+                recompute_activity_segments_task(ids)
+        self.requeue.assert_called_once_with(args=(ids,), kwargs={"_failures": 1}, countdown=30)
+
+    def test_backoff_doubles_per_failure(self):
+        self.calc.side_effect = KeyboardInterrupt
+        for failures, countdown in [(1, 60), (2, 120), (3, 240), (4, 480)]:
+            self.requeue.reset_mock()
+            with self.assertRaises(KeyboardInterrupt):
+                recompute_activity_segments_task(self.ids, _failures=failures)
+            self.requeue.assert_called_once_with(
+                args=(self.ids,), kwargs={"_failures": failures + 1}, countdown=countdown
+            )
+
+    def test_gives_up_after_max_failures_and_logs_dropped_count(self):
+        self.calc.side_effect = KeyboardInterrupt
+        with self.assertLogs("activities.tasks", level="ERROR") as logs:
+            with self.assertRaises(KeyboardInterrupt):
+                recompute_activity_segments_task(self.ids, _failures=5)
+        self.requeue.assert_not_called()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn(f"dropped {len(self.ids)}", logs.output[0])
+
+    def test_clean_run_requeues_without_failure_counter(self):
+        recompute_activity_segments_task(list(range(1000, 1120)), _failures=3)
+        self.requeue.assert_called_once_with(args=(list(range(1050, 1120)),), countdown=30)
 
 
 class RecomputeLeavesRidesUntouchedTests(TestCase):

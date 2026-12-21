@@ -36,6 +36,7 @@ from .models import (
 from .osm_interface import load_osm_data
 from .tasks import (
     parse_osm_file_task,
+    SEGMENT_UPDATE_LOCK_SECONDS,
     segment_update_lock_key,
     update_piste_segments_task,
     update_piste_geometry_task,
@@ -228,7 +229,7 @@ def update_segments(request):
     osm_id = form.cleaned_data.get("osm_id") or None
     target = f"piste {osm_id}" if osm_id else "all pistes"
     lock_key = segment_update_lock_key(osm_id)
-    if not cache.add(lock_key, 1, timeout=6 * 3600):
+    if not cache.add(lock_key, 1, timeout=SEGMENT_UPDATE_LOCK_SECONDS):
         messages.info(request, f"A segment update for {target} is already queued or running.")
         return redirect("sync_osm")
     try:

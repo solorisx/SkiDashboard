@@ -10,11 +10,15 @@ import os
 logger = logging.getLogger(__name__)
 
 
+# The admin lock must not outlive a task that never ran; a run is hard-limited to just under the lock lifetime.
+SEGMENT_UPDATE_LOCK_SECONDS = 2 * 3600
+
+
 def segment_update_lock_key(osm_id=None):
     return f"zz-lock:update-segments:{osm_id or 'all'}"
 
 
-@shared_task
+@shared_task(time_limit=SEGMENT_UPDATE_LOCK_SECONDS - 300)
 def update_piste_segments_task(osm_id=None):
     """Regenerate piste segments, then queue one recompute of the affected activities' segment links."""
     from time import monotonic
