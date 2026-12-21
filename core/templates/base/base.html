@@ -121,6 +121,7 @@ function toggleDarkMode() {
         } else {
             document.documentElement.classList.remove('dark');
         }
+        document.documentElement.setAttribute('data-bs-theme', data.dark_mode ? 'dark' : 'light');
     });
 }
 </script>

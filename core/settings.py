@@ -75,6 +75,7 @@ if os.getenv("ENABLE_SILK", "false").lower() == "true":
     ]
 
 MIDDLEWARE = [
+    "core.middleware.RequestBodyLimitMiddleware",  # Must stay first: rejects oversize bodies before anything reads them
     "allauth.account.middleware.AccountMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -87,6 +88,13 @@ MIDDLEWARE = [
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "core.middleware.ProfileConfirmationMiddleware",  # Redirect to profile if not confirmed
 ]
+
+# Request body limits (declared Content-Length), enforced by core.middleware.RequestBodyLimitMiddleware
+REQUEST_BODY_MAX_BYTES = 2_621_440  # 2.5 MiB
+REQUEST_BODY_PATH_MAX_BYTES = {
+    "/activities/upload/": 27_262_976,  # 26 MiB
+    "/osm/admin/upload_skiarea_networks/": 27_262_976,  # 26 MiB
+}
 
 if os.getenv("ENABLE_SILK", "false").lower() == "true":
     MIDDLEWARE.append("silk.middleware.SilkyMiddleware")
