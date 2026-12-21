@@ -1,6 +1,7 @@
 {% extends '../base/base.html' %}
 {% load l10n %}
 {% load static %}
+{% load custom_filters %}
 {% load tz %}
 
 {% block title %}{{ activity.name }} - Activity Details{% endblock %}
@@ -81,13 +82,13 @@
       {% if activity.max_speed %}
       <div class="ad-stat">
         <dt class="stats-card-label">Max speed</dt>
-        <dd>{{ activity.max_speed|floatformat:0 }} <small>km/h</small></dd>
+        <dd>{{ activity.max_speed|kmh|floatformat:0 }} <small>km/h</small></dd>
       </div>
       {% endif %}
       {% if activity.avg_speed %}
       <div class="ad-stat">
         <dt class="stats-card-label">Avg speed</dt>
-        <dd>{{ activity.avg_speed|floatformat:1 }} <small>km/h</small></dd>
+        <dd>{{ activity.avg_speed|kmh|floatformat:1 }} <small>km/h</small></dd>
       </div>
       {% endif %}
       {% if activity.avg_heart_rate %}
@@ -223,7 +224,7 @@
               <div class="ad-meta">
                 {% if lap.total_descent %}<span class="ad-strong"><span class="visually-hidden">Descent </span><i class="bi bi-arrow-down" aria-hidden="true"></i> {{ lap.total_descent|floatformat:0 }} m</span>{% endif %}
                 {% if lap.total_distance %}<span><span class="visually-hidden">Distance </span><i class="bi bi-arrows-expand" aria-hidden="true"></i> {{ lap.total_distance|floatformat:0 }} m</span>{% endif %}
-                {% if lap.max_speed %}<span><span class="visually-hidden">Max speed </span><i class="bi bi-speedometer2" aria-hidden="true"></i> {{ lap.max_speed|floatformat:0 }} km/h</span>{% endif %}
+                {% if lap.max_speed %}<span><span class="visually-hidden">Max speed </span><i class="bi bi-speedometer2" aria-hidden="true"></i> {{ lap.max_speed|kmh|floatformat:0 }} km/h</span>{% endif %}
                 {% if lap.avg_heart_rate %}<span><span class="visually-hidden">Average heart rate </span><i class="bi bi-heart-pulse" aria-hidden="true"></i> {{ lap.avg_heart_rate }} bpm</span>{% endif %}
                 <span><span class="visually-hidden">Duration </span><i class="bi bi-clock" aria-hidden="true"></i> {{ lap.total_elapsed_time }}</span>
               </div>
