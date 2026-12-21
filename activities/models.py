@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 from djmoney.models.fields import MoneyField
 from osm.models import Aerialway, Piste, SkiArea, PisteSegment
 from django.core.validators import MinValueValidator, MaxValueValidator
+from django.utils import timezone
 
 
 class Trip(models.Model):
@@ -136,6 +137,33 @@ class Activity(models.Model):
         )
 
         return season_pass
+
+
+class ActivitySource(models.Model):
+    """Where an activity's data came from (Strava, an uploaded file, ...)."""
+
+    class Provider(models.TextChoices):
+        STRAVA = "strava", "Strava"
+        FILE = "file", "File"
+
+    activity = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name="sources")
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    provider = models.CharField(max_length=16, choices=Provider.choices)
+    external_id = models.CharField(max_length=64)
+    canonical = models.BooleanField(default=False)
+    imported_on = models.DateTimeField(default=timezone.now)
+    last_synced_on = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "provider", "external_id"], name="activitysource_unique_external"),
+            models.UniqueConstraint(
+                fields=["activity"], condition=models.Q(canonical=True), name="activitysource_one_canonical"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.provider}:{self.external_id}"
 
 
 class Lap(models.Model):

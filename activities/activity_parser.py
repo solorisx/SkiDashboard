@@ -24,6 +24,7 @@ from django.db import transaction
 import numpy as np
 from .utils import get_turning_points, completeness
 from .badges import assign_badges
+from .sources import ensure_source
 from cost.prices import get_daypass_price
 from cost.seasonpass import has_seasonpass
 
@@ -1129,6 +1130,7 @@ class ActivityParser:
 
         # Create or update activity
         activity_instance, created = Activity.objects.update_or_create(strava_id=activity_id, defaults=activity_data)
+        ensure_source(activity_instance, "strava", str(activity_id), canonical=True)
         self.activity = activity_instance
         logger.info(f'{"Created" if created else "Updated"} Activity: {activity_instance.id}')
         logger.debug("Saved activity times:")
