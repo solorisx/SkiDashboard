@@ -5,8 +5,10 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
+from django.db import connection
 from django.db.models import Sum
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from djmoney.money import Money
 
@@ -158,6 +160,25 @@ class SeasonPassModelTests(SeasonPassCoverageBase):
         Activity.objects.filter(user=self.user).delete()
         self.assertIsNone(self.area_pass.cost_per_day)
 
+    def test_end_of_pass_is_the_local_day(self):
+        # 18:00 in Denver on the last day is already the next day in UTC
+        evening = datetime(2026, 3, 31, 18, 0, tzinfo=ZoneInfo("America/Denver"))
+        self.make_activity("denver evening", self.area, evening, "America/Denver")
+        self.make_activity("zurich night", self.area, datetime(2026, 4, 1, 0, 30, tzinfo=ZURICH))
+
+        covered = self.names(self.area_pass.covered_activities())
+
+        self.assertIn("denver evening", covered)
+        self.assertNotIn("zurich night", covered)
+
+    def test_usage_reads_the_activities_once(self):
+        with CaptureQueriesContext(connection) as captured:
+            usage = self.area_pass.usage()
+
+        self.assertEqual(len(usage.activities), len(AREA_COVERED))
+        self.assertEqual(usage.cost_per_day, Money(150, "CHF"))
+        self.assertEqual(len(captured), 1)
+
 
 class SeasonPassCallerTests(SeasonPassCoverageBase):
     def setUp(self):
@@ -219,6 +240,21 @@ class SeasonPassCallerTests(SeasonPassCoverageBase):
         response = self.client.get(reverse("cost_home"))
         self.assertContains(response, "CHF150.00")
         self.assertContains(response, "CHF100.00")
+
+    def test_dashboard_cost_per_day_spanning_two_seasons(self):
+        # One ski day in the previous season, on the same pass as the two days of this one
+        self.make_activity("earlier season", self.area, datetime(2025, 3, 1, 9, 0, tzinfo=ZURICH))
+        SeasonPass.objects.filter(pk=self.area_pass.pk).update(valid_from=date(2025, 1, 1))
+        SeasonPass.objects.filter(pk=self.network_pass.pk).delete()
+
+        response = self.client.get(reverse("home"))
+
+        stats = response.context["season_passes"]
+        data = next(iter(stats.values()))
+        self.assertEqual(data["activities"], len(AREA_COVERED))
+        # 300 CHF over three days, as on the pass detail page
+        self.assertEqual(data["cost_per_day"], {"amount": 100.0, "currency": "CHF"})
+        self.assertEqual(response.context["avg_cost_per_day"], {"amount": 100.0, "currency": "CHF"})
 
     def test_dashboard(self):
         response = self.client.get(reverse("home"))
