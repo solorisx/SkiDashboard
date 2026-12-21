@@ -29,14 +29,14 @@
     <div class="main-area" id="mainArea">
 
         <!-- Mobile top bar -->
-        <div class="mobile-topbar">
+        <header class="mobile-topbar">
             <a href="{% url 'home' %}" class="mobile-topbar-brand">
                 <i class="bi bi-snow text-primary me-1"></i>SlopeLog
             </a>
             <a href="{% url 'profile_management' %}" class="btn btn-sm btn-link p-0 text-muted" aria-label="Profile">
                 <i class="bi bi-person-circle fs-5" aria-hidden="true"></i>
             </a>
-        </div>
+        </header>
 
         {% include 'base/messages.html' %}
 

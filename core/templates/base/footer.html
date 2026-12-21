@@ -17,7 +17,7 @@
 
             <!-- Quick Links -->
             <div class="col-lg-2 col-md-6">
-                <h6 class="fw-bold text-dark mb-3">Navigation</h6>
+                <h2 class="h6 fw-bold text-dark mb-3">Navigation</h2>
                 <div class="d-flex flex-column gap-2">
                     <a href="{% url 'home' %}" class="text-muted text-decoration-none footer-link">
                         <i class="bi bi-house me-2"></i>Home
@@ -33,7 +33,7 @@
 
             <!-- Account Links -->
             <div class="col-lg-3 col-md-6">
-                <h6 class="fw-bold text-dark mb-3">Account</h6>
+                <h2 class="h6 fw-bold text-dark mb-3">Account</h2>
                 <div class="d-flex flex-column gap-2">
                     {% if user.is_authenticated %}
                         <a href="{% url 'strava-connection' %}" class="text-muted text-decoration-none footer-link">
@@ -64,7 +64,7 @@
 
             <!-- Contact & Social -->
             <div class="col-lg-3 col-md-12">
-                <h6 class="fw-bold text-dark mb-3">Connect</h6>
+                <h2 class="h6 fw-bold text-dark mb-3">Connect</h2>
                 <div class="d-flex gap-3 mb-3">
                     <a href="https://github.com/solorisx/" target="_blank" rel="noopener noreferrer" class="text-muted social-link" title="GitHub">
                         <i class="bi bi-github fs-5"></i>

@@ -107,7 +107,7 @@
     <!-- User section at bottom -->
     <div class="sl-sidebar-user">
         {% if not user_is_premium %}
-        <a href="{% url 'premium_info' %}" class="sl-user-item" style="color:var(--sl-sun)" data-label="Go Premium">
+        <a href="{% url 'premium_info' %}" class="sl-user-item" style="color:var(--sl-warning-text)" data-label="Go Premium">
             <i class="bi bi-star-fill" style="width:20px;text-align:center;flex-shrink:0;font-size:1rem;"></i>
             <span class="sl-nav-label">Go Premium</span>
         </a>
@@ -134,7 +134,7 @@
             </div>
         </a>
 
-        <a href="{% url 'account_logout' %}" class="sl-user-item" style="color:var(--sl-danger)" data-label="Logout">
+        <a href="{% url 'account_logout' %}" class="sl-user-item" style="color:var(--sl-danger-text)" data-label="Logout">
             <i class="bi bi-box-arrow-right" style="width:20px;text-align:center;flex-shrink:0;font-size:1rem;"></i>
             <span class="sl-nav-label">Logout</span>
         </a>

@@ -16,8 +16,8 @@ window.SlopelogCharts = (function () {
         const token = name => styles.getPropertyValue(name).trim();
         const muted = token('--sl-text-muted');
         return {
-            // Categorical series; the sixth is a neutral for the last slice
-            colors: [1, 2, 3, 4, 5].map(i => token(`--sl-chart-${i}`)).concat(token('--sl-text-faint')),
+            // Categorical series; five chart tokens, so a sixth slice repeats one that touches neither neighbour
+            colors: [1, 2, 3, 4, 5, 3].map(i => token(`--sl-chart-${i}`)),
             grid: token('--sl-border'),
             surface: token('--sl-bg-card'),
             text: token('--sl-text-secondary'),

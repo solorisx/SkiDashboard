@@ -16,21 +16,21 @@
 /* Data card - replaces table rows with card layout */
 .data-card {
   transition: transform 0.2s ease, box-shadow 0.2s ease;
-  border: 1px solid #dee2e6;
+  border: 1px solid var(--sl-border);
   border-radius: 0.5rem;
   overflow: hidden;
-  background: white;
+  background: var(--sl-bg-card);
 }
 
 .data-card:hover {
   transform: translateY(-3px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
-  border-color: #007bff;
+  border-color: var(--sl-link);
 }
 
 .data-card-header {
-  background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
-  border-bottom: 1px solid #dee2e6;
+  background: var(--sl-bg-subtle);
+  border-bottom: 1px solid var(--sl-border);
   padding: 1rem;
 }
 
@@ -38,7 +38,7 @@
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: #495057;
+  color: var(--sl-text-primary);
 }
 
 .data-card-badge {
@@ -51,8 +51,8 @@
 }
 
 .data-card-footer {
-  background: #f8f9fa;
-  border-top: 1px solid #dee2e6;
+  background: var(--sl-bg-subtle);
+  border-top: 1px solid var(--sl-border);
   padding: 0.75rem 1rem;
 }
 
@@ -72,14 +72,14 @@
   display: block;
   font-size: 1.25rem;
   font-weight: 600;
-  color: #495057;
+  color: var(--sl-text-secondary);
   line-height: 1.2;
 }
 
 .metric-label {
   display: block;
   font-size: 0.875rem;
-  color: #6c757d;
+  color: var(--sl-text-muted);
   margin-top: 0.25rem;
   text-transform: uppercase;
   letter-spacing: 0.5px;

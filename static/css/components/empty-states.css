@@ -7,7 +7,7 @@
   padding: 3rem 1.5rem;
   background: var(--sl-bg-subtle);
   border-radius: 0.5rem;
-  border: 2px dashed var(--sl-border);
+  border: 2px dashed var(--sl-border-strong);
   margin: 2rem 0;
 }
 
