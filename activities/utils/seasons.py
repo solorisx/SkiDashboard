@@ -149,6 +149,19 @@ def local_date(activity):
     return timezone.localtime(activity.start_time, _activity_timezone(activity)).date()
 
 
+def count_ski_days(activities):
+    """Number of distinct local calendar days with at least one of the given activities."""
+    from activities.models import Activity
+
+    # A fresh queryset, so the caller's annotations, joins and prefetches aren't loaded
+    lean = (
+        Activity.objects.filter(pk__in=activities.values("pk"))
+        .select_related("user__userprofile")
+        .only("start_time", "timezone", "user", "user__userprofile__timezone")
+    )
+    return len({local_date(activity) for activity in lean})
+
+
 def _activity_timezone(activity):
     """The activity's own timezone if known, else its user's profile timezone."""
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError

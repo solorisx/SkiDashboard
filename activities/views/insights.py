@@ -1,6 +1,6 @@
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 
 from django.contrib.auth.decorators import login_required
@@ -12,7 +12,7 @@ from django.shortcuts import render
 
 from ..models import Activity, ActivityBadge
 from ..utils.queries import get_filter_query, get_user_activities_base_query
-from ..utils.seasons import get_seasons, get_season_dates, local_date, parse_season_string
+from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string
 from core.premium import filter_seasons_for_user, is_premium_user, premium_required, premium_season_required
 
 logger = logging.getLogger(__name__)
@@ -130,6 +130,7 @@ def activity_insights(request, season=None):
     for key in overall_stats:
         if overall_stats[key] is None:
             overall_stats[key] = 0
+    overall_stats["ski_days"] = count_ski_days(activities)
 
     # Prior season stats for YoY comparison (premium only; skipped for All Seasons view)
     prior_season_stats = None
@@ -138,36 +139,53 @@ def activity_insights(request, season=None):
         prev_start = season_start - season_length
         prev_end = season_end - season_length
         try:
-            prior_season_stats = (
-                get_user_activities_base_query(request.user)
-                .filter(timestamp__gte=prev_start, timestamp__lte=prev_end)
-                .aggregate(
-                    total_activities=Count("id"),
-                    total_distance_km=Round(Sum(F("total_distance")) / 1000, 1),
-                    total_descent=Round(Sum("total_descent"), 0),
-                    total_lift_rides=Sum("num_lift_rides"),
-                )
+            prior_activities = get_user_activities_base_query(request.user).filter(
+                timestamp__gte=prev_start, timestamp__lte=prev_end
+            )
+            prior_season_stats = prior_activities.aggregate(
+                total_activities=Count("id"),
+                total_distance_km=Round(Sum(F("total_distance")) / 1000, 1),
+                total_descent=Round(Sum("total_descent"), 0),
+                total_lift_rides=Sum("num_lift_rides"),
             )
             for key in prior_season_stats:
                 if prior_season_stats[key] is None:
                     prior_season_stats[key] = 0
+            prior_season_stats["ski_days"] = count_ski_days(prior_activities)
         except Exception:
             prior_season_stats = None
 
-    # Monthly breakdown for bar charts (activity count + descent by month)
+    # Monthly breakdown for bar charts (ski days, descent and lifts by month)
     monthly_raw = (
         activities.annotate(month=TruncMonth("timestamp"))
         .values("month")
-        .annotate(count=Count("id"), descent=Sum("total_descent"), lifts=Sum("num_lift_rides"))
+        .annotate(descent=Sum("total_descent"), lifts=Sum("num_lift_rides"))
         .order_by("month")
     )
     monthly_by_key = {row["month"].strftime("%b %Y"): row for row in monthly_raw if row["month"]}
+
+    # Calendar heatmap data (date → descent) for the current view
+    # Grouped in Python: the day is the local date where each activity happened, not the UTC date
+    descent_by_day = defaultdict(float)
+    # Its own lean query: the base query would load ski area geometry and badge counts for every activity
+    calendar_activities = (
+        Activity.objects.filter(get_filter_query(request, season), user=request.user)
+        .select_related("user__userprofile")
+        .only("start_time", "timezone", "total_descent", "user__userprofile__timezone")
+    )
+    for activity in calendar_activities:
+        descent_by_day[str(local_date(activity))] += activity.total_descent or 0
+    calendar_data = {day: round(descent) for day, descent in descent_by_day.items()}
+
+    ski_days_by_month = Counter(date.fromisoformat(day).strftime("%b %Y") for day in calendar_data)
 
     # Build full month range; for all-seasons use the data's own span
     now = datetime.now()
     season_months = []
     if is_all_seasons and monthly_by_key:
-        all_months = sorted(monthly_by_key.keys(), key=lambda m: datetime.strptime(m, "%b %Y"))
+        all_months = sorted(
+            monthly_by_key.keys() | ski_days_by_month.keys(), key=lambda m: datetime.strptime(m, "%b %Y")
+        )
         first_month = datetime.strptime(all_months[0], "%b %Y")
         cur = date(first_month.year, first_month.month, 1)
         end_month = date(now.year, now.month, 1)
@@ -185,25 +203,12 @@ def activity_insights(request, season=None):
     monthly_stats = [
         {
             "month": m,
-            "count": monthly_by_key[m]["count"] if m in monthly_by_key else 0,
+            "count": ski_days_by_month[m],
             "descent": round(monthly_by_key[m]["descent"] or 0) if m in monthly_by_key else 0,
             "lifts": monthly_by_key[m]["lifts"] if m in monthly_by_key else 0,
         }
         for m in season_months
     ]
-
-    # Calendar heatmap data (date → descent) for the current view
-    # Grouped in Python: the day is the local date where each activity happened, not the UTC date
-    descent_by_day = defaultdict(float)
-    # Its own lean query: the base query would load ski area geometry and badge counts for every activity
-    calendar_activities = (
-        Activity.objects.filter(get_filter_query(request, season), user=request.user)
-        .select_related("user__userprofile")
-        .only("start_time", "timezone", "total_descent", "user__userprofile__timezone")
-    )
-    for activity in calendar_activities:
-        descent_by_day[str(local_date(activity))] += activity.total_descent or 0
-    calendar_data = {day: round(descent) for day, descent in descent_by_day.items()}
 
     # Determine which season label to use for the share link
     if season:
@@ -251,6 +256,7 @@ def generate_season_share_image_view(request, season):
     for key in stats:
         if stats[key] is None:
             stats[key] = 0
+    stats["ski_days"] = count_ski_days(activities)
 
     from django.db.models.functions import TruncDate
     from ..models import Activity

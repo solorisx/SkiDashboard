@@ -18,7 +18,7 @@
         <h1 class="dash-title">Welcome back, {{ user.get_full_name|default:user.username }}</h1>
         <p class="dash-subtitle">
             {{ season }} season
-            {% if total_stats.total_num_activities %}&mdash; {{ total_stats.total_num_activities }} day{{ total_stats.total_num_activities|pluralize }} on snow{% endif %}
+            {% if total_stats.total_ski_days %}&mdash; {{ total_stats.total_ski_days }} day{{ total_stats.total_ski_days|pluralize }} on snow{% endif %}
             {% if showing_latest_season %}&middot; your latest season, no activities yet this season{% endif %}
         </p>
     </div>
@@ -70,11 +70,11 @@
         <div class="col">
             <div class="kpi-card">
                 <div class="kpi-label"><i class="bi bi-calendar3 me-1 accent-sun" aria-hidden="true"></i>Ski Days</div>
-                <div class="kpi-value" id="kpiDays">{{ total_stats.total_num_activities }}</div>
-                {% if prev_stats.total_num_activities %}
-                <span class="kpi-delta {% if total_stats.total_num_activities > prev_stats.total_num_activities %}up{% elif total_stats.total_num_activities < prev_stats.total_num_activities %}down{% else %}flat{% endif %}">
-                    <i class="bi bi-{% if total_stats.total_num_activities > prev_stats.total_num_activities %}arrow-up{% elif total_stats.total_num_activities < prev_stats.total_num_activities %}arrow-down{% else %}dash{% endif %}" aria-hidden="true"></i>
-                    <span class="visually-hidden">{% if total_stats.total_num_activities > prev_stats.total_num_activities %}up{% elif total_stats.total_num_activities < prev_stats.total_num_activities %}down{% else %}no change{% endif %} vs last season:</span>
+                <div class="kpi-value" id="kpiDays">{{ total_stats.total_ski_days }}</div>
+                {% if prev_stats.total_ski_days %}
+                <span class="kpi-delta {% if total_stats.total_ski_days > prev_stats.total_ski_days %}up{% elif total_stats.total_ski_days < prev_stats.total_ski_days %}down{% else %}flat{% endif %}">
+                    <i class="bi bi-{% if total_stats.total_ski_days > prev_stats.total_ski_days %}arrow-up{% elif total_stats.total_ski_days < prev_stats.total_ski_days %}arrow-down{% else %}dash{% endif %}" aria-hidden="true"></i>
+                    <span class="visually-hidden">{% if total_stats.total_ski_days > prev_stats.total_ski_days %}up{% elif total_stats.total_ski_days < prev_stats.total_ski_days %}down{% else %}no change{% endif %} vs last season:</span>
                     {{ deltas.days }} days <span aria-hidden="true">vs last season</span>
                 </span>
                 {% endif %}

@@ -188,11 +188,11 @@
             <tbody class="small">
               <tr>
                 <td class="ps-0 text-muted">Ski Days</td>
-                <td class="text-end fw-bold">{{ overall_stats.total_activities }}</td>
-                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.total_activities }}</td>
+                <td class="text-end fw-bold">{{ overall_stats.ski_days }}</td>
+                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.ski_days }}</td>
                 <td class="text-end">
-                  {% if overall_stats.total_activities > prior_season_stats.total_activities %}<span class="text-success">↑</span>
-                  {% elif overall_stats.total_activities < prior_season_stats.total_activities %}<span class="text-danger">↓</span>
+                  {% if overall_stats.ski_days > prior_season_stats.ski_days %}<span class="text-success">↑</span>
+                  {% elif overall_stats.ski_days < prior_season_stats.ski_days %}<span class="text-danger">↓</span>
                   {% else %}<span class="text-muted">—</span>{% endif %}
                 </td>{% endif %}
               </tr>
