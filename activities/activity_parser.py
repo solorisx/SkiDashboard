@@ -1146,7 +1146,7 @@ class ActivityParser:
             if activity.manually_modified and not force:
                 return activity
 
-        fields = self._activity_fields_from_track(user, track, streams)
+        fields = self._activity_fields_from_track(user, track, streams, activity)
         if created:
             local_start = fields["start_time"].astimezone(self._resolve_timezone(fields["timezone"]) or pytz.UTC)
             name = track.name or f"Ski day {local_start.date().isoformat()}"
@@ -1183,9 +1183,14 @@ class ActivityParser:
         except pytz.UnknownTimeZoneError:
             return None
 
-    def _activity_fields_from_track(self, user: User, track: Track, streams: Dict[str, Any]) -> Dict[str, Any]:
+    def _activity_fields_from_track(
+        self, user: User, track: Track, streams: Dict[str, Any], activity: Optional[Activity] = None
+    ) -> Dict[str, Any]:
         """Activity field values (everything but user and name) derived from a track."""
         timezone_name = track.timezone if self._resolve_timezone(track.timezone) else None
+        # On reprocess, keep what the activity already has rather than guessing again
+        if not timezone_name and activity and self._resolve_timezone(activity.timezone):
+            timezone_name = activity.timezone
         if not timezone_name:
             latest = (
                 Activity.objects.filter(user=user, timezone__isnull=False)
