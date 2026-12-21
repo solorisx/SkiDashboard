@@ -13,6 +13,9 @@ FORMAT = 2
 
 TIMEOUT = 7 * 24 * 60 * 60
 
+# Activity fields no completeness result depends on: saving only these keeps the cache.
+BOOKKEEPING_FIELDS = frozenset({"processing_time", "processed_on", "modified_on"})
+
 
 def _version_key(user_id):
     return f"completeness_ver_{user_id}"

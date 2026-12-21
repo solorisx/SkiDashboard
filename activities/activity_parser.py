@@ -22,7 +22,7 @@ from django.db.models import Exists, OuterRef, Subquery
 from django.core.cache import cache
 from django.db import transaction
 import numpy as np
-from .utils import get_turning_points, completeness
+from .utils import get_turning_points, completeness, completeness_cache
 from .utils.seasons import local_date
 from .badges import assign_badges
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
@@ -1097,7 +1097,7 @@ class ActivityParser:
             # Update processing metadata
             activity_instance.processing_time = timedelta(seconds=time.time() - start_time)
             activity_instance.processed_on = timezone.now()
-            activity_instance.save()
+            activity_instance.save(update_fields=completeness_cache.BOOKKEEPING_FIELDS)
 
             logger.info(f"Finished parsing Strava activity: {activity_id} in {time.time() - start_time:.4f} seconds")
             return activity_instance
@@ -1172,7 +1172,7 @@ class ActivityParser:
 
         activity.processing_time = timedelta(seconds=time.time() - start_time)
         activity.processed_on = timezone.now()
-        activity.save()
+        activity.save(update_fields=completeness_cache.BOOKKEEPING_FIELDS)
         return activity
 
     @staticmethod

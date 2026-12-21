@@ -6,11 +6,16 @@ from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
+from activities.activity_parser import ActivityParser, ProfileManager, process_track, sync_strava_activity
+from activities.ingest.track import track_to_streams
 from activities.models import PisteRide
+from activities.tests.test_process_track import make_track
 from activities.tests.test_season_access import make_activity, make_lift_ride
+from activities.tests.test_strava_attach import strava_payload
 from activities.utils import completeness, completeness_cache
 from core.models import UserProfile
 from osm.models import Aerialway, Piste, SkiArea, Way
@@ -132,16 +137,156 @@ class CompletenessCacheTests(TestCase):
         for call in cache_set.call_args_list:
             self.assertIsNotNone(call.args[2])
 
+    def test_per_activity_results_expire_after_seven_days(self):
+        activity = self._activity()
+        with mock.patch.object(completeness.cache, "set", wraps=cache.set) as cache_set:
+            completeness.calculate_activity_completeness(activity)
+            completeness.calculate_activity_piste_completeness(activity)
+
+        timeouts = {call.args[0]: call.args[2] for call in cache_set.call_args_list}
+        for kind in ("activity_completeness", "activity_piste_completeness"):
+            key = completeness_cache.key(kind, self.user.id, activity.id)
+            self.assertEqual(timeouts[key], 7 * 24 * 60 * 60)
+
+    def test_profile_save_without_relevant_change_keeps_version(self):
+        version = completeness_cache.user_version(self.user.id)
+
+        self.profile.opt_in_newsletter = True
+        self.profile.save()
+        self.profile.save(update_fields=["opt_in_newsletter"])
+
+        self.assertEqual(completeness_cache.user_version(self.user.id), version)
+
+    def test_season_start_change_refreshes_season_figures(self):
+        make_lift_ride(self._activity(), self.lift, WHEN)  # 1 February 2026
+        self.assertEqual(self._lifts_ridden(), 1)
+
+        # "2025-2026" now runs from 1 February 2025 to 31 January 2026
+        self.profile.season_start_month = 2
+        self.profile.save()
+        self.assertEqual(self._lifts_ridden(), 0)
+
+        # and now from 2 February 2025 to 1 February 2026
+        self.profile.season_start_day = 2
+        self.profile.save()
+        self.assertEqual(self._lifts_ridden(), 1)
+
+
+@override_settings(CACHES=LOCMEM)
+class CompletenessCacheImportTests(TestCase):
+    """An import leaves the figures it computed in the cache, and replaces older ones."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user("skier", "skier@example.com", "pw")
+        self.area = SkiArea.objects.create(osm_id=1, name="Test Area")
+        way = Way.objects.create(osm_id=100)
+        self.area.ways.add(way)
+        self.lift = Aerialway.objects.create(aerialway="chair_lift", name="Lift A", way=way)
+        self.piste_way = way
+
+        self.available_lifts = self._patch(
+            completeness, "get_available_lifts_in_ski_area", side_effect=lambda *args, **kwargs: Aerialway.objects.all()
+        )
+        self.available_pistes = self._patch(
+            completeness, "get_available_pistes_in_ski_area", side_effect=lambda *args, **kwargs: Piste.objects.all()
+        )
+        self._patch(ActivityParser, "_find_ski_area", return_value=self.area)
+        self._patch(ActivityParser, "send_activity_summary_email")
+        self._patch(ActivityParser, "update_strava_description")
+        self._patch(ProfileManager, "notify_admin")
+
+    def _patch(self, target, attribute, **kwargs):
+        patcher = mock.patch.object(target, attribute, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def _add_piste_along_track(self):
+        # part of the first lap of make_track(), which goes north along 8.0
+        return Piste.objects.create(
+            piste_type="downhill", name="Run", way=self.piste_way, geom=LineString((8.0, 46.0055), (8.0, 46.009))
+        )
+
+    def _view(self, activity):
+        completeness.calculate_activity_completeness(activity)
+        completeness.calculate_activity_piste_completeness(activity)
+        completeness.calculate_ski_area_completeness(self.user, self.area)
+        completeness.calculate_ski_area_piste_completeness(self.user, self.area)
+        completeness.calculate_ski_area_completeness(self.user, self.area, season=SEASON)
+
+    def _assert_view_does_not_recompute(self, activity):
+        self.available_lifts.reset_mock()
+        self.available_pistes.reset_mock()
+
+        self._view(activity)
+
+        self.available_lifts.assert_not_called()
+        self.available_pistes.assert_not_called()
+
+    def test_view_after_track_import_uses_cached_figures(self):
+        self._add_piste_along_track()
+
+        activity = process_track(self.user, make_track())
+
+        self._assert_view_does_not_recompute(activity)
+
+    def test_view_after_strava_import_uses_cached_figures(self):
+        with (
+            mock.patch("activities.activity_parser.load_activity", return_value=strava_payload()),
+            mock.patch("activities.activity_parser.load_activity_streams", return_value=track_to_streams(make_track())),
+            mock.patch("activities.activity_parser.load_activity_laps", return_value=[]),
+        ):
+            activity = sync_strava_activity(self.user, "42")
+
+        self._assert_view_does_not_recompute(activity)
+
+    def test_import_with_bulk_created_piste_rides_refreshes_figures(self):
+        activity = process_track(self.user, make_track())
+        season_figures = completeness.calculate_ski_area_piste_completeness(self.user, self.area, season=SEASON)
+        self.assertEqual(season_figures["total_distance_ridden"], 0)
+        piste = self._add_piste_along_track()
+
+        with mock.patch.object(PisteRide.objects, "bulk_create", wraps=PisteRide.objects.bulk_create) as bulk_create:
+            process_track(self.user, make_track(), activity=activity)
+
+        bulk_create.assert_called()
+        season_figures = completeness.calculate_ski_area_piste_completeness(self.user, self.area, season=SEASON)
+        self.assertAlmostEqual(season_figures["total_distance_ridden"], piste.length, delta=1)
+
 
 class CompletenessKeyLocationTests(TestCase):
+    KINDS = r"(?:(?:\w+_)?completeness|ski_area_lifts|available_pistes|previous_lifts)_"
+    PATTERN = re.compile(
+        rf"""\b(?:f|rf|fr)["']{KINDS}"""  # f-string
+        rf"""|["']{KINDS}[^"'\n]*(?:\{{|%)"""  # str.format or %
+        rf"""|["']{KINDS}[^"'\n]*["']\s*\+""",  # concatenation
+        re.IGNORECASE,
+    )
+
+    def test_pattern_matches_hand_built_keys_only(self):
+        built = (
+            'f"completeness_{user.id}"',
+            "rf'ski_area_lifts_{user.id}'",
+            'FR"previous_lifts_{user.id}"',
+            '"activity_completeness_{}".format(activity.id)',
+            '"available_pistes_%s" % area.id',
+            '"piste_completeness_" + str(user.id)',
+        )
+        for code in built:
+            self.assertRegex(code, self.PATTERN)
+        for code in (
+            'completeness_cache.key("available_pistes_distance", user.id)',
+            'key("ski_area_lifts", 1)',
+        ):
+            self.assertNotRegex(code, self.PATTERN)
+
     def test_no_completeness_key_is_built_outside_the_cache_module(self):
-        pattern = re.compile(r"""\bf["'](?:\w+_)?completeness_""")
         root = Path(settings.BASE_DIR) / "activities"
         offenders = [
             str(path.relative_to(root))
             for path in root.rglob("*.py")
             if "tests" not in path.parts
             and path.name != "completeness_cache.py"
-            and pattern.search(path.read_text(encoding="utf-8"))
+            and self.PATTERN.search(path.read_text(encoding="utf-8"))
         ]
         self.assertEqual(offenders, [])
