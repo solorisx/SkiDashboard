@@ -224,26 +224,22 @@ class Aerialway(models.Model):
     verified_on = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
-        return f"Aerialway {self.way.osm_id} - {self.name}"
+        return f"Aerialway {self.way.osm_id if self.way else '?'} - {self.name}"
 
     def get_osm_url(self):
-        return self.way.get_osm_url()
+        return self.way.get_osm_url() if self.way else None
 
     @cached_property
     def get_location(self):
-        skiarea = self.way.ski_areas.first()
-        if not skiarea:
-            ski_areas = SkiArea.objects.filter(geom__isnull=False)
-            geom = self.way.constructed_geom
-            try:
-                skiarea = ski_areas.filter(geom__intersects=geom).first()
-            except Exception as e:
-                skiarea = None
-                logger.warning(
-                    f"Exception when checking if point is within ski area for aerialway {self.way.osm_id}: {e}"
-                )
-                raise e
-        return skiarea
+        """Ski area of this lift, or None if it cannot be determined."""
+        if self.way:
+            skiarea = self.way.ski_areas.first()
+            if skiarea:
+                return skiarea
+        geom = self.geom or (self.way.constructed_geom if self.way else None)
+        if geom is None:
+            return None
+        return SkiArea.objects.filter(geom__isnull=False, geom__intersects=geom).first()
 
 
 # Piste Model
