@@ -105,14 +105,14 @@
 
             <!-- Pricing cards -->
             {% if not is_premium %}
-            <h3 class="fw-bold text-center mb-4">Choose a plan</h3>
+            <h2 class="h3 fw-bold text-center mb-4">Choose a plan</h2>
             <div class="row g-4 mb-5">
 
                 <!-- Monthly -->
                 <div class="col-md-6">
                     <div class="card h-100 shadow-sm border-2">
                         <div class="card-body text-center p-4 d-flex flex-column">
-                            <h4 class="fw-bold mb-1">Monthly</h4>
+                            <h3 class="h4 fw-bold mb-1">Monthly</h3>
                             <div class="display-5 fw-bold my-3">
                                 ${{ monthly_price_usd }}<span class="fs-6 text-muted fw-normal">/month</span>
                             </div>
@@ -133,7 +133,7 @@
                             Best value — save {{ yearly_savings_pct }}%
                         </span>
                         <div class="card-body text-center p-4 d-flex flex-column bg-warning bg-opacity-10">
-                            <h4 class="fw-bold mb-1 mt-3">Yearly</h4>
+                            <h3 class="h4 fw-bold mb-1 mt-3">Yearly</h3>
                             <div class="display-5 fw-bold my-3">
                                 ${{ yearly_price_usd }}<span class="fs-6 text-muted fw-normal">/year</span>
                             </div>

@@ -276,7 +276,7 @@
                         <small class="text-muted">{{ activity.start_time|date:"DATE_FORMAT" }}</small>
                         {% endtimezone %}
                       </div>
-                      <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}">
+                      <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}, {% timezone activity.timezone %}{{ activity.start_time|date:"DATE_FORMAT" }}{% endtimezone %}">
                         <i class="bi bi-eye"></i>
                       </a>
                     </div>
