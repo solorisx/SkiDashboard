@@ -2,7 +2,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import LineString, Point
+from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
@@ -10,7 +10,7 @@ from django.utils import timezone
 from activities.models import ActivityPisteSegment
 from activities.tests.test_dashboard import make_activity
 from core.models import UserProfile
-from osm.models import Node, Piste, PisteSegment, Way, WayNode
+from osm.models import Aerialway, Node, Piste, PisteSegment, SkiArea, Way, WayNode
 from osm.osm_segments import update_piste_segments
 from osm.tasks import SEGMENT_UPDATE_LOCK_SECONDS, segment_update_lock_key, update_piste_segments_task
 
@@ -175,3 +175,53 @@ class IsGeomOutdatedTests(TestCase):
     def test_older_node_is_not_outdated(self):
         piste = make_piste(osm_id=4, geom_updated_on=timezone.now() + timedelta(days=1))
         self.assertFalse(piste.is_geom_outdated())
+
+
+class AerialwayLocationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        square = Polygon(((6.9, 45.9), (7.1, 45.9), (7.1, 46.1), (6.9, 46.1), (6.9, 45.9)))
+        cls.area = SkiArea.objects.create(osm_id=1, name="Area", geom=MultiPolygon(square, srid=4326))
+        cls.inside = LineString((7.0, 46.0), (7.01, 46.0), srid=4326)
+        cls.outside = LineString((8.0, 46.0), (8.01, 46.0), srid=4326)
+
+    def test_no_way_uses_own_geom(self):
+        lift = Aerialway.objects.create(aerialway="chair_lift", geom=self.inside)
+        self.assertEqual(lift.get_location, self.area)
+
+    def test_no_way_and_geom_outside_every_area(self):
+        lift = Aerialway.objects.create(aerialway="chair_lift", geom=self.outside)
+        self.assertIsNone(lift.get_location)
+
+    def test_no_way_and_no_geom(self):
+        lift = Aerialway.objects.create(aerialway="chair_lift")
+        self.assertIsNone(lift.get_location)
+
+    def test_way_without_nodes_and_no_geom(self):
+        lift = Aerialway.objects.create(aerialway="chair_lift", way=Way.objects.create(osm_id=5))
+        self.assertIsNone(lift.get_location)
+
+    def test_way_in_ski_area_takes_precedence_over_geom(self):
+        other = SkiArea.objects.create(osm_id=2, name="Other")
+        way = Way.objects.create(osm_id=5)
+        other.ways.add(way)
+        lift = Aerialway.objects.create(aerialway="chair_lift", way=way, geom=self.inside)
+        self.assertEqual(lift.get_location, other)
+
+    def test_way_outside_ski_area_uses_node_geometry(self):
+        way = Way.objects.create(osm_id=5)
+        for seq in range(2):
+            node = Node.objects.create(osm_id=50 + seq, geom=Point(7.0 + seq * 0.01, 46.0, srid=4326))
+            WayNode.objects.create(way=way, node=node, sequence=seq)
+        lift = Aerialway.objects.create(aerialway="chair_lift", way=way)
+        self.assertEqual(lift.get_location, self.area)
+
+    def test_str_and_osm_url_without_way(self):
+        lift = Aerialway.objects.create(aerialway="chair_lift", name="Lonely")
+        self.assertEqual(str(lift), "Aerialway ? - Lonely")
+        self.assertIsNone(lift.get_osm_url())
+
+    def test_str_and_osm_url_with_way(self):
+        lift = Aerialway.objects.create(aerialway="chair_lift", name="T", way=Way.objects.create(osm_id=5))
+        self.assertEqual(str(lift), "Aerialway 5 - T")
+        self.assertEqual(lift.get_osm_url(), "https://www.openstreetmap.org/way/5")
