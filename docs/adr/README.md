@@ -13,3 +13,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0005](0005-main-integration-and-fast-forward-production-branch.md) | `main` as integration branch and a fast-forward-only `production` branch | Accepted |
 | [0006](0006-agent-github-identity.md) | Agent GitHub identity and enforced merge gates | Accepted |
 | [0007](0007-lean-agent-workflow.md) | Lean agent workflow | Proposed |
+| [0008](0008-unattended-orchestrator-runs.md) | Unattended orchestrator runs and owner notifications | Proposed |
