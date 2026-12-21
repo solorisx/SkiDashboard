@@ -38,6 +38,18 @@
     --sl-warning-text:      #92400e;   /* amber-800 */
     --sl-focus-ring:        rgba(3, 105, 161, 0.35);
 
+    /* Solid fills (.bg-*, .text-bg-*, badges, toasts): white text on success/danger/info, dark text on warning */
+    --sl-on-primary:        #ffffff;
+    --sl-on-warning:        #212529;
+    --sl-success-bg:        #047857;
+    --sl-danger-bg:         #b91c1c;
+    --sl-info-bg:           #0369a1;
+    --sl-warning-bg:        #f59e0b;
+    --sl-success-bg-rgb:    4, 120, 87;
+    --sl-danger-bg-rgb:     185, 28, 28;
+    --sl-info-bg-rgb:       3, 105, 161;
+    --sl-warning-bg-rgb:    245, 158, 11;
+
     /* RGB triples for Bootstrap's rgba(var(--bs-*-rgb), alpha) utilities */
     --sl-bg-page-rgb:         248, 250, 252;
     --sl-bg-subtle-rgb:       241, 245, 249;

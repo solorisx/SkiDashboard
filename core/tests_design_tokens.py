@@ -23,19 +23,28 @@ TEXT_TOKENS = [
 ]
 SURFACES = ["--sl-bg-page", "--sl-bg-card", "--sl-bg-subtle"]
 # (foreground, background) pairs that must reach MIN_RATIO in each theme
-PAIRS = [(t, s) for t in TEXT_TOKENS for s in SURFACES] + [("#ffffff", "--sl-btn-primary-bg")]
+FILL_PAIRS = [
+    ("--sl-on-primary", "--sl-btn-primary-bg"),
+    ("--sl-on-primary", "--sl-success-bg"),
+    ("--sl-on-primary", "--sl-danger-bg"),
+    ("--sl-on-primary", "--sl-info-bg"),
+    ("--sl-on-warning", "--sl-warning-bg"),
+]
+PAIRS = [(t, s) for t in TEXT_TOKENS for s in SURFACES] + FILL_PAIRS
 
 HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 VAR = re.compile(r"^var\(\s*(--[\w-]+)\s*\)$")
-LIGHT_SELECTOR = ":root"
-DARK_SELECTOR = 'html.dark,\n[data-bs-theme="dark"]'
 
 
-def parse_block(css, selector):
-    start = css.index(selector + " {")
-    body = css[css.index("{", start) + 1 : css.index("\n}", start)]
-    body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
-    return dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", body))
+def parse_blocks(css):
+    """Return [(selector, {--token: value})] for every top-level rule that declares custom properties."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    blocks = []
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        props = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", body))
+        if props:
+            blocks.append((" ".join(selector.split()), props))
+    return blocks
 
 
 def resolve(name, tokens):
@@ -68,10 +77,16 @@ def contrast(fg, bg):
 
 
 def theme_tokens():
-    css = TOKENS_CSS.read_text()
-    light = parse_block(css, LIGHT_SELECTOR)
-    dark = {**light, **parse_block(css, DARK_SELECTOR)}
-    return {"light": light, "dark": dark}
+    light, dark = {}, {}
+    for selector, props in parse_blocks(TOKENS_CSS.read_text()):
+        parts = [p.strip() for p in selector.split(",")]
+        if ":root" in parts:
+            light.update(props)
+        if '[data-bs-theme="dark"]' in parts:
+            dark.update(props)
+    if not light or not dark:
+        raise AssertionError("light (:root) or dark ([data-bs-theme=dark]) token block not found")
+    return {"light": light, "dark": {**light, **dark}}
 
 
 def lookup(ref, tokens):
@@ -136,8 +151,6 @@ class BootstrapMappingTests(SimpleTestCase):
 
     def test_only_token_variables_for_colours(self):
         stripped = re.sub(r"/\*.*?\*/", "", self.css, flags=re.S)
-        # allowed literals: white button text on the dark primary background
-        stripped = stripped.replace("#fff", "")
         self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(\s*\d", stripped))
 
     def test_maps_required_bootstrap_variables(self):
@@ -173,6 +186,11 @@ class BootstrapMappingTests(SimpleTestCase):
             ".pagination",
             ".nav-tabs",
             ".list-group",
+            ".badge",
+            ".toast",
+            ".accordion",
+            ".offcanvas",
+            ".text-bg-warning",
         ]:
             self.assertIn(sel, self.css)
 
@@ -182,4 +200,9 @@ class BootstrapMappingTests(SimpleTestCase):
         self.assertLess(head.index("bootstrap.min.css"), head.index("bootstrap-tokens.css"))
         self.assertNotIn("html.dark .text-muted", head)
         self.assertNotIn("rgba(14, 165, 233", head)
-        self.assertIn("--bs-focus-ring-color", head)
+        self.assertNotIn(".form-control:focus", head)  # focus ring lives in bootstrap-tokens.css
+
+    def test_fill_and_text_colours_are_separate(self):
+        self.assertIn("--bs-success: var(--sl-success-bg);", self.css)
+        self.assertIn("--bs-warning-rgb: var(--sl-warning-bg-rgb);", self.css)
+        self.assertIn(".text-warning { color: rgba(var(--sl-warning-text-rgb)", self.css)

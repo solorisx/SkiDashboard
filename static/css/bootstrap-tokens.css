@@ -30,22 +30,23 @@
     --bs-primary-text-emphasis: var(--sl-link);
     --bs-primary-bg-subtle: var(--sl-slope-light);
     --bs-primary-border-subtle: var(--sl-slope-light);
-    --bs-info-rgb: var(--sl-link-rgb);
+    --bs-info: var(--sl-info-bg);
+    --bs-info-rgb: var(--sl-info-bg-rgb);
     --bs-info-text-emphasis: var(--sl-link);
     --bs-info-bg-subtle: var(--sl-slope-light);
     --bs-info-border-subtle: var(--sl-slope-light);
-    --bs-success: var(--sl-success-text);
-    --bs-success-rgb: var(--sl-success-text-rgb);
+    --bs-success: var(--sl-success-bg);
+    --bs-success-rgb: var(--sl-success-bg-rgb);
     --bs-success-text-emphasis: var(--sl-success-text);
     --bs-success-bg-subtle: var(--sl-pine-light);
     --bs-success-border-subtle: var(--sl-pine-light);
-    --bs-danger: var(--sl-danger-text);
-    --bs-danger-rgb: var(--sl-danger-text-rgb);
+    --bs-danger: var(--sl-danger-bg);
+    --bs-danger-rgb: var(--sl-danger-bg-rgb);
     --bs-danger-text-emphasis: var(--sl-danger-text);
     --bs-danger-bg-subtle: var(--sl-danger-light);
     --bs-danger-border-subtle: var(--sl-danger-light);
-    --bs-warning: var(--sl-warning-text);
-    --bs-warning-rgb: var(--sl-warning-text-rgb);
+    --bs-warning: var(--sl-warning-bg);
+    --bs-warning-rgb: var(--sl-warning-bg-rgb);
     --bs-warning-text-emphasis: var(--sl-warning-text);
     --bs-warning-bg-subtle: var(--sl-sun-light);
     --bs-warning-border-subtle: var(--sl-sun-light);
@@ -63,6 +64,18 @@
 /* .bg-primary is the button blue (white text); the other .bg-* keep Bootstrap's rgba(var(--bs-*-rgb), opacity) so
    bg-opacity tints still work. */
 .bg-primary { background-color: rgba(var(--sl-btn-primary-bg-rgb), var(--bs-bg-opacity, 1)) !important; }
+/* --bs-*-rgb above are fill colours (.bg-*, .text-bg-*, borders); text utilities use the text-safe tokens */
+.text-primary { color: rgba(var(--sl-link-rgb), var(--bs-text-opacity, 1)) !important; }
+.text-info { color: rgba(var(--sl-link-rgb), var(--bs-text-opacity, 1)) !important; }
+.text-success { color: rgba(var(--sl-success-text-rgb), var(--bs-text-opacity, 1)) !important; }
+.text-danger { color: rgba(var(--sl-danger-text-rgb), var(--bs-text-opacity, 1)) !important; }
+.text-warning { color: rgba(var(--sl-warning-text-rgb), var(--bs-text-opacity, 1)) !important; }
+.link-success { color: var(--sl-success-text) !important; }
+.link-danger { color: var(--sl-danger-text) !important; }
+.link-warning { color: var(--sl-warning-text) !important; }
+.text-bg-success, .text-bg-danger, .text-bg-info { color: var(--sl-on-primary) !important; }
+.text-bg-warning { color: var(--sl-on-warning) !important; }
+.text-bg-primary { color: var(--sl-on-primary) !important; background-color: rgba(var(--sl-btn-primary-bg-rgb), var(--bs-bg-opacity, 1)) !important; }
 .bg-light { background-color: var(--sl-bg-subtle) !important; }
 .bg-white { background-color: var(--sl-bg-card) !important; }
 /* Bootstrap's .text-dark is fixed near-black: unreadable on dark surfaces unless it sits on its own .bg-* */
@@ -70,28 +83,28 @@
 
 /* Buttons: Bootstrap sets --bs-btn-* per variant, so each used variant is mapped */
 .btn-primary {
-    --bs-btn-color: #fff;
+    --bs-btn-color: var(--sl-on-primary);
     --bs-btn-bg: var(--sl-btn-primary-bg);
     --bs-btn-border-color: var(--sl-btn-primary-bg);
-    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-color: var(--sl-on-primary);
     --bs-btn-hover-bg: var(--sl-btn-primary-hover);
     --bs-btn-hover-border-color: var(--sl-btn-primary-hover);
     --bs-btn-focus-shadow-rgb: var(--sl-btn-primary-bg-rgb);
-    --bs-btn-active-color: #fff;
+    --bs-btn-active-color: var(--sl-on-primary);
     --bs-btn-active-bg: var(--sl-btn-primary-active);
     --bs-btn-active-border-color: var(--sl-btn-primary-active);
-    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-color: var(--sl-on-primary);
     --bs-btn-disabled-bg: var(--sl-btn-primary-bg);
     --bs-btn-disabled-border-color: var(--sl-btn-primary-bg);
 }
 .btn-outline-primary {
     --bs-btn-color: var(--sl-link);
     --bs-btn-border-color: var(--sl-link);
-    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-color: var(--sl-on-primary);
     --bs-btn-hover-bg: var(--sl-btn-primary-bg);
     --bs-btn-hover-border-color: var(--sl-btn-primary-bg);
     --bs-btn-focus-shadow-rgb: var(--sl-btn-primary-bg-rgb);
-    --bs-btn-active-color: #fff;
+    --bs-btn-active-color: var(--sl-on-primary);
     --bs-btn-active-bg: var(--sl-btn-primary-active);
     --bs-btn-active-border-color: var(--sl-btn-primary-active);
     --bs-btn-disabled-color: var(--sl-link);
@@ -189,7 +202,7 @@
     --bs-dropdown-link-color: var(--sl-text-primary);
     --bs-dropdown-link-hover-color: var(--sl-text-primary);
     --bs-dropdown-link-hover-bg: var(--sl-bg-subtle);
-    --bs-dropdown-link-active-color: #fff;
+    --bs-dropdown-link-active-color: var(--sl-on-primary);
     --bs-dropdown-link-active-bg: var(--sl-btn-primary-bg);
     --bs-dropdown-link-disabled-color: var(--sl-text-faint);
     --bs-dropdown-header-color: var(--sl-text-muted);
@@ -219,7 +232,7 @@
     --bs-pagination-hover-border-color: var(--sl-border);
     --bs-pagination-focus-color: var(--sl-link-hover);
     --bs-pagination-focus-bg: var(--sl-bg-subtle);
-    --bs-pagination-active-color: #fff;
+    --bs-pagination-active-color: var(--sl-on-primary);
     --bs-pagination-active-bg: var(--sl-btn-primary-bg);
     --bs-pagination-active-border-color: var(--sl-btn-primary-bg);
     --bs-pagination-disabled-color: var(--sl-text-muted);
@@ -249,9 +262,36 @@
     --bs-list-group-action-hover-bg: var(--sl-bg-subtle);
     --bs-list-group-action-active-color: var(--sl-text-primary);
     --bs-list-group-action-active-bg: var(--sl-bg-subtle);
-    --bs-list-group-active-color: #fff;
+    --bs-list-group-active-color: var(--sl-on-primary);
     --bs-list-group-active-bg: var(--sl-btn-primary-bg);
     --bs-list-group-active-border-color: var(--sl-btn-primary-bg);
     --bs-list-group-disabled-color: var(--sl-text-muted);
     --bs-list-group-disabled-bg: var(--sl-bg-card);
 }
+
+/* Badge, toast, accordion, offcanvas */
+.badge { --bs-badge-color: var(--sl-on-primary); }
+.toast {
+    --bs-toast-bg: var(--sl-bg-card);
+    --bs-toast-color: var(--sl-text-primary);
+    --bs-toast-border-color: var(--sl-border);
+    --bs-toast-header-color: var(--sl-text-muted);
+    --bs-toast-header-bg: var(--sl-bg-subtle);
+    --bs-toast-header-border-color: var(--sl-border);
+}
+.accordion {
+    --bs-accordion-color: var(--sl-text-primary);
+    --bs-accordion-bg: var(--sl-bg-card);
+    --bs-accordion-border-color: var(--sl-border);
+    --bs-accordion-btn-color: var(--sl-text-primary);
+    --bs-accordion-btn-bg: var(--sl-bg-card);
+    --bs-accordion-active-color: var(--sl-link);
+    --bs-accordion-active-bg: var(--sl-bg-subtle);
+    --bs-accordion-btn-focus-box-shadow: 0 0 0 0.25rem var(--sl-focus-ring);
+}
+.offcanvas {
+    --bs-offcanvas-bg: var(--sl-bg-card);
+    --bs-offcanvas-color: var(--sl-text-primary);
+    --bs-offcanvas-border-color: var(--sl-border);
+}
+[data-bs-theme="dark"] .accordion-button::after { filter: invert(1) grayscale(100%) brightness(200%); }
