@@ -107,20 +107,27 @@ class UserProfile(models.Model):
         return f"Profile for {self.user.username}"
 
     def save(self, *args, **kwargs):
-        # check whether excluded_lift_types has changed
-        if self.pk:
-            orig = UserProfile.objects.get(pk=self.pk)
-            if orig.excluded_lift_types != self.excluded_lift_types:
-                logger.info(
-                    f"User {self.user.username} changed excluded_lift_types from {orig.excluded_lift_types} to {self.excluded_lift_types}"
-                )
-                super().save(*args, **kwargs)
-                from activities.tasks import recalculate_completeness_task, reassign_badges_task
-                from activities.utils import completeness_cache
-
-                completeness_cache.bump(self.user_id)
-
-                recalculate_completeness_task.delay(self.user.id)
-                reassign_badges_task.delay(self.user.id)
-                return
+        # check whether settings that completeness results depend on have changed
+        orig = UserProfile.objects.get(pk=self.pk) if self.pk else None
         super().save(*args, **kwargs)
+        if orig is None:
+            return
+
+        from activities.utils import completeness_cache
+
+        lift_types_changed = orig.excluded_lift_types != self.excluded_lift_types
+        season_start_changed = (orig.season_start_month, orig.season_start_day) != (
+            self.season_start_month,
+            self.season_start_day,
+        )
+        if lift_types_changed or season_start_changed:
+            completeness_cache.bump(self.user_id)
+
+        if lift_types_changed:
+            logger.info(
+                f"User {self.user.username} changed excluded_lift_types from {orig.excluded_lift_types} to {self.excluded_lift_types}"
+            )
+            from activities.tasks import recalculate_completeness_task, reassign_badges_task
+
+            recalculate_completeness_task.delay(self.user.id)
+            reassign_badges_task.delay(self.user.id)

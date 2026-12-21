@@ -24,10 +24,12 @@ def invalidate_activity_cache_on_save(sender, instance, **kwargs):
     Invalidate the user's completeness caches when an activity is saved.
     This ensures cached data is refreshed when activities are reprocessed or manually modified.
     """
-    completeness_cache.bump(instance.user_id)
+    update_fields = kwargs.get("update_fields")
+    # An import's closing save must not orphan the results it has just computed
+    if update_fields is None or not update_fields <= completeness_cache.BOOKKEEPING_FIELDS:
+        completeness_cache.bump(instance.user_id)
     # Re-cluster trips whenever an activity is saved (skip if only trip FK changed
     # to avoid an infinite loop)
-    update_fields = kwargs.get("update_fields")
     if update_fields is None or "trip" not in update_fields:
         _recluster_trips_for_user(instance.user)
 
