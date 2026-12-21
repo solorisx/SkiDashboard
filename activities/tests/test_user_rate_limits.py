@@ -304,7 +304,7 @@ class ReprocessTests(ViewBase):
         return self.client.post(reverse("reprocess_activity", args=[activity.id]))
 
     def dedup_key(self, activity):
-        return f"zz-reprocess:{self.user.id}:{activity.strava_id}"
+        return f"zz-reprocess:{self.user.id}:{activity.id}"
 
     def test_module_level_tracking_is_gone(self):
         from activities.views import sync
