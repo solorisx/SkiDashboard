@@ -2,7 +2,8 @@
 {% load custom_filters %}
 {% load l10n %}
 
-{% block pagetitle %}Activity Map - {{ activity.name }}{% endblock %}
+{# The visible heading below is the page's only h1 #}
+{% block page_heading %}{% endblock %}
 
 {% block extra_head %}
 <style>
@@ -78,10 +79,10 @@
   <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
       <h1 class="mb-1">Activity Map</h1>
-      <h5 class="text-muted mb-0">{{ activity.name }}</h5>
+      <p class="h5 text-muted mb-0">{{ activity.name }}</p>
     </div>
     <div class="d-flex gap-2">
-      <select id="lapFilter" class="form-select" style="width: auto;">
+      <select id="lapFilter" aria-label="Filter by lap" class="form-select" style="width: auto;">
         <option value="all">All Laps</option>
         {% for lap in activity.laps.all %}
         <option value="{{ lap.lap_index }}">Lap {{ lap.lap_index }}</option>

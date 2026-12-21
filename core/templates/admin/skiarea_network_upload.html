@@ -24,8 +24,8 @@
         display: none;
     }
     .upload-button {
-        background: #3498db;
-        color: white;
+        background: var(--sl-btn-primary-bg);
+        color: var(--sl-on-primary);
         padding: 12px 24px;
         border: none;
         border-radius: 6px;
@@ -35,11 +35,11 @@
         margin: 10px;
     }
     .upload-button:hover {
-        background: #2980b9;
+        background: var(--sl-btn-primary-hover);
     }
     .submit-button {
-        background: #27ae60;
-        color: white;
+        background: var(--sl-success-bg);
+        color: var(--sl-on-primary);
         padding: 12px 30px;
         border: none;
         border-radius: 6px;
@@ -49,10 +49,12 @@
         transition: background 0.3s ease;
     }
     .submit-button:hover {
-        background: #2ecc71;
+        filter: brightness(0.9);
     }
     .submit-button:disabled {
-        background: #bdc3c7;
+        background: var(--sl-border-strong);
+        color: var(--sl-text-muted);
+        filter: none;
         cursor: not-allowed;
     }
     .file-info {
@@ -79,7 +81,7 @@
         padding: 15px;
         margin-top: 20px;
     }
-    .format-info h3 {
+    .format-info h2 {
         margin-top: 0;
         color: var(--sl-warning-text);
     }
@@ -109,7 +111,7 @@
         
         <div class="upload-form" id="uploadArea">
             <div>
-                <h3>📁 Select or Drop JSON File</h3>
+                <h2 class="h3">📁 Select or Drop JSON File</h2>
                 <p>Choose a JSON file containing ski area networks data</p>
                 
                 <input type="file" name="json_file" id="jsonFile" class="file-input" accept=".json,application/json" required>
@@ -132,7 +134,7 @@
     </form>
 
     <div class="format-info">
-        <h3>📋 JSON Format Requirements</h3>
+        <h2 class="h3">📋 JSON Format Requirements</h2>
         <p>Your JSON file should follow this structure:</p>
         <ul>
             <li><strong>networks:</strong> Array of network objects</li>
