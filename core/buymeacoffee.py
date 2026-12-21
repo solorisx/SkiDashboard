@@ -123,7 +123,9 @@ def eligibility_reason(payment: DonationPayment) -> str | None:
         return "unexpected_object"
     if payment.status != "succeeded":
         return "status_not_succeeded"
-    if not (payment.refunded is None or payment.refunded is False or payment.refunded == "false"):
+    # An absent or null ``refunded`` means "not refunded"; only a real False or "false" is also accepted.
+    refunded_flag = payment.refunded
+    if refunded_flag is not None and refunded_flag is not False and refunded_flag != "false":
         return "refunded"
     if payment.amount is None or payment.amount <= 0 or not payment.amount.is_finite():
         return "invalid_amount"

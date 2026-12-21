@@ -183,11 +183,15 @@ class WebhookTests(TestCase):
             if plan:
                 self.assertEqual(p.premium_plan, plan, amount)
 
+    def test_refunded_null_is_treated_as_not_refunded(self):
+        self.send(mutate(self.base, ["data", "refunded"], None))
+        self.assertTrue(self.profile().is_premium_active())
+
     def test_below_threshold_logged(self):
         self.assertNotGranted(mutate(self.base, ["data", "amount"], 4.99), "below_threshold")
 
     def test_optional_envelope_fields_not_required(self):
-        for path in (["event_id"], ["created"], ["attempt"], ["data", "object"]):
+        for path in (["event_id"], ["created"], ["attempt"], ["data", "object"], ["data", "refunded"]):
             UserProfile.objects.filter(user=self.user).update(is_premium=False, premium_expires_at=None)
             self.send(drop(self.base, path))
             self.assertTrue(self.profile().is_premium_active(), path)
@@ -195,7 +199,10 @@ class WebhookTests(TestCase):
     # --- request level ---------------------------------------------------
 
     def test_not_post(self):
-        self.assertEqual(self.client.get(URL).status_code, 405)
+        with self.assertNoLogs("core"):
+            resp = self.client.get(URL)
+        self.assertEqual(resp.status_code, 405)
+        self.assertEqual(resp["Allow"], "POST")
 
     @override_settings(BUYMEACOFFEE_WEBHOOK_SECRET="")
     def test_secret_not_configured(self):
@@ -203,6 +210,7 @@ class WebhookTests(TestCase):
             resp = self.post(self.base, signature="")
         self.assertEqual(resp.status_code, 403)
         self.assertIn("signing secret not configured", cm.output[0])
+        self.assertNoSensitive(cm.output)
         self.assertFalse(self.profile().is_premium)
 
     def test_bad_signatures(self):
@@ -213,8 +221,11 @@ class WebhookTests(TestCase):
 
     def test_missing_header(self):
         raw = json.dumps(self.base).encode()
-        resp = self.client.post(URL, raw, content_type="application/json")
+        with self.assertLogs("core", level="WARNING") as cm:
+            resp = self.client.post(URL, raw, content_type="application/json")
         self.assertEqual(resp.status_code, 403)
+        self.assertTrue(any("signature mismatch" in line for line in cm.output))
+        self.assertNoSensitive(cm.output)
 
     def test_invalid_bodies(self):
         for raw in (b"not json", b"[1]", b'"x"'):
@@ -346,10 +357,16 @@ class WebhookTests(TestCase):
 
     def test_ambiguous_email(self):
         other = self.make_user("other", "other@example.com")
-        with mock.patch("core.views._bmc_find_users", return_value=[self.user.pk, other.pk]):
-            _, out = self.send(self.base)
+        EmailAddress.objects.create(user=other, email=EMAIL.upper(), verified=True)
+        _, out = self.send(self.base)
+        self.assertFalse(self.profile(other).is_premium)
         self.assertFalse(self.profile().is_premium)
         self.assertTrue(any("ambiguous_email" in line and "count=2" in line for line in out))
+
+    def test_verified_user_without_profile_gets_one_and_is_granted(self):
+        UserProfile.objects.filter(user=self.user).delete()
+        self.send(self.base)
+        self.assertTrue(self.profile().is_premium_active())
 
     def test_ambiguous_rows_for_one_user_are_not_ambiguous(self):
         EmailAddress.objects.create(user=self.user, email=EMAIL.upper(), verified=True)
@@ -404,7 +421,8 @@ class WebhookTests(TestCase):
     def test_unexpected_error_is_500(self):
         client = Client(raise_request_exception=False)
         with mock.patch("core.premium.grant_premium", side_effect=RuntimeError("db down")):
-            resp = self.post(self.base, client=client)
+            with self.assertNoLogs("core", level="INFO"):
+                resp = self.post(self.base, client=client)
         self.assertEqual(resp.status_code, 500)
         self.assertFalse(self.profile().is_premium)
 
