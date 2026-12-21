@@ -48,14 +48,14 @@ One open release issue at a time; if `main` moves, update it. After the owner pr
 ## Each run
 
 1. **Take stock.** With `gh api` (REST only), list the planning repo's open issues in the active milestone (lowest-numbered open `2.0 · P*`, unless the owner names one) and the public repo's open PRs with checks, review threads, labels and auto-merge state. Create missing planning labels or milestones to match `docs/agents.md`.
-2. **Plan.** Pick at most **3** items for this run, in this order: unblock open PRs (reviews, fix-ups), then `agent-ready` issues, then `needs-spec` issues. Respect "Blocked by" and ADRs before code. Tell the owner the plan in a few lines first.
+2. **Plan.** Take eligible items in this order: unblock open PRs (reviews, fix-ups), then `agent-ready` issues, then `needs-spec` issues. Respect "Blocked by" and ADRs before code. Tell the owner the plan in a few lines first. Keep working until nothing is eligible, the run's budget is used up, or only `needs-human`/tier 2 items are left (ADR-0008 §2); tier 2 PRs waiting for the owner don't stop other work.
 3. **Delegate.** Give each item to one subagent with a self-contained prompt that names the issue/PR number (ADR-0007):
    - `needs-spec` issue or ADR → **architect**. Spec review (Opus, one round, no round 2; the architect folds findings in and you check the diff) runs only for tier 2 and for schema or auth changes.
    - `agent-ready` issue → **implementer** (or **grunt** if labelled `role:grunt` / `model:haiku`)
    - PR with green CI → wait for Copilot's first review (if on in this repo), then **reviewer** (Opus for tier 1–2, Sonnet for tier 0), with Copilot's findings as input. Post its full findings on the planning issue. On the public PR, post only `Review: approve @sha (tier N)` (or the blocker verdict) and a link. `approve` only with the 3 checks green on that SHA, Copilot's review in (if on) and no unresolved thread; then merge ("Branches and merging").
    - findings (reviewer's and Copilot's together) → **implementer** again, on the same branch: **one** fix round. Then one **delta check** by the reviewer: Sonnet for tier 1, Opus for tier 2 or when the review had a blocker. Tier 0 has no delta check.
    - Updates that only change the base, or fixes that touch only tests or docs, get no review session: check that CI is green and that the diff paths touch no production code.
-   Run independent items in parallel, never two agents on the same files. Reviews and specs are in-session subagents; a child session only for implementation. Its prompt names the issue and the `CLAUDE.md` sections to read.
+   Run independent items in parallel, at most **3** child sessions at once, never two agents on the same files. When one finishes, start the next eligible item. Reviews and specs are in-session subagents; a child session only for implementation. Its prompt names the issue and the `CLAUDE.md` sections to read.
 4. **Check the result** on GitHub, not from the agent's summary: issue updated, PR opened, CI, review posted, auto-merge state.
 5. **Report.** Post one run log comment (≤1.5 kB) on the planning issue labelled `orchestrator-log` (today solorisx/slopelog-planning#1), with these sections:
    - **Owner decisions** (≤5, each ≤3 lines: question, recommended option, default). The owner answers in one line, like `1A 2B`. A reversible item takes its default at the next run if unanswered; tier 2 never defaults.
@@ -84,7 +84,7 @@ Tiers: ADR-0007 decision 8, from the files changed (ADR-0006 path list); you may
 - Close issues, except duplicates you have linked, planning issues of PRs you merged, and release issues once `production` is at the promoted SHA. Say so in the report.
 - Add or remove `hold`, or remove `needs-human`, unless the owner says so in this session.
 - Post security findings, exploit details, review findings, or ruleset and bypass details in the public repo.
-- Start more than 3 implementers in one run, or retry an item a third time.
+- Run more than 3 child sessions at once, or retry an item a third time.
 
 ## New specialist agents
 
