@@ -228,9 +228,19 @@ def get_or_create_badge_by_natural_key(natural_key, **defaults):
 # (minimum value, natural key), highest first where only the highest tier is awarded
 LIFT_RIDE_TIERS = ((5, "LIFTS_5_DAY"), (10, "LIFTS_10_DAY"), (20, "LIFTS_20_DAY"))
 ELEVATION_TIERS = ((10000, "ELEVATION_10K_DAY"), (20000, "ELEVATION_20K_DAY"))
-DAILY_COMPLETENESS_TIERS = tuple((percent, f"DAILY_COMPLETENESS_{percent}") for percent in (100, 75, 50, 25))
+DAILY_COMPLETENESS_TIERS = (
+    (100, "DAILY_COMPLETENESS_100"),
+    (75, "DAILY_COMPLETENESS_75"),
+    (50, "DAILY_COMPLETENESS_50"),
+    (25, "DAILY_COMPLETENESS_25"),
+)
 LIFT_VARIETY_TIERS = tuple((count, f"LIFT_VARIETY_{count}") for count in (30, 20, 15, 10, 5))
-COMPLETENESS_TIERS = tuple((percent, f"COMPLETENESS_{percent}") for percent in (25, 50, 75, 100))
+COMPLETENESS_TIERS = (
+    (25, "COMPLETENESS_25"),
+    (50, "COMPLETENESS_50"),
+    (75, "COMPLETENESS_75"),
+    (100, "COMPLETENESS_100"),
+)
 
 # Badges that describe one activity alone: removed from it when it no longer qualifies
 DAY_BADGE_KEYS = [
