@@ -117,11 +117,6 @@ class RecordTests(InsightsBase):
         self.assertIsNone(piste["most_unique_pistes_day"])
 
     def test_query_count_does_not_grow_with_activities(self):
-        # The season selector's own queries (activities/utils/seasons.py) are not what this measures
-        for page in PAGES:
-            patcher = mock.patch(f"activities.views.{page}.get_seasons", return_value=[SEASON])
-            patcher.start()
-            self.addCleanup(patcher.stop)
 
         def count_queries(url_name):
             self.client.get(reverse(url_name))  # warm up session and caches

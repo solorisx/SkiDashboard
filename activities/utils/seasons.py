@@ -149,6 +149,18 @@ def local_date(activity):
     return timezone.localtime(activity.start_time, _activity_timezone(activity)).date()
 
 
+def local_dates(activity_ids):
+    """Map each of the given activity ids to its local date, in one query."""
+    from activities.models import Activity
+
+    activities = (
+        Activity.objects.filter(pk__in=activity_ids)
+        .select_related("user__userprofile")
+        .only("start_time", "timezone", "user", "user__userprofile__timezone")
+    )
+    return {activity.pk: local_date(activity) for activity in activities}
+
+
 def count_ski_days(activities):
     """Number of distinct local calendar days with at least one of the given activities."""
     from activities.models import Activity

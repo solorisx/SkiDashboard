@@ -1,8 +1,9 @@
 import json
 import logging
+from collections import Counter, defaultdict
+from datetime import timedelta
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Max, Min, Sum
-from django.db.models.functions import TruncWeek
 from django.shortcuts import render
 from django.http import JsonResponse
 
@@ -11,7 +12,7 @@ from core.ratelimit import hit, wait_text
 from ..models import LiftRide, Activity
 from ..utils.completeness import calculate_ski_area_completeness, get_available_lifts_in_ski_area
 from ..utils.queries import get_filter_query, get_user_activities_base_query
-from ..utils.seasons import get_seasons
+from ..utils.seasons import get_seasons, local_dates
 from core.premium import (
     filter_seasons_for_user,
     get_current_season_label,
@@ -56,12 +57,19 @@ def lift_insights(request, season=None):
     most_rides_single_day = activities.aggregate(max_lifts=Max("num_lift_rides"))
     best_single_day_activity = None
     if most_rides_single_day["max_lifts"]:
-        best_single_day_activity = activities.filter(num_lift_rides=most_rides_single_day["max_lifts"]).first()
+        best_single_day_activity = (
+            activities.filter(num_lift_rides=most_rides_single_day["max_lifts"])
+            .select_related(None)
+            .prefetch_related(None)
+            .only("name", "start_time", "timezone", "num_lift_rides")
+            .first()
+        )
 
     # Most unique lifts in one day
     season_activities = Activity.objects.filter(filter_query, user=request.user)
     record = (
-        season_activities.annotate(n=Count("laps__liftride__aerialway", distinct=True))
+        season_activities.only("name", "start_time", "timestamp", "timezone")
+        .annotate(n=Count("laps__liftride__aerialway", distinct=True))
         .order_by("-n", "-timestamp")
         .first()
     )
@@ -115,17 +123,21 @@ def lift_insights(request, season=None):
         if season_stats[key] is None:
             season_stats[key] = 0
 
-    # Weekly lift rides trend for line chart
-    weekly_lifts_raw = (
+    # Weekly lift rides trend for line chart, by the Monday of each activity's local date
+    rides_per_activity = (
         LiftRide.objects.filter(lap__activity__user=request.user)
         .filter(filter_query)
-        .annotate(week=TruncWeek("timestamp"))
-        .values("week")
+        .values("lap__activity_id")
         .annotate(count=Count("id"))
-        .order_by("week")
+        .order_by()
     )
+    dates = local_dates([row["lap__activity_id"] for row in rides_per_activity])
+    rides_per_week = Counter()
+    for row in rides_per_activity:
+        day = dates[row["lap__activity_id"]]
+        rides_per_week[day - timedelta(days=day.weekday())] += row["count"]
     weekly_lifts = json.dumps(
-        [{"week": row["week"].strftime("%b %d"), "count": row["count"]} for row in weekly_lifts_raw if row["week"]]
+        [{"week": week.strftime("%b %d"), "count": count} for week, count in sorted(rides_per_week.items())]
     )
 
     # Lift type breakdown for donut chart
@@ -198,10 +210,16 @@ def ski_area_completeness_detail(request, ski_area_id, season=None):
             total_rides=Count("id"),
             first_ride=Min("timestamp"),
             last_ride=Max("timestamp"),
-            unique_days=Count("lap__activity__timestamp__date", distinct=True),
         )
         .order_by("-total_rides", "aerialway__name")
     )
+
+    # Days are counted on each activity's local date
+    ridden_days = user_lift_rides.order_by().values_list("aerialway_id", "lap__activity_id").distinct()
+    dates = local_dates({activity_id for _, activity_id in ridden_days})
+    days_per_lift = defaultdict(set)
+    for lift_id, activity_id in ridden_days:
+        days_per_lift[lift_id].add(dates[activity_id])
 
     # Get aerialway objects for ridden lifts
     ridden_aerialway_ids = [stat["aerialway__id"] for stat in ridden_lift_stats]
@@ -220,7 +238,7 @@ def ski_area_completeness_detail(request, ski_area_id, season=None):
                 "total_rides": lift_data["total_rides"],
                 "first_ride": lift_data["first_ride"],
                 "last_ride": lift_data["last_ride"],
-                "unique_days": lift_data["unique_days"],
+                "unique_days": len(days_per_lift[lift.id]),
             }
         )
 
