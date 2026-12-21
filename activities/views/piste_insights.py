@@ -1,5 +1,6 @@
 import json
 import logging
+from collections import defaultdict
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Max, Min, Sum
 from django.shortcuts import render
@@ -10,7 +11,7 @@ from core.ratelimit import hit, wait_text
 from ..models import PisteRide, Activity
 from ..utils.completeness import calculate_ski_area_piste_completeness, get_available_pistes_in_ski_area
 from ..utils.queries import get_filter_query, get_user_activities_base_query
-from ..utils.seasons import get_seasons
+from ..utils.seasons import get_seasons, local_dates
 from core.premium import (
     filter_seasons_for_user,
     get_current_season_label,
@@ -117,7 +118,8 @@ def piste_insights(request, season=None):
     season_activities = Activity.objects.filter(filter_query, user=request.user)
 
     def record_day(count):
-        record = season_activities.annotate(n=count).order_by("-n", "-timestamp").first()
+        rows = season_activities.only("name", "start_time", "timestamp", "timezone")
+        record = rows.annotate(n=count).order_by("-n", "-timestamp").first()
         return (record, record.n) if record and record.n else None
 
     best_single_day_activity = record_day(Count("laps__pisteride", distinct=True))
@@ -256,10 +258,16 @@ def ski_area_piste_completeness_detail(request, ski_area_id, season=None):
             total_rides=Count("id"),
             first_ride=Min("timestamp"),
             last_ride=Max("timestamp"),
-            unique_days=Count("lap__activity__timestamp__date", distinct=True),
         )
         .order_by("-total_rides", "piste__name")
     )
+
+    # Days are counted on each activity's local date
+    ridden_days = user_piste_rides.order_by().values_list("piste_id", "lap__activity_id").distinct()
+    dates = local_dates({activity_id for _, activity_id in ridden_days})
+    days_per_piste = defaultdict(set)
+    for piste_id, activity_id in ridden_days:
+        days_per_piste[piste_id].add(dates[activity_id])
 
     # Get piste objects for ridden pistes
     ridden_piste_ids = [stat["piste__id"] for stat in ridden_piste_stats]
@@ -278,7 +286,7 @@ def ski_area_piste_completeness_detail(request, ski_area_id, season=None):
                 "total_rides": piste_data["total_rides"],
                 "first_ride": piste_data["first_ride"],
                 "last_ride": piste_data["last_ride"],
-                "unique_days": piste_data["unique_days"],
+                "unique_days": len(days_per_piste[piste.id]),
                 "length": piste.length,
                 "total_distance": piste.length * piste_data["total_rides"] if piste.length else None,
             }
