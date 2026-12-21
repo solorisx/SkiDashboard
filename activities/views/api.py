@@ -193,19 +193,20 @@ def home_stats(request):
         user=request.user, valid_from__lte=season_end, valid_until__gte=season_start
     )
     season_pass_stats = {}
+    ski_days_with_pass = set()
     for sp in season_passes:
-        activities_for_pass = sp.get_valid_activities(season_start, season_end)
-        if activities_for_pass:
-            act_count = activities_for_pass.count()
+        act_count = sp.covered_activities(season_start, season_end).count()
+        if act_count > 0:
+            days = sp.covered_dates(season_start, season_end)
+            ski_days_with_pass |= days
             cost_per_day = None
-            if act_count > 0:
-                try:
-                    cost_per_day = {
-                        "amount": round(float(sp.price.amount) / act_count, 2),
-                        "currency": str(sp.price.currency),
-                    }
-                except Exception:
-                    pass
+            try:
+                cost_per_day = {
+                    "amount": round(float(sp.price.amount) / len(days), 2),
+                    "currency": str(sp.price.currency),
+                }
+            except Exception:
+                pass
             season_pass_stats[sp] = {
                 "name": sp.skiarea.name if sp.skiarea else str(sp.skiarea_network),
                 "activities": act_count,
@@ -220,16 +221,13 @@ def home_stats(request):
     avg_cost_per_day = None
     if season_pass_stats:
         total_amount = 0.0
-        total_acts = 0
         currency = None
         for sp, sp_data in season_pass_stats.items():
-            if sp_data["activities"] > 0:
-                total_amount += float(sp.price.amount)
-                currency = str(sp.price.currency)
-                total_acts += sp_data["activities"]
-        if total_acts > 0:
+            total_amount += float(sp.price.amount)
+            currency = str(sp.price.currency)
+        if ski_days_with_pass:
             avg_cost_per_day = {
-                "amount": round(total_amount / total_acts, 2),
+                "amount": round(total_amount / len(ski_days_with_pass), 2),
                 "currency": currency,
             }
 

@@ -104,39 +104,13 @@ class Activity(models.Model):
 
     def has_valid_season_pass(self):
         """Check if this activity is covered by a valid season pass."""
-        from cost.models import SeasonPass
-        from django.db.models import Q
-
-        activity_date = self.timestamp.date()
-
-        # Check for season passes that cover this activity's ski area and date
-        season_passes = SeasonPass.objects.filter(
-            user=self.user, valid_from__lte=activity_date, valid_until__gte=activity_date
-        ).filter(
-            Q(skiarea=self.ski_area)  # Direct ski area match
-            | Q(skiarea_network__members__member=self.ski_area)  # Ski area network match through members
-        )
-
-        return season_passes.exists()
+        return self.get_valid_season_pass() is not None
 
     def get_valid_season_pass(self):
         """Get the valid season pass for this activity if one exists."""
-        from cost.models import SeasonPass
-        from django.db.models import Q
+        from cost.models import user_season_passes
 
-        activity_date = self.timestamp.date()
-
-        # Check for season passes that cover this activity's ski area and date
-        season_pass = (
-            SeasonPass.objects.filter(user=self.user, valid_from__lte=activity_date, valid_until__gte=activity_date)
-            .filter(
-                Q(skiarea=self.ski_area)  # Direct ski area match
-                | Q(skiarea_network__members__member=self.ski_area)  # Ski area network match through members
-            )
-            .first()
-        )
-
-        return season_pass
+        return next((p for p in user_season_passes(self.user) if p.covers(self)), None)
 
 
 class ActivitySource(models.Model):

@@ -3,13 +3,10 @@ from djmoney.models.fields import MoneyField
 from osm.models import SkiArea, SkiAreaNetwork
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db.models import Q
-from datetime import datetime
+from django.db.models import prefetch_related_objects
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from activities.models import Activity
-from django.utils.timezone import make_aware
-import logging
-
-logger = logging.getLogger(__name__)
+from activities.utils.seasons import local_date
 
 
 class TicketPrice(models.Model):
@@ -67,46 +64,67 @@ class SeasonPass(models.Model):
         today = datetime.now().date()
         return self.valid_from <= today <= self.valid_until
 
-    def get_valid_activities(
-        self, date_from: datetime = make_aware(datetime.min), date_until: datetime = make_aware(datetime.max)
-    ):
-        """
-        Returns all activities within the valid period of this season pass.
-        Includes activities from the ski area and ski areas belonging to the ski area network.
-        """
-        start_date = max(self.valid_from, date_from.date())
-        end_date = min(self.valid_until, date_until.date())
+    def covers(self, activity):
+        """Whether this pass covers ``activity``; dates are the activity's local dates, both ends included."""
+        if activity.user_id != self.user_id or activity.ski_area_id is None:
+            return False
+        return self.covers_day(activity.ski_area_id, local_date(activity))
 
-        logger.debug(f"Getting valid activities for SeasonPass {self.id} from {start_date} to {end_date}")
+    def covers_day(self, ski_area_id, day):
+        """Whether this pass is valid at the ski area on the local date ``day``."""
+        if ski_area_id is None or not self.valid_from <= day <= self.valid_until:
+            return False
+        if self.skiarea_id is not None:
+            return ski_area_id == self.skiarea_id
+        if self.skiarea_network_id is None:
+            return False
+        # Membership dates apply to the day itself; an empty date means open-ended
+        return any(
+            member.member_id == ski_area_id
+            and (member.valid_from is None or member.valid_from <= day)
+            and (member.valid_to is None or day <= member.valid_to)
+            for member in self.skiarea_network.members.all()
+        )
 
-        # Fetch ski areas from SkiAreaNetworkMember, considering NULL valid_to as "no expiry"
-        ski_areas_in_network = (
-            SkiArea.objects.filter(skiareanetworkmember__ski_area_network=self.skiarea_network)
-            .filter(
-                (
-                    Q(skiareanetworkmember__valid_from__lte=self.valid_until)
-                    | Q(skiareanetworkmember__valid_from__isnull=True)
-                )  # Start date must be before season pass expiry or NULL
-                & (
-                    Q(skiareanetworkmember__valid_to__gte=self.valid_from)
-                    | Q(skiareanetworkmember__valid_to__isnull=True)
-                )  # Valid if no expiry or within range
+    def _covered(self, date_from=None, date_until=None):
+        """Covered activities within the optional local date window, as a list of lean instances."""
+        start = max(self.valid_from, _as_date(date_from) or self.valid_from)
+        end = min(self.valid_until, _as_date(date_until) or self.valid_until)
+        if start > end:
+            return []
+
+        if self.skiarea_id is not None:
+            area_ids = [self.skiarea_id]
+        elif self.skiarea_network_id is not None:
+            prefetch_related_objects([self], "skiarea_network__members")
+            area_ids = [member.member_id for member in self.skiarea_network.members.all()]
+        else:
+            area_ids = []
+
+        # A local date is at most one day off the UTC date, so prefilter with a day of padding and let
+        # covers() decide. No time zone conversion in SQL: the database's tzdata may differ from Python's.
+        padding = timedelta(days=1)
+        first = datetime.combine(max(start, date.min + padding) - padding, time.min, tzinfo=dt_timezone.utc)
+        last = datetime.combine(min(end, date.max - padding) + padding, time.max, tzinfo=dt_timezone.utc)
+        candidates = (
+            Activity.objects.filter(
+                user_id=self.user_id, ski_area_id__in=area_ids, start_time__gte=first, start_time__lte=last
             )
-            .values_list("id", flat=True)
-            if self.skiarea_network
-            else []
+            .select_related("user__userprofile")
+            .only("user", "ski_area", "start_time", "timezone", "user__userprofile__timezone")
         )
+        return [a for a in candidates if start <= local_date(a) <= end and self.covers(a)]
 
-        return Activity.objects.filter(
-            user=self.user,
-            timestamp__range=(start_date, end_date),
-        ).filter(
-            ski_area=self.skiarea  # Activities from the primary ski area
-        ) | Activity.objects.filter(
-            user=self.user,
-            timestamp__range=(start_date, end_date),
-            ski_area_id__in=ski_areas_in_network,  # Activities from ski areas in the network
-        )
+    def covered_activities(self, date_from=None, date_until=None):
+        """Activities this pass covers, optionally limited to a local date window (both ends included)."""
+        return Activity.objects.filter(pk__in=[a.pk for a in self._covered(date_from, date_until)])
+
+    def covered_days(self, date_from=None, date_until=None):
+        """Number of distinct local dates with a covered activity."""
+        return len(self.covered_dates(date_from, date_until))
+
+    def covered_dates(self, date_from=None, date_until=None):
+        return {local_date(a) for a in self._covered(date_from, date_until)}
 
     def get_valid_areas(self):
         """
@@ -119,16 +137,11 @@ class SeasonPass(models.Model):
         else:
             return "None"
 
-    def count_valid_activities(
-        self, date_from: datetime = make_aware(datetime.min), date_until: datetime = make_aware(datetime.max)
-    ):
-        return self.get_valid_activities(date_from, date_until).count()
-
     @property
     def cost_per_day(self):
-        count = self.count_valid_activities()
-        if count > 0:
-            return round(self.price / count, 2)
+        days = self.covered_days()
+        if days > 0:
+            return round(self.price / days, 2)
         return None
 
     def __str__(self):
@@ -157,3 +170,21 @@ class SeasonPass(models.Model):
         #     ).exclude(pk=self.pk).exists():
         #     raise ValidationError('A season pass for this ski area and date range already exists')
         super().clean()
+
+
+def user_season_passes(user):
+    """The user's passes with everything ``covers`` needs already loaded."""
+    return list(SeasonPass.objects.filter(user=user).prefetch_related("skiarea_network__members").order_by("pk"))
+
+
+def mark_season_pass(activities, user):
+    """Set ``has_season_pass`` on each of the activities, loading the user's passes once."""
+    passes = user_season_passes(user)
+    for activity in activities:
+        if passes and activity.user_id == user.pk:
+            activity.user = user  # reuse the loaded profile for the time zone fallback
+        activity.has_season_pass = any(season_pass.covers(activity) for season_pass in passes)
+
+
+def _as_date(value):
+    return value.date() if isinstance(value, datetime) else value
