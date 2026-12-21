@@ -1,6 +1,6 @@
 # ADR-0003: UI design direction
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Milestone:** 2.0 · P5
 - **Issues:** solorisx/slopelog-planning#48, #49, #50
