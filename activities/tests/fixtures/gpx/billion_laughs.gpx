@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!DOCTYPE gpx [
+ <!ENTITY a "synthetic">
+ <!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">
+ <!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">
+]>
+<gpx version="1.1" creator="&c;" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg/></trk></gpx>

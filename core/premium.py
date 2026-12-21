@@ -8,6 +8,8 @@ from django.http import Http404
 from django.shortcuts import redirect
 from django.utils import timezone
 
+from core.models import UserProfile
+
 logger = logging.getLogger(__name__)
 
 _PLAN_DURATIONS = {
@@ -22,7 +24,7 @@ def grant_premium(user, source, plan="yearly", granted_by=None):
     """Grant premium to a user. Duration depends on plan: monthly=30 days, yearly=365 days."""
     if plan not in _PLAN_DURATIONS:
         plan = "yearly"
-    profile = user.userprofile
+    profile, _ = UserProfile.objects.get_or_create(user=user)
     profile.is_premium = True
     profile.premium_plan = plan
     profile.premium_expires_at = timezone.now() + timedelta(days=_PLAN_DURATIONS[plan])
@@ -48,7 +50,11 @@ def grant_premium(user, source, plan="yearly", granted_by=None):
 
 def revoke_premium(user):
     """Revoke premium membership immediately."""
-    profile = user.userprofile
+    try:
+        profile = user.userprofile
+    except UserProfile.DoesNotExist:
+        logger.info(f"Revoke premium skipped for user {user.pk}: no profile")
+        return
     profile.is_premium = False
     profile.premium_expires_at = None
     profile.save(update_fields=["is_premium", "premium_expires_at"])

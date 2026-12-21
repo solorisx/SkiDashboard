@@ -45,6 +45,48 @@ jobs:
       - name: pip-audit
         run: pip-audit -r requirements.txt --progress-spinner off
 
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Known limit: `git log -p` shows no diff for merge commits, so a secret added only in a merge resolution is missed (squash-merge limits this).
+      # Public log: prints only the finding count and exit code (no -v, redacted, no report, no artifact).
+      # SHAs reach the script via env only. The binary is sha256-verified before it runs.
+      - name: Install gitleaks (sha256-verified)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c --quiet -
+          mkdir "$RUNNER_TEMP/gitleaks-bin"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks-bin" gitleaks
+      - name: gitleaks
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            RANGE="$PR_BASE_SHA..$PR_HEAD_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ "${PUSH_BEFORE_SHA//0/}" != "" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+            RANGE="$PUSH_BEFORE_SHA..$CURRENT_SHA"
+          else
+            if [ "$EVENT_NAME" = "push" ]; then echo "previous commit not available; scanning the head commit only"; fi
+            RANGE="-1 $CURRENT_SHA"
+          fi
+          rc=0
+          "$RUNNER_TEMP/gitleaks-bin/gitleaks" git --redact --no-banner --exit-code 1 --log-opts="$RANGE" . || rc=$?
+          echo "gitleaks exit code: $rc"
+          exit "$rc"
+
   test:
     name: Tests
     runs-on: ubuntu-latest

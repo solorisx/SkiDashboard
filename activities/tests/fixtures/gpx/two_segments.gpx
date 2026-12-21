@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx creator="Synthetic" version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+ <trk>
+  <trkseg>
+   <trkpt lat="46.0000" lon="7.0000"><ele>2000</ele><time>2026-01-10T09:00:00Z</time></trkpt>
+   <trkpt lat="46.0005" lon="7.0005"><ele>1990</ele><time>2026-01-10T09:00:10Z</time></trkpt>
+  </trkseg>
+  <trkseg>
+   <trkpt lat="46.0010" lon="7.0010"><ele>1980</ele><time>2026-01-10T09:05:00Z</time></trkpt>
+   <trkpt lat="46.0015" lon="7.0015"><ele>1970</ele><time>2026-01-10T09:05:10Z</time></trkpt>
+  </trkseg>
+ </trk>
+</gpx>
