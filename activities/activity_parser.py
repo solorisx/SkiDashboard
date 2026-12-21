@@ -23,6 +23,7 @@ from django.core.cache import cache
 from django.db import transaction
 import numpy as np
 from .utils import get_turning_points, completeness
+from .utils.seasons import local_date
 from .badges import assign_badges
 from .sources import ensure_source
 from .ingest.track import Track, track_to_streams
@@ -925,7 +926,7 @@ class ActivityParser:
             return
 
         user = activity.user
-        date = activity.start_time.date()
+        date = local_date(activity)
         cost = get_daypass_price(skiarea, date, user)
 
         seasonpass = has_seasonpass(user, skiarea, date)
