@@ -7,6 +7,8 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | ADR | Title | Status |
 |-----|-------|--------|
 | [0001](0001-source-agnostic-activity-model.md) | Source-agnostic activity model | Proposed |
+| 0002 | Live tracking architecture | Not started |
+| [0003](0003-ui-design-direction.md) | UI design direction | Proposed |
 | [0002](0002-live-tracking-lite.md) | Live tracking lite | Proposed |
 | 0003 | UI design direction | Not started |
 | [0004](0004-agent-autonomy-and-release-branch.md) | Agent autonomy, release branch and risk tiers | Accepted, §1 superseded by ADR-0005; shared-identity risk superseded by ADR-0006 |
