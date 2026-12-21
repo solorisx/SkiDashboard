@@ -1,6 +1,6 @@
 # ADR-0002: Live tracking lite
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Milestone:** 2.0 · P4 Live tracking (cut to "live lite")
 - **Issues:** slopelog-planning #44, #45, #47 (#46 deferred; owner decision on #81)
