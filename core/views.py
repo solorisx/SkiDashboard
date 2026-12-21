@@ -34,6 +34,17 @@ from .models import UserProfile
 logger = logging.getLogger(__name__)
 
 
+@require_http_methods(["GET", "HEAD"])
+def service_worker(request):
+    """Serve the PWA service worker from the site root so its scope is "/".
+
+    The body must not depend on the user: it is identical for everyone.
+    """
+    response = render(request, "pwa/sw.js", content_type="application/javascript")
+    response["Cache-Control"] = "no-cache"
+    return response
+
+
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")

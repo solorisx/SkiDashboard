@@ -24,6 +24,7 @@ class ProfileConfirmationMiddleware:
                 reverse("account_delete"),
                 "/admin/",  # Django admin
                 "/static/",  # Static files
+                "/sw.js",  # PWA service worker (a redirected worker script fails to register)
                 "/media/",  # Media files
             ]
 
