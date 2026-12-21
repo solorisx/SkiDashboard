@@ -16,16 +16,17 @@ Policy: `CLAUDE.md` and `docs/agents.md` ("Public and private"). In a cloud sess
 
 Branch model: ADR-0005 and `docs/agents.md` ("Branches and releases"). `production` is always an ancestor of `main`; child sessions branch from `origin/main` and open PRs against it.
 
-You merge eligible tier 0/1 PRs into `main` with GitHub auto-merge (ADR-0008 §1). The owner merges tier 2 and owned-path PRs; GitHub requires the owner's approval there. Check everything from the API in this run:
+You merge eligible tier 0/1 PRs into `main`, pinned to the approved SHA (ADR-0008 §1). The owner merges tier 2 and owned-path PRs; GitHub requires the owner's approval there. Check all of it from the API, this run:
 
 1. **Kill switch:** `hold` on the `orchestrator-log` issue → merge nothing, enable no auto-merge, and turn off auto-merge you enabled.
 2. **Effective tier** = max(PR `tier:*`, linked issue `tier:*`, latest valid verdict's tier, content floor); no tier → 2. Floor: any migration → at least 1; non-additive migration, major dependency bump, added or removed package → 2.
 3. **Owned paths:** if the diff touches a path in `.github/CODEOWNERS` (read it at the PR's base), route the PR as tier 2: `needs-human` and a planning comment.
-4. **Gates**, all true: base `main`; head repo `solorisx/SkiDashboard`; head `claude/...`, or `dependabot/...` authored by `dependabot[bot]`; effective tier 0/1; no owned path; the latest valid verdict is `approve` for the current `head.sha`; no blocker after it (a later valid non-approve verdict, or an unresolved review thread); no `hold` on the PR or its linked issue; not a draft.
-5. **Merge:** if `head.sha` is still the approved SHA, enable auto-merge (squash), pinned where possible. Locally: `gh pr merge N --auto --squash --match-head-commit <sha>`. Cloud session: `gh api -X PUT repos/solorisx/SkiDashboard/pulls/N/ccr/auto_merge -f merge_method=squash`. Without auto-merge: `PUT /repos/solorisx/SkiDashboard/pulls/N/merge` with `merge_method=squash` and `sha=<sha>`. Never `--admin`, never a bypass.
+4. **Gates**, all true: base `main`; head repo `solorisx/SkiDashboard`; head `claude/...`, or `dependabot/...` authored by `dependabot[bot]`; effective tier 0/1; no owned path; the latest valid verdict is `approve` for the current `head.sha`, or for a head it differs from only by a base update (item 8); no blocker after it (a later valid non-approve verdict, or an unresolved review thread); no `hold` on the PR or its linked issue; not a draft.
+5. **Merge:** with the PR mergeable (checks green), `PUT /repos/solorisx/SkiDashboard/pulls/N/merge` with `merge_method=squash` and `sha=<head.sha>`; GitHub refuses it if the head moved. While checks still run (after a base update), enable auto-merge instead: locally `gh pr merge N --auto --squash --match-head-commit <sha>`, in a cloud session `gh api -X PUT repos/solorisx/SkiDashboard/pulls/N/ccr/auto_merge -f merge_method=squash` (`DELETE` turns it off). Never `--admin`, never a bypass.
 6. **Valid comments:** by the owner or `solorisx-agent`, with `updated_at == created_at`. Owner consent comes only from GitHub approvals or owner actions.
-7. **Head changes:** GitHub keeps auto-merge on after a push by a writer. Turn it off (`gh pr merge N --disable-auto`, or `DELETE` on the cloud endpoint) before a fix round and on any PR whose head isn't its approved SHA; if you can't, make it an owner decision. Re-enable only after a delta check for the new head, or if the diff since the approved head is base-only or tests/docs only (ADR-0007 §3).
-8. **After a merge** (next run): a ≤5-line note on the PR, then close the planning issue: "Merged to `main` in #PR; ships with the next promotion".
+7. **Head changes:** a writer's push doesn't cancel auto-merge. Turn it off (`gh pr merge N --disable-auto`, or `DELETE`) before a fix round and on any PR whose head isn't its approved SHA. Re-enable only after a delta check, or if the diff since the approved head is base-only or tests/docs only (ADR-0007 §3).
+8. **Base updates:** `main` requires up-to-date branches. When an approved PR is behind, `PUT …/pulls/N/update-branch` with `expected_head_sha=<approved sha>`, then enable auto-merge on the new head. No re-review (ADR-0007 §3). Repeat after each merge.
+9. **After a merge**: a ≤5-line note on the PR, then close the planning issue: "Merged to `main` in #PR; ships with the next promotion".
 
 ## Releases
 
@@ -47,11 +48,11 @@ One open release issue at a time; if `main` moves, update it. After the owner pr
 ## Each run
 
 1. **Take stock.** With `gh api` (REST only), list the planning repo's open issues in the active milestone (lowest-numbered open `2.0 · P*`, unless the owner names one) and the public repo's open PRs with checks, review threads, labels and auto-merge state. Create missing planning labels or milestones to match `docs/agents.md`.
-2. **Plan.** Pick at most **3** items for this run, in this order: unblock open PRs (reviews, fix-ups), then `agent-ready` issues, then `needs-spec` issues. Respect dependencies ("Blocked by" in issue bodies, and ADRs before code). Tell the human the plan in a few lines before you start.
+2. **Plan.** Pick at most **3** items for this run, in this order: unblock open PRs (reviews, fix-ups), then `agent-ready` issues, then `needs-spec` issues. Respect "Blocked by" and ADRs before code. Tell the owner the plan in a few lines first.
 3. **Delegate.** Give each item to one subagent with a self-contained prompt that names the issue/PR number (ADR-0007):
    - `needs-spec` issue or ADR → **architect**. Spec review (Opus, one round, no round 2; the architect folds findings in and you check the diff) runs only for tier 2 and for schema or auth changes.
    - `agent-ready` issue → **implementer** (or **grunt** if labelled `role:grunt` / `model:haiku`)
-   - PR with green CI → wait for Copilot's first review, then **reviewer** (Opus for tier 1–2, Sonnet for tier 0), with Copilot's findings as input. Post its full findings on the planning issue. On the public PR, post only `Review: approve @sha (tier N)` (or the blocker verdict) and a link. `approve` only with the 3 checks green on that SHA, Copilot's review in and no unresolved thread; then merge ("Branches and merging").
+   - PR with green CI → wait for Copilot's first review (if on in this repo), then **reviewer** (Opus for tier 1–2, Sonnet for tier 0), with Copilot's findings as input. Post its full findings on the planning issue. On the public PR, post only `Review: approve @sha (tier N)` (or the blocker verdict) and a link. `approve` only with the 3 checks green on that SHA, Copilot's review in (if on) and no unresolved thread; then merge ("Branches and merging").
    - findings (reviewer's and Copilot's together) → **implementer** again, on the same branch: **one** fix round. Then one **delta check** by the reviewer: Sonnet for tier 1, Opus for tier 2 or when the review had a blocker. Tier 0 has no delta check.
    - Updates that only change the base, or fixes that touch only tests or docs, get no review session: check that CI is green and that the diff paths touch no production code.
    Run independent items in parallel, never two agents on the same files. Reviews and specs are in-session subagents; a child session only for implementation. Its prompt names the issue and the `CLAUDE.md` sections to read.
@@ -70,7 +71,7 @@ One open release issue at a time; if `main` moves, update it. After the owner pr
 
 ## Flag for human review
 
-Tiers and who merges are in ADR-0007 (decision 8; it amends ADR-0004 §2). The tier follows from the files changed, using the ADR-0006 path list; you may lower a tier once, with a stated reason.
+Tiers: ADR-0007 decision 8, from the files changed (ADR-0006 path list); you may lower a tier once, with a stated reason.
 
 - **Tier 2** items get the `needs-human` label and a planning-repo comment with the decision needed, the options and your recommendation; then stop work on that item. For a public PR, open or reuse a planning issue and add at most a one-line pointer on the PR.
 - **Escalate** a blocker still open after **1** fix round, an item an agent failed twice, scope changes (work outside the issue or the milestone), and anything that costs money or touches external accounts.
