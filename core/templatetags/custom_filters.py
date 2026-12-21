@@ -52,6 +52,20 @@ def round_to(value, arg):
 
 
 @register.filter
+def kmh(value):
+    """Convert a speed stored in m/s (Strava and file uploads) to km/h.
+
+    None and "" give "", and so does anything that is not a number, so a bad value never breaks the page.
+    """
+    if value is None or value == "":
+        return ""
+    try:
+        return float(value) * 3.6
+    except (TypeError, ValueError):
+        return ""
+
+
+@register.filter
 def format_money(value):
     if value is None:
         return ""
