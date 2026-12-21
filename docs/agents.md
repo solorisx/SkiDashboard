@@ -15,7 +15,7 @@ Rules (the short summary is in `CLAUDE.md`):
 
 - **Neutral public text.** PR descriptions, commit messages, branch names, code comments and tests say what changed and how it was tested. Security fixes get a neutral title and link `solorisx/slopelog-planning#N`; branch slugs never name the weakness. Public PR comments are ≤5 lines: facts, links and `Review: approve @sha (tier N)`.
 - **Tests and CI output** never print secrets, tokens or real user data: Actions logs on a public repo are world-readable.
-- **Never post in public:** how to exploit something, which gates or checks an agent relies on, ruleset or bypass configuration, env var values, or details about users. Security findings go to a planning issue labelled `area:security`; the owner decides on an advisory.
+- **Never post in public:** how to exploit something; ruleset, bypass or hosting configuration; env var values; details about users. Security findings go to a planning issue labelled `area:security`; the owner decides on an advisory.
 - **No issues in the public repo, and no fallback to it.** If the planning repo isn't reachable, leave the item and report it. A hook (`.claude/hooks/block_public_issues.py`) blocks public issue writes as a safety net.
 
 ## Orchestrator
@@ -28,7 +28,7 @@ The orchestrator must be the **main session**, because it has to be able to star
 - **Claude Code app / cloud session:** first message: `Act as the orchestrator defined in .claude/agents/orchestrator.md and run the next batch for P1.` Don't say "use the orchestrator agent": that starts it as a subagent, and there it can't start the other agents.
 - **Cloud sessions can only push their own `claude/...` branch.** Specs and reviews batch fine, but implementation is one issue per session. The orchestrator reports which issue to start next.
 
-Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
+Each run it plans up to 3 items, delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It merges tier 0/1 PRs into `main` with auto-merge once they're approved; you merge tier 2 and owned-path PRs and promote `production`. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
 
 Your loop with it: run the orchestrator → answer the decision block in one line (like `1A 2B`), then approve the release → run it again. Reversible items you don't answer take their default at the next run; tier 2 never does.
 
@@ -49,7 +49,7 @@ Decided in [ADR-0005](adr/0005-main-integration-and-fast-forward-production-bran
 | Branch | Who writes | How | Requires | Deploys to |
 |---|---|---|---|---|
 | `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
-| `main` (default) | Whoever merges PRs (merging rules: `.claude/agents/orchestrator.md`) | Squash merge of a PR | The 3 CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
+| `main` (default) | Orchestrator (tier 0/1, auto-merge) or owner (tier 2, owned paths); rules in `.claude/agents/orchestrator.md` | Squash merge of a PR | The 3 CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
 | `claude/...`, `dependabot/...` | Their author | Push | n/a | n/a |
 
 - `production` is always an ancestor of `main`.
