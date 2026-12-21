@@ -191,7 +191,7 @@ class WebhookTests(TestCase):
         self.assertNotGranted(mutate(self.base, ["data", "amount"], 4.99), "below_threshold")
 
     def test_optional_envelope_fields_not_required(self):
-        for path in (["event_id"], ["created"], ["attempt"], ["data", "object"]):
+        for path in (["event_id"], ["created"], ["attempt"], ["data", "object"], ["data", "refunded"]):
             UserProfile.objects.filter(user=self.user).update(is_premium=False, premium_expires_at=None)
             self.send(drop(self.base, path))
             self.assertTrue(self.profile().is_premium_active(), path)
@@ -199,7 +199,8 @@ class WebhookTests(TestCase):
     # --- request level ---------------------------------------------------
 
     def test_not_post(self):
-        resp = self.client.get(URL)
+        with self.assertNoLogs("core"):
+            resp = self.client.get(URL)
         self.assertEqual(resp.status_code, 405)
         self.assertEqual(resp["Allow"], "POST")
 
@@ -209,6 +210,7 @@ class WebhookTests(TestCase):
             resp = self.post(self.base, signature="")
         self.assertEqual(resp.status_code, 403)
         self.assertIn("signing secret not configured", cm.output[0])
+        self.assertNoSensitive(cm.output)
         self.assertFalse(self.profile().is_premium)
 
     def test_bad_signatures(self):
