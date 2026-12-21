@@ -7,6 +7,7 @@ NAV_SECTIONS = {
     "home": "home",
     "activity_list": "activities",
     "activity_detail": "activities",
+    "activity_upload": "upload",
     "trip_list": "trips",
     "trip_detail": "trips",
     "activity_insights": "insights",

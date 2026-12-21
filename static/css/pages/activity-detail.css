@@ -50,7 +50,7 @@
 }
 
 /* The tab bar handles navigation below 992px */
-.ad-page .ad-btn.btn-back-mobile { display: none; }
+.ad-page .ad-btn.btn-back-desktop { display: none; }
 
 /* ── Controls: 44px targets ──────────────────────── */
 .ad-page .ad-btn {
@@ -386,7 +386,7 @@
         gap: 1rem;
     }
 
-    .ad-page .ad-btn.btn-back-mobile { display: inline-flex; }
+    .ad-page .ad-btn.btn-back-desktop { display: inline-flex; }
     .header-title-section { flex: 1; }
     .header-right { flex-shrink: 0; max-width: 50%; }
 }
