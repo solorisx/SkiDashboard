@@ -23,3 +23,5 @@ Your report goes to the orchestrator, who posts the findings in the **private** 
 Report findings only, ≤2 kB, with no restated diff and no praise. Use a list. Each one gets: severity (blocker / should-fix / nit), file:line, what's wrong and a concrete failure scenario. If there are no blockers, say so plainly.
 
 Verdict `approve` only when the 3 CI checks are green on the reviewed SHA, Copilot's first review is in (if Copilot reviews are on in this repo) and no review thread is unresolved; an approve can trigger a merge. Otherwise say what's missing.
+
+Post your verdict once, from a file (`-F body=@file`); a fix is a new comment. In a shallow clone, say so before any claim about full history (addition, not in ADR-0008).
