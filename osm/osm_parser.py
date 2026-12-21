@@ -69,6 +69,7 @@ def duration_to_minutes(duration):
 
 
 def ele_to_float(ele):
+    """Parse an OSM elevation such as "1234.56m" into a float; None if it isn't a number."""
     try:
         # format 1234.56m
         ele = ele.replace("m", "")
@@ -78,6 +79,7 @@ def ele_to_float(ele):
 
 
 def str_to_int(s):
+    """Parse an OSM tag value as an int; None if it isn't one."""
     try:
         return int(s)
     except:
