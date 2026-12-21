@@ -178,6 +178,16 @@ class ProfileManager:
             logger.error(f"Failed to persist profiling stats: {e}", exc_info=True, stack_info=True)
 
 
+def _lap_line(activity_streams: Dict[str, Any], start: int, end: int) -> Optional[LineString]:
+    """Line of a lap's samples without the last 5, or None if it has fewer than 2 distinct points."""
+    points: List[Tuple[float, float]] = []
+    for i in range(start, end - 5):
+        lat, lon = activity_streams["latlng"].data[i]
+        if not points or points[-1] != (lon, lat):
+            points.append((lon, lat))
+    return LineString(points, srid=4326) if len(points) > 1 else None
+
+
 class ActivityParser:
     """Main class for parsing Strava activities with profiling and caching capabilities."""
 
@@ -897,17 +907,10 @@ class ActivityParser:
             lap_instance, created = Lap.objects.update_or_create(
                 lap_index=i + 1, activity=activity, defaults=lap_data_item
             )
-            try:
-                lap_instance.geom = LineString(
-                    [
-                        (activity_streams["latlng"].data[i][1], activity_streams["latlng"].data[i][0])
-                        for i in range(lap_instance.start_index_stream, lap_instance.end_index_stream - 5)
-                    ],
-                    srid=4326,
-                )
-                lap_instance.save()
-            except Exception as e:
-                logger.error(f"Error setting geometry for lap {lap_instance.lap_index} of activity {activity.id}: {e}")
+            lap_instance.geom = _lap_line(
+                activity_streams, lap_instance.start_index_stream, lap_instance.end_index_stream
+            )
+            lap_instance.save()
 
         self.profiler.end_operation("split_activity")
 
@@ -1275,6 +1278,10 @@ class ActivityParser:
         logger.info(f"Processing {len(activity_laps_list)} laps for activity {activity_instance.id}")
 
         for lap in activity_laps_list:
+            # a short lap at the very end of the streams has no sample LAP_POSITION_OFFSET after its start
+            start_sample = min(
+                lap.start_index + self.config.LAP_POSITION_OFFSET, len(activity_streams["latlng"].data) - 1
+            )
             lap_data = {
                 "start_time": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.start_index]),
                 "timestamp": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.start_index]),
@@ -1289,8 +1296,8 @@ class ActivityParser:
                 "avg_heart_rate": lap.average_heartrate,
                 "max_heart_rate": lap.max_heartrate,
                 "start_position": Point(
-                    activity_streams["latlng"].data[lap.start_index + self.config.LAP_POSITION_OFFSET][1],
-                    activity_streams["latlng"].data[lap.start_index + self.config.LAP_POSITION_OFFSET][0],
+                    activity_streams["latlng"].data[start_sample][1],
+                    activity_streams["latlng"].data[start_sample][0],
                 ),
                 "end_position": Point(
                     activity_streams["latlng"].data[lap.end_index - self.config.LAP_POSITION_OFFSET][1],
@@ -1301,19 +1308,8 @@ class ActivityParser:
             lap_instance, created = Lap.objects.update_or_create(
                 lap_index=lap.lap_index, activity=activity_instance, defaults=lap_data
             )
-            try:
-                lap_instance.geom = LineString(
-                    [
-                        (activity_streams["latlng"].data[i][1], activity_streams["latlng"].data[i][0])
-                        for i in range(lap.start_index, lap.end_index - 5)
-                    ],
-                    srid=4326,
-                )
-                lap_instance.save()
-            except Exception as e:
-                logger.error(
-                    f"Error setting geometry for lap {lap_instance.lap_index} of activity {activity_instance.id}: {e}"
-                )
+            lap_instance.geom = _lap_line(activity_streams, lap.start_index, lap.end_index)
+            lap_instance.save()
             logger.info(f'{"Created" if created else "Updated"} Lap: {lap_instance.lap_index}')
 
         # Handle lap splitting for activities with insufficient auto-pause data
