@@ -1,6 +1,7 @@
 """Lift/piste day counts and the weekly lift chart follow the activity's local date."""
 
 import json
+import re
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
 from unittest import mock
@@ -149,6 +150,19 @@ class WeeklyLiftTests(LocalDayBase):
             with self.subTest(season=args):
                 self.assertEqual(self.weekly(*args), expected)
 
+    def test_labels_carry_the_year_when_the_range_exceeds_one_year(self):
+        self.add_activity(datetime(2025, 1, 7, 10, tzinfo=TOKYO))
+        self.add_activity(datetime(2026, 1, 13, 10, tzinfo=TOKYO))
+        self.assertEqual([row["week"] for row in self.weekly()], ["Jan 06 2025", "Jan 12 2026"])
+
+    def test_activity_ids_are_not_sent_to_the_database(self):
+        for day in (8, 9):
+            self.add_activity(datetime(2026, 1, day, 10, tzinfo=TOKYO))
+        with CaptureQueriesContext(connection) as queries:
+            self.weekly()
+        id_list = re.compile(r'"activities_activity"\."id" IN \(\d')
+        self.assertEqual([q["sql"] for q in queries if id_list.search(q["sql"])], [])
+
     def test_no_rides(self):
         self.assertEqual(self.weekly(), [])
 
@@ -191,3 +205,12 @@ class RecordRowTests(LocalDayBase):
         ]
         for record in records:
             self.assertIn("geom", record.get_deferred_fields())
+
+    def test_best_single_day_loads_only_what_the_page_shows(self):
+        activity = self.add_activity(datetime(2026, 1, 10, 10, tzinfo=TOKYO))
+        activity.num_lift_rides = 1
+        activity.save()
+        record = self.client.get(reverse("lift_insights")).context["best_single_day_activity"]
+        deferred = record.get_deferred_fields()
+        self.assertLessEqual({"total_distance", "start_position", "ski_area_id"}, deferred)
+        self.assertFalse(deferred & {"name", "start_time", "timezone", "num_lift_rides"})

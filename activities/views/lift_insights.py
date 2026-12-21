@@ -131,14 +131,15 @@ def lift_insights(request, season=None):
         .annotate(count=Count("id"))
         .order_by()
     )
-    dates = local_dates([row["lap__activity_id"] for row in rides_per_activity])
+    dates = local_dates(rides_per_activity.values("lap__activity_id"))
     rides_per_week = Counter()
     for row in rides_per_activity:
         day = dates[row["lap__activity_id"]]
         rides_per_week[day - timedelta(days=day.weekday())] += row["count"]
-    weekly_lifts = json.dumps(
-        [{"week": week.strftime("%b %d"), "count": count} for week, count in sorted(rides_per_week.items())]
-    )
+    weeks = sorted(rides_per_week)
+    # Without the year, labels become ambiguous once the chart covers more than a year
+    week_label = "%b %d %Y" if weeks and weeks[-1] - weeks[0] >= timedelta(weeks=52) else "%b %d"
+    weekly_lifts = json.dumps([{"week": week.strftime(week_label), "count": rides_per_week[week]} for week in weeks])
 
     # Lift type breakdown for donut chart
     lift_type_chart = json.dumps(
