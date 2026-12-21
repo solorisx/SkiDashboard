@@ -175,7 +175,7 @@ def home_stats(request):
     weekly_current = weekly_descent_series(activities, season_start)
     weekly_prior = weekly_descent_series(prev_activities, prev_start)
 
-    # Descent by ski area (top 5 + Other) for donut chart
+    # Descent by ski area (top 6 areas, no Other) for donut chart
     area_breakdown_qs = (
         activities.exclude(ski_area__isnull=True)
         .values("ski_area__name")

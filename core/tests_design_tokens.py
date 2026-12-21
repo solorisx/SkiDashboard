@@ -29,6 +29,8 @@ FILL_PAIRS = [
     ("--sl-on-primary", "--sl-danger-bg"),
     ("--sl-on-primary", "--sl-info-bg"),
     ("--sl-on-warning", "--sl-warning-bg"),
+    ("--sl-on-primary", "--sl-neutral-bg"),
+    ("--sl-on-primary", "--sl-accent-bg"),
 ]
 PAIRS = [(t, s) for t in TEXT_TOKENS for s in SURFACES] + FILL_PAIRS
 
@@ -116,6 +118,31 @@ class ContrastTests(SimpleTestCase):
                     self.assertGreaterEqual(contrast(lookup(name, tokens), lookup("--sl-bg-card", tokens)), 3)
         self.assertEqual(themes["dark"]["--sl-chart-1"], "#0ea5e9")
         self.assertEqual(themes["dark"]["--sl-chart-4"], "#f59e0b")
+
+    def test_chart_colours_are_visible_on_cards_and_distinct(self):
+        for theme, tokens in theme_tokens().items():
+            colours = [lookup("--sl-chart-%d" % i, tokens) for i in range(1, 7)]
+            self.assertEqual(len(set(colours)), 6, theme)
+            for i, colour in enumerate(colours, 1):
+                with self.subTest(theme=theme, token=i):
+                    self.assertGreaterEqual(contrast(colour, lookup("--sl-bg-card", tokens)), 3)
+
+    def test_chart_alpha_matches_first_chart_colour(self):
+        for theme, tokens in theme_tokens().items():
+            with self.subTest(theme=theme):
+                expected = [round(c * 255) for c in to_rgb(lookup("--sl-chart-1", tokens))]
+                actual = re.findall(r"\d+", tokens["--sl-chart-1-alpha"])[:3]
+                self.assertEqual([int(c) for c in actual], expected)
+
+    def test_primary_and_info_badges_differ(self):
+        css = (BASE / "components" / "cards.css").read_text()
+        fills = [
+            re.search(re.escape(sel) + r"\s*\{\s*background-color:\s*var\((--[\w-]+)\)", css).group(1)
+            for sel in (".type-primary", ".type-info")
+        ]
+        for theme, tokens in theme_tokens().items():
+            with self.subTest(theme=theme):
+                self.assertNotEqual(lookup(fills[0], tokens), lookup(fills[1], tokens))
 
     def test_unknown_token_fails(self):
         with self.assertRaises(AssertionError):
@@ -227,8 +254,8 @@ PAGE_TEMPLATES = [
     "core/templates/activities/activity_map.html",
     "core/templates/admin/skiarea_network_upload.html",
 ]
-# Theme-independent fills: coloured buttons, badges and map data colours in the legend
-FIXED_COLOUR_SELECTORS = (".upload-button", ".submit-button", ".legend-line", ".status-", ".type-")
+# Theme-independent fills: map data colours in the legend
+FIXED_COLOUR_SELECTORS = (".legend-line",)
 COLOUR_PROPERTY = re.compile(r"^(color|background(-color)?|border(-(top|right|bottom|left))?(-color)?)$")
 LITERAL_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(white|black)\b|rgba?\(")
 
