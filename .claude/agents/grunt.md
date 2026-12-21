@@ -8,5 +8,5 @@ You do well-defined mechanical tasks quickly. Follow the existing patterns in th
 
 - If a task needs a design decision, a migration or changes to auth/webhook/payment code, stop and say it needs the implementer or the architect.
 - Run `ruff check . && black --check .` on whatever you change.
-- Keep diffs small and focused on the task.
+- Keep diffs small and focused on the one task.
 - Public/private policy: `CLAUDE.md` ("Public and private"). PRs, commits and branch names are public; keep them neutral.
