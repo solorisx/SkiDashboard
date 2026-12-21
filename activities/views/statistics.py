@@ -119,17 +119,7 @@ def lift_ride_list(request, year=None):
 def lift_ride_list_season(request, season=None):
     """Show lift ride statistics by season."""
     rides = LiftRide.objects.filter(lap__activity__user=request.user)
-    years = set(rides.dates("lap__activity__timestamp", "year", order="DESC"))
-    years = [y.year for y in years]
-    years.sort(reverse=True)
-    logger.debug(f"Years: {years}")
-
-    if years:
-        if not rides.filter(lap__activity__timestamp__lte=get_season_bounds(years[-1] - 1, request.user)[1]):
-            years.pop(len(years) - 1)
-
-    seasons = [f"{y-1}-{y}" for y in years]
-    seasons = filter_seasons_for_user(seasons, request.user)
+    seasons = filter_seasons_for_user(get_seasons(request.user), request.user)
 
     if season:
         try:

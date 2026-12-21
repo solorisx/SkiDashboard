@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
 from datetime import timezone as dt_timezone
+from unittest import mock
 
 from django.urls import reverse
 
 from activities.models import Activity
-from activities.tests.test_season_access import CURRENT, SeasonAccessBase, make_lift_ride
+from activities.tests.test_season_access import CURRENT, SeasonAccessBase, make_activity, make_lift_ride
 from osm.models import Aerialway, Way
 
 
@@ -67,3 +68,29 @@ class LiftRidesWayWithoutNodesTests(LiftRidesWithoutLocationMixin, SeasonAccessB
     def make_lift(self):
         way = Way.objects.create(osm_id=200)
         return Aerialway.objects.create(aerialway="chair_lift", name=self.LIFT_NAME, way=way)
+
+
+class LiftRidesSeasonListTests(SeasonAccessBase):
+    """The season list follows ski seasons, not calendar years."""
+
+    NEW_SEASON = "2026-2027"
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch("activities.utils.seasons.timezone.localdate", return_value=date(2026, 12, 21))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        when = datetime(2026, 12, 20, 10, tzinfo=dt_timezone.utc)
+        for strava_id, user in ((100, self.free), (101, self.premium)):
+            make_lift_ride(make_activity(user, when, strava_id), self.lift, when)
+
+    def test_free_user_is_offered_the_current_season(self):
+        self.login(self.free)
+        resp = self.client.get(reverse("lift_ride_list"))
+        self.assertEqual(resp.context["selected_season"], self.NEW_SEASON)
+        self.assertEqual(resp.context["seasons"], [self.NEW_SEASON])
+
+    def test_premium_user_is_offered_every_season_with_activities(self):
+        self.login(self.premium)
+        resp = self.client.get(reverse("lift_ride_list_season_all"))
+        self.assertEqual(resp.context["seasons"], [self.NEW_SEASON, "2025-2026", "2024-2025"])

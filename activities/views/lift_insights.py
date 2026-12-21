@@ -60,55 +60,30 @@ def lift_insights(request, season=None):
         best_single_day_activity = activities.filter(num_lift_rides=most_rides_single_day["max_lifts"]).first()
 
     # Most unique lifts in one day
-    activities_with_unique_lifts = []
-    for activity in activities.filter(num_lift_rides__gt=0)[:50]:  # Limit for performance
-        unique_lifts_count = LiftRide.objects.filter(lap__activity=activity).values("aerialway").distinct().count()
-        activities_with_unique_lifts.append((activity, unique_lifts_count))
+    season_activities = Activity.objects.filter(filter_query, user=request.user)
+    record = (
+        season_activities.annotate(n=Count("laps__liftride__aerialway", distinct=True))
+        .order_by("-n", "-timestamp")
+        .first()
+    )
+    most_unique_lifts_day = (record, record.n) if record and record.n else None
 
-    # Sort by unique lifts count
-    activities_with_unique_lifts.sort(key=lambda x: x[1], reverse=True)
-    most_unique_lifts_day = activities_with_unique_lifts[0] if activities_with_unique_lifts else None
-
-    # Overall completeness statistics (season-filtered)
-    # Get ski areas from filtered activities for season-specific completeness
-    season_ski_areas = SkiArea.objects.filter(activity__in=activities).distinct()
-
-    # Calculate overall completeness based on season-filtered ski areas
-    if season_ski_areas.exists():
-        overall_completeness = {
-            "total_ski_areas": season_ski_areas.count(),
-            "overall_percentage": 0,  # We'll calculate this if needed
-        }
-        # If we need detailed overall percentage, we'd need to calculate it
-        # by iterating through season_ski_areas and calling calculate_ski_area_completeness
-        # But for now, just provide the count
-    else:
-        overall_completeness = {"total_ski_areas": 0, "overall_percentage": 0}
-
-    # Top ski areas by completeness
-    ski_area_completeness = []
-
-    # Get all visited ski areas first to get total count (filtered by season)
-    all_visited_ski_areas = (
-        SkiArea.objects.filter(activity__user=request.user).filter(activity__in=activities).distinct()
+    # Ski areas visited in the selected season, with the number of visits
+    visited_ski_areas = SkiArea.objects.filter(activity__in=season_activities).annotate(
+        visits=Count("activity", distinct=True)
     )
 
-    # Get total count for "View All" button logic
-    total_ski_areas_count = all_visited_ski_areas.count()
+    # Total count for "View All" button logic
+    total_ski_areas_count = visited_ski_areas.count()
+    overall_completeness = {"total_ski_areas": total_ski_areas_count}
 
-    # Limit to first 10 for performance in main display
-    visited_ski_areas = all_visited_ski_areas[:10]
-
-    for ski_area in visited_ski_areas:
+    # Top ski areas by completeness: the 10 most visited ones
+    ski_area_completeness = []
+    for ski_area in visited_ski_areas.order_by("-visits", "name")[:10]:
         completeness = calculate_ski_area_completeness(request.user, ski_area, season=season)
-
-        # Get number of visits (activities) for this ski area
-        visit_count_query = Activity.objects.filter(user=request.user, ski_area=ski_area)
-        if season:
-            visit_count_query = visit_count_query.filter(filter_query)
-        visit_count = visit_count_query.count()
-
-        ski_area_completeness.append({"ski_area": ski_area, "completeness": completeness, "visit_count": visit_count})
+        ski_area_completeness.append(
+            {"ski_area": ski_area, "completeness": completeness, "visit_count": ski_area.visits}
+        )
 
     # Sort by completion percentage
     ski_area_completeness.sort(key=lambda x: x["completeness"]["completion_percentage"], reverse=True)
