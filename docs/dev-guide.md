@@ -437,7 +437,7 @@ ENABLE_SILK=True  # in .env
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
 | Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) |
 | Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test` against a PostGIS 16-3.4 service |
-| Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code |
+| Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
 
 Run the same checks locally before pushing:
 

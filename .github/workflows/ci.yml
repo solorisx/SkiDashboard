@@ -53,6 +53,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Known limit: `git log -p` shows no diff for merge commits, so a secret added only in a merge resolution is missed (squash-merge limits this).
       # Public log: prints only the finding count and exit code (no -v, redacted, no report, no artifact).
       # SHAs reach the script via env only. The binary is sha256-verified before it runs.
       - name: Install gitleaks (sha256-verified)
