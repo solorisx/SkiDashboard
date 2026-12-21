@@ -36,7 +36,9 @@
             <span class="sl-nav-label">All Activities</span>
         </a>
 
-        <a href="{% url 'activity_upload' %}" class="sl-nav-item" data-label="Upload">
+        <a href="{% url 'activity_upload' %}"
+           class="sl-nav-item {% if active_nav == 'upload' %}active{% endif %}"{% if active_nav == 'upload' %} aria-current="page"{% endif %}
+           data-label="Upload">
             <i class="bi bi-upload"></i>
             <span class="sl-nav-label">Upload</span>
         </a>
