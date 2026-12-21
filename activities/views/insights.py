@@ -7,13 +7,19 @@ from django.contrib.auth.decorators import login_required
 from django.db import models
 from django.db.models import Count, F, Max, Sum
 from django.db.models.functions import Round
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.shortcuts import render
 
 from ..models import Activity, ActivityBadge
 from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string
-from core.premium import filter_seasons_for_user, is_premium_user, premium_required, premium_season_required
+from core.premium import (
+    filter_seasons_for_user,
+    is_premium_user,
+    is_valid_season_label,
+    premium_required,
+    premium_season_required,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +245,9 @@ def activity_insights(request, season=None):
 def generate_season_share_image_view(request, season):
     """Download a season summary PNG image sized for Instagram Stories. Premium only."""
     from ..utils.image_generator import generate_season_share_image_bytes
+
+    if not is_valid_season_label(season):
+        raise Http404("Invalid season")
 
     season_start, season_end = parse_season_string(season, user=request.user)
     filter_query = get_filter_query(request, season)

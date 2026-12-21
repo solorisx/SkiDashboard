@@ -588,9 +588,7 @@ class ActivityAPI(LoginRequiredMixin, View):
         logging.getLogger(__name__).info(
             f"Activity '{activity_name}' (ID: {activity_id}) deleted by user {request.user}"
         )
-        return JsonResponse(
-            {"success": True, "message": f"Activity '{activity_name}' deleted successfully"}, status=204
-        )
+        return HttpResponse(status=204)
 
 
 @login_required

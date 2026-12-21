@@ -14,7 +14,7 @@
     <div style="background: #ffffff; padding: 30px; border: 1px solid #e0e0e0; border-top: none; border-radius: 0 0 10px 10px;">
 
         <p style="font-size: 16px; margin-bottom: 20px;">
-            Hi <strong>{{ user.email }}</strong>!
+            Hi {% if user.first_name %}<strong>{{ user.first_name }}</strong>{% elif user.username and "@" not in user.username %}<strong>{{ user.username }}</strong>{% else %}there{% endif %}!
         </p>
 
         <p style="font-size: 16px; margin-bottom: 20px;">

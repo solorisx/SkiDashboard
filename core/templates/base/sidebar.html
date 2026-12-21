@@ -13,8 +13,8 @@
     </a>
 
     <!-- Desktop collapse toggle -->
-    <button class="sl-sidebar-toggle d-none d-lg-flex" onclick="toggleSidebar()" title="Collapse sidebar">
-        <i class="bi bi-chevron-left" id="sidebarToggleIcon"></i>
+    <button class="sl-sidebar-toggle d-none d-lg-flex" onclick="toggleSidebar()" title="Collapse sidebar" aria-label="Collapse sidebar" aria-expanded="true">
+        <i class="bi bi-chevron-left" id="sidebarToggleIcon" aria-hidden="true"></i>
     </button>
 
     <!-- Navigation -->
@@ -73,6 +73,13 @@
             <span class="sl-nav-label">Piste Analysis</span>
         </a>
 
+        <a href="{% url 'ski_area_completeness_all' %}"
+           class="sl-nav-item {% if active_nav == 'ski_areas' %}active{% endif %}"{% if active_nav == 'ski_areas' %} aria-current="page"{% endif %}
+           data-label="Ski areas">
+            <i class="bi bi-geo-alt"></i>
+            <span class="sl-nav-label">Ski areas</span>
+        </a>
+
         <div class="sl-section-label">More</div>
 
         <a href="{% url 'lift_ride_list_season_all' %}"
@@ -120,11 +127,12 @@
         </a>
         {% endif %}
 
-        <button class="sl-user-item" onclick="toggleDarkMode()" data-label="Toggle dark mode">
+        <button type="button" class="sl-user-item" id="darkModeToggle" onclick="toggleDarkMode()" data-label="Toggle dark mode"
+                aria-pressed="{% if user.userprofile.dark_mode %}true{% else %}false{% endif %}">
             <i class="bi {% if user.userprofile.dark_mode %}bi-sun{% else %}bi-moon{% endif %}"
-               id="darkModeIcon"
+               id="darkModeIcon" aria-hidden="true"
                style="width:20px;text-align:center;flex-shrink:0;font-size:1rem;"></i>
-            <span class="sl-nav-label">
+            <span class="sl-nav-label" id="darkModeLabel">
                 {% if user.userprofile.dark_mode %}Light mode{% else %}Dark mode{% endif %}
             </span>
         </button>
