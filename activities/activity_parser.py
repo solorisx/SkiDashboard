@@ -1282,6 +1282,8 @@ class ActivityParser:
             start_sample = min(
                 lap.start_index + self.config.LAP_POSITION_OFFSET, len(activity_streams["latlng"].data) - 1
             )
+            # the end point must not come from before the lap (a negative index would wrap to the activity end)
+            end_sample = max(lap.start_index, lap.end_index - self.config.LAP_POSITION_OFFSET)
             lap_data = {
                 "start_time": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.start_index]),
                 "timestamp": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.start_index]),
@@ -1300,8 +1302,8 @@ class ActivityParser:
                     activity_streams["latlng"].data[start_sample][0],
                 ),
                 "end_position": Point(
-                    activity_streams["latlng"].data[lap.end_index - self.config.LAP_POSITION_OFFSET][1],
-                    activity_streams["latlng"].data[lap.end_index - self.config.LAP_POSITION_OFFSET][0],
+                    activity_streams["latlng"].data[end_sample][1],
+                    activity_streams["latlng"].data[end_sample][0],
                 ),
                 "end_time": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.end_index]),
             }
