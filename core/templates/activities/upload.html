@@ -1,0 +1,77 @@
+{% extends '../base/base.html' %}
+
+{% block pagetitle %}Upload{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-5">
+
+  <div class="row mb-4">
+    <div class="col-12">
+      <h1 class="display-6 fw-bold text-dark mb-2">Upload activity</h1>
+      <p class="text-muted fs-5 mb-0">Add a GPX file from your watch or app</p>
+    </div>
+  </div>
+
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body p-4">
+      <form method="post" action="{% url 'activity_upload' %}" enctype="multipart/form-data" novalidate>
+        {% csrf_token %}
+        <label for="{{ form.file.id_for_label }}" class="form-label fw-medium">{{ form.file.label }}</label>
+        {{ form.file }}
+        {% for error in form.file.errors %}
+          <div class="text-danger small mt-1" role="alert">{{ error }}</div>
+        {% endfor %}
+        <button type="submit" class="btn btn-primary mt-3">
+          <i class="bi bi-upload me-1" aria-hidden="true"></i>Upload
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card border-0 shadow-sm">
+    <div class="card-body p-4">
+      <h2 class="h5 fw-bold text-dark mb-3">Recent uploads</h2>
+      {% if uploads %}
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+              <tr>
+                <th scope="col">File</th>
+                <th scope="col">Status</th>
+                <th scope="col">Activity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for upload in uploads %}
+              <tr>
+                <td>
+                  <div class="text-break">{{ upload.original_name }}</div>
+                  <div class="small text-muted text-nowrap">{{ upload.created_on|date:"M j, Y H:i" }}</div>
+                </td>
+                <td>
+                  <span class="badge {% if upload.status == 'failed' %}text-bg-danger{% elif upload.status == 'pending' %}text-bg-warning{% else %}text-bg-success{% endif %}">
+                    {{ upload.get_status_display }}
+                  </span>
+                  {% if upload.error %}<div class="small text-muted mt-1">{{ upload.error }}</div>{% endif %}
+                </td>
+                <td>
+                  {% if upload.status == 'done' or upload.status == 'attached' %}
+                    {% if upload.source %}
+                      <a href="{% url 'activity_detail' upload.source.activity.id %}">{{ upload.source.activity.name }}</a>
+                    {% endif %}
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="small text-muted mt-3 mb-0">Reload the page to update the status of pending files.</p>
+      {% else %}
+        <p class="text-muted mb-0">No uploads yet.</p>
+      {% endif %}
+    </div>
+  </div>
+
+</div>
+{% endblock %}

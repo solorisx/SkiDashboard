@@ -1,6 +1,8 @@
 from django import forms
 from django.contrib.auth import get_user_model
 
+from activities.ingest.files import MAX_FILE_BYTES, MSG_TOO_LARGE
+
 User = get_user_model()
 
 
@@ -57,3 +59,19 @@ class BadgeReassignmentForm(forms.Form):
         empty_label="All users",
         widget=forms.Select(attrs={"class": "form-control"}),
     )
+
+
+class ActivityFileUploadForm(forms.Form):
+    file = forms.FileField(
+        label="GPX file",
+        widget=forms.FileInput(attrs={"class": "form-control", "accept": ".gpx"}),
+    )
+
+    def clean_file(self):
+        """Check name and size only: the content is not read here."""
+        upload = self.cleaned_data["file"]
+        if not upload.name.lower().endswith(".gpx"):
+            raise forms.ValidationError("Only .gpx files can be uploaded.")
+        if upload.size > MAX_FILE_BYTES:
+            raise forms.ValidationError(MSG_TOO_LARGE)
+        return upload
