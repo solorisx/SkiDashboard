@@ -90,6 +90,15 @@ class BackfillTests(TestCase):
         ensure_source(activity, "strava", "5", canonical=True)
         self.assertEqual(backfill_strava_sources(Activity, ActivitySource), 0)
 
+    def test_backfill_skips_activities_with_other_canonical_source(self):
+        activity = make_activity(self.user, 6)
+        ensure_source(activity, "file", "f", canonical=True)
+        out = StringIO()
+        call_command("backfill_activity_sources", "--dry-run", stdout=out)
+        self.assertEqual(out.getvalue().strip(), "0")
+        self.assertEqual(backfill_strava_sources(Activity, ActivitySource), 0)
+        self.assertFalse(activity.sources.filter(provider="strava").exists())
+
     def test_command(self):
         make_activity(self.user, 7)
         out = StringIO()

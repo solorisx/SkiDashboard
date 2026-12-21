@@ -3,8 +3,18 @@ from django.utils import timezone
 from activities.models import Activity, ActivitySource
 
 
+def _missing_strava_sources(activity_model):
+    """Activities with a strava_id, no strava source and no canonical source of any provider."""
+    return (
+        activity_model.objects.filter(strava_id__isnull=False)
+        .exclude(sources__provider="strava")
+        .exclude(sources__canonical=True)
+    )
+
+
 def backfill_strava_sources(activity_model, source_model, batch_size=1000):
-    """Create a canonical ``strava`` source for every activity that has a ``strava_id`` but no strava source.
+    """Create a canonical ``strava`` source for every activity that has a ``strava_id`` but no strava source and
+    no canonical source of any provider.
 
     Takes the models as arguments so migrations can pass historical models. Idempotent: the filter excludes
     activities that already have a strava source. Batches re-query the filter instead of using OFFSET.
@@ -12,11 +22,7 @@ def backfill_strava_sources(activity_model, source_model, batch_size=1000):
     """
     created = 0
     while True:
-        batch = list(
-            activity_model.objects.filter(strava_id__isnull=False)
-            .exclude(sources__provider="strava")
-            .order_by("id")[:batch_size]
-        )
+        batch = list(_missing_strava_sources(activity_model).order_by("id")[:batch_size])
         if not batch:
             return created
         source_model.objects.bulk_create(
@@ -37,7 +43,7 @@ def backfill_strava_sources(activity_model, source_model, batch_size=1000):
 
 
 def count_missing_strava_sources(activity_model):
-    return activity_model.objects.filter(strava_id__isnull=False).exclude(sources__provider="strava").count()
+    return _missing_strava_sources(activity_model).count()
 
 
 def ensure_source(activity: Activity, provider: str, external_id: str, canonical: bool = False) -> ActivitySource:
