@@ -1,5 +1,6 @@
 """Heading levels in page templates step down by at most one (axe `heading-order`)."""
 
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ PAGES = [
     "activities/ski_area_piste_completeness_detail.html",
     "admin/membership.html",
     "cost/season_pass_detail.html",
+    "premium/premium_info.html",
     "trips/trip_detail.html",
     "trips/trip_list.html",
 ]
@@ -69,5 +71,11 @@ class HeadingOrderTests(SimpleTestCase):
 
     def test_activity_card_includes_pass_the_level(self):
         # The trip page shows the cards under its "Activities" h2; the activity list directly under its h1.
-        self.assertIn("heading_level=3", (TEMPLATES / "trips/trip_detail.html").read_text())
+        includes = re.findall(
+            r"{%\s*include\s+['\"]" + re.escape(CARD) + r"['\"].*?%}",
+            (TEMPLATES / "trips/trip_detail.html").read_text(),
+        )
+        self.assertTrue(includes)
+        for include in includes:
+            self.assertRegex(include, r"\bheading_level=3\b")
         self.assertNotIn("heading_level", (TEMPLATES / "activities/activity_list.html").read_text())

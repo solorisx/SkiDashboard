@@ -114,7 +114,7 @@
                             {% endtimezone %}
                           </small>
                         </div>
-                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View {{ ride.lap.activity.name }}">
+                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View {{ ride.lap.activity.name }}, {% timezone ride.lap.activity.timezone %}{{ ride.timestamp|date:"DATE_FORMAT" }}{% endtimezone %}">
                           <i class="bi bi-eye"></i>
                         </a>
                       </div>

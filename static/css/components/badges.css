@@ -85,7 +85,7 @@
 
 .badge-rarity-pill-bronze {
   background-color: #cd7f32;
-  color: white;
+  color: #2b1700;
 }
 
 .badge-rarity-pill-silver {
@@ -307,11 +307,6 @@
 @media (prefers-color-scheme: dark) {
   .badge-icon-silver,
   .badge-icon-platinum {
-    color: #fff;
-  }
-
-  .badge-rarity-pill-silver,
-  .badge-rarity-pill-platinum {
     color: #fff;
   }
 }
