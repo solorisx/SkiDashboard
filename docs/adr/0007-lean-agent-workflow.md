@@ -1,6 +1,6 @@
 # ADR-0007: Lean agent workflow
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Milestone:** 2.0 (all phases)
 - **Issues:** planning #73 (decision), #74 (rollout)
