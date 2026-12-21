@@ -16,6 +16,7 @@
 </head>
 <body>
     <h2>Map View for Way ID: {{ osm_id }}</h2>
+    {% if notice %}<p>{{ notice }}</p>{% endif %}
     <div id="map"></div>
 
     <script>
