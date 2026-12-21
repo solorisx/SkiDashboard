@@ -1742,11 +1742,13 @@ class ActivityParser:
             badges = ActivityBadge.objects.filter(activity=activity_instance).select_related("badge")
 
             # Get completeness data
+            ski_area = activity_instance.ski_area
             completeness_data = None
             try:
                 from activities.utils.completeness import calculate_activity_completeness
 
-                completeness_data = calculate_activity_completeness(activity_instance)
+                if ski_area:
+                    completeness_data = calculate_activity_completeness(activity_instance)
             except Exception as e:
                 logger.warning(f"Could not get completeness data for activity {activity_instance.id}: {e}")
 
@@ -1763,7 +1765,7 @@ class ActivityParser:
             context = {
                 "activity": activity_instance,
                 "device_name": activity_instance.device_name,
-                "has_season_pass": activity_instance.has_valid_season_pass(),
+                "has_season_pass": bool(ski_area) and activity_instance.has_valid_season_pass(),
                 "total_descent": round(activity_instance.total_descent or 0),
                 "total_distance_km": (
                     round(activity_instance.total_distance / 1000, 2) if activity_instance.total_distance else 0
@@ -1790,10 +1792,11 @@ class ActivityParser:
             html_message = render_to_string("emails/activity_summary.html", context)
 
             # Create plain text version (simple fallback)
+            location = f" at {ski_area.name}" if ski_area else ""
             plain_message = f"""
 {activity_instance.name}
 
-Your ski activity at {activity_instance.ski_area.name} on {activity_instance.start_time.strftime('%B %d, %Y')}
+Your ski activity{location} on {activity_instance.start_time.strftime('%B %d, %Y')}
 
 Key Stats:
 - Descent: {context['total_descent']}m
@@ -1917,14 +1920,14 @@ Manage your preferences: {context['settings_url']}
         """Get a summary of all profiling data."""
         return self.profiler.get_summary()
 
-    def log_performance_summary(self) -> None:
-        """Log a summary of all profiling data."""
+    def log_performance_summary(self, notify_admin: bool = True) -> None:
+        """Log a summary of all profiling data; ``notify_admin=False`` skips the admin email."""
         self.profiler.log_summary()
         if self.activity is None:
             # Nothing was imported (e.g. not an AlpineSki activity): no profile to store or report
             return
         self.profiler.persist_stats()
-        if self.config.NOTIFY_ADMIN:
+        if notify_admin and self.config.NOTIFY_ADMIN:
             self.profiler.notify_admin()
 
 
@@ -1954,7 +1957,7 @@ def process_track(
     """Build or reprocess an activity from a Track; see ``ActivityParser.process_track``."""
     parser = ActivityParser()
     result = parser.process_track(user, track, activity=activity, final=final, force=force, notify=notify)
-    parser.log_performance_summary()
+    parser.log_performance_summary(notify_admin=final)
     return result
 
 

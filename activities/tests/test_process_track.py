@@ -1,12 +1,15 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.core import mail
+from django.test import TestCase, override_settings
 
-from activities.activity_parser import ActivityParser, process_track
-from activities.ingest.track import Track, TrackPoint
+from activities.activity_parser import ActivityParser, ProfileManager, process_track, sync_strava_activity
+from activities.ingest.track import Track, TrackPoint, track_to_streams
 from activities.models import Activity, ActivitySource, Lap
+from core.models import UserProfile
 
 User = get_user_model()
 
@@ -109,6 +112,13 @@ class ProcessTrackTests(TestCase):
         self.badges.assert_not_called()
         self.write_back.assert_not_called()
 
+    def test_admin_email_only_on_final_runs(self):
+        notify_admin = self._patch(ProfileManager, "notify_admin")
+        activity = process_track(self.user, make_track(), final=False)
+        notify_admin.assert_not_called()
+        process_track(self.user, make_track(), activity=activity)
+        notify_admin.assert_called_once()
+
     def test_notify_on_existing_activity(self):
         activity = process_track(self.user, make_track(), final=False)
         process_track(self.user, make_track(), activity=activity, notify=True)
@@ -174,3 +184,57 @@ class ProcessTrackTests(TestCase):
         self.assertEqual(Activity.objects.count(), 0)
         self.assertEqual(ActivitySource.objects.count(), 0)
         self.assertEqual(Lap.objects.count(), 0)
+
+
+@override_settings(DEFAULT_FROM_EMAIL="from@example.com")
+class NoSkiAreaTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+        UserProfile.objects.update_or_create(user=self.user, defaults={"opt_in_summary_email": True})
+        patcher = patch.object(ProfileManager, "notify_admin")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_summary_email_is_sent(self):
+        activity = process_track(self.user, make_track())
+
+        self.assertIsNone(activity.ski_area)
+        self.assertEqual([m.to for m in mail.outbox], [["a@example.com"]])
+        message = mail.outbox[0]
+        self.assertIn("Your ski activity on January 10, 2026", message.body)
+        html = message.alternatives[0][0]
+        for text in (message.body, html):
+            self.assertNotIn("📍", text)
+            self.assertNotIn("Covered by Season Pass", text)
+            self.assertNotIn("lifts used", text)
+
+    def test_strava_import(self):
+        streams = track_to_streams(make_track())
+        strava_activity = SimpleNamespace(
+            type="AlpineSki",
+            name="Strava day",
+            start_date_local=START.replace(tzinfo=None),
+            start_date=START,
+            timezone=None,
+            map=SimpleNamespace(summary_polyline=None),
+            elapsed_time=1000,
+            moving_time=900,
+            distance=2000.0,
+            total_elevation_gain=800.0,
+            average_speed=2.0,
+            max_speed=10.0,
+            calories=None,
+            average_heartrate=None,
+            max_heartrate=None,
+            device_name=None,
+        )
+        with (
+            patch("activities.activity_parser.load_activity", return_value=strava_activity),
+            patch("activities.activity_parser.load_activity_streams", return_value=streams),
+            patch("activities.activity_parser.load_activity_laps", return_value=[]),
+        ):
+            activity = sync_strava_activity(self.user, "42")
+
+        self.assertIsNone(activity.ski_area)
+        self.assertEqual(Activity.objects.get(pk=activity.pk).strava_id, 42)
+        self.assertEqual(len(mail.outbox), 1)
