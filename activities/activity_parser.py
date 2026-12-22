@@ -1,5 +1,6 @@
 import heapq
 import hashlib
+import itertools
 import logging
 import math
 import time
@@ -851,14 +852,14 @@ class ActivityParser:
         logger.info("Running Dijkstra's algorithm")
         self.profiler.start_operation("dijkstra")
 
-        queue = [(0, id(start_node), start_node, []) for start_node in start_nodes]
+        # Equal costs are taken in the order pushed: the counter keeps stations and paths from being compared
+        pushed = itertools.count()
+        queue = [(0, next(pushed), start_node, []) for start_node in start_nodes]
         visited = set()
         path = None
 
         while queue:
-            dist, _, current, path = heapq.heappop(
-                queue
-            )  # Pop the node with the smallest distance, then tie break by id
+            dist, _, current, path = heapq.heappop(queue)
             if current in visited:
                 continue
             visited.add(current)
@@ -871,7 +872,7 @@ class ActivityParser:
 
             for weight, neighbor, aerialway in graph.get(current, []):
                 if neighbor not in visited:
-                    heapq.heappush(queue, (dist + weight, id(neighbor), neighbor, path))
+                    heapq.heappush(queue, (dist + weight, next(pushed), neighbor, path))
 
         duration = self.profiler.end_operation("dijkstra")
         logger.warning("No path found in %s seconds", duration)

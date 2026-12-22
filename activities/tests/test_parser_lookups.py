@@ -159,3 +159,13 @@ class LiftGraphTests(LookupTestCase):
         self.assertEqual([neighbour for _, neighbour, _ in graph[base]][0], twin_a)
         self.assertEqual({neighbour for _, neighbour, _ in graph[twin_b]}, {twin_a})
         self.assertEqual({neighbour for _, neighbour, _ in graph[farther]}, {twin_a})
+
+    def test_equally_cheap_paths_over_coincident_stations(self):
+        start, end = make_station(1, ORIGIN), make_station(2, away(1000, 0))
+        twins = [make_station(3, away(500, 0)), make_station(4, away(500, 0))]
+        # Both twins reach the same station at the same cost
+        graph = {start: [(1.0, twin, None) for twin in twins], **{twin: [(1.0, end, None)] for twin in twins}}
+
+        path = self.parser.dijkstra([start], [end], graph)
+
+        self.assertEqual(path, [start, twins[0], end])
