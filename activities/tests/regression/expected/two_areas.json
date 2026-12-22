@@ -4,7 +4,7 @@
     {
       "index": 1,
       "start": 216,
-      "end": 344,
+      "end": 336,
       "lift_rides": [
         {
           "name": "Alpha Gondola",
@@ -45,9 +45,9 @@
       ]
     }
   ],
-  "total_distance": 10763.2,
-  "total_descent": 1421.0,
+  "total_distance": 4912.8,
+  "total_descent": 1317.5,
   "total_ascent": 1312.8,
-  "avg_speed": 4.45,
+  "avg_speed": 8.19,
   "segment_count": 6
 }

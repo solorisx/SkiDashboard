@@ -29,10 +29,7 @@ KNOWN = {
     "tbar_laps": [_NEIGHBOUR],
     "same_lift_twice": [],
     "parallel_chairs": [_NEIGHBOUR],
-    "recording_gap": [
-        "unassigned: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
-        _NEIGHBOUR,
-    ],
+    "recording_gap": [_NEIGHBOUR],
     "lift_without_stations": [],
     "two_areas": [],
     "start_at_top": [],

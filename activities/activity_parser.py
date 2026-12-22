@@ -78,6 +78,7 @@ class ActivityParserConfig:
     GRAPH_MAX_WALKING_CONNECTIONS: int = 10
     CACHE_RADIUS_METERS: int = 5000
     TURNING_POINT_PROMINENCE: int = 50
+    RECORDING_GAP_SECONDS: int = 300  # a longer step between two samples ends a run and splits a lift ride
     DEGREE_TO_METERS_APPROX: float = 111320.0
     MIN_LIFT_DISTANCE_METERS: int = 200
     NOTIFY_ADMIN: bool = True
@@ -217,6 +218,17 @@ def _lap_values(stream, start: int, end: int) -> List[float]:
     return [value for value in stream.data[start : end + 1] if value is not None] if stream else []
 
 
+def _recorded_parts(activity_streams: Dict[str, Any], start: int, end: int, gap_seconds: int) -> List[Tuple[int, int]]:
+    """
+    The first and last sample (both included) of each part of ``start`` to ``end`` without a recording gap.
+
+    A gap is a step of more than ``gap_seconds`` between two samples. Without one, the span is the only part.
+    """
+    times = activity_streams["time"].data
+    before_gaps = [i for i in range(start, end) if times[i + 1] - times[i] > gap_seconds]
+    return list(zip([start] + [i + 1 for i in before_gaps], before_gaps + [end]))
+
+
 def _ride_samples(activity_streams: Dict[str, Any], prev_lap: Optional[Lap], lap: Lap) -> List[Tuple[float, float]]:
     """
     Evenly spaced (lon, lat) samples from the end of a lap to the start of the next, empty if out of order.
@@ -226,6 +238,11 @@ def _ride_samples(activity_streams: Dict[str, Any], prev_lap: Optional[Lap], lap
     start, end = prev_lap.end_index_stream if prev_lap else 0, lap.start_index_stream
     if start is None or end is None or end < start:
         return []
+    return _span_samples(activity_streams, start, end)
+
+
+def _span_samples(activity_streams: Dict[str, Any], start: int, end: int) -> List[Tuple[float, float]]:
+    """Up to ``MAX_RIDE_SAMPLES`` evenly spaced (lon, lat) samples from ``start`` to ``end``, both included."""
     indices = np.linspace(start, end, min(end - start + 1, MAX_RIDE_SAMPLES)).round().astype(int)
     return [(lon, lat) for lat, lon in (activity_streams["latlng"].data[i] for i in indices)]
 
@@ -1021,6 +1038,9 @@ class ActivityParser:
     def split_activity(self, activity: Activity, activity_streams: Dict[str, Any]) -> None:
         """
         Splits a single activity into multiple laps based on the activity streams.
+
+        A lap runs from a peak to the next turning point. A recording gap ends it; what follows the gap is a lap of
+        its own if it descends far enough.
         """
         self.profiler.start_operation("split_activity")
 
@@ -1052,30 +1072,37 @@ class ActivityParser:
                     if i + 1 < len(turning_points)
                     else len(activity_streams["altitude"].data) - 1
                 )
-                seconds = activity_streams["time"].data[next] - activity_streams["time"].data[index]
-                speeds = _lap_values(speed_stream, index, next)
-                heart_rates = _lap_values(heart_rate_stream, index, next)
-                lap_data.append(
-                    {
-                        "timestamp": activity.start_time + timedelta(seconds=activity_streams["time"].data[index]),
-                        "start_time": activity.start_time + timedelta(seconds=activity_streams["time"].data[index]),
-                        "end_time": activity.start_time + timedelta(seconds=activity_streams["time"].data[next]),
-                        "start_position": Point(
-                            activity_streams["latlng"].data[index][1], activity_streams["latlng"].data[index][0]
-                        ),
-                        "end_position": Point(
-                            activity_streams["latlng"].data[next][1], activity_streams["latlng"].data[next][0]
-                        ),
-                        "total_elapsed_time": timedelta(seconds=seconds),
-                        "total_timer_time": timedelta(seconds=seconds),
-                        **lap_figures(activity_streams, index, next),
-                        "max_speed": max(speeds) if speeds else None,
-                        "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
-                        "max_heart_rate": max(heart_rates) if heart_rates else None,
-                        "start_index_stream": index,
-                        "end_index_stream": next,
-                    }
-                )
+                parts = _recorded_parts(activity_streams, index, next, self.config.RECORDING_GAP_SECONDS)
+                for first, last in parts:
+                    if len(parts) > 1 and last == first:
+                        continue
+                    # After a gap the skier may be anywhere: only a descent is a run
+                    if first != index and altitude[first] - altitude[last] < prominence:
+                        continue
+                    seconds = activity_streams["time"].data[last] - activity_streams["time"].data[first]
+                    speeds = _lap_values(speed_stream, first, last)
+                    heart_rates = _lap_values(heart_rate_stream, first, last)
+                    lap_data.append(
+                        {
+                            "timestamp": activity.start_time + timedelta(seconds=activity_streams["time"].data[first]),
+                            "start_time": activity.start_time + timedelta(seconds=activity_streams["time"].data[first]),
+                            "end_time": activity.start_time + timedelta(seconds=activity_streams["time"].data[last]),
+                            "start_position": Point(
+                                activity_streams["latlng"].data[first][1], activity_streams["latlng"].data[first][0]
+                            ),
+                            "end_position": Point(
+                                activity_streams["latlng"].data[last][1], activity_streams["latlng"].data[last][0]
+                            ),
+                            "total_elapsed_time": timedelta(seconds=seconds),
+                            "total_timer_time": timedelta(seconds=seconds),
+                            **lap_figures(activity_streams, first, last),
+                            "max_speed": max(speeds) if speeds else None,
+                            "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
+                            "max_heart_rate": max(heart_rates) if heart_rates else None,
+                            "start_index_stream": first,
+                            "end_index_stream": last,
+                        }
+                    )
 
         spans = [(lap["start_index_stream"], lap["end_index_stream"]) for lap in lap_data]
         for key, value in day_figures(activity_streams, spans).items():
@@ -1112,7 +1139,9 @@ class ActivityParser:
         Calculate the total ascent and descent for a lap.
         """
         self.profiler.start_operation("calc_vertical_lap")
-        samples = altitude_stream[lap.start_index_stream : lap.end_index_stream + 1] if altitude_stream else None
+        samples = (
+            altitude_stream[lap.start_index_stream : lap.end_index_stream + 1] if altitude_stream is not None else None
+        )
         lap.total_ascent, lap.total_descent = vertical(samples)
         if update:
             lap.save()
@@ -1492,6 +1521,17 @@ class ActivityParser:
             lift_end_pos = lap.start_position
             prev_lap = Lap.objects.filter(activity=activity_instance, lap_index=lap.lap_index - 1).first()
 
+            parts = _recorded_parts(
+                activity_streams,
+                prev_lap.end_index_stream if prev_lap else 0,
+                lap.start_index_stream,
+                self.config.RECORDING_GAP_SECONDS,
+            )
+            if len(parts) > 1:
+                for first, last in parts:
+                    self._process_ride_part(activity_instance, activity_streams, lap, first, last)
+                continue
+
             if prev_lap:
                 lift_start_pos = prev_lap.end_position
                 lift_start_time = prev_lap.end_time
@@ -1526,28 +1566,55 @@ class ActivityParser:
                 # The track may start away from the lift, at a car park for example: take the lift nearest to its top
                 lift_rides = self.get_aerialways(None, lift_end_pos)
 
-            # Create lift ride instances
-            for lift_ride, uphill in lift_rides:
-                logger.debug(f"Found lift ride: {lift_ride.name if lift_ride else 'unnamed'}")
-                logger.debug(f"Uphill: {uphill}")
-
-                # Apply any lift exceptions/corrections
-                lift_ride = self.apply_exceptions(lift_ride)
-
-                # Create the lift ride
-                lift, _ = LiftRide.objects.update_or_create(
-                    lap=lap, aerialway=lift_ride, uphill=uphill, timestamp=lift_start_time
-                )
-
-                # Advance timestamp for next potential lift ride
-                duration_minutes = lift.aerialway.aerialway_duration if lift.aerialway.aerialway_duration else 1
-                lift_start_time = lift_start_time + timedelta(minutes=duration_minutes)
-
-                logger.info(
-                    f"Created LiftRide for Lap: {lap.lap_index} with lift {lift_ride.name if lift_ride else 'unnamed'}"
-                )
+            self._create_lift_rides(lap, lift_rides, lift_start_time)
 
         self.profiler.end_operation("process_lift_rides")
+
+    def _process_ride_part(
+        self, activity_instance: Activity, activity_streams: Dict[str, Any], lap: Lap, first: int, last: int
+    ) -> None:
+        """Match the samples ``first`` to ``last``, which a recording gap separates from the rest of the ride to a lap."""
+        if last == first:
+            return
+        altitude = activity_streams["altitude"].data[first : last + 1]
+        if altitude[-1] - min(altitude) < self.config.TURNING_POINT_PROMINENCE:
+            return
+        start, end = (
+            Point(lon, lat, srid=4326) for lat, lon in (activity_streams["latlng"].data[i] for i in (first, last))
+        )
+        if start.distance(end) * self.config.DEGREE_TO_METERS_APPROX < self.config.MIN_LIFT_DISTANCE_METERS:
+            return
+
+        lift_rides = self.get_aerialways(
+            start,
+            end,
+            start_activity=activity_instance.start_position,
+            ride=_span_samples(activity_streams, first, last),
+        )
+        start_time = activity_instance.start_time + timedelta(seconds=activity_streams["time"].data[first])
+        self._create_lift_rides(lap, lift_rides, start_time)
+
+    def _create_lift_rides(self, lap: Lap, lift_rides: List[Tuple[Aerialway, bool]], lift_start_time: datetime) -> None:
+        """Create the rides on these lifts, one after the other from ``lift_start_time``."""
+        for lift_ride, uphill in lift_rides:
+            logger.debug(f"Found lift ride: {lift_ride.name if lift_ride else 'unnamed'}")
+            logger.debug(f"Uphill: {uphill}")
+
+            # Apply any lift exceptions/corrections
+            lift_ride = self.apply_exceptions(lift_ride)
+
+            # Create the lift ride
+            lift, _ = LiftRide.objects.update_or_create(
+                lap=lap, aerialway=lift_ride, uphill=uphill, timestamp=lift_start_time
+            )
+
+            # Advance timestamp for next potential lift ride
+            duration_minutes = lift.aerialway.aerialway_duration if lift.aerialway.aerialway_duration else 1
+            lift_start_time = lift_start_time + timedelta(minutes=duration_minutes)
+
+            logger.info(
+                f"Created LiftRide for Lap: {lap.lap_index} with lift {lift_ride.name if lift_ride else 'unnamed'}"
+            )
 
     def _calculate_piste_coverage(self, piste: Piste, buffered_lap_geom) -> float:
         """
