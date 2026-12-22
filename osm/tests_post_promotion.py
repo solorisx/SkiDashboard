@@ -138,6 +138,16 @@ class DriftedPisteMigrationTests(TestCase):
         self.run_drift()
         self.assertEqual(self.marked(), by_command)
 
+    def test_unreachable_broker_does_not_fail_the_migration(self):
+        with patch("celery.current_app.send_task", side_effect=OSError("broker down")):
+            with self.assertLogs("core", "WARNING") as logs:
+                with self.captureOnCommitCallbacks(execute=True):
+                    run(drift)
+        self.assertEqual(self.marked(), self.expected)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("piste segment rebuild not queued", logs.output[0])
+        self.assertNotIn("broker down", logs.output[0])
+
     def test_queues_nothing_when_nothing_is_marked(self):
         Piste.objects.filter(pk__in=self.expected).delete()
         self.run_drift().assert_not_called()

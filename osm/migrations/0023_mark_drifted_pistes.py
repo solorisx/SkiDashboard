@@ -1,7 +1,11 @@
 """Mark the downhill pistes whose stored line no longer matches their way's nodes, and queue their rebuild."""
 
+import logging
+
 from celery import current_app
 from django.db import connection, migrations, transaction
+
+logger = logging.getLogger("core")
 
 
 def mark_drifted_pistes(piste_model, waynode_model, node_model):
@@ -26,14 +30,23 @@ def mark_drifted_pistes(piste_model, waynode_model, node_model):
         return cursor.rowcount
 
 
+def queue_rebuild():
+    try:
+        # By name, delayed: the worker still runs the previous code while this deploy is in progress
+        current_app.send_task("osm.tasks.update_piste_segments_task", countdown=600)
+    except Exception:
+        # A broker outage must not fail the deploy. No exception text: it can contain the broker URL
+        logger.warning(
+            "piste segment rebuild not queued; marked pistes stay marked, "
+            "run 'update segments' from the OSM admin page"
+        )
+
+
 def forward(apps, schema_editor):
     marked = mark_drifted_pistes(*(apps.get_model("osm", name) for name in ("Piste", "WayNode", "Node")))
     print(f"\n    Marked {marked} pistes as outdated")
     if marked:
-        # By name, delayed: the worker still runs the previous code while this deploy is in progress
-        transaction.on_commit(
-            lambda: current_app.send_task("osm.tasks.update_piste_segments_task", countdown=600)
-        )
+        transaction.on_commit(queue_rebuild, robust=True)
 
 
 class Migration(migrations.Migration):

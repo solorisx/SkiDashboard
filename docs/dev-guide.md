@@ -231,7 +231,7 @@ python3 manage.py makemigrations
 python3 manage.py migrate
 ```
 
-After a promotion, `migrate` itself recomputes stored lengths and queues the rebuild of drifted pistes (`osm` 0022, 0023); `recompute_piste_lengths` and `refresh_piste_geometry` stay for ad-hoc use.
+After a promotion, `migrate` itself recomputes stored lengths and queues the rebuild of drifted pistes (`osm` 0022, 0023); `recompute_piste_lengths` and `refresh_piste_geometry` stay for ad-hoc use. The queued rebuild takes no "update segments" lock: don't start a manual "update segments" for about 15 minutes after a deploy that applies 0023.
 
 ### Reprocess Activities
 
