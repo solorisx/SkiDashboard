@@ -65,6 +65,17 @@ React and TypeScript client on `/api/v1/`, served at `/app/` ([ADR-0012](adr/001
 python3 manage.py shell -c "from django.contrib.auth.models import User; print(list(User.objects.values_list('id', 'email')))"
 ```
 
+For browser tests and screenshots, `seed_demo_account` puts a synthetic user (`demo@slopelog.invalid`, seasons 2024/25 and 2025/26) and a fictional resort into an empty database. It refuses on a cloud deployment and in a database that already has ski areas. Its last output line is the user id for `NEW_CLIENT_USER_IDS`; a second run changes nothing. To sign in, set `DEMO_PASSWORD` (without it, a new account has no password).
+
+```bash
+createdb skidashboard_demo
+export DATABASE_NAME=skidashboard_demo   # for runserver too
+python3 manage.py migrate
+DEMO_PASSWORD=<choose one> python3 manage.py seed_demo_account
+```
+
+With Docker Compose, create the database with `docker compose exec db createdb -U <POSTGRES_USER> skidashboard_demo`, set `DATABASE_NAME=skidashboard_demo` in `.env`, and run the two `manage.py` commands through `docker compose run --rm web` (add `-e DEMO_PASSWORD` for the seed).
+
 With `runserver` on port 8000 (`DJANGO_DEBUG=True`):
 
 ```bash
