@@ -1,7 +1,6 @@
 {
   "known": [
-    "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied",
-    "#164: descent and ascent include raw altitude noise"
+    "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
   ],
   "laps": [
     {
@@ -50,9 +49,9 @@
       ]
     }
   ],
-  "total_distance": 6904.5,
-  "total_descent": 820.9,
-  "total_ascent": 205.8,
-  "avg_speed": 5.97,
+  "total_distance": 3464.1,
+  "total_descent": 620.3,
+  "total_ascent": 614.3,
+  "avg_speed": 7.13,
   "segment_count": 4
 }
