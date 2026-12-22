@@ -19,7 +19,7 @@ from activities.activity_parser import process_track
 from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import ensure_source, find_overlapping_activity, lock_user_imports
 
-from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, parse_gpx
+from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, parse_activity_file
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +167,7 @@ def import_upload(upload_id: int) -> None:
 
 
 def _import(upload: UploadedFile) -> None:
-    track = parse_gpx(gzip.decompress(bytes(upload.data)))
+    track = parse_activity_file(gzip.decompress(bytes(upload.data)))
     lock_user_imports(upload.user_id)
 
     activity = find_overlapping_activity(
