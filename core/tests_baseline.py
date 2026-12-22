@@ -22,7 +22,7 @@ from activities.sources import ensure_source
 from activities.tests.regression.tracks import day
 from activities.tests.test_ingest_uploads import User, make_activity
 from activities.utils.seasons import local_date
-from core.management.commands.baseline import stored_rides
+from core.management.commands.baseline import agreement, stored_rides
 from core.tests_compare_parse import STRAVA_ID, CompareParseTestCase, strava_payload, table_snapshot
 from osm.models import Aerialway
 
@@ -209,8 +209,11 @@ class CheckTests(BaselineTestCase):
         output = self.check()
 
         self.assertIn("2 day(s): unchanged 2, changed 0, not checked 0", output)
-        self.assertIn("lifts: precision 100.0%, recall 100.0%", output)
-        self.assertIn("pistes: precision 100.0%, recall 100.0%", output)
+        lifts = sum(len(entry["lifts"]) for entry in self.entries().values())
+        self.assertIn(f"lifts: precision 100.0% ({lifts}/{lifts}), recall 100.0% ({lifts}/{lifts})", output)
+        self.assertRegex(output, r"pistes: precision 100\.0% \(\d+/\d+\), recall 100\.0%")
+        self.assertIn("Parsed from another source than their key's: 0 day(s)", output)
+        self.assertNotIn("Further entries", output)
         self.assertNotIn("Changed activity ids", output)
 
     def test_a_corrected_day_is_checked_and_reported(self):
@@ -223,8 +226,10 @@ class CheckTests(BaselineTestCase):
         output = self.check()
 
         self.assertIn("unchanged 0, changed 1, not checked 0", output)
-        self.assertIn(f"lifts: precision {100 * expected / found:.1f}%, recall 100.0%", output)
-        self.assertIn("pistes: precision 100.0%, recall 100.0%", output)
+        self.assertIn(
+            f"lifts: precision {1000 * expected // found / 10:.1f}% ({expected}/{found}), recall 100.0%", output
+        )
+        self.assertRegex(output, r"pistes: precision 100\.0% \(\d+/\d+\), recall 100\.0%")
         self.assertIn(f"Changed activity ids: {activity.pk}", output)
         aggregate = self.check("--aggregate")
         self.assertIn("changed 1", aggregate)
@@ -246,7 +251,9 @@ class CheckTests(BaselineTestCase):
         output = self.check()
 
         chains = output.split("Chain days (1):")[1]
-        self.assertIn(f"lifts: precision 100.0%, recall {100 * (lifts - 1) / lifts:.1f}%", chains)
+        self.assertIn(
+            f"lifts: precision 100.0% ({lifts - 1}/{lifts - 1}), recall {1000 * (lifts - 1) // lifts / 10:.1f}%", chains
+        )
         self.assertIn("Checked days (2):", output)
 
     def test_days_that_cannot_be_checked_are_not_unchanged(self):
@@ -264,7 +271,53 @@ class CheckTests(BaselineTestCase):
         self.assertIn(
             "3 day(s): unchanged 0, changed 0, not checked 3 (activity gone: 1, no track: 1, error: 1)", output
         )
-        self.assertIn("lifts: precision n/a, recall n/a", output)
+        self.assertIn("lifts: precision n/a (0/0), recall n/a (0/0)", output)
+
+    def test_a_small_difference_never_reads_as_100_percent(self):
+        entry, new = {"lifts": [1] * 3000}, {"lifts": [1] * 2999}
+        self.assertEqual(agreement([(entry, new)], "lifts"), "precision 100.0% (2999/2999), recall 99.9% (2999/3000)")
+        new = {"lifts": [1] * 2999 + [2]}
+        self.assertEqual(agreement([(entry, new)], "lifts"), "precision 99.9% (2999/3000), recall 99.9% (2999/3000)")
+
+    def test_two_entries_of_one_activity_are_both_refreshed_and_counted_once(self):
+        activity = self.import_day()
+        self.freeze_days(activity)
+        data = json.loads(self.file.read_text())
+        (file_key, entry), *_ = data["entries"].items()
+        ensure_source(activity, "strava", str(STRAVA_ID))
+        data["entries"][f"strava:{STRAVA_ID}"] = entry
+        self.file.write_text(json.dumps(data))
+        self.correct(activity)
+
+        self.assertIn("added 0, refreshed 2, kept 0", self.freeze())
+        entries = self.entries()
+        self.assertEqual(entries[file_key]["lifts"], entries[f"strava:{STRAVA_ID}"]["lifts"])
+        self.assertNotEqual(entries[file_key]["lifts"], entry["lifts"])
+        output = self.check()
+        self.assertIn("1 day(s): unchanged 0, changed 1, not checked 0", output)
+        self.assertIn("Further entries of a day already counted: 1", output)
+        self.assertIn("Checked days (1):", output)
+
+        PisteRide.objects.filter(lap__activity=activity).first().delete()
+        self.assertIn("added 0, refreshed 2", self.freeze("--days", self.day_of(activity)))
+
+    def test_a_strava_day_parsed_from_its_file_is_counted(self):
+        activity = self.import_day()
+        self.as_strava_day(activity)
+        self.freeze_days(activity)
+        self.assertEqual(list(self.entries()), [f"strava:{STRAVA_ID}"])
+
+        self.assertIn("Parsed from another source than their key's: 1 day(s)", self.check())
+
+    def test_the_strava_id_fallback_is_limited_to_the_user(self):
+        activity = make_activity(self.user, strava_id=77)
+        self.assertFalse(activity.sources.exists())
+        entry = {"lifts": [], "pistes": [], "chain": False}
+        self.file.write_text(json.dumps({"format": 1, "entries": {"strava:77": entry}}))
+        other = User.objects.create_user("other", "other@example.com")
+
+        self.assertIn("not checked 1 (activity gone: 0, no track: 1", self.check())
+        self.assertIn("not checked 1 (activity gone: 1, no track: 0", self.check(user=other))
 
     def test_another_user_finds_nothing(self):
         activity = self.import_day()

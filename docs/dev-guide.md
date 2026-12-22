@@ -350,9 +350,12 @@ python3 manage.py baseline check <file> --user ID [--strava-cache DIR] [--aggreg
 - Entries are keyed by source (`strava:<id>` or `file:<sha256>`), so they survive reprocessing, restores and new
   activity ids.
 - `check` re-parses every entry, rolled back, corrected days included. It prints unchanged, changed and not checked
-  days, precision and recall for lifts and pistes, and the same for days with two lifts in a row and no piste between.
-  Read "not checked" too: those days say nothing about the parser. `--aggregate` leaves out the changed activity ids.
-- Strava days need `--strava-cache` (see `fetch_strava_tracks` above), otherwise they are not checked.
+  days, precision and recall for lifts and pistes with the counts behind them (rounded down, so 100% means all), and
+  the same for days with two lifts in a row and no piste between. Read "not checked" too: those days say nothing
+  about the parser. `--aggregate` leaves out the changed activity ids.
+- Strava days need `--strava-cache` (see `fetch_strava_tracks` above), otherwise they are not checked, or are parsed
+  from an attached file, a different recording. `check` prints how many days were parsed from another source than
+  their key's. **Use the same `--strava-cache` for both runs.**
 - OSM data changes the result as well: run `check` on the old and on the new commit **with the same OSM data**, and
   compare the two.
 - The file shows where someone skied. It stays on your machine, outside the project (the command insists) and

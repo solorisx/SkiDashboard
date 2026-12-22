@@ -102,28 +102,32 @@ def read_entries(path):
 
 
 def check_entry(user_id, entry_key, strava_cache=None):
-    """``(activity id, figures, reason)``: re-parse one entry's activity and roll it back."""
+    """``(activity id, figures, reason, provider parsed from)``: re-parse one entry's activity and roll it back."""
     activity = None
     try:
         activity = find_activity(user_id, entry_key)
         if activity is None:
-            return None, None, ACTIVITY_GONE
+            return None, None, ACTIVITY_GONE, None
         result = {"track": "", "status": "skipped", "reason": ""}
         reparse = choose_track(activity, result, strava_cache, force=True)
         if reparse is None:
-            return activity.pk, None, ERROR if result["status"] == "error" else NO_TRACK
+            return activity.pk, None, ERROR if result["status"] == "error" else NO_TRACK, None
         with transaction.atomic():
             reparse()
             figures = stored_rides(activity.pk)
             transaction.set_rollback(True)
-        return activity.pk, figures, ""
+        provider = "strava" if result["track"] == "strava_cache" else "file"
+        return activity.pk, figures, "", provider
     except Exception:
         # No message: it can quote coordinates, names or addresses
-        return activity and activity.pk, None, ERROR
+        return activity and activity.pk, None, ERROR, None
 
 
 def _percent(part, whole):
-    return f"{100 * part / whole:.1f}%" if whole else "n/a"
+    """One decimal, rounded down so that only a full match reads 100%, with the counts behind it."""
+    if not whole:
+        return "n/a (0/0)"
+    return f"{1000 * part // whole / 10:.1f}% ({part}/{whole})"
 
 
 def agreement(pairs, kind):
@@ -166,12 +170,12 @@ class Command(BaseCommand):
         user_id, days = options["user"], parse_days(options["days"])
         entries = read_entries(path) if path.exists() else {}
 
-        # Activity id -> (activity, its key in the file or for it, whether an existing entry may be overwritten)
+        # Key -> (activity, whether an existing entry may be overwritten). An activity can have two entries.
         todo = {}
         for key in entries:
             activity = find_activity(user_id, key)
             if activity is not None and activity.manually_modified:
-                todo[activity.pk] = (activity, key, True)
+                todo[key] = (activity, True)
         no_source = 0
         if days:
             activities = Activity.objects.filter(user_id=user_id).select_related("user__userprofile").order_by("pk")
@@ -182,13 +186,13 @@ class Command(BaseCommand):
                 if not keys:
                     no_source += 1
                     continue
-                key = next((key for key in keys if key in entries), keys[0])
                 overwrite = options["replace"] or activity.manually_modified
-                todo[activity.pk] = (activity, key, overwrite)
+                for key in [key for key in keys if key in entries] or keys[:1]:
+                    todo[key] = (activity, overwrite)
 
         counts = Counter()
         now = timezone.now().isoformat(timespec="seconds")
-        for activity, key, overwrite in todo.values():
+        for key, (activity, overwrite) in todo.items():
             rides = stored_rides(activity.pk)
             old = entries.get(key)
             if old is not None and (not overwrite or all(old[field] == rides[field] for field in CONTENT)):
@@ -219,23 +223,34 @@ class Command(BaseCommand):
         entries = read_entries(path)
 
         compared, changed, skipped = [], [], Counter()
-        for number, (key, entry) in enumerate(entries.items(), 1):
+        seen, duplicates, other_source = set(), 0, 0
+        # Latest first: of two entries for one activity, the one verified last counts
+        latest = sorted(entries.items(), key=lambda item: str(item[1].get("verified_on")), reverse=True)
+        for number, (key, entry) in enumerate(latest, 1):
             with _isolated():
-                activity_id, figures, reason = check_entry(options["user"], key, strava_cache)
-            if reason:
+                activity_id, figures, reason, provider = check_entry(options["user"], key, strava_cache)
+            if activity_id in seen:
+                duplicates += 1
+            elif reason:
                 skipped[reason] += 1
             else:
                 compared.append((entry, figures))
+                other_source += provider != key.partition(":")[0]
                 if _changed(entry, figures):
                     changed.append(activity_id)
+            if activity_id is not None:
+                seen.add(activity_id)
             if number % 50 == 0:
                 self.stdout.write(f"{number}/{len(entries)}")
 
         reasons = ", ".join(f"{reason}: {skipped[reason]}" for reason in (ACTIVITY_GONE, NO_TRACK, ERROR))
         self.stdout.write(
-            f"{len(entries)} day(s): unchanged {len(compared) - len(changed)}, changed {len(changed)}, "
+            f"{len(entries) - duplicates} day(s): unchanged {len(compared) - len(changed)}, changed {len(changed)}, "
             f"not checked {sum(skipped.values())} ({reasons})"
         )
+        self.stdout.write(f"Parsed from another source than their key's: {other_source} day(s)")
+        if duplicates:
+            self.stdout.write(f"Further entries of a day already counted: {duplicates}")
         chains = [(entry, new) for entry, new in compared if entry["chain"]]
         for title, pairs in (("Checked days", compared), ("Chain days", chains)):
             self.stdout.write(f"{title} ({len(pairs)}):")
