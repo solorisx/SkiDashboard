@@ -1,6 +1,6 @@
 # ADR-0003: UI design direction
 
-- **Status:** Accepted; superseded by [ADR-0012](0012-frontend-rebuild.md) once that ADR is Accepted
+- **Status:** Superseded by [ADR-0012](0012-frontend-rebuild.md)
 - **Date:** 2026-12-21
 - **Milestone:** 2.0 · P5
 - **Issues:** solorisx/slopelog-planning#48, #49, #50
