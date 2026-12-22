@@ -3,6 +3,7 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
 from django.db import connection
@@ -13,7 +14,7 @@ from activities.ingest import files, uploads
 from activities.ingest.uploads import import_upload, store_upload
 from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import ensure_source, find_overlapping_activity
-from activities.tasks import import_uploaded_file_task
+from activities.tasks import import_uploaded_file_task, reprocess_uploaded_activity_task
 
 from . import fit_builder as fb
 
@@ -312,6 +313,76 @@ class ImportUploadTests(UploadTestCase):
             import_upload(upload.pk)
 
         self.assert_failed(upload, uploads.MSG_IMPORT_FAILED)
+
+    def test_upload_tasks_have_time_limits(self):
+        for task in (import_uploaded_file_task, reprocess_uploaded_activity_task):
+            self.assertEqual((task.soft_time_limit, task.time_limit), (180, 240), task.name)
+
+    def test_parser_time_limit(self):
+        upload = self.store().upload
+
+        with patch.object(uploads, "parse_activity_file", side_effect=SoftTimeLimitExceeded()):
+            with self.assertNoLogs(uploads.logger, "ERROR"):
+                import_upload(upload.pk)
+
+        self.assert_failed(upload, uploads.MSG_TOO_SLOW)
+
+    def test_processing_time_limit_rolls_back(self):
+        def process(user, track):
+            fake_process_track(user, track)
+            raise SoftTimeLimitExceeded()
+
+        self.patch_process_track(side_effect=process)
+        upload = self.store().upload
+
+        import_upload(upload.pk)
+
+        self.assert_failed(upload, uploads.MSG_TOO_SLOW)
+        self.assertEqual((Activity.objects.count(), ActivitySource.objects.count()), (0, 0))
+
+    def test_parse_runs_outside_the_transaction(self):
+        self.patch_process_track()
+        upload = self.store().upload
+        baseline = len(connection.atomic_blocks)
+        depths = []
+
+        def parse(data):
+            depths.append(len(connection.atomic_blocks))
+            return files.parse_activity_file(data)
+
+        with patch.object(uploads, "parse_activity_file", side_effect=parse):
+            import_upload(upload.pk)
+
+        self.assertEqual(depths, [baseline])
+
+    def test_row_failed_while_parsing_is_left_alone(self):
+        process = self.patch_process_track()
+        upload = self.store().upload
+
+        def parse(data):
+            UploadedFile.objects.filter(pk=upload.pk).update(status="failed", error=uploads.MSG_STALE, data=b"")
+            return files.parse_activity_file(data)
+
+        with patch.object(uploads, "parse_activity_file", side_effect=parse):
+            import_upload(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual((upload.status, upload.error), ("failed", uploads.MSG_STALE))
+        process.assert_not_called()
+
+    def test_reprocess_time_limit(self):
+        upload = self.store().upload
+        import_upload(upload.pk)
+        activity = Activity.objects.get()
+        before = Activity.objects.filter(pk=activity.pk).values().get()
+        logger = reprocess_uploaded_activity_task.__module__
+
+        with patch("activities.reprocess.process_track", side_effect=SoftTimeLimitExceeded()):
+            with self.assertLogs(logger, "WARNING") as logs:
+                reprocess_uploaded_activity_task(activity.pk)
+
+        self.assertEqual(logs.output, [f"WARNING:{logger}:Reprocess of activity {activity.pk} took too long"])
+        self.assertEqual(Activity.objects.filter(pk=activity.pk).values().get(), before)
 
     def test_cascades(self):
         self.patch_process_track()

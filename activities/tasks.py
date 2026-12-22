@@ -1,5 +1,6 @@
 # tasks.py
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
 from .ingest.uploads import import_upload
@@ -30,6 +31,9 @@ def iter_strava_users():
     user_ids = strava_accounts.values_list("user_id", flat=True)
     return User.objects.filter(id__in=user_ids)
 
+
+UPLOAD_SOFT_TIME_LIMIT = 180  # seconds
+UPLOAD_TIME_LIMIT = 240  # the gap leaves time to roll back and mark the upload failed
 
 # Beat fires scheduled_strava_sync every settings.STRAVA_SYNC_TICK_SECONDS; the interval itself comes from
 # StravaSyncSettings and is rounded up to whole ticks. A sweep then counts as due half a tick early, so e.g. a
@@ -488,15 +492,17 @@ def _update_strava_description(activity_id):
         logger.info(f"Strava description update skipped or failed for activity {activity_id}")
 
 
-@shared_task
+@shared_task(soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
 def import_uploaded_file_task(upload_id):
     import_upload(upload_id)
 
 
-@shared_task(ignore_result=True)
+@shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
 def reprocess_uploaded_activity_task(activity_id, force=False):
     try:
         reprocess_from_upload(activity_id, force)
+    except SoftTimeLimitExceeded:
+        logger.warning("Reprocess of activity %s took too long", activity_id)
     except Exception:
         # Caught outside the transaction, which has rolled back by now. No retry.
         logger.error("Reprocess of activity %s failed", activity_id)
