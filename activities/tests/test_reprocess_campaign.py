@@ -11,6 +11,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from stravalib.exc import Fault
 
@@ -20,6 +21,7 @@ from activities.models import Activity, Lap, StravaSyncSettings
 from activities.sources import ensure_source
 from core.models import UserProfile
 
+from .test_reprocess_upload import ReprocessTestCase
 from .regression.resort import build_resort
 from .regression.test_parser_regression import _strava_import
 from .regression.tracks import day
@@ -175,6 +177,7 @@ class StepTests(CampaignTestCase):
 
         strava = [activity.pk for activity in (never, before_rollout, without_source_row, during_rollout)]
         self.assertEqual(self.queued(), (strava, [stored_file.pk]))
+        self.files.assert_called_once_with(stored_file.pk, notify_admin=False)
         self.assertEqual([call.kwargs["countdown"] for call in self.strava.call_args_list], [0, 60, 120, 180])
         self.steps.assert_called_once_with(countdown=240)
 
@@ -398,3 +401,39 @@ class StravaReprocessTests(CampaignTestCase):
         campaign.step()
         self.assertTrue(cache.get(campaign.DONE_KEY))
         self.assertEqual(self.queued()[0], [activity.pk])
+
+
+@override_settings(CACHES=LOCMEM, DEBUG=False)
+class FileReprocessTests(ReprocessTestCase):
+    """The parser's admin email when an activity is reprocessed from its stored file."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("activities.activity_parser.ActivityParserConfig.ADMIN_EMAIL", new="admin@example.com")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.activity = self.make_file_activity()
+        mail.outbox.clear()
+
+    def reprocess(self, trigger):
+        """Run the task with the arguments ``trigger`` queued it with."""
+        run = tasks.reprocess_uploaded_activity_task
+        with patch.object(run, "delay", side_effect=lambda *args, **kwargs: run(*args, **kwargs)) as queue:
+            trigger()
+        queue.assert_called_once()
+        self.activity.refresh_from_db()
+        self.assertEqual(self.activity.version, 2)
+
+    def test_the_campaign_sends_none(self):
+        applied = timezone.now() - timedelta(hours=1)
+        MigrationRecorder.Migration.objects.filter(app="activities", name=campaign.MIGRATION).update(applied=applied)
+        StravaSyncSettings.objects.create(enable_scheduled_sync=True)
+        with patch("activities.tasks.reprocess_campaign_step_task.apply_async"):
+            self.reprocess(campaign.step)
+
+        self.assertEqual(mail.outbox, [])
+
+    def test_a_user_still_causes_one(self):
+        self.reprocess(lambda: self.client.post(reverse("reprocess_activity", args=[self.activity.pk])))
+
+        self.assertEqual([message.to for message in mail.outbox], [["admin@example.com"]])

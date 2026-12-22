@@ -127,7 +127,7 @@ def _dispatch(batch) -> int:
             )
             strava += 1
         elif provider == ActivitySource.Provider.FILE:
-            reprocess_uploaded_activity_task.delay(activity.pk)
+            reprocess_uploaded_activity_task.delay(activity.pk, notify_admin=False)
             files += 1
     logger.info(
         "Reprocess campaign: queued strava=%s file=%s, skipped=%s, up to activity %s",

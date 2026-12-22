@@ -592,9 +592,9 @@ def import_uploaded_file_task(upload_id):
 
 
 @shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
-def reprocess_uploaded_activity_task(activity_id, force=False):
+def reprocess_uploaded_activity_task(activity_id, force=False, *, notify_admin=True):
     try:
-        reprocess_from_upload(activity_id, force)
+        reprocess_from_upload(activity_id, force, notify_admin=notify_admin)
     except SoftTimeLimitExceeded:
         logger.warning("Reprocess of activity %s took too long", activity_id)
     except Exception:

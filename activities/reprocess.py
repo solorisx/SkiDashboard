@@ -50,7 +50,7 @@ def load_stored_track(activity: Activity, canonical_only: bool = True) -> Tuple[
     return parse_activity_file(raw), ""
 
 
-def reprocess_from_upload(activity_id: int, force: bool = False) -> None:
+def reprocess_from_upload(activity_id: int, force: bool = False, *, notify_admin: bool = True) -> None:
     """Rebuild an activity from the stored file of its canonical ``file`` source.
 
     Errors from parsing or processing propagate, so the transaction is rolled back as a whole.
@@ -66,4 +66,4 @@ def reprocess_from_upload(activity_id: int, force: bool = False) -> None:
             logger.warning("Reprocess: no usable stored file for activity %s (%s)", activity_id, reason)
             return
 
-        process_track(activity.user, track, activity=activity, force=force, notify=False)
+        process_track(activity.user, track, activity=activity, force=force, notify=False, notify_admin=notify_admin)

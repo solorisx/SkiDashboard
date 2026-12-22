@@ -2294,11 +2294,16 @@ def process_track(
     final: bool = True,
     force: bool = False,
     notify: Optional[bool] = None,
+    *,
+    notify_admin: bool = True,
 ) -> Activity:
-    """Build or reprocess an activity from a Track; see ``ActivityParser.process_track``."""
+    """Build or reprocess an activity from a Track; see ``ActivityParser.process_track``.
+
+    ``notify_admin=False`` skips the admin's performance email, which a run that is not ``final`` never sends.
+    """
     parser = ActivityParser()
     result = parser.process_track(user, track, activity=activity, final=final, force=force, notify=notify)
-    parser.log_performance_summary(notify_admin=final)
+    parser.log_performance_summary(notify_admin=final and notify_admin)
     return result
 
 
