@@ -332,6 +332,39 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
 8. Delete everything: `docker compose down -v`, then the clone (including `pgdata/`, which may need `sudo`),
    the dump file and `~/slopelog-compare` (it includes the Strava cache). Share only aggregate figures, never the CSV.
 
+### Baseline of Checked Days (`baseline`)
+
+Days you have checked by eye, frozen in a file. After a parser change, one command says how many of them changed and
+how well lifts and pistes still agree. It runs in a shell on the scrubbed production copy (steps 1–3 above).
+
+```bash
+python3 manage.py baseline freeze <file> --user ID [--days D|D..D ...] [--replace]
+python3 manage.py baseline check <file> --user ID [--strava-cache DIR] [--aggregate]
+```
+
+- **Take the dump before a promotion that reprocesses**, and freeze from it: reprocessing replaces the stored rides
+  you checked.
+- `freeze` adds the stored rides of the activities on those local dates. Existing entries stay, except that every
+  manually modified day is refreshed, also without `--days`: correct a wrong day in the app, take a new dump and run
+  `freeze` again. `--replace` also overwrites the other entries of the given days.
+- Entries are keyed by source (`strava:<id>` or `file:<sha256>`), so they survive reprocessing, restores and new
+  activity ids.
+- `check` re-parses every entry, rolled back, corrected days included. It prints unchanged, changed and not checked
+  days, precision and recall for lifts and pistes, and the same for days with two lifts in a row and no piste between.
+  Read "not checked" too: those days say nothing about the parser. `--aggregate` leaves out the changed activity ids.
+- Strava days need `--strava-cache` (see `fetch_strava_tracks` above), otherwise they are not checked.
+- OSM data changes the result as well: run `check` on the old and on the new commit **with the same OSM data**, and
+  compare the two.
+- The file shows where someone skied. It stays on your machine, outside the project (the command insists) and
+  **outside `~/slopelog-compare`**, which step 8 deletes. Step 8 also deletes the Strava cache there: keep it for
+  later checks, or fetch it again. With Docker, mount the baseline's own directory:
+  ```bash
+  mkdir -p -m 700 ~/slopelog-baseline
+  docker compose run --rm --user "$(id -u):$(id -g)" -v "$HOME/slopelog-baseline:/baseline" \
+      -v "$HOME/slopelog-compare:/compare" web \
+      python3 manage.py baseline check /baseline/days.json --user <id> --strava-cache /compare/strava
+  ```
+
 ### Measure Import Cost (`measure_import_cost`)
 
 Prints what imported activities take up: table and database sizes, stored bytes, track points and parse time per
