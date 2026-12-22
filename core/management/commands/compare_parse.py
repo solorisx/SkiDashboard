@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import requests
 from celery.app.task import Task
 from django.conf import settings
 from django.core import mail
@@ -52,13 +53,17 @@ def _blocked(*args, **kwargs):
 
 @contextlib.contextmanager
 def _isolated():
-    """No tasks, no Strava, no real email, and nothing printed or logged: the parser logs personal data."""
+    """No tasks, no HTTP, no real email, and nothing printed or logged: the parser logs personal data."""
     previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
         with (
             patch.object(Task, "apply_async", _blocked),
             patch("activities.strava_interface._client", _blocked),
+            # Pricing an area without a country looks it up online; that lookup swallows errors, so skip it
+            patch("osm.models.get_country_code", return_value=None),
+            # Anything else that tries HTTP fails into an error row
+            patch.object(requests.Session, "request", _blocked),
             override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"),
             warnings.catch_warnings(),
             open(os.devnull, "w") as devnull,

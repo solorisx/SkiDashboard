@@ -309,7 +309,8 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
 ### Download OSM Data
 
 ```bash
-python3 manage.py download_osm <ski_area_id>
+python3 manage.py download_osm                   # worldwide piste extract, into the current directory
+python3 manage.py parse planet_pistes-osmium.osm
 ```
 
 ### Update Piste Segments

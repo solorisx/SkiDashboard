@@ -12,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import requests
 from django.conf import settings
 from django.core import mail
 from django.core.cache import cache
@@ -28,6 +29,8 @@ from activities.tests.regression.resort import build_resort
 from activities.tests.regression.tracks import day
 from activities.tests.test_ingest_uploads import UploadTestCase, User, make_activity
 from core.models import UserProfile
+from cost.models import TicketPrice
+from osm.models import SkiArea
 
 FIGURES = (
     "laps",
@@ -264,14 +267,35 @@ class SafetyTests(CompareParseTestCase):
             rows, _ = self.run_compare()
         self.assertEqual(rows[activity.pk]["status"], "ok")
 
-    def test_tasks_and_strava_are_blocked(self):
+    def test_pricing_an_area_without_a_country_stays_offline(self):
+        activity = self.import_day()
+        SkiArea.objects.update(country=None)
+        self.assertFalse(TicketPrice.objects.exists())
+
+        # Spies below the command's own guard: the country lookup swallows errors, so a row can be ok anyway
+        with (
+            patch.object(requests.adapters.HTTPAdapter, "send", side_effect=AssertionError("network used")) as send,
+            patch.object(socket.socket, "connect", side_effect=AssertionError("network used")) as connect,
+        ):
+            rows, _ = self.run_compare()
+
+        send.assert_not_called()
+        connect.assert_not_called()
+        self.assertEqual(rows[activity.pk]["status"], "ok")
+
+    def test_tasks_strava_and_http_are_blocked(self):
         self.import_day()
         calls = {
             "task": lambda *args, **kwargs: reprocess_uploaded_activity_task.delay(1),
             "strava": lambda *args, **kwargs: strava_interface._client(),
+            "http": lambda *args, **kwargs: requests.get("http://example.invalid", timeout=1),
         }
         for name, call in calls.items():
-            with self.subTest(name), patch.object(ActivityParser, "assign_cost", call):
+            with (
+                self.subTest(name),
+                patch.object(ActivityParser, "assign_cost", call),
+                patch.object(requests.adapters.HTTPAdapter, "send", side_effect=AssertionError("network used")),
+            ):
                 rows, summary = self.run_compare()
                 self.assertEqual(summary["error_types"], {"SideEffectBlocked": 1})
 
