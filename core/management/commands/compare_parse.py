@@ -27,6 +27,7 @@ from django.test import override_settings
 from activities.activity_parser import ActivityParser
 from activities.models import Activity, ActivityPisteSegment, ActivitySource, Lap, LiftRide, PisteRide
 from activities.reprocess import NO_STORED_FILE, load_stored_track, reprocess_provider
+from activities.sport_types import is_imported_type
 from activities.strava_cache import cache_path, is_inside_project, load_payload
 from osm.models import Aerialway, Piste
 
@@ -136,7 +137,7 @@ def choose_track(activity, result, strava_cache=None, force=False):
         if detail.id != int(activity.strava_id):
             result.update(status="error", reason="strava_cache_mismatch")
             return None
-        if not detail.type == "AlpineSki":
+        if not is_imported_type(detail.type):
             result["reason"] = "not_alpine_ski"
             return None
         return partial(_reparse_strava, activity, detail, streams)

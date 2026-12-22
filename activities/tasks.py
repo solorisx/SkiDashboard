@@ -7,6 +7,7 @@ from .ingest import bulk
 from .ingest.uploads import import_upload
 from .models import Activity, ActivitySource, StravaSyncSettings
 from .reprocess import reprocess_from_upload
+from .sport_types import is_imported_type
 from .sources import (
     delete_strava_import,
     find_strava_import,
@@ -195,8 +196,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
         detail = load_activity(user, activity_id)
         streams = None
         if detail:  # without one the parser raises
-            if detail.type != "AlpineSki":
-                logger.warning(f"Strava activity {activity_id} is not an AlpineSki activity.")
+            if not is_imported_type(detail.type):
+                logger.warning(f"Strava activity {activity_id} is not a ski or snowboard activity.")
                 return
             streams = load_activity_streams(user, activity_id)
         # One lock for the check and the import, so a delete in between cannot be undone
@@ -253,7 +254,7 @@ def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
 
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
 def remove_non_ski_activity_task(self, user_id, activity_id, _deferrals=0):
-    """Delete a user's activity after confirming with Strava that it is gone or no longer AlpineSki."""
+    """Delete a user's activity after confirming with Strava that it is gone or no longer ski or snowboard."""
     from stravalib.exc import ObjectNotFound
 
     def body():
@@ -262,13 +263,13 @@ def remove_non_ski_activity_task(self, user_id, activity_id, _deferrals=0):
             activity = load_activity(user, activity_id)
         except ObjectNotFound:
             activity = None
-        if activity is None or activity.type != "AlpineSki":
+        if activity is None or not is_imported_type(activity.type):
             deleted = delete_strava_import(user, activity_id)
             logger.info(
-                f"Deleted activity {activity_id} of user {user_id}: no longer a ski activity on Strava ({deleted} rows)."
+                f"Deleted activity {activity_id} of user {user_id}: no longer ski or snowboard on Strava ({deleted} rows)."
             )
             return
-        logger.info(f"Keeping activity {activity_id} of user {user_id}: still a ski activity on Strava.")
+        logger.info(f"Keeping activity {activity_id} of user {user_id}: still ski or snowboard on Strava.")
 
     kwargs = {"user_id": user_id, "activity_id": activity_id}
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava type check of activity {activity_id}")
@@ -397,7 +398,7 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
             _fail_sync(user.id, exc)
         raise
 
-    listed_ids = [activity.id for activity in activities if activity.type == "AlpineSki"]
+    listed_ids = [activity.id for activity in activities if is_imported_type(activity.type)]
     skipped = {"not_ski": len(activities) - len(listed_ids), "deleted": 0, "already_imported": 0}
     ignored = ignored_external_ids(user, ActivitySource.Provider.STRAVA)
     imported = find_strava_imports(user, listed_ids)
