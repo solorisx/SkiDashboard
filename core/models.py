@@ -91,18 +91,6 @@ class UserProfile(models.Model):
 
         return self.is_premium and (self.premium_expires_at is None or self.premium_expires_at > timezone.now())
 
-    def get_season_start_date(self, year):
-        """Get season start date for a given year using user's preferences."""
-        from datetime import datetime
-
-        return datetime(year, self.season_start_month, self.season_start_day)
-
-    def get_season_end_date(self, year):
-        """Get season end date for a given year using user's preferences."""
-        from datetime import timedelta
-
-        return self.get_season_start_date(year + 1) - timedelta(days=1)
-
     def __str__(self):
         return f"Profile for {self.user.username}"
 

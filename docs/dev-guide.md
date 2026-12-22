@@ -76,8 +76,7 @@ SkiDashboard/
 │   ├── models.py               # Activity, Lap, Record, LiftRide, PisteRide,
 │   │                           #   Badge, ActivityBadge, Trip, StravaSyncSettings,
 │   │                           #   ActivityParserProfile, ActivityPisteSegment
-│   ├── activity_parser.py      # GPS track analysis (~1700 lines)
-│   ├── segment_matcher.py      # Piste segment matching logic
+│   ├── activity_parser.py      # GPS track analysis, lift and piste (segment) matching (~1700 lines)
 │   ├── strava_interface.py     # Strava API client
 │   ├── batch.py                # Batch activity processing
 │   ├── badges.py               # Badge assignment logic
@@ -86,9 +85,6 @@ SkiDashboard/
 │   ├── signals.py              # Cache invalidation signals
 │   ├── tasks.py                # Async Strava sync tasks
 │   ├── forms.py
-│   ├── services/
-│   │   ├── statistics.py       # Statistics services
-│   │   └── strava.py           # Strava service helpers
 │   ├── utils/
 │   │   ├── completeness.py     # Ski area completeness calculations
 │   │   ├── data_processing.py  # Data transformation utilities
