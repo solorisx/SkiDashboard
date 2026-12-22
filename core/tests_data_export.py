@@ -23,6 +23,7 @@ from activities.models import (
     Badge,
     IgnoredSource,
     PisteRide,
+    RideCorrection,
     Trip,
     UploadedFile,
 )
@@ -77,6 +78,9 @@ def make_full_activity(user, world, number, when=WHEN, name="Ski day", trip=None
     PisteRide.objects.create(lap=lap, piste=world["piste"], timestamp=when)
     ActivityBadge.objects.create(activity=activity, badge=world["badge"], achieved_on=when)
     ActivitySource.objects.create(activity=activity, user=user, provider="strava", external_id=str(number))
+    RideCorrection.objects.create(
+        activity=activity, kind="lift_delete", ride_id=number, before={"lap_index": number}, activity_version=1
+    )
     return activity
 
 
@@ -205,9 +209,11 @@ class ExportContentTests(TestCase):
                     "sources",
                     "badges",
                     "laps",
+                    "corrections",
                 },
             ),
             (activity["ski_area"], A),
+            (activity["corrections"][0], {"kind", "created_at", "before", "after"}),
             (activity["cost"], {"amount", "currency"}),
             (activity["sources"][0], {"provider", "external_id"}),
             (activity["badges"][0], {"natural_key", "name", "achieved_on"}),
@@ -251,6 +257,7 @@ class ExportContentTests(TestCase):
 
     def test_only_own_rows(self):
         data = self.data()
+        self.assertEqual([c["before"] for c in data["activities"][0]["corrections"]], [{"lap_index": 1}])
         for section in ("activities", "trips", "ticket_prices", "ignored_sources", "uploads"):
             with self.subTest(section=section):
                 self.assertEqual(len(data[section]), 1)

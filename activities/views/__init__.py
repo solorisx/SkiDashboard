@@ -55,6 +55,8 @@ from .admin_profiling import (
     activity_profiling_detail,
 )
 
+from .admin_corrections import corrections_csv
+
 from .insights import (
     activity_insights,
     generate_season_share_image_view,
@@ -131,6 +133,7 @@ __all__ = [
     # Admin profiling views
     "activity_profiling_dashboard",
     "activity_profiling_detail",
+    "corrections_csv",
     # Insights views
     "activity_insights",
     "generate_season_share_image_view",
