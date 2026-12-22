@@ -175,17 +175,14 @@ def summary_email_unsubscribe(request, token):
     user_id = read_token(token)
     profiles = UserProfile.objects.filter(user_id=user_id)
     if request.method not in ("GET", "HEAD", "POST"):
-        response = HttpResponseNotAllowed(["GET", "HEAD", "POST"])
+        return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
     elif user_id is None or not profiles.exists():
-        response = render(request, "404.html", status=404)
+        return render(request, "404.html", status=404)
     elif request.method == "POST":
         profiles.update(opt_in_summary_email=False)
         return render(request, "emails/unsubscribe_done.html")
     else:
         return render(request, "emails/unsubscribe.html")
-    # django.request would log the path, which holds the token
-    response._has_been_logged = True
-    return response
 
 
 @login_required

@@ -3,17 +3,19 @@
 Assertions on secrets (address, token) use ``assertTrue``/``assertFalse`` so a failure never prints them.
 """
 
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
 from django.core import mail, signing
-from django.test import Client, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from activities.activity_parser import ActivityParser
 from activities.models import Activity
+from core.logging_filters import RedactSecretsFilter
 from core.models import UserProfile
 from core.unsubscribe import make_token, read_token
 
@@ -73,17 +75,79 @@ class UnsubscribeViewTests(TestCase):
         self.assertEqual(self.client.post(self.url()).status_code, 200)
         self.assertFalse(opted_in(self.user))
 
-    def test_invalid_token_and_unknown_user_are_404_and_not_logged(self):
+    def assertRedacted(self, logs, tokens):
+        """The records, as the console handler writes them, show the placeholder and none of the tokens."""
+        handler = logging.getLogger("django").handlers[0]
+        for record in logs.records:
+            handler.filter(record)
+            output = handler.format(record)
+            self.assertTrue("/email/unsubscribe/[redacted]" in output, "path not redacted")
+            self.assertFalse(any(token in output for token in tokens), "token in log output")
+
+    def test_invalid_token_and_unknown_user_are_404_and_logged_redacted(self):
         for name, token in {"invalid": "garbage", "unknown user": make_token(self.user.id + 1000)}.items():
             for method in (self.client.get, self.client.post):
-                with self.subTest(name, method=method.__name__), self.assertNoLogs("django.request"):
+                with self.subTest(name, method=method.__name__), self.assertLogs("django.request") as logs:
                     self.assertTrue(method(self.url(token)).status_code == 404)
+                self.assertRedacted(logs, [token])
         self.assertTrue(opted_in(self.user))
 
-    def test_other_methods_are_rejected_and_not_logged(self):
-        with self.assertNoLogs("django.request"):
-            self.assertEqual(self.client.put(self.url()).status_code, 405)
+    def test_other_methods_are_rejected_and_logged_redacted(self):
+        with self.assertLogs("django.request") as logs:
+            self.assertTrue(self.client.put(self.url()).status_code == 405)
+        self.assertRedacted(logs, [make_token(self.user.id)])
         self.assertTrue(opted_in(self.user))
+
+    @override_settings(REQUEST_BODY_MAX_BYTES=10)
+    def test_oversized_body_is_logged_redacted(self):
+        with self.assertLogs("core.middleware") as logs:
+            response = self.client.post(self.url(), "x" * 11, content_type="text/plain")
+        self.assertTrue(response.status_code == 413)
+        self.assertRedacted(logs, [make_token(self.user.id)])
+
+
+class LogRedactionTests(SimpleTestCase):
+    def redact(self, msg, *args):
+        record = logging.LogRecord("django.request", logging.WARNING, __file__, 1, msg, args, None)
+        RedactSecretsFilter().filter(record)
+        return record.getMessage()
+
+    @override_settings(
+        STRAVA_WEBHOOK_PATH_TOKEN="",
+        STRAVA_VERIFY_TOKEN="",
+        STRAVA_WEBHOOK_SIGNING_SECRET="",
+        BUYMEACOFFEE_WEBHOOK_SECRET="",
+    )
+    def test_token_segment_is_redacted_without_any_configured_secret(self):
+        # Made-up values, so a failure may print them
+        for path in (
+            "/email/unsubscribe/abc:def-_1/",
+            "/email/unsubscribe/abc:def-_1",
+            "/email/unsubscribe//abc:def-_1/",
+            "/email/unsubscribe/abc def'ghi/",
+            "/Email/Unsubscribe/abc:def-_1/",
+        ):
+            with self.subTest(path):
+                output = self.redact("Not Found: %s", path)
+                self.assertIn("[redacted]", output)
+                for piece in ("abc", "def", "ghi"):
+                    self.assertNotIn(piece, output)
+
+    def test_surrounding_text_is_kept(self):
+        # A truncated %r has no closing slash or quote
+        self.assertEqual(
+            self.redact("path=%s content_length=%r", "'/email/unsubscribe/abc", "11"),
+            "path='/email/unsubscribe/[redacted] content_length='11'",
+        )
+
+    def test_every_console_logger_has_the_filter(self):
+        for name in ("", "django", "core"):
+            with self.subTest(name):
+                handlers = logging.getLogger(name).handlers
+                self.assertTrue(handlers)
+                for handler in handlers:
+                    if type(handler) is logging.StreamHandler:
+                        self.assertTrue(any(isinstance(f, RedactSecretsFilter) for f in handler.filters))
 
 
 @override_settings(SITE_URL=SITE_URL, DEFAULT_FROM_EMAIL="from@example.test")

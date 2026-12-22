@@ -1,4 +1,5 @@
 import logging
+import re
 
 from django.conf import settings
 
@@ -9,23 +10,24 @@ _SECRET_SETTINGS = (
     "STRAVA_WEBHOOK_SIGNING_SECRET",
     "BUYMEACOFFEE_WEBHOOK_SECRET",
 )
+# The token segment of the summary email unsubscribe link. With a "/" after it, everything up to that "/" is the
+# token (a mangled link may hold spaces or quotes); without one, it ends at whitespace or a quote.
+_UNSUBSCRIBE_TOKEN = re.compile(r"""(/email/unsubscribe/+)(?:[^/\r\n]+(?=/)|[^/\s'"]+)""", re.IGNORECASE)
 
 
 class RedactSecretsFilter(logging.Filter):
-    """Replace configured webhook secrets in log messages with a placeholder.
+    """Replace configured webhook secrets and unsubscribe tokens in log messages with a placeholder.
 
     Settings are read on every call so the filter has no import-order dependency on ``LOGGING``.
     """
 
     def filter(self, record):
         secrets = [value for name in _SECRET_SETTINGS if (value := getattr(settings, name, ""))]
-        if not secrets:
-            return True
         try:
             message = record.getMessage()
         except Exception:
             return True
-        redacted = message
+        redacted = _UNSUBSCRIBE_TOKEN.sub(rf"\1{REDACTED}", message)
         for secret in secrets:
             redacted = redacted.replace(secret, REDACTED)
         if redacted != message:
