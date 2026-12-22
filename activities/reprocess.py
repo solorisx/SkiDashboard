@@ -10,7 +10,7 @@ from typing import Optional
 from django.db import transaction
 
 from activities.activity_parser import process_track
-from activities.ingest.files import MAX_FILE_BYTES, parse_gpx
+from activities.ingest.files import MAX_FILE_BYTES, parse_activity_file
 from activities.models import Activity, ActivitySource, UploadedFile
 
 logger = logging.getLogger(__name__)
@@ -56,4 +56,4 @@ def reprocess_from_upload(activity_id: int, force: bool = False) -> None:
             logger.warning("Reprocess: stored file %s does not match its source", upload.pk)
             return
 
-        process_track(activity.user, parse_gpx(raw), activity=activity, force=force, notify=False)
+        process_track(activity.user, parse_activity_file(raw), activity=activity, force=force, notify=False)
