@@ -53,6 +53,7 @@ SCHEDULED_SYNC_LOCK_KEY = "zz-strava-scheduled-sync-lock"
 SCHEDULED_SYNC_USER_STAGGER_SECONDS = 10
 # Re-scan this far back past the last sync so activities whose import failed are picked up again
 SYNC_RECONCILE_OVERLAP = timedelta(days=3)
+ACTIVE_SYNC_STATES = (sync_status.QUEUED, sync_status.LISTING, sync_status.IMPORTING, sync_status.WAITING)
 
 
 # A task that finds Strava usage high (or gets a 429) re-queues itself for the next window instead of calling Strava.
@@ -137,7 +138,9 @@ def run_scheduled_strava_sync(manual=False):
             queued = 0
             for user in iter_strava_users():
                 sync_user_activities_task.apply_async(
-                    args=(user.id,), countdown=queued * SCHEDULED_SYNC_USER_STAGGER_SECONDS
+                    args=(user.id,),
+                    kwargs={"scheduled": True},
+                    countdown=queued * SCHEDULED_SYNC_USER_STAGGER_SECONDS,
                 )
                 queued += 1
         except Exception as exc:
@@ -299,19 +302,22 @@ def handle_strava_deauthorization_task(self, user_id, owner_id, _deferrals=0, _e
 
 
 @shared_task
-def sync_user_activities_task(user_id, all=False, update=False):
-    parse_strava_activities_task.delay(user_id, all=all, update=update)
+def sync_user_activities_task(user_id, all=False, update=False, scheduled=False):
+    extra = {"scheduled": True} if scheduled else {}
+    parse_strava_activities_task.delay(user_id, all=all, update=update, **extra)
 
 
 @shared_task(bind=True, max_retries=None)
-def parse_strava_activities_task(self, user_id, all=False, update=False, _deferrals=0):
-    kwargs = {"user_id": user_id, "all": all, "update": update}
-    body = functools.partial(_list_and_queue_strava_activities, user_id, all, update)
-    on_defer = functools.partial(sync_status.waiting, user_id)
+def parse_strava_activities_task(self, user_id, all=False, update=False, scheduled=False, _deferrals=0):
+    flags = {"scheduled": True} if scheduled else {}
+    kwargs = {"user_id": user_id, "all": all, "update": update, **flags}
+    body = functools.partial(_list_and_queue_strava_activities, user_id, all, update, scheduled)
+    # A deferred sweep must not leave "waiting" behind: its retry would take that for a running sync
+    on_defer = None if scheduled else functools.partial(sync_status.waiting, user_id)
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava listing for user {user_id}", on_defer)
 
 
-def _list_and_queue_strava_activities(user_id, all, update):
+def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
     from django.conf import settings as django_settings
 
     user = User.objects.get(id=user_id)
@@ -328,21 +334,27 @@ def _list_and_queue_strava_activities(user_id, all, update):
         else:
             after = datetime.now() - timedelta(days=90)
 
-    sync_status.start(user.id, sync_status.LISTING)
+    # A scheduled sweep imports silently while another sync is showing its progress
+    report = not (scheduled and sync_status.get(user.id)["state"] in ACTIVE_SYNC_STATES)
+    if report:
+        sync_status.start(user.id, sync_status.LISTING)
     # The listing is lazy: if Strava answers 429 part-way, the retry starts again at page 1. That is accepted, as
     # the scan is bounded by `after`.
     try:
         activities = load_activities(user, after=after)
     except ValueError:  # no linked account or token
-        sync_status.fail(user.id, sync_status.NOT_CONNECTED)
+        if report:
+            sync_status.fail(user.id, sync_status.NOT_CONNECTED)
         raise
     except Exception as exc:
-        _fail_sync(user.id, exc)
+        if report:
+            _fail_sync(user.id, exc)
         raise
     try:
         activities = list(activities)
     except Exception as exc:  # a ValueError here is bad data from Strava, not a missing account
-        _fail_sync(user.id, exc)
+        if report:
+            _fail_sync(user.id, exc)
         raise
 
     listed_ids = [activity.id for activity in activities if activity.type == "AlpineSki"]
@@ -371,12 +383,15 @@ def _list_and_queue_strava_activities(user_id, all, update):
         activity_ids.append(activity_id)
 
     # Before the drain is queued, so that no import can finish ahead of the total
-    sync_status.listed(user.id, len(activity_ids), skipped)
+    if report:
+        sync_status.listed(user.id, len(activity_ids), skipped)
     if activity_ids:
+        extra = {} if report else {"track": False}
         try:
-            drain_strava_sync_task.delay(user.id, activity_ids, update)
+            drain_strava_sync_task.delay(user.id, activity_ids, update, **extra)
         except Exception as exc:
-            _fail_sync(user.id, exc)
+            if report:
+                _fail_sync(user.id, exc)
             raise
 
     UserProfile.objects.filter(user=user).update(last_strava_sync=timezone.now())
@@ -392,9 +407,11 @@ def _fail_sync(user_id, exc):
 
 
 @shared_task(bind=True, max_retries=None)
-def drain_strava_sync_task(self, user_id, activity_ids, update=False, _deferrals=0):
+def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True, _deferrals=0):
     """Queue the imports of one sync a minute apart, so a long history can't burst Strava's rate limit."""
     from django.conf import settings as django_settings
+
+    flags = {} if track else {"track": False}
 
     def body():
         ids = list(activity_ids)
@@ -406,22 +423,25 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, _deferrals
         ):
             ids.pop(0)
         popped = len(activity_ids) - len(ids)
-        if popped:
+        if popped and track:
             sync_status.advance(user_id, ok=popped)
         if not ids:
             return
         try:
-            sync_strava_activity_task.delay(user_id, ids[0], update, track=True)
+            sync_strava_activity_task.delay(user_id, ids[0], update, track=track)
         except Exception as e:
             logger.warning(f"Could not queue Strava import of activity {ids[0]} for user {user_id}: {e}")
-            sync_status.advance(user_id, failed=1)
+            if track:
+                sync_status.advance(user_id, failed=1)
         if ids[1:]:
             drain_strava_sync_task.apply_async(
-                args=(user_id, ids[1:], update), countdown=django_settings.STRAVA_FANOUT_STAGGER_SECONDS
+                args=(user_id, ids[1:], update),
+                **({"kwargs": flags} if flags else {}),
+                countdown=django_settings.STRAVA_FANOUT_STAGGER_SECONDS,
             )
 
-    kwargs = {"user_id": user_id, "activity_ids": list(activity_ids), "update": update}
-    on_defer = functools.partial(sync_status.waiting, user_id)
+    kwargs = {"user_id": user_id, "activity_ids": list(activity_ids), "update": update, **flags}
+    on_defer = functools.partial(sync_status.waiting, user_id) if track else None
     label = f"Strava import queue for user {user_id}"
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
 
