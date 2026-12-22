@@ -2,15 +2,24 @@ import numpy as np
 from scipy.signal import find_peaks
 
 
-def get_turning_points(data, prominence=100):
-    """Find peaks and valleys in data using signal processing."""
-    peaks = find_peaks(data, prominence=100)
-    mirror = (np.array(data) * -1) + 10000  # only works for positive data
-    valleys = find_peaks(mirror, prominence=100)
+def get_turning_points(data, prominence):
+    """Find the peaks and valleys of ``data``, alternating, as (index, "peak" or "valley") tuples.
+
+    Neighbours of the same kind have no turning point of the other kind between them (equal maxima at a
+    summit, for example) and are merged: the highest peak, the latest of equals, since a run starts there;
+    the lowest valley, the earliest of equals, since a run ends there.
+    """
+    data = np.asarray(data)
+    candidates = sorted(
+        [(int(i), "peak") for i in find_peaks(data, prominence=prominence)[0]]
+        + [(int(i), "valley") for i in find_peaks(-data, prominence=prominence)[0]]
+    )
     result = []
-    for idx in peaks[0]:
-        result.append((idx, "peak"))
-    for idx in valleys[0]:
-        result.append((idx, "valley"))
-    result.sort(key=lambda x: x[0])
+    for index, kind in candidates:
+        if not result or result[-1][1] != kind:
+            result.append((index, kind))
+            continue
+        kept = data[result[-1][0]]
+        if (data[index] >= kept) if kind == "peak" else (data[index] < kept):
+            result[-1] = (index, kind)
     return result

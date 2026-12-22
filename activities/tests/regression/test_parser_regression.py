@@ -25,23 +25,21 @@ TOLERANCES = {"total_distance": 1.0, "total_descent": 1.0, "total_ascent": 1.0, 
 # Defects visible in today's expected results; they are written into the JSON files
 _NOISE = "#164: descent and ascent include raw altitude noise"
 _BUFFER = "#162: wide buffer counts pistes that were not skied"
-_TWIN_PEAK = "#163: two equal altitude maxima at a summit split off an extra lap"
 KNOWN = {
     "gondola_and_chair": [_BUFFER, _NOISE],
     "tbar_laps": [_BUFFER, _NOISE],
     "same_lift_twice": [_NOISE],
     "parallel_chairs": [
         "#161: Bravo West is ridden but Bravo East is reported (lift chosen by endpoints)",
-        _TWIN_PEAK + "; the two laps overlap and a third Bravo ride is counted",
         _BUFFER,
         _NOISE,
     ],
     "recording_gap": ["#161: the gondola ride before the gap is lost (lifts chosen by lap endpoints)", _BUFFER, _NOISE],
     "lift_without_stations": ["#161: a lift without stations is never found", _NOISE],
     "two_areas": [_NOISE],
-    "start_at_top": ["#163: first run lost", _NOISE],
-    "short_vertical_laps": ["#163: laps under 100 m vertical are dropped (configured prominence ignored)"],
-    "beside_lift_piste": [_TWIN_PEAK + "; the first run's lap has no lift ride", _BUFFER, _NOISE],
+    "start_at_top": ["#212: the first lap is given a gondola ride that was not recorded", _NOISE],
+    "short_vertical_laps": [_NOISE],
+    "beside_lift_piste": [_BUFFER, _NOISE],
     "mid_station": [_NOISE],
     "device_laps": [
         "#211: 1 km device laps are taken as ski laps, so the second gondola ride is missed and ascent counts lift climbs",
