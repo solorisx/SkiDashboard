@@ -1,0 +1,58 @@
+{
+  "known": [
+    "#162: wide buffer counts pistes that were not skied",
+    "#164: descent and ascent include raw altitude noise"
+  ],
+  "laps": [
+    {
+      "index": 1,
+      "start": 130,
+      "end": 212,
+      "lift_rides": [
+        {
+          "name": "Charlie T-Bar",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Charlie Liftline",
+        "Charlie Side"
+      ]
+    },
+    {
+      "index": 2,
+      "start": 312,
+      "end": 378,
+      "lift_rides": [
+        {
+          "name": "Charlie T-Bar",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Charlie Liftline",
+        "Charlie Side"
+      ]
+    },
+    {
+      "index": 3,
+      "start": 483,
+      "end": 578,
+      "lift_rides": [
+        {
+          "name": "Charlie T-Bar",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Charlie Liftline",
+        "Charlie Side"
+      ]
+    }
+  ],
+  "total_distance": 6904.5,
+  "total_descent": 820.9,
+  "total_ascent": 205.8,
+  "avg_speed": 5.97,
+  "segment_count": 4
+}

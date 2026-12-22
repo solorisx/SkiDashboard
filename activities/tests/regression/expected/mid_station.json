@@ -1,0 +1,40 @@
+{
+  "known": [
+    "#164: descent and ascent include raw altitude noise"
+  ],
+  "laps": [
+    {
+      "index": 1,
+      "start": 118,
+      "end": 185,
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Alpha Upper"
+      ]
+    },
+    {
+      "index": 2,
+      "start": 298,
+      "end": 397,
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Alpha Upper"
+      ]
+    }
+  ],
+  "total_distance": 4893.4,
+  "total_descent": 626.2,
+  "total_ascent": 116.7,
+  "avg_speed": 6.16,
+  "segment_count": 2
+}

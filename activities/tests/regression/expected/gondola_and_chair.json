@@ -1,0 +1,42 @@
+{
+  "known": [
+    "#162: wide buffer counts pistes that were not skied",
+    "#164: descent and ascent include raw altitude noise"
+  ],
+  "laps": [
+    {
+      "index": 1,
+      "start": 220,
+      "end": 307,
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Ridge Traverse"
+      ]
+    },
+    {
+      "index": 2,
+      "start": 450,
+      "end": 584,
+      "lift_rides": [
+        {
+          "name": "Bravo East",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Bravo Blue",
+        "Bravo Red"
+      ]
+    }
+  ],
+  "total_distance": 7453.5,
+  "total_descent": 972.7,
+  "total_ascent": 112.8,
+  "avg_speed": 6.38,
+  "segment_count": 12
+}

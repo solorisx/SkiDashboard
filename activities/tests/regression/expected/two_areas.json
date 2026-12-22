@@ -1,0 +1,55 @@
+{
+  "known": [
+    "#164: descent and ascent include raw altitude noise"
+  ],
+  "laps": [
+    {
+      "index": 1,
+      "start": 216,
+      "end": 344,
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Alpha Upper",
+        "Alpha Valley"
+      ]
+    },
+    {
+      "index": 2,
+      "start": 498,
+      "end": 573,
+      "lift_rides": [
+        {
+          "name": "Foxtrot Chair",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Foxtrot Run"
+      ]
+    },
+    {
+      "index": 3,
+      "start": 711,
+      "end": 816,
+      "lift_rides": [
+        {
+          "name": "Foxtrot Chair",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Foxtrot Run"
+      ]
+    }
+  ],
+  "total_distance": 15971.1,
+  "total_descent": 1596.5,
+  "total_ascent": 174.1,
+  "avg_speed": 4.65,
+  "segment_count": 8
+}

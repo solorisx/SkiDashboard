@@ -1,0 +1,11 @@
+{
+  "known": [
+    "#163: laps under 100 m vertical are dropped (configured prominence ignored)"
+  ],
+  "laps": [],
+  "total_distance": 5518.3,
+  "total_descent": 0.0,
+  "total_ascent": 0.0,
+  "avg_speed": 5.42,
+  "segment_count": 2
+}
