@@ -3,6 +3,7 @@ from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
+from .ingest import bulk
 from .ingest.uploads import import_upload
 from .models import Activity, ActivitySource, StravaSyncSettings
 from .reprocess import reprocess_from_upload
@@ -493,6 +494,10 @@ def scheduled_strava_sync(manual=False):
         reprocess_campaign.kick()
     except Exception as exc:
         logger.error(f"Reprocess campaign: could not start: {type(exc).__name__}")
+    try:
+        bulk.kick()
+    except Exception as exc:
+        logger.error(f"Bulk import: could not start: {type(exc).__name__}")
     return run_scheduled_strava_sync(manual)
 
 
@@ -638,6 +643,11 @@ def send_activity_summary_email_task(activity_id):
 @shared_task(soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
 def import_uploaded_file_task(upload_id):
     import_upload(upload_id)
+
+
+@shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
+def import_bulk_file_task(token, after_user=0):
+    bulk.step(token, after_user)
 
 
 @shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
