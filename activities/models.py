@@ -189,6 +189,11 @@ class UploadedFile(models.Model):
     )
     created_on = models.DateTimeField(auto_now_add=True)
     processed_on = models.DateTimeField(null=True, blank=True)
+    # Bulk import (ADR-0013). Database defaults let the previous release insert rows during a rollout
+    bulk = models.BooleanField(default=False, db_default=False)
+    strava_id = models.BigIntegerField(null=True, blank=True)
+    title = models.CharField(max_length=100, blank=True, default="", db_default="")
+    sport_type = models.CharField(max_length=32, blank=True, default="", db_default="")
 
     class Meta:
         constraints = [

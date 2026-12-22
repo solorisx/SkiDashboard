@@ -6,19 +6,27 @@ import gzip
 import hashlib
 import logging
 import unicodedata
-from dataclasses import dataclass
+import zlib
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
 from activities.activity_parser import process_track
 from activities.models import Activity, ActivitySource, UploadedFile
-from activities.sources import ensure_source, find_overlapping_activity, lock_user_imports
+from activities.sources import (
+    USER_IMPORT_LOCK_NAMESPACE,
+    ensure_source,
+    find_overlapping_activity,
+    find_strava_import,
+    is_ignored,
+    lock_user_imports,
+)
 
 from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, gunzip_capped, parse_activity_file
 from .track import Track
@@ -35,44 +43,84 @@ MSG_STORAGE_FULL = "Your upload storage is full."
 MSG_STALE = "Processing did not finish. Please upload again."
 MSG_IMPORT_FAILED = "The file could not be processed."
 MSG_TOO_SLOW = "The file took too long to process."
+MSG_BAD_GZIP = "The compressed file is damaged or too large."
+MSG_ALREADY_IMPORTED = "This activity has already been imported."
+MSG_DELETED = "This activity was deleted and is not imported again."
+MSG_BUSY = "This file is being processed. Please try again."
 
 QUEUED = "queued"
 DUPLICATE = "duplicate"
 REJECTED = "rejected"
+DELETED = "deleted"
+BUSY = "busy"
+
+GZIP_MAGIC = b"\x1f\x8b"
+SPORT_TYPES = ("AlpineSki", "Snowboard")
+STRAVA = ActivitySource.Provider.STRAVA.value
 
 
 @dataclass(frozen=True)
 class UploadResult:
-    status: str  # QUEUED, DUPLICATE or REJECTED
+    status: str  # QUEUED, DUPLICATE, REJECTED, DELETED or BUSY
     message: str
     upload: Optional[UploadedFile] = None
     activity: Optional[Activity] = None
 
 
+@dataclass(frozen=True)
+class BulkDetails:
+    """What a Strava export says about one file (ADR-0013)."""
+
+    strava_id: Optional[int] = None
+    title: str = ""
+    sport_type: str = ""
+
+    def __post_init__(self) -> None:
+        if self.sport_type and self.sport_type not in SPORT_TYPES:
+            raise ValueError("Unsupported sport_type")
+        title = _strip_control(self.title)[: UploadedFile._meta.get_field("title").max_length]
+        object.__setattr__(self, "title", title)
+
+
+def _strip_control(text: str) -> str:
+    return "".join(char for char in text if not unicodedata.category(char).startswith("C"))
+
+
 def _clean_name(filename: str) -> str:
     """Base name without control characters, at most the column length."""
-    name = (filename or "").replace("\\", "/").rpartition("/")[2]
-    name = "".join(char for char in name if not unicodedata.category(char).startswith("C"))
+    name = _strip_control((filename or "").replace("\\", "/").rpartition("/")[2])
     return name[: UploadedFile._meta.get_field("original_name").max_length] or "upload"
 
 
-def store_upload(user: User, filename: str, data: bytes) -> UploadResult:
-    """Store a file for ``user`` and queue its import once the transaction commits."""
-    too_large = len(data) > MAX_FILE_BYTES
-    if not too_large:
+def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkDetails] = None) -> UploadResult:
+    """Store a file for ``user``; without ``bulk``, queue its import once the transaction commits.
+
+    A gzipped file is unpacked first. With ``bulk``, the row is only stored: bulk files are processed separately.
+    """
+    error = MSG_TOO_LARGE if len(data) > MAX_FILE_BYTES else None
+    if error is None and data.startswith(GZIP_MAGIC):
+        data = _gunzip(data)
+        if data is None:
+            error = MSG_BAD_GZIP
+    sha256 = compressed = None
+    if error is None:
         sha256 = hashlib.sha256(data).hexdigest()
-        compressed = gzip.compress(data)
+        # Looked up without a lock, so that a known file costs no compression
+        if not _is_known(user, sha256, bulk):
+            compressed = gzip.compress(data)
 
     with transaction.atomic():
         # Serializes the cap and dedup checks. no_key: doesn't block inserts that reference the user
         User.objects.select_for_update(no_key=True).get(pk=user.pk)
         _fail_stale_uploads(user)
 
-        if too_large:
-            return UploadResult(REJECTED, MSG_TOO_LARGE)
-        duplicate = _find_duplicate(user, sha256)
-        if duplicate:
-            return duplicate
+        if error:
+            return UploadResult(REJECTED, error)
+        known = _check_known(user, sha256, bulk)
+        if known:
+            return known
+        if compressed is None:
+            compressed = gzip.compress(data)
 
         used = (
             UploadedFile.objects.filter(user=user)
@@ -83,6 +131,9 @@ def store_upload(user: User, filename: str, data: bytes) -> UploadResult:
         if used + len(compressed) > USER_STORAGE_CAP_BYTES:
             return UploadResult(REJECTED, MSG_STORAGE_FULL)
 
+        details = {}
+        if bulk is not None:
+            details = {"bulk": True, "strava_id": bulk.strava_id, "title": bulk.title, "sport_type": bulk.sport_type}
         try:
             with transaction.atomic():
                 upload = UploadedFile.objects.create(
@@ -92,16 +143,102 @@ def store_upload(user: User, filename: str, data: bytes) -> UploadResult:
                     data=compressed,
                     size_bytes=len(data),
                     compressed_bytes=len(compressed),
+                    **details,
                 )
         except IntegrityError:
-            duplicate = _find_duplicate(user, sha256)
-            if not duplicate:
+            known = _check_known(user, sha256, bulk)
+            if not known:
                 raise
-            return duplicate
+            return known
 
-        upload_id = upload.pk
-        transaction.on_commit(lambda: _queue_import(upload_id), robust=True)
+        if bulk is None:
+            upload_id = upload.pk
+            transaction.on_commit(lambda: _queue_import(upload_id), robust=True)
         return UploadResult(QUEUED, MSG_QUEUED, upload=upload)
+
+
+def _gunzip(data: bytes) -> Optional[bytes]:
+    """The unpacked file, or None if it is corrupt, cut off or over the file limit."""
+    try:
+        return gunzip_capped(data)
+    except zlib.error:
+        return None
+
+
+def _is_known(user: User, sha256: str, bulk: Optional[BulkDetails]) -> bool:
+    """Whether ``_check_known`` would find something. Reads only."""
+    strava_id = bulk.strava_id if bulk else None
+    if strava_id is not None and (is_ignored(user, STRAVA, strava_id) or find_strava_import(user, strava_id)):
+        return True
+    return _find_duplicate(user, sha256) is not None
+
+
+def _check_known(user: User, sha256: str, bulk: Optional[BulkDetails]) -> Optional[UploadResult]:
+    """The result for a file or Strava id that needs no new row; None for a new one.
+
+    A known file that comes with a new Strava id gets the id linked. Call under the user row lock.
+    """
+    if bulk is None or bulk.strava_id is None:
+        return _find_duplicate(user, sha256)
+    known_id = _check_strava_id(user, bulk.strava_id)
+    if known_id:
+        return known_id
+    duplicate = _find_duplicate(user, sha256)
+    if duplicate is None:
+        return None
+    if duplicate.activity is not None:
+        return _link_to_activity(user, duplicate, bulk.strava_id)
+    return _fill_pending(duplicate, bulk)
+
+
+def _check_strava_id(user: User, strava_id: int) -> Optional[UploadResult]:
+    if is_ignored(user, STRAVA, strava_id):
+        return UploadResult(DELETED, MSG_DELETED)
+    activity = find_strava_import(user, strava_id)
+    if activity is not None:
+        return UploadResult(DUPLICATE, MSG_ALREADY_IMPORTED, activity=activity)
+    return None
+
+
+def _link_to_activity(user: User, duplicate: UploadResult, strava_id: int) -> UploadResult:
+    """Add the ``strava`` source to a known file's activity, unless an import is running."""
+    # Never wait: an import holds this lock for minutes, and we hold the user row lock
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user.pk])
+        if not cursor.fetchone()[0]:
+            return UploadResult(BUSY, MSG_BUSY)
+    # A reprocessing locks the activity row, which the insert of a source would wait for
+    activity = Activity.objects.select_for_update(no_key=True, skip_locked=True).filter(pk=duplicate.activity.pk)
+    activity = activity.first()
+    if activity is None:
+        return UploadResult(BUSY, MSG_BUSY)
+    # A delete or an import may have finished since the first check
+    known_id = _check_strava_id(user, strava_id)
+    if known_id:
+        return known_id
+    ensure_source(activity, STRAVA, str(strava_id))
+    logger.info("Strava id %s linked to activity %s", strava_id, activity.pk)
+    return duplicate
+
+
+def _fill_pending(duplicate: UploadResult, bulk: BulkDetails) -> UploadResult:
+    """Fill the empty details of a known file that still waits for its import."""
+    upload = (
+        UploadedFile.objects.select_for_update(skip_locked=True)
+        .filter(pk=duplicate.upload.pk, status=UploadedFile.Status.PENDING)
+        .defer("data")
+        .first()
+    )
+    if upload is None:
+        # Being imported, or finished just now
+        return UploadResult(BUSY, MSG_BUSY)
+    # A row that already has an id keeps its details: they belong to that id
+    if upload.strava_id is None:
+        upload.strava_id = bulk.strava_id
+        upload.title = upload.title or bulk.title
+        upload.sport_type = upload.sport_type or bulk.sport_type
+        upload.save(update_fields=["strava_id", "title", "sport_type"])
+    return duplicate
 
 
 def _queue_import(upload_id: int) -> None:
@@ -111,12 +248,16 @@ def _queue_import(upload_id: int) -> None:
 
 
 def _fail_stale_uploads(user: User) -> None:
-    """Give up on the user's old pending rows. Rows an import is working on are locked and skipped."""
+    """Give up on the user's old pending rows. Rows an import is working on are locked and skipped.
+
+    Bulk rows wait for their turn and are never stale.
+    """
     now = timezone.now()
     stale = list(
         UploadedFile.objects.select_for_update(skip_locked=True)
         .filter(
             user=user,
+            bulk=False,
             status=UploadedFile.Status.PENDING,
             created_on__lt=now - timedelta(minutes=PENDING_STALE_MINUTES),
         )
@@ -197,17 +338,34 @@ def import_upload(upload_id: int) -> None:
 def _import(upload: UploadedFile, track: Track) -> None:
     lock_user_imports(upload.user_id)
 
-    activity = find_overlapping_activity(
-        upload.user, track.start_time, track.end_time, ActivitySource.Provider.FILE.value
-    )
+    # Checked again: the id may have been imported or deleted since the file was stored
+    activity = None
+    if upload.strava_id is not None:
+        if is_ignored(upload.user, STRAVA, upload.strava_id):
+            _mark_failed(upload, MSG_DELETED)
+            return
+        activity = find_strava_import(upload.user, upload.strava_id)
+
+    if activity is None:
+        activity = find_overlapping_activity(
+            upload.user, track.start_time, track.end_time, ActivitySource.Provider.FILE.value
+        )
     if activity is not None:
         source = ensure_source(activity, ActivitySource.Provider.FILE.value, upload.sha256, canonical=False)
         upload.status = UploadedFile.Status.ATTACHED
         logger.info("Upload %s attached to activity %s", upload.pk, activity.pk)
     else:
-        activity = process_track(upload.user, track)
+        track = replace(track, name=upload.title or track.name, sport_type=upload.sport_type or track.sport_type)
+        quiet = {"notify": False, "notify_admin": False} if upload.bulk else {}
+        activity = process_track(upload.user, track, **quiet)
         source = activity.sources.get(provider=ActivitySource.Provider.FILE, external_id=upload.sha256)
         upload.status = UploadedFile.Status.DONE
+
+    # (user, provider, id) is unique, so only add an id that no activity holds yet
+    if upload.strava_id is not None:
+        external_id = str(upload.strava_id)
+        if not ActivitySource.objects.filter(user=upload.user, provider=STRAVA, external_id=external_id).exists():
+            ensure_source(activity, STRAVA, external_id)
 
     upload.source = source
     upload.processed_on = timezone.now()
