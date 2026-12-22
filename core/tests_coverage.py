@@ -7,7 +7,9 @@ from urllib.parse import parse_qs, urlsplit
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -18,7 +20,7 @@ from osm.models import Aerialway, Node, SkiArea, Station
 # The database cache would add its own queries to the counts
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "coverage-tests"}}
 
-NOTICE = "Outside the ski areas Slopelog covers"
+NOTICE = "started outside the ski areas Slopelog covers"
 
 
 def square(lon, lat, size=0.1):
@@ -174,13 +176,24 @@ class CoveragePageTests(CoverageTestCase):
         self.assertNotIn("Unnamed", html)
         self.assertEqual(heading_levels(html.split("<main>")[1].split("</main>")[0]), [1, 2, 2, 2])
 
+    def test_excluded_lift_types_are_not_counted(self):
+        for osm_id, kind in enumerate(("magic_carpet", "rope_tow", "zip_line", "disused"), start=110):
+            make_lift(osm_id, 7.0, 46.0, kind)
+        [(_, [area])] = self.get().context["countries"]
+        self.assertEqual(area["lift_count"], 2)
+
+    def test_lift_with_both_stations_inside_counts_once_per_area(self):
+        make_area(30, "Overlap", geom=square(7.0, 46.0))
+        [(_, areas)] = self.get().context["countries"]
+        self.assertEqual([(area["name"], area["lift_count"]) for area in areas], [("Overlap", 2), ("Verbier", 2)])
+
     def test_query_count_does_not_grow_with_areas(self):
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(2):
             self.get()
         cache.clear()
         for n in range(20, 25):
             make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(2):
             self.get()
         with self.assertNumQueries(0):
             self.get()
@@ -209,6 +222,13 @@ class LandingNumberTests(CoverageTestCase):
 
     def test_fewer_than_ten_areas_shows_the_exact_count(self):
         self.assertEqual(self.numbers(self.get()), ["1", "24/7"])
+
+    def test_landing_counts_areas_without_counting_lifts(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.get()
+        self.assertEqual(len(queries), 1)
+        self.assertIn("COUNT(*)", queries[0]["sql"])
+        self.assertNotIn("osm_station", queries[0]["sql"])
 
     def test_count_is_cached(self):
         self.get()

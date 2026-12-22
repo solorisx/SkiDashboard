@@ -6,8 +6,7 @@ import re
 import pytz
 from django.shortcuts import render, redirect
 from django.core.cache import cache
-from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
-from django.db.models.functions import Coalesce
+from django.db import connection
 from django_countries import countries
 from django.http import HttpResponse, HttpResponseNotAllowed
 from activities.models import LiftRide, Lap, PisteRide
@@ -65,27 +64,42 @@ def web_manifest(request):
 
 
 COVERED_AREAS_CACHE_KEY = "covered_ski_areas"
+COVERED_AREA_COUNT_CACHE_KEY = "covered_ski_area_count"
+
+# One spatial join over all stations, grouped by area. A subquery per area takes too long on the full data.
+# MATERIALIZED, so that only station nodes are ever tested against the areas, not all OSM nodes.
+# A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty.
+LIFTS_PER_AREA_SQL = """
+    WITH lift_station AS MATERIALIZED (
+        SELECT lift.id AS lift_id, node.geom
+        FROM osm_station station
+        JOIN osm_node node ON node.id = station.node_id
+        JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
+        JOIN osm_aerialway lift ON lift.id = link.aerialway_id
+        WHERE NOT (lift.aerialway = ANY(%s))
+    )
+    SELECT area.id, COUNT(DISTINCT lift_station.lift_id)
+    FROM lift_station
+    JOIN osm_skiarea area ON ST_Within(lift_station.geom, area.geom)
+    GROUP BY area.id
+"""
+
+
+def _named_areas():
+    return SkiArea.objects.filter(geom__isnull=False, name__gt="").exclude(name__icontains="unnamed")
 
 
 def _covered_areas():
-    """Named ski areas with a boundary and their lift counts, cached for an hour (one query)."""
+    """Named ski areas with a boundary and their lift counts, cached for an hour (two queries)."""
     areas = cache.get(COVERED_AREAS_CACHE_KEY)
     if areas is None:
-        # A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty
-        lifts = (
-            LiftFilterConfig.filter_lifts_queryset(Aerialway.objects.all())
-            .filter(station_nodes__node__geom__within=OuterRef("geom"))
-            .values(group=Value(1))
-            .annotate(total=Count("id", distinct=True))
-            .values("total")
-        )
-        areas = list(
-            SkiArea.objects.filter(geom__isnull=False, name__gt="")
-            .exclude(name__icontains="unnamed")
-            .annotate(lift_count=Coalesce(Subquery(lifts, output_field=IntegerField()), 0))
-            .order_by("name")
-            .values("name", "country", "lift_count")
-        )
+        with connection.cursor() as cursor:
+            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types())])
+            lift_counts = dict(cursor.fetchall())
+        areas = [
+            {**area, "lift_count": lift_counts.get(area["id"], 0)}
+            for area in _named_areas().order_by("name").values("id", "name", "country")
+        ]
         cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
     return areas
 
@@ -93,7 +107,8 @@ def _covered_areas():
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
-    count = len(_covered_areas())
+    # Only the number is shown, so the lifts are not counted here
+    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: _named_areas().count(), 3600)
     return render(request, "landing.html", {"area_count": f"{count // 10 * 10}+" if count >= 10 else count})
 
 

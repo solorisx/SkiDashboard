@@ -128,7 +128,7 @@
     </div>
     {% elif activity.processed_on %}
     <div class="ad-card ad-area-card">
-      <p class="mb-2">Outside the ski areas Slopelog covers: no lifts, pistes or completeness for this day.</p>
+      <p class="mb-2">This day started outside the ski areas Slopelog covers, so there’s no ski area or area completeness for it.</p>
       {# The mail body holds the date and the rounded start point only: no name, email or id #}
       <a class="btn btn-outline-primary ad-btn me-2" href="mailto:contact@slopelog.com?subject=Ski%20area%20request&amp;body=Date%3A%20{% timezone activity.timezone %}{{ activity.start_time|date:'Y-m-d' }}{% endtimezone %}%0AStart%20point%3A%20{{ activity.start_position.y|floatformat:'2u' }}%2C%20{{ activity.start_position.x|floatformat:'2u' }}">
         <i class="bi bi-envelope me-1" aria-hidden="true"></i>Request this area
