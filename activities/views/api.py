@@ -512,7 +512,8 @@ def _local_time_to_utc(activity, time_of_day):
 
 def _lock_activity(activity_id, user):
     """The user's activity, row-locked until the transaction ends, or None. Lock it before its rides, as the parser does."""
-    return Activity.objects.select_for_update().filter(pk=activity_id, user=user).first()
+    # no_key: a re-parse of another day may insert rows pointing at this activity; their FK check must not wait (deadlock)
+    return Activity.objects.select_for_update(no_key=True).filter(pk=activity_id, user=user).first()
 
 
 def _ride_of(model, ride_id, activity):

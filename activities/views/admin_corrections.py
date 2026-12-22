@@ -4,7 +4,7 @@ import csv
 import json
 
 from django.contrib.admin.views.decorators import staff_member_required
-from django.http import HttpResponse
+from django.http import StreamingHttpResponse
 from django.views.decorators.http import require_GET
 
 from activities.models import RideCorrection
@@ -24,18 +24,39 @@ COLUMNS = (
 )
 
 
+class _Echo:
+    """A file-like object for csv.writer that returns each line instead of storing it."""
+
+    def write(self, value):
+        return value
+
+
 def _json(value):
     return "" if value is None else json.dumps(value)
+
+
+def _rows(corrections):
+    yield COLUMNS
+    for correction in corrections.iterator():
+        yield (
+            correction.pk,
+            correction.created_at.isoformat(),
+            correction.kind,
+            correction.activity_id,
+            correction.activity.ski_area_id,
+            correction.ride_id,
+            correction.activity_version,
+            correction.activity.version,
+            "" if correction.parsed_on is None else correction.parsed_on.isoformat(),
+            _json(correction.before),
+            _json(correction.after),
+        )
 
 
 @staff_member_required
 @require_GET
 def corrections_csv(request):
     """All corrections, oldest first; ids only, no names or email addresses."""
-    response = HttpResponse(content_type="text/csv")
-    response["Content-Disposition"] = 'attachment; filename="corrections.csv"'
-    writer = csv.writer(response)
-    writer.writerow(COLUMNS)
     corrections = (
         RideCorrection.objects.select_related("activity")
         .only(
@@ -51,20 +72,7 @@ def corrections_csv(request):
         )
         .order_by("created_at", "pk")
     )
-    for correction in corrections.iterator():
-        writer.writerow(
-            (
-                correction.pk,
-                correction.created_at.isoformat(),
-                correction.kind,
-                correction.activity_id,
-                correction.activity.ski_area_id,
-                correction.ride_id,
-                correction.activity_version,
-                correction.activity.version,
-                "" if correction.parsed_on is None else correction.parsed_on.isoformat(),
-                _json(correction.before),
-                _json(correction.after),
-            )
-        )
+    writer = csv.writer(_Echo())
+    response = StreamingHttpResponse((writer.writerow(row) for row in _rows(corrections)), content_type="text/csv")
+    response["Content-Disposition"] = 'attachment; filename="corrections.csv"'
     return response

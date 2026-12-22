@@ -113,6 +113,22 @@ class CorrectionWriteTests(CorrectionFixtureMixin, TestCase):
         )
         self.assertIsNone(row.after)
 
+    def test_activity_lock_allows_foreign_key_checks(self):
+        requests = (
+            ("add", self.post),
+            ("edit", lambda: self.patch(self.alice_ride, {"uphill": "false"})),
+            ("delete piste", lambda: self.delete_piste(self.alice_piste_ride)),
+            ("delete lift", lambda: self.delete_lift(self.alice_ride)),
+        )
+        for name, request in requests:
+            with self.subTest(name):
+                with CaptureQueriesContext(connection) as queries:
+                    self.assertLess(request().status_code, 300)
+                locks = [q["sql"] for q in queries if " FOR " in q["sql"] and "UPDATE" in q["sql"].split(" FOR ")[-1]]
+                self.assertEqual(len(locks), 1)
+                self.assertIn('FROM "activities_activity"', locks[0])
+                self.assertTrue(locks[0].endswith("FOR NO KEY UPDATE"))
+
     def test_rejected_requests_write_nothing(self):
         requests = {
             "add bad time": lambda: self.post(timestamp="99:99"),
@@ -245,7 +261,7 @@ class CorrectionsCsvTests(CorrectionFixtureMixin, TestCase):
     def download(self):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
-        return response
+        return response, b"".join(response.streaming_content).decode()
 
     def test_staff_only(self):
         for name, login in (("anonymous", self.client.logout), ("user", lambda: self.client.force_login(self.alice))):
@@ -259,10 +275,9 @@ class CorrectionsCsvTests(CorrectionFixtureMixin, TestCase):
         self.add_rows()
         self.make_staff()
         self.assertEqual(reverse("corrections_csv"), self.url)
-        response = self.download()
+        response, text = self.download()
         self.assertEqual(response["Content-Type"], "text/csv")
         self.assertEqual(response["Content-Disposition"], 'attachment; filename="corrections.csv"')
-        text = response.content.decode()
         rows = list(csv.DictReader(io.StringIO(text)))
         self.assertEqual(
             text.splitlines()[0],
