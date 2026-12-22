@@ -1,5 +1,6 @@
 from billiard.exceptions import SoftTimeLimitExceeded
 from celery import shared_task
+from django.conf import settings
 from django.core.cache import cache
 from time import monotonic
 import logging
@@ -96,6 +97,15 @@ def _import_osm_file(osm_file_path, parse_options, only_if_changed):
     import_status.finish(run, import_status.DONE, counts=counts)
     logger.info(f"Successfully parsed OSM file: {osm_file_path}")
     return True
+
+
+@shared_task
+def weekly_osm_import_task():
+    """Beat entry: queue a full import, which is skipped if the file is unchanged."""
+    if not settings.OSM_WEEKLY_IMPORT_ENABLED:
+        logger.info("The weekly OSM import is switched off")
+        return
+    parse_osm_file_task.delay("planet_pistes-osmium.osm", [True, True, True, True], only_if_changed=True)
 
 
 @shared_task(time_limit=OSM_IMPORT_FOLLOWUPS_TIME_LIMIT)

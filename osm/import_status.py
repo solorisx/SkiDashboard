@@ -14,9 +14,9 @@ from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
-# A full planet import takes about 2.5 h for the ways and 35 min for the nodes
-# (measured for solorisx/slopelog-planning#185).
-SOFT_TIME_LIMIT = 5 * 3600
+# A full planet import takes about 24 min end to end locally, with a peak of 517 MiB
+# (measured for solorisx/slopelog-planning#240).
+SOFT_TIME_LIMIT = 2 * 3600
 TIME_LIMIT = SOFT_TIME_LIMIT + 10 * 60
 LOCK_SECONDS = TIME_LIMIT + 10 * 60
 
