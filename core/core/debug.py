@@ -2,6 +2,7 @@ from django.contrib.auth.models import User
 from activities.strava_interface import load_activities
 from activities.activity_parser import sync_strava_activity
 from activities.models import Activity, Lap
+from activities.sport_types import is_imported_type
 
 import logging
 
@@ -16,7 +17,7 @@ def test_strava():
     activities = load_activities(user)
     # Activity.objects.filter(user=user).delete()
     for activity in activities:
-        if activity.type == "AlpineSki":
+        if is_imported_type(activity.type):
             activity_id = activity.id
             sync_strava_activity(user, activity_id, update=True)
 
