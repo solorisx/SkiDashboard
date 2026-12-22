@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from activities.utils import completeness, completeness_cache
@@ -118,6 +118,13 @@ class AreaLiftTests(TestCase):
 
         self.assertEqual(self._lifts(area), {west.pk, east.pk})
 
+    def test_overlapping_boundary_parts(self):
+        area = self._area(2, MultiPolygon(square(10.0, 10.0, 12.0, 12.0), square(11.0, 11.0, 13.0, 13.0)))
+        # Several lifts: Postgres switches to another point-in-area test once it has seen the boundary twice
+        overlap = {self._lift((11.1 + n / 10, 11.2), (11.1 + n / 10, 11.8)).pk for n in range(6)}
+
+        self.assertEqual(self._lifts(area), overlap)
+
     def test_boundary_way_of_an_area_without_geometry(self):
         way = Way.objects.create(osm_id=9000)
         for sequence, point in enumerate([(7.0, 46.0), (8.0, 46.0), (8.0, 47.0), (7.0, 47.0), (7.0, 46.0)]):
@@ -146,3 +153,27 @@ class AreaLiftTests(TestCase):
         result = completeness.calculate_ski_area_completeness(self.user, self.area)
 
         self.assertEqual(result["total_available"], 1)
+
+
+class AreaLiftJitTests(TransactionTestCase):
+    """Without an outer test transaction, so the setting has to end with the lookup's own."""
+
+    def test_jit_is_off_for_the_lookup_only(self):
+        def jit():
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW jit")
+                return cursor.fetchone()[0]
+
+        area = SkiArea.objects.create(osm_id=1, name="Area", geom=MultiPolygon(square(7.0, 46.0, 8.0, 47.0), srid=4326))
+        during = []
+
+        def watch(execute, sql, params, many, context):
+            if sql == completeness.LIFTS_IN_BOUNDARY_SQL:
+                during.append(jit())
+            return execute(sql, params, many, context)
+
+        before = jit()
+        with connection.execute_wrapper(watch):
+            completeness._find_lifts_by_constructed_geometry(area, area.geom, raise_errors=True)
+
+        self.assertEqual((before, during, jit()), ("on", ["off"], "on"))
