@@ -1247,11 +1247,12 @@ class ActivityParser:
 
     @transaction.atomic
     def sync_strava_activity(
-        self, user: User, activity_id: str, update: bool = False, force: bool = False
+        self, user: User, activity_id: str, update: bool = False, force: bool = False, *, write_back: bool = True
     ) -> Optional[Activity]:
         """Import or (``update``) reprocess a Strava activity.
 
-        An update leaves a manually corrected activity unchanged unless ``force`` is set.
+        An update leaves a manually corrected activity unchanged unless ``force`` is set. ``write_back=False`` does
+        not update the description on Strava.
         """
         start_time = time.time()
         logger.info(f"Starting to parse Strava activity: {activity_id} for user: {user.id}, update: {update}")
@@ -1315,7 +1316,7 @@ class ActivityParser:
             )
 
             # Finalize processing
-            self._finalize_activity_processing(activity_instance, activity_streams, was_created)
+            self._finalize_activity_processing(activity_instance, activity_streams, was_created, write_back=write_back)
 
             # Update processing metadata
             activity_instance.processing_time = timedelta(seconds=time.time() - start_time)

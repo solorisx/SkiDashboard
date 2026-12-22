@@ -24,7 +24,7 @@ from allauth.socialaccount.models import SocialAccount
 from stravalib.exc import AccessUnauthorized, Fault
 
 from core.models import UserProfile
-from . import strava_quota, sync_status
+from . import reprocess_campaign, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity
 
 User = get_user_model()
@@ -452,6 +452,10 @@ def scheduled_strava_sync(manual=False):
     Sweep all Strava-connected users for new activities.
     Honours the enable_scheduled_sync toggle.
     """
+    try:
+        reprocess_campaign.kick()
+    except Exception as exc:
+        logger.error(f"Reprocess campaign: could not start: {type(exc).__name__}")
     return run_scheduled_strava_sync(manual)
 
 
@@ -596,3 +600,61 @@ def reprocess_uploaded_activity_task(activity_id, force=False):
     except Exception:
         # Caught outside the transaction, which has rolled back by now. No retry.
         logger.error("Reprocess of activity %s failed", activity_id)
+
+
+@shared_task(ignore_result=True)
+def reprocess_campaign_step_task():
+    reprocess_campaign.step()
+
+
+@shared_task(bind=True, ignore_result=True, max_retries=None, rate_limit="10/m")
+def reprocess_strava_activity_task(self, activity_id, _deferrals=0):
+    """Reprocess one activity from Strava for the campaign, unless that is no longer needed.
+
+    Waits at a lower Strava usage than the other tasks. A failure is logged and not retried.
+    """
+    label = f"Reprocess of activity {activity_id}"
+    if not self.request.called_directly and reprocess_campaign.usage_high():
+        if _deferrals >= MAX_STRAVA_DEFERRALS:
+            logger.warning(f"{label}: dropped after {_deferrals} deferrals")
+            return
+        self.retry(
+            args=(),
+            kwargs={"activity_id": activity_id, "_deferrals": _deferrals + 1},
+            countdown=reprocess_campaign.USAGE_WAIT_SECONDS,
+        )
+
+    def body():
+        try:
+            _reprocess_from_strava(activity_id)
+        except Exception as exc:
+            if strava_quota.is_rate_limited(exc):
+                raise
+            logger.error(f"{label} failed")
+
+    return _run_with_usage_backstop(self, _deferrals, {"activity_id": activity_id}, body, label)
+
+
+def _reprocess_from_strava(activity_id):
+    from .activity_parser import ActivityParser
+
+    user_id = Activity.objects.filter(pk=activity_id).values_list("user_id", flat=True).first()
+    if user_id is None:
+        return
+    with transaction.atomic():
+        # The same order as an import: first the user's lock, then the row
+        lock_user_imports(user_id)
+        activity = Activity.objects.select_for_update().filter(pk=activity_id).first()
+        before = reprocess_campaign.marker()
+        if (
+            activity is None
+            or not activity.strava_id
+            or activity.manually_modified
+            or before is None
+            or (activity.processed_on and activity.processed_on >= before)
+        ):
+            logger.info(f"Reprocess of activity {activity_id}: not needed any more")
+            return
+        parser = ActivityParser()
+        parser.sync_strava_activity(activity.user, activity.strava_id, update=True, force=False, write_back=False)
+        parser.log_performance_summary(notify_admin=False)

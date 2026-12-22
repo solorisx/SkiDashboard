@@ -1,0 +1,400 @@
+"""The one-time background reprocess of every activity."""
+
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from celery.exceptions import Retry
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.core.cache import cache
+from django.db import connection
+from django.db.migrations.recorder import MigrationRecorder
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from stravalib.exc import Fault
+
+from activities import reprocess_campaign as campaign
+from activities import tasks
+from activities.models import Activity, Lap, StravaSyncSettings
+from activities.sources import ensure_source
+from core.models import UserProfile
+
+from .regression.resort import build_resort
+from .regression.test_parser_regression import _strava_import
+from .regression.tracks import day
+
+LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "reprocess-campaign"}}
+LOGGERS = ("activities.reprocess_campaign", "activities.tasks")
+
+
+@override_settings(CACHES=LOCMEM, DEBUG=False, STRAVA_FANOUT_STAGGER_SECONDS=60)
+class CampaignTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.now = timezone.now()
+        self.applied(self.now - timedelta(hours=1))
+        self.toggles = StravaSyncSettings.objects.create(enable_scheduled_sync=True, enable_webhook_sync=False)
+        self.user = get_user_model().objects.create_user("zebra", "zebra@example.com")
+        self.usage = self.start_patch(
+            "activities.strava_quota.current_usage", return_value={"short": 0.0, "daily": 0.0}
+        )
+        self.steps = self.start_patch("activities.tasks.reprocess_campaign_step_task.apply_async")
+        self.strava = self.start_patch("activities.tasks.reprocess_strava_activity_task.apply_async")
+        self.files = self.start_patch("activities.tasks.reprocess_uploaded_activity_task.delay")
+
+    def start_patch(self, target, **kwargs):
+        patcher = patch(target, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def applied(self, when):
+        """The time the migration was applied."""
+        MigrationRecorder.Migration.objects.filter(app="activities", name=campaign.MIGRATION).update(applied=when)
+        self.marker = when + timedelta(seconds=600)
+
+    def activity(self, strava_id=None, provider=None, processed_on=None, **fields):
+        activity = Activity.objects.create(
+            user=self.user,
+            name="Zebra day",
+            timestamp=self.now,
+            start_time=self.now,
+            total_elapsed_time=timedelta(hours=1),
+            total_timer_time=timedelta(hours=1),
+            total_distance=0,
+            start_position="SRID=4326;POINT(7 46)",
+            strava_id=strava_id,
+            processed_on=processed_on,
+            **fields,
+        )
+        if provider:
+            ensure_source(activity, provider, str(strava_id or activity.pk), canonical=True)
+        return activity
+
+    def queued(self):
+        """Ids queued for Strava and for a stored file."""
+        return [c.kwargs["args"][0] for c in self.strava.call_args_list], [c.args[0] for c in self.files.call_args_list]
+
+
+class MarkerTests(CampaignTestCase):
+    def test_ten_minutes_after_the_migration(self):
+        self.assertEqual(campaign.marker(), self.marker)
+
+    def test_none_without_the_migration(self):
+        MigrationRecorder(connection).migration_qs.filter(app="activities", name=campaign.MIGRATION).delete()
+
+        self.assertIsNone(campaign.marker())
+        campaign.kick()
+        self.steps.assert_not_called()
+
+
+class KickTests(CampaignTestCase):
+    def test_starts_one_chain(self):
+        campaign.kick()
+        campaign.kick()
+
+        self.steps.assert_called_once_with(countdown=0)
+
+    def test_either_toggle_is_enough(self):
+        StravaSyncSettings.objects.update(enable_scheduled_sync=False, enable_webhook_sync=True)
+        campaign.kick()
+
+        self.steps.assert_called_once()
+
+    def test_nothing_happens_under_debug(self):
+        with self.settings(DEBUG=True), self.assertNumQueries(0):
+            campaign.kick()
+
+        self.steps.assert_not_called()
+
+    def test_nothing_happens_before_the_marker(self):
+        self.applied(self.now - timedelta(seconds=590))
+        campaign.kick()
+
+        self.steps.assert_not_called()
+
+    def test_nothing_happens_with_both_toggles_off(self):
+        StravaSyncSettings.objects.update(enable_scheduled_sync=False)
+        campaign.kick()
+        StravaSyncSettings.objects.all().delete()
+        campaign.kick()
+
+        self.steps.assert_not_called()
+
+    def test_one_cache_read_when_done(self):
+        cache.set(campaign.DONE_KEY, True, None)
+        with patch.object(campaign, "cache", wraps=cache) as spy, self.assertNumQueries(0):
+            campaign.kick()
+
+        self.assertEqual([call[0] for call in spy.mock_calls], ["get"])
+        self.steps.assert_not_called()
+
+    def test_a_failed_start_is_tried_again(self):
+        self.steps.side_effect = [ConnectionError(), None]
+        with self.assertRaises(ConnectionError):
+            campaign.kick()
+        campaign.kick()
+
+        self.assertEqual(self.steps.call_count, 2)
+
+    def test_an_error_does_not_stop_the_sweep(self):
+        with (
+            patch.object(campaign, "kick", side_effect=RuntimeError("zebra@example.com")),
+            patch.object(tasks, "run_scheduled_strava_sync", return_value="swept") as sweep,
+            self.assertLogs("activities.tasks", "ERROR") as logs,
+        ):
+            self.assertEqual(tasks.scheduled_strava_sync(), "swept")
+
+        sweep.assert_called_once()
+        self.assertIn("RuntimeError", logs.output[0])
+        self.assertNotIn("zebra", "".join(logs.output))
+
+
+class StepTests(CampaignTestCase):
+    def test_fresh_database(self):
+        campaign.kick()
+        campaign.step()
+
+        self.assertEqual(self.queued(), ([], []))
+        self.steps.assert_called_once_with(countdown=0)  # by the kick
+        self.assertTrue(cache.get(campaign.DONE_KEY))
+        self.assertIsNone(cache.get(campaign.LEASE_KEY))
+
+    def test_which_activities_are_queued(self):
+        old = self.now - timedelta(days=30)
+        never = self.activity(1, "strava")
+        before_rollout = self.activity(2, "strava", processed_on=old)
+        without_source_row = self.activity(3, processed_on=old)
+        during_rollout = self.activity(4, "strava", processed_on=self.marker - timedelta(seconds=1))
+        stored_file = self.activity(None, "file", processed_on=old)
+        self.activity(5, "strava", processed_on=self.marker)
+        self.activity(6, "strava", processed_on=old, manually_modified=True)
+        self.activity(None, processed_on=old)  # no source
+
+        campaign.step()
+
+        strava = [activity.pk for activity in (never, before_rollout, without_source_row, during_rollout)]
+        self.assertEqual(self.queued(), (strava, [stored_file.pk]))
+        self.assertEqual([call.kwargs["countdown"] for call in self.strava.call_args_list], [0, 60, 120, 180])
+        self.steps.assert_called_once_with(countdown=240)
+
+    def test_batches_queue_every_activity_once(self):
+        ids = [self.activity(n, "strava").pk for n in range(1, 24)]
+
+        for size in (10, 10, 3):
+            self.steps.reset_mock()
+            campaign.step()
+            self.steps.assert_called_once_with(countdown=size * 60)
+            self.assertIsNone(cache.get(campaign.DONE_KEY))
+        self.assertEqual(self.queued()[0], ids)
+
+        self.steps.reset_mock()
+        campaign.step()
+        self.assertEqual(self.queued()[0], ids)
+        self.steps.assert_not_called()
+        self.assertTrue(cache.get(campaign.DONE_KEY))
+
+    def test_files_do_not_wait_for_strava(self):
+        self.activity(None, "file")
+        campaign.step()
+
+        self.steps.assert_called_once_with(countdown=30)
+
+    def test_a_live_lease_queues_nothing(self):
+        self.activity(1, "strava")
+        campaign.step()
+        self.steps.reset_mock()
+        campaign.kick()
+
+        self.steps.assert_not_called()
+
+    def test_waits_while_usage_is_high(self):
+        self.activity(1, "strava")
+        for usage in ({"short": 0.5, "daily": 0.0}, {"short": 0.0, "daily": 0.6}):
+            with self.subTest(usage=usage):
+                self.steps.reset_mock()
+                self.usage.return_value = usage
+                campaign.step()
+                self.assertEqual(self.queued(), ([], []))
+                self.steps.assert_called_once_with(countdown=900)
+                self.assertIsNone(cache.get(campaign.CURSOR_KEY))
+
+        self.usage.return_value = {"short": 0.49, "daily": 0.59}
+        campaign.step()
+        self.assertEqual(len(self.queued()[0]), 1)
+
+    def test_stops_when_both_toggles_are_off(self):
+        self.activity(1, "strava")
+        campaign.kick()
+        self.steps.reset_mock()
+        StravaSyncSettings.objects.update(enable_scheduled_sync=False)
+        campaign.step()
+
+        self.assertEqual(self.queued(), ([], []))
+        self.steps.assert_not_called()
+        self.assertIsNone(cache.get(campaign.LEASE_KEY))
+        self.assertIsNone(cache.get(campaign.DONE_KEY))
+
+    def test_a_lost_chain_resumes_at_the_cursor(self):
+        ids = [self.activity(n, "strava").pk for n in range(1, 13)]
+        campaign.step()  # its follow-up is lost
+        self.steps.reset_mock()
+        campaign.kick()
+        self.steps.assert_not_called()
+
+        cache.delete(campaign.LEASE_KEY)  # expired
+        campaign.kick()
+        self.steps.assert_called_once()
+        campaign.step()
+        self.assertEqual(self.queued()[0], ids)
+
+    def test_the_lease_outlives_every_wait(self):
+        self.assertGreater(campaign.LEASE_SECONDS, campaign.USAGE_WAIT_SECONDS)
+        self.assertGreater(campaign.LEASE_SECONDS, campaign.BATCH_SIZE * 60)
+        with patch.object(campaign, "cache", wraps=cache) as spy:
+            campaign.step()
+        spy.set.assert_any_call(campaign.LEASE_KEY, True, 3600)
+
+    def test_with_a_lost_cursor_only_pending_activities_are_queued(self):
+        done, open_ = (self.activity(n, "strava") for n in (1, 2))
+        campaign.step()
+        Activity.objects.filter(pk=done.pk).update(processed_on=timezone.now())
+        cache.delete(campaign.CURSOR_KEY)
+        self.strava.reset_mock()
+        campaign.step()
+
+        self.assertEqual(self.queued()[0], [open_.pk])
+
+    def test_final_log(self):
+        self.activity(1, "strava", processed_on=self.now)
+        self.activity(None)
+        listed, complete, no_laps = (self.activity(n, "strava", manually_modified=True) for n in (2, 3, 4))
+        for activity, geom in ((listed, None), (listed, None), (complete, "SRID=4326;LINESTRING(7 46, 8 47)")):
+            Lap.objects.create(
+                activity=activity,
+                lap_index=activity.laps.count() + 1,
+                timestamp=self.now,
+                start_time=self.now,
+                end_time=self.now,
+                total_elapsed_time=timedelta(0),
+                total_timer_time=timedelta(0),
+                total_distance=0,
+                start_position="SRID=4326;POINT(7 46)",
+                end_position="SRID=4326;POINT(7 46)",
+                geom=geom,
+            )
+        with self.assertLogs("activities.reprocess_campaign", "INFO") as logs:
+            campaign.step()
+            campaign.step()
+
+        self.assertIn("processed=1 not_processed=1 manual=3", logs.output[-2])
+        self.assertIn(f"1 manually corrected activities have laps without geometry: [{listed.pk}]", logs.output[-1])
+        self.assertNotRegex("".join(logs.output), "(?i)zebra")
+
+
+class StravaTaskTests(CampaignTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sync = self.start_patch("activities.activity_parser.ActivityParser.sync_strava_activity")
+        self.start_patch("activities.activity_parser.ActivityParser.log_performance_summary")
+        self.task = tasks.reprocess_strava_activity_task
+
+    def run_task(self, activity_id, **kwargs):
+        """Run the task as a worker does, where it can defer itself; returns the arguments of the retry, if any."""
+        self.task.push_request(called_directly=False)
+        try:
+            with patch.object(self.task, "retry", side_effect=Retry()) as retry:
+                try:
+                    self.task.run(activity_id, **kwargs)
+                except Retry:
+                    return retry.call_args.kwargs
+        finally:
+            self.task.pop_request()
+
+    def test_syncs_without_write_back(self):
+        activity = self.activity(1, "strava", processed_on=self.marker - timedelta(seconds=1))
+
+        self.assertIsNone(self.run_task(activity.pk))
+        self.sync.assert_called_once_with(self.user, 1, update=True, force=False, write_back=False)
+
+    def test_skips_what_changed_after_queueing(self):
+        manual = self.activity(1, "strava")
+        Activity.objects.filter(pk=manual.pk).update(manually_modified=True)
+        processed = self.activity(2, "strava", processed_on=self.marker)
+        deleted = self.activity(3, "strava")
+        deleted_id = deleted.pk
+        deleted.delete()
+
+        for activity_id in (manual.pk, processed.pk, deleted_id, self.activity(None, "file").pk):
+            self.run_task(activity_id)
+        self.sync.assert_not_called()
+
+    def test_defers_while_usage_is_high(self):
+        activity = self.activity(1, "strava")
+        for usage in ({"short": 0.5, "daily": 0.0}, {"short": 0.0, "daily": 0.6}):
+            with self.subTest(usage=usage):
+                self.usage.return_value = usage
+                retry = self.run_task(activity.pk, _deferrals=3)
+                self.assertEqual(
+                    retry, {"args": (), "kwargs": {"activity_id": activity.pk, "_deferrals": 4}, "countdown": 900}
+                )
+        self.assertIsNone(self.run_task(activity.pk, _deferrals=tasks.MAX_STRAVA_DEFERRALS))
+        self.sync.assert_not_called()
+
+    def test_a_429_defers(self):
+        activity = self.activity(1, "strava")
+        self.sync.side_effect = Fault("429", response=SimpleNamespace(status_code=429))
+
+        retry = self.run_task(activity.pk)
+        self.assertEqual(retry["kwargs"], {"activity_id": activity.pk, "_deferrals": 1})
+
+    def test_a_failure_is_logged_and_not_retried(self):
+        activity = self.activity(1, "strava")
+        self.sync.side_effect = ValueError("zebra@example.com")
+        with self.assertLogs("activities.tasks", "ERROR") as logs:
+            self.assertIsNone(self.run_task(activity.pk))
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(str(activity.pk), logs.output[0])
+        self.assertNotIn("zebra", logs.output[0])
+        self.assertIsNone(logs.records[0].exc_info)
+
+
+class StravaReprocessTests(CampaignTestCase):
+    """The whole path for one Strava activity over the regression resort."""
+
+    def test_reprocess_only_changes_the_activity(self):
+        build_resort()
+        UserProfile.objects.create(user=self.user, profile_confirmed=True, opt_in_summary_email=True)
+        write_back = self.start_patch("activities.activity_parser.ActivityParser.update_strava_description")
+        self.start_patch("activities.activity_parser.assign_badges")
+        # Without an address no admin email could be sent anyway
+        self.start_patch("activities.activity_parser.ActivityParserConfig.ADMIN_EMAIL", new="admin@example.com")
+        track = day("same_lift_twice")
+        activity = _strava_import(self.user, track)
+        Activity.objects.filter(pk=activity.pk).update(processed_on=self.marker - timedelta(days=1))
+        activity.laps.all().delete()
+        self.assertTrue(mail.outbox)  # a normal import does send emails
+        mail.outbox.clear()
+        write_back.reset_mock()
+        status = [
+            self.start_patch(f"activities.sync_status.{name}") for name in ("start", "advance", "waiting", "fail")
+        ]
+
+        campaign.step()
+        self.assertEqual(self.queued()[0], [activity.pk])
+        with patch("activities.tests.regression.test_parser_regression.sync_strava_activity") as run:
+            run.side_effect = lambda user, strava_id: tasks.reprocess_strava_activity_task(activity.pk)
+            _strava_import(self.user, track)  # with Strava's answers patched in
+
+        activity.refresh_from_db()
+        self.assertEqual((activity.laps.count(), activity.version), (2, 2))
+        self.assertGreaterEqual(activity.processed_on, self.marker)
+        write_back.assert_not_called()
+        self.assertEqual(mail.outbox, [])
+        for call in status:
+            call.assert_not_called()
+
+        campaign.step()
+        self.assertTrue(cache.get(campaign.DONE_KEY))
+        self.assertEqual(self.queued()[0], [activity.pk])
