@@ -76,6 +76,8 @@ class MapTilePageTests(TestCase):
     def test_standalone_page_pins_leaflet_and_has_config(self):
         square = Polygon(((7, 46), (7.1, 46), (7.1, 46.1), (7, 46.1), (7, 46)))
         SkiArea.objects.create(osm_id=424242, name="Test", geom=MultiPolygon(square))
+        staff = User.objects.create_user("staff-map", "staff-map@example.com", "pw", is_staff=True)
+        self.client.force_login(staff)
         response = self.client.get(reverse("segment_map", args=[424242]))
         self.assertContains(response, 'id="map-tile-config"')
         self.assertContains(response, CUSTOM_URL)
