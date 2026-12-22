@@ -25,7 +25,7 @@ from stravalib.exc import AccessUnauthorized, Fault
 
 from core.models import UserProfile
 from . import reprocess_campaign, strava_quota, sync_status
-from .strava_interface import load_activities, load_activity
+from .strava_interface import load_activities, load_activity, load_activity_streams
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -166,16 +166,35 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
     ``force`` lets an update replace manual corrections; only the user's own reprocess sets it.
     """
 
+    def skipped(user):
+        if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
+            logger.info(f"Skipping the import of a deleted activity for user {user_id}.")
+            return True
+        if not update and find_strava_import(user, activity_id) is not None:
+            logger.info(f"Strava activity {activity_id} already exists in the database.")
+            return True
+        return False
+
+    def import_activity(user):
+        if skipped(user):  # only saves the Strava calls; the check under the lock decides
+            return
+        # Strava is called before the lock, so the user's other imports and deletes don't wait for it
+        detail = load_activity(user, activity_id)
+        streams = None
+        if detail:  # without one the parser raises
+            if detail.type != "AlpineSki":
+                logger.warning(f"Strava activity {activity_id} is not an AlpineSki activity.")
+                return
+            streams = load_activity_streams(user, activity_id)
+        # One lock for the check and the import, so a delete in between cannot be undone
+        with transaction.atomic():
+            lock_user_imports(user.id)
+            if not skipped(user):
+                sync_strava_activity(user, activity_id, update=update, force=force, prefetched=(detail, streams))
+
     def body():
         try:
-            user = User.objects.get(id=user_id)
-            # One lock for the check and the import, so a delete in between cannot be undone
-            with transaction.atomic():
-                lock_user_imports(user.id)
-                if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
-                    logger.info(f"Skipping the import of a deleted activity for user {user_id}.")
-                else:
-                    sync_strava_activity(user, activity_id, update=update, force=force)
+            import_activity(User.objects.get(id=user_id))
         except Exception as e:
             if not strava_quota.is_rate_limited(e):
                 logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
