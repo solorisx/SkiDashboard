@@ -236,6 +236,20 @@ class UploadListTests(UploadViewTestCase):
             else:
                 self.assertNotContains(response, f'href="{url}"')
 
+    def test_attached_rows_explain_that_the_day_was_already_there(self):
+        sentence = "This day was already there. The file was added to it, and the statistics did not change."
+        advice = "If this file is more complete, delete the day and upload the file here again, on its own."
+        source = ensure_source(make_activity(self.user), ActivitySource.Provider.FILE.value, "a" * 64)
+        upload = make_upload(self.user, status=UploadedFile.Status.ATTACHED, source=source)
+        response = self.client.get(URL)
+        self.assertContains(response, f"{sentence} {advice}", count=1)
+        self.assertContains(response, f'href="{reverse("activity_detail", args=[source.activity_id])}"')
+
+        for status in UploadedFile.Status.values:
+            if status != UploadedFile.Status.ATTACHED:
+                UploadedFile.objects.filter(pk=upload.pk).update(status=status)
+                self.assertNotContains(self.client.get(URL), sentence)
+
     def test_error_text_is_shown(self):
         make_upload(self.user, status=UploadedFile.Status.FAILED, error="Too few points.")
         self.assertContains(self.client.get(URL), "Too few points.")
