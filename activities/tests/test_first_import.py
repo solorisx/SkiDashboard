@@ -109,6 +109,15 @@ class FirstImportTests(TestCase):
         delay.assert_not_called()
         self.assertNotIn("s3cret", "\n".join(logs.output))
 
+    def test_reconnecting_after_the_dedup_key_expires_queues_again(self):
+        account = SocialAccount.objects.create(user=self.user, provider="strava", uid="123")
+        with mock.patch(DELAY) as delay:
+            self.send()
+            account.delete()
+            cache.delete(f"zz-first-import:{self.user.id}")  # as after its 10 minutes
+            self.send()
+        self.assertEqual(delay.call_count, 2)
+
     def test_sync_now_is_throttled_right_after(self):
         with mock.patch(DELAY):
             self.send()
@@ -132,8 +141,9 @@ class ScheduledSweepDuringImportTests(TestCase):
         SocialAccount.objects.create(user=self.user, provider="strava", uid="123")
 
     def running_import(self, state):
+        sync_status.start(self.user.id, state)
         entry = sync_status.get(self.user.id)
-        entry.update(state=state, total=50, ok=7)
+        entry.update(total=50, ok=7)
         cache.set(sync_status.key(self.user.id), entry)
         return dict(entry)
 
