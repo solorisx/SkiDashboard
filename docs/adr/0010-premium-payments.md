@@ -7,7 +7,7 @@
 
 ## Context
 
-Premium is granted from Buy Me a Coffee (BMC) payment webhooks, and BMC stays the payment path for the beta (owner decision, 2026-12-22, on #176). Today a grant sets the expiry to "now + plan length", so renewing early loses the remaining days. Nothing records which payments were processed: a redelivered event is only harmless because a grant that would not extend access is refused. A renewal that extends from the current expiry removes that guard, so every redelivery would extend again.
+Premium is granted from Buy Me a Coffee (BMC) payment webhooks, and BMC stays the payment path for the beta (owner decision, 2026-12-22, on #176). Today a grant sets the expiry to "now + plan length", so renewing early loses the remaining days. Nothing records which payments were processed; today a grant that would not extend access is refused. Extending from the current expiry needs de-duplication by payment id instead.
 
 Payments that can't be matched to exactly one account (unknown or ambiguous email) are only logged. The payer can't get premium without the owner granting it by hand.
 
@@ -32,7 +32,7 @@ No work. Early renewal keeps losing days, and unmatched payments stay manual.
 
 **Which payments.** Live, eligible payments that reach a plan threshold. Test events, ineligible and below-threshold payments are logged as today and not stored.
 
-**Statuses.** `granted` (matched on arrival), `unmatched` (no single account), `claimed` (unmatched, later attached to an account), `refunded`, `expired` (unclaimed past retention). Transitions only go forward. A refund marks the row; revoking premium stays an owner decision, as today.
+**Statuses.** `granted` (matched on arrival), `unmatched` (no single account), `claimed` (unmatched, later attached to an account), `refunded`, `expired` (unclaimed past retention). Transitions only go forward. A refund marks the row; revoking premium stays an owner decision, as today. A refund for a payment not yet seen is stored as a `refunded` row, so that payment grants nothing later.
 
 **De-duplication.** The row is written before premium is changed, in the same transaction. A second delivery of the same payment id finds the row and changes nothing. Concurrent deliveries are resolved by the unique constraint.
 
@@ -40,7 +40,7 @@ No work. Early renewal keeps losing days, and unmatched payments stay manual.
 
 **Claims.** An unmatched payment is claimed by proving control of the payer email: when a user verifies that address, or from the premium page for addresses already verified, and only if exactly one active account holds it verified. Claiming extends premium exactly as a matched payment would. Staff can also assign an unmatched payment. Security notes: planning #176.
 
-**Retention.** The payer email is kept only on unmatched rows. Once a row is granted or claimed the email is cleared. An unclaimed row is set to `expired` after 90 days (setting, default 90) and its email is cleared; the row stays so a late redelivery is still de-duplicated. Rows linked to a user are deleted with the account, are included in the data export and are described on the privacy page.
+**Retention.** The payer email is kept only on unmatched rows. Once a row is granted, claimed or refunded the email is cleared. An unclaimed row is set to `expired` after 90 days (setting, default 90) and its email is cleared; the row stays so a late redelivery is still de-duplicated. Rows linked to a user are deleted with the account, are included in the data export and are described on the privacy page.
 
 **Owned code.** The ledger lives in the payment modules under `CODEOWNERS` (ADR-0006), after the move in #235.
 
