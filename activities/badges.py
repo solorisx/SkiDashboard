@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.migrations.recorder import MigrationRecorder
+from django.db.models import Exists, OuterRef, Q
 
 from .models import Activity, Badge, ActivityBadge, LiftRide
 
@@ -262,6 +263,9 @@ DAILY_COMPLETENESS_KEYS = [key for _, key in DAILY_COMPLETENESS_TIERS]
 LIFT_VARIETY_KEYS = [key for _, key in LIFT_VARIETY_TIERS]
 COMPLETENESS_KEYS = [key for _, key in COMPLETENESS_TIERS]
 
+# Completeness badges created before this migration was applied are kept when an area's lift total grows
+KEEP_BADGES_MIGRATION = "0034_keep_completeness_badges"
+
 
 def _available_lift_ids(activity, **options):
     """Ids of the available lifts in the activity's ski area, or None if the lookup failed."""
@@ -299,6 +303,36 @@ def _ridden_lift_ids(activity, lift_ids_cache):
             return None
         lift_ids_cache[key] = lift_ids
     return lift_ids_cache[key]
+
+
+def _old_badges(queryset, mapped_ids, lift_ids_cache):
+    """The badges of ``queryset`` to keep if possible: old ones whose activity still rode a mapped lift."""
+    if "old_before" not in lift_ids_cache:
+        lift_ids_cache["old_before"] = (
+            MigrationRecorder(connection)
+            .migration_qs.filter(app="activities", name=KEEP_BADGES_MIGRATION)
+            .values_list("applied", flat=True)
+            .first()
+        )
+    # Not applied yet: every badge predates it
+    if lift_ids_cache["old_before"]:
+        queryset = queryset.filter(created_on__lt=lift_ids_cache["old_before"])
+    ride = LiftRide.objects.filter(lap__activity=OuterRef("activity_id"), aerialway__in=mapped_ids)
+    return queryset.filter(Exists(ride))
+
+
+def _keep_daily_badge(activity, day_badges, mapped_ids, lift_ids_cache):
+    """Keep the activity's old daily completeness badge in ``day_badges`` unless it now earns a higher tier."""
+    badges_of_activity = ActivityBadge.objects.filter(activity=activity, badge__natural_key__in=DAILY_COMPLETENESS_KEYS)
+    old = set(_old_badges(badges_of_activity, mapped_ids, lift_ids_cache).values_list("badge__natural_key", flat=True))
+    # DAILY_COMPLETENESS_KEYS runs from the highest tier down
+    for natural_key in DAILY_COMPLETENESS_KEYS:
+        if natural_key in old:
+            for lower in DAILY_COMPLETENESS_KEYS[DAILY_COMPLETENESS_KEYS.index(natural_key) :]:
+                day_badges.pop(lower, None)
+            day_badges[natural_key] = {}
+        if natural_key in day_badges:
+            return
 
 
 def _user_days(user, dates_by_id=None):
@@ -415,26 +449,41 @@ def _completeness_crossings(activity, mapped_ids):
     return crossings
 
 
-def _assign_completeness_badges(activity, mapped_ids):
-    """Put each completeness badge of the activity's ski area on the activity that first crossed the threshold."""
-    crossings = _completeness_crossings(activity, mapped_ids)
+def _assign_completeness_badges(activity, mapped_ids, lift_ids_cache):
+    """Put each completeness badge of the activity's ski area on the activity that first crossed the threshold.
 
-    # This activity may carry badges from a ski area it has since left
-    ActivityBadge.objects.filter(activity=activity, badge__natural_key__in=COMPLETENESS_KEYS).exclude(
-        badge__natural_key__in=[key for key, (activity_id, _) in crossings.items() if activity_id == activity.id]
-    ).delete()
+    An old badge (see ``_old_badges``) stays where it is, unless an earlier activity now crosses its threshold.
+    """
     if not activity.ski_area:
+        ActivityBadge.objects.filter(activity=activity, badge__natural_key__in=COMPLETENESS_KEYS).delete()
         return
 
+    crossings = _completeness_crossings(activity, mapped_ids)
     area_badges = ActivityBadge.objects.filter(activity__user=activity.user, activity__ski_area=activity.ski_area)
+
+    old = {}
+    for held in (
+        _old_badges(area_badges.filter(badge__natural_key__in=COMPLETENESS_KEYS), mapped_ids, lift_ids_cache)
+        .select_related("badge", "activity")
+        .order_by("activity__start_time", "activity_id")
+    ):
+        old.setdefault(held.badge.natural_key, held)
+
     for natural_key in COMPLETENESS_KEYS:
-        if natural_key not in crossings:
-            area_badges.filter(badge__natural_key=natural_key).delete()
-            continue
-        activity_id, start_time = crossings[natural_key]
-        area_badges.filter(badge__natural_key=natural_key).exclude(activity_id=activity_id).delete()
-        badge, _ = get_or_create_badge_by_natural_key(natural_key)
-        ActivityBadge.objects.get_or_create(activity_id=activity_id, badge=badge, defaults={"achieved_on": start_time})
+        of_threshold = area_badges.filter(badge__natural_key=natural_key)
+        crossing = crossings.get(natural_key)
+        held = old.get(natural_key)
+        if held and not (crossing and (crossing[1], crossing[0]) < (held.activity.start_time, held.activity_id)):
+            of_threshold.exclude(pk=held.pk).delete()
+        elif crossing:
+            activity_id, start_time = crossing
+            of_threshold.exclude(activity_id=activity_id).delete()
+            badge, _ = get_or_create_badge_by_natural_key(natural_key)
+            ActivityBadge.objects.get_or_create(
+                activity_id=activity_id, badge=badge, defaults={"achieved_on": start_time}
+            )
+        else:
+            of_threshold.delete()
 
 
 def assign_badges(activity: Activity, lift_ids_cache=None, days=None):
@@ -450,6 +499,8 @@ def assign_badges(activity: Activity, lift_ids_cache=None, days=None):
     mapped_ids = _mapped_lift_ids(activity, lift_ids_cache) if activity.ski_area else set()
 
     day_badges, unknown_keys = _day_badges(activity, mapped_ids, lift_ids_cache, days)
+    if activity.ski_area and mapped_ids:
+        _keep_daily_badge(activity, day_badges, mapped_ids, lift_ids_cache)
     judged_keys = [key for key in DAY_BADGE_KEYS if key not in unknown_keys]
     ActivityBadge.objects.filter(
         Q(badge__natural_key__in=judged_keys) | Q(badge__natural_key__startswith="STREAK_"), activity=activity
@@ -484,7 +535,7 @@ def assign_badges(activity: Activity, lift_ids_cache=None, days=None):
         ActivityBadge.objects.filter(activity=activity, badge__natural_key="FIRST_SKI_AREA").delete()
 
     if mapped_ids is not None:
-        _assign_completeness_badges(activity, mapped_ids)
+        _assign_completeness_badges(activity, mapped_ids, lift_ids_cache)
 
     # Season best and overall best badges
     from .utils.seasons import get_season_for_activity
