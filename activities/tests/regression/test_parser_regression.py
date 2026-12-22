@@ -24,7 +24,7 @@ TOLERANCES = {"total_distance": 1.0, "total_descent": 1.0, "total_ascent": 1.0, 
 
 # Defects visible in today's expected results; they are written into the JSON files
 _NOISE = "#164: descent and ascent include raw altitude noise"
-_NEIGHBOUR = "a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
+_NEIGHBOUR = "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
 KNOWN = {
     "gondola_and_chair": [_NEIGHBOUR, _NOISE],
     "tbar_laps": [_NEIGHBOUR, _NOISE],

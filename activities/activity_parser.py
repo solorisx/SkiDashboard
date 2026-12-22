@@ -234,6 +234,12 @@ def _is_downhill(lap: Lap) -> bool:
     return (lap.total_descent or 0) > (lap.total_ascent or 0)
 
 
+def activities_without_lap_geometry() -> QuerySet:
+    """Activities whose laps all lack a geometry (parsed before laps had one): segments can't be recomputed."""
+    laps = Lap.objects.filter(activity=OuterRef("pk"))
+    return Activity.objects.filter(Exists(laps), ~Exists(laps.filter(geom__isnull=False)))
+
+
 def _ridable_lifts() -> QuerySet:
     """All lifts except the types that never carry skiers. User preferences do not apply to parsing."""
     return Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
@@ -1175,7 +1181,13 @@ class ActivityParser:
         self.profiler.start_operation("calc_ridden_segments")
         logger.info(f"Calculating segments for activity: {activity.strava_id}")
 
-        lines = [lap.geom for lap in activity.laps.all() if lap.geom and _is_downhill(lap)]
+        laps = list(activity.laps.all())
+        if laps and not any(lap.geom for lap in laps):
+            logger.warning(f"Keeping segments of activity {activity.id}: its laps have no geometry")
+            self.profiler.end_operation("calc_ridden_segments")
+            return
+
+        lines = [lap.geom for lap in laps if lap.geom and _is_downhill(lap)]
         segments = PisteSegment.objects.none()
         if lines:
             buffered_geom = metric_buffer(MultiLineString(lines, srid=4326), self.config.PISTE_BUFFER_METERS)

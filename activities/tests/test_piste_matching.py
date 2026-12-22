@@ -6,14 +6,16 @@ from itertools import count
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
-from django.contrib.gis.geos import LineString, Point
+from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from pyproj import Geod
 
 from activities.activity_parser import ActivityParser, calc_ridden_segments
 from activities.models import ActivityPisteSegment, Lap, PisteRide
+from activities.tasks import recompute_activity_segments_task
 from osm.geodesy import metric_buffer
-from osm.models import Piste, PisteSegment, Way
+from osm.models import Piste, PisteSegment, SkiArea, Way
 
 from .helpers import make_activity
 from .regression.resort import lonlat
@@ -167,3 +169,43 @@ class PisteMatchingTests(TestCase):
         self.lap(along((0, 1000), (0, 0)))
         calc_ridden_segments(self.activity)
         self.assertEqual(self.linked(), ["Skied"])
+
+    def legacy_activity(self):
+        """An activity with a segment link, parsed before laps had a geometry."""
+        piste = self.piste("Old", (0, 1000), (0, 0))
+        lap = self.lap(along((0, 1000), (0, 0)))
+        Lap.objects.filter(pk=lap.pk).update(geom=None)
+        segment = PisteSegment.objects.get()
+        return piste, ActivityPisteSegment.objects.create(activity=self.activity, piste_segment=segment)
+
+    def assert_kept(self, link):
+        self.assertEqual(list(ActivityPisteSegment.objects.all()), [link])
+
+    def test_recompute_keeps_links_of_laps_without_geometry(self):
+        _, link = self.legacy_activity()
+        with self.assertLogs("core", level="WARNING") as logs:
+            recompute_activity_segments_task([self.activity.id])
+        self.assert_kept(link)
+        self.assertIn(str(self.activity.id), logs.output[0])
+
+    def test_update_segments_reset_keeps_links_of_laps_without_geometry(self):
+        piste, link = self.legacy_activity()
+        call_command("update_segments", "--reset")
+        self.assert_kept(link)
+        self.assertTrue(piste.segments.filter(pk=link.piste_segment_id).exists())
+
+    def test_update_segment_reset_keeps_links_of_laps_without_geometry(self):
+        piste, link = self.legacy_activity()
+        ring = [lonlat(x, y) for x, y in ((-100, -100), (100, -100), (100, 1100), (-100, 1100), (-100, -100))]
+        SkiArea.objects.create(osm_id=900, name="Area", geom=MultiPolygon(Polygon(ring), srid=4326))
+        call_command("update_segment", "900", "--reset")
+        self.assert_kept(link)
+        self.assertTrue(piste.segments.filter(pk=link.piste_segment_id).exists())
+
+    def test_reset_still_rebuilds_links_of_laps_with_geometry(self):
+        self.piste("Skied", (0, 1000), (0, 0))
+        self.lap(along((0, 1000), (0, 0)))
+        old = PisteSegment.objects.get()
+        ActivityPisteSegment.objects.create(activity=self.activity, piste_segment=old)
+        call_command("update_segments", "--reset")
+        self.assertFalse(PisteSegment.objects.filter(pk=old.pk).exists())
