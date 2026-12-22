@@ -41,45 +41,13 @@ KNOWN = {
     "short_vertical_laps": [_NOISE],
     "beside_lift_piste": [_BUFFER, _NOISE],
     "mid_station": [_NOISE],
-    "device_laps": [
-        "#211: 1 km device laps are taken as ski laps, so the second gondola ride is missed and ascent counts lift climbs",
-        _NOISE,
-    ],
+    "device_laps": [_NOISE],
 }
 
 
 def _strava_import(user, track):
-    """Import ``track`` through the Strava path, with device laps every kilometre."""
+    """Import ``track`` through the Strava path."""
     streams = track_to_streams(track)
-    distance, altitude, time = (streams[key].data for key in ("distance", "altitude", "time"))
-    starts = [0]
-    for i, metres in enumerate(distance):
-        if metres - distance[starts[-1]] >= 1000:
-            starts.append(i)
-    if starts[-1] != len(distance) - 1:
-        starts.append(len(distance) - 1)
-
-    laps = []
-    for index, (start, end) in enumerate(zip(starts, starts[1:]), 1):
-        seconds = time[end] - time[start]
-        metres = distance[end] - distance[start]
-        climbs = [b - a for a, b in zip(altitude[start:end], altitude[start + 1 : end + 1]) if b > a]
-        laps.append(
-            SimpleNamespace(
-                lap_index=index,
-                start_index=start,
-                end_index=end,
-                elapsed_time=seconds,
-                moving_time=seconds,
-                distance=metres,
-                total_elevation_gain=sum(climbs),
-                average_speed=metres / seconds,
-                max_speed=None,
-                average_heartrate=None,
-                max_heartrate=None,
-            )
-        )
-
     seconds = track.duration.total_seconds()
     strava_activity = SimpleNamespace(
         type="AlpineSki",
@@ -90,9 +58,9 @@ def _strava_import(user, track):
         map=SimpleNamespace(summary_polyline=None),
         elapsed_time=seconds,
         moving_time=seconds,
-        distance=distance[-1],
+        distance=streams["distance"].data[-1],
         total_elevation_gain=0.0,
-        average_speed=distance[-1] / seconds,
+        average_speed=streams["distance"].data[-1] / seconds,
         max_speed=None,
         calories=None,
         average_heartrate=None,
@@ -102,7 +70,6 @@ def _strava_import(user, track):
     with (
         patch("activities.activity_parser.load_activity", return_value=strava_activity),
         patch("activities.activity_parser.load_activity_streams", return_value=streams),
-        patch("activities.activity_parser.load_activity_laps", return_value=laps),
     ):
         return sync_strava_activity(user, "1")
 

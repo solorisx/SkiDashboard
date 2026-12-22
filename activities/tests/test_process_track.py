@@ -231,7 +231,6 @@ class NoSkiAreaTests(TestCase):
         with (
             patch("activities.activity_parser.load_activity", return_value=strava_activity),
             patch("activities.activity_parser.load_activity_streams", return_value=streams),
-            patch("activities.activity_parser.load_activity_laps", return_value=[]),
         ):
             activity = sync_strava_activity(self.user, "42")
 

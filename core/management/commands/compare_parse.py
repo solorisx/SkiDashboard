@@ -110,12 +110,10 @@ def _reparse_file(activity, track):
     ActivityParser().process_track(activity.user, track, activity=activity, final=False, notify=False)
 
 
-def _reparse_strava(activity, detail, streams, laps):
-    """What ``sync_strava_activity(update=True)`` does with these three, without badges, write-back or email."""
+def _reparse_strava(activity, detail, streams):
+    """What ``sync_strava_activity(update=True)`` does with these two, without badges, write-back or email."""
     parser = ActivityParser()
-    instance, created = parser._process_strava_activity(
-        detail, streams, laps, activity.user, activity.strava_id, update=True
-    )
+    instance, created = parser._process_strava_activity(detail, streams, activity.user, activity.strava_id, update=True)
     parser._finalize_activity_processing(instance, streams, created, final=False, write_back=False)
 
 
@@ -139,14 +137,14 @@ def compare(activity_id, baseline, strava_cache=None):
             cached = cache_path(strava_cache, activity.strava_id)
         if cached is not None and cached.exists():
             result["track"] = "strava_cache"
-            detail, streams, laps = load_payload(cached)
+            detail, streams, _ = load_payload(cached)
             if detail.id != int(activity.strava_id):
                 result.update(status="error", reason="strava_cache_mismatch")
                 return result
             if not detail.type == "AlpineSki":
                 result["reason"] = "not_alpine_ski"
                 return result
-            reparse = partial(_reparse_strava, activity, detail, streams, laps)
+            reparse = partial(_reparse_strava, activity, detail, streams)
         else:
             attached = provider == ActivitySource.Provider.STRAVA
             track, reason = load_stored_track(activity, canonical_only=not attached)

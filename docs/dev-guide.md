@@ -250,12 +250,12 @@ python3 manage.py compare_parse <output> [--user ID] [--since YYYY-MM-DD] [--sou
 
 - The reference is what is stored now or, with `--baseline`, the new figures of an earlier run.
 - A day can be re-run from a stored file or, for a Strava day, from `DIR/<strava_id>.json` (`--strava-cache`), which
-  goes through the Strava import path with its device laps and wins over an attached file (`track` = `strava_cache`).
+  goes through the Strava import path and wins over an attached file (`track` = `strava_cache`).
   Cached days that are not alpine skiing are `skipped` / `not_alpine_ski`. A Strava day with neither is `skipped` /
   `strava_no_local_track`. Manually modified days are skipped too.
 - `fetch_strava_tracks DIR --user ID [--after YYYY-MM-DD] [--wait]` writes that cache and is the only step that goes
   online (read requests only). It skips files it already has. At the rate limit it stops, or sleeps with `--wait`.
-- Attached files have no device laps, so read each `track` separately (`by_track`).
+- Attached files and Strava streams are different recordings, so read each `track` separately (`by_track`).
 - Stored figures come from mixed parser versions. Comparing runs (below) separates the effect of new OSM data from
   that of parser changes.
 - The CSV holds activity ids and lift names, which show where someone skied. It stays on your machine: the output
