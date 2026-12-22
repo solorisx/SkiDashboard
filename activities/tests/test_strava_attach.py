@@ -90,6 +90,9 @@ class StravaApiMixin:
         self.streams = self.start_patch(
             "activities.activity_parser.load_activity_streams", return_value=track_to_streams(make_track())
         )
+        # The import task loads them itself, before it calls the parser
+        self.start_patch("activities.tasks.load_activity", new=self.load)
+        self.start_patch("activities.tasks.load_activity_streams", new=self.streams)
         self.write_back = self.start_patch("activities.activity_parser.update_activity_description")
         self.describe = self._patch(mock.patch.object(ActivityParser, "update_strava_description"))
         self.badges = self.start_patch("activities.activity_parser.assign_badges")

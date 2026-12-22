@@ -42,6 +42,11 @@ class SyncStatusBase(TestCase):
         self.user = User.objects.create_user(username="skier", email="s@example.com", password="x")
         UserProfile.objects.get_or_create(user=self.user)
         SocialAccount.objects.create(user=self.user, provider="strava", uid="123")
+        # An import task calls Strava before it calls the parser
+        for name, loaded in (("load_activity", SimpleNamespace(type="AlpineSki")), ("load_activity_streams", {})):
+            patcher = mock.patch(f"activities.tasks.{name}", return_value=loaded)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def state(self, user=None):
         return sync_status.get((user or self.user).id)

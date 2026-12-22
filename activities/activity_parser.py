@@ -1215,12 +1215,20 @@ class ActivityParser:
 
     @transaction.atomic
     def sync_strava_activity(
-        self, user: User, activity_id: str, update: bool = False, force: bool = False, *, write_back: bool = True
+        self,
+        user: User,
+        activity_id: str,
+        update: bool = False,
+        force: bool = False,
+        *,
+        write_back: bool = True,
+        prefetched: Optional[tuple] = None,
     ) -> Optional[Activity]:
         """Import or (``update``) reprocess a Strava activity.
 
         An update leaves a manually corrected activity unchanged unless ``force`` is set. ``write_back=False`` does
-        not update the description on Strava.
+        not update the description on Strava. ``prefetched`` is the (detail, streams) already loaded from Strava;
+        with it no Strava data is loaded here.
         """
         start_time = time.time()
         logger.info(f"Starting to parse Strava activity: {activity_id} for user: {user.id}, update: {update}")
@@ -1259,7 +1267,7 @@ class ActivityParser:
                 return attached.activity
 
             # Load Strava data
-            activity = load_activity(user, activity_id)
+            activity = prefetched[0] if prefetched else load_activity(user, activity_id)
             if not activity:
                 logger.error(f"Strava activity {activity_id} not found", exc_info=True, stack_info=True)
                 raise ValueError(f"Strava activity {activity_id} not found")
@@ -1276,7 +1284,7 @@ class ActivityParser:
                     logger.info(f"Attached Strava activity {activity_id} to activity {match.id}.")
                     return match
 
-            activity_streams = load_activity_streams(user, activity_id)
+            activity_streams = prefetched[1] if prefetched else load_activity_streams(user, activity_id)
 
             # Process the activity using the new structured approach
             activity_instance, was_created = self._process_strava_activity(
@@ -2237,13 +2245,15 @@ Unsubscribe: {context['unsubscribe_url']}
 
 # Minimal compatibility functions for existing application code
 @transaction.atomic
-def sync_strava_activity(user: User, activity_id: str, update: bool = False, force: bool = False) -> Optional[Activity]:
+def sync_strava_activity(
+    user: User, activity_id: str, update: bool = False, force: bool = False, prefetched: Optional[tuple] = None
+) -> Optional[Activity]:
     """Sync a single Strava activity - compatibility function for existing application code."""
     if Activity.objects.filter(strava_id=activity_id).exists() and not update:
         logger.info(f"Strava activity {activity_id} already exists in the database.")
         return Activity.objects.get(strava_id=activity_id)
     parser = ActivityParser()
-    result = parser.sync_strava_activity(user, activity_id, update, force=force)
+    result = parser.sync_strava_activity(user, activity_id, update, force=force, prefetched=prefetched)
     # Log performance summary for the main operation
     parser.log_performance_summary()
     return result

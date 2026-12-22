@@ -377,8 +377,11 @@ class StravaReprocessTests(CampaignTestCase):
         )
         self.start_patch("activities.tasks.refresh_badges_task.delay")
         self.start_patch("activities.activity_parser.assign_badges")
-        # Without an address no admin email could be sent anyway
+        # The admin email is off by default, and without an address none could be sent
         self.start_patch("activities.activity_parser.ActivityParserConfig.ADMIN_EMAIL", new="admin@example.com")
+        admin_email = admin_email_on()
+        admin_email.start()
+        self.addCleanup(admin_email.stop)
         track = day("same_lift_twice")
         with self.captureOnCommitCallbacks(execute=True):
             activity = _strava_import(self.user, track)
