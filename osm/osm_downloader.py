@@ -4,6 +4,11 @@ import shutil
 import os
 import logging
 
+from osm.osm_interface import OSM_USER_AGENT
+
+# (connect, read): the read timeout applies between chunks, so long downloads are not cut off.
+DOWNLOAD_TIMEOUT = (10, 120)
+
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
 
@@ -17,7 +22,8 @@ def load_osm():
     updated = False
 
     # Download the state file
-    state_response = requests.get(state_url, stream=True)
+    headers = {"User-Agent": OSM_USER_AGENT}
+    state_response = requests.get(state_url, headers=headers, stream=True, timeout=DOWNLOAD_TIMEOUT)
 
     logger.debug(f"Working directory: {os.getcwd()}")
     logger.debug(f"Downloading state file from {state_url}")
@@ -41,7 +47,7 @@ def load_osm():
 
         if current_state != new_state:
             # Download the OSM file
-            response = requests.get(url, stream=True)
+            response = requests.get(url, headers=headers, stream=True, timeout=DOWNLOAD_TIMEOUT)
             if response.status_code == 200:
                 with open(dest_compressed, "wb") as f:
                     f.write(response.content)
