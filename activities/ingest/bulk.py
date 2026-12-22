@@ -19,12 +19,12 @@ from typing import Optional
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
 from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 
 from activities.models import ActivitySource, UploadedFile
-from activities.sources import find_strava_imports, ignored_external_ids
+from activities.sources import USER_IMPORT_LOCK_NAMESPACE, find_strava_imports, ignored_external_ids
 
 from .uploads import MAX_STRAVA_ID, MSG_STALE, import_upload
 
@@ -41,6 +41,11 @@ MAX_KNOWN_IDS = 2000
 PROGRESS_WINDOW = timedelta(hours=48)
 PROGRESS_FILES = 50
 MSG_ATTACHED = "Added to an activity you already have."
+
+REMOVED = "removed"
+BUSY = "busy"
+IS_DAY = "is_day"
+LOCK_NOT_AVAILABLE = "55P03"  # SQLSTATE of a refused NOWAIT
 
 
 def _pending() -> QuerySet:
@@ -189,3 +194,41 @@ def cancel_waiting(user) -> int:
     waiting = list(_pending().filter(user=user).select_for_update(skip_locked=True).values_list("pk", flat=True))
     UploadedFile.objects.filter(pk__in=waiting).delete()
     return len(waiting)
+
+
+def remove_upload(user, upload_id: int) -> Optional[str]:
+    """Remove one of the user's uploaded files, never an activity. Never waits for an import.
+
+    A waiting or failed row is deleted. An attached file loses its ``file`` source, which takes the row with it.
+    Returns REMOVED, BUSY (an import holds it), IS_DAY (the activity was made from it) or None (no such file).
+    """
+    try:
+        return _remove_upload(user, upload_id)
+    except OperationalError as exc:
+        if getattr(exc.__cause__, "sqlstate", None) != LOCK_NOT_AVAILABLE:
+            raise
+        return BUSY
+
+
+@transaction.atomic
+def _remove_upload(user, upload_id: int) -> Optional[str]:
+    # Same lock order as ``import_upload``: the upload row, then the user's import lock
+    upload = UploadedFile.objects.select_for_update(nowait=True).defer("data").filter(pk=upload_id, user=user).first()
+    if upload is None:
+        return None
+    if upload.status == UploadedFile.Status.DONE:
+        return IS_DAY
+    if upload.source_id is None:
+        upload.delete()
+        return REMOVED
+
+    # Tried, not waited for: a delete or an import of this user holds it, and may be waiting for our row
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user.pk])
+        if not cursor.fetchone()[0]:
+            return BUSY
+    source = ActivitySource.objects.select_for_update(nowait=True).get(pk=upload.source_id)
+    if source.canonical:
+        return IS_DAY
+    source.delete()
+    return REMOVED
