@@ -44,6 +44,8 @@ from .sync import (
 
 from .upload import activity_upload
 
+from .upload_bulk import upload_cancel, upload_file, upload_known, upload_status
+
 from .webhook import (
     strava_webhook,
     strava_webhook_retired,
@@ -126,6 +128,10 @@ __all__ = [
     "sync_status",
     # Upload views
     "activity_upload",
+    "upload_known",
+    "upload_file",
+    "upload_status",
+    "upload_cancel",
     # Webhook views
     "strava_webhook",
     "strava_webhook_retired",
