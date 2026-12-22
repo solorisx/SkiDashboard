@@ -1,0 +1,26 @@
+{% load sl_format tz %}
+{% with piste_name=piste_ride.piste.name|default:piste_ride.piste.ref|default:"Unnamed Piste" difficulty=piste_ride.piste.piste_difficulty %}
+<li class="ad-item piste-ride-row" data-piste-id="{{ piste_ride.id }}">
+  <span class="ad-chip">Lap {{ piste_ride.lap.lap_index }}</span>
+  <div class="ad-item-main">
+    <div class="ad-name">{{ piste_name }}</div>
+    <div class="ad-meta">
+      <span class="ad-diff" data-difficulty="{{ difficulty|default:'' }}">
+        <span class="ad-diff-mark" aria-hidden="true"></span>{{ difficulty|default:"Unknown"|title }}
+      </span>
+      <span>{% if piste_ride.length_meters %}{{ piste_ride.length_meters|num }} m{% else %}Length N/A{% endif %}</span>
+      <span>{% timezone activity.timezone %}{{ piste_ride.timestamp|date:"H:i:s" }}{% endtimezone %}</span>
+    </div>
+  </div>
+  <div class="ad-item-actions">
+    <a href="https://www.openstreetmap.org/way/{{ piste_ride.piste.way.osm_id }}" target="_blank" rel="noopener"
+       class="btn btn-outline-secondary ad-icon-btn" title="View on OpenStreetMap" aria-label="View {{ piste_name }} on OpenStreetMap">
+      <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+    </a>
+    <button type="button" class="btn btn-outline-danger ad-icon-btn" onclick="deletePisteRide({{ piste_ride.id }}, this)"
+            title="Delete" aria-label="Delete ride on {{ piste_name }}, lap {{ piste_ride.lap.lap_index }}">
+      <i class="bi bi-trash" aria-hidden="true"></i>
+    </button>
+  </div>
+</li>
+{% endwith %}

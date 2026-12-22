@@ -149,7 +149,7 @@
       <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Open in Strava
     </a>
     {% endif %}
-    {% if user_opt_in_strava_write and activity.strava_id and not activity.strava_description_updated %}
+    {% if user_opt_in_strava_write and activity.strava_id and activity.manually_modified and not activity.strava_description_updated %}
     <button type="button" class="btn btn-outline-primary ad-btn" id="updateStravaBtn"
             onclick="updateStravaDescription({{ activity.id }})">
       <i class="bi bi-cloud-upload me-1" aria-hidden="true"></i>Update Strava description
@@ -165,7 +165,9 @@
         <li>
           <form action="{% url 'reprocess_activity' activity.id %}" method="POST">
             {% csrf_token %}
-            <button type="submit" class="dropdown-item ad-btn" onclick="return confirm('Are you sure you want to reprocess this activity?')">
+            <button type="submit" class="dropdown-item ad-btn" id="reprocessBtn"
+                    data-confirm="{% if activity.manually_modified %}Your manual lift and piste edits will be replaced. Reprocess anyway?{% else %}Are you sure you want to reprocess this activity?{% endif %}"
+                    onclick="return confirm(this.dataset.confirm)">
               <i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>Reprocess
             </button>
           </form>
@@ -302,35 +304,23 @@
         </div>
         <ul class="ad-list" id="pisteRidesBody">
           {% for piste_ride in piste_rides %}
-          {% with piste_name=piste_ride.piste.name|default:piste_ride.piste.ref|default:"Unnamed Piste" difficulty=piste_ride.piste.piste_difficulty %}
-          <li class="ad-item piste-ride-row" data-piste-id="{{ piste_ride.id }}">
-            <span class="ad-chip">Lap {{ piste_ride.lap.lap_index }}</span>
-            <div class="ad-item-main">
-              <div class="ad-name">{{ piste_name }}</div>
-              <div class="ad-meta">
-                <span class="ad-diff" data-difficulty="{{ difficulty|default:'' }}">
-                  <span class="ad-diff-mark" aria-hidden="true"></span>{{ difficulty|default:"Unknown"|title }}
-                </span>
-                <span>{% if piste_ride.length_meters %}{{ piste_ride.length_meters|num }} m{% else %}Length N/A{% endif %}</span>
-                <span>{% timezone activity.timezone %}{{ piste_ride.timestamp|date:"H:i:s" }}{% endtimezone %}</span>
-              </div>
-            </div>
-            <div class="ad-item-actions">
-              <a href="https://www.openstreetmap.org/way/{{ piste_ride.piste.way.osm_id }}" target="_blank" rel="noopener"
-                 class="btn btn-outline-secondary ad-icon-btn" title="View on OpenStreetMap" aria-label="View {{ piste_name }} on OpenStreetMap">
-                <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
-              </a>
-              <button type="button" class="btn btn-outline-danger ad-icon-btn" onclick="deletePisteRide({{ piste_ride.id }}, this)"
-                      title="Delete" aria-label="Delete ride on {{ piste_name }}, lap {{ piste_ride.lap.lap_index }}">
-                <i class="bi bi-trash" aria-hidden="true"></i>
-              </button>
-            </div>
-          </li>
-          {% endwith %}
+          {% include "activities/_piste_ride_row.html" %}
           {% empty %}
+          {% if not short_piste_rides %}
           <li class="ad-empty" id="noPisteRidesRow">No piste rides recorded</li>
+          {% endif %}
           {% endfor %}
         </ul>
+        {% if short_piste_rides %}
+        <details id="shortPisteRides">
+          <summary class="ad-muted px-3 py-2">Show <span data-short-count>{{ short_piste_rides|length }}</span> ride{{ short_piste_rides|length|pluralize }} under 500 m</summary>
+          <ul class="ad-list">
+            {% for piste_ride in short_piste_rides %}
+            {% include "activities/_piste_ride_row.html" %}
+            {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
       </section>
     </div>
 
