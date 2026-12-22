@@ -34,8 +34,13 @@ class LocalDateTestCase(TestCase):
         UserProfile.objects.create(user=self.user, profile_confirmed=True, timezone="Europe/Zurich")
 
     def make_activity(self, when, tz="Asia/Tokyo", descent=4000):
+        """Create an activity and run what its commit would, such as trip clustering."""
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.create_activity(when, tz, descent)
+
+    def create_activity(self, when, tz="Asia/Tokyo", descent=4000, user=None):
         return Activity.objects.create(
-            user=self.user,
+            user=user or self.user,
             name="Ski day",
             timestamp=when,
             start_time=when,

@@ -1,6 +1,9 @@
 import logging
+import threading
+
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
+from django.db import connection, transaction
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 
@@ -11,16 +14,34 @@ from .utils import completeness_cache
 logger = logging.getLogger(__name__)
 
 
-def _recluster_trips_for_user(user):
-    """Trigger trip re-clustering for a user, silently ignoring any errors."""
-    try:
-        from .trips import cluster_activities_into_trips
+_local = threading.local()
 
-        cluster_activities_into_trips(user)
-    except SoftTimeLimitExceeded:
-        raise
-    except Exception:
-        logger.exception("Failed to re-cluster trips for user %s", user)
+
+def _recluster_trips_for_user(user):
+    """Re-cluster a user's trips, once per transaction and after it commits."""
+    pending = getattr(_local, "trip_users", None)
+    registered = pending is not None and any(entry[1] is _flush_trip_reclusters for entry in connection.run_on_commit)
+    if not registered:
+        # Anything still buffered belongs to a rolled back transaction
+        _local.trip_users = pending = set()
+    pending.add(user.pk)
+    if not registered:
+        # Runs at once outside a transaction, so only after the user is buffered
+        transaction.on_commit(_flush_trip_reclusters, robust=True)
+
+
+def _flush_trip_reclusters():
+    """Re-cluster the buffered users, logging errors so one user's failure doesn't stop the others."""
+    from . import trips
+
+    pending, _local.trip_users = getattr(_local, "trip_users", None), None
+    for user_id in pending or ():
+        try:
+            trips.recluster_user_trips(user_id)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            logger.exception("Failed to re-cluster trips for user %s", user_id)
 
 
 @receiver(post_save, sender=Activity)
