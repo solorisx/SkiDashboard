@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from core.account_adapter import AsyncEmailAccountAdapter
 from core.models import UserProfile
-from core.tasks import _redact_addresses, send_email_async, send_premium_expiry_reminders
+from core.tasks import RedactedEmailError, _redact_addresses, send_email_async, send_premium_expiry_reminders
 
 ADDR = "pii-recipient@example.test"
 
@@ -90,7 +90,7 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
         errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
         self.assertTrue(any('File "' in m for m in errors))
 
-    def test_last_attempt_reraises_original_exception(self):
+    def test_last_attempt_raises_redacted_exception(self):
         exc = smtplib.SMTPDataError(451, f"try later {ADDR}".encode())
         with mock.patch("core.tasks.EmailMultiAlternatives") as msg_cls:
             msg_cls.return_value.send.side_effect = exc
@@ -98,7 +98,8 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
                 result = send_email_async.apply(args=("Subj", "b", "from@example.com", [ADDR]), retries=3)
         self.assertNoAddress(cm)
         self.assertEqual(result.state, "FAILURE")
-        self.assertIsInstance(result.result, smtplib.SMTPDataError)
+        self.assertIsInstance(result.result, RedactedEmailError)
+        self.assertNotIn(ADDR, str(result.result))
         errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
         self.assertTrue(any("attempt 4 of 4" in m for m in errors))
 
