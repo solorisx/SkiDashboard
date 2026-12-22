@@ -1,0 +1,11 @@
+"""The /api/v1/ instance and its routers."""
+
+from django.urls import path
+
+from . import me
+from .base import V1Api
+
+api = V1Api()
+api.add_router("", me.router)
+
+urlpatterns = [path("", api.urls)]
