@@ -483,6 +483,10 @@ CELERY_BEAT_SCHEDULE = {
 OSM_WEEKLY_IMPORT_ENABLED = os.getenv("OSM_WEEKLY_IMPORT_ENABLED", "true").lower() == "true"
 
 # --- Premium / Free Tier ---
+# Off: every signed-in user has every feature, premium is not mentioned and the payment webhook answers 404
+PREMIUM_ENABLED = os.getenv("PREMIUM_ENABLED", "false").lower() == "true"
+# Empty hides the support links
+SUPPORT_URL = os.getenv("SUPPORT_URL", "https://buymeacoffee.com/slopelog")
 FREE_TIER_MAX_SYNC_DAYS = int(os.getenv("FREE_TIER_MAX_SYNC_DAYS", 365))
 BUYMEACOFFEE_WEBHOOK_SECRET = os.getenv("BUYMEACOFFEE_WEBHOOK_SECRET", "")
 BUYMEACOFFEE_PREMIUM_THRESHOLD_USD = float(os.getenv("BUYMEACOFFEE_PREMIUM_THRESHOLD_USD", 20))

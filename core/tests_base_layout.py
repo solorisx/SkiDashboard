@@ -5,7 +5,7 @@ from django.contrib.auth.models import AnonymousUser, User
 from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.template import RequestContext, Template
 from django.template.loader import render_to_string
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -58,6 +58,7 @@ class BaseLayoutHeadTests(TestCase):
         self.assertContains(response, "<title>SlopeLog - Track Your Adventures</title>", html=False)
 
 
+@override_settings(PREMIUM_ENABLED=True)
 class BaseLayoutLandmarkTests(TestCase):
     def setUp(self):
         user = User.objects.create_user(username="landmark", email="landmark@example.com", password="x")

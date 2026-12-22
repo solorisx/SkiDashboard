@@ -3,7 +3,7 @@ from datetime import timezone as dt_timezone
 from unittest import mock
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from activities.models import Activity, LiftRide
@@ -24,6 +24,7 @@ PAST = "2024-2025"
 AJAX = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
 
 
+@override_settings(PREMIUM_ENABLED=True)
 class SeasonAccessBase(TestCase):
     @classmethod
     def setUpTestData(cls):

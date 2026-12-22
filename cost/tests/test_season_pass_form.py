@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from djmoney.money import Money
 
@@ -169,6 +169,7 @@ class SeasonPassApiTests(SeasonPassTestBase):
         season_pass.refresh_from_db()
         self.assertEqual(season_pass.price, Money(100, "CHF"))
 
+    @override_settings(PREMIUM_ENABLED=True)
     def test_non_premium_is_403(self):
         free = User.objects.create_user("free", "free@example.com", "pw")
         UserProfile.objects.create(user=free, profile_confirmed=True)

@@ -104,7 +104,7 @@ class ParseTests(SimpleTestCase):
             self.assertIsNone(bmc.eligibility_reason(bmc.parse_donation(data)))
 
 
-@override_settings(BUYMEACOFFEE_WEBHOOK_SECRET=SECRET)
+@override_settings(BUYMEACOFFEE_WEBHOOK_SECRET=SECRET, PREMIUM_ENABLED=True)
 class WebhookTests(TestCase):
     def setUp(self):
         self.user = self.make_user("payer", EMAIL)

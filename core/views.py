@@ -419,7 +419,12 @@ def detect_timezone(request):
 @login_required
 def premium_info(request):
     """Public-facing premium info page."""
+    from django.conf import settings as django_settings
+
     from core.models import PremiumConfig
+
+    if not django_settings.PREMIUM_ENABLED:
+        return redirect("home")
 
     profile = request.user.userprofile
     config = PremiumConfig.get_config()
@@ -475,6 +480,9 @@ def buymeacoffee_webhook(request):
     from core import buymeacoffee as bmc
     from core.models import PremiumConfig
     from core.premium import grant_premium
+
+    if not django_settings.PREMIUM_ENABLED:
+        return HttpResponse(status=404)
 
     if request.method != "POST":
         return HttpResponse(status=405, headers={"Allow": "POST"})
