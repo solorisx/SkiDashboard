@@ -106,8 +106,8 @@ def capture(activity_id):
     }
 
 
-def _reparse_file(activity, track):
-    ActivityParser().process_track(activity.user, track, activity=activity, final=False, notify=False)
+def _reparse_file(activity, track, force=False):
+    ActivityParser().process_track(activity.user, track, activity=activity, final=False, force=force, notify=False)
 
 
 def _reparse_strava(activity, detail, streams):
@@ -115,6 +115,38 @@ def _reparse_strava(activity, detail, streams):
     parser = ActivityParser()
     instance, created = parser._process_strava_activity(detail, streams, activity.user, activity.strava_id, update=True)
     parser._finalize_activity_processing(instance, streams, created, final=False, write_back=False)
+
+
+def choose_track(activity, result, strava_cache=None, force=False):
+    """The call that re-parses ``activity`` from the best local track, or None if it can't be re-run.
+
+    Sets ``track`` in ``result``, and ``status`` and ``reason`` when there is nothing to run. ``force`` also
+    re-parses a manually modified day from a file; the Strava path always does.
+    """
+    provider = reprocess_provider(activity)
+    if provider is None:
+        result["reason"] = "no_source"
+        return None
+    cached = None
+    if strava_cache and provider == ActivitySource.Provider.STRAVA and activity.strava_id:
+        cached = cache_path(strava_cache, activity.strava_id)
+    if cached is not None and cached.exists():
+        result["track"] = "strava_cache"
+        detail, streams, _ = load_payload(cached)
+        if detail.id != int(activity.strava_id):
+            result.update(status="error", reason="strava_cache_mismatch")
+            return None
+        if not detail.type == "AlpineSki":
+            result["reason"] = "not_alpine_ski"
+            return None
+        return partial(_reparse_strava, activity, detail, streams)
+    attached = provider == ActivitySource.Provider.STRAVA
+    track, reason = load_stored_track(activity, canonical_only=not attached)
+    if track is None:
+        result["reason"] = "strava_no_local_track" if attached and reason == NO_STORED_FILE else reason
+        return None
+    result["track"] = "attached_file" if attached else "upload"
+    return partial(_reparse_file, activity, track, force)
 
 
 def compare(activity_id, baseline, strava_cache=None):
@@ -128,31 +160,9 @@ def compare(activity_id, baseline, strava_cache=None):
         if activity.manually_modified:
             result["reason"] = "manually_modified"
             return result
-        provider = reprocess_provider(activity)
-        if provider is None:
-            result["reason"] = "no_source"
+        reparse = choose_track(activity, result, strava_cache)
+        if reparse is None:
             return result
-        cached = None
-        if strava_cache and provider == ActivitySource.Provider.STRAVA and activity.strava_id:
-            cached = cache_path(strava_cache, activity.strava_id)
-        if cached is not None and cached.exists():
-            result["track"] = "strava_cache"
-            detail, streams, _ = load_payload(cached)
-            if detail.id != int(activity.strava_id):
-                result.update(status="error", reason="strava_cache_mismatch")
-                return result
-            if not detail.type == "AlpineSki":
-                result["reason"] = "not_alpine_ski"
-                return result
-            reparse = partial(_reparse_strava, activity, detail, streams)
-        else:
-            attached = provider == ActivitySource.Provider.STRAVA
-            track, reason = load_stored_track(activity, canonical_only=not attached)
-            if track is None:
-                result["reason"] = "strava_no_local_track" if attached and reason == NO_STORED_FILE else reason
-                return result
-            result["track"] = "attached_file" if attached else "upload"
-            reparse = partial(_reparse_file, activity, track)
 
         with transaction.atomic():
             reference = capture(activity_id) if baseline is None else baseline.get(activity_id)

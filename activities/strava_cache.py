@@ -23,17 +23,22 @@ def cache_path(directory, strava_id):
     return Path(directory) / f"{int(strava_id)}.json"
 
 
-def write_payload(path, payload):
-    """Write ``payload`` readable by the owner only; ``path`` never holds a partial file."""
+def write_private_json(path, data):
+    """Write ``data`` readable by the owner only; ``path`` never holds a partial file."""
     path = Path(path)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")  # mkstemp creates it 0600
     try:
         with open(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({"format": FORMAT, **payload}, handle)
+            json.dump(data, handle)
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def write_payload(path, payload):
+    """Write the payload of one activity, as ``write_private_json``."""
+    write_private_json(path, {"format": FORMAT, **payload})
 
 
 def load_payload(path):

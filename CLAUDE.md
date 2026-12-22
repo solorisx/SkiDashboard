@@ -128,6 +128,8 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Superseded PR runs are cancelled; push runs always complete, so every commit on `main` gets its own result. Required checks: `Lint & format`, `Dependency audit`, `Tests` and `Secret scan`, on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on. Job details and local commands: `docs/dev-guide.md`.
 
+The new client (`web/`, served at `/app/` behind `NEW_CLIENT_ENABLED`, ADR-0012) has its own job, `Client`.
+
 ---
 
 ## Slopelog 2.0 Workflow

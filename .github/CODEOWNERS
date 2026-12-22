@@ -17,6 +17,11 @@
 /railway.json             @solorisx
 /nixpacks.toml            @solorisx
 /Procfile                 @solorisx
+# Client build and checks. "/web/*" covers files directly in web/ only: web/src/ has no owner.
+/web/*                    @solorisx
+/web/scripts/             @solorisx
+/web/package.json
+/web/package-lock.json
 
 # Auth, secrets, payments and user-data deletion (Tier 2 in ADR-0004)
 /core/settings.py         @solorisx

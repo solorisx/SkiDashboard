@@ -46,6 +46,60 @@ jobs:
       # Remove the ignore once a fixed Pillow is pinned (solorisx/slopelog-planning#214).
       - name: pip-audit
         run: pip-audit -r requirements.txt --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      # Reads the lockfile only, installs nothing. Exceptions are listed in the script.
+      - name: npm audit
+        run: node web/scripts/audit.mjs
+
+  client:
+    name: Client
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # The tools are called directly with their (owned) config, so no other file can switch a check off
+      - run: npm ci --ignore-scripts
+      - name: Generate API types and theme
+        run: node scripts/generate.mjs
+      - name: Type check
+        run: node_modules/.bin/tsc --noEmit -p tsconfig.json
+      - name: Lint
+        run: node_modules/.bin/oxlint -c .oxlintrc.json --disable-nested-config --no-ignore=vcs,cli --deny-warnings src scripts vite.config.ts
+      - name: Colours and texts
+        run: node scripts/check-source.mjs
+      - name: Unit tests
+        run: node_modules/.bin/vitest run --config vite.config.ts
+      - name: Build
+        run: node_modules/.bin/vite build --config vite.config.ts
+      - name: Bundle size
+        run: node scripts/check-bundle.mjs
+      - name: Docker build stage
+        working-directory: .
+        run: docker build --target client .
+
+  # Not a required check. Proves before a promotion that the whole image builds; too slow for every PR.
+  image:
+    name: Docker image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t slopelog .
+      - name: Client is in, Node is not
+        run: docker run --rm slopelog sh -c 'test -s static/app/index.html && ls static/app/assets/*.js.gz && ! command -v node'
 
   secret-scan:
     name: Secret scan
