@@ -1,0 +1,353 @@
+"""The ways pass of the OSM import: the stored rows, and that they are written in batches."""
+
+from django.test import TestCase
+
+from osm.geodesy import line_length_m
+from osm.models import Aerialway, Node, Piste, Station, Way
+from osm.osm_parser import OSMHandler, process_nodes, process_ways
+from osm.tests_streaming import stored_rows
+
+TIMESTAMPS = {"created_on", "modified_on", "verified_on", "geom_updated_on"}
+STATION = {"aerialway": "station"}
+BOTTOM = {**STATION, "aerialway:station": "bottom"}
+TOP = {**STATION, "aerialway:station": "top"}
+
+# OSM id: (lon, lat, tags)
+NODES = {
+    1: (7.000, 46.000, {}),
+    2: (7.001, 46.000, {}),
+    3: (7.002, 46.001, {}),
+    4: (7.003, 46.002, {}),
+    10: (7.010, 46.010, {**BOTTOM, "name": "Valley", "ele": "1200 m"}),
+    11: (7.011, 46.011, {}),
+    12: (7.012, 46.012, {**TOP, "name": "Ridge", "ele": "1800.5"}),
+    13: (7.013, 46.013, {**STATION, "ele": "high"}),
+    20: (7.020, 46.020, {"ele": "2000", "name": "Peak"}),
+    21: (7.021, 46.021, {"ele": "1500"}),
+    22: (7.022, 46.022, {}),
+    23: (7.023, 46.023, {}),
+}
+UNKNOWN_NODE = 999
+PISTE, CLOSED, LOOP, SHARED_NODES, NORDIC = 100, 101, 102, 103, 104
+LIFT, SECOND_LIFT, NO_STATIONS, GOODS = 200, 201, 202, 203
+OTHER = 300
+
+# OSM id: (node OSM ids, tags)
+WAYS = {
+    PISTE: (
+        [1, 2, 3],
+        {
+            "piste:type": "downhill",
+            "piste:difficulty": "easy",
+            "piste:grooming": "classic",
+            "name": "N" * 300,
+            "lit": "yes",
+            "oneway": "yes",
+            "ref": "7",
+            "piste:ref": "8",
+        },
+    ),
+    CLOSED: ([1, 2, 3, 1], {"piste:type": "downhill", "piste:name": "Loop"}),
+    LOOP: ([4, 4], {"piste:type": "downhill"}),
+    SHARED_NODES: ([3, UNKNOWN_NODE, 2], {"piste:type": "downhill", "piste:ref": "9", "oneway": "no"}),
+    NORDIC: ([3, 4], {"piste:type": "nordic"}),
+    LIFT: (
+        [10, 11, 12],
+        {
+            "aerialway": "chair_lift",
+            "bubble": "yes",
+            "aerialway:capacity": "2400",
+            "aerialway:duration": "5:30",
+            "aerialway:occupancy": "six",
+            "heating": "yes",
+            "name": "Sun chair",
+            "piste:type": "downhill",  # a lift wins over a piste
+        },
+    ),
+    SECOND_LIFT: ([12, 13], {"aerialway": "gondola", "aerialway:occupancy": "8"}),
+    NO_STATIONS: ([20, 22, 21], {"aerialway": "drag_lift", "name": "Drag"}),
+    GOODS: ([22, 23], {"aerialway": "goods"}),
+    OTHER: ([1, 4], {"highway": "track"}),
+}
+
+
+def run_import(ways, nodes=NODES):
+    """Feed hand-filled handler lists through the node and way processing (no file involved)."""
+    handler = OSMHandler((True, True, False, False))
+    handler.nodes = [{"osm_id": i, "geom": f"POINT({x} {y})", "tags": tags} for i, (x, y, tags) in nodes.items()]
+    handler.ways = [{"osm_id": i, "nodes": refs, "tags": tags} for i, (refs, tags) in ways.items()]
+    process_nodes(handler)
+    process_ways(handler)
+
+
+def fields(obj):
+    """All stored fields except ids and timestamps, with stations by OSM node id."""
+    row = {
+        field.name: getattr(obj, field.name)
+        for field in obj._meta.concrete_fields
+        if field.name not in TIMESTAMPS | {"id", "way"}
+    }
+    for name in ("bottom_station", "top_station"):
+        if row.get(name):
+            row[name] = row[name].node.osm_id
+    if row["geom"]:
+        row["geom"] = row["geom"].coords
+    return row
+
+
+def lifts():
+    rows = {}
+    for lift in Aerialway.objects.all():
+        station_nodes = sorted(lift.station_nodes.values_list("node__osm_id", flat=True))
+        rows[lift.way.osm_id] = {**fields(lift), "station_nodes": station_nodes}
+    return rows
+
+
+def pistes():
+    return {piste.way.osm_id: fields(piste) for piste in Piste.objects.all()}
+
+
+def line(*refs):
+    return tuple(NODES[ref][:2] for ref in refs)
+
+
+def length(osm_id):
+    return line_length_m(Piste.objects.get(way__osm_id=osm_id).geom)
+
+
+def lift_row(**values):
+    return {
+        "geom": None,
+        "aerialway_bubble": False,
+        "aerialway_capacity": None,
+        "aerialway_duration": None,
+        "aerialway_heating": False,
+        "aerialway_occupancy": None,
+        "bottom_station": None,
+        "top_station": None,
+        "station_nodes": [],
+        **values,
+    }
+
+
+def piste_row(**values):
+    return {
+        "lit": False,
+        "name": None,
+        "oneway": False,
+        "piste_difficulty": None,
+        "piste_grooming": None,
+        "piste_type": "downhill",
+        "ref": None,
+        "segments_generated": False,
+        **values,
+    }
+
+
+def stamps(model, key="way__osm_id"):
+    return {row.pop(key): row for row in model.objects.values(key, "id", "created_on", "modified_on", "verified_on")}
+
+
+class StoredRowsTests(TestCase):
+    maxDiff = None
+
+    def assert_timestamps_set(self):
+        for model in (Aerialway, Piste, Station, Way):
+            for row in model.objects.values():
+                self.assertTrue(row["created_on"] and row["modified_on"] and row["verified_on"], row)
+        self.assertFalse(Piste.objects.filter(geom_updated_on__isnull=True).exists())
+
+    def expected_lifts(self):
+        return {
+            LIFT: lift_row(
+                aerialway="chair_lift",
+                aerialway_bubble=True,
+                aerialway_capacity=2400,
+                aerialway_duration=6,
+                aerialway_heating=True,
+                name="Sun chair",
+                bottom_station=10,
+                top_station=12,
+                station_nodes=[10, 12],
+            ),
+            SECOND_LIFT: lift_row(
+                aerialway="gondola",
+                aerialway_occupancy=8,
+                name=f"Unnamed aerialway {SECOND_LIFT}",
+                top_station=12,
+                station_nodes=[12, 13],
+            ),
+            NO_STATIONS: lift_row(
+                aerialway="drag_lift", name="Drag", bottom_station=21, top_station=20, station_nodes=[20, 21]
+            ),
+            GOODS: lift_row(aerialway="goods", name=f"Unnamed aerialway {GOODS}"),
+        }
+
+    def expected_pistes(self):
+        return {
+            PISTE: piste_row(
+                geom=line(1, 2, 3),
+                length=length(PISTE),
+                lit=True,
+                name="N" * 255,
+                oneway=True,
+                piste_difficulty="easy",
+                piste_grooming="classic",
+                ref="7",
+            ),
+            CLOSED: piste_row(geom=line(1, 2, 3, 1), length=None, name="Loop"),
+            SHARED_NODES: piste_row(geom=line(3, 2), length=length(SHARED_NODES), ref="9"),
+            NORDIC: piste_row(geom=line(3, 4), length=length(NORDIC), piste_type="nordic"),
+        }
+
+    def test_first_import(self):
+        run_import(WAYS)
+
+        rows = stored_rows()
+        self.assertEqual(rows["nodes"], [(i, (x, y), tags) for i, (x, y, tags) in NODES.items()])
+        self.assertEqual(rows["ways"], [(i, tags) for i, (_, tags) in WAYS.items()])
+        self.assertEqual(
+            rows["way_nodes"],
+            [(i, seq, ref) for i, (refs, _) in WAYS.items() for seq, ref in enumerate(refs) if ref != UNKNOWN_NODE],
+        )
+        self.assertEqual(
+            rows["stations"],
+            [
+                (10, "Valley", 1200.0, "bottom"),
+                (12, "Ridge", 1800.5, "top"),
+                (13, None, None, None),
+                (20, "Peak", 2000.0, "top"),
+                (21, "Drag Bottom", 1500.0, "bottom"),
+            ],
+        )
+        self.assertEqual(lifts(), self.expected_lifts())
+        self.assertEqual(pistes(), self.expected_pistes())
+        self.assertGreater(length(PISTE), 100)
+        self.assert_timestamps_set()
+
+    def test_reimport_with_changed_tags_and_node_lists(self):
+        run_import(WAYS)
+        expected_lifts, expected_pistes = self.expected_lifts(), self.expected_pistes()
+        # Not written by the import, so a re-import must keep them
+        lift_line = Piste.objects.get(way__osm_id=PISTE).geom
+        Aerialway.objects.filter(way__osm_id__in=[LIFT, NO_STATIONS]).update(geom=lift_line)
+        Piste.objects.filter(way__osm_id=PISTE).update(segments_generated=True, length=12.5)
+        Piste.objects.filter(way__osm_id=NORDIC).update(geom=None, length=None)
+        before = {model: stamps(model) for model in (Aerialway, Piste)}
+        ways_before, stations_before = stamps(Way, "osm_id"), stamps(Station, "node__osm_id")
+
+        nodes = {**NODES, 12: (7.012, 46.012, {**TOP, "name": "Summit"})}
+        ways = {
+            **WAYS,
+            PISTE: ([1, 3, 4], {"piste:type": "downhill", "piste:difficulty": "advanced"}),
+            SHARED_NODES: ([2, 2], WAYS[SHARED_NODES][1] | {"name": "Not stored"}),  # now skipped
+            LIFT: ([12, 11], {"aerialway": "gondola", "name": "Moon gondola"}),
+            NO_STATIONS: ([20, 22, 23], {"aerialway": "drag_lift", "name": "Drag"}),
+            GOODS: ([22, 23], {"aerialway": "station"}),
+        }
+        run_import(ways, nodes)
+
+        self.assertEqual(stored_rows()["ways"], [(i, tags) for i, (_, tags) in ways.items()])
+        self.assertEqual(
+            stored_rows()["way_nodes"],
+            [(i, seq, ref) for i, (refs, _) in ways.items() for seq, ref in enumerate(refs) if ref != UNKNOWN_NODE],
+        )
+        self.assertEqual(
+            stored_rows()["stations"],
+            [
+                (10, "Valley", 1200.0, "bottom"),
+                (12, "Summit", None, "top"),
+                (13, None, None, None),
+                (20, "Peak", 2000.0, "bottom"),
+                (21, "Drag Bottom", 1500.0, "bottom"),
+                (23, "Drag Top", None, "top"),
+            ],
+        )
+        self.assertEqual(
+            lifts(),
+            {
+                LIFT: lift_row(
+                    geom=lift_line.coords,
+                    aerialway="gondola",
+                    name="Moon gondola",
+                    top_station=12,
+                    station_nodes=[12],
+                ),
+                SECOND_LIFT: expected_lifts[SECOND_LIFT],
+                NO_STATIONS: {
+                    **expected_lifts[NO_STATIONS],
+                    "geom": lift_line.coords,
+                    "bottom_station": 20,
+                    "top_station": 23,
+                    "station_nodes": [20, 23],
+                },
+                GOODS: {**expected_lifts[GOODS], "aerialway": "station"},
+            },
+        )
+        # The line of a piste with a changed node list is only marked; the segment update rebuilds it
+        self.assertEqual(
+            pistes(),
+            {
+                **expected_pistes,
+                PISTE: piste_row(geom=line(1, 2, 3), length=12.5, piste_difficulty="advanced", segments_generated=True),
+            },
+        )
+        outdated = Piste.objects.filter(geom_updated_on=None)
+        self.assertEqual(set(outdated.values_list("way__osm_id", flat=True)), {PISTE, SHARED_NODES})
+
+        # Same rows as before; only the ways keep their modified_on, and the skipped piste is untouched
+        rewritten = [(stamps(model), before[model]) for model in before] + [
+            (stamps(Station, "node__osm_id"), stations_before)
+        ]
+        for after, old in rewritten:
+            for osm_id, row in old.items():
+                self.assertEqual(after[osm_id]["id"], row["id"])
+                self.assertEqual(after[osm_id]["created_on"], row["created_on"])
+                if osm_id in (SHARED_NODES, 10, 21):
+                    self.assertEqual(after[osm_id], row)
+                else:
+                    self.assertGreater(after[osm_id]["modified_on"], row["modified_on"])
+                    self.assertGreater(after[osm_id]["verified_on"], row["verified_on"])
+        for osm_id, row in stamps(Way, "osm_id").items():
+            self.assertEqual(row["modified_on"], ways_before[osm_id]["modified_on"])
+            self.assertGreater(row["verified_on"], ways_before[osm_id]["verified_on"])
+
+    def test_unchanged_reimport_keeps_all_rows(self):
+        run_import(WAYS)
+        before = stored_rows(), lifts(), pistes()
+
+        run_import(WAYS)
+
+        self.assertEqual((stored_rows(), lifts(), pistes()), before)
+        self.assert_timestamps_set()
+
+    def test_the_oldest_of_several_bottom_stations_is_used(self):
+        nodes = {i: (7 + i / 1000, 46.0, BOTTOM) for i in (1, 2, 3)}
+        run_import({}, nodes)
+        for osm_id in (3, 1, 2):
+            Station.objects.create(node=Node.objects.get(osm_id=osm_id))
+
+        run_import({LIFT: ([1, 2, 3], {"aerialway": "chair_lift"})}, nodes)
+
+        self.assertEqual(lifts()[LIFT]["bottom_station"], 3)
+        self.assertIsNone(lifts()[LIFT]["top_station"])
+
+    def test_a_way_that_cannot_be_written_is_logged_and_skipped(self):
+        bad_piste, bad_lift, bad_station = 110, 210, 211
+        nodes = {**NODES, 30: (7.03, 46.03, {**BOTTOM, "name": "S" * 256})}
+        bad = {
+            bad_piste: ([1, 2], {"piste:type": "downhill", "ref": "R" * 256}),
+            bad_lift: ([10, 12], {"aerialway": "A" * 256}),
+            bad_station: ([30, 12], {"aerialway": "t-bar"}),
+        }
+
+        with self.assertLogs("osm.osm_parser", "ERROR") as logs:
+            run_import(bad | WAYS, nodes)
+
+        self.assertEqual(len(logs.output), len(bad))
+        for osm_id, message in zip(bad, logs.output):
+            self.assertIn(f"way {osm_id} ", message)
+        self.assertEqual(lifts(), self.expected_lifts())
+        self.assertEqual(pistes(), self.expected_pistes())
+        self.assertEqual(Way.objects.count(), len(bad | WAYS))  # the ways themselves are stored
+        self.assertFalse(Station.objects.filter(node__osm_id=30).exists())
