@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Optional, Union
 
 import fitdecode
+from celery.exceptions import SoftTimeLimitExceeded
 
 from .files import (
     CREATOR_MAX_LENGTH,
@@ -175,7 +176,7 @@ def parse_fit(data: bytes) -> Track:
     reader = _Reader(track)
     try:
         _decode(data, reader)
-    except FileParseError:
+    except (FileParseError, SoftTimeLimitExceeded):
         raise
     except Exception as exc:  # the decoder can fail in many ways on corrupt input
         logger.info("FIT import failed: %s", type(exc).__name__)

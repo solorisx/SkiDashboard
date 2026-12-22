@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
@@ -20,6 +21,7 @@ from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import ensure_source, find_overlapping_activity, lock_user_imports
 
 from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, parse_activity_file
+from .track import Track
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,7 @@ MSG_DUPLICATE = "This file has already been uploaded."
 MSG_STORAGE_FULL = "Your upload storage is full."
 MSG_STALE = "Processing did not finish. Please upload again."
 MSG_IMPORT_FAILED = "The file could not be processed."
+MSG_TOO_SLOW = "The file took too long to process."
 
 QUEUED = "queued"
 DUPLICATE = "duplicate"
@@ -147,27 +150,44 @@ def _find_duplicate(user: User, sha256: str) -> Optional[UploadResult]:
 def import_upload(upload_id: int) -> None:
     """Turn a pending upload into an activity, or attach it to the activity it duplicates.
 
-    The row lock is held to the end, so a second run of the same task does nothing.
+    The file is parsed before the row is locked. The lock is then held to the end, and only a
+    still pending row is written, so a second run of the same task changes nothing.
     """
+    pending = UploadedFile.objects.filter(pk=upload_id, status=UploadedFile.Status.PENDING)
+    upload = pending.first()
+    if upload is None:
+        return
+
+    track = error = None
+    try:
+        track = parse_activity_file(gzip.decompress(bytes(upload.data)))
+    except FileParseError as exc:
+        error = str(exc)
+    except SoftTimeLimitExceeded:
+        error = MSG_TOO_SLOW
+    except Exception:
+        logger.error("Import of upload %s failed", upload_id)
+        error = MSG_IMPORT_FAILED
+
     with transaction.atomic():
-        upload = (
-            UploadedFile.objects.select_for_update().filter(pk=upload_id, status=UploadedFile.Status.PENDING).first()
-        )
+        upload = pending.select_for_update().first()
         if upload is None:
+            return
+        if error is not None:
+            _mark_failed(upload, error)
             return
         try:
             # Savepoint: after a database error the row can still be marked failed
             with transaction.atomic():
-                _import(upload)
-        except FileParseError as exc:
-            _mark_failed(upload, str(exc))
+                _import(upload, track)
+        except SoftTimeLimitExceeded:
+            _mark_failed(upload, MSG_TOO_SLOW)
         except Exception:
             logger.error("Import of upload %s failed", upload_id)
             _mark_failed(upload, MSG_IMPORT_FAILED)
 
 
-def _import(upload: UploadedFile) -> None:
-    track = parse_activity_file(gzip.decompress(bytes(upload.data)))
+def _import(upload: UploadedFile, track: Track) -> None:
     lock_user_imports(upload.user_id)
 
     activity = find_overlapping_activity(
