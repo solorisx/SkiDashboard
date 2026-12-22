@@ -105,7 +105,7 @@ jobs:
   screens:
     name: Screens
     runs-on: ubuntu-24.04 # fixed: another image can change every screenshot
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read # the baseline screenshots of main
@@ -150,10 +150,11 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev libgeos-dev libproj-dev faketime
+      # Run-time libraries only: nothing is compiled against them
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgdal34t64 libgeos-c1t64 libproj25 faketime
       - run: pip install -r ../requirements.txt
       - run: npm ci --ignore-scripts
-      - run: node_modules/.bin/playwright install --only-shell --with-deps chromium
+      - run: node_modules/.bin/playwright install --only-shell chromium
       - name: Environment
         run: |
           echo "Runner image: ${ImageOS:-?} ${ImageVersion:-?}"

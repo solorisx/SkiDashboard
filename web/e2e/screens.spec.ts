@@ -1,6 +1,7 @@
 import { expect, test } from "../scripts/e2e-fixture";
 
 // `ready`: text that only this screen shows
+// One line covers a state the seed has; mock empty and error states with `page.route` here
 const SCREENS = [
   { name: "home", path: "/app/", ready: "Signed in as Demo Skier" },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },

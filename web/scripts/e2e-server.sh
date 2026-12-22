@@ -1,5 +1,5 @@
 #!/bin/bash
-# Migrates and seeds the database DATABASE_NAME (must end in _e2e), then serves the built client with the clock stopped at E2E_NOW.
+# Migrates and seeds the database DATABASE_NAME (must end in _e2e), then serves the built client with its clock starting at E2E_NOW.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # The resolved setting, not the variable: .env or a cloud variable can also choose the database. Connects to nothing.
@@ -11,7 +11,7 @@ fi
 rm -rf web/e2e-results/screens web/e2e-results/before web/e2e-results/report.json
 python3 manage.py migrate --noinput -v0
 python3 manage.py createcachetable
-python3 manage.py shell -c "from django.core.cache import cache; cache.clear()"  # sign-in limits don't expire on a stopped clock
+python3 manage.py shell -c "from django.core.cache import cache; cache.clear()"  # sign-in limits don't expire when each run's clock starts over
 NEW_CLIENT_USER_IDS=$(python3 manage.py seed_demo_account | tail -1)
 export NEW_CLIENT_USER_IDS NEW_CLIENT_ENABLED=true MAP_TILE_URL='http://tiles.invalid/{z}/{x}/{y}.png'
 python3 manage.py collectstatic --noinput -v0

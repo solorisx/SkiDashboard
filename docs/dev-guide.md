@@ -90,7 +90,7 @@ With Docker Compose, put the two settings in `.env`, run `npm ci && npm run buil
 
 #### Browser tests (screenshots)
 
-Playwright (`web/playwright.config.ts`) signs in as the demo account, takes every screen of `web/e2e/screens.spec.ts` at phone and desktop size, light and dark, into `web/e2e-results/screens/`, and fails on a serious or critical accessibility violation (axe, WCAG 2.2 A/AA) or a request to another host. A new screen is one line in `screens.spec.ts`, with a text that only it shows.
+Playwright (`web/playwright.config.ts`) signs in as the demo account, takes every screen of `web/e2e/screens.spec.ts` at phone and desktop size, light and dark, into `web/e2e-results/screens/`, and fails on a serious or critical accessibility violation (axe, WCAG 2.2 A/AA) or a request to another host. A new screen is one line in `screens.spec.ts`, with a text that only it shows. That covers the states the seeded account has; empty and error states are mocked with `page.route` in the spec.
 
 It needs PostgreSQL with PostGIS, `faketime`, the Python requirements and its own database, whose name must end in `_e2e` (anything else is refused). Port 8001 must be free.
 
