@@ -1,4 +1,5 @@
 import re
+import socket
 from datetime import datetime
 from datetime import timezone as dt_timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from djmoney.money import Money
 
 from activities.activity_parser import ActivityParser, ProfileManager, process_track, sync_strava_activity
 from activities.ingest.track import track_to_streams
@@ -177,6 +179,7 @@ class CompletenessCacheImportTests(TestCase):
     """An import leaves the figures it computed in the cache, and replaces older ones."""
 
     def setUp(self):
+        self._block_network()
         cache.clear()
         self.user = User.objects.create_user("skier", "skier@example.com", "pw")
         self.area = SkiArea.objects.create(osm_id=1, name="Test Area")
@@ -185,6 +188,10 @@ class CompletenessCacheImportTests(TestCase):
         self.lift = Aerialway.objects.create(aerialway="chair_lift", name="Lift A", way=way)
         self.piste_way = way
 
+        # the fallback day pass price looks up the ski area's country in OSM
+        price = mock.patch("cost.prices.get_fallback_daypass_price", return_value=Money(60, "EUR"))
+        price.start()
+        self.addCleanup(price.stop)
         self.available_lifts = self._patch(
             completeness, "get_available_lifts_in_ski_area", side_effect=lambda *args, **kwargs: Aerialway.objects.all()
         )
@@ -195,6 +202,20 @@ class CompletenessCacheImportTests(TestCase):
         self._patch(ActivityParser, "send_activity_summary_email")
         self._patch(ActivityParser, "update_strava_description")
         self._patch(ProfileManager, "notify_admin")
+
+    def _block_network(self):
+        """Fail the test on any outbound connection, even one whose error the code under test swallows."""
+        calls = []
+
+        def refuse(*args, **kwargs):
+            calls.append(args)
+            raise OSError("tests must not open network connections")
+
+        for target, attribute in ((socket.socket, "connect"), (socket, "getaddrinfo")):
+            patcher = mock.patch.object(target, attribute, refuse)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: self.assertEqual(calls, [], "test tried to use the network"))
 
     def _patch(self, target, attribute, **kwargs):
         patcher = mock.patch.object(target, attribute, **kwargs)

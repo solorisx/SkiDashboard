@@ -4,15 +4,43 @@ import requests
 
 logger = logging.getLogger("core")
 
+# Overpass gives up on a query after OVERPASS_SERVER_TIMEOUT seconds; the client waits a little longer.
+OVERPASS_SERVER_TIMEOUT = 25
+OVERPASS_CLIENT_TIMEOUT = OVERPASS_SERVER_TIMEOUT + 5
+NOMINATIM_TIMEOUT = 10
+
+
+class TimeoutOverpass(overpy.Overpass):
+    """overpy calls urlopen without a timeout, so send its queries with requests instead."""
+
+    def query(self, query):
+        response = requests.post(self.url, data=query, timeout=OVERPASS_CLIENT_TIMEOUT)
+
+        if response.status_code == 200:
+            content_type = response.headers.get("Content-Type")
+            if content_type == "application/json":
+                return self.parse_json(response.content)
+            if content_type == "application/osm3s+xml":
+                return self.parse_xml(response.content)
+            raise overpy.exception.OverpassUnknownContentType(content_type)
+        if response.status_code == 400:
+            raise overpy.exception.OverpassBadRequest(query)
+        if response.status_code == 429:
+            raise overpy.exception.OverpassTooManyRequests()
+        if response.status_code == 504:
+            raise overpy.exception.OverpassGatewayTimeout()
+        raise overpy.exception.OverpassUnknownHTTPStatusCode(response.status_code)
+
 
 def get_osm_data(osm_id, osm_type):
-    api = overpy.Overpass()
+    api = TimeoutOverpass()
+    settings = f"[timeout:{OVERPASS_SERVER_TIMEOUT}];"
     if osm_type == "Node":
-        result = api.query(f"node({osm_id});out;")
+        result = api.query(f"{settings}node({osm_id});out;")
     elif osm_type == "Way":
-        result = api.query(f"way({osm_id});out;")
+        result = api.query(f"{settings}way({osm_id});out;")
     elif osm_type == "Relation":
-        result = api.query(f"relation({osm_id});out;")
+        result = api.query(f"{settings}relation({osm_id});out;")
     else:
         raise ValueError(f"Invalid OSM type: {osm_type}")
     return result
@@ -63,7 +91,7 @@ def get_country_code(osm_id, osm_type):
         # Fallback to reverse geocoding using Nominatim
         logger.debug(f"Fetching country code from Nominatim API for node {osm_id}")
         url = f"https://nominatim.openstreetmap.org/reverse?format=json&lat={node.lat}&lon={node.lon}"
-        response = requests.get(url, headers={"User-Agent": "SlopeLog/1.0"})
+        response = requests.get(url, headers={"User-Agent": "SlopeLog/1.0"}, timeout=NOMINATIM_TIMEOUT)
 
         if response.ok:
             data = response.json()
