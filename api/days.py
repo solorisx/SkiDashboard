@@ -1,0 +1,243 @@
+"""Ski days: what was ridden, and what was new."""
+
+import datetime
+from typing import Literal
+
+from django.contrib.gis.db.models.functions import Area
+from django.db.models import OuterRef, Subquery
+from django.http import Http404
+from ninja import Schema
+
+from activities import days
+from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide
+from activities.utils.seasons import activity_timezone, local_date
+from core.premium import get_current_season_label, is_premium_user
+from cost.models import SeasonPass
+from osm import area_map as area_maps
+from osm.models import SkiArea
+
+from .base import ScopedRouter
+from .schemas import Instant, Metres, paged
+
+router = ScopedRouter()
+
+# What a row of the list reads
+LIST_FIELDS = ("id", "user_id", "start_time", "timezone", "ski_area__id", "ski_area__name", "processed_on")
+
+
+class NamedArea(Schema):
+    id: int
+    name: str
+
+
+class NewCounts(Schema):
+    lifts: int
+    pistes: int
+
+
+class DayRow(Schema):
+    id: int
+    date: datetime.date
+    season: str
+    area: NamedArea | None
+    processed: bool
+    lift_rides: int
+    new: NewCounts
+
+
+class LiftRideOut(Schema):
+    lift_id: int
+    name: str | None
+    type: str | None
+    recorded: bool
+    is_new_ever: bool
+    is_new_season: bool
+
+
+class PisteRideOut(Schema):
+    piste_ids: list[int]
+    name: str | None
+    ref: str | None
+    difficulty: str | None
+    is_new_ever: bool
+    is_new_season: bool
+
+
+class RunOut(Schema):
+    started_at: Instant
+    lifts: list[LiftRideOut]
+    pistes: list[PisteRideOut]
+
+
+class BadgeOut(Schema):
+    name: str
+    rarity: Literal["bronze", "silver", "gold", "platinum", "legendary"]
+
+
+class StartPoint(Schema):
+    lat: float
+    lon: float
+
+
+class DayOut(DayRow):
+    time_zone: str
+    started_at: Instant
+    ended_at: Instant
+    other_areas: list[NamedArea]
+    new_in_season: NewCounts
+    descent: Metres | None
+    runs: list[RunOut]
+    badges: list[BadgeOut]
+    season_pass: str | None
+    corrected: bool
+    strava_url: str | None
+    uncovered_start: StartPoint | None
+
+
+class MapLine(Schema):
+    id: int
+    coordinates: list[list[float]]
+
+
+class DayMapOut(Schema):
+    track: list[list[list[float]]]
+    lifts: list[MapLine]
+    pistes: list[MapLine]
+
+
+def _row(activity, laps):
+    area = activity.ski_area
+    return {
+        "id": activity.pk,
+        "date": local_date(activity),
+        "season": days.season_of(activity)[0],
+        "area": {"id": area.pk, "name": area.name} if area else None,
+        "processed": activity.processed_on is not None,
+        "lift_rides": sum(len(lap["lifts"]) for lap in laps),
+        "new": days.new_counts(laps),
+    }
+
+
+def _activities(request):
+    return request.scope.mine(Activity).select_related("ski_area", "user__userprofile")
+
+
+class _Rows:
+    """The list for the paginator: only the days of the page are read and counted."""
+
+    def __init__(self, request, activities):
+        self.request, self.activities = request, activities
+
+    def count(self):
+        return self.activities.count()
+
+    def __len__(self):
+        return self.count()
+
+    def __getitem__(self, page):
+        activities = list(self.activities[page])
+        rides = days.day_rides(self.request.scope, self.request.user, [activity.pk for activity in activities])
+        return [_row(activity, rides[activity.pk].values()) for activity in activities]
+
+
+@router.get("/days", response=list[DayRow])
+@paged
+def list_days(request, season: str = "", area_id: int | None = None):
+    """Newest first. Without premium features only the current season is listed."""
+    activities = _activities(request).only(*LIST_FIELDS).order_by("-start_time", "-id")
+    if not season and not is_premium_user(request.user):
+        season = get_current_season_label(request.user)
+    if season:
+        activities = activities.filter(start_time__range=request.scope.season(season))
+    if area_id is not None:
+        activities = activities.filter(ski_area=area_id)
+    return _Rows(request, activities)
+
+
+def _day(request, day_id):
+    """The user's activity, or 404; 403 ``plan_limit`` for a season outside the plan."""
+    activity = _activities(request).filter(pk=day_id).first()
+    if activity is None:
+        raise Http404
+    if not is_premium_user(request.user):
+        request.scope.season(days.season_of(activity)[0])
+    return activity
+
+
+def _other_areas(scope, activity):
+    """Areas in which runs started outside the day's own area; of nested areas the smallest."""
+    laps = scope.mine(Lap).filter(activity=activity).order_by()
+    if activity.ski_area and activity.ski_area.geom:
+        laps = laps.exclude(start_position__within=activity.ski_area.geom)
+    inside = area_maps.covered().filter(geom__contains=OuterRef("start_position")).annotate(size=Area("geom"))
+    inside = inside.order_by("size", "pk").values("pk")[:1]
+    found = laps.annotate(area=Subquery(inside)).values_list("area", flat=True).distinct()
+    return list(scope.shared(SkiArea).filter(pk__in=[pk for pk in found if pk]).order_by("name").values("id", "name"))
+
+
+def _runs(scope, activity, rides):
+    """The laps with rides, in order."""
+    laps = list(
+        scope.mine(Lap)
+        .filter(activity=activity)
+        .order_by("lap_index")
+        .values("id", "start_time", "start_index_stream", "end_index_stream")
+    )
+    lift_ids = {lap_id: [lift["lift_id"] for lift in lap["lifts"]] for lap_id, lap in rides.items()}
+    unrecorded = days.unrecorded_lifts(activity, laps, lift_ids)
+    runs = []
+    for lap in laps:
+        ride = rides.get(lap["id"])
+        # A lap with nothing but unnamed pistes that don't count has no items
+        if not ride or not (ride["lifts"] or ride["pistes"]):
+            continue
+        for lift in ride["lifts"]:
+            lift["recorded"] = (lap["id"], lift["lift_id"]) not in unrecorded
+        starts = [lift["started_at"] for lift in ride["lifts"]]
+        runs.append({"started_at": min(starts, default=lap["start_time"]), **ride})
+    return runs
+
+
+def _season_pass_name(scope, activity):
+    passes = scope.mine(SeasonPass).select_related("skiarea", "skiarea_network").order_by("pk")
+    passes = passes.prefetch_related("skiarea_network__members")
+    found = next((season_pass for season_pass in passes if season_pass.covers(activity)), None)
+    return (found.skiarea or found.skiarea_network).name if found else None
+
+
+@router.get("/days/{day_id}", response=DayOut)
+def get_day(request, day_id: int):
+    activity = _day(request, day_id)
+    scope = request.scope
+    rides = days.day_rides(scope, request.user, [activity.pk], days.season_of(activity)[1])[activity.pk]
+    badges = sorted(
+        (row.badge for row in scope.mine(ActivityBadge).filter(activity=activity).select_related("badge")),
+        key=lambda badge: (-badge.rarity_order, badge.name),
+    )
+    row = _row(activity, rides.values())
+    uncovered = row["processed"] and activity.ski_area is None and not row["lift_rides"]
+    start = activity.start_position
+    return {
+        **row,
+        "time_zone": str(activity_timezone(activity)),
+        "started_at": activity.start_time,
+        "ended_at": activity.start_time + activity.total_elapsed_time,
+        "other_areas": _other_areas(scope, activity),
+        "new_in_season": days.new_counts(rides.values(), "is_new_season"),
+        "descent": activity.total_descent,
+        "runs": _runs(scope, activity, rides),
+        "badges": badges,
+        "season_pass": _season_pass_name(scope, activity),
+        "corrected": activity.manually_modified,
+        "strava_url": activity.get_strava_url(),
+        "uncovered_start": {"lat": round(start.y, 2), "lon": round(start.x, 2)} if uncovered else None,
+    }
+
+
+@router.get("/days/{day_id}/map", response=DayMapOut)
+def get_day_map(request, day_id: int):
+    activity = _day(request, day_id)
+    lifts = request.scope.mine(LiftRide).filter(lap__activity=activity).values_list("aerialway_id", flat=True)
+    pistes = request.scope.mine(PisteRide).filter(lap__activity=activity).values_list("piste_id", flat=True)
+    lift_lines, piste_lines = area_maps.lines(set(lifts), set(pistes))
+    return {"track": days.track_parts(activity), "lifts": lift_lines, "pistes": piste_lines}
