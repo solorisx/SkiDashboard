@@ -29,11 +29,7 @@ KNOWN = {
     "gondola_and_chair": [_BUFFER, _NOISE],
     "tbar_laps": [_BUFFER, _NOISE],
     "same_lift_twice": [_NOISE],
-    "parallel_chairs": [
-        "#161: Bravo West is ridden but Bravo East is reported (lift chosen by endpoints)",
-        _BUFFER,
-        _NOISE,
-    ],
+    "parallel_chairs": [_BUFFER, _NOISE],
     "recording_gap": ["#161: the gondola ride before the gap is lost (lifts chosen by lap endpoints)", _BUFFER, _NOISE],
     "lift_without_stations": ["#161: a lift without stations is never found", _NOISE],
     "two_areas": [_NOISE],

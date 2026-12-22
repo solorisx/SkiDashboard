@@ -1,6 +1,5 @@
 {
   "known": [
-    "#161: Bravo West is ridden but Bravo East is reported (lift chosen by endpoints)",
     "#162: wide buffer counts pistes that were not skied",
     "#164: descent and ascent include raw altitude noise"
   ],
@@ -25,7 +24,7 @@
       "end": 557,
       "lift_rides": [
         {
-          "name": "Bravo East",
+          "name": "Bravo West",
           "uphill": true
         }
       ],
@@ -40,7 +39,7 @@
       "end": 847,
       "lift_rides": [
         {
-          "name": "Bravo East",
+          "name": "Bravo West",
           "uphill": true
         }
       ],
