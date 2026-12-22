@@ -228,8 +228,12 @@ class ReprocessFromUploadTests(ReprocessTestCase):
 class EndToEndTests(ReprocessTestCase):
     def setUp(self):
         super().setUp()
-        for attribute in ("send_activity_summary_email", "update_strava_description"):
-            patcher = patch.object(ActivityParser, attribute)
+        for attribute, target in (
+            ("summary_email", "activities.tasks.send_activity_summary_email_task.delay"),
+            ("write_back", "activities.tasks.update_strava_description_task.delay"),
+            ("refresh_badges", "activities.tasks.refresh_badges_task.delay"),
+        ):
+            patcher = patch(target)
             setattr(self, attribute, patcher.start())
             self.addCleanup(patcher.stop)
 
@@ -253,11 +257,10 @@ class EndToEndTests(ReprocessTestCase):
         activity = Activity.objects.get()
         Activity.objects.filter(pk=activity.pk).update(manually_modified=True, name="Mine")
         lap_ids = set(Lap.objects.values_list("pk", flat=True))
-        self.send_activity_summary_email.reset_mock()
-
         with patch("activities.views.sync.reprocess_uploaded_activity_task.delay") as delay:
             self.client.post(reverse("reprocess_activity", args=[activity.pk]))
-        reprocess_uploaded_activity_task(*delay.call_args.args, **delay.call_args.kwargs)
+        with self.captureOnCommitCallbacks(execute=True):
+            reprocess_uploaded_activity_task(*delay.call_args.args, **delay.call_args.kwargs)
 
         reprocessed = Activity.objects.get()
         self.assertEqual((reprocessed.pk, reprocessed.name), (activity.pk, "Mine"))
@@ -265,8 +268,8 @@ class EndToEndTests(ReprocessTestCase):
         self.assertTrue(lap_ids)
         self.assertFalse(lap_ids & set(Lap.objects.values_list("pk", flat=True)))
         self.assertEqual(ActivitySource.objects.get().uploaded_file, upload)
-        self.send_activity_summary_email.assert_not_called()
-        self.update_strava_description.assert_not_called()
+        self.summary_email.assert_not_called()
+        self.write_back.assert_not_called()
         self.assertEqual(mail.outbox, [])
 
     def test_failed_reprocess_keeps_the_manual_corrections(self):

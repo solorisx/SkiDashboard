@@ -7,6 +7,16 @@
 planet_pistes-state.txt
 pgdata/
 
+# Client (web/)
+node_modules/
+/web/src/generated/
+/static/app/
+!/web/package.json
+!/web/package-lock.json
+!/web/tsconfig.json
+!/web/.oxlintrc.json
+
+
 
 # Created by https://www.toptal.com/developers/gitignore/api/python,django
 # Edit at https://www.toptal.com/developers/gitignore?templates=python,django

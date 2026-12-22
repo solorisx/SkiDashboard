@@ -11,3 +11,7 @@ node_modules
 .mypy_cache
 .pytest_cache
 pgdata/
+web/node_modules
+web/.env*
+web/src/generated
+/static/app

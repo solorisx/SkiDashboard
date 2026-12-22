@@ -1,0 +1,19 @@
+@import "tailwindcss" source(none);
+@import "../../static/css/design-tokens.css";
+@import "./generated/theme.css";
+
+@source "./**/*.tsx";
+@source not "./**/*.test.tsx";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    color-scheme: light;
+    background: var(--sl-bg-page);
+    color: var(--sl-text-primary);
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+}
