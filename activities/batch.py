@@ -34,8 +34,8 @@ def parse_strava_activities(user, all=False, update=False):
                 continue
 
 
-def parse_strava_activity(user, activity_id, update=False, background=True):
+def parse_strava_activity(user, activity_id, update=False, background=True, force=False):
     if background:
-        sync_strava_activity_task.delay(user.id, activity_id, update)
+        sync_strava_activity_task.delay(user.id, activity_id, update, force=force)
     else:
-        sync_strava_activity_task(user.id, activity_id, update)
+        sync_strava_activity_task(user.id, activity_id, update, force=force)

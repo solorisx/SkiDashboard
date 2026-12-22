@@ -1204,7 +1204,13 @@ class ActivityParser:
         logger.info(f"Calculated segments for activity: {activity.strava_id} in {duration:.4f} seconds")
 
     @transaction.atomic
-    def sync_strava_activity(self, user: User, activity_id: str, update: bool = False) -> Optional[Activity]:
+    def sync_strava_activity(
+        self, user: User, activity_id: str, update: bool = False, force: bool = False
+    ) -> Optional[Activity]:
+        """Import or (``update``) reprocess a Strava activity.
+
+        An update leaves a manually corrected activity unchanged unless ``force`` is set.
+        """
         start_time = time.time()
         logger.info(f"Starting to parse Strava activity: {activity_id} for user: {user.id}, update: {update}")
 
@@ -1218,6 +1224,13 @@ class ActivityParser:
             if not update and exists:
                 logger.info(f"Strava activity {activity_id} already exists in the database.")
                 return Activity.objects.get(strava_id=activity_id)
+
+            if update and not force:
+                # Row lock, so the flag cannot change before this import commits
+                current = Activity.objects.select_for_update().filter(strava_id=activity_id).first()
+                if current is not None and current.manually_modified:
+                    logger.info(f"Keeping manually modified activity {current.id}: not updated.")
+                    return current
 
             attached = (
                 ActivitySource.objects.filter(
@@ -1438,8 +1451,12 @@ class ActivityParser:
             "device_name": activity.device_name,
         }
 
-        # Create or update activity
-        activity_instance, created = Activity.objects.update_or_create(strava_id=activity_id, defaults=activity_data)
+        # Create or update activity; an update keeps the stored name, which the user may have changed
+        activity_instance, created = Activity.objects.update_or_create(
+            strava_id=activity_id,
+            defaults={field: value for field, value in activity_data.items() if field != "name"},
+            create_defaults=activity_data,
+        )
         ensure_source(activity_instance, "strava", str(activity_id), canonical=True)
         self.activity = activity_instance
         logger.info(f'{"Created" if created else "Updated"} Activity: {activity_instance.id}')
@@ -2120,13 +2137,13 @@ Unsubscribe: {context['unsubscribe_url']}
 
 # Minimal compatibility functions for existing application code
 @transaction.atomic
-def sync_strava_activity(user: User, activity_id: str, update: bool = False) -> Optional[Activity]:
+def sync_strava_activity(user: User, activity_id: str, update: bool = False, force: bool = False) -> Optional[Activity]:
     """Sync a single Strava activity - compatibility function for existing application code."""
     if Activity.objects.filter(strava_id=activity_id).exists() and not update:
         logger.info(f"Strava activity {activity_id} already exists in the database.")
         return Activity.objects.get(strava_id=activity_id)
     parser = ActivityParser()
-    result = parser.sync_strava_activity(user, activity_id, update)
+    result = parser.sync_strava_activity(user, activity_id, update, force=force)
     # Log performance summary for the main operation
     parser.log_performance_summary()
     return result

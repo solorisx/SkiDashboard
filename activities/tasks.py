@@ -160,8 +160,11 @@ def run_scheduled_strava_sync(manual=False):
 
 
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
-def sync_strava_activity_task(self, user_id, activity_id, update=False, track=False, _deferrals=0):
-    """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing)."""
+def sync_strava_activity_task(self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0):
+    """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing).
+
+    ``force`` lets an update replace manual corrections; only the user's own reprocess sets it.
+    """
 
     def body():
         try:
@@ -172,7 +175,7 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
                 if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
                     logger.info(f"Skipping the import of a deleted activity for user {user_id}.")
                 else:
-                    sync_strava_activity(user, activity_id, update=update)
+                    sync_strava_activity(user, activity_id, update=update, force=force)
         except Exception as e:
             if not strava_quota.is_rate_limited(e):
                 logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
@@ -183,6 +186,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             sync_status.advance(user_id, ok=1)
 
     kwargs = {"user_id": user_id, "activity_id": activity_id, "update": update}
+    if force:
+        kwargs["force"] = True
     on_defer = None
     if track:
         kwargs["track"] = True
@@ -372,13 +377,9 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
                 skipped["already_imported"] += 1
                 continue  # already imported (e.g. inside the reconcile overlap window)
             if imported[external_id]:  # manually modified
-                if all:
-                    logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
-                    skipped["already_imported"] += 1
-                    continue
-                logger.info(
-                    f"Updating manually modified activity {activity_id} for user {user} due to per activity sync"
-                )
+                logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
+                skipped["already_imported"] += 1
+                continue
         activity_ids.append(activity_id)
 
     # Before the drain is queued, so that no import can finish ahead of the total

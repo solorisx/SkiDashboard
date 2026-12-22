@@ -357,10 +357,20 @@
   // Remove a ride row without dropping focus to <body>: next row, else previous, else the section heading.
   function removeRideRow(row, emptyId, emptyText) {
     var list = row.parentElement;
+    var section = list.closest('section');
     var neighbour = row.nextElementSibling || row.previousElementSibling;
     row.remove();
 
-    if (!list.querySelector('.ad-item')) {
+    // Keep the "Show N rides under 500 m" count right, and drop the block with its last ride.
+    var collapsed = list.closest('details');
+    if (collapsed) {
+      var left = collapsed.querySelectorAll('.ad-item').length;
+      collapsed.querySelector('[data-short-count]').textContent = left;
+      if (!left) collapsed.remove();
+    }
+
+    if (!section.querySelector('.ad-item')) {
+      list = section.querySelector('.ad-list');
       var empty = document.createElement('li');
       empty.className = 'ad-empty';
       empty.id = emptyId;
@@ -369,7 +379,11 @@
     }
 
     var target = neighbour && neighbour.querySelector('button[onclick^="delete"]');
-    (target || list.closest('section').querySelector('h2')).focus();
+    (target || section.querySelector('h2')).focus();
+
+    // Deleting a ride is a manual edit, which a reprocess would undo.
+    var reprocess = document.getElementById('reprocessBtn');
+    if (reprocess) reprocess.dataset.confirm = 'Your manual lift and piste edits will be replaced. Reprocess anyway?';
   }
 
   window.deleteLiftRide = async function (liftRideId, btn) {

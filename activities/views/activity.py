@@ -293,8 +293,10 @@ def activity_detail(request, activity_id):
             length = line_length_m(piste_ride.piste.geom)
         piste_ride.length_meters = int(length) if length is not None else None
 
-    # Filter to only show piste rides > 500m
-    piste_rides = [pr for pr in piste_rides if pr.length_meters and pr.length_meters > 500]
+    # Rides up to 500 m go into a collapsed list, the longer ones are shown directly
+    measured = [pr for pr in piste_rides if pr.length_meters is not None]
+    piste_rides = [pr for pr in measured if pr.length_meters > 500]
+    short_piste_rides = [pr for pr in measured if pr.length_meters <= 500]
 
     aerialways_dropdown = get_aerialways_with_distance(
         lat=activity.start_position.y, lon=activity.start_position.x, distance_km=20
@@ -354,6 +356,7 @@ def activity_detail(request, activity_id):
             "laps": laps,
             "lift_rides": lift_rides,
             "piste_rides": piste_rides,
+            "short_piste_rides": short_piste_rides,
             "badges": badges,
             "aerialways_dropdown": aerialways_dropdown,
             "user_opt_in_strava_write": user_opt_in_strava_write,
@@ -556,8 +559,7 @@ class ActivityAPI(LoginRequiredMixin, View):
 
                 old_name = activity.name
                 activity.name = new_name
-                activity.manually_modified = True
-                activity.save()
+                activity.save(update_fields=["name"])
 
                 logging.getLogger(__name__).info(
                     f"Activity name updated from '{old_name}' to '{new_name}' (ID: {activity_id}) by user {request.user}"

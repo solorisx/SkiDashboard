@@ -267,7 +267,14 @@ def reprocess_activity(request, activity_id, background=True):
         if from_file:
             reprocess_uploaded_activity_task.delay(activity.id, force=True)
         else:
-            parse_strava_activity(user=request.user, activity_id=activity.strava_id, update=True, background=background)
+            # The user asked for it, so manual corrections are replaced (the page says so first)
+            parse_strava_activity(
+                user=request.user,
+                activity_id=activity.strava_id,
+                update=True,
+                background=background,
+                force=True,
+            )
 
         messages.success(
             request, f"Activity '{activity.name}' has been queued for reprocessing. This may take a few minutes."

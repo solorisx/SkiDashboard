@@ -86,7 +86,9 @@ class ViewTests(ReprocessTestCase):
         legacy = make_activity(self.user, strava_id=11)
         for activity in (with_source, legacy):
             self.post(activity)
-            self.strava.assert_called_with(user=self.user, activity_id=activity.strava_id, update=True, background=True)
+            self.strava.assert_called_with(
+                user=self.user, activity_id=activity.strava_id, update=True, background=True, force=True
+            )
         self.assertEqual(self.strava.call_count, 2)
         self.queue.assert_not_called()
 
