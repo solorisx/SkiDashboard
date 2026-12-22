@@ -36,6 +36,80 @@
         "title": "AreaMapOut",
         "type": "object"
       },
+      "AreaOut": {
+        "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_visit": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Visit"
+          },
+          "lifts": {
+            "$ref": "#/components/schemas/Completeness"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "on_pass": {
+            "title": "On Pass",
+            "type": "boolean"
+          },
+          "pistes": {
+            "$ref": "#/components/schemas/Completeness"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "country",
+          "lifts",
+          "pistes",
+          "last_visit",
+          "on_pass"
+        ],
+        "title": "AreaOut",
+        "type": "object"
+      },
+      "Completeness": {
+        "properties": {
+          "ridden": {
+            "title": "Ridden",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ridden",
+          "total"
+        ],
+        "title": "Completeness",
+        "type": "object"
+      },
       "ErrorBody": {
         "properties": {
           "code": {
@@ -409,6 +483,62 @@
         ],
         "title": "PisteProperties",
         "type": "object"
+      },
+      "RiddenLine": {
+        "properties": {
+          "first_ridden": {
+            "format": "date",
+            "title": "First Ridden",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "rides": {
+            "title": "Rides",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "first_ridden",
+          "rides"
+        ],
+        "title": "RiddenLine",
+        "type": "object"
+      },
+      "RiddenOut": {
+        "properties": {
+          "excluded_lift_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Lift Types",
+            "type": "array"
+          },
+          "lifts": {
+            "items": {
+              "$ref": "#/components/schemas/RiddenLine"
+            },
+            "title": "Lifts",
+            "type": "array"
+          },
+          "pistes": {
+            "items": {
+              "$ref": "#/components/schemas/RiddenLine"
+            },
+            "title": "Pistes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lifts",
+          "pistes",
+          "excluded_lift_types"
+        ],
+        "title": "RiddenOut",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -426,6 +556,126 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/areas": {
+      "get": {
+        "description": "Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.",
+        "operationId": "areas",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AreaOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Areas"
+      }
+    },
     "/api/v1/areas/{area_id}/map": {
       "get": {
         "operationId": "area_map",
@@ -529,6 +779,120 @@
         ],
         "summary": "Area Map",
         "x-shared": "geometry of a covered ski area"
+      }
+    },
+    "/api/v1/areas/{area_id}/ridden": {
+      "get": {
+        "operationId": "area_ridden",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "area_id",
+            "required": true,
+            "schema": {
+              "title": "Area Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiddenOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Area Ridden"
       }
     },
     "/api/v1/map-config": {

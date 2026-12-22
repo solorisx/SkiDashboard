@@ -239,6 +239,9 @@ SkiDashboard/
 - `GET /api/v1/me` — the signed-in user
 - `GET /api/v1/areas/<id>/map` — boundary, lifts and pistes of a covered area, the same for every user; cached per area until the OSM data or an admin edit changes it (direct SQL: up to 24 h), with an ETag
 - `GET /api/v1/map-config` — base layer (`MAP_TILE_*`)
+- `GET /api/v1/areas?q=&season=` — covered areas the user visited or holds a pass for, newest visit first, with ridden and total lifts and pistes; with `q` (2–100 characters), the first 25 covered areas by name
+- `GET /api/v1/areas/<id>/ridden?season=` — the lifts and pistes of the area's map that the user has ridden, with first date and ride count, and the user's excluded lift types
+- `season` is `YYYY-YYYY`; missing or empty means all time, which needs premium features (403 `plan_limit`)
 
 ### OSM Admin
 - `POST /osm/admin/sync-osm-api/` — Sync from Overpass API
