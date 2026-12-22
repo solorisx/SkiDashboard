@@ -10,7 +10,7 @@ import logging
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from .track import Track, TrackPoint
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_POINTS = 100_000
+MAX_DURATION = timedelta(hours=48)
 
 GPX_NAMESPACES = ("http://www.topografix.com/GPX/1/1", "http://www.topografix.com/GPX/1/0")
 NAME_MAX_LENGTH = 100  # Activity.name
@@ -41,6 +42,7 @@ MSG_FORBIDDEN_DECLARATION = "The file contains an unsupported XML declaration."
 MSG_MALFORMED = "The file is not valid XML."
 MSG_NOT_GPX = "The file is not a GPX 1.0 or 1.1 file."
 MSG_TOO_MANY_POINTS = "The file contains too many track points."
+MSG_TOO_LONG = "The recording is too long."
 MSG_TOO_DEEP = "The file is nested too deeply."
 MSG_BAD_COORDINATES = "A track point has invalid coordinates."
 MSG_BAD_ELEVATION = "A track point has an invalid elevation."
@@ -218,6 +220,8 @@ class _GpxTarget:
         if raw["time"] is None:
             raise FileParseError(MSG_NO_TIME)
         point = TrackPoint(time=raw["time"], lat=raw["lat"], lon=raw["lon"], altitude=raw["ele"], heart_rate=raw["hr"])
+        if self.track.points and point.time - self.track.start_time > MAX_DURATION:
+            raise FileParseError(MSG_TOO_LONG)
         # One point at a time: duplicate or backward times are dropped silently by Track.extend.
         if not self.track.extend([point]):
             self.dropped_points += 1
@@ -286,3 +290,12 @@ def parse_gpx(data: bytes) -> Track:
     track.device = {"creator": target.creator[:CREATOR_MAX_LENGTH]} if target.creator else {}
     track.timezone = None
     return track
+
+
+def parse_activity_file(data: bytes) -> Track:
+    """Parse an uploaded file with the parser its content calls for: FIT by its header, else GPX."""
+    if data[:1] in (b"\x0c", b"\x0e") and data[8:12] == b".FIT":
+        from .fit import parse_fit  # imported late: fit.py builds on this module
+
+        return parse_fit(data)
+    return parse_gpx(data)

@@ -105,10 +105,15 @@ class FormTests(UploadViewTestCase):
 
     def test_other_extensions_are_rejected(self):
         for name in ("notes.txt", "day.gpx.exe", "gpx"):
-            self.assert_form_error(self.post(gpx_file(name)), "Only .gpx files can be uploaded.")
+            self.assert_form_error(self.post(gpx_file(name)), "Only .gpx and .fit files can be uploaded.")
 
     def test_extension_check_ignores_case(self):
         self.assertEqual(self.post(gpx_file("DAY.GPX")).status_code, 302)
+
+    def test_fit_files_are_accepted(self):
+        for name in ("day.fit", "DAY.FIT"):
+            self.assertEqual(self.post(gpx_file(name)).status_code, 302)
+        self.assertEqual(self.store.call_count, 2)
 
     def test_oversize_file_is_rejected(self):
         with patch.object(forms, "MAX_FILE_BYTES", 10):
