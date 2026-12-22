@@ -2,10 +2,12 @@
 
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseForbidden, HttpResponseRedirect, JsonResponse
 from django.test import Client, SimpleTestCase, TestCase, override_settings
-from ninja import Schema
+from ninja import Schema, Status
 
+from activities.models import Badge
 from api.base import shared_data
 from api.errors import ApiError
 from core.new_client import client_enabled_for, parse_user_ids
@@ -13,6 +15,7 @@ from core.new_client import client_enabled_for, parse_user_ids
 from .support import Num, build
 
 PRIVATE = "private, no-store"
+ROW_VALUE = "SECRET"  # by name, so it is not part of a logged source line
 METHODS = ("get", "post", "put", "patch", "delete", "options", "head")
 
 
@@ -34,7 +37,7 @@ class ClientEnabled(TestCase):
 class Gate(TestCase):
     """The real URLconf: every path and method, in JSON."""
 
-    URLS = ("/api/v1/", "/api/v1/me", "/api/v1/me/", "/api/v1/me%0A", "/api/v1/x%0Ay", "/api/v1/nope/")
+    URLS = ("/api/v1", "/api/v1/", "/api/v1/me", "/api/v1/me/", "/api/v1/me%0A", "/api/v1/x%0Ay", "/api/v1/nope/")
 
     def check_all(self, client, status):
         for url in self.URLS:
@@ -165,10 +168,48 @@ class Errors(TestCase):
         def failing(request):
             return JsonResponse({}, status=404, headers={"Cache-Control": "public, max-age=60"})
 
-        def own(request):
-            return JsonResponse({"n": 1}, headers={"Cache-Control": "public, max-age=60"})
+        def own(request, response: HttpResponse):
+            response["Cache-Control"] = "public, max-age=60"
+            return {"n": 1}
 
         build(*[("get", "/" + view.__name__, Num, view) for view in (cacheable, silent, failing, own)])
         self.assertEqual(self.client.get("/api/v1/cacheable")["Cache-Control"], "public, max-age=60")
         for url in ("/api/v1/silent", "/api/v1/failing", "/api/v1/own"):
             self.assertEqual(self.client.get(url)["Cache-Control"], PRIVATE, url)
+
+    def test_a_returned_error_is_rebuilt(self):
+        def custom(request):
+            return JsonResponse({"detail": "SECRET"}, status=400)
+
+        def shaped(request):
+            return Status(404, {"error": {"code": "SECRET", "message": "SECRET", "fields": []}})
+
+        build(("get", "/custom", Num, custom), ("get", "/shaped", Num, shaped))
+        self.check(400, self.client.get("/api/v1/custom"), "bad_request")
+        self.check(404, self.client.get("/api/v1/shaped"), "not_found")
+
+    def test_a_ready_made_success_response_is_rejected(self):
+        def raw(request):
+            return JsonResponse({"SECRET": 1})
+
+        def empty(request):
+            return HttpResponse(status=204)
+
+        build(("get", "/raw", Num, raw), ("get", "/empty", Num, empty))
+        for url in ("/api/v1/raw", "/api/v1/empty"):
+            with self.assertLogs("api.errors"):
+                self.check(500, self.client.get(url), "server_error")
+
+    def test_database_errors_are_logged_without_values(self):
+        def clash(request):
+            with transaction.atomic():
+                for _ in range(2):
+                    Badge.objects.create(natural_key=ROW_VALUE, name="n", description="d")
+            return {"n": 1}
+
+        build(("get", "/clash", Num, clash))
+        with self.assertLogs("api.errors") as logs:
+            self.check(500, self.client.get("/api/v1/clash"), "server_error")
+        output = "".join(logs.output)
+        self.assertIn("IntegrityError (SQL state 23505)", output)
+        self.assertNotIn("SECRET", output)

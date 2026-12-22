@@ -4,13 +4,14 @@ from decimal import Decimal
 
 from ninja import Schema
 from ninja.pagination import PageNumberPagination, paginate
-from pydantic import AwareDatetime, field_validator
+from pydantic import AwareDatetime, Field, field_validator
 
 Instant = AwareDatetime  # a point in time; a naive datetime is rejected
 Metres = float
 
 PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
+MAX_PAGE = 1_000_000  # keeps the database offset in range
 
 
 class MoneyOut(Schema):
@@ -30,6 +31,11 @@ class MoneyOut(Schema):
         return str(value)
 
 
+class Paging(PageNumberPagination):
+    class Input(PageNumberPagination.Input):
+        page: int = Field(1, ge=1, le=MAX_PAGE)
+
+
 def paged(view_func):
     """Page-number paging: the response is ``items`` and ``count``. Declare the response as ``list[Row]``."""
-    return paginate(PageNumberPagination, page_size=PAGE_SIZE, max_page_size=MAX_PAGE_SIZE)(view_func)
+    return paginate(Paging, page_size=PAGE_SIZE, max_page_size=MAX_PAGE_SIZE)(view_func)

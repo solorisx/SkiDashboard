@@ -1,10 +1,13 @@
 """Gate, registration rules and per-user scope for every /api/v1/ operation."""
 
 import inspect
-from functools import wraps
+from functools import cache, wraps
 
+from django.apps import apps
 from django.conf import settings
-from django.http import Http404
+from django.contrib.auth.models import User
+from django.db.models.sql import Query
+from django.http import Http404, HttpResponseBase
 from django.urls import re_path
 from ninja import NinjaAPI, Router
 from ninja.constants import NOT_SET
@@ -19,7 +22,7 @@ from core.premium import filter_seasons_for_user, is_valid_season_label
 from cost.models import SeasonPass
 from osm.models import Aerialway, Piste, PisteSegment, SkiArea
 
-from .errors import ApiError, ErrorOut, error_response, install_handlers
+from .errors import ApiError, ErrorOut, error_response, install_handlers, is_api_error
 
 # model -> lookup path to the owning user
 OWNERS = {
@@ -36,6 +39,49 @@ SHARED_MODELS = frozenset({SkiArea, Aerialway, Piste, PisteSegment})
 DOCUMENTED_ERRORS = (400, 401, 403, 404, 422, 429, 500)
 
 
+def _user_chains(model, seen=frozenset()):
+    """Field names leading from ``model`` to the user table through its own foreign keys."""
+    if model is User:
+        yield []
+        return
+    for field in model._meta.concrete_fields:
+        if field.is_relation and field.related_model not in seen | {model}:
+            for tail in _user_chains(field.related_model, seen | {model}):
+                yield [field.name, *tail]
+
+
+@cache
+def per_user_paths():
+    """{model: lookups to the owning user} for every model whose rows belong to a user, OWNERS or not."""
+    paths = {User: ["pk"]}
+    for model in apps.get_models(include_auto_created=True):
+        chains = ["__".join(chain) for chain in _user_chains(model)] if model is not User else []
+        if chains:
+            paths[model] = chains
+    return paths
+
+
+class _ScopedQuery(Query):
+    """Refuses a lookup that steps from a model without an owner into rows that belong to users.
+
+    Such a step (``shared(SkiArea).annotate(Count("activity"))``) would reach every user's rows.
+    """
+
+    def setup_joins(self, names, opts, alias, can_reuse=None, allow_many=True):
+        info = super().setup_joins(names, opts, alias, can_reuse=can_reuse, allow_many=allow_many)
+        owned = per_user_paths()
+        for step in info.path:
+            source, target = step.from_opts.concrete_model, step.to_opts.concrete_model
+            if target is not User and target in owned and source not in owned:
+                raise ConfigError(f"Lookup from {source.__name__} to {target.__name__} leaves the user's scope")
+        return info
+
+
+def _guarded(queryset):
+    queryset.query = queryset.query.chain(_ScopedQuery)
+    return queryset
+
+
 class Scope:
     """The only way endpoints reach the database. The user is None in shared operations."""
 
@@ -48,13 +94,13 @@ class Scope:
             raise ConfigError("Shared operations cannot read user data")
         if model not in OWNERS:
             raise ConfigError(f"{model.__name__} has no entry in OWNERS")
-        return model._default_manager.filter(**{OWNERS[model]: self._user})
+        return _guarded(model._default_manager.all()).filter(**{OWNERS[model]: self._user})
 
     def shared(self, model):
         """All rows of a model that is the same for every user."""
         if model not in SHARED_MODELS:
             raise ConfigError(f"{model.__name__} is not in SHARED_MODELS")
-        return model._default_manager.all()
+        return _guarded(model._default_manager.all())
 
     def get(self, model, **lookup):
         """One object, or 404. A foreign id and a missing id are indistinguishable."""
@@ -118,7 +164,11 @@ class ScopedRouter(Router):
         def scoped(request, *args, **params):
             request.scope = Scope(None if reason else request.user)
             request._api_shared = bool(reason)
-            return view_func(request, *args, **params)
+            result = view_func(request, *args, **params)
+            # A ready-made success response would skip the response schema
+            if not reason and isinstance(result, HttpResponseBase) and result.status_code < 300:
+                raise TypeError(f"{name}: return data, not a response")
+            return result
 
         responses = response if isinstance(response, dict) else {200: response}
         kwargs["response"] = {**{status: ErrorOut for status in DOCUMENTED_ERRORS}, **responses}
@@ -167,10 +217,9 @@ def _boundary(view):
                 response = view(request, *args, **kwargs)
             except Http404:
                 response = error_response(404)
-            is_json = response.get("Content-Type", "").startswith("application/json")
             if 300 <= response.status_code < 400 and response.status_code != 304:
                 response = error_response(500)  # an API endpoint never redirects
-            elif response.status_code >= 400 and not is_json:
+            elif response.status_code >= 400 and not is_api_error(response):
                 kept = {name: response[name] for name in ("Allow", "Retry-After") if name in response}
                 response = error_response(response.status_code, headers=kept)
         # Only a successful shared operation may set its own caching

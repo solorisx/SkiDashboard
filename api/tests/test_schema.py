@@ -69,3 +69,15 @@ class Paging(TestCase):
             for query, size in (("", 50), ("?page_size=500", 100), ("?page=2&page_size=100", 1)):
                 body = self.client.get(f"/api/v1/rows{query}").json()
                 self.assertEqual((len(body["items"]), body["count"]), (size, 101), query)
+
+    def test_a_huge_page_is_refused(self):
+        user = User.objects.create_user("u")
+
+        @paged
+        def rows(request):
+            return request.scope.mine(Activity).order_by("pk")
+
+        build(("get", "/rows", list[Row], rows))
+        self.client.force_login(user)
+        with override_settings(NEW_CLIENT_USER_IDS=frozenset({user.pk})):
+            self.assertEqual(self.client.get(f"/api/v1/rows?page={10**30}").status_code, 422)

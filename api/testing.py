@@ -5,14 +5,23 @@ import copy
 import json
 import re
 from dataclasses import dataclass, field
+from functools import cache as memoize
 from typing import Callable
 
+from django.apps import apps
 from django.core.cache import cache
+from django.db.models import Q
 from django.test import Client, override_settings
 
-from .base import OWNERS
+from activities.models import StravaSyncSettings
+from core.models import PremiumConfig
 
-ID_NAME = re.compile(r"(^|_)ids?(\[\])?$")
+from .base import OWNERS, per_user_paths
+
+# id, ids, pk, uuid as a whole name or after "_" or "."; camelCase fooId, fooPk; anything ending in uuid
+ID_NAME = re.compile(r"((?<![a-zA-Z0-9])(?i:ids?|pks?)|(?<=[a-z0-9])(Ids?|IDs?|Pks?|PKs?)|(?i:uuids?))(\[\])*$")
+# Rows without an owner that no API call may change
+GLOBAL_MODELS = (StravaSyncSettings, PremiumConfig)
 PAGING = {"query.page", "query.page_size"}
 MISSING_ID = 10**9
 
@@ -75,6 +84,9 @@ def request_fields(operation, schema):
             problems.append(f"{where}: untyped")
 
     for parameter in operation.get("parameters", []):
+        if parameter["in"] not in ("path", "query"):
+            problems.append(f"{parameter['in']}.{parameter['name']}: the walk only sends path, query and body")
+            continue
         visit(parameter["schema"], f"{parameter['in']}.{parameter['name']}")
     for content_type, content in operation.get("requestBody", {}).get("content", {}).items():
         if content_type != "application/json":
@@ -117,20 +129,33 @@ def _put(target, parts, value):
         target[name] = value
 
 
-def _call(client, method, path, values):
+def _call(client, method, path, values, has_body):
     parts = {"path": {}, "query": {}, "body": {}}
     for where, value in values.items():
         location, _, rest = where.partition(".")
         _put(parts[location], rest.split("."), copy.deepcopy(value))
-    data = json.dumps(parts["body"]) if parts["body"] else ""
+    data = json.dumps(parts["body"]) if has_body else ""  # "{}" when every optional field is left out
     url = path.format(**parts["path"])
     return client.generic(method, url, data, content_type="application/json", query_params=parts["query"])
 
 
-def _rows(user):
-    return {
-        model: list(model._default_manager.filter(**{p: user}).order_by("pk").values()) for model, p in OWNERS.items()
-    }
+def _values(queryset):
+    return list(queryset.order_by("pk").values())
+
+
+def _owned_rows(user):
+    return {model: _values(model._base_manager.filter(**{path: user})) for model, path in OWNERS.items()}
+
+
+def _protected_rows(user):
+    """Every row of ``user``, in OWNERS or not, and the global settings."""
+    rows = {model: _values(model._base_manager.all()) for model in GLOBAL_MODELS}
+    for model, paths in per_user_paths().items():
+        owned = Q()
+        for path in paths:
+            owned |= Q(**{path: user.pk})
+        rows[model] = _values(model._base_manager.filter(owned))
+    return rows
 
 
 def _login(user):
@@ -162,24 +187,32 @@ def check_case(key, operation, schema, case, user_a, user_b, no_user_data=False)
     def call(client, values, warm=False):
         if not warm:
             cache.clear()
-        return _call(client, method, path, {**base, **values})
+        return _call(client, method, path, {**base, **values}, "requestBody" in operation)
 
     own = case.make(user_b, shared) if case.owned else {}
+    # An owned id may be optional: leave each one out, then all of them. A required one just fails both times.
+    droppable = sorted(name for name in case.owned if not name.startswith("path."))
+    omissions = [{name} for name in droppable] + ([set(droppable)] if len(droppable) > 1 else [])
+
+    def without(values, names):
+        return {name: value for name, value in values.items() if name not in names}
+
     reads = method == "GET"
     if reads:
         before_b = call(client_b, own)
         before_a = None if case.owned else call(client_a, {})
         if before_b.status_code != 200:
             problems.append(f"B's own request gives {before_b.status_code}")
+        before_without = [call(client_b, without(own, names)).content for names in omissions]
 
-    rows = _rows(user_a)
+    rows = _owned_rows(user_a)
     theirs = case.make(user_a, shared)
     if set(theirs) != set(case.owned) or set(own) != set(case.owned):
         problems.append("make() must return a value for each owned field")
         return [f"{method} {path}: {p}" for p in problems]
-    if _rows(user_a) == rows and not no_user_data:
+    if _owned_rows(user_a) == rows and not no_user_data:
         problems.append("make() creates no data for A")
-    rows = _rows(user_a)
+    rows = _protected_rows(user_a)
 
     if reads:
         if call(client_b, own).content != before_b.content:
@@ -196,6 +229,11 @@ def check_case(key, operation, schema, case, user_a, user_b, no_user_data=False)
         elif not case.owned and not no_user_data and after_a.content == before_a.content:
             problems.append("A's own response doesn't show A's data")
 
+    if reads:
+        for names, before in zip(omissions, before_without):
+            if call(client_b, without(own, names)).content != before:
+                problems.append(f"without {', '.join(sorted(names))}: B's response changes with A's data")
+
     for name in sorted(case.owned):
         rest = {other: value for other, value in own.items() if other != name}
         in_list = "[]" in name
@@ -209,7 +247,10 @@ def check_case(key, operation, schema, case, user_a, user_b, no_user_data=False)
         response = call(client_b, own)
         if response.status_code >= 300:
             problems.append(f"B's own request gives {response.status_code}")
-    if _rows(user_a) != rows:
+        for names in omissions:
+            fresh = case.make(user_b, shared)  # the call above may have used up B's rows
+            call(client_b, without(fresh, names))
+    if _protected_rows(user_a) != rows:
         problems.append("B changed A's rows")
     if not reads and call(client_a, theirs).status_code >= 300:
         problems.append("A's own request fails")
@@ -234,17 +275,43 @@ BANNED = {
     "objects", "_default_manager", "_base_manager", "raw", "connection", "connections", "get_model",
     "get_object_or_404", "get_list_or_404", "get_user_model",
 }  # fmt: skip
-BANNED_ON_REQUEST = {"GET", "POST", "FILES", "body", "read"}
+BANNED_ON_REQUEST = {"GET", "POST", "FILES", "body", "read", "headers", "META", "COOKIES", "session", "environ"}
+
+
+@memoize
+def reverse_accessors():
+    """Attributes that lead from a model outside OWNERS to users' rows, e.g. SkiArea.activity_set."""
+    per_user = per_user_paths()
+    names = {
+        relation.get_accessor_name()
+        for model in apps.get_models()
+        if model not in OWNERS
+        for relation in model._meta.related_objects
+        if relation.related_model in per_user
+    }
+    return frozenset(names - {"userprofile"})  # one-to-one: the user's own row
 
 
 def banned_names(source):
-    """(line, name) of every way around ``request.scope`` or the declared inputs."""
+    """(line, name) of every way around ``request.scope`` or the declared inputs.
+
+    A name built at run time and code outside the checked files are not seen.
+    """
+    reverse = reverse_accessors()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Attribute):
             on_request = isinstance(node.value, ast.Name) and node.value.id == "request"
-            if node.attr in BANNED or (on_request and node.attr in BANNED_ON_REQUEST):
+            if node.attr in BANNED | reverse | {"_user"} or (on_request and node.attr in BANNED_ON_REQUEST):
                 yield node.lineno, node.attr
         elif isinstance(node, ast.Name) and node.id in BANNED:
             yield node.lineno, node.id
         elif isinstance(node, ast.ImportFrom):
             yield from ((node.lineno, alias.name) for alias in node.names if alias.name in BANNED)
+        # A schema field, a lookup string or a keyword can follow a relation too
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id in reverse:
+                yield node.lineno, node.target.id
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            yield from ((node.lineno, part) for part in node.value.split("__") if part in reverse)
+        elif isinstance(node, ast.keyword) and node.arg:
+            yield from ((node.value.lineno, part) for part in node.arg.split("__") if part in reverse)

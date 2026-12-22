@@ -1,9 +1,11 @@
 """One JSON error shape. No input values and no exception text ever reach the client."""
 
 import logging
+import traceback
 
 import pydantic
 from django.core.exceptions import PermissionDenied
+from django.db import Error as DatabaseError
 from django.http import Http404, JsonResponse
 from ninja import Schema
 from ninja.errors import HttpError, ValidationError
@@ -48,7 +50,14 @@ class ApiError(Exception):
 def error_response(status, code=None, fields=(), headers=None):
     default_code, message = ERRORS.get(status, ("error", "Request failed."))
     body = {"error": {"code": code or default_code, "message": message, "fields": list(fields)}}
-    return JsonResponse(body, status=status, headers=headers)
+    response = JsonResponse(body, status=status, headers=headers)
+    response.from_error_response = True
+    return response
+
+
+def is_api_error(response):
+    """True for a response built by ``error_response``; any other error response is rebuilt."""
+    return getattr(response, "from_error_response", False)
 
 
 def _validation(request, exc):
@@ -66,6 +75,15 @@ def _unexpected(request, exc):
         # str(exc) contains the values, i.e. user data: log places and types only
         details = [(e["loc"], e["type"]) for e in exc.errors(include_input=False, include_url=False)]
         logger.error("API response did not match its schema: %s %s", request.resolver_match.route, details)
+    elif isinstance(exc, DatabaseError):
+        # The message can quote row values: log the type, the SQL state and the frames only
+        logger.error(
+            "Database error %s (SQL state %s): %s\n%s",
+            type(exc).__name__,
+            getattr(exc.__cause__, "sqlstate", None),
+            request.resolver_match.route,
+            "".join(traceback.format_tb(exc.__traceback__)),
+        )
     else:
         logger.error("Unhandled API error: %s", request.resolver_match.route, exc_info=exc)
     return error_response(500)
