@@ -181,12 +181,10 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
         modified = Activity.objects.filter(strava_id=activity_id).values_list("manually_modified", flat=True).first()
         if modified is not None and (not update or (modified and not force)):
             return True
-        return ActivitySource.objects.filter(
-            user=user,
-            provider=ActivitySource.Provider.STRAVA,
-            external_id=str(activity_id),
-            activity__strava_id__isnull=True,
-        ).exists()
+        attached = ActivitySource.objects.filter(
+            user=user, provider=ActivitySource.Provider.STRAVA, external_id=str(activity_id)
+        ).exclude(activity__strava_id=activity_id)
+        return attached.exists()
 
     def import_activity(user):
         was_imported = update and find_strava_import(user, activity_id) is not None
