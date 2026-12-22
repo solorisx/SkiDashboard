@@ -64,7 +64,9 @@ class MeasureReparseTests(TestCase):
         self.assertEqual(row_counts(), before)
         self.assertEqual(cache.get("kept"), 1)
         self.assertIn("Lifts in the database: 12", output)
-        self.assertIn("Peak RSS before the first cut", output)
+        self.assertIn("RSS before the first cut", output)
+        self.assertIn("Cold clears only the Django cache", output)
+        self.assertIn("VACUUM ANALYZE", output)
         table = rows(output)
         self.assertEqual([row[0] for row in table], ["0.25", "0.5"])
         for row in table:
@@ -124,7 +126,10 @@ class MeasureReparseTests(TestCase):
             output = measure("--activity", str(activity.pk), "--strava-cache", directory)
         self.assertEqual(row_counts(), before)
         self.assertTrue(rows(output))
-        for secret in ("Secret place", "987654321", "skier", "2026", "46.5", "7.5", "Charlie", "Fictive"):
+        first = track.points[0]
+        # Forms that no measured figure can take: figures have at most two decimals and no dashes
+        secrets = ("Secret place", "987654321", "skier", "Charlie", "Fictive", start.date().isoformat())
+        for secret in (*secrets, f"{first.lat:.4f}", f"{first.lon:.4f}"):
             self.assertNotIn(secret, output)
 
     def test_error_shows_only_its_type(self):

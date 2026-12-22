@@ -1,5 +1,6 @@
 """Measure what one full re-parse of a ski day costs. Nothing is saved: the whole run is rolled back."""
 
+import gc
 import math
 import random
 import resource
@@ -49,14 +50,31 @@ COLUMNS = (
     "DB s warm",
     "queries cold",
     "queries warm",
+    "RSS MB before",
     "peak RSS MB",
 )
 
 
-def peak_rss_mb():
-    """Peak memory of this process so far."""
+def memory_mb(field):
+    """``VmRSS`` (now) or ``VmHWM`` (peak since the last reset) of this process; its lifetime peak without /proc."""
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith(f"{field}:"):
+                return int(line.split()[1]) / 1024
+    except OSError:
+        pass
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return peak / (1024 * 1024 if sys.platform == "darwin" else 1024)
+
+
+def reset_peak_rss():
+    """Start the peak again from the current memory, so that it leaves out building the data. Linux only."""
+    gc.collect()
+    try:
+        Path("/proc/self/clear_refs").write_text("5")
+    except OSError:
+        return False
+    return True
 
 
 def synthetic_day():
@@ -210,11 +228,14 @@ def measure(user, track):
     def reparse():
         process_track(user, track, activity=activity, final=False, notify=False)
 
+    reset = reset_peak_rss()
+    memory = {"before": memory_mb("VmRSS")}
     cache.clear()
     cold = timed(reparse)
     runs = [timed(reparse) for _ in range(WARM_RUNS)]
     warm = {key: statistics.median(run[key] for run in runs) for key in cold}
-    return activity.laps.count(), cold, warm
+    memory.update(peak=memory_mb("VmHWM"), reset=reset)
+    return activity.laps.count(), cold, warm, memory
 
 
 class Command(BaseCommand):
@@ -224,7 +245,9 @@ class Command(BaseCommand):
         "to run on a cloud deployment. Without --activity it parses a synthetic day on a fictional resort, with "
         "filler lifts: python3 manage.py measure_reparse. On a real day, from a local copy of the database: "
         "python3 manage.py measure_reparse --activity ID [--strava-cache DIR]. The output is a table without "
-        "personal data. Cold is the first re-parse after clearing the cache, warm the median of the next three."
+        "personal data. Cold is the first re-parse after clearing the Django cache (PostgreSQL and the operating "
+        "system stay warm), warm the median of the next three. Between two runs, run VACUUM ANALYZE or use a fresh "
+        "database: table statistics and dead rows survive the rollback."
     )
 
     def add_arguments(self, parser):
@@ -274,13 +297,20 @@ class Command(BaseCommand):
             user, track = real_day(options["activity"], options["strava_cache"])
             self.stdout.write("Real track.")
         self.stdout.write(f"Lifts in the database: {Aerialway.objects.count()}, stations: {Station.objects.count()}.")
-        self.stdout.write(f"Peak RSS before the first cut: {peak_rss_mb():.0f} MB")
+        self.stdout.write(f"RSS before the first cut: {memory_mb('VmRSS'):.0f} MB")
+        self.stdout.write(
+            "Cold clears only the Django cache, not PostgreSQL's or the system's. RSS is taken before and the peak "
+            "over the cold and warm re-parses of each cut."
+        )
         self.stdout.write(f"| {' | '.join(COLUMNS)} |")
         self.stdout.write(f"|{'---|' * len(COLUMNS)}")
         for hours, cut in cut_tracks(track):
-            laps, cold, warm = measure(user, cut)
+            laps, cold, warm, memory = measure(user, cut)
             cells = [f"{hours:.2g}", str(len(cut)), str(laps)]
             cells += [f"{run[key]:.2f}" for key in ("wall", "cpu", "db") for run in (cold, warm)]
             cells += [f"{run['queries']:.0f}" for run in (cold, warm)]
-            cells.append(f"{peak_rss_mb():.0f}")
+            # Without a reset the peak also covers everything before this cut
+            peak = f"{memory['peak']:.0f}" if memory["reset"] else f"at most {memory['peak']:.0f}"
+            cells += [f"{memory['before']:.0f}", peak]
             self.stdout.write(f"| {' | '.join(cells)} |")
+        self.stdout.write("Before the next run: VACUUM ANALYZE, or use a fresh database.")
