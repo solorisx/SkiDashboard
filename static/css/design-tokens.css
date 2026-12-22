@@ -24,7 +24,7 @@
     /* Light mode text */
     --sl-text-primary:  #0f172a;   /* slate-900 */
     --sl-text-secondary:#334155;   /* slate-700 */
-    --sl-text-muted:    #cbd5e1;   /* slate-600, 7.2:1 on page */
+    --sl-text-muted:    #475569;   /* slate-600, 7.2:1 on page */
     --sl-text-faint:    #5b6b81;   /* >= 4.5:1 on page, card and subtle */
 
     /* Text-safe action and status colours (>= 4.5:1 as text; brand tokens above are for non-text use) */
@@ -56,7 +56,7 @@
     --sl-bg-page-rgb:         248, 250, 252;
     --sl-bg-subtle-rgb:       241, 245, 249;
     --sl-text-primary-rgb:    15, 23, 42;
-    --sl-text-muted-rgb:      203, 213, 225;
+    --sl-text-muted-rgb:      71, 85, 105;
     --sl-border-rgb:          226, 232, 240;
     --sl-link-rgb:            3, 105, 161;
     --sl-btn-primary-bg-rgb:  3, 105, 161;
