@@ -17,7 +17,7 @@ from activities.activity_parser import ActivityParser
 from activities.models import Activity
 from core.logging_filters import RedactSecretsFilter
 from core.models import UserProfile
-from core.unsubscribe import make_token, read_token
+from core.unsubscribe import SALT, make_token, read_token
 
 ADDR = "summary-recipient@example.test"
 SITE_URL = "https://site.example.test"
@@ -184,9 +184,17 @@ class SummaryEmailTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
 
-        path = reverse("summary_email_unsubscribe", args=[make_token(self.user.id)])
-        url = f"{SITE_URL}{path}"
-        self.assertTrue(message.extra_headers.get("List-Unsubscribe") == f"<{url}>")
+        # Compare decoded payloads, not token strings: signing.dumps embeds a timestamp,
+        # so two tokens made in different seconds differ even for the same user.
+        # Secret-bearing values use assertTrue so a failure never prints the token.
+        header = message.extra_headers.get("List-Unsubscribe") or ""
+        self.assertTrue(header.startswith(f"<{SITE_URL}") and header.endswith(">"), "bad List-Unsubscribe shape")
+        url = header[1:-1]
+        token = url[len(SITE_URL) :].rstrip("/").rsplit("/", 1)[-1]
+        self.assertEqual(signing.loads(token, salt=SALT), self.user.id)
+        self.assertTrue(
+            url == f"{SITE_URL}{reverse('summary_email_unsubscribe', args=[token])}", "unsubscribe URL differs"
+        )
         self.assertEqual(message.extra_headers.get("List-Unsubscribe-Post"), "List-Unsubscribe=One-Click")
 
         html, mimetype = message.alternatives[0]
