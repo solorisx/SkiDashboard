@@ -20,7 +20,7 @@ from activities.activity_parser import process_track
 from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import ensure_source, find_overlapping_activity, lock_user_imports
 
-from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, parse_activity_file
+from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, gunzip_capped, parse_activity_file
 from .track import Track
 
 logger = logging.getLogger(__name__)
@@ -160,10 +160,16 @@ def import_upload(upload_id: int) -> None:
 
     track = error = None
     try:
-        track = parse_activity_file(gzip.decompress(bytes(upload.data)))
+        raw = gunzip_capped(bytes(upload.data))
+        if raw is None:
+            logger.error("Import of upload %s failed", upload_id)
+            error = MSG_IMPORT_FAILED
+        else:
+            track = parse_activity_file(raw)
     except FileParseError as exc:
         error = str(exc)
     except SoftTimeLimitExceeded:
+        logger.warning("Import of upload %s took too long", upload_id)
         error = MSG_TOO_SLOW
     except Exception:
         logger.error("Import of upload %s failed", upload_id)
@@ -181,6 +187,7 @@ def import_upload(upload_id: int) -> None:
             with transaction.atomic():
                 _import(upload, track)
         except SoftTimeLimitExceeded:
+            logger.warning("Import of upload %s took too long", upload_id)
             _mark_failed(upload, MSG_TOO_SLOW)
         except Exception:
             logger.error("Import of upload %s failed", upload_id)

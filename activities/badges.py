@@ -3,6 +3,7 @@ import threading
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
 from django.db.models import Q
@@ -271,6 +272,8 @@ def _available_lift_ids(activity, **options):
         with transaction.atomic():
             lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user, raise_errors=True, **options)
             return set(lifts.values_list("id", flat=True))
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         logger.warning(f"Lift lookup failed for ski area {activity.ski_area_id}, keeping its badges", exc_info=True)
         return None

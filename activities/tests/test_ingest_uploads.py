@@ -314,6 +314,22 @@ class ImportUploadTests(UploadTestCase):
 
         self.assert_failed(upload, uploads.MSG_IMPORT_FAILED)
 
+    def test_stored_data_over_the_limit_is_not_parsed(self):
+        upload = self.store().upload
+
+        with patch.object(files, "MAX_FILE_BYTES", 100):
+            with patch.object(uploads, "parse_activity_file") as parse, self.assertLogs(uploads.logger, "ERROR"):
+                import_upload(upload.pk)
+
+        parse.assert_not_called()
+        self.assert_failed(upload, uploads.MSG_IMPORT_FAILED)
+
+    def test_gunzip_capped(self):
+        with patch.object(files, "MAX_FILE_BYTES", 100):
+            self.assertEqual(files.gunzip_capped(gzip.compress(b"x" * 100)), b"x" * 100)
+            self.assertIsNone(files.gunzip_capped(gzip.compress(b"x" * 102)))
+            self.assertIsNone(files.gunzip_capped(gzip.compress(b"x" * 100)[:-4]))
+
     def test_upload_tasks_have_time_limits(self):
         for task in (import_uploaded_file_task, reprocess_uploaded_activity_task):
             self.assertEqual((task.soft_time_limit, task.time_limit), (180, 240), task.name)
@@ -321,11 +337,12 @@ class ImportUploadTests(UploadTestCase):
     def test_parser_time_limit(self):
         upload = self.store().upload
 
-        with patch.object(uploads, "parse_activity_file", side_effect=SoftTimeLimitExceeded()):
-            with self.assertNoLogs(uploads.logger, "ERROR"):
+        with patch.object(uploads, "parse_activity_file", side_effect=SoftTimeLimitExceeded("secret detail")):
+            with self.assertLogs(uploads.logger, "WARNING") as logs:
                 import_upload(upload.pk)
 
         self.assert_failed(upload, uploads.MSG_TOO_SLOW)
+        self.assertEqual(logs.output, [f"WARNING:{uploads.__name__}:Import of upload {upload.pk} took too long"])
 
     def test_time_limit_while_decoding_fit(self):
         upload = self.store(make_fit(), filename="day.fit").upload
@@ -343,9 +360,11 @@ class ImportUploadTests(UploadTestCase):
         self.patch_process_track(side_effect=process)
         upload = self.store().upload
 
-        import_upload(upload.pk)
+        with self.assertLogs(uploads.logger, "WARNING") as logs:
+            import_upload(upload.pk)
 
         self.assert_failed(upload, uploads.MSG_TOO_SLOW)
+        self.assertEqual(logs.output, [f"WARNING:{uploads.__name__}:Import of upload {upload.pk} took too long"])
         self.assertEqual((Activity.objects.count(), ActivitySource.objects.count()), (0, 0))
 
     def test_parse_runs_outside_the_transaction(self):

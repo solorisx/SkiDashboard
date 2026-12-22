@@ -1,4 +1,5 @@
 import logging
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
@@ -16,6 +17,8 @@ def _recluster_trips_for_user(user):
         from .trips import cluster_activities_into_trips
 
         cluster_activities_into_trips(user)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         logger.exception("Failed to re-cluster trips for user %s", user)
 

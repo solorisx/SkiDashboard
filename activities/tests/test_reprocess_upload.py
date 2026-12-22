@@ -10,6 +10,7 @@ from django.urls import reverse
 
 from activities import reprocess
 from activities.activity_parser import ActivityParser
+from activities.ingest import files
 from activities.ingest.uploads import import_upload
 from activities.models import Activity, ActivitySource, Lap, UploadedFile
 from activities.reprocess import reprocess_from_upload, reprocess_provider
@@ -180,7 +181,7 @@ class ReprocessFromUploadTests(ReprocessTestCase):
         activity = self.make_file_activity()
         self.set_data(activity, gzip.compress(b"0" * 5000))
         process_track = self.patch_reprocess()
-        with patch.object(reprocess, "MAX_FILE_BYTES", 1000), patch.object(reprocess.hashlib, "sha256") as sha256:
+        with patch.object(files, "MAX_FILE_BYTES", 1000), patch.object(reprocess.hashlib, "sha256") as sha256:
             with self.assertLogs("activities.reprocess", "WARNING"):
                 self.assert_unchanged(activity, process_track)
         sha256.assert_not_called()

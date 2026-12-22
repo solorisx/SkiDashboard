@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import zlib
 from typing import Optional, Tuple
 
 from django.db import transaction
 
 from activities.activity_parser import process_track
-from activities.ingest.files import MAX_FILE_BYTES, parse_activity_file
+from activities.ingest.files import gunzip_capped, parse_activity_file
 from activities.ingest.track import Track
 from activities.models import Activity, ActivitySource, UploadedFile
 
@@ -30,13 +29,6 @@ def reprocess_provider(activity: Activity) -> Optional[str]:
     return ActivitySource.Provider.STRAVA.value if activity.strava_id else None
 
 
-def _gunzip(data: bytes) -> Optional[bytes]:
-    """Decompress a stored file without ever holding more than the file limit. None if incomplete or too big."""
-    decompressor = zlib.decompressobj(wbits=31)
-    raw = decompressor.decompress(data, MAX_FILE_BYTES + 1)
-    return raw if decompressor.eof else None
-
-
 def load_stored_track(activity: Activity, canonical_only: bool = True) -> Tuple[Optional[Track], str]:
     """The track of the activity's stored file, or ``(None, reason)`` if there is no usable one.
 
@@ -50,7 +42,7 @@ def load_stored_track(activity: Activity, canonical_only: bool = True) -> Tuple[
     if upload is None or not upload.data or upload.user_id != activity.user_id:
         return None, NO_STORED_FILE
 
-    raw = _gunzip(bytes(upload.data))
+    raw = gunzip_capped(bytes(upload.data))
     if raw is None:
         return None, TRUNCATED_OR_TOO_LARGE
     if hashlib.sha256(raw).hexdigest() != upload.source.external_id:
