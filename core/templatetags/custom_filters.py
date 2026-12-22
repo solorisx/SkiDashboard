@@ -1,6 +1,8 @@
 from django import template
 import logging
 
+from core.templatetags.sl_format import num
+
 logger = logging.getLogger(__name__)
 register = template.Library()
 
@@ -70,10 +72,12 @@ def format_money(value):
     if value is None:
         return ""
 
-    currency = value.currency
-    amount = value.amount
+    if isinstance(value, dict):  # the dashboard's JSON-friendly {"amount", "currency"}
+        currency, amount = value["currency"], value["amount"]
+    else:
+        currency, amount = value.currency, value.amount
 
-    return f"{currency} {amount:,.2f}"
+    return f"{currency} {num(amount, 2)}"
 
 
 @register.filter

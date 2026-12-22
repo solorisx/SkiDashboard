@@ -1,4 +1,5 @@
 {% extends "base/base.html" %}
+{% load sl_format %}
 {% load i18n %}
 {% load static %}
 
@@ -260,19 +261,11 @@
 
       <!-- Form Actions -->
       <div class="d-flex justify-content-between">
-        {% if not is_first_time %}
         <a href="{% url 'home' %}" class="btn btn-secondary">
           {% trans "Cancel" %}
         </a>
-        {% else %}
-        <span></span>
-        {% endif %}
         <button type="submit" class="btn btn-primary btn-lg">
-          {% if is_first_time %}
-            {% trans "Confirm & Continue" %} <i class="bi bi-arrow-right"></i>
-          {% else %}
-            {% trans "Save Settings" %}
-          {% endif %}
+          {% trans "Save Settings" %}
         </button>
       </div>
     </form>
@@ -288,7 +281,7 @@
                 <span class="badge bg-warning text-dark fs-6 me-3">Premium</span>
                 <div>
                     {% if request.user.userprofile.premium_expires_at %}
-                        Valid until <strong>{{ request.user.userprofile.premium_expires_at|date:"F j, Y" }}</strong>
+                        Valid until <strong>{{ request.user.userprofile.premium_expires_at|sl_date }}</strong>
                     {% endif %}
                     {% if request.user.userprofile.premium_payment_source %}
                         &nbsp;·&nbsp; <span class="text-muted small">via {{ request.user.userprofile.premium_payment_source|title }}</span>

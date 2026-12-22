@@ -1,5 +1,5 @@
 {% extends 'base/base.html' %}
-{% load custom_filters %}
+{% load custom_filters sl_format %}
 {% load static %}
 
 {% block pagetitle %} Cost Home {% endblock %}
@@ -140,8 +140,8 @@
                             <div class="cell-content">
                                 {% load tz %}
                                 {% timezone activity.timezone %}
-                                <span class="date-display">{{activity.start_time|date:"M d, Y"}}</span>
-                                <small class="text-muted d-block">{{activity.start_time|time:"H:i"}}</small>
+                                <span class="date-display">{{activity.start_time|sl_date}}</span>
+                                <small class="text-muted d-block">{{activity.start_time|sl_time}}</small>
                                 {% endtimezone %}
                             </div>
                         </td>
@@ -158,7 +158,7 @@
                         </td>
                         <td class="modern-table-cell text-end">
                             <div class="cell-content">
-                                <span class="metric-value">{{activity.total_descent|round_to:0|floatformat:0}}m</span>
+                                <span class="metric-value">{{activity.total_descent|default_if_none:0|num}}m</span>
                             </div>
                         </td>
                         <td class="modern-table-cell text-end">

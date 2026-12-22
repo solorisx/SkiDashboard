@@ -153,7 +153,7 @@ class DashboardRedesignTests(TestCase):
             self.assertIn("aria-label=", canvas)
         self.assertIn('id="weeklyDescentTable"', main)
         self.assertIn("Total descent", main)
-        self.assertIn('<th scope="row">Verbier</th><td>8000 m</td>', main)
+        self.assertIn('<th scope="row">Verbier</th><td>8\u202f000 m</td>', main)
 
     def test_headings(self):
         self.add_days()

@@ -1,5 +1,5 @@
 {% extends '../base/base.html' %}
-{% load custom_filters %}
+{% load custom_filters sl_format %}
 {% load l10n %}
 
 {% block pagetitle %} {{ ski_area.name }} - Lift Completeness {% endblock %}
@@ -180,17 +180,17 @@
                           <h3 class="h6 mb-1 fw-bold">{{ lift_data.lift.name }}</h3>
                           <small class="text-muted">{{ lift_data.lift.aerialway|title }}</small>
                         </div>
-                        <span class="badge bg-success">{{ lift_data.total_rides }} rides</span>
+                        <span class="badge bg-success">{{ lift_data.total_rides|num }} rides</span>
                       </div>
 
                       <div class="row g-2 mt-2">
                         <div class="col-6">
                           <small class="text-muted">First ride:</small>
-                          <div class="fw-medium">{{ lift_data.first_ride|date:"M d, Y" }}</div>
+                          <div class="fw-medium">{{ lift_data.first_ride|sl_date }}</div>
                         </div>
                         <div class="col-6">
                           <small class="text-muted">Last ride:</small>
-                          <div class="fw-medium">{{ lift_data.last_ride|date:"M d, Y" }}</div>
+                          <div class="fw-medium">{{ lift_data.last_ride|sl_date }}</div>
                         </div>
                         <div class="col-12">
                           <small class="text-muted">Used on {{ lift_data.unique_days }} different day{{ lift_data.unique_days|pluralize }}</small>
@@ -273,10 +273,10 @@
                         <h3 class="h6 mb-1 fw-bold">{{ activity.name }}</h3>
                         {% load tz %}
                         {% timezone activity.timezone %}
-                        <small class="text-muted">{{ activity.start_time|date:"DATE_FORMAT" }}</small>
+                        <small class="text-muted">{{ activity.start_time|sl_date }}</small>
                         {% endtimezone %}
                       </div>
-                      <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}, {% timezone activity.timezone %}{{ activity.start_time|date:"DATE_FORMAT" }}{% endtimezone %}">
+                      <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}, {% timezone activity.timezone %}{{ activity.start_time|sl_date }}{% endtimezone %}">
                         <i class="bi bi-eye"></i>
                       </a>
                     </div>
@@ -287,7 +287,7 @@
                         <small class="text-muted">Lifts</small>
                       </div>
                       <div class="col-6 text-center">
-                        <div class="fw-bold text-success">{{ activity.total_descent|round_to:0 }}m</div>
+                        <div class="fw-bold text-success">{{ activity.total_descent|default_if_none:0|num }}m</div>
                         <small class="text-muted">Descent</small>
                       </div>
                     </div>

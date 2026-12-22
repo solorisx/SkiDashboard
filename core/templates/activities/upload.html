@@ -1,4 +1,5 @@
 {% extends '../base/base.html' %}
+{% load sl_format %}
 
 {% block pagetitle %}Upload{% endblock %}
 
@@ -46,7 +47,7 @@
               <tr>
                 <td>
                   <div class="text-break">{{ upload.original_name }}</div>
-                  <div class="small text-muted text-nowrap">{{ upload.created_on|date:"M j, Y H:i" }}</div>
+                  <div class="small text-muted text-nowrap">{{ upload.created_on|sl_datetime }}</div>
                 </td>
                 <td>
                   <span class="badge {% if upload.status == 'failed' %}text-bg-danger{% elif upload.status == 'pending' %}text-bg-warning{% else %}text-bg-success{% endif %}">

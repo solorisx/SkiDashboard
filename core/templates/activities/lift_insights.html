@@ -1,5 +1,5 @@
 {% extends '../base/base.html' %}
-{% load custom_filters %}
+{% load custom_filters sl_format %}
 {% load l10n %}
 
 {% block pagetitle %} Lift Ride Insights {% endblock %}
@@ -54,7 +54,7 @@
     <div class="col-12 col-md-4">
       <div class="card border-0 shadow-sm h-100 bg-info bg-opacity-10">
         <div class="card-body text-center p-4">
-          <div class="fs-2 fw-bold text-info mb-2">{{ season_stats.total_lifts }}</div>
+          <div class="fs-2 fw-bold text-info mb-2">{{ season_stats.total_lifts|num }}</div>
           <div class="text-muted fw-medium">Total Lift Rides</div>
         </div>
       </div>
@@ -131,11 +131,11 @@
                             {{ ride.lap.activity.ski_area.name }} •
                             {% load tz %}
                             {% timezone ride.lap.activity.timezone %}
-                            {{ ride.timestamp|date:"DATE_FORMAT" }}
+                            {{ ride.timestamp|sl_date }}
                             {% endtimezone %}
                           </small>
                         </div>
-                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View {{ ride.lap.activity.name }}, {% timezone ride.lap.activity.timezone %}{{ ride.timestamp|date:"DATE_FORMAT" }}{% endtimezone %}">
+                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View {{ ride.lap.activity.name }}, {% timezone ride.lap.activity.timezone %}{{ ride.timestamp|sl_date }}{% endtimezone %}">
                           <i class="bi bi-eye"></i>
                         </a>
                       </div>
@@ -174,7 +174,7 @@
               </h3>
               <div class="mt-2">
                 <div class="fs-5 fw-bold">{{ most_ridden_lift_ever.aerialway__name }}</div>
-                <div class="text-muted">{{ most_ridden_lift_ever.ride_count }} rides all-{% if selected_season %}season{% else %}time{% endif %}</div>
+                <div class="text-muted">{{ most_ridden_lift_ever.ride_count|num }} rides all-{% if selected_season %}season{% else %}time{% endif %}</div>
               </div>
             </div>
           </div>
@@ -198,7 +198,7 @@
                 <div class="text-muted">{{ best_single_day_activity.name }}</div>
                 {% load tz %}
                 {% timezone best_single_day_activity.timezone %}
-                <small class="text-muted">{{ best_single_day_activity.start_time|date:"DATE_FORMAT" }}</small>
+                <small class="text-muted">{{ best_single_day_activity.start_time|sl_date }}</small>
                 {% endtimezone %}
               </div>
             </div>
@@ -223,7 +223,7 @@
                 <div class="text-muted">{{ most_unique_lifts_day.0.name }}</div>
                 {% load tz %}
                 {% timezone most_unique_lifts_day.0.timezone %}
-                <small class="text-muted">{{ most_unique_lifts_day.0.timestamp|date:"DATE_FORMAT" }}</small>
+                <small class="text-muted">{{ most_unique_lifts_day.0.timestamp|sl_date }}</small>
                 {% endtimezone %}
               </div>
             </div>
@@ -343,7 +343,7 @@
                 <div class="col-6 col-lg-4">
                   <div class="card border lift-type-card">
                     <div class="card-body text-center p-3">
-                      <div class="fs-4 fw-bold text-primary mb-1">{{ lift_type.count }}</div>
+                      <div class="fs-4 fw-bold text-primary mb-1">{{ lift_type.count|num }}</div>
                       <div class="small text-muted">{{ lift_type.aerialway__aerialway|default:"Unknown"|cut:"_"|title }}</div>
                     </div>
                   </div>
