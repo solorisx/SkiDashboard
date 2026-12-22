@@ -7,6 +7,7 @@ export type DayRow = components["schemas"]["DayRow"];
 export type Day = components["schemas"]["DayOut"];
 
 const PAGE_SIZE = 50;
+export const POLL_MS = 5000;
 
 export const daysQuery = infiniteQueryOptions({
   queryKey: ["days"],
@@ -27,4 +28,8 @@ export const dayQuery = (id: number) =>
       if (!data) throw new Error("Empty response");
       return data;
     },
+    // Asks again while the day is being analysed; not while the page is hidden
+    refetchInterval: (query) => (query.state.data?.processed === false ? POLL_MS : false),
+    // A correction made in the current app shows on the way back
+    refetchOnWindowFocus: "always",
   });

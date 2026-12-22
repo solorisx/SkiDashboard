@@ -19,9 +19,14 @@ const row = (id: number, change: Partial<DayRow> = {}): DayRow => ({
   ...change,
 });
 
-/** Answers each request for the list with the next response. */
-function show(...responses: Response[]) {
-  const fetch = vi.fn<(request: Request) => Promise<Response>>(async () => responses.shift() ?? Response.error());
+type Answer = (page: number) => Response;
+
+/** Answers each request with the next answer, which sees the page asked for. */
+function show(...answers: Answer[]) {
+  const fetch = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+    const asked = Number(new URL(request.url).searchParams.get("page"));
+    return answers.shift()?.(asked) ?? Response.error();
+  });
   vi.stubGlobal("fetch", fetch);
   const router = createMemoryRouter([{ path: "/", element: <DaysPage /> }]);
   render(
@@ -32,13 +37,16 @@ function show(...responses: Response[]) {
   return fetch;
 }
 
-const page = (items: DayRow[], count = items.length) => Response.json({ items, count });
+const list = (items: DayRow[]) => () => Response.json({ items, count: items.length });
+/** A list longer than one page: each page has its own days. */
+const paged = (pages: DayRow[][]) => (asked: number) => Response.json({ items: pages[asked - 1] ?? [], count: 51 });
+const failure = () => Response.json({}, { status: 400 });
 const rowOf = async (name: string) => (await screen.findByText(name)).closest("a") as HTMLAnchorElement;
 
 afterEach(cleanup);
 
 test("groups by season and links each day", async () => {
-  show(page([row(1), row(2, { date: "2025-02-08", season: "2024-2025" })]));
+  show(list([row(1), row(2, { date: "2025-02-08", season: "2024-2025" })]));
   const first = await rowOf("Area 1");
   expect(first.getAttribute("href")).toBe("/days/1");
   expect(within(first).getByText("10 Jan 2026")).toBeDefined();
@@ -50,12 +58,13 @@ test("groups by season and links each day", async () => {
 
 test("says what was new on each day", async () => {
   show(
-    page([
+    list([
       row(1, { new: { lifts: 1, pistes: 3 } }),
       row(2),
       row(3, { area: null, lift_rides: 0 }),
       row(4, { processed: false, lift_rides: 0 }),
       row(5, { area: null, processed: false, lift_rides: 0 }),
+      row(6, { lift_rides: 0 }),
     ]),
   );
   const fresh = await rowOf("Area 1");
@@ -65,16 +74,18 @@ test("says what was new on each day", async () => {
   expect((await rowOf(t("day.uncoveredShort"))).textContent).toBe(`${t("day.uncoveredShort")}10 Jan 2026`);
   expect(within(await rowOf("Area 4")).getByText(t("days.processing"))).toBeDefined();
   expect(within(await rowOf(t("days.noArea"))).getByText(t("days.processing"))).toBeDefined();
+  expect(within(await rowOf("Area 6")).getByText(t("days.noLiftRides"))).toBeDefined();
 });
 
 test("an empty list links to the current app", async () => {
-  show(page([]));
+  show(list([]));
   expect(await screen.findByText(t("days.empty"))).toBeDefined();
   expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/activities/");
 });
 
 test("loads older days and keeps each day once", async () => {
-  const fetch = show(page([row(1), row(2)], 51), page([row(2), row(3)], 51));
+  const pages = [[row(1), row(2)], [row(2), row(3)]];
+  const fetch = show(paged(pages), paged(pages));
   fireEvent.click(await screen.findByRole("button", { name: t("days.more") }));
   await screen.findByText("Area 3");
   expect(screen.getAllByRole("link")).toHaveLength(3);
@@ -85,19 +96,23 @@ test("loads older days and keeps each day once", async () => {
   expect(screen.queryByRole("button", { name: t("days.more") })).toBeNull();
 });
 
-test("a failed further page keeps the list and offers a retry", async () => {
+test("a failed further page keeps the list and retries that page", async () => {
+  const pages = [[row(1)], [row(2)]];
   // 400 is not retried on its own
-  show(page([row(1)], 51), Response.json({}, { status: 400 }), page([row(2)], 51));
+  const fetch = show(paged(pages), failure, paged(pages));
   fireEvent.click(await screen.findByRole("button", { name: t("days.more") }));
   const retry = await screen.findByRole("button", { name: t("app.retry") });
   expect(screen.getByText("Area 1")).toBeDefined();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(t("days.title"));
   expect(screen.queryByRole("button", { name: t("days.more") })).toBeNull();
   fireEvent.click(retry);
   expect(await screen.findByText("Area 2")).toBeDefined();
+  expect(fetch.mock.calls.map(([request]) => new URL(request.url).searchParams.get("page"))).toEqual(["1", "2", "2"]);
 });
 
-test("a failed first page offers a retry", async () => {
-  show(Response.json({}, { status: 400 }), page([row(1)]));
-  fireEvent.click(await screen.findByRole("button", { name: t("app.retry") }));
+test("a failed first page has the message as heading and offers a retry", async () => {
+  show(failure, list([row(1)]));
+  expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe(t("app.error"));
+  fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   expect(await screen.findByText("Area 1")).toBeDefined();
 });

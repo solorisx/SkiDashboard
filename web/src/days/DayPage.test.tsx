@@ -1,9 +1,9 @@
-import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { focusManager, onlineManager, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { Day } from "../api/days";
+import { type Day, POLL_MS } from "../api/days";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
 import { DayPage } from "./DayPage";
@@ -65,7 +65,12 @@ const heading = () => screen.findByRole("heading", { level: 1 });
 const text = () => document.body.textContent ?? "";
 const linkTo = (name: string) => screen.queryByRole("link", { name })?.getAttribute("href");
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
+  vi.useRealTimers();
+});
 
 const busy = day({
   new: { lifts: 2, pistes: 3 },
@@ -97,7 +102,8 @@ const busy = day({
 test("the headline counts what was new and names one per count", async () => {
   show(busy);
   expect((await heading()).textContent).toBe("3 new pistes, 2 new lifts");
-  expect(screen.getByText(`Panorama, Panorama, 12, ${t("day.unnamedLift")}, Ridge Gondola`)).toBeDefined();
+  expect(screen.getByText("Pistes: Panorama, Panorama, 12")).toBeDefined();
+  expect(screen.getByText(`Lifts: ${t("day.unnamedLift")}, Ridge Gondola`)).toBeDefined();
   expect(screen.getByText("10 Jan 2026 · Fictive Peak · Fictive Far")).toBeDefined();
   expect(screen.getByText("09:00–15:30 · 2 lift rides · 4 520 m down")).toBeDefined();
 });
@@ -120,9 +126,11 @@ test("lists the runs in order with all markers, the badges and the pass", async 
 });
 
 test("nothing new: what was first this season and what's left", async () => {
-  show(day({ runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [lift("Sunny Chair", { is_new_season: true })], pistes: [] }] }));
+  const runs = [{ started_at: "2026-01-10T08:05:00Z", lifts: [lift("Sunny Chair", { is_new_season: true })], pistes: [] }];
+  show(day({ runs, new_in_season: { lifts: 1, pistes: 0 } }));
   expect((await heading()).textContent).toBe(t("day.nothingNew"));
-  expect(screen.getByText(t("day.seasonFirsts", { names: "Sunny Chair" }))).toBeDefined();
+  expect(screen.getByText(t("day.seasonFirsts"))).toBeDefined();
+  expect(screen.getByText("Lifts: Sunny Chair")).toBeDefined();
   expect(linkTo(t("day.whatsLeft", { area: "Fictive Peak" }))).toBe("/activities/skiarea/3/");
 });
 
@@ -153,6 +161,7 @@ test.each([
 ] as const)("a %i answer has its own text and no retry", async (status, code, id) => {
   show({ error: { code, message: "No", fields: [] } }, status);
   expect((await screen.findByRole("alert")).textContent).toBe(t(id));
+  expect((await heading()).textContent).toBe(t(id));
   expect(linkTo(t("day.back"))).toBe("/");
 });
 
@@ -177,4 +186,88 @@ test("has no Strava link otherwise, and no speed, heart rate or calories", async
   await heading();
   expect(screen.queryByRole("link", { name: t("day.strava") })).toBeNull();
   expect(text()).not.toMatch(/km\/h|bpm|kcal|speed|heart|calorie/i);
+});
+
+test("shows the first few of many names", async () => {
+  const pistes = Array.from({ length: 26 }, (_, index) => piste(`Run ${index + 1}`, { is_new_ever: true }));
+  show(day({ new: { lifts: 0, pistes: 26 }, runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [], pistes }] }));
+  expect(await screen.findByText("Pistes: Run 1, Run 2, Run 3, Run 4, Run 5 and 21 more")).toBeDefined();
+  expect(screen.queryByText(/^Lifts:/)).toBeNull();
+});
+
+test.each([
+  ["novice", "bg-diff-easy", false],
+  ["easy", "bg-diff-intermediate", false],
+  ["intermediate", "bg-diff-advanced", false],
+  ["advanced", "bg-diff-expert", true],
+  ["expert", "bg-diff-expert", true],
+  ["freeride", "bg-border-strong", false],
+  [null, "bg-border-strong", false],
+])("a %s piste has a %s dot", async (difficulty, colour, onSign) => {
+  show(day({ runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [], pistes: [piste("Run", { difficulty })] }] }));
+  await heading();
+  const sign = screen.getByText("Run").closest("li")?.querySelector("[aria-hidden]");
+  expect(sign?.firstElementChild?.classList.contains(colour)).toBe(true);
+  expect(sign?.classList.contains("dark:bg-text-primary")).toBe(onSign);
+});
+
+test("the heading takes the focus and the document is named after the day", async () => {
+  show(day({ other_areas: [{ id: 4, name: "Fictive Far" }] }));
+  const found = await heading();
+  await vi.waitFor(() => expect(document.activeElement).toBe(found));
+  expect(document.title).toBe("10 Jan 2026 · Fictive Peak · Fictive Far – Slopelog");
+});
+
+test("offline, a day that can't be loaded offers a retry", async () => {
+  onlineManager.setOnline(false);
+  vi.stubGlobal("fetch", async () => Promise.reject(new TypeError("Failed to fetch")));
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={createMemoryRouter([{ path: "/days/:id", element: <DayPage /> }], { initialEntries: ["/days/7"] })} />
+    </QueryClientProvider>,
+  );
+  // Two retries with back-off come first
+  expect(await screen.findByRole("button", { name: t("app.retry") }, { timeout: 8000 })).toBeDefined();
+  expect(linkTo(t("day.back"))).toBe("/");
+}, 10_000);
+
+/** Answers each request with the next day; the last one stays. */
+function serve(...days: Day[]) {
+  const fetch = vi.fn<() => Promise<Response>>(async () => Response.json(days.length > 1 ? days.shift() : days[0]));
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={createMemoryRouter([{ path: "/days/:id", element: <DayPage /> }], { initialEntries: ["/days/7"] })} />
+    </QueryClientProvider>,
+  );
+  return fetch;
+}
+
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+test("asks again while a visible day is being analysed, and stops when it is done", async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  const fetch = serve(day({ processed: false, runs: [] }), day({ processed: false, runs: [] }), day());
+  await wait(100);
+  focusManager.setFocused(false);
+  await wait(3 * POLL_MS);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  focusManager.setFocused(true);
+  await wait(3 * POLL_MS);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(t("day.nothingNew"));
+  const calls = fetch.mock.calls.length;
+  await wait(3 * POLL_MS);
+  expect(fetch).toHaveBeenCalledTimes(calls);
+});
+
+test("loads the day again when the window gets the focus back", async () => {
+  const fetch = serve(day(), day({ corrected: true }));
+  await heading();
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  expect(await screen.findByText(t("day.corrected"))).toBeDefined();
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

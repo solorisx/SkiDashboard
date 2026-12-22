@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 
 import { type Day, dayQuery } from "../api/days";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { Failed, link, Loading, Page } from "../app/ui";
+import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber, formatTime } from "../format";
 import { t, tn } from "../messages";
 import { newText } from "./newText";
@@ -13,29 +13,42 @@ type Lift = Run["lifts"][number];
 type Piste = Run["pistes"][number];
 
 const DIFFICULTY = {
-  novice: { dot: "bg-diff-easy", text: t("difficulty.novice") },
-  easy: { dot: "bg-diff-intermediate", text: t("difficulty.easy") },
-  intermediate: { dot: "bg-diff-advanced", text: t("difficulty.intermediate") },
-  advanced: { dot: "bg-diff-expert dark:border-text-muted", text: t("difficulty.advanced") },
-  expert: { dot: "bg-diff-expert dark:border-text-muted", text: t("difficulty.expert") },
+  novice: { dot: "bg-diff-easy", black: false, text: t("difficulty.novice") },
+  easy: { dot: "bg-diff-intermediate", black: false, text: t("difficulty.easy") },
+  intermediate: { dot: "bg-diff-advanced", black: false, text: t("difficulty.intermediate") },
+  advanced: { dot: "bg-diff-expert", black: true, text: t("difficulty.advanced") },
+  expert: { dot: "bg-diff-expert", black: true, text: t("difficulty.expert") },
 };
 const isGrade = (value: string | null): value is keyof typeof DIFFICULTY => value !== null && value in DIFFICULTY;
 
 const liftName = (lift: Lift) => lift.name ?? t("day.unnamedLift");
 const pisteName = (piste: Piste) => piste.name ?? piste.ref ?? t("day.unnamedPiste");
 
-/** One name per flagged ride, pistes before lifts like the counts: two lines can share a name. */
-function names(day: Day, flag: "is_new_ever" | "is_new_season"): string[] {
-  return [
-    ...day.runs.flatMap((run) => run.pistes.filter((piste) => piste[flag]).map(pisteName)),
-    ...day.runs.flatMap((run) => run.lifts.filter((lift) => lift[flag]).map(liftName)),
-  ];
+const NAMES_SHOWN = 5;
+
+/** The first few names; "and 1 more" would be no shorter than the name. */
+function shortList(all: string[]): string {
+  if (all.length <= NAMES_SHOWN + 1) return all.join(t("list.separator"));
+  const names = all.slice(0, NAMES_SHOWN).join(t("list.separator"));
+  return t("day.andMore", { names, count: all.length - NAMES_SHOWN });
+}
+
+/** One name per flagged ride, like the counts: two lines can share a name. The run list has them all. */
+function Names({ day, flag }: { day: Day; flag: "is_new_ever" | "is_new_season" }) {
+  const pistes = day.runs.flatMap((run) => run.pistes.filter((piste) => piste[flag]).map(pisteName));
+  const lifts = day.runs.flatMap((run) => run.lifts.filter((lift) => lift[flag]).map(liftName));
+  return (
+    <>
+      {pistes.length > 0 && <p className="pt-1">{t("day.pisteNames", { names: shortList(pistes) })}</p>}
+      {lifts.length > 0 && <p className="pt-1">{t("day.liftNames", { names: shortList(lifts) })}</p>}
+    </>
+  );
 }
 
 function Marker({ ride }: { ride: Lift | Piste }) {
-  if (ride.is_new_ever) return <b className="rounded-full bg-accent-bg px-2 py-0.5 text-xs text-on-primary">{t("day.new")}</b>;
+  if (ride.is_new_ever) return <b className="rounded-full bg-accent-bg px-2 py-0.5 text-xs font-bold text-on-primary">{t("day.new")}</b>;
   if (ride.is_new_season)
-    return <span className="rounded-full border border-border-strong px-2 py-0.5 text-xs text-text-secondary">{t("day.newSeason")}</span>;
+    return <span className="rounded-full border border-border-strong px-2 py-0.5 text-xs font-normal text-text-secondary">{t("day.newSeason")}</span>;
   return null;
 }
 
@@ -43,8 +56,10 @@ function PisteItem({ piste }: { piste: Piste }) {
   const grade = isGrade(piste.difficulty) ? DIFFICULTY[piste.difficulty] : undefined;
   return (
     <li className="flex gap-2 text-text-secondary">
-      {/* Beside the first line of a long name */}
-      <span aria-hidden="true" className={`mt-1.5 size-3 shrink-0 rounded-full border border-border-strong ${grade?.dot ?? "bg-border-strong"}`} />
+      {/* Beside the first line of a long name. In dark, black sits on a light sign: on the card it would look empty */}
+      <span aria-hidden="true" className={`mt-1 grid size-4 shrink-0 place-items-center rounded-sm ${grade?.black ? "dark:bg-text-primary" : ""}`}>
+        <span className={`size-3 rounded-full ${grade?.dot ?? "bg-border-strong"}`} />
+      </span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
         <span>{pisteName(piste)}</span>
         {grade && <span className="text-xs text-text-muted">{grade.text}</span>}
@@ -82,13 +97,17 @@ function requestMail(date: string, { lat, lon }: NonNullable<Day["uncovered_star
   return `mailto:contact@slopelog.com?subject=${encodeURIComponent(t("day.requestSubject"))}&body=${encodeURIComponent(body)}`;
 }
 
-function Headline({ day }: { day: Day }) {
+function Headline({ day, title }: { day: Day; title: string }) {
   const headline = newText(day.new);
-  const season = names(day, "is_new_season");
+  const heading = (className: string, text: string) => (
+    <Heading title={title} className={`${className} font-bold`}>
+      {text}
+    </Heading>
+  );
   if (day.uncovered_start) {
     return (
       <>
-        <h1 className="text-2xl font-bold">{t("day.uncovered")}</h1>
+        {heading("text-2xl", t("day.uncovered"))}
         <p className="pt-1">{t("day.uncoveredText")}</p>
         <a className={`${link} mr-4`} href={requestMail(day.date, day.uncovered_start)}>
           {t("day.request")}
@@ -99,20 +118,28 @@ function Headline({ day }: { day: Day }) {
       </>
     );
   }
-  if (!day.processed) return <h1 className="text-2xl font-bold">{t("day.processing")}</h1>;
-  if (!day.runs.length) return <h1 className="text-2xl font-bold">{t("day.noRides")}</h1>;
+  if (!day.processed) return heading("text-2xl", t("day.processing"));
+  if (!day.runs.length) return heading("text-2xl", t("day.noRides"));
   if (headline) {
     return (
       <>
-        <h1 className="text-3xl font-bold">{headline}</h1>
-        <p className="pt-1 text-text-secondary">{names(day, "is_new_ever").join(t("list.separator"))}</p>
+        {heading("text-3xl", headline)}
+        <div className="text-text-secondary">
+          <Names day={day} flag="is_new_ever" />
+        </div>
       </>
     );
   }
+  const { lifts, pistes } = day.new_in_season;
   return (
     <>
-      <h1 className="text-2xl font-bold">{t("day.nothingNew")}</h1>
-      {season.length > 0 && <p className="pt-1">{t("day.seasonFirsts", { names: season.join(t("list.separator")) })}</p>}
+      {heading("text-2xl", t("day.nothingNew"))}
+      {lifts + pistes > 0 && (
+        <>
+          <p className="pt-1 font-semibold">{t("day.seasonFirsts")}</p>
+          <Names day={day} flag="is_new_season" />
+        </>
+      )}
       {day.area && (
         <a className={link} href={`/activities/skiarea/${day.area.id}/`}>
           {t("day.whatsLeft", { area: day.area.name })}
@@ -139,11 +166,14 @@ function DayView({ id }: { id: number }) {
     return (
       <Page>
         {back}
-        <Failed error={query.error} retry={() => void query.refetch()} />
+        <Failed page error={query.error} retry={() => void query.refetch()} />
       </Page>
     );
   }
   const day = query.data;
+  const areas = [...(day.area ? [day.area] : []), ...day.other_areas].map((area) => area.name);
+  const date = formatDate(day.date, "UTC");
+  const title = [date, ...(day.uncovered_start ? [t("day.uncoveredShort")] : areas)].join(" · ");
   const facts = [
     `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`,
     ...(day.lift_rides ? [tn("day.liftRides", day.lift_rides)] : []),
@@ -153,9 +183,9 @@ function DayView({ id }: { id: number }) {
     <Page>
       {back}
       <p className="pb-1 text-text-muted">
-        {[formatDate(day.date, "UTC"), ...(day.area ? [day.area] : []).concat(day.other_areas).map((area) => area.name)].join(" · ")}
+        {[date, ...areas].join(" · ")}
       </p>
-      <Headline day={day} />
+      <Headline day={day} title={title} />
       <p className="pt-2 pb-3 text-sm text-text-muted">{facts.join(" · ")}</p>
       {day.runs.length > 0 && (
         <section aria-labelledby="runs">

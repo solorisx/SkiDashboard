@@ -3,7 +3,7 @@ import { Fragment } from "react";
 import { Link } from "react-router";
 
 import { type DayRow, daysQuery } from "../api/days";
-import { action, Failed, link, Loading, Page } from "../app/ui";
+import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t } from "../messages";
 import { newText } from "./newText";
@@ -23,7 +23,17 @@ function Row({ day }: { day: DayRow }) {
           <span className="block text-sm text-text-muted">{formatDate(day.date, "UTC")}</span>
         </span>
         <span className={`shrink-0 text-right text-sm ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>
-          {!day.processed ? t("days.processing") : isNew ? <NewLines day={day} /> : day.lift_rides ? t("days.nothingNew") : ""}
+          {!day.processed ? (
+            t("days.processing")
+          ) : isNew ? (
+            <NewLines day={day} />
+          ) : day.lift_rides ? (
+            t("days.nothingNew")
+          ) : uncovered ? (
+            ""
+          ) : (
+            t("days.noLiftRides")
+          )}
         </span>
       </Link>
     </li>
@@ -46,9 +56,18 @@ export function DaysPage() {
   const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
   const days = [...new Map(rows.map((day) => [day.id, day])).values()];
   const seasons = [...new Set(days.map((day) => day.season))];
+  if (query.isError && !query.data) {
+    return (
+      <Page>
+        <Failed page error={query.error} retry={() => void query.refetch()} />
+      </Page>
+    );
+  }
   return (
     <Page>
-      <h1 className="pb-3 text-2xl font-bold">{t("days.title")}</h1>
+      <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
+        {t("days.title")}
+      </Heading>
       {query.data && !days.length && (
         <>
           <p>{t("days.empty")}</p>

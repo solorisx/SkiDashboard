@@ -1,5 +1,6 @@
 /** Every text the user sees. `{name}` is replaced; a pair `x.one` / `x.other` is chosen by `count`. */
 export const en = {
+  "app.title": "{page} – Slopelog",
   "app.loading": "Loading…",
   "app.error": "Something went wrong. Check your connection and try again.",
   "app.retry": "Try again",
@@ -16,6 +17,7 @@ export const en = {
   "days.season": "Season {season}",
   "days.nothingNew": "Nothing new",
   "days.processing": "Being analysed",
+  "days.noLiftRides": "No lift rides",
   "days.empty": "No ski days yet. Once you import one, you'll see here what was new on it.",
   "days.import": "Import a ski day in the current app",
   "days.more": "Show older days",
@@ -25,7 +27,10 @@ export const en = {
   "day.processing": "This day is still being analysed",
   "day.noRides": "No lifts or pistes found",
   "day.nothingNew": "Nothing new this time",
-  "day.seasonFirsts": "First time this season: {names}",
+  "day.seasonFirsts": "First time this season",
+  "day.pisteNames": "Pistes: {names}",
+  "day.liftNames": "Lifts: {names}",
+  "day.andMore": "{names} and {count} more",
   "day.whatsLeft": "See what's left in {area}",
   "days.noArea": "No ski area",
   "day.uncoveredShort": "Outside covered areas",
