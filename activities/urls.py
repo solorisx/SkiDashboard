@@ -30,6 +30,7 @@ urlpatterns = [
     path("map/<int:activity_id>/", views.segment_map, name="activity_map"),
     path("admin/profiling/", views.activity_profiling_dashboard, name="activity_profiling_dashboard"),
     path("admin/profiling/<int:activity_id>/", views.activity_profiling_detail, name="activity_profiling_detail"),
+    path("admin/corrections.csv", views.corrections_csv, name="corrections_csv"),
     path("insights/", views.activity_insights, name="activity_insights"),
     path("insights/<str:season>/", views.activity_insights, name="activity_insights_season"),
     path(
