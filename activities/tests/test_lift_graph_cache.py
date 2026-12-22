@@ -41,7 +41,7 @@ class LiftGraphCacheTests(TestCase):
 
         # Only cache reads: the topology version, the spatial index and the graph
         with self.assertNumQueries(3):
-            graph = self.parser.build_lift_graph(START)
+            graph = ActivityParser().build_lift_graph(START)
 
         self.assertNotIn(second.id, lifts_in(graph))
 
@@ -51,14 +51,15 @@ class LiftGraphCacheTests(TestCase):
 
         topology.bump()
 
-        self.assertEqual(lifts_in(self.parser.build_lift_graph(START)), {self.first.id, second.id})
+        # A parser holds its graphs for the import it serves; the next one sees the bump
+        self.assertEqual(lifts_in(ActivityParser().build_lift_graph(START)), {self.first.id, second.id})
 
     def test_format_change_rebuilds_the_graph(self):
         self.parser.build_lift_graph(START)
         second = make_lift(2, 7.001)
 
         with patch("activities.activity_parser.LIFT_GRAPH_FORMAT", 0):
-            self.assertIn(second.id, lifts_in(self.parser.build_lift_graph(START)))
+            self.assertIn(second.id, lifts_in(ActivityParser().build_lift_graph(START)))
 
 
 class TopologyVersionTests(TestCase):

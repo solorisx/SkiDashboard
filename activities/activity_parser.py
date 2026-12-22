@@ -1,6 +1,8 @@
 import heapq
 import hashlib
+import itertools
 import logging
+import math
 import time
 import os
 import traceback
@@ -31,12 +33,13 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 from core.unsubscribe import make_token
 from django.contrib.gis.geos import MultiLineString, MultiPoint, Point, LineString
-from django.db.models import F, Count, Prefetch, QuerySet, prefetch_related_objects
+from django.db.models import Count, Prefetch, QuerySet, prefetch_related_objects
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Subquery
 from django.core.cache import cache
 from django.db import transaction
 import numpy as np
+from pyproj import Geod
 from .utils import get_turning_points, completeness, completeness_cache
 from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
@@ -58,10 +61,13 @@ from .strava_interface import (
 logger = logging.getLogger("core")
 
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
-LIFT_GRAPH_FORMAT = 3
+LIFT_GRAPH_FORMAT = 4
 
 # Samples of a ride that are compared with the lines of the lifts it may have been on
 MAX_RIDE_SAMPLES = 30
+
+# The sphere of PostGIS' ST_DistanceSphere, so that distances computed here match those filtered in the database
+_SPHERE = Geod(a=6371008.771415, b=6371008.771415)
 
 
 @dataclass
@@ -262,6 +268,17 @@ def _ridable_lifts() -> QuerySet:
     return Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
 
 
+def _dwithin_deg(point: Point, metres: float) -> float:
+    """
+    A radius in degrees that holds every position within ``metres`` of a lon/lat point.
+
+    For a ``dwithin`` prefilter, which uses the spatial index; an exact distance filter must follow it.
+    """
+    # A degree of longitude is shortest at the circle's latitude farthest from the equator
+    far_latitude = min(abs(point.y) + metres / 111_000, 89.0)
+    return 1.01 * metres / (111_000 * math.cos(math.radians(far_latitude)))
+
+
 def _project(geom, srid: int):
     """A lon/lat geometry in ``srid``: distances between lon/lat geometries would be in degrees."""
     geom.srid = 4326
@@ -375,8 +392,8 @@ class ActivityParser:
         self.config = config or ActivityParserConfig()
         self.profiler = ProfileManager(self)
         self._cached_ski_areas: Dict[str, SkiArea] = {}
-        self._cached_station_ids: Dict[str, List[int]] = {}
-        self._cached_graphs: Dict[str, Dict] = {}
+        self._cached_stations: Dict[str, List[Station]] = {}
+        self._cached_graphs: Dict[str, Dict[str, Any]] = {}
 
     def _make_timezone_aware(self, dt: datetime, tz_string: Optional[str]) -> datetime:
         """Convert naive datetime to timezone-aware using Strava timezone string."""
@@ -488,7 +505,10 @@ class ActivityParser:
         if use_nodes:
             aerialways = self._with_node_distance(aerialways, point)
         else:
-            aerialways = aerialways.annotate(distance=Distance("station_nodes__node__geom", point))
+            # Filtered before annotating, so that both use the same join
+            aerialways = aerialways.filter(
+                station_nodes__node__geom__dwithin=(point, _dwithin_deg(point, max_distance))
+            ).annotate(distance=Distance("station_nodes__node__geom", point))
 
         closest_aerialways = aerialways.filter(distance__lte=max_distance).order_by("distance", "id")
 
@@ -521,19 +541,9 @@ class ActivityParser:
 
         # Check cache first
         cache_key = f"stations_{point.x:.6f}_{point.y:.6f}_{max_distance}_{bottom_only}_{top_only}"
-        if cache_key in self._cached_station_ids:
-            # Cache hit: retrieve stations by IDs to maintain order
-            station_ids = self._cached_station_ids[cache_key]
-            if station_ids:
-                # Preserve order from cache using id__in and a custom ordering
-                id_order = {id_: index for index, id_ in enumerate(station_ids)}
-                cached_stations = Station.objects.filter(id__in=station_ids)
-                result_list = sorted(cached_stations, key=lambda s: id_order[s.id])
-            else:
-                result_list = []
-
+        if cache_key in self._cached_stations:
             self.profiler.end_operation("get_closest_stations")
-            return result_list
+            return list(self._cached_stations[cache_key])
 
         stations = Station.objects.all()
 
@@ -546,16 +556,15 @@ class ActivityParser:
         if top_only:
             stations = stations.filter(station="top")
 
+        stations = stations.filter(node__geom__dwithin=(point, _dwithin_deg(point, max_distance)))
         stations = stations.annotate(distance=Distance("node__geom", point))
 
-        closest_stations = stations.filter(distance__lte=max_distance).order_by("distance")
+        closest_stations = stations.filter(distance__lte=max_distance).order_by("distance", "id")
 
         duration = self.profiler.end_operation("get_closest_stations")
 
-        # Cache only the IDs to save memory
         result_list = list(closest_stations)
-        station_ids = [station.id for station in result_list]
-        self._cached_station_ids[cache_key] = station_ids
+        self._cached_stations[cache_key] = list(result_list)
 
         if result_list:
             logger.debug(f"Found closest stations: {result_list} (took {duration:.4f} seconds)")
@@ -656,10 +665,20 @@ class ActivityParser:
                 if cached_data and isinstance(cached_data, dict) and "graph" in cached_data:
                     return {
                         "graph": cached_data["graph"],
+                        "key": entry["cache_key"],
+                        "center": Point(entry["x"], entry["y"]),
                         "cache_point": f"{entry['x']:.6f}, {entry['y']:.6f}",
                         "distance": distance,
                     }
 
+        return None
+
+    def _find_held_graph(self, start_point: Point, params: Tuple[int, int, int]) -> Optional[Dict]:
+        """A graph this parser already holds for a point within CACHE_RADIUS_METERS, measured as in the cache index."""
+        for held in self._cached_graphs.values():
+            distance = start_point.distance(held["center"]) * self.config.DEGREE_TO_METERS_APPROX
+            if held["params"] == params and distance <= self.config.CACHE_RADIUS_METERS:
+                return held["graph"]
         return None
 
     def _store_spatial_cache_entry(
@@ -698,7 +717,12 @@ class ActivityParser:
         max_distance: Optional[int] = None,
         max_walking_connections: Optional[int] = None,
     ) -> Dict[Station, List[Tuple[float, Station, Optional[Aerialway]]]]:
-        """Builds a graph of aerialways and walking connections within the specified area of the start position."""
+        """
+        Builds a graph of aerialways and walking connections within the specified area of the start position.
+
+        Edge weights are metres. A parser keeps the graphs it used and does not check them for topology changes:
+        it serves a single import.
+        """
 
         # Use config defaults if not specified
         max_area = max_area or self.config.GRAPH_MAX_AREA
@@ -706,6 +730,12 @@ class ActivityParser:
         max_walking_connections = max_walking_connections or self.config.GRAPH_MAX_WALKING_CONNECTIONS
 
         self.profiler.start_operation("build_lift_graph")
+
+        params = (max_area, max_distance, max_walking_connections)
+        held_graph = self._find_held_graph(start, params)
+        if held_graph is not None:
+            self.profiler.end_operation("build_lift_graph")
+            return held_graph
 
         # Read once: a graph built while an import finishes is stored under the old version
         version = f"{LIFT_GRAPH_FORMAT}.{topology.version()}"
@@ -716,6 +746,11 @@ class ActivityParser:
         )
         if cached_result:
             logger.info(f"Retrieved nearby cached lift graph for {start} (cache point: {cached_result['cache_point']})")
+            self._cached_graphs[cached_result["key"]] = {
+                "graph": cached_result["graph"],
+                "center": cached_result["center"],
+                "params": params,
+            }
             self.profiler.end_operation("build_lift_graph")
             return cached_result["graph"]
 
@@ -729,10 +764,13 @@ class ActivityParser:
 
         # **Filter stations within specified area of start**
         logger.info(f"Filtering stations within {max_area}m of start position")
-        nearby_stations = (
+        # Loaded once, in id order: whether a station gets walking connections depends on those added before
+        nearby_stations = list(
             Station.objects.select_related("node")
+            .filter(node__geom__dwithin=(start, _dwithin_deg(start, max_area)))
             .annotate(distance=Distance("node__geom", start))
             .filter(distance__lte=max_area)
+            .order_by("id")
         )
 
         # **Filter aerialways whose stations are within the area**
@@ -745,35 +783,39 @@ class ActivityParser:
         )
 
         # **Add direct lift connections**
-        logger.info("Number of nearby aerialways: %s", nearby_aerialways.count())
-        logger.info("Number of nearby stations: %s", nearby_stations.count())
+        logger.info("Number of nearby aerialways: %s", len(nearby_aerialways))
+        logger.info("Number of nearby stations: %s", len(nearby_stations))
         logger.info("Adding direct lift connections")
         stations_by_lift = _stations_along_lifts(nearby_aerialways)
         for aerialway in nearby_aerialways:
             stations = stations_by_lift[aerialway.id]
             for station_a, station_b in zip(stations, stations[1:]):
-                distance = station_a.node.geom.distance(station_b.node.geom)
+                a, b = station_a.node.geom, station_b.node.geom
+                distance = _SPHERE.inv(a.x, a.y, b.x, b.y)[2]
                 graph.setdefault(station_a, []).append((distance, station_b, aerialway))
                 graph.setdefault(station_b, []).append((distance, station_a, aerialway))
 
         # **Add walking connections within max_distance (limited to prevent O(n²) scaling)**
         logger.info("Adding walking connections")
-        for station in nearby_stations:
+        longitudes = np.array([station.node.geom.x for station in nearby_stations])
+        latitudes = np.array([station.node.geom.y for station in nearby_stations])
+        for i, station in enumerate(nearby_stations):
             # Skip stations that already have many lift connections
             existing_connections = len(graph.get(station, []))
             if existing_connections >= 3:  # Already well-connected via lifts
                 continue
 
-            # Get only the closest walking connections to prevent O(n²) scaling
-            nearby_walkable_stations = (
-                nearby_stations.annotate(distance=Distance(F("node__geom"), station.node.geom))
-                .filter(distance__lte=max_distance)
-                .exclude(id=station.id)  # Exclude itself
-                .order_by("distance")[:max_walking_connections]  # Limit to closest N connections
+            distances = _SPHERE.inv(
+                np.full_like(longitudes, longitudes[i]), np.full_like(latitudes, latitudes[i]), longitudes, latitudes
+            )[2]
+            # Limit to the closest connections to prevent O(n²) scaling; equally far ones by id
+            walkable = sorted(
+                (float(distances[j]), nearby_stations[j].id, nearby_stations[j])
+                for j in np.flatnonzero(distances <= max_distance)
+                if j != i
             )
 
-            for nearby_station in nearby_walkable_stations:
-                distance = station.node.geom.distance(nearby_station.node.geom)
+            for distance, _, nearby_station in walkable[:max_walking_connections]:
                 graph.setdefault(station, []).append((distance, nearby_station, None))
                 graph.setdefault(nearby_station, []).append((distance, station, None))  # Add both directions
 
@@ -790,6 +832,8 @@ class ActivityParser:
             "created_at": time.time(),
         }
         cache.set(cache_key, cache_data, self.config.CACHE_TIMEOUT_SECONDS)
+
+        self._cached_graphs[cache_key] = {"graph": graph, "center": Point(start.x, start.y), "params": params}
 
         # Also store in a spatial index for nearby lookups
         self._store_spatial_cache_entry(start, cache_key, max_area, max_distance, max_walking_connections, version)
@@ -808,14 +852,14 @@ class ActivityParser:
         logger.info("Running Dijkstra's algorithm")
         self.profiler.start_operation("dijkstra")
 
-        queue = [(0, id(start_node), start_node, []) for start_node in start_nodes]
+        # Equal costs are taken in the order pushed: the counter keeps stations and paths from being compared
+        pushed = itertools.count()
+        queue = [(0, next(pushed), start_node, []) for start_node in start_nodes]
         visited = set()
         path = None
 
         while queue:
-            dist, _, current, path = heapq.heappop(
-                queue
-            )  # Pop the node with the smallest distance, then tie break by id
+            dist, _, current, path = heapq.heappop(queue)
             if current in visited:
                 continue
             visited.add(current)
@@ -828,7 +872,7 @@ class ActivityParser:
 
             for weight, neighbor, aerialway in graph.get(current, []):
                 if neighbor not in visited:
-                    heapq.heappush(queue, (dist + weight, id(neighbor), neighbor, path))
+                    heapq.heappush(queue, (dist + weight, next(pushed), neighbor, path))
 
         duration = self.profiler.end_operation("dijkstra")
         logger.warning("No path found in %s seconds", duration)
