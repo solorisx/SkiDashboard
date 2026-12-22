@@ -41,6 +41,7 @@ import numpy as np
 from .utils import get_turning_points, completeness, completeness_cache
 from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
+from .utils.track_stats import altitude_data, day_figures, day_vertical, lap_figures, vertical
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
 from .ingest.track import Track, track_to_streams
 from cost.costing import compute_activity_cost
@@ -1025,9 +1026,9 @@ class ActivityParser:
 
         lap_data = []
 
-        altitude = activity_streams["altitude"].data
+        altitude = altitude_data(activity_streams)
         prominence = self.config.TURNING_POINT_PROMINENCE
-        turning_points = get_turning_points(altitude, prominence=prominence)
+        turning_points = get_turning_points(altitude, prominence=prominence) if altitude is not None else []
         # The first and last sample are never turning points: add them where a run starts or ends the recording
         if turning_points:
             index, direction = turning_points[0]
@@ -1037,7 +1038,6 @@ class ActivityParser:
             if direction == "peak" and altitude[index] - altitude[-1] >= prominence:
                 turning_points.append((len(altitude) - 1, "valley"))
 
-        diff = np.diff(altitude)
         speed_stream = activity_streams.get("velocity_smooth")
         heart_rate_stream = activity_streams.get("heartrate")
         logger.debug(f"Number of turning points: {len(turning_points)}")
@@ -1052,9 +1052,7 @@ class ActivityParser:
                     if i + 1 < len(turning_points)
                     else len(activity_streams["altitude"].data) - 1
                 )
-                lap_diff = diff[index:next]
                 seconds = activity_streams["time"].data[next] - activity_streams["time"].data[index]
-                distance = activity_streams["distance"].data[next] - activity_streams["distance"].data[index]
                 speeds = _lap_values(speed_stream, index, next)
                 heart_rates = _lap_values(heart_rate_stream, index, next)
                 lap_data.append(
@@ -1070,24 +1068,18 @@ class ActivityParser:
                         ),
                         "total_elapsed_time": timedelta(seconds=seconds),
                         "total_timer_time": timedelta(seconds=seconds),
-                        "total_distance": distance,
-                        "avg_speed": distance / seconds if seconds else 0.0,
+                        **lap_figures(activity_streams, index, next),
                         "max_speed": max(speeds) if speeds else None,
                         "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
                         "max_heart_rate": max(heart_rates) if heart_rates else None,
-                        "total_ascent": np.sum(lap_diff[lap_diff > 0]),
-                        "total_descent": np.sum(np.abs(lap_diff[lap_diff < 0])),
                         "start_index_stream": index,
                         "end_index_stream": next,
                     }
                 )
 
-        total_distance = sum(lap["total_distance"] for lap in lap_data)
-        total_descent = sum(lap["total_descent"] for lap in lap_data)
-        total_ascent = sum(lap["total_ascent"] for lap in lap_data)
-        activity.total_distance = total_distance
-        activity.total_descent = total_descent
-        activity.total_ascent = total_ascent
+        spans = [(lap["start_index_stream"], lap["end_index_stream"]) for lap in lap_data]
+        for key, value in day_figures(activity_streams, spans).items():
+            setattr(activity, key, value)
         activity.save()
 
         for i, lap_data_item in enumerate(lap_data):
@@ -1115,32 +1107,30 @@ class ActivityParser:
         logger.info(f"Assigned cost {activity.cost} to activity {activity.id}")
         self.profiler.end_operation("assign_cost")
 
-    def calc_vertical_lap(self, lap: Lap, altitude_stream: List[float], update: bool = True) -> None:
+    def calc_vertical_lap(self, lap: Lap, altitude_stream: Optional[List[float]], update: bool = True) -> None:
         """
         Calculate the total ascent and descent for a lap.
         """
         self.profiler.start_operation("calc_vertical_lap")
-        diffs = np.diff(altitude_stream[lap.start_index_stream : lap.end_index_stream])
-        lap.total_ascent = np.sum(diffs[diffs > 0])
-        lap.total_descent = np.sum(np.abs(diffs[diffs < 0]))
+        samples = altitude_stream[lap.start_index_stream : lap.end_index_stream + 1] if altitude_stream else None
+        lap.total_ascent, lap.total_descent = vertical(samples)
         if update:
             lap.save()
         self.profiler.end_operation("calc_vertical_lap")
 
-    def calc_vertical_activity(self, activity: Activity, altitude_stream: List[float], update: bool = True) -> None:
+    def calc_vertical_activity(
+        self, activity: Activity, altitude_stream: Optional[List[float]], update: bool = True
+    ) -> None:
         """
-        Calculate the total ascent and descent for an activity.
+        Calculate the ascent (whole track) and descent (inside the laps) for an activity.
         """
         self.profiler.start_operation("calc_vertical_activity")
-        total_ascent = 0
-        total_descent = 0
-        for lap in activity.laps.all():
-            if update:
+        laps = list(activity.laps.all())
+        if update:
+            for lap in laps:
                 self.calc_vertical_lap(lap, altitude_stream, update=True)
-            total_ascent += lap.total_ascent
-            total_descent += lap.total_descent
-        activity.total_ascent = total_ascent
-        activity.total_descent = total_descent
+        spans = [(lap.start_index_stream, lap.end_index_stream) for lap in laps]
+        activity.total_ascent, activity.total_descent = day_vertical(altitude_stream, spans)
         if update:
             activity.save()
         self.profiler.end_operation("calc_vertical_activity")
@@ -1341,8 +1331,6 @@ class ActivityParser:
         self.activity = activity
 
         self.split_activity(activity, streams)
-        # split_activity replaces the distance with the sum of the laps; keep the whole track's distance
-        activity.total_distance = fields["total_distance"]
         self._process_lift_rides(activity, streams)
         self._finalize_activity_processing(
             activity, streams, was_created=created if notify is None else notify, final=final, write_back=False
@@ -1381,8 +1369,6 @@ class ActivityParser:
         start_time = track.start_time.astimezone(pytz.UTC)
         lat, lon = streams["latlng"].data[0]
         start_point = Point(lon, lat, srid=4326)
-        distance = streams["distance"].data[-1]
-        seconds = track.duration.total_seconds()
         speeds = [p.speed for p in track.points if p.speed is not None]
         heart_rates = [p.heart_rate for p in track.points if p.heart_rate is not None]
         device_name = track.device.get("creator")
@@ -1396,8 +1382,8 @@ class ActivityParser:
             "polyline": None,
             "total_elapsed_time": track.duration,
             "total_timer_time": track.duration,
-            "total_distance": distance,
-            "avg_speed": distance / seconds if seconds else None,
+            # Whole track; split_activity narrows the figures to the laps
+            **day_figures(streams, []),
             "max_speed": max(speeds) if speeds else None,
             "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
             "max_heart_rate": max(heart_rates) if heart_rates else None,
@@ -1440,9 +1426,8 @@ class ActivityParser:
             "polyline": None,
             "total_elapsed_time": timedelta(seconds=activity.elapsed_time),
             "total_timer_time": timedelta(seconds=activity.moving_time),
-            "total_distance": activity.distance,
-            "total_ascent": activity.total_elevation_gain,
-            "avg_speed": activity.average_speed,
+            # Computed as for uploads, not from the Strava summary; split_activity narrows them to the laps
+            **day_figures(activity_streams, []),
             "max_speed": activity.max_speed,
             "total_calories": activity.calories,
             "avg_heart_rate": activity.average_heartrate,
@@ -1470,8 +1455,6 @@ class ActivityParser:
 
         # Laps come from elevation, as for uploads; device laps (distance, manual) don't follow runs
         self.split_activity(activity_instance, activity_streams)
-        # split_activity replaces the distance with the sum of the laps; keep Strava's distance
-        activity_instance.total_distance = activity.distance
 
         # Process lift rides
         self._process_lift_rides(activity_instance, activity_streams)
@@ -2062,7 +2045,7 @@ Unsubscribe: {context['unsubscribe_url']}
         self.profiler.start_operation("finalize_activity_processing")
 
         # Calculate vertical metrics
-        self.calc_vertical_activity(activity_instance, activity_streams["altitude"].data, update=True)
+        self.calc_vertical_activity(activity_instance, altitude_data(activity_streams), update=True)
 
         # Calculate geometry
         self.calc_line_geom(activity_instance, activity_streams["latlng"].data)

@@ -1,8 +1,7 @@
 {
   "known": [
     "unassigned: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
-    "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied",
-    "#164: descent and ascent include raw altitude noise"
+    "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
   ],
   "laps": [
     {
@@ -46,9 +45,9 @@
       ]
     }
   ],
-  "total_distance": 10780.9,
-  "total_descent": 1100.5,
-  "total_ascent": 198.1,
-  "avg_speed": 5.48,
+  "total_distance": 4259.3,
+  "total_descent": 913.9,
+  "total_ascent": 1105.0,
+  "avg_speed": 8.13,
   "segment_count": 8
 }

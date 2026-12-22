@@ -68,9 +68,9 @@ class ProcessTrackTests(TestCase):
         self.assertIsNone(activity.polyline)
         self.assertEqual(activity.total_elapsed_time, track.duration)
         self.assertEqual(activity.total_timer_time, track.duration)
-        # 200 steps of 0.0001 degrees latitude
-        self.assertAlmostEqual(activity.total_distance, 2224, delta=1)
-        self.assertAlmostEqual(activity.avg_speed, activity.total_distance / track.duration.total_seconds())
+        # Two runs of 50 steps of 0.0001 degrees latitude, 5 s each; the lifts don't count
+        self.assertAlmostEqual(activity.total_distance, 1112, delta=1)
+        self.assertAlmostEqual(activity.avg_speed, activity.total_distance / 500)
         self.assertEqual(activity.max_speed, 9.0)
         self.assertEqual(activity.avg_heart_rate, 110)
         self.assertEqual(activity.max_heart_rate, 120)
@@ -236,4 +236,7 @@ class NoSkiAreaTests(TestCase):
 
         self.assertIsNone(activity.ski_area)
         self.assertEqual(Activity.objects.get(pk=activity.pk).strava_id, 42)
+        # From the streams, not the summary: two runs of 556 m in 250 s
+        self.assertAlmostEqual(activity.total_distance, 1112, delta=1)
+        self.assertAlmostEqual(activity.avg_speed, activity.total_distance / 500)
         self.assertEqual(len(mail.outbox), 1)

@@ -170,7 +170,11 @@ class DualWriteTests(TestCase):
             max_heartrate=150,
             device_name="watch",
         )
-        streams = {"latlng": SimpleNamespace(data=[(46.0, 8.0)])}
+        streams = {
+            "latlng": SimpleNamespace(data=[(46.0, 8.0)]),
+            "time": SimpleNamespace(data=[0]),
+            "distance": SimpleNamespace(data=[0.0]),
+        }
         parser = ActivityParser()
         with (
             patch.object(parser, "get_closest_aerialway", return_value=None),

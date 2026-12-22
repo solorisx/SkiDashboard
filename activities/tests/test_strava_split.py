@@ -133,10 +133,11 @@ class StravaSplitTests(StravaSplitTestCase):
         self.assertEqual(len(self.laps(activity)), 2)
         self.assertEqual(self.lifts(activity), ["Alpha Gondola", "Bravo East"])
 
-    def test_total_distance_is_the_strava_summary(self):
+    def test_total_distance_is_the_sum_of_the_laps(self):
         activity = self.import_day(day("device_laps"))
 
-        self.assertEqual(activity.total_distance, SUMMARY_DISTANCE)
+        self.assertAlmostEqual(activity.total_distance, sum(lap.total_distance for lap in self.laps(activity)))
+        self.assertNotAlmostEqual(activity.total_distance, SUMMARY_DISTANCE, delta=100)
 
     def test_lap_stats_without_sensor_streams(self):
         activity = self.import_day(day("device_laps"))
