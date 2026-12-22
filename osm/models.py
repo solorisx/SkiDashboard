@@ -261,7 +261,7 @@ class Piste(models.Model):
     created_on = models.DateTimeField(auto_now_add=True)
     modified_on = models.DateTimeField(auto_now=True)
     verified_on = models.DateTimeField(null=True, blank=True)
-    length = models.FloatField(null=True, blank=True, help_text="Length in meters (EPSG:3857)")
+    length = models.FloatField(null=True, blank=True, help_text="Geodesic length in metres (WGS84)")
 
     def save(self, *args, **kwargs):
         """Override save to auto-calculate length for line-based pistes."""
