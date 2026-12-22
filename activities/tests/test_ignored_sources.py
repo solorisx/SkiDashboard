@@ -1,11 +1,17 @@
 """A deleted activity stays deleted until its owner restores it (ADR-0009)."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.contrib.messages import get_messages
+from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from stravalib.exc import ObjectNotFound
 
 from activities.models import Activity, IgnoredSource
@@ -127,6 +133,27 @@ class DeleteTests(TestCase):
 
 
 @override_settings(CACHES=CACHES)
+class ListingQueryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+        UserProfile.objects.get_or_create(user=self.user)
+
+    def test_the_query_count_does_not_grow_with_the_listed_ids(self):
+        for i in (1, 101):
+            IgnoredSource.objects.create(user=self.user, provider="strava", external_id=str(i))
+        make_activity(self.user, strava_id=2)
+        ensure_source(make_activity(self.user, strava_id=3), "strava", "4")
+
+        for update in (False, True):
+            with CaptureQueriesContext(connection) as few:
+                listed(self.user, 1, 2, 4, 5, update=update)
+            with self.assertNumQueries(len(few)):
+                queued = listed(self.user, *range(1, 121), update=update)
+            expected = [i for i in range(1, 121) if i not in ((1, 101) if update else (1, 101, 2, 3, 4))]
+            self.assertEqual(queued, expected)
+
+
+@override_settings(CACHES=CACHES)
 class QueuedImportTests(StravaApiMixin, TestCase):
     def setUp(self):
         self.user = User.objects.create_user("a", "a@example.com")
@@ -164,6 +191,11 @@ class WebhookIgnoredTests(WebhookBase):
 @override_settings(CACHES=CACHES)
 class RestoreTests(TestCase):
     def setUp(self):
+        cache.clear()
+        # Limit windows are calendar aligned; a fixed clock keeps two requests in the same one
+        clock = mock.patch("core.ratelimit.time")
+        clock.start().time.return_value = 1_800_000_000.0
+        self.addCleanup(clock.stop)
         self.user = User.objects.create_user("a", "a@example.com")
         self.user.socialaccount_set.create(provider="strava", uid="111")
         self.ignored = IgnoredSource.objects.create(user=self.user, provider="strava", external_id="42")
@@ -225,3 +257,74 @@ class RestoreTests(TestCase):
         self.assertContains(response, "https://www.strava.com/activities/42")
         self.assertContains(response, reverse("restore_deleted_activity", args=[self.ignored.pk]))
         self.assertNotContains(response, "https://www.strava.com/activities/77")
+
+    def test_a_restore_beyond_the_limit_is_refused_and_queues_nothing(self):
+        second = IgnoredSource.objects.create(user=self.user, provider="strava", external_id="43")
+        self.restore()
+
+        response = self.restore(second.pk)
+
+        self.assertRedirects(response, reverse("strava-connection"), fetch_redirect_response=False)
+        self.task.delay.assert_called_once_with(self.user.id, 42)
+        self.assertTrue(IgnoredSource.objects.filter(pk=second.pk).exists())
+        self.assertIn("You can try again in about", str(list(get_messages(response.wsgi_request))[-1]))
+
+    def test_restore_shares_the_allowance_of_sync(self):
+        with mock.patch("activities.views.sync.sync_user_new_activities_task"):
+            self.client.post(reverse("sync_strava"))
+
+        self.restore()
+
+        self.task.delay.assert_not_called()
+
+    def test_staff_are_not_limited(self):
+        User.objects.filter(pk=self.user.pk).update(is_staff=True)
+        second = IgnoredSource.objects.create(user=self.user, provider="strava", external_id="43")
+
+        self.restore()
+        self.restore(second.pk)
+
+        self.assertEqual(self.task.delay.call_count, 2)
+
+    def test_a_failed_queue_gives_the_allowance_back(self):
+        self.task.delay.side_effect = [OSError("broker down"), None]
+        self.restore()
+
+        self.restore(IgnoredSource.objects.get(external_id="42").pk)
+
+        self.assertEqual(self.task.delay.call_count, 2)
+        self.assertEqual(IgnoredSource.objects.count(), 0)
+
+    def test_an_unknown_pk_uses_no_allowance(self):
+        self.assertEqual(self.restore(self.ignored.pk + 1000).status_code, 404)
+
+        self.restore()
+
+        self.task.delay.assert_called_once()
+
+    def test_another_users_row_is_not_found_without_strava(self):
+        other = User.objects.create_user("b", "b@example.com")
+        self.client.force_login(other)
+
+        self.assertEqual(self.restore().status_code, 404)
+
+    def test_the_strava_page_shows_the_50_most_recent_and_counts_the_rest(self):
+        start = timezone.now()
+        IgnoredSource.objects.bulk_create(
+            IgnoredSource(
+                user=self.user, provider="strava", external_id=str(1000 + i), ignored_on=start + timedelta(minutes=i)
+            )
+            for i in range(52)
+        )
+
+        response = self.client.get(reverse("strava-connection"))
+
+        self.assertContains(response, "https://www.strava.com/activities/", count=50)
+        self.assertContains(response, "https://www.strava.com/activities/1002")
+        self.assertNotContains(response, "https://www.strava.com/activities/1001")
+        self.assertContains(response, "3 older deleted activities are not shown.")
+
+    def test_the_strava_page_counts_nothing_when_all_are_shown(self):
+        response = self.client.get(reverse("strava-connection"))
+
+        self.assertNotContains(response, "not shown")

@@ -132,7 +132,8 @@
       {% endif %}
     {% endif %}
 
-    {% with deleted_activities=request.user.ignored_sources.all %}
+    {% with all_deleted=request.user.ignored_sources.all %}
+    {% with deleted_activities=all_deleted|slice:":50" %}
     {% if deleted_activities %}
     <hr class="my-4">
     <h2 class="h5 fw-bold">{% trans "Deleted activities" %}</h2>
@@ -153,7 +154,17 @@
       </li>
       {% endfor %}
     </ul>
+    {% if deleted_activities|length == 50 %}
+    {% with hidden=all_deleted.count|add:"-50" %}
+    {% if hidden %}
+    <p class="small text-muted mt-2 mb-0">
+      {% blocktrans count counter=hidden %}{{ counter }} older deleted activity is not shown.{% plural %}{{ counter }} older deleted activities are not shown.{% endblocktrans %}
+    </p>
     {% endif %}
+    {% endwith %}
+    {% endif %}
+    {% endif %}
+    {% endwith %}
     {% endwith %}
 
     <hr class="my-4">

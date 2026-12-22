@@ -169,10 +169,7 @@ class ParseStravaActivitiesReconcileTests(TestCase):
         with (
             mock.patch("activities.tasks.load_activities", return_value=[existing, new]) as load,
             mock.patch("activities.tasks.drain_strava_sync_task.delay") as drain,
-            mock.patch(
-                "activities.tasks.find_strava_import",
-                side_effect=lambda user, strava_id: object() if strava_id == 111 else None,
-            ),
+            mock.patch("activities.tasks.find_strava_imports", return_value={"111": False}),
         ):
             parse_strava_activities_task(self.user.id)
 

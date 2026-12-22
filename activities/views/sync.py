@@ -136,8 +136,16 @@ def sync_strava(request):
 @require_POST
 def restore_deleted_activity(request, pk):
     """Let one of the user's deleted Strava activities be imported again, and queue that import."""
+    get_object_or_404(IgnoredSource, pk=pk, user=request.user)
     if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
         messages.error(request, "Connect your Strava account first.")
+        return redirect("strava-connection")
+    limit = hit("strava_sync", request.user)
+    if not limit.allowed:
+        messages.warning(
+            request,
+            f"You synced with Strava recently. You can try again in {wait_text(limit)}.",
+        )
         return redirect("strava-connection")
 
     def queue_import(ignored):
@@ -146,6 +154,7 @@ def restore_deleted_activity(request, pk):
         except Exception as e:
             # Put the row back so the user can try again
             IgnoredSource.objects.bulk_create([ignored], ignore_conflicts=True)
+            refund(limit)
             logger.error(f"Failed to queue a restore for user {request.user.id}: {type(e).__name__}")
             messages.error(request, "Could not restore the activity. Please try again later.")
             return
@@ -154,6 +163,7 @@ def restore_deleted_activity(request, pk):
     with transaction.atomic():
         ignored = restore_ignored(request.user, pk)
         if ignored is None:
+            refund(limit)
             raise Http404("No such deleted activity")
         transaction.on_commit(lambda: queue_import(ignored))
     return redirect("strava-connection")

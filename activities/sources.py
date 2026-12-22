@@ -88,6 +88,29 @@ def find_strava_import(user, strava_id) -> Optional[Activity]:
     return source.activity if source is not None else None
 
 
+def find_strava_imports(user, strava_ids) -> dict[str, bool]:
+    """``find_strava_import`` for many ids in two queries.
+
+    Maps each id the user already holds, as a string, to that activity's ``manually_modified``.
+    """
+    external_ids = [str(strava_id) for strava_id in strava_ids]
+    found = {
+        external_id: modified
+        for external_id, modified in ActivitySource.objects.filter(
+            user=user,
+            activity__user=user,
+            provider=ActivitySource.Provider.STRAVA,
+            external_id__in=external_ids,
+        ).values_list("external_id", "activity__manually_modified")
+    }
+    # An activity's own strava_id wins over an attached source
+    for strava_id, modified in Activity.objects.filter(user=user, strava_id__in=strava_ids).values_list(
+        "strava_id", "manually_modified"
+    ):
+        found[str(strava_id)] = modified
+    return found
+
+
 @transaction.atomic
 def delete_strava_import(user, strava_id) -> int:
     """Remove Strava activity ``strava_id`` from the user's data and return the number of rows deleted.
@@ -123,6 +146,11 @@ def ignore_strava_ids(activity: Activity) -> None:
 def is_ignored(user, provider: str, external_id) -> bool:
     """Whether the user deleted this import. ``user`` may be a user or a user id."""
     return IgnoredSource.objects.filter(user=user, provider=provider, external_id=str(external_id)).exists()
+
+
+def ignored_external_ids(user, provider: str) -> set[str]:
+    """All ids of ``provider`` the user deleted, for checking a whole listing at once."""
+    return set(IgnoredSource.objects.filter(user=user, provider=provider).values_list("external_id", flat=True))
 
 
 @transaction.atomic

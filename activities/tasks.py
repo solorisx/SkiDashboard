@@ -6,7 +6,14 @@ from .activity_parser import sync_strava_activity
 from .ingest.uploads import import_upload
 from .models import Activity, ActivitySource, StravaSyncSettings
 from .reprocess import reprocess_from_upload
-from .sources import delete_strava_import, find_strava_import, is_ignored, lock_user_imports
+from .sources import (
+    delete_strava_import,
+    find_strava_import,
+    find_strava_imports,
+    ignored_external_ids,
+    is_ignored,
+    lock_user_imports,
+)
 import functools
 import logging
 from datetime import timedelta, datetime
@@ -308,29 +315,26 @@ def _list_and_queue_strava_activities(user_id, all, update):
     # the scan is bounded by `after`.
     activities = load_activities(user, after=after)
 
+    listed_ids = [activity.id for activity in activities if activity.type == "AlpineSki"]
+    ignored = ignored_external_ids(user, ActivitySource.Provider.STRAVA)
+    imported = find_strava_imports(user, listed_ids)
+
     activity_ids = []
-    for activity in activities:
-        if activity.type == "AlpineSki":
-            try:
-                activity_id = activity.id
-                if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
-                    continue  # deleted by the user
-                existing = find_strava_import(user, activity_id)
-                if existing is not None and not update:
-                    continue  # already imported (e.g. inside the reconcile overlap window)
-                if update and existing is not None:
-                    if existing.manually_modified:
-                        if all:
-                            logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
-                            continue
-                        else:
-                            logger.info(
-                                f"Updating manually modified activity {activity_id} for user {user} due to per activity sync"
-                            )
-                activity_ids.append(activity_id)
-            except Exception as e:
-                logger.error(f"Failed to check Strava activity {activity_id}: {e}", exc_info=True, stack_info=True)
-                continue
+    for activity_id in listed_ids:
+        external_id = str(activity_id)
+        if external_id in ignored:
+            continue  # deleted by the user
+        if external_id in imported:
+            if not update:
+                continue  # already imported (e.g. inside the reconcile overlap window)
+            if imported[external_id]:  # manually modified
+                if all:
+                    logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
+                    continue
+                logger.info(
+                    f"Updating manually modified activity {activity_id} for user {user} due to per activity sync"
+                )
+        activity_ids.append(activity_id)
 
     if activity_ids:
         drain_strava_sync_task.delay(user.id, activity_ids, update)
