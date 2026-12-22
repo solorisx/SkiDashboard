@@ -172,6 +172,22 @@ class ContrastTests(SimpleTestCase):
                     ratio = contrast("#ffffff" if text == "white" else text, fills[0])
                     self.assertGreaterEqual(ratio, MIN_RATIO)
 
+    def test_legendary_gradient_stops_meet_aa(self):
+        # Gradient stops and text are literals, so they are the same in light and dark themes.
+        css = re.sub(r"/\*.*?\*/", "", (BASE / "components" / "badges.css").read_text(), flags=re.S)
+        for selector in [".badge-rarity-pill-legendary", ".badge-icon-legendary"]:
+            pattern = re.compile(re.escape(selector) + r"\b")
+            body = ";".join(b for s, b in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if pattern.search(s))
+            stops = re.findall(
+                r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b", " ".join(re.findall(r"background(?:-color)?:[^;]*", body))
+            )
+            texts = re.findall(r"(?<![\w-])color:\s*(#\w+|white)", body)
+            self.assertGreaterEqual(len(stops), 2, selector)
+            self.assertEqual(texts, ["white"], selector)
+            for stop in stops:
+                with self.subTest(selector=selector, stop=stop):
+                    self.assertGreaterEqual(contrast("#ffffff", stop), MIN_RATIO)
+
     def test_primary_and_info_badges_differ(self):
         css = (BASE / "components" / "cards.css").read_text()
         fills = [

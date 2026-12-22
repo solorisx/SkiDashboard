@@ -104,7 +104,7 @@
 }
 
 .badge-rarity-pill-legendary {
-  background: linear-gradient(45deg, #9400d3, #ff1493);
+  background: linear-gradient(45deg, #9400d3, #c2107a);
   color: white;
   animation: legendaryTextGlow 1s infinite alternate;
 }
