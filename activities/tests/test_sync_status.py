@@ -63,14 +63,14 @@ class SyncStravaViewTests(SyncStatusBase):
             self.client.post(reverse("sync_strava"))
         self.assertEqual(self.state()["state"], "queued")
 
-    def test_not_queued_if_queuing_fails(self):
+    def test_failed_if_queuing_fails(self):
         self.client.force_login(self.user)
         with (
             mock.patch("activities.views.sync.sync_user_new_activities_task.delay", side_effect=OSError("down")),
             self.assertLogs("activities.views.sync", "ERROR"),
         ):
             self.client.post(reverse("sync_strava"))
-        self.assertEqual(self.state()["state"], "idle")
+        self.assertEqual(self.state()["state"], "failed")
 
 
 class ListingStateTests(SyncStatusBase):

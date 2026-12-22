@@ -1,0 +1,33 @@
+{# Strava sync state and "Sync now". Pass return_to: home, activities or strava. #}
+{# Not provider_login_url: it raises without a configured Strava app, which would break every page showing this. #}
+{% load static socialaccount sl_format tz %}
+{% get_social_accounts user as social_accounts %}
+{% if social_accounts.strava %}
+<div class="d-flex flex-wrap align-items-center gap-2 gap-md-3 mb-4" data-sync-status
+     data-status-url="{% url 'sync_status' %}"
+     data-reconnect-url="{% url 'strava_login' %}?process=connect">
+  <div class="small">
+    <div class="text-muted">
+      {% if user.userprofile.last_strava_sync %}
+        {% timezone user.userprofile.timezone %}Last synced {{ user.userprofile.last_strava_sync|sl_datetime }}{% endtimezone %}
+      {% else %}
+        Not synced yet
+      {% endif %}
+    </div>
+    <div role="status">
+      <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true" data-sync-spinner></span>
+      <span data-sync-line></span>
+    </div>
+  </div>
+  <a class="small d-none" href="" data-sync-reload>Show new activities</a>
+  <a class="btn btn-sm btn-warning rounded-pill px-3 d-none" data-sync-reconnect>Reconnect Strava</a>
+  <form method="post" action="{% url 'sync_strava' %}" class="ms-md-auto">
+    {% csrf_token %}
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <button type="submit" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+      <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Sync now
+    </button>
+  </form>
+</div>
+<script src="{% static 'js/components/sync-status.js' %}" defer></script>
+{% endif %}

@@ -29,6 +29,9 @@ from ..tasks import (
 
 logger = logging.getLogger(__name__)
 
+# Where "Sync now" may send the user back to: a fixed map, never a URL from the request
+SYNC_RETURN_TO = {"home": "home", "activities": "activity_list", "strava": "strava-connection"}
+
 
 @staff_member_required
 def sync_strava_admin(request):
@@ -112,9 +115,10 @@ def sync_strava_admin(request):
 @require_POST
 def sync_strava(request):
     """Queue a sync of new Strava activities for the current user."""
+    back = SYNC_RETURN_TO.get(request.POST.get("return_to"), "home")
     if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
         messages.error(request, "Connect your Strava account first.")
-        return redirect("strava-connection")
+        return redirect(back)
     limit = hit("strava_sync", request.user)
     if not limit.allowed:
         messages.warning(
@@ -122,17 +126,19 @@ def sync_strava(request):
             f"You synced with Strava recently. You can sync again in {wait_text(limit)}. "
             "New activities also arrive automatically.",
         )
-        return redirect("home")
+        return redirect(back)
+    # Before the task is queued, so that a fast sync is not reported as queued again
+    sync_state.start(request.user.id, sync_state.QUEUED)
     try:
         sync_user_new_activities_task.delay(request.user.id, all=False, update=False)
     except Exception as e:
         refund(limit)
+        sync_state.fail(request.user.id, sync_state.STRAVA_ERROR)
         logger.error(f"Failed to queue Strava sync for user {request.user.id}: {e}", exc_info=True)
         messages.error(request, "Could not start the Strava sync. Please try again later.")
-        return redirect("home")
-    sync_state.start(request.user.id, sync_state.QUEUED)
+        return redirect(back)
     messages.success(request, "Strava sync started. New activities will appear in a few minutes.")
-    return redirect("home")
+    return redirect(back)
 
 
 @login_required

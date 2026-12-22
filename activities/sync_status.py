@@ -70,20 +70,25 @@ def _write(user_id, change):
         logger.warning(f"Could not store the sync state of user {user_id}: {type(exc).__name__}")
 
 
+def _replace(user_id, entry):
+    """Store ``entry`` without the import lock, so that a web request never waits for a running import."""
+    try:
+        cache.set(key(user_id), entry, TIMEOUT)
+    except Exception as exc:
+        logger.warning(f"Could not store the sync state of user {user_id}: {type(exc).__name__}")
+
+
 def start(user_id, state):
     """Begin a new sync in ``state``, dropping the previous one."""
-    _write(user_id, lambda entry: _entry(state))
+    _replace(user_id, _entry(state))
 
 
 def listed(user_id, total, skipped):
     """The listing found ``total`` activities to import."""
 
-    def change(entry):
-        entry = _entry(IMPORTING if total else DONE)
-        entry.update(total=total, skipped=dict(skipped))
-        return entry
-
-    _write(user_id, change)
+    entry = _entry(IMPORTING if total else DONE)
+    entry.update(total=total, skipped=dict(skipped))
+    _replace(user_id, entry)
 
 
 def advance(user_id, ok=0, failed=0):
