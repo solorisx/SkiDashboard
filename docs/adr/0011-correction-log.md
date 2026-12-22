@@ -1,6 +1,6 @@
 # ADR-0011: Correction log for parser analysis
 
-- **Status:** Proposed
+- **Status:** Accepted (owner, 2026-12-22)
 - **Date:** 2026-12-22
 - **Milestone:** 2.0 · Business
 - **Issues:** slopelog-planning #238 (spec, privacy details), #250 (clear the flag after a forced reprocess)
@@ -60,8 +60,8 @@ Details: planning #238.
 - Volume is small: one row of a few hundred bytes per user edit.
 - Follow-up: #238 becomes agent-ready once this ADR is Accepted.
 
-## Open questions
+## Settled on acceptance (owner, 2026-12-22)
 
-- Should a forced reprocess also add a row (for example `reprocess`), so the analysis can see that the corrections were replaced? Not needed now: `activity_version` already shows it.
-- Should rows outlive a deleted activity in anonymised form, without the activity link, to keep the parser statistics? Not for now. Deletion is the simpler privacy promise.
-- `parsed_on` gives only the time of the parse, not the code version. Add a parser version to `Activity` if the time turns out not to be precise enough.
+- A forced reprocess adds no row: the gap in `activity_version` already shows that the corrections were replaced.
+- No anonymised rows are kept after an activity is deleted. Deletion is the simpler privacy promise.
+- No parser version field for now. `parsed_on` gives the time of the parse, and the deploy history gives the commit.
