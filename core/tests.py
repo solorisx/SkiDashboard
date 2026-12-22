@@ -1,4 +1,7 @@
 import importlib
+import json
+import logging
+import smtplib
 from datetime import timedelta
 from unittest import mock
 
@@ -13,6 +16,7 @@ from django.utils import timezone
 
 from activities.models import Activity
 from core.account_adapter import AsyncEmailAccountAdapter
+from core.formatters import JSONFormatter
 from core.forms import UserProfileForm
 from core.models import UserProfile
 from core.tasks import purge_unverified_users
@@ -123,16 +127,12 @@ class SendEmailAsyncRetryTests(TestCase):
             return send_email_async.apply(args=("s", "b", "from@example.com", ["to@example.com"]))
 
     def test_permanent_smtp_rejection_is_not_retried(self):
-        import smtplib
-
         with mock.patch("core.tasks.send_email_async.retry") as retry:
             result = self._run(smtplib.SMTPDataError(554, b"5.7.1 to@example.com is rbl blacklisted"))
         retry.assert_not_called()
         self.assertIs(result.get(), False)
 
     def test_refused_recipient_with_permanent_code_is_not_retried(self):
-        import smtplib
-
         exc = smtplib.SMTPRecipientsRefused({"to@example.com": (550, b"5.1.1 mailbox unavailable")})
         with mock.patch("core.tasks.send_email_async.retry") as retry:
             result = self._run(exc)
@@ -140,27 +140,57 @@ class SendEmailAsyncRetryTests(TestCase):
         self.assertIs(result.get(), False)
 
     def test_refused_recipient_with_temporary_code_is_retried(self):
-        import smtplib
-
         exc = smtplib.SMTPRecipientsRefused({"to@example.com": (450, b"4.2.1 mailbox busy")})
         with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
             self._run(exc)
         retry.assert_called_once()
 
     def test_refused_recipients_with_mixed_codes_are_retried(self):
-        import smtplib
-
         exc = smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"no"), "b@example.com": (450, b"later")})
         with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
             self._run(exc)
         retry.assert_called_once()
 
     def test_transient_smtp_failure_is_retried(self):
-        import smtplib
-
         with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
             self._run(smtplib.SMTPDataError(451, b"try again later"))
         retry.assert_called_once()
+
+    address = "recipient.test@example.invalid"
+
+    def _trace(self, exc, retries=0):
+        """Run the task; return the result, the trace records and their text (plain and JSON)."""
+        from core.tasks import send_email_async
+
+        with mock.patch("core.tasks.EmailMultiAlternatives") as msg_cls:
+            msg_cls.return_value.send.side_effect = exc
+            with self.assertLogs("celery.app.trace", "INFO") as logs:
+                result = send_email_async.apply(args=("s", "b", "from@example.com", [self.address]), retries=retries)
+        formatter = JSONFormatter()
+        formatted = [json.loads(formatter.format(record)) for record in logs.records]
+        text = "\n".join(logs.output + [f"{line['message']}\n{line['exc_info']}" for line in formatted])
+        return result, logs.records, text
+
+    def test_retry_trace_line_is_log_safe(self):
+        _, records, text = self._trace(smtplib.SMTPRecipientsRefused({self.address: (450, b"busy")}))
+        self.assertTrue(any(r.levelno == logging.INFO and "retry:" in r.getMessage() for r in records))
+        self.assertIn("SMTPRecipientsRefused", text)
+        self.assertNotIn(self.address, text)
+
+    def test_final_failure_trace_is_log_safe(self):
+        result, records, text = self._trace(RuntimeError(f"bad {self.address}"), retries=3)
+        self.assertTrue(any(r.levelno == logging.ERROR and r.exc_info for r in records))
+        self.assertIn("Traceback", text)
+        self.assertNotIn(self.address, text)
+        self.assertNotIn(self.address, str(result.result))
+        self.assertIsNone(result.result.__cause__)
+        self.assertIsNone(result.result.__context__)
+
+    def test_successful_send_trace_is_log_safe(self):
+        result, records, text = self._trace(None)
+        self.assertIs(result.get(), True)
+        self.assertTrue(records)
+        self.assertNotIn(self.address, text)
 
 
 class SignupTurnstileTests(TestCase):

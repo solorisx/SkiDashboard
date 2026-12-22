@@ -332,6 +332,28 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
 8. Delete everything: `docker compose down -v`, then the clone (including `pgdata/`, which may need `sudo`),
    the dump file and `~/slopelog-compare` (it includes the Strava cache). Share only aggregate figures, never the CSV.
 
+### Measure Import Cost (`measure_import_cost`)
+
+Prints what imported activities take up: table and database sizes, stored bytes, track points and parse time per
+activity, upload sizes, and time per parser operation. It only reads and prints aggregates, with no ids or names.
+
+```bash
+python3 manage.py measure_import_cost [--split 2030-01-31T18:00]
+```
+
+`--split` (UTC) shows the operation table for parses before and from that time, e.g. before and after a promotion.
+Operations nest, so use the "parser seconds per parse" line rather than adding them up.
+
+To measure on production, use the background reprocess after a promotion as the batch:
+
+1. On any day without new activities, note the hosting usage per service, and again 24 hours later.
+2. Just before promoting, note the usage per service and the time (UTC).
+3. When the worker log says `Reprocess campaign: done`, note the usage, the time and `processed=`.
+4. In a shell on a production service: `python3 manage.py measure_import_cost --split <time from step 2>`.
+5. Post the three readings and the output on the planning issue.
+
+If no reprocess follows the promotion, upload 50 files on an idle day and use them as the batch.
+
 ### Download OSM Data
 
 ```bash

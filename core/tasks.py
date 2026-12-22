@@ -40,6 +40,10 @@ def _describe_email_error(exc):
     return f"{type(exc).__name__}: {_redact_addresses(str(exc))}"
 
 
+class RedactedEmailError(Exception):
+    """Stand-in for a send failure that carries only its log-safe description, for Celery to retry or report."""
+
+
 def _is_mail_error(exc):
     mail_errors = (smtplib.SMTPException,) + ((AnymailError,) if AnymailError else ())
     return isinstance(exc, mail_errors)
@@ -86,7 +90,10 @@ def send_email_async(self, subject, body, from_email, to_emails, html_body=None)
         if not _is_mail_error(exc):
             message += "\n" + "".join(traceback.format_tb(exc.__traceback__))
         logger.error(message)
-        raise self.retry(exc=exc)
+        error = RedactedEmailError(_describe_email_error(exc))
+
+    # Outside the except block, so that the original exception is not chained to the one Celery logs
+    raise self.retry(exc=error)
 
 
 def _is_permanent_email_failure(exc):

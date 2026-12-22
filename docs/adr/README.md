@@ -7,13 +7,12 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | ADR | Title | Status |
 |-----|-------|--------|
 | [0001](0001-source-agnostic-activity-model.md) | Source-agnostic activity model | Accepted |
-| 0002 | Live tracking architecture | Not started |
-| [0003](0003-ui-design-direction.md) | UI design direction | Accepted |
 | [0002](0002-live-tracking-lite.md) | Live tracking lite | Accepted |
-| 0003 | UI design direction | Accepted |
+| [0003](0003-ui-design-direction.md) | UI design direction | Accepted; superseded by [ADR-0012](0012-frontend-rebuild.md) once that ADR is Accepted |
 | [0004](0004-agent-autonomy-and-release-branch.md) | Agent autonomy, release branch and risk tiers | Accepted, §1 superseded by ADR-0005; shared-identity risk superseded by ADR-0006 |
 | [0005](0005-main-integration-and-fast-forward-production-branch.md) | `main` as integration branch and a fast-forward-only `production` branch | Accepted |
 | [0006](0006-agent-github-identity.md) | Agent GitHub identity and enforced merge gates | Accepted |
 | [0007](0007-lean-agent-workflow.md) | Lean agent workflow | Accepted |
 | [0008](0008-unattended-orchestrator-runs.md) | Unattended orchestrator runs and owner notifications | Accepted |
 | [0009](0009-remember-deleted-imports.md) | Remember deleted imports | Accepted |
+| [0010](0010-premium-payments.md) | Premium payments ledger | Accepted |
