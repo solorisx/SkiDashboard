@@ -9,10 +9,11 @@ from django.contrib.gis.geos import Point
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
 from activities.ingest import files, fit, uploads
 from activities.ingest.uploads import import_upload, store_upload
-from activities.models import Activity, ActivitySource, UploadedFile
+from activities.models import Activity, ActivitySource, LiftRide, UploadedFile
 from activities.sources import ensure_source, find_overlapping_activity
 from activities.tasks import import_uploaded_file_task, reprocess_uploaded_activity_task
 
@@ -425,6 +426,83 @@ class ImportUploadTests(UploadTestCase):
         self.assertEqual(UploadedFile.objects.count(), 0)
 
 
+class SecondFileTests(UploadTestCase):
+    """A second file of a ski day is attached to the activity of the first."""
+
+    def upload(self, offset=0, minutes=100):
+        data = make_gpx(start=START + timedelta(minutes=offset), minutes=minutes)
+        upload = self.store(data).upload
+        import_upload(upload.pk)
+        upload.refresh_from_db()
+        return upload
+
+    def snapshot(self, activity):
+        return (
+            Activity.objects.filter(pk=activity.pk).values().get(),
+            list(activity.laps.order_by("pk").values()),
+            list(LiftRide.objects.filter(lap__activity=activity).order_by("pk").values()),
+        )
+
+    def test_overlapping_files_are_attached_to_one_activity(self):
+        first = self.upload()
+        activity = first.source.activity
+        before = self.snapshot(activity)
+        self.assertTrue(before[1])
+
+        second = self.upload(offset=40)  # 60 %
+        third = self.upload(offset=10, minutes=30)
+
+        self.assertEqual([u.status for u in (first, second, third)], ["done", "attached", "attached"])
+        self.assertEqual([u.source.activity for u in (second, third)], [activity, activity])
+        self.assertEqual(Activity.objects.count(), 1)
+        self.assertEqual(
+            list(activity.sources.order_by("pk").values_list("provider", "external_id", "canonical")),
+            [("file", first.sha256, True), ("file", second.sha256, False), ("file", third.sha256, False)],
+        )
+        self.assertEqual(self.snapshot(activity), before)
+
+    def test_small_overlap_creates_a_second_activity(self):
+        self.upload()
+        afternoon = self.upload(offset=60)  # 40 %
+
+        self.assertEqual((afternoon.status, Activity.objects.count()), ("done", 2))
+
+    def test_another_users_day_never_matches(self):
+        self.upload()
+        other = User.objects.create_user("b", "b@example.com")
+        upload = self.store(user=other).upload
+        import_upload(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual((upload.status, upload.source.activity.user), ("done", other))
+
+    def test_reprocessing_uses_the_canonical_file(self):
+        first = self.upload()
+        self.upload(offset=10)
+
+        with patch("activities.reprocess.process_track") as process:
+            reprocess_uploaded_activity_task(first.source.activity_id)
+
+        track = process.call_args.args[1]
+        self.assertEqual(track.external_id, first.sha256)
+
+    def test_deleting_the_day_deletes_all_files_and_the_longer_one_can_be_imported_again(self):
+        short = self.upload(minutes=30)
+        longer = self.upload()
+        self.assertEqual(longer.status, "attached")
+
+        self.client.force_login(self.user)
+        with patch("activities.tasks.recalculate_completeness_task.delay"):
+            response = self.client.delete(reverse("activity_api", args=[short.source.activity_id]))
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual((UploadedFile.objects.count(), ActivitySource.objects.count()), (0, 0))
+
+        again = self.upload()
+
+        self.assertEqual(again.status, "done")
+        self.assertEqual(again.source.activity.total_elapsed_time, timedelta(minutes=100))
+
+
 class FindOverlappingActivityTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("a", "a@example.com")
@@ -463,12 +541,19 @@ class FindOverlappingActivityTests(TestCase):
         activity = make_activity(self.user, start=START - timedelta(hours=30), minutes=40 * 60)
         self.assertEqual(self.find(), activity)
 
-    def test_activity_with_a_source_of_the_provider_is_skipped(self):
+    def test_file_matches_an_activity_that_has_a_file_source(self):
         activity = make_activity(self.user)
         ensure_source(activity, "file", "a" * 64, canonical=True)
 
-        self.assertIsNone(self.find())
+        self.assertEqual(self.find(), activity)
         self.assertEqual(self.find(provider="strava"), activity)
+
+    def test_other_providers_skip_activities_with_their_source(self):
+        activity = make_activity(self.user)
+        ensure_source(activity, "polar", "1", canonical=True)
+
+        self.assertIsNone(self.find(provider="polar"))
+        self.assertEqual(self.find(), activity)
 
     def test_strava_skips_activities_with_a_strava_id_only(self):
         activity = make_activity(self.user)
