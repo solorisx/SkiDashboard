@@ -261,19 +261,11 @@
 
       <!-- Form Actions -->
       <div class="d-flex justify-content-between">
-        {% if not is_first_time %}
         <a href="{% url 'home' %}" class="btn btn-secondary">
           {% trans "Cancel" %}
         </a>
-        {% else %}
-        <span></span>
-        {% endif %}
         <button type="submit" class="btn btn-primary btn-lg">
-          {% if is_first_time %}
-            {% trans "Confirm & Continue" %} <i class="bi bi-arrow-right"></i>
-          {% else %}
-            {% trans "Save Settings" %}
-          {% endif %}
+          {% trans "Save Settings" %}
         </button>
       </div>
     </form>

@@ -128,3 +128,18 @@ class GroupedPageTests(TestCase):
         self.assertContains(response, f'<div class="fs-5 fw-bold">45{NNBSP}230m</div>')
         # Values read by scripts stay ungrouped
         self.assertNotRegex(response.content.decode(), f'data-[a-z-]+="[^"]*{NNBSP}')
+
+
+class FirstProfileVisitTests(TestCase):
+    def test_first_visit_has_cancel_and_the_usual_submit_label(self):
+        user = User.objects.create_user("new", "new@example.com", "pw")
+        UserProfile.objects.create(user=user, profile_confirmed=False)
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("profile_management"))
+
+        self.assertContains(response, "Welcome to SlopeLog!")
+        self.assertContains(response, f'<a href="{reverse("home")}" class="btn btn-secondary">')
+        self.assertContains(response, "Save Settings")
+        self.assertNotContains(response, "Confirm &amp; Continue")
+        self.assertNotContains(response, "Confirm & Continue")
