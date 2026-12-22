@@ -377,7 +377,7 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
                 skipped["already_imported"] += 1
                 continue  # already imported (e.g. inside the reconcile overlap window)
             if imported[external_id]:  # manually modified
-                logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
+                logger.info(f"Skipping update of manually modified activity {activity_id} for user {user.id}")
                 skipped["already_imported"] += 1
                 continue
         activity_ids.append(activity_id)

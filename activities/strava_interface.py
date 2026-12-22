@@ -41,7 +41,7 @@ def refresh_strava_token(user, token, app):
             client_id=app.client_id, client_secret=app.secret, refresh_token=token.token_secret
         )
     except Exception as e:
-        logger.error(f"Failed to refresh Strava token for {user.username}: {e}", exc_info=True, stack_info=True)
+        logger.error(f"Failed to refresh Strava token for user {user.id}: {e}", exc_info=True, stack_info=True)
         raise
 
     # Update token details
@@ -50,7 +50,7 @@ def refresh_strava_token(user, token, app):
     token.expires_at = datetime.fromtimestamp(refresh_response.get("expires_at", 0), tz=UTC)
     token.save()
 
-    logger.info("Refreshed Strava token for user %s", user.username)
+    logger.info("Refreshed Strava token for user %s", user.id)
     return token.token
 
 
@@ -63,9 +63,9 @@ def get_access_token(user):
         account = SocialAccount.objects.select_related("user").get(user=user, provider="strava")
         token = SocialToken.objects.select_related("app").get(account=account)
     except SocialAccount.DoesNotExist:
-        raise ValueError(f"User {user.username} does not have a Strava account")
+        raise ValueError(f"User {user.id} does not have a Strava account")
     except SocialToken.DoesNotExist:
-        raise ValueError(f"No Strava token found for user {user.username}")
+        raise ValueError(f"No Strava token found for user {user.id}")
 
     app = token.app
 
@@ -83,7 +83,7 @@ def deauthorize_strava(user):
     access_token = get_access_token(user)
     client = _client(access_token)
     response = client.deauthorize()
-    logger.info("Deauthorized Strava token for user %s", user.username)
+    logger.info("Deauthorized Strava token for user %s", user.id)
     return response
 
 
@@ -147,7 +147,7 @@ def update_activity_description(user, activity_id, description):
         access_token = get_access_token(user)
         client = _client(access_token)
         client.update_activity(activity_id, description=description)
-        logger.info(f"Updated Strava activity {activity_id} description for user {user.username}")
+        logger.info(f"Updated Strava activity {activity_id} description for user {user.id}")
         return True
     except Exception as e:
         error_str = str(e)

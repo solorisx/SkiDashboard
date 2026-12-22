@@ -1973,7 +1973,7 @@ class ActivityParser:
             # Check if user has opted in for Strava write access
             profile = UserProfile.objects.get(user=activity_instance.user)
             if not profile.opt_in_strava_write:
-                logger.debug(f"User {activity_instance.user.username} has not opted in for Strava write access")
+                logger.debug(f"User {activity_instance.user_id} has not opted in for Strava write access")
                 self.profiler.end_operation("update_strava_description")
                 return False
 
@@ -1995,13 +1995,13 @@ class ActivityParser:
             profile.opt_in_strava_write = False
             profile.save(update_fields=["opt_in_strava_write"])
             logger.warning(
-                f"Reset opt_in_strava_write=False for user {activity_instance.user.username}: "
+                f"Reset opt_in_strava_write=False for user {activity_instance.user_id}: "
                 "Strava token is missing activity:write_permission"
             )
             self.profiler.end_operation("update_strava_description")
             raise
         except UserProfile.DoesNotExist:
-            logger.warning(f"No profile found for user {activity_instance.user.username}")
+            logger.warning(f"No profile found for user {activity_instance.user_id}")
             self.profiler.end_operation("update_strava_description")
             return False
         except Exception as e:
