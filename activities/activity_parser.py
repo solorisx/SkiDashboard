@@ -58,7 +58,7 @@ from .strava_interface import (
 logger = logging.getLogger("core")
 
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
-LIFT_GRAPH_FORMAT = 2
+LIFT_GRAPH_FORMAT = 3
 
 # Samples of a ride that are compared with the lines of the lifts it may have been on
 MAX_RIDE_SAMPLES = 30
@@ -216,9 +216,13 @@ def _lap_values(stream, start: int, end: int) -> List[float]:
     return [value for value in stream.data[start : end + 1] if value is not None] if stream else []
 
 
-def _ride_samples(activity_streams: Dict[str, Any], prev_lap: Lap, lap: Lap) -> List[Tuple[float, float]]:
-    """Evenly spaced (lon, lat) samples from the end of a lap to the start of the next, empty if out of order."""
-    start, end = prev_lap.end_index_stream, lap.start_index_stream
+def _ride_samples(activity_streams: Dict[str, Any], prev_lap: Optional[Lap], lap: Lap) -> List[Tuple[float, float]]:
+    """
+    Evenly spaced (lon, lat) samples from the end of a lap to the start of the next, empty if out of order.
+
+    Without a previous lap they start with the recording.
+    """
+    start, end = prev_lap.end_index_stream if prev_lap else 0, lap.start_index_stream
     if start is None or end is None or end < start:
         return []
     indices = np.linspace(start, end, min(end - start + 1, MAX_RIDE_SAMPLES)).round().astype(int)
@@ -228,6 +232,52 @@ def _ride_samples(activity_streams: Dict[str, Any], prev_lap: Lap, lap: Lap) -> 
 def _ridable_lifts() -> QuerySet:
     """All lifts except the types that never carry skiers. User preferences do not apply to parsing."""
     return Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
+
+
+def _project(geom, srid: int):
+    """A lon/lat geometry in ``srid``: distances between lon/lat geometries would be in degrees."""
+    geom.srid = 4326
+    return geom.transform(srid, clone=True)
+
+
+def _leg_samples(ride: List[Tuple[float, float]], start: Station, end: Station) -> List[Tuple[float, float]]:
+    """The part of a ride between its samples nearest to two stations."""
+    srid = utm_srid(start.node.geom)
+    samples = _project(MultiPoint([Point(sample) for sample in ride]), srid)
+    stations = _project(MultiPoint(start.node.geom, end.node.geom), srid)
+    first, last = sorted(min(range(len(ride)), key=lambda i: samples[i].distance(station)) for station in stations)
+    return ride[first : last + 1]
+
+
+def _stations_along_lifts(aerialways: QuerySet) -> Dict[int, List[Station]]:
+    """
+    Each lift's stations by lift id, in the order the lift passes them.
+
+    They are ordered along the line through the way's nodes, without one by altitude (unknown last), then by id.
+    ``aerialways`` need their ``station_nodes`` and the stations' nodes prefetched.
+    """
+    stations_by_lift = {lift.id: sorted(lift.station_nodes.all(), key=lambda s: s.id) for lift in aerialways}
+
+    # The order of two stations does not matter. The nodes are not prefetched: the lifts are cached with the graph
+    way_ids = [lift.way_id for lift in aerialways if lift.way_id and len(stations_by_lift[lift.id]) > 2]
+    lines = defaultdict(list)
+    if way_ids:
+        way_nodes = WayNode.objects.filter(way_id__in=way_ids).order_by("way_id", "sequence", "id")
+        for way_id, geom in way_nodes.values_list("way_id", "node__geom"):
+            lines[way_id].append(geom.coords)
+
+    for lift in aerialways:
+        stations = stations_by_lift[lift.id]
+        if len(stations) <= 2:
+            continue
+        coords = lines.get(lift.way_id, [])
+        if len(coords) > 1:
+            srid = utm_srid(stations[0].node.geom)
+            line = _project(LineString(coords), srid)
+            stations.sort(key=lambda s: line.project(_project(s.node.geom, srid)))
+        else:
+            stations.sort(key=lambda s: (s.altitude is None, s.altitude or 0))
+    return stations_by_lift
 
 
 def _pick_lift(
@@ -246,31 +296,26 @@ def _pick_lift(
 
     srid = utm_srid(start)
 
-    def project(geom):
-        # Distances between lon/lat geometries would be in degrees
-        geom.srid = 4326
-        return geom.transform(srid, clone=True)
-
     if ride and len(ride) >= 2:
         # Not Way.constructed_geom: it costs 2 queries per lift, and is a polygon for a closed way
         prefetch_related_objects(
             [lift for lift, _, _ in candidates],
             Prefetch("way__waynode_set", WayNode.objects.select_related("node").order_by("sequence", "id")),
         )
-        samples = project(MultiPoint([Point(sample) for sample in ride]))
+        samples = _project(MultiPoint([Point(sample) for sample in ride]), srid)
 
         def score(lift, start_station, end_station):
             nodes = [way_node.node for way_node in lift.way.waynode_set.all()] if lift.way else []
             if len(nodes) < 2:
                 nodes = [start_station.node, end_station.node]
-            line = project(LineString([node.geom.coords for node in nodes]))
+            line = _project(LineString([node.geom.coords for node in nodes]), srid)
             return sum(line.distance(sample) for sample in samples) / len(samples)
 
     else:
-        ends = project(MultiPoint(Point(start.coords), Point(end.coords)))
+        ends = _project(MultiPoint(Point(start.coords), Point(end.coords)), srid)
 
         def score(lift, start_station, end_station):
-            stations = project(MultiPoint(start_station.node.geom, end_station.node.geom))
+            stations = _project(MultiPoint(start_station.node.geom, end_station.node.geom), srid)
             return sum(a.distance(b) for a, b in zip(ends, stations))
 
     # Rounded to mm, so that floating-point noise does not break ties
@@ -330,7 +375,10 @@ class ActivityParser:
 
         # replace Parsennhüttenbahn with Totalp - next to each other
         if aerialway.way and aerialway.way.osm_id == 29258980:
-            return Aerialway.objects.get(way__osm_id=20011874)
+            replacement = Aerialway.objects.filter(way__osm_id=20011874).first()
+            if replacement:
+                return replacement
+            logger.warning("The replacement for a lift is not imported, keeping the lift")
 
         return aerialway
 
@@ -446,7 +494,13 @@ class ActivityParser:
         top_only: bool = False,
         use_nodes: bool = False,
     ) -> List[Aerialway]:
-        """Find the closest aerialways to a given point."""
+        """
+        The aerialways within ``max_distance`` metres of a point, nearest first, then by id.
+
+        The distance is to their nearest station or, with ``use_nodes``, to the nearest node of their line.
+        """
+        if bottom_only and top_only:
+            raise ValueError("Cannot filter for bottom and top stations at the same time")
 
         logger.debug(
             f"Finding closest aerialways to {point} (in_ski_area={in_ski_area}, "
@@ -463,39 +517,31 @@ class ActivityParser:
         if in_ski_area:
             aerialways = aerialways.filter(way__ski_areas__isnull=False)
 
-        if bottom_only and top_only:
-            raise ValueError("Cannot filter for bottom and top stations at the same time")
-
         if use_nodes:
-
-            logger.debug("Using all nodes to find closest aerialways")
-
-            nearest_node_distance = (
-                Node.objects.filter(waynode__way__aerialway=OuterRef("pk"))  # Get nodes related to aerialway
-                .annotate(distance=Distance("geom", point))  # Calculate distance to point
-                .order_by("distance")  # Order by closest
-                .values("distance")[:1]  # Take the closest node's distance
-            )
-
-            aerialways = _ridable_lifts().annotate(distance=Subquery(nearest_node_distance))
-
-            aerialways.order_by("distance")
-
-            logger.debug(aerialways.query)
-            logger.debug(aerialways[:100])
-
+            aerialways = self._with_node_distance(aerialways, point)
         else:
             aerialways = aerialways.annotate(distance=Distance("station_nodes__node__geom", point))
 
-            closest_aerialways = aerialways.filter(distance__lte=max_distance).order_by("distance")
+        closest_aerialways = aerialways.filter(distance__lte=max_distance).order_by("distance", "id")
 
-            duration = self.profiler.end_operation("get_closest_aerialways")
-            if closest_aerialways:
-                logger.debug(f"Found closest aerialways: {closest_aerialways} (took {duration:.4f} seconds)")
-            else:
-                logger.debug(f"No closest aerialway found (took {duration:.4f} seconds)")
+        duration = self.profiler.end_operation("get_closest_aerialways")
+        if closest_aerialways:
+            logger.debug(f"Found closest aerialways: {closest_aerialways} (took {duration:.4f} seconds)")
+        else:
+            logger.debug(f"No closest aerialway found (took {duration:.4f} seconds)")
 
-            return closest_aerialways
+        return closest_aerialways
+
+    @staticmethod
+    def _with_node_distance(aerialways: QuerySet, point: Point, name: str = "distance") -> QuerySet:
+        """Annotate aerialways with ``name``, the metres from a point to the nearest node of their line."""
+        nearest_node_distance = (
+            Node.objects.filter(waynode__way__aerialway=OuterRef("pk"))
+            .annotate(distance=Distance("geom", point))
+            .order_by("distance")
+            .values("distance")[:1]
+        )
+        return aerialways.annotate(**{name: Subquery(nearest_node_distance)})
 
     def get_closest_stations(
         self, point: Point, max_distance: int = 250, bottom_only: bool = False, top_only: bool = False
@@ -724,17 +770,20 @@ class ActivityParser:
         # **Filter aerialways whose stations are within the area**
         logger.info(f"Filtering aerialways with stations within {max_area}m of start position")
         nearby_aerialways = (
-            _ridable_lifts().filter(station_nodes__in=nearby_stations).distinct().prefetch_related("station_nodes")
+            _ridable_lifts()
+            .filter(station_nodes__in=nearby_stations)
+            .distinct()
+            .prefetch_related(Prefetch("station_nodes", Station.objects.select_related("node")))
         )
 
         # **Add direct lift connections**
         logger.info("Number of nearby aerialways: %s", nearby_aerialways.count())
         logger.info("Number of nearby stations: %s", nearby_stations.count())
         logger.info("Adding direct lift connections")
+        stations_by_lift = _stations_along_lifts(nearby_aerialways)
         for aerialway in nearby_aerialways:
-            stations = list(aerialway.station_nodes.all())
-            for i in range(len(stations) - 1):
-                station_a, station_b = stations[i], stations[i + 1]
+            stations = stations_by_lift[aerialway.id]
+            for station_a, station_b in zip(stations, stations[1:]):
                 distance = station_a.node.geom.distance(station_b.node.geom)
                 graph.setdefault(station_a, []).append((distance, station_b, aerialway))
                 graph.setdefault(station_b, []).append((distance, station_a, aerialway))
@@ -904,7 +953,11 @@ class ActivityParser:
 
             lifts = {lift.id: lift for _, neighbor, lift in graph[station_a] if neighbor == station_b and lift}
             candidates = [(lift, station_a, station_b) for lift in lifts.values()]
-            connection = _pick_lift(candidates, start, end, ride)[0] if candidates else None
+            connection = None
+            if candidates:
+                # The rest of the ride was on other lifts and says nothing about this leg
+                leg = _leg_samples(ride, station_a, station_b) if ride and len(candidates) > 1 else ride
+                connection = _pick_lift(candidates, station_a.node.geom, station_b.node.geom, leg)[0]
 
             logger.debug(connection if connection else "No connection found")
 
@@ -912,7 +965,9 @@ class ActivityParser:
             if connection:
                 if station_a.station == "top" or station_b.station == "bottom":
                     uphill = False
-                aerialway_path.append((connection, uphill))
+                # Riding on through a mid-station is one ride
+                if not aerialway_path or aerialway_path[-1] != (connection, uphill):
+                    aerialway_path.append((connection, uphill))
 
         logger.debug(f"Aerialway path: {aerialway_path}")
         self.profiler.end_operation("get_aerialways")
@@ -924,46 +979,29 @@ class ActivityParser:
         """Fallback method to find aerialways when no direct stations are found."""
         lift = None
 
-        if start_stations:
-            # Find aerialways that have at least one of the start stations
-            aerialways = _ridable_lifts().filter(station_nodes__in=start_stations)
+        # A lift with a station near one end must also have a node near the other end
+        for stations, other_end in ((start_stations, end), (end_stations, start)):
+            if stations and not lift:
+                aerialways = _ridable_lifts().filter(station_nodes__in=stations)
+                lift = (
+                    self._with_node_distance(aerialways, other_end)
+                    .filter(distance__lte=self.config.DEFAULT_MAX_DISTANCE)
+                    .order_by("distance", "id")
+                    .first()
+                )
 
-            # Subquery to find the closest node from the aerialway's way to `end`
-            nearest_node_distance = (
-                Node.objects.filter(waynode__way__aerialway=OuterRef("pk"))  # Get all nodes for each aerialway
-                .annotate(distance=Distance("geom", end))  # Compute distance from node to `end`
-                .order_by("distance")  # Sort by closest node
-                .values("distance")[:1]  # Select the closest node distance
-            )
-
-            # Annotate aerialways with the closest node distance
-            aerialways = aerialways.annotate(distance=Subquery(nearest_node_distance))
-
-            # Get the closest aerialway
-            lift = aerialways.order_by("distance").first()
-
-        if not lift and end_stations:  # Only check end stations if no lift was found
-            aerialways = _ridable_lifts().filter(station_nodes__in=end_stations)
-
-            # Subquery to find the closest node from the aerialway's way to `start`
-            nearest_node_distance = (
-                Node.objects.filter(waynode__way__aerialway=OuterRef("pk"))
-                .annotate(distance=Distance("geom", start))
-                .order_by("distance")
-                .values("distance")[:1]
-            )
-
-            aerialways = aerialways.annotate(distance=Subquery(nearest_node_distance))
-            lift = aerialways.order_by("distance").first()
-
-        # use closer distance as we are using all nodes including waypoints
-        if not lift:
-            logger.debug("No valid stations found, trying to find aerialway with all nodes")
-            lift = self.get_closest_aerialway(start, max_distance=100, use_nodes=True)
-
-        if not lift:
-            logger.debug("No valid stations found, trying to find aerialway with all nodes")
-            lift = self.get_closest_aerialway(end, max_distance=100, use_nodes=True)
+        # An end without a station: a lift whose line passes there and also reaches the other end.
+        # Closer, as all nodes count, including towers.
+        # Not at an end with stations: their lifts were rejected above for being too far from the other end
+        for stations, point, other_end in ((start_stations, start, end), (end_stations, end, start)):
+            if not stations and not lift:
+                logger.debug("No valid stations found, trying to find aerialway with all nodes")
+                aerialways = self.get_closest_aerialways(point, max_distance=100, use_nodes=True)
+                lift = (
+                    self._with_node_distance(aerialways, other_end, name="other_distance")
+                    .filter(other_distance__lte=self.config.DEFAULT_MAX_DISTANCE)
+                    .first()
+                )
 
         logger.debug(lift)
         return lift
@@ -1453,15 +1491,24 @@ class ActivityParser:
                     )
                     continue
             else:
-                lift_start_pos = None
-                lift_start_time = lap.start_time
+                # The first lift is on the track before the first lap, unless the recording starts with a run
+                altitude = activity_streams["altitude"].data[: lap.start_index_stream + 1]
+                if altitude[-1] - min(altitude) < self.config.TURNING_POINT_PROMINENCE:
+                    logger.debug("The recording starts with a run, no lift ride before this lap")
+                    continue
+                lat, lon = activity_streams["latlng"].data[0]
+                lift_start_pos = Point(lon, lat, srid=4326)
+                lift_start_time = activity_instance.start_time
 
-            ride = _ride_samples(activity_streams, prev_lap, lap) if prev_lap else None
+            ride = _ride_samples(activity_streams, prev_lap, lap)
 
             # Find aerialways connecting the positions
             lift_rides = self.get_aerialways(
                 lift_start_pos, lift_end_pos, start_activity=activity_instance.start_position, ride=ride
             )
+            if not lift_rides and not prev_lap:
+                # The track may start away from the lift, at a car park for example: take the lift nearest to its top
+                lift_rides = self.get_aerialways(None, lift_end_pos)
 
             # Create lift ride instances
             for lift_ride, uphill in lift_rides:

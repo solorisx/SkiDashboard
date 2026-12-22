@@ -200,13 +200,8 @@ class ActivityParserTestCase(TestCase):
 
         # Test specific exception case
         with patch.object(aerialway.way, "osm_id", 29258980):
-            with patch("activities.activity_parser.Aerialway.objects.get") as mock_get:
-                mock_replacement = Mock()
-                mock_get.return_value = mock_replacement
-
-                result = self.parser.apply_exceptions(aerialway)
-                self.assertEqual(result, mock_replacement)
-                mock_get.assert_called_once_with(way__osm_id=20011874)
+            replacement = Aerialway.objects.create(way=Way.objects.create(osm_id=20011874), name="Replacement")
+            self.assertEqual(self.parser.apply_exceptions(aerialway), replacement)
 
     def test_apply_exceptions_lift_without_way(self):
         """A lift without an OSM way is returned unchanged"""
