@@ -569,6 +569,9 @@ python3 manage.py shell
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
+- **Bulk file imports** (`activities/ingest/bulk.py`, ADR-0013): pending `UploadedFile` rows with `bulk` set are imported one at a time across all users, users in turn. `import_bulk_file_task` imports one file and then queues itself again on the normal queue, so there is at most one bulk message and other tasks (webhooks, single uploads) wait for at most the current file. No extra queue or worker is needed
+  - `store_upload(..., bulk=...)` starts the chain; the `scheduled_strava_sync` tick restarts it after a lost message, a killed worker or an unexpected error, within 20 minutes (lease of 15 minutes plus a tick). Without beat (local), an interrupted import waits for the next bulk upload
+  - A file whose import does not finish twice is marked failed. The state is in two cache keys, `zz-bulk:lease` and `zz-bulk:attempt`
 
 **Command reference:**
 ```bash
