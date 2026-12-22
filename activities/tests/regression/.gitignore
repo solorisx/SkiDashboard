@@ -1,0 +1,2 @@
+# The repository ignores *.json; these are committed
+!expected/*.json

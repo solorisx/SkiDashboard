@@ -1,0 +1,54 @@
+{
+  "known": [
+    "#161: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
+    "#162: wide buffer counts pistes that were not skied",
+    "#164: descent and ascent include raw altitude noise"
+  ],
+  "laps": [
+    {
+      "index": 1,
+      "start": 197,
+      "end": 324,
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Alpha Upper",
+        "Alpha Valley"
+      ]
+    },
+    {
+      "index": 2,
+      "start": 418,
+      "end": 473,
+      "lift_rides": [],
+      "piste_rides": [
+        "Charlie Liftline",
+        "Charlie Side"
+      ]
+    },
+    {
+      "index": 3,
+      "start": 603,
+      "end": 683,
+      "lift_rides": [
+        {
+          "name": "Charlie T-Bar",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Charlie Liftline",
+        "Charlie Side"
+      ]
+    }
+  ],
+  "total_distance": 10780.9,
+  "total_descent": 1100.5,
+  "total_ascent": 198.1,
+  "avg_speed": 5.48,
+  "segment_count": 8
+}
