@@ -1,0 +1,261 @@
+"""Builds the "Download my data" ZIP.
+
+Only the fields listed here are exported: add a field on purpose, never by serialising a whole model. Every query is
+filtered by the owner, and the number of queries does not grow with the number of activities inside one chunk.
+"""
+
+import json
+import re
+import zipfile
+from datetime import timezone as dt_timezone
+from time import monotonic
+from xml.sax.saxutils import escape
+
+from allauth.socialaccount.models import SocialAccount
+from django.db.models import Prefetch
+
+from activities.models import (
+    Activity,
+    ActivityBadge,
+    ActivitySource,
+    IgnoredSource,
+    Lap,
+    LiftRide,
+    PisteRide,
+    Trip,
+    UploadedFile,
+)
+from cost.models import SeasonPass, TicketPrice
+
+from .models import UserProfile
+
+FORMAT = 1
+# Well inside gunicorn's 30 s worker timeout, including the time a slow client needs for the download
+EXPORT_SECONDS = 20
+MAX_ZIP_BYTES = 50 * 1024 * 1024
+CHUNK_SIZE = 100
+
+README = """Your Slopelog data
+==================
+
+slopelog.json  Your account, profile, activities (with laps and lift and piste rides), trips, season passes,
+               ticket prices, ignored imports and a list of your uploaded files.
+tracks/        One GPX 1.1 file per activity with a GPS track, named after the activity id in slopelog.json.
+               The tracks hold positions only, without point times.
+
+Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
+"""
+
+# Everything XML 1.0 does not allow, even escaped
+XML_INVALID = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+class ExportTooLarge(Exception):
+    """The export does not fit into one request (time or size)."""
+
+
+def _time(value):
+    return value.astimezone(dt_timezone.utc).isoformat(timespec="seconds") if value else None
+
+
+def _day(value):
+    return value.isoformat() if value else None
+
+
+def _money(value):
+    return None if value is None else {"amount": str(value.amount), "currency": str(value.currency)}
+
+
+def _named(obj):
+    return None if obj is None else {"id": obj.pk, "name": obj.name}
+
+
+def _summary(obj):
+    """The figures activities and laps share."""
+    elapsed = obj.total_elapsed_time
+    return {
+        "total_elapsed_time": None if elapsed is None else elapsed.total_seconds(),
+        "total_distance": obj.total_distance,
+        "total_ascent": obj.total_ascent,
+        "total_descent": obj.total_descent,
+        "avg_speed": obj.avg_speed,
+        "max_speed": obj.max_speed,
+    }
+
+
+def _ride(ride, infrastructure):
+    way = infrastructure.way
+    return {"name": infrastructure.name, "osm_id": way.osm_id if way else None, "timestamp": _time(ride.timestamp)}
+
+
+def _lap(lap):
+    return {
+        "lap_index": lap.lap_index,
+        "start_time": _time(lap.start_time),
+        "end_time": _time(lap.end_time),
+        **_summary(lap),
+        "min_altitude": lap.min_altitude,
+        "max_altitude": lap.max_altitude,
+        "lift_rides": [{**_ride(ride, ride.aerialway), "uphill": ride.uphill} for ride in lap.liftride_set.all()],
+        "piste_rides": [_ride(ride, ride.piste) for ride in lap.pisteride_set.all()],
+    }
+
+
+def _activity(activity):
+    timer = activity.total_timer_time
+    return {
+        "id": activity.pk,
+        "name": activity.name,
+        "type": activity.type,
+        "start_time": _time(activity.start_time),
+        "timezone": activity.timezone,
+        **_summary(activity),
+        "total_timer_time": None if timer is None else timer.total_seconds(),
+        "avg_heart_rate": activity.avg_heart_rate,
+        "max_heart_rate": activity.max_heart_rate,
+        "total_calories": activity.total_calories,
+        "device_name": activity.device_name,
+        "ski_area": _named(activity.ski_area),
+        "trip_id": activity.trip_id,
+        "cost": _money(activity.cost),
+        "value": _money(activity.value),
+        "sources": [{"provider": s.provider, "external_id": s.external_id} for s in activity.sources.all()],
+        "badges": [
+            {"natural_key": b.badge.natural_key, "name": b.badge.name, "achieved_on": _time(b.achieved_on)}
+            for b in activity.badges.all()
+        ],
+        "laps": [_lap(lap) for lap in activity.laps.all()],
+    }
+
+
+def _activities(user):
+    lift_rides = (
+        LiftRide.objects.select_related("aerialway__way")
+        .defer("aerialway__geom", "aerialway__way__tags")
+        .order_by("timestamp", "pk")
+    )
+    piste_rides = (
+        PisteRide.objects.select_related("piste__way")
+        .defer("piste__geom", "piste__way__tags")
+        .order_by("timestamp", "pk")
+    )
+    laps = (
+        Lap.objects.defer("geom")
+        .order_by("lap_index", "start_time", "pk")
+        .prefetch_related(Prefetch("liftride_set", lift_rides), Prefetch("pisteride_set", piste_rides))
+    )
+    return (
+        Activity.objects.filter(user=user)
+        .select_related("ski_area")
+        .defer("polyline", "summary_polyline", "ski_area__geom", "ski_area__tags")
+        .prefetch_related(
+            Prefetch("laps", laps),
+            Prefetch("sources", ActivitySource.objects.filter(user=user).order_by("pk")),
+            Prefetch("badges", ActivityBadge.objects.select_related("badge").order_by("pk")),
+        )
+        .order_by("start_time", "pk")
+    )
+
+
+def _gpx(activity):
+    name = escape(XML_INVALID.sub("", activity.name))
+    # GeoDjango stores (x, y) = (longitude, latitude)
+    points = "".join(f'<trkpt lat="{point[1]:.7f}" lon="{point[0]:.7f}"/>' for point in activity.geom.coords)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Slopelog">'
+        f"<trk><name>{name}</name><trkseg>{points}</trkseg></trk></gpx>\n"
+    )
+
+
+def _profile(user):
+    profile = UserProfile.objects.filter(user=user).first() or UserProfile(user=user)
+    return {
+        "language": profile.language,
+        "timezone": profile.timezone,
+        "metric_units": profile.metric_units,
+        "dark_mode": profile.dark_mode,
+        "excluded_lift_types": profile.excluded_lift_types,
+        "season_start_month": profile.season_start_month,
+        "season_start_day": profile.season_start_day,
+        "opt_in_newsletter": profile.opt_in_newsletter,
+        "opt_in_summary_email": profile.opt_in_summary_email,
+        "opt_in_strava_write": profile.opt_in_strava_write,
+        "is_premium": profile.is_premium,
+        "premium_plan": profile.premium_plan,
+        "premium_expires_at": _time(profile.premium_expires_at),
+    }
+
+
+def _validity(obj):
+    return {"valid_from": _day(obj.valid_from), "valid_until": _day(obj.valid_until), "price": _money(obj.price)}
+
+
+def _other_sections(user):
+    strava = SocialAccount.objects.filter(user=user, provider="strava").first()
+    passes = (
+        SeasonPass.objects.filter(user=user)
+        .select_related("skiarea", "skiarea_network")
+        .defer("skiarea__geom", "skiarea__tags")
+        .order_by("valid_from", "pk")
+    )
+    prices = (
+        TicketPrice.objects.filter(user=user)
+        .select_related("skiarea")
+        .defer("skiarea__geom", "skiarea__tags")
+        .order_by("valid_from", "pk")
+    )
+    uploads = UploadedFile.objects.filter(user=user).select_related("source").defer("data").order_by("created_on", "pk")
+    return {
+        "account": {"email": user.email, "date_joined": _time(user.date_joined)},
+        "profile": _profile(user),
+        "strava": {"connected": strava is not None, "athlete_id": strava.uid if strava else None},
+        "trips": [
+            {"id": t.pk, "name": t.name, "start_date": _day(t.start_date), "end_date": _day(t.end_date)}
+            for t in Trip.objects.filter(user=user).order_by("start_date", "pk")
+        ],
+        "season_passes": [
+            {"ski_area": _named(p.skiarea), "network": _named(p.skiarea_network), **_validity(p)} for p in passes
+        ],
+        "ticket_prices": [{"ski_area": _named(p.skiarea), "name": p.name, **_validity(p)} for p in prices],
+        "ignored_sources": [
+            {"provider": i.provider, "external_id": i.external_id, "ignored_on": _time(i.ignored_on)}
+            for i in IgnoredSource.objects.filter(user=user).order_by("ignored_on", "pk")
+        ],
+        "uploads": [
+            {
+                "original_name": u.original_name,
+                "size_bytes": u.size_bytes,
+                "status": u.status,
+                "created_on": _time(u.created_on),
+                "processed_on": _time(u.processed_on),
+                "activity_id": u.source.activity_id if u.source else None,
+            }
+            for u in uploads
+        ],
+    }
+
+
+def build_export(user, fileobj, deadline):
+    """Write the user's ZIP to ``fileobj``. ``deadline`` is a ``time.monotonic()`` value.
+
+    Raises ExportTooLarge once the deadline has passed or the ZIP outgrows MAX_ZIP_BYTES.
+    """
+
+    def check():
+        if monotonic() > deadline or fileobj.tell() > MAX_ZIP_BYTES:
+            raise ExportTooLarge
+
+    with zipfile.ZipFile(fileobj, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("README.txt", README)
+        activities = []
+        for activity in _activities(user).iterator(chunk_size=CHUNK_SIZE):
+            check()
+            activities.append(_activity(activity))
+            if activity.geom:
+                archive.writestr(f"tracks/{activity.pk}.gpx", _gpx(activity))
+        data = {"format": FORMAT, "activities": activities, **_other_sections(user)}
+        check()
+        archive.writestr("slopelog.json", json.dumps(data, ensure_ascii=False, indent=1))
+    # Again after the last entry and the central directory are written
+    check()

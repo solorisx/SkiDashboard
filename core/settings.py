@@ -276,6 +276,7 @@ USER_ACTION_RATE_LIMITS = {
     "completeness_reload": [(6, 600)],
     "file_upload": [(20, 3600), (60, 86400)],
     "share_image": [(10, 600), (50, 86400)],
+    "data_export": [(3, 86400)],
 }
 
 

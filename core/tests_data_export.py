@@ -1,0 +1,393 @@
+"""Tests for "Download my data". All data here is synthetic, and no exported content is printed."""
+
+import io
+import json
+import zipfile
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import patch
+from xml.etree import ElementTree
+
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
+from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString
+from django.core.cache import cache
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from activities.models import (
+    Activity,
+    ActivityBadge,
+    ActivitySource,
+    Badge,
+    IgnoredSource,
+    PisteRide,
+    Trip,
+    UploadedFile,
+)
+from activities.tests.helpers import make_activity, make_lift_ride
+from core.export import ExportTooLarge, build_export
+from core.models import UserProfile
+from cost.models import SeasonPass, TicketPrice
+from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaNetwork, Way
+
+URL = reverse("data_export")
+GPX = "{http://www.topografix.com/GPX/1/1}"
+WHEN = datetime(2026, 1, 10, 9, 30, 15, 999, tzinfo=timezone.utc)
+LOCK = "zz-lock:data_export"
+UPLOAD_BYTES = b"synthetic-upload-bytes"
+
+S = {"total_elapsed_time", "total_distance", "total_ascent", "total_descent", "avg_speed", "max_speed"}
+A = {"id", "name"}
+V = {"valid_from", "valid_until", "price"}
+
+
+def make_user(username):
+    user = User.objects.create_user(username, f"{username}@example.com", "pw-synthetic-123")
+    UserProfile.objects.update_or_create(user=user, defaults={"profile_confirmed": True})
+    return user
+
+
+def make_world():
+    """Shared OSM rows: a ski area, a network, a lift and a piste."""
+    nodes = [Node.objects.create(osm_id=i, geom=f"SRID=4326;POINT(7.{i} 46.{i})") for i in (1, 2)]
+    lift_way = Way.objects.create(osm_id=501)
+    piste_way = Way.objects.create(osm_id=601)
+    piste_way.nodes.set(nodes, through_defaults={"sequence": 0})
+    return {
+        "area": SkiArea.objects.create(osm_id=1, name="Test Area"),
+        "network": SkiAreaNetwork.objects.create(name="Test Network"),
+        "lift": Aerialway.objects.create(way=lift_way, aerialway="chair_lift", name="Test Lift"),
+        "piste": Piste.objects.create(way=piste_way, name="Test Piste"),
+        "badge": Badge.objects.create(natural_key="test_badge", name="Test badge", description="d"),
+    }
+
+
+def make_full_activity(user, world, number, when=WHEN, name="Ski day", trip=None):
+    activity = make_activity(user, when, number)
+    activity.name = name
+    activity.geom = LineString((7.1, 46.5), (7.2, 46.6), srid=4326)
+    activity.ski_area = world["area"]
+    activity.trip = trip
+    activity.polyline = "synthetic-polyline"
+    activity.cost = 12
+    activity.save()
+    lap = make_lift_ride(activity, world["lift"], when).lap
+    PisteRide.objects.create(lap=lap, piste=world["piste"], timestamp=when)
+    ActivityBadge.objects.create(activity=activity, badge=world["badge"], achieved_on=when)
+    ActivitySource.objects.create(activity=activity, user=user, provider="strava", external_id=str(number))
+    return activity
+
+
+def make_everything(user, world, number, label):
+    """One row of each exported kind, with ``label`` in every free-text field."""
+    trip = Trip.objects.create(
+        user=user, name=f"{label} trip", start_date=date(2026, 1, 10), end_date=date(2026, 1, 11)
+    )
+    activity = make_full_activity(user, world, number, name=f"{label} day", trip=trip)
+    dates = {"valid_from": date(2025, 11, 1), "valid_until": date(2026, 4, 30)}
+    SeasonPass.objects.create(user=user, skiarea=world["area"], price=500, **dates)
+    SeasonPass.objects.create(user=user, skiarea_network=world["network"], price=700, **dates)
+    TicketPrice.objects.create(user=user, skiarea=world["area"], name=f"{label} ticket", price=60, **dates)
+    IgnoredSource.objects.create(user=user, provider="file", external_id=f"{label}-ignored")
+    UploadedFile.objects.create(
+        user=user,
+        sha256=f"{number:064d}",
+        original_name=f"{label}.gpx",
+        data=UPLOAD_BYTES,
+        size_bytes=len(UPLOAD_BYTES),
+        compressed_bytes=1,
+        source=ActivitySource.objects.create(activity=activity, user=user, provider="file", external_id=f"{label}-f"),
+    )
+    account = SocialAccount.objects.create(user=user, provider="strava", uid=str(9000 + number))
+    app = SocialApp.objects.get_or_create(provider="strava", name="strava", client_id="1", secret="s")[0]
+    SocialToken.objects.create(app=app, account=account, token=f"{label}-token", token_secret=f"{label}-refresh")
+    return activity
+
+
+def export_zip(user):
+    buffer = io.BytesIO()
+    build_export(user, buffer, deadline=float("inf"))
+    return zipfile.ZipFile(buffer)
+
+
+class ExportContentTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.world = make_world()
+        cls.user = make_user("owner")
+        cls.other = make_user("stranger")
+        cls.activity = make_everything(cls.user, cls.world, 1, "mine")
+        make_everything(cls.other, cls.world, 2, "theirs")
+        TicketPrice.objects.create(
+            user=None,
+            skiarea=cls.world["area"],
+            name="public ticket",
+            price=80,
+            valid_from=date(2024, 11, 1),
+            valid_until=date(2025, 4, 30),
+        )
+
+    def data(self):
+        return json.loads(export_zip(self.user).read("slopelog.json"))
+
+    def test_files(self):
+        old = make_full_activity(self.user, self.world, 3, when=WHEN - timedelta(days=800))
+        no_track = make_activity(self.user, WHEN, 4)
+        archive = export_zip(self.user)
+        self.assertEqual(
+            sorted(archive.namelist()),
+            sorted(["README.txt", "slopelog.json", f"tracks/{self.activity.pk}.gpx", f"tracks/{old.pk}.gpx"]),
+        )
+        data = json.loads(archive.read("slopelog.json"))
+        self.assertEqual(data["format"], 1)
+        self.assertEqual({a["id"] for a in data["activities"]}, {self.activity.pk, old.pk, no_track.pk})
+
+    def test_keys_are_exact(self):
+        data = self.data()
+        activity = data["activities"][0]
+        lap = activity["laps"][0]
+        expected = [
+            (
+                data,
+                {
+                    "format",
+                    "account",
+                    "profile",
+                    "strava",
+                    "activities",
+                    "trips",
+                    "season_passes",
+                    "ticket_prices",
+                    "ignored_sources",
+                    "uploads",
+                },
+            ),
+            (data["account"], {"email", "date_joined"}),
+            (
+                data["profile"],
+                {
+                    "language",
+                    "timezone",
+                    "metric_units",
+                    "dark_mode",
+                    "excluded_lift_types",
+                    "season_start_month",
+                    "season_start_day",
+                    "opt_in_newsletter",
+                    "opt_in_summary_email",
+                    "opt_in_strava_write",
+                    "is_premium",
+                    "premium_plan",
+                    "premium_expires_at",
+                },
+            ),
+            (data["strava"], {"connected", "athlete_id"}),
+            (
+                activity,
+                S
+                | {
+                    "id",
+                    "name",
+                    "type",
+                    "start_time",
+                    "timezone",
+                    "total_timer_time",
+                    "avg_heart_rate",
+                    "max_heart_rate",
+                    "total_calories",
+                    "device_name",
+                    "ski_area",
+                    "trip_id",
+                    "cost",
+                    "value",
+                    "sources",
+                    "badges",
+                    "laps",
+                },
+            ),
+            (activity["ski_area"], A),
+            (activity["cost"], {"amount", "currency"}),
+            (activity["sources"][0], {"provider", "external_id"}),
+            (activity["badges"][0], {"natural_key", "name", "achieved_on"}),
+            (
+                lap,
+                S
+                | {"lap_index", "start_time", "end_time", "min_altitude", "max_altitude"}
+                | {"lift_rides", "piste_rides"},
+            ),
+            (lap["lift_rides"][0], {"name", "osm_id", "uphill", "timestamp"}),
+            (lap["piste_rides"][0], {"name", "osm_id", "timestamp"}),
+            (data["trips"][0], {"id", "name", "start_date", "end_date"}),
+            (data["season_passes"][0], V | {"ski_area", "network"}),
+            (data["ticket_prices"][0], V | {"ski_area", "name"}),
+            (data["ignored_sources"][0], {"provider", "external_id", "ignored_on"}),
+            (
+                data["uploads"][0],
+                {"original_name", "size_bytes", "status", "created_on", "processed_on", "activity_id"},
+            ),
+        ]
+        for number, (obj, keys) in enumerate(expected):
+            with self.subTest(number=number):
+                self.assertEqual(set(obj), keys)
+
+    def test_values(self):
+        data = self.data()
+        activity = data["activities"][0]
+        self.assertEqual(data["account"]["email"], "owner@example.com")
+        self.assertEqual(data["strava"], {"connected": True, "athlete_id": "9001"})
+        self.assertEqual(activity["start_time"], "2026-01-10T09:30:15+00:00")
+        self.assertEqual(activity["total_elapsed_time"], 5 * 3600)
+        self.assertEqual(activity["cost"], {"amount": "12.00", "currency": "CHF"})
+        self.assertIsNone(activity["value"])
+        self.assertEqual(activity["laps"][0]["lift_rides"][0]["osm_id"], 501)
+        self.assertEqual(activity["laps"][0]["piste_rides"][0]["osm_id"], 601)
+        self.assertEqual(data["uploads"][0]["activity_id"], self.activity.pk)
+        self.assertEqual(
+            sorted((p["ski_area"] is None, p["network"] is None) for p in data["season_passes"]),
+            [(False, True), (True, False)],
+        )
+
+    def test_only_own_rows(self):
+        data = self.data()
+        for section in ("activities", "trips", "ticket_prices", "ignored_sources", "uploads"):
+            with self.subTest(section=section):
+                self.assertEqual(len(data[section]), 1)
+        self.assertEqual(len(data["season_passes"]), 2)
+        text = json.dumps(data)
+        self.assertNotIn("theirs", text)
+        self.assertNotIn("public ticket", text)
+        self.assertNotIn("stranger", text)
+
+    def test_no_secrets_or_upload_bytes(self):
+        archive = export_zip(self.user)
+        content = b"".join(archive.read(name) for name in archive.namelist())
+        for secret in (b"mine-token", b"mine-refresh", self.user.password.encode(), UPLOAD_BYTES, b"polyline"):
+            with self.subTest(length=len(secret)):
+                self.assertFalse(secret in content)
+
+    def test_gpx(self):
+        root = ElementTree.fromstring(export_zip(self.user).read(f"tracks/{self.activity.pk}.gpx"))
+        self.assertEqual(root.tag, f"{GPX}gpx")
+        self.assertEqual(root.get("version"), "1.1")
+        self.assertEqual(root.get("creator"), "Slopelog")
+        point = root.find(f"{GPX}trk/{GPX}trkseg/{GPX}trkpt")
+        self.assertEqual((float(point.get("lat")), float(point.get("lon"))), (46.5, 7.1))
+
+    def test_hostile_name(self):
+        name = '../../<a href="x">&\x01]]>'
+        Activity.objects.filter(pk=self.activity.pk).update(name=name)
+        archive = export_zip(self.user)
+        self.assertIn(f"tracks/{self.activity.pk}.gpx", archive.namelist())
+        self.assertFalse([n for n in archive.namelist() if ".." in n])
+        root = ElementTree.fromstring(archive.read(f"tracks/{self.activity.pk}.gpx"))
+        self.assertEqual(root.findtext(f"{GPX}trk/{GPX}name"), name.replace("\x01", ""))
+
+    def test_query_count_does_not_grow(self):
+        def count():
+            with CaptureQueriesContext(connection) as queries:
+                export_zip(self.user)
+            return len(queries)
+
+        one = count()
+        for number in range(10, 14):
+            make_full_activity(self.user, self.world, number)
+        self.assertEqual(count(), one)
+
+    def test_deadline(self):
+        with patch("core.export.monotonic", return_value=100.0), self.assertRaises(ExportTooLarge):
+            build_export(self.user, io.BytesIO(), deadline=99.0)
+
+    def test_size_cap(self):
+        with patch("core.export.MAX_ZIP_BYTES", 100), self.assertRaises(ExportTooLarge):
+            build_export(self.user, io.BytesIO(), deadline=float("inf"))
+
+
+class ExportViewTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user("owner")
+        self.client.force_login(self.user)
+
+    def post(self):
+        """POST, reading a download to the end so that its file is closed."""
+        response = self.client.post(URL)
+        if response.streaming:
+            response.body = b"".join(response.streaming_content)
+        return response
+
+    def test_anonymous_is_redirected(self):
+        self.client.logout()
+        for response in (self.client.get(URL), self.client.post(URL)):
+            self.assertEqual(response.status_code, 302)
+            self.assertIn(reverse("account_login"), response["Location"])
+
+    def test_get_shows_a_form_and_does_not_count(self):
+        for _ in range(5):
+            response = self.client.get(URL)
+        self.assertContains(response, "csrfmiddlewaretoken")
+        self.assertEqual(self.post().status_code, 200)
+
+    def test_download(self):
+        response = self.post()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/zip")
+        self.assertEqual(response["Cache-Control"], "no-store")
+        today = datetime.now(timezone.utc).date()
+        self.assertEqual(response["Content-Disposition"], f'attachment; filename="slopelog-export-{today}.zip"')
+        archive = zipfile.ZipFile(io.BytesIO(response.body))
+        self.assertIsNone(archive.testzip())
+        self.assertIsNone(cache.get(LOCK))
+
+    def test_fourth_export_of_the_day_is_refused(self):
+        for _ in range(3):
+            self.assertEqual(self.post().status_code, 200)
+        with patch("core.views.build_export") as build:
+            response = self.post()
+        self.assertContains(response, "You can export again in", status_code=429)
+        build.assert_not_called()
+        self.assertIsNone(cache.get(LOCK))
+
+    def test_staff_are_exempt(self):
+        User.objects.filter(pk=self.user.pk).update(is_staff=True)
+        for _ in range(4):
+            self.assertEqual(self.post().status_code, 200)
+
+    def test_locked(self):
+        cache.add(LOCK, 1, 60)
+        with patch("core.views.build_export") as build, patch("core.views.hit") as hit:
+            response = self.post()
+        self.assertContains(response, "try again in a minute", status_code=429)
+        build.assert_not_called()
+        hit.assert_not_called()
+        self.assertEqual(cache.get(LOCK), 1)
+
+    def assert_refunded_and_unlocked(self):
+        self.assertIsNone(cache.get(LOCK))
+        with self.settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]}):
+            self.assertEqual(self.post().status_code, 200)
+
+    def test_deadline_is_503_and_refunds(self):
+        with self.settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]}):
+            with patch("core.export.monotonic", return_value=float("inf")):
+                response = self.post()
+        self.assertContains(response, "too large", status_code=503)
+        self.assert_refunded_and_unlocked()
+
+    def test_error_is_500_logs_the_type_only_and_refunds(self):
+        with self.settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]}):
+            with patch("core.views.build_export", side_effect=RuntimeError("private detail")):
+                with self.assertLogs("core.views", "ERROR") as logs:
+                    response = self.post()
+        self.assertEqual(response.status_code, 500)
+        output = "".join(logs.output)
+        self.assertIn("RuntimeError", output)
+        self.assertNotIn("private detail", output)
+        self.assertIsNone(logs.records[0].exc_info)
+        self.assert_refunded_and_unlocked()
+
+    def test_linked_from_profile_and_deletion_pages(self):
+        for name in ("profile_management", "account_delete"):
+            with self.subTest(page=name):
+                self.assertContains(self.client.get(reverse(name)), f'href="{URL}"')

@@ -3,12 +3,14 @@ from itertools import groupby
 import json
 import logging
 import re
+import tempfile
+from time import monotonic
 import pytz
 from django.shortcuts import render, redirect
 from django.core.cache import cache
 from django.db import connection
 from django_countries import countries
-from django.http import HttpResponse, HttpResponseNotAllowed
+from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
 from activities.models import LiftRide, Lap, PisteRide
 from osm.models import SkiArea, Aerialway, LiftFilterConfig
 from cost.forms import SeasonPassAPIForm
@@ -37,8 +39,10 @@ from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 from allauth.socialaccount.models import SocialAccount, SocialToken
 
+from .export import EXPORT_SECONDS, ExportTooLarge, build_export
 from .forms import UserDeleteForm, UserProfileForm, timezone_names
 from .models import UserProfile
+from .ratelimit import hit, refund, wait_text
 from .unsubscribe import read_token
 
 logger = logging.getLogger(__name__)
@@ -209,6 +213,53 @@ def strava_unlink_view(request):
     sa.delete()
     messages.success(request, "Strava has been unlinked.")
     return redirect("strava-connection")
+
+
+EXPORT_LOCK_KEY = "zz-lock:data_export"  # "zz-": culled last, see core/ratelimit.py
+EXPORT_LOCK_SECONDS = 60  # outlives a worker that gunicorn kills, so the lock cannot stick
+
+
+def _export_page(request, error=None, status=200):
+    return render(request, "account/data_export.html", {"error": error}, status=status)
+
+
+@login_required
+@require_http_methods(["GET", "HEAD", "POST"])
+def data_export(request):
+    """Download all of the signed-in user's data as a ZIP, built within the request."""
+    if request.method != "POST":
+        return _export_page(request)
+    # One export at a time, so that the other web worker stays free
+    if not cache.add(EXPORT_LOCK_KEY, 1, EXPORT_LOCK_SECONDS):
+        return _export_page(request, "Another export is running. Please try again in a minute.", 429)
+    try:
+        allowance = hit("data_export", request.user)
+        if not allowance.allowed:
+            return _export_page(request, f"You can export again in {wait_text(allowance)}.", 429)
+        archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+        try:
+            build_export(request.user, archive, monotonic() + EXPORT_SECONDS)
+        except ExportTooLarge:
+            archive.close()
+            refund(allowance)
+            return _export_page(request, "Your export is too large to build here. Please contact us.", 503)
+        except Exception as exc:
+            archive.close()
+            refund(allowance)
+            # Type only: exception texts can carry personal data
+            logger.error("Data export failed for user %s: %s", request.user.id, type(exc).__name__)
+            return _export_page(request, "The export failed. Please try again.", 500)
+        archive.seek(0)
+        response = FileResponse(
+            archive,
+            as_attachment=True,
+            filename=f"slopelog-export-{datetime.now(pytz.utc):%Y-%m-%d}.zip",
+            content_type="application/zip",
+        )
+        response["Cache-Control"] = "no-store"
+        return response
+    finally:
+        cache.delete(EXPORT_LOCK_KEY)
 
 
 def privacy_policy(request):
