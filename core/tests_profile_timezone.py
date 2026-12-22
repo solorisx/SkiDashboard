@@ -1,12 +1,13 @@
 """The profile time zone can be set, and changing it or the season start refreshes what depends on them."""
 
+import re
 from datetime import date, datetime, timedelta
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 
 from activities.models import Activity, Trip
@@ -190,3 +191,147 @@ class ProfileSaveRefreshTests(ProfileTestCase):
             list(Trip.objects.filter(user=self.user).values_list("start_date", "end_date")),
             [(date(2026, 1, 11), date(2026, 1, 13))],
         )
+
+
+class DetectTimezoneTests(ProfileTestCase):
+    def setUp(self):
+        super().setUp()
+        self.set_profile(profile_confirmed=False)
+        self.client.force_login(self.user)
+        delay = mock.patch("cost.tasks.recompute_activity_costs.delay")
+        self.delay = delay.start()
+        self.addCleanup(delay.stop)
+        cluster = mock.patch("core.views.cluster_activities_into_trips")
+        self.cluster = cluster.start()
+        self.addCleanup(cluster.stop)
+        self.version = completeness_cache.user_version(self.user.id)
+
+    def set_profile(self, **values):
+        UserProfile.objects.filter(pk=self.profile.pk).update(**values)
+
+    def post(self, body, client=None, **extra):
+        with self.captureOnCommitCallbacks(execute=True):
+            return (client or self.client).post(
+                reverse("detect_timezone"), body, content_type="application/json", **extra
+            )
+
+    def assert_unchanged(self, expected="UTC"):
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.timezone, expected)
+        self.assertEqual(completeness_cache.user_version(self.user.id), self.version)
+        self.cluster.assert_not_called()
+        self.delay.assert_not_called()
+
+    def test_stores_the_zone_and_refreshes_once(self):
+        response = self.post({"timezone": "Europe/Zurich"})
+
+        self.assertEqual(response.json(), {"updated": True})
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.timezone, "Europe/Zurich")
+        self.assertFalse(self.profile.profile_confirmed)
+        self.assertNotEqual(completeness_cache.user_version(self.user.id), self.version)
+        self.cluster.assert_called_once_with(self.user)
+        self.delay.assert_called_once_with(self.user.id)
+
+    def test_a_confirmed_profile_is_left_alone(self):
+        self.set_profile(profile_confirmed=True)
+
+        response = self.post({"timezone": "Europe/Zurich"})
+
+        self.assertEqual(response.json(), {"updated": False})
+        self.assert_unchanged()
+
+    def test_a_zone_already_set_is_left_alone(self):
+        self.set_profile(timezone="Asia/Tokyo")
+
+        response = self.post({"timezone": "Europe/Zurich"})
+
+        self.assertEqual(response.json(), {"updated": False})
+        self.assert_unchanged("Asia/Tokyo")
+
+    def test_rejects_bad_input(self):
+        bodies = (
+            {"timezone": "Mars/Olympus"},
+            {"timezone": "EST"},
+            {"timezone": ["Europe/Zurich"]},
+            {"timezone": None},
+            {},
+            "[]",
+            '"Europe/Zurich"',
+            "not json",
+            b"\xff",
+        )
+        for body in bodies:
+            with self.subTest(body=body):
+                self.assertEqual(self.post(body).status_code, 400)
+                self.assert_unchanged()
+
+    def test_rejects_utc_aliases(self):
+        for zone in ("UTC", "Etc/UTC", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "UCT", "Universal", "Zulu"):
+            with self.subTest(zone=zone):
+                self.assertEqual(self.post({"timezone": zone}).status_code, 400)
+                self.assert_unchanged()
+
+    def test_get_is_not_allowed(self):
+        self.assertEqual(self.client.get(reverse("detect_timezone")).status_code, 405)
+
+    def test_anonymous_users_are_not_served(self):
+        self.client.logout()
+
+        response = self.post({"timezone": "Europe/Zurich"})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("account_login"), response["Location"])
+        self.assert_unchanged()
+
+    def test_requires_a_csrf_token(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+
+        self.assertEqual(self.post({"timezone": "Europe/Zurich"}, client=client).status_code, 403)
+        self.assert_unchanged()
+
+    def test_accepts_the_token_from_the_dashboard(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        page = client.get(reverse("home")).content.decode()
+        token = re.search(r'data-csrf="([^"]+)"', page).group(1)
+
+        response = self.post({"timezone": "Europe/Zurich"}, client=client, HTTP_X_CSRFTOKEN=token)
+
+        self.assertEqual(response.json(), {"updated": True})
+
+    def test_only_the_requesting_users_profile_changes(self):
+        other = User.objects.create_user("other", "other@example.com", "pw")
+        other_profile = UserProfile.objects.create(user=other)
+
+        self.post({"timezone": "Europe/Zurich", "user": other.id, "user_id": other.id})
+
+        other_profile.refresh_from_db()
+        self.assertEqual(other_profile.timezone, "UTC")
+
+
+class DashboardDetectionTests(ProfileTestCase):
+    SCRIPT = "js/pages/home-timezone.js"
+
+    def get(self, **values):
+        UserProfile.objects.filter(pk=self.profile.pk).update(**values)
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_unconfirmed_utc_profile_detects_the_zone(self):
+        response = self.get(profile_confirmed=False)
+
+        self.assertContains(response, f'data-detect-timezone-url="{reverse("detect_timezone")}"')
+        self.assertContains(response, "data-csrf=")
+        self.assertContains(response, self.SCRIPT)
+
+    def test_no_detection_otherwise(self):
+        for values in ({"profile_confirmed": True}, {"profile_confirmed": False, "timezone": "Europe/Zurich"}):
+            with self.subTest(**values):
+                response = self.get(**values)
+
+                self.assertNotContains(response, "data-detect-timezone-url")
+                self.assertNotContains(response, self.SCRIPT)

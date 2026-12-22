@@ -24,7 +24,7 @@
     </div>
 
     {% if not user.userprofile.profile_confirmed %}
-    <div class="highlight-card mb-4">
+    <div class="highlight-card mb-4"{% if user.userprofile.timezone == "UTC" %} data-detect-timezone-url="{% url 'detect_timezone' %}" data-csrf="{{ csrf_token }}"{% endif %}>
         <h2 class="dash-section-title mb-2">Finish setting up</h2>
         <p class="text-muted">Check your season start, time zone, lift types and email preferences.</p>
         <a href="{% url 'profile_management' %}" class="btn btn-primary rounded-pill px-4">Open settings</a>
@@ -290,6 +290,9 @@
 
 {% block extra_scripts %}
 <script src="{% static 'js/chart-theme.js' %}"></script>
+{% if not user.userprofile.profile_confirmed and user.userprofile.timezone == "UTC" %}
+<script src="{% static 'js/pages/home-timezone.js' %}" defer></script>
+{% endif %}
 <script>
 const weeklyCurrentData = {{ weekly_current|json_js }};
 const weeklyPriorData   = {{ weekly_prior|json_js }};
