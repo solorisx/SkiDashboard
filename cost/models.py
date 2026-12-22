@@ -183,19 +183,17 @@ class SeasonPass(models.Model):
             return f"Season Pass (No Ski Area) ({self.valid_from} to {self.valid_until})"
 
     def clean(self):
-        if self.skiarea and self.skiarea_network:
-            raise ValidationError("A season pass must be for either a ski area or a ski area network, not both")
-        # if self.valid_from > self.valid_until:
-        #     raise ValidationError('valid_from must be before valid_until')
-        # if self.price < 0:
-        #     raise ValidationError('price must be positive')
-        # if SeasonPass.objects.filter(
-        #     skiarea=self.skiarea,
-        #     ).filter(
-        #         Q(valid_until__gte=self.valid_from, valid_until__lte=self.valid_until) |  # Overlaps with valid_to
-        #         Q(valid_from__lte=self.valid_until, valid_from__gte=self.valid_from)  # Overlaps with valid_from
-        #     ).exclude(pk=self.pk).exists():
-        #     raise ValidationError('A season pass for this ski area and date range already exists')
+        # Django also calls clean() when a field failed validation, so any value may be missing here.
+        errors = {}
+        if (self.skiarea_id is None) == (self.skiarea_network_id is None):
+            message = "Choose either a ski area or a ski area network."
+            errors["skiarea"] = errors["skiarea_network"] = message
+        if self.valid_from and self.valid_until and self.valid_from > self.valid_until:
+            errors["valid_until"] = "Valid until must not be before valid from."
+        if self.price is not None and self.price.amount < 0:
+            errors["price"] = "The price must not be negative."
+        if errors:
+            raise ValidationError(errors)
         super().clean()
 
 

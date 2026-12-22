@@ -3,6 +3,7 @@ from djmoney.forms.fields import MoneyField as MoneyFormField
 from djmoney.forms.widgets import MoneyWidget
 from dal import autocomplete
 from activities.models import Activity
+from cost.models import SeasonPass
 from osm.models import SkiArea
 import datetime
 
@@ -14,6 +15,14 @@ class CostForm(forms.ModelForm):
     class Meta:
         model = Activity
         fields = ["cost"]
+
+
+class SeasonPassAPIForm(forms.ModelForm):
+    """Validates the JSON sent by the cost page. The price comes as ``price_0`` (amount) and ``price_1`` (currency)."""
+
+    class Meta:
+        model = SeasonPass
+        fields = ["skiarea", "skiarea_network", "valid_from", "valid_until", "price"]
 
 
 class SeasonPassForm(forms.Form):

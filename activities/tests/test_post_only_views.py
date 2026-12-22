@@ -118,7 +118,7 @@ class PostWorksTests(PostOnlyViewsBase):
     def test_delete_season_pass(self):
         self.client.force_login(self.user)
         resp = self.client.post(f"/cost/delete_season_pass/{self.season_pass.id}/")
-        self.assertRedirects(resp, "/home/", fetch_redirect_response=False)
+        self.assertRedirects(resp, "/cost/home/", fetch_redirect_response=False)
         self.assertFalse(SeasonPass.objects.filter(id=self.season_pass.id).exists())
 
     def test_reprocess_activity(self):
