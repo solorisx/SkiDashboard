@@ -3,11 +3,13 @@ import gzip
 import shutil
 import os
 import logging
+import tempfile
 
 from osm.osm_interface import OSM_USER_AGENT
 
 # (connect, read): the read timeout applies between chunks, so long downloads are not cut off.
 DOWNLOAD_TIMEOUT = (10, 120)
+DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
@@ -17,7 +19,6 @@ def load_osm():
     url = "https://www.opensnowmap.org/download/planet_pistes.osm.gz"
     state_url = "https://www.opensnowmap.org/download/planet_pistes-state.txt"
     dest = "planet_pistes-osmium.osm"
-    dest_compressed = "planet_pistes.osm.gz"
     dest_state = "planet_pistes-state.txt"
     updated = False
 
@@ -49,16 +50,20 @@ def load_osm():
             # Download the OSM file
             response = requests.get(url, headers=headers, stream=True, timeout=DOWNLOAD_TIMEOUT)
             if response.status_code == 200:
-                with open(dest_compressed, "wb") as f:
-                    f.write(response.content)
+                # Work next to the target and swap at the end, so that a failure leaves the old file in place
+                with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(dest))) as directory:
+                    compressed = os.path.join(directory, "download.gz")
+                    extracted = os.path.join(directory, "extracted.osm")
+                    with open(compressed, "wb") as f:
+                        for chunk in response.iter_content(DOWNLOAD_CHUNK_SIZE):
+                            f.write(chunk)
 
-                # Extract the compressed file
-                with gzip.open(dest_compressed, "rb") as f_in:
-                    with open(dest, "wb") as f_out:
-                        shutil.copyfileobj(f_in, f_out)
+                    # Extract the compressed file
+                    with gzip.open(compressed, "rb") as f_in:
+                        with open(extracted, "wb") as f_out:
+                            shutil.copyfileobj(f_in, f_out)
 
-                # Remove the compressed file
-                os.remove(dest_compressed)
+                    os.replace(extracted, dest)
 
                 # Save the new state file
                 with open(dest_state, "w") as f:
