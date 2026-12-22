@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import timedelta, datetime
 from typing import Dict, List, Optional, Tuple, Any
 import polyline
+from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
 import pytz
 import re
@@ -160,6 +161,8 @@ class ProfileManager:
                 from_email=ActivityParserConfig.FROM_EMAIL,
                 recipient_list=[ActivityParserConfig.ADMIN_EMAIL],
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Failed to send email notification: {e}", exc_info=True, stack_info=True)
 
@@ -183,6 +186,8 @@ class ProfileManager:
                         "max_time": stats["max_time"],
                     },
                 )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Failed to persist profiling stats: {e}", exc_info=True, stack_info=True)
 
@@ -783,6 +788,8 @@ class ActivityParser:
         for station in station_path:
             try:
                 logger.debug(station.get_osm_url())
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as e:
                 logger.debug(f"Could not get OSM URL for station {station}: {e}")
 
@@ -1475,6 +1482,8 @@ class ActivityParser:
 
             return min(coverage_pct, 100.0)  # Cap at 100%
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.warning(f"Error calculating coverage for piste {piste.id}: {e}")
             return 0.0
@@ -1782,6 +1791,8 @@ class ActivityParser:
 
                 if ski_area:
                     completeness_data = calculate_activity_completeness(activity_instance)
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as e:
                 logger.warning(f"Could not get completeness data for activity {activity_instance.id}: {e}")
 
@@ -1879,6 +1890,8 @@ Unsubscribe: {context['unsubscribe_url']}
             logger.warning(f"No profile found for user {activity_instance.user_id}")
             self.profiler.end_operation("send_activity_summary_email")
             return False
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             # Type and frames only: a mail error's text can quote the address or the unsubscribe link
             logger.error(

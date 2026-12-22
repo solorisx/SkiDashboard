@@ -595,24 +595,27 @@ def parse_osm_file(file_path, scope):
         f"OSM file has {len(handler.nodes) if handler.nodes is not None else 'N/A'} nodes, {len(handler.ways) if handler.ways is not None else 'N/A'} ways, {len(handler.relations) if handler.relations is not None else 'N/A'} relations, {len(handler.areas) if handler.areas is not None else 'N/A'} areas"
     )
 
-    # Process and save or update nodes
-    if scope[0]:
-        process_nodes(handler)
+    try:
+        # Process and save or update nodes
+        if scope[0]:
+            process_nodes(handler)
 
-    # Process and save or update ways, aerialways, and pistes
-    if scope[1]:
-        process_ways(handler)
-        delete_orphan_nodes_batch()
+        # Process and save or update ways, aerialways, and pistes
+        if scope[1]:
+            process_ways(handler)
+            delete_orphan_nodes_batch()
 
-    # Process and save or update ski areas
-    if scope[2]:
-        process_relations(handler)
+        # Process and save or update ski areas
+        if scope[2]:
+            process_relations(handler)
 
-    if scope[3]:
-        process_areas(handler)
-
-    if scope[1]:
-        topology.bump()
+        if scope[3]:
+            process_areas(handler)
+    finally:
+        # Node and way changes can move stations or lifts, so cached lift graphs are stale. Bump once here so a
+        # failure after earlier steps have committed still invalidates them.
+        if scope[0] or scope[1]:
+            topology.bump()
 
     total_duration = time.time() - start_time
     logger.info(f"Finished parsing OSM file: {file_path} in {total_duration:.4f} seconds")

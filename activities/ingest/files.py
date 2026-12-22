@@ -9,6 +9,7 @@ import hashlib
 import logging
 import math
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
@@ -55,6 +56,13 @@ MSG_NO_ELEVATION = "The file contains no elevation data."
 
 class FileParseError(ValueError):
     """An uploaded file could not be turned into a Track. The message is safe to show to the user."""
+
+
+def gunzip_capped(data: bytes) -> Optional[bytes]:
+    """Decompress a stored file without ever holding more than the file limit. None if incomplete or too big."""
+    decompressor = zlib.decompressobj(wbits=31)
+    raw = decompressor.decompress(data, MAX_FILE_BYTES + 1)
+    return raw if decompressor.eof and len(raw) <= MAX_FILE_BYTES else None
 
 
 def _local(tag: str) -> str:
