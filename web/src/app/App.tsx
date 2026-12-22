@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { Outlet } from "react-router";
+import { Outlet, ScrollRestoration } from "react-router";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { t } from "../messages";
-
-const action = "inline-flex min-h-11 items-center rounded-lg bg-btn-primary-bg px-4 font-semibold text-on-primary";
+import { action, Heading, Loading, message } from "./ui";
 
 /** Loads the user once, applies the theme, then shows the screen. */
 export function App() {
@@ -18,13 +17,22 @@ export function App() {
     if (theme) document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
-  if (me.data) return <Outlet />;
+  if (me.data) {
+    return (
+      <>
+        <ScrollRestoration />
+        <Outlet />
+      </>
+    );
+  }
   const status = me.error instanceof ApiError ? me.error.status : 0;
-  if (me.isPending || status === 401) return <output>{t("app.loading")}</output>;
+  if (me.isPending || status === 401) return <Loading />;
   if (status === 404) {
     return (
       <main className="p-4">
-        <p>{t("app.unavailable")}</p>
+        <Heading title={t("app.unavailable")} className={message}>
+          {t("app.unavailable")}
+        </Heading>
         <a className={action} href="/home/">
           {t("app.oldApp")}
         </a>
@@ -33,7 +41,9 @@ export function App() {
   }
   return (
     <main className="p-4" role="alert">
-      <p>{t("app.error")}</p>
+      <Heading title={t("app.error")} className={message}>
+        {t("app.error")}
+      </Heading>
       <button type="button" className={action} onClick={() => void me.refetch()}>
         {t("app.retry")}
       </button>

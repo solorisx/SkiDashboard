@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -10,8 +10,38 @@ import { routes } from "./routes";
 
 const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false } };
 
+const row = {
+  id: 7,
+  date: "2026-01-10",
+  season: "2025-2026",
+  area: { id: 3, name: "Fictive Peak" },
+  processed: true,
+  lift_rides: 0,
+  new: { lifts: 0, pistes: 0 },
+};
+const day = {
+  ...row,
+  time_zone: "Europe/Zurich",
+  started_at: "2026-01-10T08:00:00Z",
+  ended_at: "2026-01-10T14:30:00Z",
+  other_areas: [],
+  new_in_season: { lifts: 0, pistes: 0 },
+  descent: null,
+  runs: [],
+  badges: [],
+  season_pass: null,
+  corrected: false,
+  strava_url: null,
+  uncovered_start: null,
+};
+
 function show(status: number, body: unknown, path = "/") {
-  vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/v1/days") return Response.json({ items: [row], count: 1 });
+    if (pathname === "/api/v1/days/7") return Response.json(day);
+    return Response.json(body, { status });
+  });
   render(
     <QueryClientProvider client={createQueryClient()}>
       <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
@@ -19,18 +49,36 @@ function show(status: number, body: unknown, path = "/") {
   );
 }
 
-beforeEach(() => document.documentElement.classList.remove("dark"));
+beforeEach(() => {
+  document.documentElement.classList.remove("dark");
+  // jsdom has no scrolling
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+});
 afterEach(cleanup);
 
 test("shows the user and follows the profile theme", async () => {
   show(200, me);
-  expect(await screen.findByText(t("home.signedInAs", { name: "Lea" }))).toBeDefined();
+  expect(await screen.findByRole("heading", { name: t("days.title") })).toBeDefined();
   expect(document.documentElement.classList.contains("dark")).toBe(true);
+});
+
+test("a day in the list opens its page, at the top and with the focus on its heading", async () => {
+  show(200, me);
+  fireEvent.click(await screen.findByRole("link", { name: /Fictive Peak/ }));
+  const heading = await screen.findByRole("heading", { level: 1, name: t("day.noRides") });
+  await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+  expect(window.scrollTo).toHaveBeenLastCalledWith(0, 0);
+  expect(document.title).toBe("10 Jan 2026 · Fictive Peak – Slopelog");
+});
+
+test("the address of a day opens its page", async () => {
+  show(200, me, "/days/7");
+  expect(await screen.findByRole("heading", { level: 1, name: t("day.noRides") })).toBeDefined();
 });
 
 test("an unknown path shows the not-found page", async () => {
   show(200, me, "/nope");
-  expect(await screen.findByText(t("app.notFound"))).toBeDefined();
+  expect(await screen.findByRole("heading", { level: 1, name: t("app.notFound") })).toBeDefined();
 });
 
 test("a 404 from the API links to the current app", async () => {
