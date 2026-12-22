@@ -12,13 +12,13 @@ import os
 import warnings
 from collections import Counter
 from datetime import date
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import requests
 from celery.app.task import Task
-from django.conf import settings
 from django.core import mail
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -27,6 +27,7 @@ from django.test import override_settings
 from activities.activity_parser import ActivityParser
 from activities.models import Activity, ActivityPisteSegment, ActivitySource, Lap, LiftRide, PisteRide
 from activities.reprocess import NO_STORED_FILE, load_stored_track, reprocess_provider
+from activities.strava_cache import cache_path, is_inside_project, load_payload
 from osm.models import Aerialway, Piste
 
 COUNTS = ("laps", "lift_rides", "piste_rides", "segments")
@@ -105,7 +106,20 @@ def capture(activity_id):
     }
 
 
-def compare(activity_id, baseline):
+def _reparse_file(activity, track):
+    ActivityParser().process_track(activity.user, track, activity=activity, final=False, notify=False)
+
+
+def _reparse_strava(activity, detail, streams, laps):
+    """What ``sync_strava_activity(update=True)`` does with these three, without badges, write-back or email."""
+    parser = ActivityParser()
+    instance, created = parser._process_strava_activity(
+        detail, streams, laps, activity.user, activity.strava_id, update=True
+    )
+    parser._finalize_activity_processing(instance, streams, created, final=False, write_back=False)
+
+
+def compare(activity_id, baseline, strava_cache=None):
     """Reprocess one activity, roll everything back and return its result.
 
     ``baseline`` maps activity ids to figures and replaces the stored figures as the reference; None without one.
@@ -120,18 +134,28 @@ def compare(activity_id, baseline):
         if provider is None:
             result["reason"] = "no_source"
             return result
-        attached = provider == ActivitySource.Provider.STRAVA
-        kind = "attached_file" if attached else "upload"
-
-        track, reason = load_stored_track(activity, canonical_only=not attached)
-        if track is None:
-            result["reason"] = "strava_no_local_track" if attached and reason == NO_STORED_FILE else reason
-            return result
-        result["track"] = kind
+        cached = None
+        if strava_cache and provider == ActivitySource.Provider.STRAVA and activity.strava_id:
+            cached = cache_path(strava_cache, activity.strava_id)
+        if cached is not None and cached.exists():
+            result["track"] = "strava_cache"
+            detail, streams, laps = load_payload(cached)
+            if not detail.type == "AlpineSki":
+                result["reason"] = "not_alpine_ski"
+                return result
+            reparse = partial(_reparse_strava, activity, detail, streams, laps)
+        else:
+            attached = provider == ActivitySource.Provider.STRAVA
+            track, reason = load_stored_track(activity, canonical_only=not attached)
+            if track is None:
+                result["reason"] = "strava_no_local_track" if attached and reason == NO_STORED_FILE else reason
+                return result
+            result["track"] = "attached_file" if attached else "upload"
+            reparse = partial(_reparse_file, activity, track)
 
         with transaction.atomic():
             reference = capture(activity_id) if baseline is None else baseline.get(activity_id)
-            ActivityParser().process_track(activity.user, track, activity=activity, final=False, notify=False)
+            reparse()
             new = capture(activity_id)
             transaction.set_rollback(True)
         result.update(status="ok", ref=reference, new=new)
@@ -273,8 +297,7 @@ def output_paths(output):
     if base.suffix in (".csv", ".json"):
         base = base.with_suffix("")
     paths = [Path(f"{base}{suffix}").resolve() for suffix in (".csv", ".json")]
-    project = Path(settings.BASE_DIR).resolve()
-    if any(path.is_relative_to(project) for path in paths):
+    if any(is_inside_project(path) for path in paths):
         raise CommandError("The output holds personal data: choose a path outside the project directory")
     return paths
 
@@ -300,12 +323,16 @@ class Command(BaseCommand):
         parser.add_argument("--source", choices=["strava", "upload"], help="Only activities reprocessed from this")
         parser.add_argument("--limit", type=int, help="Only the first N activities by id")
         parser.add_argument("--baseline", help="CSV of an earlier run to compare against, instead of stored figures")
+        parser.add_argument("--strava-cache", help="Directory written by fetch_strava_tracks, for Strava days")
 
     def handle(self, *args, **options):
         csv_path, json_path = output_paths(options["output"])
         if options["limit"] is not None and options["limit"] < 1:
             raise CommandError("--limit must be at least 1")
         baseline = read_baseline(options["baseline"]) if options["baseline"] else None
+        strava_cache = options["strava_cache"]
+        if strava_cache and not Path(strava_cache).is_dir():
+            raise CommandError("--strava-cache is not a directory")
         ids = self.select(options)
         filters = {
             "user": options["user"] is not None,
@@ -313,6 +340,7 @@ class Command(BaseCommand):
             "source": options["source"],
             "limit": options["limit"],
             "baseline": baseline is not None,
+            "strava_cache": bool(strava_cache),
         }
 
         results = []
@@ -322,7 +350,7 @@ class Command(BaseCommand):
             writer.writeheader()
             for number, activity_id in enumerate(ids, 1):
                 with _isolated():
-                    result = compare(activity_id, baseline)
+                    result = compare(activity_id, baseline, strava_cache)
                 results.append(result)
                 writer.writerow(to_row(result))
                 csv_file.flush()
