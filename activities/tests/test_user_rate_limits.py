@@ -3,6 +3,7 @@
 import inspect
 from datetime import datetime
 from datetime import timezone as dt_timezone
+from io import BytesIO
 from unittest import mock
 
 from allauth.socialaccount.models import SocialAccount
@@ -466,3 +467,103 @@ class CompletenessReloadTests(ViewBase):
         self.client.force_login(self.staff)
         for _ in range(10):
             self.assertEqual(self.client.get(self.piste_url, **self.AJAX).status_code, 200)
+
+
+class ShareImageTests(ViewBase):
+    SEASON = "2025-2026"
+    GENERATORS = {
+        "activity_image": "activities.utils.image_generator.generate_activity_share_image_bytes",
+        "season_image": "activities.utils.image_generator.generate_season_share_image_bytes",
+    }
+    ERROR_BODY = b"Error generating share image. Please try again later."
+
+    def setUp(self):
+        super().setUp()
+        for name, target in self.GENERATORS.items():
+            patcher = mock.patch(target, side_effect=lambda *args, **kwargs: BytesIO(b"png"))
+            self.mocks[name] = patcher.start()
+            self.addCleanup(patcher.stop)
+        self.activity = make_activity(self.user, WHEN, 4001)
+
+    def activity_image(self, activity=None):
+        return self.client.get(reverse("generate_share_image", args=[(activity or self.activity).id]))
+
+    def season_image(self):
+        return self.client.get(reverse("generate_season_share_image", args=[self.SEASON]))
+
+    def use_up_allowance(self):
+        for _ in range(10):
+            self.assertEqual(self.activity_image().status_code, 200)
+
+    def assert_denied(self, response):
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response["Content-Type"], "text/plain")
+        self.assertEqual(response["Retry-After"], str(7 * 60))
+        self.assertEqual(response.content, b"Too many requests. Please try again in about 7 minutes.")
+
+    def test_eleventh_activity_image_is_refused_without_rendering(self):
+        self.use_up_allowance()
+        self.assert_denied(self.activity_image())
+        self.assertEqual(self.mocks["activity_image"].call_count, 10)
+
+    def test_next_window_is_allowed_again(self):
+        self.use_up_allowance()
+        self.at(WINDOW)
+        self.assertEqual(self.activity_image().status_code, 200)
+
+    def test_both_views_share_the_counter(self):
+        for _ in range(5):
+            self.assertEqual(self.activity_image().status_code, 200)
+            self.assertEqual(self.season_image().status_code, 200)
+        self.assert_denied(self.activity_image())
+        self.assert_denied(self.season_image())
+        self.assertEqual(self.mocks["activity_image"].call_count, 5)
+        self.assertEqual(self.mocks["season_image"].call_count, 5)
+
+    def test_denied_season_request_runs_no_aggregate(self):
+        self.use_up_allowance()
+        with mock.patch("activities.views.insights.get_user_activities_base_query") as base_query:
+            self.assert_denied(self.season_image())
+        base_query.assert_not_called()
+        self.mocks["season_image"].assert_not_called()
+
+    def test_generator_error_returns_500_refunds_and_logs_only_the_type(self):
+        cases = [
+            ("activity_image", self.activity_image, "activities.views.activity"),
+            ("season_image", self.season_image, "activities.views.insights"),
+        ]
+        for name, request, logger_name in cases:
+            with self.subTest(name):
+                self.mocks[name].side_effect = ValueError("secret detail")
+                with self.assertLogs(logger_name, level="ERROR") as logs:
+                    response = request()
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.content, self.ERROR_BODY)
+                self.assertIn("ValueError", logs.output[0])
+                self.assertNotIn("secret detail", "".join(logs.output))
+                self.assertIsNone(cache.get(rl_key("share_image", self.user, WINDOW)))
+                self.assertIsNone(cache.get(rl_key("share_image", self.user, DAY)))
+
+    def test_requests_that_render_nothing_use_no_allowance(self):
+        other = User.objects.create_user("other", "other@example.com", "pw")
+        foreign = make_activity(other, WHEN, 4002)
+        self.assertEqual(self.activity_image(foreign).status_code, 404)
+        self.assertEqual(self.client.get(reverse("generate_season_share_image", args=["2025-2030"])).status_code, 404)
+        self.assertIsNone(cache.get(rl_key("share_image", self.user, WINDOW)))
+
+    def test_other_users_are_unaffected(self):
+        self.use_up_allowance()
+        other = User.objects.create_user("other", "other@example.com", "pw")
+        UserProfile.objects.create(user=other, profile_confirmed=True, is_premium=True)
+        SocialAccount.objects.create(user=other, provider="strava", uid="strava-other")
+        activity = make_activity(other, WHEN, 4003)
+        self.client.force_login(other)
+        self.assertEqual(self.activity_image(activity).status_code, 200)
+        self.assertEqual(self.season_image().status_code, 200)
+
+    def test_staff_are_not_throttled(self):
+        self.client.force_login(self.staff)
+        activity = make_activity(self.staff, WHEN, 4004)
+        for _ in range(12):
+            self.assertEqual(self.activity_image(activity).status_code, 200)
+            self.assertEqual(self.season_image().status_code, 200)

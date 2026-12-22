@@ -275,6 +275,7 @@ USER_ACTION_RATE_LIMITS = {
     "strava_description": [(10, 3600), (30, 86400)],
     "completeness_reload": [(6, 600)],
     "file_upload": [(20, 3600), (60, 86400)],
+    "share_image": [(10, 600), (50, 86400)],
 }
 
 

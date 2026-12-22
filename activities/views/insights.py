@@ -20,6 +20,7 @@ from core.premium import (
     premium_required,
     premium_season_required,
 )
+from core.ratelimit import hit, refund, wait_text
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +250,14 @@ def generate_season_share_image_view(request, season):
     if not is_valid_season_label(season):
         raise Http404("Invalid season")
 
+    limit = hit("share_image", request.user)
+    if not limit.allowed:
+        response = HttpResponse(
+            f"Too many requests. Please try again in {wait_text(limit)}.", content_type="text/plain", status=429
+        )
+        response["Retry-After"] = str(limit.retry_after)
+        return response
+
     season_start, season_end = parse_season_string(season, user=request.user)
     filter_query = get_filter_query(request, season)
     activities = get_user_activities_base_query(request.user).filter(filter_query)
@@ -298,17 +307,22 @@ def generate_season_share_image_view(request, season):
         for (year, month), descent in sorted(descent_by_month.items())
     ]
 
-    img_bytes = generate_season_share_image_bytes(
-        season_label=season,
-        season_start=season_start,
-        season_end=season_end,
-        stats=stats,
-        top_ski_areas=top_ski_areas,
-        best_activity=best_activity,
-        badges_by_rarity=badges_by_rarity,
-        total_badge_count=total_badge_count,
-        monthly_stats=monthly_stats,
-    )
+    try:
+        img_bytes = generate_season_share_image_bytes(
+            season_label=season,
+            season_start=season_start,
+            season_end=season_end,
+            stats=stats,
+            top_ski_areas=top_ski_areas,
+            best_activity=best_activity,
+            badges_by_rarity=badges_by_rarity,
+            total_badge_count=total_badge_count,
+            monthly_stats=monthly_stats,
+        )
+    except Exception as e:
+        refund(limit)
+        logger.error(f"Error generating season share image for user {request.user.id}: {type(e).__name__}")
+        return HttpResponse("Error generating share image. Please try again later.", status=500)
 
     filename = f"slopelog_season_{season}_summary.png"
     response = HttpResponse(img_bytes.read(), content_type="image/png")
