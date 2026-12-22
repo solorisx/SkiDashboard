@@ -16,5 +16,5 @@ The expected files hold **today's** output, bugs included. A change to the parse
 regenerate the files, explain every diff in its PR and update `KNOWN`.
 
 Per lap they record the start and end sample, lift rides and piste rides; per day the totals and the number of
-piste segments. Laps and lift rides are in order. Piste rides are sorted by name within a lap, because the order the
-parser stores them in is the database's row order.
+piste segments. Laps, lift rides and piste rides are in order; piste rides are ordered by their timestamp, the
+first sample of the lap near the piste.

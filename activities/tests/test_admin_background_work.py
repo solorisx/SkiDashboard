@@ -116,6 +116,8 @@ class RecomputeLeavesRidesUntouchedTests(TestCase):
             total_elapsed_time=timedelta(minutes=5),
             total_timer_time=timedelta(minutes=5),
             total_distance=1000,
+            total_ascent=0,
+            total_descent=100,
         )
         aerialway = Aerialway.objects.create(aerialway="chair_lift", geom=track)
         piste = Piste.objects.create(way=Way.objects.create(osm_id=31), piste_type="downhill", geom=track)

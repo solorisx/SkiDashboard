@@ -1,6 +1,6 @@
 {
   "known": [
-    "#162: wide buffer counts pistes that were not skied",
+    "a piste closer than the 50 m buffer counts as ridden beside the one that was skied",
     "#164: descent and ascent include raw altitude noise"
   ],
   "laps": [

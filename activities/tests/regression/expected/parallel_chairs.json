@@ -1,6 +1,6 @@
 {
   "known": [
-    "#162: wide buffer counts pistes that were not skied",
+    "a piste closer than the 50 m buffer counts as ridden beside the one that was skied",
     "#164: descent and ascent include raw altitude noise"
   ],
   "laps": [
@@ -29,8 +29,8 @@
         }
       ],
       "piste_rides": [
-        "Bravo Blue",
-        "Bravo Red"
+        "Bravo Red",
+        "Bravo Blue"
       ]
     },
     {
@@ -44,8 +44,8 @@
         }
       ],
       "piste_rides": [
-        "Bravo Blue",
-        "Bravo Red"
+        "Bravo Red",
+        "Bravo Blue"
       ]
     }
   ],
@@ -53,5 +53,5 @@
   "total_descent": 1430.1,
   "total_ascent": 175.0,
   "avg_speed": 6.44,
-  "segment_count": 12
+  "segment_count": 8
 }
