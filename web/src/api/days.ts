@@ -1,0 +1,30 @@
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+
+import type { components } from "../generated/api";
+import { api } from "./client";
+
+export type DayRow = components["schemas"]["DayRow"];
+export type Day = components["schemas"]["DayOut"];
+
+const PAGE_SIZE = 50;
+
+export const daysQuery = infiniteQueryOptions({
+  queryKey: ["days"],
+  queryFn: async ({ pageParam, signal }) => {
+    const { data } = await api.GET("/api/v1/days", { params: { query: { page: pageParam, page_size: PAGE_SIZE } }, signal });
+    if (!data) throw new Error("Empty response");
+    return data;
+  },
+  initialPageParam: 1,
+  getNextPageParam: (last, _pages, page) => (page * PAGE_SIZE < last.count ? page + 1 : undefined),
+});
+
+export const dayQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["days", id],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/days/{day_id}", { params: { path: { day_id: id } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+  });

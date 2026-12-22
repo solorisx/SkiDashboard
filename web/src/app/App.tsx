@@ -5,8 +5,7 @@ import { Outlet } from "react-router";
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { t } from "../messages";
-
-const action = "inline-flex min-h-11 items-center rounded-lg bg-btn-primary-bg px-4 font-semibold text-on-primary";
+import { action, Loading } from "./ui";
 
 /** Loads the user once, applies the theme, then shows the screen. */
 export function App() {
@@ -20,7 +19,7 @@ export function App() {
 
   if (me.data) return <Outlet />;
   const status = me.error instanceof ApiError ? me.error.status : 0;
-  if (me.isPending || status === 401) return <output>{t("app.loading")}</output>;
+  if (me.isPending || status === 401) return <Loading />;
   if (status === 404) {
     return (
       <main className="p-4">

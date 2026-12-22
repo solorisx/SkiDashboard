@@ -11,7 +11,11 @@ import { routes } from "./routes";
 const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false } };
 
 function show(status: number, body: unknown, path = "/") {
-  vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+  vi.stubGlobal("fetch", async (request: Request) =>
+    request.url.includes("/api/v1/days")
+      ? Response.json({ items: [], count: 0 })
+      : Response.json(body, { status }),
+  );
   render(
     <QueryClientProvider client={createQueryClient()}>
       <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
@@ -24,7 +28,7 @@ afterEach(cleanup);
 
 test("shows the user and follows the profile theme", async () => {
   show(200, me);
-  expect(await screen.findByText(t("home.signedInAs", { name: "Lea" }))).toBeDefined();
+  expect(await screen.findByRole("heading", { name: t("days.title") })).toBeDefined();
   expect(document.documentElement.classList.contains("dark")).toBe(true);
 });
 
