@@ -1,11 +1,18 @@
 """The ways pass of the OSM import: the stored rows, and that they are written in batches."""
 
-from django.test import TestCase
+from unittest import mock
 
+from celery.exceptions import SoftTimeLimitExceeded
+from django.db import connection
+from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
+
+from osm import osm_parser
 from osm.geodesy import line_length_m
-from osm.models import Aerialway, Node, Piste, Station, Way
+from osm.models import Aerialway, Node, Piste, Station, Way, WayNode
 from osm.osm_parser import OSMHandler, process_nodes, process_ways
-from osm.tests_streaming import stored_rows
+from osm.osm_segments import mark_outdated_pistes
+from osm.tests_streaming import ALL, FIXTURE, stored_rows
 
 TIMESTAMPS = {"created_on", "modified_on", "verified_on", "geom_updated_on"}
 STATION = {"aerialway": "station"}
@@ -351,3 +358,111 @@ class StoredRowsTests(TestCase):
         self.assertEqual(pistes(), self.expected_pistes())
         self.assertEqual(Way.objects.count(), len(bad | WAYS))  # the ways themselves are stored
         self.assertFalse(Station.objects.filter(node__osm_id=30).exists())
+
+
+class QueryCountTests(TestCase):
+    """``count`` ways per kind, each with its own nodes, so nothing is shared."""
+
+    def ways(self, count, tags, node_tags=None):
+        nodes, ways = {}, {}
+        for index in range(count):
+            refs = [1000 + 3 * index + offset for offset in range(3)]
+            for ref in refs:
+                nodes[ref] = (7 + ref / 10000, 46.0, {})
+            if node_tags:
+                nodes[refs[0]] = (*nodes[refs[0]][:2], node_tags)
+            ways[100 + index] = (refs, tags)
+        return ways, nodes
+
+    def count_queries(self, ways, nodes):
+        """The queries of process_ways for a first import and for a re-import, which updates every row."""
+        Way.objects.all().delete()
+        Node.objects.all().delete()
+        run_import({}, nodes)
+        counts = []
+        for _ in range(2):
+            handler = OSMHandler((False, True, False, False))
+            handler.ways = [{"osm_id": i, "nodes": refs, "tags": tags} for i, (refs, tags) in ways.items()]
+            with CaptureQueriesContext(connection) as queries:
+                process_ways(handler)
+            counts.append(len(queries))
+        return counts
+
+    def test_pistes(self):
+        few, many = (self.count_queries(*self.ways(count, {"piste:type": "downhill"})) for count in (4, 40))
+
+        self.assertEqual(many, few)
+        self.assertEqual(Piste.objects.filter(geom__isnull=False, length__gt=0).count(), 40)
+
+    def test_lifts_with_station_nodes(self):
+        few, many = (self.count_queries(*self.ways(count, {"aerialway": "gondola"}, BOTTOM)) for count in (4, 40))
+
+        self.assertEqual(many, few)
+        self.assertEqual(Aerialway.objects.filter(bottom_station__isnull=False).count(), 40)
+
+    def test_a_lift_without_station_nodes_adds_a_constant(self):
+        four, five, forty = (self.count_queries(*self.ways(count, {"aerialway": "gondola"})) for count in (4, 5, 40))
+
+        for run in range(2):
+            self.assertEqual(forty[run] - four[run], 36 * (five[run] - four[run]))
+
+    def test_mark_outdated_pistes_reads_the_nodes_of_all_pistes_at_once(self):
+        run_import(*self.ways(40, {"piste:type": "downhill"}))
+        WayNode.objects.filter(way__osm_id__in=[100, 120], sequence=1).delete()
+
+        with CaptureQueriesContext(connection) as queries:
+            marked = mark_outdated_pistes(Piste.objects.all())
+
+        self.assertEqual(marked, 2)
+        self.assertEqual(len([q for q in queries if 'FROM "osm_waynode"' in q["sql"]]), 1)
+        self.assertEqual(
+            set(Piste.objects.filter(geom_updated_on=None).values_list("way__osm_id", flat=True)), {100, 120}
+        )
+
+
+class SoftTimeLimitTests(TestCase):
+    """The per-item error handling must not swallow the soft time limit of the import task."""
+
+    def test_raised_while_writing_a_batch_and_while_retrying_way_by_way(self):
+        ways = {PISTE: WAYS[PISTE]}
+        for effects in ([SoftTimeLimitExceeded()], [ValueError(), SoftTimeLimitExceeded()]):
+            with self.subTest(effects=effects):
+                with mock.patch.object(osm_parser, "_write_pistes", side_effect=effects) as write:
+                    with self.assertRaises(SoftTimeLimitExceeded):
+                        run_import(ways)
+                self.assertEqual(write.call_count, len(effects))
+
+    def test_raised_in_every_pass(self):
+        targets = {
+            "nodes": (Node.objects, "bulk_create"),
+            "ways": (Way.objects, "bulk_create"),
+            "relations": (osm_parser.SkiArea.objects, "update_or_create"),
+            "areas": (osm_parser.SkiAreaBoundary.objects, "update_or_create"),
+        }
+        for index, (kind, target) in enumerate(targets.items()):
+            with self.subTest(kind=kind), mock.patch.object(*target, side_effect=SoftTimeLimitExceeded):
+                with self.assertRaises(SoftTimeLimitExceeded):
+                    osm_parser.parse_osm_file(FIXTURE, tuple(position == index for position in range(4)))
+
+    def test_deadline_is_checked_before_and_after_the_orphan_nodes_are_deleted(self):
+        events = []
+
+        def progress(kind, count):
+            events.append(kind)
+            if "orphans" in events:
+                raise SoftTimeLimitExceeded
+
+        with mock.patch.object(osm_parser, "delete_orphan_nodes_batch", lambda: events.append("orphans")):
+            with self.assertRaises(SoftTimeLimitExceeded):
+                osm_parser.parse_osm_file(FIXTURE, ALL, progress=progress)
+
+        self.assertEqual(events[-3:], ["ways", "orphans", "ways"])
+
+
+class TagParserTests(SimpleTestCase):
+    def test_soft_time_limit_is_not_a_parse_error(self):
+        value = mock.MagicMock()
+        value.strip.side_effect = value.replace.side_effect = value.__int__.side_effect = SoftTimeLimitExceeded
+        for parse in (osm_parser.duration_to_minutes, osm_parser.ele_to_float, osm_parser.str_to_int):
+            with self.subTest(parse=parse.__name__), self.assertRaises(SoftTimeLimitExceeded):
+                parse(value)

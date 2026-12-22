@@ -332,6 +332,8 @@ python3 manage.py download_osm                   # worldwide piste extract, into
 python3 manage.py parse planet_pistes-osmium.osm
 ```
 
+In the app, staff start the import on `/osm/admin/`; it runs as `osm.tasks.parse_osm_file_task`. A cache lock lets only one import run at a time: a second one logs a warning and stops. The task has a soft limit of 5 h, which records the run as failed ("time limit"), and a hard limit 10 minutes later. A killed run can't release the lock, so it blocks new imports until the lock expires, 5 h 20 min after the start. The same page shows the last run and the last successful run: state, phase and progress, duration, counts and the worker's peak memory (the maximum since the worker process started, not of that run alone). The commands above take no lock and record no run.
+
 ### Update Piste Segments
 
 ```bash

@@ -82,7 +82,8 @@ def finish(run, state, counts=None, reason=None):
         finished_at=finished,
         duration=timedelta(seconds=round((finished - run["started_at"]).total_seconds())),
         counts=counts,
-        peak_rss=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),  # MiB; KiB on Linux
+        # Worker peak in MiB (KiB on Linux): the maximum since the worker process started, not of this run alone
+        peak_rss=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
         reason=reason,
     )
     _write(LAST_RUN_KEY, run)
