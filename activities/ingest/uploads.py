@@ -98,7 +98,7 @@ def _clean_name(filename: str) -> str:
 def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkDetails] = None) -> UploadResult:
     """Store a file for ``user``; without ``bulk``, queue its import once the transaction commits.
 
-    A gzipped file is unpacked first. With ``bulk``, the row is only stored: bulk files are processed separately.
+    A gzipped file is unpacked first. With ``bulk``, the row waits for its turn (see ``ingest/bulk.py``).
     """
     error = MSG_TOO_LARGE if len(data) > MAX_FILE_BYTES else None
     if error is None and data.startswith(GZIP_MAGIC):
@@ -157,6 +157,8 @@ def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkD
         if bulk is None:
             upload_id = upload.pk
             transaction.on_commit(lambda: _queue_import(upload_id), robust=True)
+        else:
+            transaction.on_commit(_kick_bulk_import, robust=True)
         return UploadResult(QUEUED, MSG_QUEUED, upload=upload)
 
 
@@ -250,6 +252,12 @@ def _queue_import(upload_id: int) -> None:
     from activities.tasks import import_uploaded_file_task
 
     import_uploaded_file_task.delay(upload_id)
+
+
+def _kick_bulk_import() -> None:
+    from .bulk import kick
+
+    kick()
 
 
 def _fail_stale_uploads(user: User) -> None:

@@ -253,7 +253,11 @@ class OnCommitRegistrationTests(QuotaTestMixin, TestCase):
                 strava_quota.record_headers(usage_headers(read=(12, 34)))
                 raise ValueError("import failed")
 
-        with mock.patch("activities.tasks.sync_strava_activity", side_effect=failing_import):
+        with (
+            mock.patch("activities.tasks.load_activity", return_value=SimpleNamespace(type="AlpineSki")),
+            mock.patch("activities.tasks.load_activity_streams"),
+            mock.patch("activities.tasks.sync_strava_activity", side_effect=failing_import),
+        ):
             with self.assertRaises(ValueError):
                 sync_strava_activity_task(user.id, 1)  # called directly: no deferral
         self.assertEqual(self.stored()["read"]["usage_15min"], 12)
@@ -292,12 +296,14 @@ class TaskBackstopTests(QuotaTestMixin, TestCase):
         patches = {
             "sync": mock.patch("activities.tasks.sync_strava_activity"),
             "load_activity": mock.patch("activities.tasks.load_activity"),
+            "load_activity_streams": mock.patch("activities.tasks.load_activity_streams"),
             "load_activities": mock.patch("activities.tasks.load_activities"),
             "parser": mock.patch("activities.activity_parser.ActivityParser"),
         }
         self.api = {name: patch.start() for name, patch in patches.items()}
         for patch in patches.values():
             self.addCleanup(patch.stop)
+        self.api["load_activity"].return_value = SimpleNamespace(type="AlpineSki")
 
     def assert_no_strava_calls(self):
         for name, mocked in self.api.items():

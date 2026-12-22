@@ -45,6 +45,7 @@ from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
 from .utils.track_stats import altitude_data, day_figures, day_vertical, lap_figures, vertical
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
+from .sport_types import is_imported_type, type_from_file
 from .ingest.track import Track, track_to_streams
 from cost.costing import compute_activity_cost
 from cost.models import user_season_passes
@@ -1215,12 +1216,20 @@ class ActivityParser:
 
     @transaction.atomic
     def sync_strava_activity(
-        self, user: User, activity_id: str, update: bool = False, force: bool = False, *, write_back: bool = True
+        self,
+        user: User,
+        activity_id: str,
+        update: bool = False,
+        force: bool = False,
+        *,
+        write_back: bool = True,
+        prefetched: Optional[tuple] = None,
     ) -> Optional[Activity]:
         """Import or (``update``) reprocess a Strava activity.
 
         An update leaves a manually corrected activity unchanged unless ``force`` is set. ``write_back=False`` does
-        not update the description on Strava.
+        not update the description on Strava. ``prefetched`` is the (detail, streams) already loaded from Strava;
+        with it no Strava data is loaded here.
         """
         start_time = time.time()
         logger.info(f"Starting to parse Strava activity: {activity_id} for user: {user.id}, update: {update}")
@@ -1248,8 +1257,9 @@ class ActivityParser:
                     user=user,
                     provider=ActivitySource.Provider.STRAVA,
                     external_id=str(activity_id),
-                    activity__strava_id__isnull=True,
                 )
+                # Attached: the id is not the holding activity's own, whether that came from a file or from Strava
+                .exclude(activity__strava_id=activity_id)
                 .select_related("activity")
                 .first()
             )
@@ -1259,13 +1269,13 @@ class ActivityParser:
                 return attached.activity
 
             # Load Strava data
-            activity = load_activity(user, activity_id)
+            activity = prefetched[0] if prefetched else load_activity(user, activity_id)
             if not activity:
                 logger.error(f"Strava activity {activity_id} not found", exc_info=True, stack_info=True)
                 raise ValueError(f"Strava activity {activity_id} not found")
 
-            if not activity.type == "AlpineSki":
-                logger.warning(f"Strava activity {activity_id} is not an AlpineSki activity.")
+            if not is_imported_type(activity.type):
+                logger.warning(f"Strava activity {activity_id} is not a ski or snowboard activity.")
                 return None
 
             if not exists:
@@ -1276,7 +1286,7 @@ class ActivityParser:
                     logger.info(f"Attached Strava activity {activity_id} to activity {match.id}.")
                     return match
 
-            activity_streams = load_activity_streams(user, activity_id)
+            activity_streams = prefetched[1] if prefetched else load_activity_streams(user, activity_id)
 
             # Process the activity using the new structured approach
             activity_instance, was_created = self._process_strava_activity(
@@ -1401,7 +1411,7 @@ class ActivityParser:
         device_name = track.device.get("creator")
 
         return {
-            "type": "AlpineSki",
+            "type": activity.type if activity else type_from_file(track.sport_type),
             "start_time": start_time,
             "timestamp": start_time,
             "timezone": timezone_name,
@@ -2228,7 +2238,7 @@ Unsubscribe: {context['unsubscribe_url']}
         """Log a summary of all profiling data; ``notify_admin=False`` skips the admin email."""
         self.profiler.log_summary()
         if self.activity is None:
-            # Nothing was imported (e.g. not an AlpineSki activity): no profile to store or report
+            # Nothing was imported (e.g. not a ski or snowboard activity): no profile to store or report
             return
         self.profiler.persist_stats()
         if notify_admin and self.config.NOTIFY_ADMIN:
@@ -2237,13 +2247,15 @@ Unsubscribe: {context['unsubscribe_url']}
 
 # Minimal compatibility functions for existing application code
 @transaction.atomic
-def sync_strava_activity(user: User, activity_id: str, update: bool = False, force: bool = False) -> Optional[Activity]:
+def sync_strava_activity(
+    user: User, activity_id: str, update: bool = False, force: bool = False, prefetched: Optional[tuple] = None
+) -> Optional[Activity]:
     """Sync a single Strava activity - compatibility function for existing application code."""
     if Activity.objects.filter(strava_id=activity_id).exists() and not update:
         logger.info(f"Strava activity {activity_id} already exists in the database.")
         return Activity.objects.get(strava_id=activity_id)
     parser = ActivityParser()
-    result = parser.sync_strava_activity(user, activity_id, update, force=force)
+    result = parser.sync_strava_activity(user, activity_id, update, force=force, prefetched=prefetched)
     # Log performance summary for the main operation
     parser.log_performance_summary()
     return result

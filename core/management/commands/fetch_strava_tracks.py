@@ -14,6 +14,7 @@ from pathlib import Path
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
+from activities.sport_types import is_imported_type
 from activities.strava_cache import cache_path, is_inside_project, write_payload
 from activities.strava_interface import fetch_raw_activity, get_access_token, load_activities
 from activities.strava_quota import is_rate_limited, mark_exhausted, worker_defer_seconds
@@ -94,7 +95,7 @@ class Command(BaseCommand):
         after = options["after"]
         if after is not None:
             after = datetime(after.year, after.month, after.day, tzinfo=timezone.utc)
-        return [activity.id for activity in load_activities(user, after=after) if activity.type == "AlpineSki"]
+        return [activity.id for activity in load_activities(user, after=after) if is_imported_type(activity.type)]
 
     def make_room(self, wait):
         while (seconds := worker_defer_seconds()) is not None:

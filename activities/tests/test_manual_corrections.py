@@ -133,6 +133,10 @@ class TaskAndListingTests(TestCase):
         cache.clear()
         self.user = User.objects.create_user("skier", "skier@example.com")
         UserProfile.objects.create(user=self.user, profile_confirmed=True)
+        for name, loaded in (("load_activity", SimpleNamespace(type="AlpineSki")), ("load_activity_streams", {})):
+            patcher = mock.patch(f"activities.tasks.{name}", return_value=loaded)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_task_passes_force_to_the_parser(self):
         with mock.patch("activities.tasks.sync_strava_activity") as sync:
