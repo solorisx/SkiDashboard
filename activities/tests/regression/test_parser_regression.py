@@ -37,7 +37,7 @@ KNOWN = {
     "recording_gap": ["#161: the gondola ride before the gap is lost (lifts chosen by lap endpoints)", _BUFFER, _NOISE],
     "lift_without_stations": ["#161: a lift without stations is never found", _NOISE],
     "two_areas": [_NOISE],
-    "start_at_top": ["the first lap is given a gondola ride that was not recorded", _NOISE],
+    "start_at_top": ["#212: the first lap is given a gondola ride that was not recorded", _NOISE],
     "short_vertical_laps": [_NOISE],
     "beside_lift_piste": [_BUFFER, _NOISE],
     "mid_station": [_NOISE],

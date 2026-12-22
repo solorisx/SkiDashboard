@@ -77,7 +77,7 @@ class ProcessTrackTests(TestCase):
         self.assertEqual(activity.device_name, "Watch")
         self.assertEqual((activity.start_position.x, activity.start_position.y), (8.0, 46.0))
         self.assertEqual(activity.version, 1)
-        self.assertGreater(activity.laps.count(), 0)
+        self.assertEqual(activity.laps.count(), 2)
         self.assertEqual(activity.num_laps, activity.laps.count())
         self.assertIsNotNone(activity.processed_on)
 
