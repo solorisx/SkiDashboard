@@ -263,7 +263,9 @@ def privacy_policy(request):
 
     # Only the host is shown: the tile URL can contain a key
     tile_url = get_map_tile_config()["url"]
-    tile_host = (urlparse(tile_url).hostname or "").removeprefix("{s}.")
+    # {s} stands for Leaflet's subdomain: drop it, and any label or hyphen it leaves behind
+    labels = (label.replace("{s}", "").strip("-") for label in (urlparse(tile_url).hostname or "").split("."))
+    tile_host = ".".join(filter(None, labels))
     context = {
         "tile_host": tile_host,
         "tiles_are_osm": tile_host == "openstreetmap.org" or tile_host.endswith(".openstreetmap.org"),

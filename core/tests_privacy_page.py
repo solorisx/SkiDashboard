@@ -78,6 +78,8 @@ class PrivacyPageTests(TestCase):
     def test_other_tile_hosts_are_named_without_key_or_url(self):
         for url, key, host in [
             ("https://{s}.tiles.example.com/{z}/{x}/{y}.png", "", "tiles.example.com"),
+            ("https://{s}-t.example.com/{z}/{x}/{y}.png", "", "t.example.com"),
+            ("https://tiles-{s}.example.com/{z}/{x}/{y}.png", "", "tiles.example.com"),
             ("https://maps.example.net/{z}/{x}/{y}.png?key={apikey}", "tile-key-123", "maps.example.net"),
             ("https://maps.example.net/{z}/{x}/{y}.png?key=literal-key-456", "", "maps.example.net"),
             ("https://notopenstreetmap.org/{z}/{x}/{y}.png", "", "notopenstreetmap.org"),
@@ -86,7 +88,7 @@ class PrivacyPageTests(TestCase):
                 article = self.article()
                 self.assertIn(f"tiles from {host}.", article)
                 self.assertNotIn(OSM_POLICY, article)
-                for secret in ("tile-key-123", "literal-key-456", "{z}"):
+                for secret in ("tile-key-123", "literal-key-456", "{s}", "{z}"):
                     self.assertNotIn(secret, article)
 
     def test_missing_key_falls_back_to_openstreetmap(self):
