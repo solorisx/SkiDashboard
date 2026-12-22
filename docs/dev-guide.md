@@ -245,13 +245,17 @@ reference figure, the new figure and the delta per activity.
 
 ```bash
 python3 manage.py compare_parse <output> [--user ID] [--since YYYY-MM-DD] [--source strava|upload] \
-    [--limit N] [--baseline earlier.csv]
+    [--limit N] [--baseline earlier.csv] [--strava-cache DIR]
 ```
 
 - The reference is what is stored now or, with `--baseline`, the new figures of an earlier run.
-- Only activities with a stored file can be re-run: Strava streams are not kept, so a Strava day without an
-  attached file is `skipped` / `strava_no_local_track`. Manually modified days are skipped too.
-- Attached files have no device laps, so read `track` = `upload` and `attached_file` separately (`by_track`).
+- A day can be re-run from a stored file or, for a Strava day, from `DIR/<strava_id>.json` (`--strava-cache`), which
+  goes through the Strava import path with its device laps and wins over an attached file (`track` = `strava_cache`).
+  Cached days that are not alpine skiing are `skipped` / `not_alpine_ski`. A Strava day with neither is `skipped` /
+  `strava_no_local_track`. Manually modified days are skipped too.
+- `fetch_strava_tracks DIR --user ID [--after YYYY-MM-DD] [--wait]` writes that cache and is the only step that goes
+  online (read requests only). It skips files it already has. At the rate limit it stops, or sleeps with `--wait`.
+- Attached files have no device laps, so read each `track` separately (`by_track`).
 - Stored figures come from mixed parser versions. Comparing runs (below) separates the effect of new OSM data from
   that of parser changes.
 - The CSV holds activity ids and lift names, which show where someone skied. It stays on your machine: the output
@@ -261,6 +265,21 @@ python3 manage.py compare_parse <output> [--user ID] [--since YYYY-MM-DD] [--sou
 
 A dump holds personal data and Strava tokens. Work in a **fresh clone** of the repository (`pgdata/` lives inside
 it, so deleting the clone later removes the data), with your usual dev stack stopped.
+
+0. **Before the restore**, in your own local setup (the one with your Strava connection), cache your Strava days.
+   The files hold GPS tracks and go into `strava/` in the output directory, outside the clone:
+   ```bash
+   mkdir -p -m 700 ~/slopelog-compare
+   python3 manage.py fetch_strava_tracks ~/slopelog-compare/strava --user <id> --wait
+   ```
+   If that setup runs in Docker, mount the directory, or the files stay in the container:
+   ```bash
+   docker compose run --rm --user "$(id -u):$(id -g)" -v "$HOME/slopelog-compare:/compare" web \
+       python3 manage.py fetch_strava_tracks /compare/strava --user <id> --wait
+   ```
+   `<id>` is your user id in that setup; files are matched by Strava activity id. Three requests per activity means
+   about 30 activities per 15 minutes; `--wait` sleeps through the limit. Without it the command stops, and a later
+   run carries on where it left off.
 
 1. Create `.env` with local values only: `DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `DATABASE_USER=django`,
    `DATABASE_PASSWORD` (same as `POSTGRES_PASSWORD`), `DATABASE_HOST=db`, `DATABASE_PORT=5432`,
@@ -286,10 +305,10 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
    ```
 4. Run A, the current parser on the OSM data in the dump. The output directory is mounted from outside the clone:
    ```bash
-   mkdir -m 700 ~/slopelog-compare
+   mkdir -p -m 700 ~/slopelog-compare
    compare() { docker compose run --rm --user "$(id -u):$(id -g)" -v "$HOME/slopelog-compare:/compare" web \
        python3 manage.py compare_parse "$@"; }
-   compare /compare/A
+   compare /compare/A --strava-cache /compare/strava
    ```
 5. Import current OSM data. `refresh_piste_geometry` queues work for the worker: wait until its log is quiet.
    ```bash
@@ -300,11 +319,13 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
    docker compose run --rm web python3 manage.py refresh_piste_geometry
    docker compose logs -f worker
    ```
-6. Run B, the effect of the new OSM data: `compare /compare/B --baseline /compare/A.csv`
+6. Run B, the effect of the new OSM data:
+   `compare /compare/B --baseline /compare/A.csv --strava-cache /compare/strava`
 7. After the parser changes are merged, update the clone, rebuild (`docker compose build`), migrate, and run C,
-   the effect of those changes: `compare /compare/C --baseline /compare/B.csv`
+   the effect of those changes:
+   `compare /compare/C --baseline /compare/B.csv --strava-cache /compare/strava`
 8. Delete everything: `docker compose down -v`, then the clone (including `pgdata/`, which may need `sudo`),
-   the dump file and `~/slopelog-compare`. Share only aggregate figures, never the CSV.
+   the dump file and `~/slopelog-compare` (it includes the Strava cache). Share only aggregate figures, never the CSV.
 
 ### Download OSM Data
 

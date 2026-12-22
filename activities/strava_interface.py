@@ -10,6 +10,21 @@ import logging
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
 
+STREAM_TYPES = [
+    "time",
+    "latlng",
+    "distance",
+    "altitude",
+    "velocity_smooth",
+    "heartrate",
+    "cadence",
+    "watts",
+    "temp",
+    "moving",
+    "grade_smooth",
+]
+LAPS_PER_PAGE = 200
+
 
 def _client(access_token=None):
     """Build a stravalib client that records API usage and never sleeps on Strava's rate limits."""
@@ -72,6 +87,22 @@ def deauthorize_strava(user):
     return response
 
 
+def fetch_raw_activity(user, activity_id):
+    """The JSON of the three requests a Strava import reads, as ``{"detail", "streams", "laps"}``. GET only."""
+    client = _client(get_access_token(user))
+    detail = client.protocol.get("/activities/{id}", id=activity_id, include_all_efforts=False)
+    streams = client.protocol.get(
+        "/activities/{id}/streams", id=activity_id, keys=",".join(STREAM_TYPES), key_by_type=True
+    )
+    laps, page = [], 1
+    while True:
+        batch = client.protocol.get("/activities/{id}/laps", id=activity_id, page=page, per_page=LAPS_PER_PAGE)
+        laps.extend(batch)
+        if len(batch) < LAPS_PER_PAGE:
+            return {"detail": detail, "streams": streams, "laps": laps}
+        page += 1
+
+
 def load_activities(User, before=None, after=None):
     access_token = get_access_token(User)
     client = _client(access_token)
@@ -89,22 +120,7 @@ def load_activity(User, activity_id):
 def load_activity_streams(User, activity_id):
     access_token = get_access_token(User)
     client = _client(access_token)
-    streams = client.get_activity_streams(
-        activity_id,
-        types=[
-            "time",
-            "latlng",
-            "distance",
-            "altitude",
-            "velocity_smooth",
-            "heartrate",
-            "cadence",
-            "watts",
-            "temp",
-            "moving",
-            "grade_smooth",
-        ],
-    )
+    streams = client.get_activity_streams(activity_id, types=STREAM_TYPES)
     return streams
 
 

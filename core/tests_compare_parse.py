@@ -11,6 +11,7 @@ import tempfile
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import requests
 from django.conf import settings
@@ -19,15 +20,17 @@ from django.core.cache import cache
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, transaction
 
-from activities import strava_interface
+from activities import strava_cache, strava_interface
 from activities.activity_parser import ActivityParser, ProfileManager
+from activities.ingest.track import track_to_streams
 from activities.ingest.uploads import import_upload
 from activities.models import Activity, ActivitySource, LiftRide, UploadedFile
 from activities.sources import ensure_source
 from activities.tasks import reprocess_uploaded_activity_task
 from activities.tests.regression.resort import build_resort
-from activities.tests.regression.tracks import day
+from activities.tests.regression.tracks import DAYS, _samples, day
 from activities.tests.test_ingest_uploads import UploadTestCase, User, make_activity
+from core.management.commands.compare_parse import capture
 from core.models import UserProfile
 from cost.models import TicketPrice
 from osm.models import SkiArea
@@ -374,7 +377,17 @@ class FilterTests(CompareParseTestCase):
 
     def test_filters_are_recorded_without_ids_or_dates(self):
         _, filters = self.ids(user=self.user.pk, since=self.upload_day.timestamp.date(), source="upload", limit=3)
-        self.assertEqual(filters, {"user": True, "since": True, "source": "upload", "limit": 3, "baseline": False})
+        self.assertEqual(
+            filters,
+            {
+                "user": True,
+                "since": True,
+                "source": "upload",
+                "limit": 3,
+                "baseline": False,
+                "strava_cache": False,
+            },
+        )
 
     def test_filters_from_the_command_line(self):
         output = str(self.directory / "args")
@@ -424,3 +437,157 @@ class LoadStoredTrackTests(CompareParseTestCase):
         track, reason = load_stored_track(activity, canonical_only=False)
         self.assertEqual((len(track) > 0, reason), (True, ""))
         self.assertEqual(ActivitySource.objects.get(provider="file").canonical, False)
+
+
+STRAVA_ID = 5
+
+
+def strava_payload(kind="AlpineSki", name="gondola_and_chair"):
+    """The raw JSON of a synthetic Strava day with one device lap per run."""
+    track = day(name)
+    streams = track_to_streams(track)
+    laps = []
+    for index, leg in enumerate((i for i, leg in enumerate(DAYS[name]) if leg[0] == "move" and i % 4 == 3), 1):
+        start = len(list(_samples(DAYS[name][:leg])))
+        end = len(list(_samples(DAYS[name][: leg + 1]))) - 1
+        seconds = int(streams["time"].data[end] - streams["time"].data[start])
+        laps.append(
+            {
+                "lap_index": index,
+                "start_index": start,
+                "end_index": end,
+                "elapsed_time": seconds,
+                "moving_time": seconds,
+                "distance": streams["distance"].data[end] - streams["distance"].data[start],
+                "total_elevation_gain": 0,
+                "average_speed": 10,
+                "max_speed": 12,
+            }
+        )
+    seconds = int(track.duration.total_seconds())
+    local_start = track.start_time.astimezone(ZoneInfo("Europe/Zurich")).replace(tzinfo=None)
+    detail = {
+        "id": STRAVA_ID,
+        "type": kind,
+        "name": "Zebra day",
+        "start_date": track.start_time.isoformat(),
+        "start_date_local": f"{local_start.isoformat()}Z",
+        "timezone": "(GMT+01:00) Europe/Zurich",
+        "map": {"summary_polyline": ""},
+        "elapsed_time": seconds,
+        "moving_time": seconds,
+        "distance": streams["distance"].data[-1],
+        "total_elevation_gain": 0,
+        "average_speed": 5,
+        "max_speed": 12,
+    }
+    return {"detail": detail, "streams": {key: {"data": s.data} for key, s in streams.items()}, "laps": laps}
+
+
+class StravaCacheTests(CompareParseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.cache = self.directory / "strava"
+        self.cache.mkdir()
+        self.activity = make_activity(self.user, start=day("gondola_and_chair").start_time, strava_id=STRAVA_ID)
+        ensure_source(self.activity, "strava", str(STRAVA_ID), canonical=True)
+
+    def write(self, **kwargs):
+        strava_cache.write_payload(strava_cache.cache_path(self.cache, STRAVA_ID), strava_payload(**kwargs))
+
+    def row(self, **options):
+        options.setdefault("strava_cache", str(self.cache))
+        rows, summary = self.run_compare(**options)
+        return rows[self.activity.pk], summary
+
+    def test_cached_day_uses_the_payload_laps_and_changes_nothing(self):
+        self.write()
+        cache.set("kept", "value")
+        before = table_snapshot()
+        callbacks = len(connection.run_on_commit)
+
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("network used")):
+            row, summary = self.row()
+
+        self.assertEqual((row["status"], row["reason"], row["track"]), ("ok", "", "strava_cache"))
+        self.assertEqual((row["ref_laps"], row["new_laps"]), ("0", "2"))
+        self.assertGreater(int(row["new_lift_rides"]), 0)
+        self.assertEqual(summary["track"], {"strava_cache": 1})
+        self.assertTrue(summary["filters"]["strava_cache"])
+        self.assertEqual(summary["emails_blocked"], 0)
+        self.assertEqual(table_snapshot(), before)
+        self.assertEqual(len(connection.run_on_commit), callbacks)
+        self.assertEqual(mail.outbox, [])
+
+    def test_same_figures_as_the_strava_sync(self):
+        self.write()
+        detail, streams, laps = strava_cache.load_payload(strava_cache.cache_path(self.cache, STRAVA_ID))
+        row, _ = self.row()
+
+        parser = "activities.activity_parser"
+        with (
+            patch(f"{parser}.load_activity", return_value=detail),
+            patch(f"{parser}.load_activity_streams", return_value=streams),
+            patch(f"{parser}.load_activity_laps", return_value=laps),
+            patch.object(ActivityParser, "update_strava_description"),
+        ):
+            ActivityParser().sync_strava_activity(self.user, STRAVA_ID, update=True)
+
+        expected = capture(self.activity.pk)
+        for figure in FIGURES:
+            value = "" if expected[figure] is None else str(expected[figure])
+            self.assertEqual(row[f"new_{figure}"], value, figure)
+        self.assertEqual(json.loads(row["new_lifts"]), expected["lifts"])
+
+    def test_cache_wins_over_an_attached_file(self):
+        self.activity.delete()
+        self.activity = self.import_day()
+        self.as_strava_day(self.activity, STRAVA_ID)
+        self.write()
+
+        row, _ = self.row()
+
+        self.assertEqual((row["status"], row["track"]), ("ok", "strava_cache"))
+
+    def test_without_a_file_nothing_is_different(self):
+        row, _ = self.row()
+        self.assertEqual((row["status"], row["reason"], row["track"]), ("skipped", "strava_no_local_track", ""))
+
+    def test_without_the_option_the_file_is_ignored(self):
+        self.write()
+        row, _ = self.row(strava_cache=None)
+        self.assertEqual(row["reason"], "strava_no_local_track")
+
+    def test_corrupt_file_is_an_error_row(self):
+        strava_cache.cache_path(self.cache, STRAVA_ID).write_text("{zebra 46.512345")
+
+        row, summary = self.row()
+
+        self.assertEqual((row["status"], row["reason"], row["track"]), ("error", "JSONDecodeError", "strava_cache"))
+        self.assertNotIn("zebra", json.dumps(summary))
+
+    def test_file_of_another_activity_is_an_error_row(self):
+        payload = strava_payload()
+        payload["detail"]["id"] = 987654
+        strava_cache.write_payload(strava_cache.cache_path(self.cache, STRAVA_ID), payload)
+
+        row, summary = self.row()
+
+        self.assertEqual((row["status"], row["reason"]), ("error", "strava_cache_mismatch"))
+        self.assertEqual(row["new_laps"], "")
+        self.assertNotIn("987654", self.stdout + json.dumps(summary) + "".join(row.values()))
+
+    def test_other_sports_are_skipped(self):
+        self.write(kind="Run")
+        row, _ = self.row()
+        self.assertEqual((row["status"], row["reason"]), ("skipped", "not_alpine_ski"))
+
+    def test_manually_modified_stays_skipped(self):
+        self.write()
+        Activity.objects.filter(pk=self.activity.pk).update(manually_modified=True)
+        row, _ = self.row()
+        self.assertEqual(row["reason"], "manually_modified")
+
+    def test_missing_directory_is_refused(self):
+        with self.assertRaises(CommandError):
+            self.run_compare(strava_cache=str(self.directory / "absent"))
