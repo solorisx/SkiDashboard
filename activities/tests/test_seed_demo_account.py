@@ -100,6 +100,12 @@ class SeedDemoAccountTest(TestCase):
         self.assertEqual((season_pass.valid_from, season_pass.valid_until), (date(2025, 11, 1), date(2026, 4, 30)))
         self.assertEqual(season_pass.covered_activities().count(), 4)
 
+    def test_day_costs_reflect_the_pass(self):
+        covered = set(SeasonPass.objects.get(user=self.user).covered_activities().values_list("pk", flat=True))
+        activities = Activity.objects.filter(user=self.user, ski_area__isnull=False)
+        costs = {(a.pk in covered, a.cost.amount) for a in activities}
+        self.assertEqual(costs, {(True, 0), (False, 75)})
+
     def test_second_run_changes_nothing(self):
         before = _snapshot()
         with self.captureOnCommitCallbacks() as callbacks:

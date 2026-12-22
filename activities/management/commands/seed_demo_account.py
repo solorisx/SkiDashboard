@@ -15,6 +15,7 @@ from activities.trips import recluster_user_trips
 from core.management.commands.compare_parse import _isolated
 from core.models import UserProfile
 from cost.models import SeasonPass
+from cost.tasks import recompute_activity_costs
 from osm.models import SkiArea
 
 EMAIL = "demo@slopelog.invalid"  # reserved domain: mail to it goes nowhere
@@ -90,4 +91,6 @@ class Command(BaseCommand):
             valid_until=date(2026, 4, 30),
             price=600,
         )
+        # The task that saving the pass queues is blocked here
+        recompute_activity_costs(user.pk)
         return user
