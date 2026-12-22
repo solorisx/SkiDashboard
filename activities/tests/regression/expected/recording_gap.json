@@ -1,6 +1,5 @@
 {
   "known": [
-    "unassigned: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
     "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
   ],
   "laps": [
@@ -23,7 +22,12 @@
       "index": 2,
       "start": 418,
       "end": 473,
-      "lift_rides": [],
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
       "piste_rides": [
         "Charlie Liftline",
         "Charlie Side"
