@@ -270,6 +270,7 @@
       </div>
     </form>
 
+    {% if premium_enabled %}
     <!-- Membership Status (read-only) -->
     <div class="card mb-4 mt-4">
         <div class="card-header bg-light d-flex justify-content-between align-items-center">
@@ -301,6 +302,9 @@
             {% endif %}
         </div>
     </div>
+    {% elif not request.user.userprofile.is_premium_active %}
+    <p class="small text-muted mt-4">Strava history import covers the last {{ settings.FREE_TIER_MAX_SYNC_DAYS|default:"365" }} days.</p>
+    {% endif %}
 
     <hr class="my-4">
     <div class="text-center">

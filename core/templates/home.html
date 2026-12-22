@@ -279,9 +279,11 @@
             <a href="mailto:contact@slopelog.com?subject=Bug%20report" class="btn btn-outline-warning btn-sm">
                 <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>Report Bug
             </a>
-            <a href="https://buymeacoffee.com/slopelog" target="_blank" rel="noopener" class="btn btn-warning btn-sm">
+            {% if support_url %}
+            <a href="{{ support_url }}" target="_blank" rel="noopener" class="btn btn-warning btn-sm">
                 <i class="bi bi-cup-hot me-1" aria-hidden="true"></i>Buy Me a Coffee
             </a>
+            {% endif %}
             <a href="https://github.com/solorisx/SkiDashboard" target="_blank" rel="noopener" class="btn btn-dark btn-sm">
                 <i class="bi bi-star me-1" aria-hidden="true"></i>Star on GitHub
             </a>

@@ -120,10 +120,17 @@
 
     <!-- User section at bottom -->
     <div class="sl-sidebar-user">
+        {% if premium_enabled %}
         {% if not user_is_premium %}
         <a href="{% url 'premium_info' %}" class="sl-user-item" style="color:var(--sl-warning-text)" data-label="Go Premium">
             <i class="bi bi-star-fill" style="width:20px;text-align:center;flex-shrink:0;font-size:1rem;"></i>
             <span class="sl-nav-label">Go Premium</span>
+        </a>
+        {% endif %}
+        {% elif support_url %}
+        <a href="{{ support_url }}" target="_blank" rel="noopener noreferrer" class="sl-user-item" data-label="Support SlopeLog">
+            <i class="bi bi-cup-hot" style="width:20px;text-align:center;flex-shrink:0;font-size:1rem;"></i>
+            <span class="sl-nav-label">Support SlopeLog</span>
         </a>
         {% endif %}
 

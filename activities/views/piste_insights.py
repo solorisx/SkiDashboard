@@ -16,6 +16,7 @@ from core.premium import (
     filter_seasons_for_user,
     get_current_season_label,
     is_premium_user,
+    is_valid_season_label,
     premium_season_required,
 )
 from osm.models import SkiArea, Piste
@@ -388,6 +389,8 @@ def reload_ski_area_piste_completeness(request, ski_area_id):
             if season and season != current_season:
                 return JsonResponse({"error": "Premium required for past seasons"}, status=403)
             season = current_season
+        if season and not is_valid_season_label(season):
+            return JsonResponse({"error": "Invalid season"}, status=400)
 
         # Recalculate with force_calc=True
         completeness = calculate_ski_area_piste_completeness(request.user, ski_area, force_calc=True, season=season)

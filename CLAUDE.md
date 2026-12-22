@@ -60,6 +60,7 @@ In `osm/models.py`:
 During OSM parsing, if an aerialway way has no associated station nodes, stations are automatically created from the way's endpoint nodes. This handles missing OSM data gracefully.
 
 ### Premium
+- Off by default (`PREMIUM_ENABLED`): all features for everyone; gate with `is_premium_user`
 - `PremiumConfig` singleton and `UserProfile.is_premium*` / `is_premium_active()`: `core/models.py`
 - Helpers and view decorators: `core/premium.py` (free users see only the current season)
 - Buy Me a Coffee webhook: `core/buymeacoffee.py`, `core/views.py`; fails closed without `BUYMEACOFFEE_WEBHOOK_SECRET`

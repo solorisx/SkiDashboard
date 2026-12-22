@@ -1,0 +1,44 @@
+"""The signed-in user."""
+
+from typing import Literal
+
+from django.middleware.csrf import get_token
+from ninja import Schema
+
+from core.models import UserProfile
+
+from .base import ScopedRouter
+
+router = ScopedRouter()
+
+
+class Flags(Schema):
+    beta_tester: bool
+
+
+class MeOut(Schema):
+    id: int
+    display_name: str
+    theme: Literal["light", "dark"]
+    time_zone: str
+    flags: Flags
+
+
+def _display_name(user):
+    """Full name, else the username unless it looks like an email address."""
+    return user.get_full_name() or ("" if "@" in user.username else user.username)
+
+
+@router.get("/me", response=MeOut)
+def me(request):
+    get_token(request)  # sets the CSRF cookie the client needs for unsafe requests
+    user = request.user
+    # Without a profile, answer with the model's defaults; nothing is saved
+    profile = getattr(user, "userprofile", None) or UserProfile()
+    return {
+        "id": user.pk,
+        "display_name": _display_name(user),
+        "theme": "dark" if profile.dark_mode else "light",
+        "time_zone": profile.timezone,
+        "flags": {"beta_tester": profile.beta_tester},
+    }

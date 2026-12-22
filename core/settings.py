@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "activities",
     "osm",
     "cost",
+    "api",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -153,6 +154,12 @@ MAP_TILE_ATTRIBUTION = os.getenv(
 MAP_TILE_SUBDOMAINS = os.getenv("MAP_TILE_SUBDOMAINS", "")
 MAP_TILE_MAX_ZOOM = _int_env("MAP_TILE_MAX_ZOOM", 19)
 MAP_TILE_API_KEY = os.getenv("MAP_TILE_API_KEY", "")
+
+# New client and /api/v1/: off unless enabled, and then only for the listed user ids (see core/new_client.py)
+from core.new_client import parse_user_ids
+
+NEW_CLIENT_ENABLED = os.getenv("NEW_CLIENT_ENABLED", "false").lower() == "true"
+NEW_CLIENT_USER_IDS = parse_user_ids(os.getenv("NEW_CLIENT_USER_IDS", ""))
 ACCOUNT_FORMS = {"signup": "core.signup_forms.TurnstileSignupForm"}
 # Accounts that never verified their email, never linked Strava and have no activities are
 # removed after this many days (core.tasks.purge_unverified_users).
@@ -483,6 +490,10 @@ CELERY_BEAT_SCHEDULE = {
 OSM_WEEKLY_IMPORT_ENABLED = os.getenv("OSM_WEEKLY_IMPORT_ENABLED", "true").lower() == "true"
 
 # --- Premium / Free Tier ---
+# Off: every signed-in user has every feature, premium is not mentioned and the payment webhook answers 404
+PREMIUM_ENABLED = os.getenv("PREMIUM_ENABLED", "false").lower() == "true"
+# Empty hides the support links
+SUPPORT_URL = os.getenv("SUPPORT_URL", "https://buymeacoffee.com/slopelog")
 FREE_TIER_MAX_SYNC_DAYS = int(os.getenv("FREE_TIER_MAX_SYNC_DAYS", 365))
 BUYMEACOFFEE_WEBHOOK_SECRET = os.getenv("BUYMEACOFFEE_WEBHOOK_SECRET", "")
 BUYMEACOFFEE_PREMIUM_THRESHOLD_USD = float(os.getenv("BUYMEACOFFEE_PREMIUM_THRESHOLD_USD", 20))
