@@ -38,6 +38,7 @@ from .track import Track, TrackPoint
 logger = logging.getLogger(__name__)
 
 MAX_FIT_MESSAGES = 1_000_000  # everything the reader yields: headers, definitions, data, CRCs
+MAX_FIT_FIELDS = 4_000_000  # decoded fields over all data messages: decode time grows with these
 SEMICIRCLE_DEGREES = 180.0 / 2**31
 
 MSG_BAD_FIT = "The file is not a valid FIT file."
@@ -49,9 +50,14 @@ def _number(message: fitdecode.FitDataMessage, *names: str) -> Optional[float]:
     for name in names:
         # A name can occur twice: the field itself, and a copy the decoder derives from a smaller field
         # (e.g. enhanced_altitude from altitude). The recorded one has a definition and goes first.
-        for field in sorted(message.get_fields(name), key=lambda f: f.field_def is None):
+        derived = None
+        for field in message.get_fields(name):
             if isinstance(field.value, (int, float)) and math.isfinite(field.value):
-                return field.value
+                if field.field_def is not None:
+                    return field.value
+                derived = field.value
+        if derived is not None:
+            return derived
     return None
 
 
@@ -135,12 +141,16 @@ def _decode(data: bytes, reader: _Reader) -> None:
     with fitdecode.FitReader(
         io.BytesIO(data), check_crc=fitdecode.CrcCheck.RAISE, error_handling=fitdecode.ErrorHandling.IGNORE
     ) as frames:
+        fields = 0
         for count, frame in enumerate(frames, start=1):
             if count > MAX_FIT_MESSAGES:
                 raise FileParseError(MSG_TOO_MANY_MESSAGES)
             if frame.frame_type == fitdecode.FIT_FRAME_DEFINITION:
                 _check_definition(frame)
             elif frame.frame_type == fitdecode.FIT_FRAME_DATA:
+                fields += len(frame.fields)
+                if fields > MAX_FIT_FIELDS:
+                    raise FileParseError(MSG_TOO_MANY_MESSAGES)
                 reader.message(frame)
 
 
@@ -155,8 +165,8 @@ def parse_fit(data: bytes) -> Track:
     """Parse an untrusted FIT file (or chain of files) into a ``Track`` that ``track_to_streams()`` accepts.
 
     Raises ``FileParseError`` (fixed, user-safe message; the original error is chained) for anything
-    unusable. Limits: ``MAX_FILE_BYTES`` before decoding; ``MAX_FIT_MESSAGES``, ``MAX_POINTS`` records and
-    ``MAX_DURATION`` while reading.
+    unusable. Limits: ``MAX_FILE_BYTES`` before decoding; ``MAX_FIT_MESSAGES``, ``MAX_FIT_FIELDS``,
+    ``MAX_POINTS`` records and ``MAX_DURATION`` while reading.
     """
     if len(data) > MAX_FILE_BYTES:
         raise FileParseError(MSG_TOO_LARGE)

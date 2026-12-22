@@ -165,8 +165,10 @@ class RejectedFitTests(AssertRejectedMixin, SimpleTestCase):
 
     def test_repeated_field_number_is_refused_before_its_data_is_decoded(self):
         repeated = fb.definition(3, fb.RECORD, [(3, 1, fb.UINT8)] * 2)
-        with patch.object(fit._Reader, "message", side_effect=AssertionError("decoded")):
-            self.assert_rejected(fb.wrap(repeated + b"\x03\x01\x01"), fit.MSG_BAD_FIT)
+        with patch.object(fit._Reader, "message") as decoded:
+            error = self.assert_rejected(fb.wrap(repeated + b"\x03\x01\x01"), fit.MSG_BAD_FIT)
+        decoded.assert_not_called()
+        self.assertIsNone(error.__cause__)
 
     def test_no_records(self):
         self.assert_rejected(fb.wrap(fb.file_id()), files.MSG_NO_POINTS)
@@ -203,6 +205,22 @@ class RejectedFitTests(AssertRejectedMixin, SimpleTestCase):
         with patch.object(fit, "MAX_FIT_MESSAGES", 6):
             self.assertEqual(len(parse_fit(data)), 2)
 
+    def test_field_budget_covers_all_data_messages(self):
+        # Two session messages of one field each: not records, so only the field budget counts them
+        data = fb.wrap(fb.session() + fb.session() + point(0) + point(1))
+        with fit.fitdecode.FitReader(data) as frames:
+            total = sum(len(f.fields) for f in frames if f.frame_type == fit.fitdecode.FIT_FRAME_DATA)
+        with patch.object(fit, "MAX_FIT_FIELDS", total - 1):
+            self.assert_rejected(data, fit.MSG_TOO_MANY_MESSAGES)
+        with patch.object(fit, "MAX_FIT_FIELDS", total):
+            self.assertEqual(len(parse_fit(data)), 2)
+
+    def test_field_budget_leaves_room_for_a_full_recording(self):
+        with fit.fitdecode.FitReader(fit_file(1, head=b"")) as frames:
+            per_record = max(len(f.fields) for f in frames if f.frame_type == fit.fitdecode.FIT_FRAME_DATA)
+        self.assertLessEqual(per_record, 20)
+        self.assertLess(files.MAX_POINTS * 20, fit.MAX_FIT_FIELDS)
+
     def test_duration_cap_applies_across_chained_files(self):
         at_limit = START + files.MAX_DURATION
         self.assertEqual(len(parse_fit(fb.wrap(point(0)) + fb.wrap(point(1, timestamp=at_limit)))), 2)
@@ -211,6 +229,7 @@ class RejectedFitTests(AssertRejectedMixin, SimpleTestCase):
 
     def test_default_limits(self):
         self.assertEqual(fit.MAX_FIT_MESSAGES, 1_000_000)
+        self.assertEqual(fit.MAX_FIT_FIELDS, 4_000_000)
         self.assertEqual(files.MAX_DURATION, timedelta(hours=48))
 
 
