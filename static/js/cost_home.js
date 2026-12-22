@@ -50,36 +50,69 @@ function setSelect2Value(selectEl, id, text) {
   else selectEl.value = String(id);
 }
 
-// Simple date conversion helpers
-function localeDateToISO(dateStr) {
-  // Convert common locale formats to ISO
-  if (!dateStr) return '';
-  
-  // If already ISO format, return as-is
-  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
-  
-  // Handle common European format (dd.mm.yyyy)
-  const ddmmyyyy = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(dateStr);
-  if (ddmmyyyy) {
-    return `${ddmmyyyy[3]}-${ddmmyyyy[2].padStart(2, '0')}-${ddmmyyyy[1].padStart(2, '0')}`;
-  }
-  
-  // Handle US format (mm/dd/yyyy)
-  const mmddyyyy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(dateStr);
-  if (mmddyyyy) {
-    return `${mmddyyyy[3]}-${mmddyyyy[1].padStart(2, '0')}-${mmddyyyy[2].padStart(2, '0')}`;
-  }
-  
-  return dateStr;
+// Remove the error messages of an earlier attempt
+function clearErrors(modal) {
+  modal.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
+  modal.querySelectorAll('.invalid-feedback, [data-errors-all]').forEach(el => {
+    el.textContent = '';
+    el.classList.remove('d-block');
+    if (el.matches('[data-errors-all]')) el.classList.add('d-none');
+  });
 }
 
-function isoToLocaleDate(isoDate) {
-  // Convert ISO date to locale format for display
-  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
-  
-  const [year, month, day] = isoDate.split('-');
-  // Use simple European format as default (will be enhanced by Django localization)
-  return `${day}.${month}.${year}`;
+// Show {field: [messages]} under the fields; anything without a visible field goes into the modal alert
+function showErrors(modal, errors) {
+  const general = [];
+  Object.entries(errors).forEach(([field, messages]) => {
+    const wrap = modal.querySelector(`[data-field="${field}"]`);
+    if (!wrap) {
+      general.push(...messages);
+      return;
+    }
+    if (wrap.classList.contains('d-none')) return;
+    wrap.querySelectorAll('input, select').forEach(el => el.classList.add('is-invalid'));
+    const feedback = wrap.querySelector('.invalid-feedback');
+    feedback.textContent = messages.join(' ');
+    feedback.classList.add('d-block');
+  });
+  // Errors only on a hidden field would otherwise show nothing
+  if (!general.length && !modal.querySelector('.invalid-feedback.d-block')) {
+    general.push(...Object.values(errors).flat());
+  }
+  if (general.length) {
+    const alertBox = modal.querySelector('[data-errors-all]');
+    alertBox.textContent = general.join(' ');
+    alertBox.classList.remove('d-none');
+  }
+}
+
+// Send a change to the API: reload on success, otherwise show why it failed in the modal
+async function sendSeasonPass(url, method, payload, modal, btn, busyText, failureText) {
+  clearErrors(modal);
+  const original = btnLoading(btn, busyText);
+  let errors = { __all__: [failureText] };
+
+  try {
+    const r = await fetch(url, {
+      method,
+      headers: {
+        "X-CSRFToken": getCookie("csrftoken"),
+        "Content-Type": "application/json",
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    if (r.ok) {
+      location.reload();
+      return;
+    }
+    const body = await r.json();
+    if (body.errors) errors = body.errors;
+    else if (body.error) errors = { __all__: [body.error] };
+  } catch (err) {
+    console.error(err);
+  }
+  showErrors(modal, errors);
+  btnReset(btn, original);
 }
 
 function btnLoading(btn, text) {
@@ -95,56 +128,36 @@ function btnReset(btn, original) {
 }
 
 // Create season pass
-async function saveSeasonPass() {
+function saveSeasonPass() {
   const type = document.querySelector('input[name="pass_type"]:checked').value;
   const modal = document.getElementById('addSeasonPassModal');
   const skiarea = document.getElementById('id_skiareaAdd')?.value || '';
   const network = document.getElementById('addNetworkSelect')?.value || '';
-  const valid_from = localeDateToISO(document.getElementById('addValidFrom').value);
-  const valid_until = localeDateToISO(document.getElementById('addValidUntil').value);
 
   const payload = {
-    valid_from,
-    valid_until,
+    valid_from: document.getElementById('addValidFrom').value,
+    valid_until: document.getElementById('addValidUntil').value,
     price_0: modal.querySelector('[name="priceAdd_0"]').value,
     price_1: modal.querySelector('[name="priceAdd_1"]').value,
+    skiarea: (type === 'skiarea') ? (skiarea || null) : null,
+    skiarea_network: (type === 'network') ? (network || null) : null,
   };
-  if (type === 'skiarea') { payload.skiarea = skiarea || null; payload.skiarea_network = null; }
-  else { payload.skiarea_network = network || null; payload.skiarea = null; }
 
   const btn = document.getElementById('saveSeasonPassBtn');
-  const original = btnLoading(btn, 'Saving…');
-
-  try {
-    const r = await fetch(`/api/season-pass/`, {
-      method: "POST",
-      headers: {
-        "X-CSRFToken": getCookie("csrftoken"),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!r.ok) throw new Error('Failed to create pass');
-    location.reload();
-  } catch (err) {
-    console.error(err);
-    alert("❌ Failed to create season pass.");
-    btnReset(btn, original);
-  }
+  return sendSeasonPass('/api/season-pass/', 'POST', payload, modal, btn, 'Saving…', 'Failed to create season pass.');
 }
 
 // Update season pass
-async function updateSeasonPass() {
+function updateSeasonPass() {
   const id = document.getElementById('editPassId').value;
   const modal = document.getElementById('editSeasonPassModal');
   const type = document.querySelector('input[name="edit_pass_type"]:checked').value;
   const skiarea = document.getElementById('id_skiareaEdit')?.value || '';
   const network = document.getElementById('editNetworkSelect')?.value || '';
-  const valid_from = localeDateToISO(document.getElementById('editValidFrom').value);
-  const valid_until = localeDateToISO(document.getElementById('editValidUntil').value);
 
   const payload = {
-    valid_from, valid_until,
+    valid_from: document.getElementById('editValidFrom').value,
+    valid_until: document.getElementById('editValidUntil').value,
     price_0: modal.querySelector('[name="priceEdit_0"]').value,
     price_1: modal.querySelector('[name="priceEdit_1"]').value,
     skiarea: (type === 'skiarea') ? (skiarea || null) : null,
@@ -152,47 +165,17 @@ async function updateSeasonPass() {
   };
 
   const btn = document.getElementById('updateSeasonPassBtn');
-  const original = btnLoading(btn, 'Saving…');
-
-  try {
-    const r = await fetch(`/api/season-pass/${id}/`, {
-      method: "PATCH",
-      headers: {
-        "X-CSRFToken": getCookie("csrftoken"),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!r.ok) throw new Error('Failed to update pass');
-    location.reload();
-  } catch (err) {
-    console.error(err);
-    alert("❌ Failed to update season pass.");
-    btnReset(btn, original);
-  }
+  const url = `/api/season-pass/${id}/`;
+  return sendSeasonPass(url, 'PATCH', payload, modal, btn, 'Saving…', 'Failed to update season pass.');
 }
 
 // Delete season pass via modal
-async function confirmDeleteSeasonPass() {
+function confirmDeleteSeasonPass() {
   const id = document.getElementById('deletePassId').value;
+  const modal = document.getElementById('deleteSeasonPassModal');
   const btn = document.getElementById('deleteSeasonPassBtn');
-  const original = btnLoading(btn, 'Deleting…');
-
-  try {
-    const r = await fetch(`/api/season-pass/${id}/`, {
-      method: "DELETE",
-      headers: {
-        "X-CSRFToken": getCookie("csrftoken"),
-        "Content-Type": "application/json",
-      },
-    });
-    if (!r.ok) throw new Error('Failed to delete pass');
-    location.reload();
-  } catch (err) {
-    console.error(err);
-    alert("❌ Failed to delete season pass.");
-    btnReset(btn, original);
-  }
+  const url = `/api/season-pass/${id}/`;
+  return sendSeasonPass(url, 'DELETE', null, modal, btn, 'Deleting…', 'Failed to delete season pass.');
 }
 
 // DOM ready initialization
@@ -205,6 +188,18 @@ document.addEventListener('DOMContentLoaded', function() {
     if (e.target && (e.target.id === 'editTypeSkiarea' || e.target.id === 'editTypeNetwork')) {
       toggleType('edit', e.target.value);
     }
+  });
+
+  // Errors belong to one attempt: start clean when a modal opens again
+  ['addSeasonPassModal', 'editSeasonPassModal', 'deleteSeasonPassModal'].forEach(id => {
+    document.getElementById(id).addEventListener('show.bs.modal', event => clearErrors(event.currentTarget));
+  });
+
+  // "Your ski areas" shortcuts in the ADD modal
+  document.querySelectorAll('#addSkiareaWrap [data-skiarea-id]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      setSelect2Value(document.getElementById('id_skiareaAdd'), btn.dataset.skiareaId, btn.textContent.trim());
+    });
   });
 
   // Open & hydrate EDIT modal from data attributes
@@ -224,8 +219,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const amount   = btn.getAttribute('data-pass-price-amount')   || '';
     const currency = btn.getAttribute('data-pass-price-currency') || 'CHF';
 
-    console.log("Editing pass", {passId, type, skiareaId, networkId, validFrom, validUntil, amount, currency});
-
     document.getElementById('editPassId').value = passId;
 
     // Type toggle + selects
@@ -234,23 +227,16 @@ document.addEventListener('DOMContentLoaded', function() {
     toggleType('edit', type);
 
     // Set selects if present
-    const saSel = document.getElementById('editSkiareaSelect');
+    const saSel = document.getElementById('id_skiareaEdit');
     const netSel = document.getElementById('editNetworkSelect');
     if (saSel) setSelect2Value(saSel, skiareaId, skiareaName);
     if (netSel) setSelect2Value(netSel, networkId, networkName);
 
-    // Convert ISO dates to locale format for datepicker
-    document.getElementById('editValidFrom').value = isoToLocaleDate(validFrom);
-    document.getElementById('editValidUntil').value = isoToLocaleDate(validUntil);
+    document.getElementById('editValidFrom').value = validFrom;
+    document.getElementById('editValidUntil').value = validUntil;
 
     modal.querySelector('[name="priceEdit_0"]').value = amount;
     modal.querySelector('[name="priceEdit_1"]').value = currency;
-
-    // Re-init datepicker views with correct format
-    setTimeout(() => {
-      $('#editValidFrom').datepicker('update');
-      $('#editValidUntil').datepicker('update');
-    });
   });
 
   // Open & hydrate DELETE modal
@@ -261,16 +247,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const passName = btn.getAttribute('data-pass-name');
     document.getElementById('deletePassId').value = passId;
     document.getElementById('deletePassName').textContent = passName;
-  });
-
-  // Simple datepicker initialization for modals
-  $('#addSeasonPassModal, #editSeasonPassModal').on('shown.bs.modal', function () {
-    $(this).find('.datepicker').datepicker({
-      format: "dd.mm.yyyy",
-      todayHighlight: true,
-      autoclose: true,
-      weekStart: 1,
-    });
   });
 
   // Auto-focus search for select2 dropdowns

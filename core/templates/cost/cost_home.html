@@ -1,12 +1,11 @@
 {% extends "base/base.html" %}
 {% load custom_filters sl_format %}
-{% load static %}
+{% load static l10n %}
 
 {% block pagetitle %}Season Passes{% endblock %}
 
 {% block extra_head %}{% endblock %}
 {% block extra_css %}
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-datepicker/1.9.0/css/bootstrap-datepicker.min.css"/>
 <!-- Reusable Components CSS -->
 <link href="{% static 'css/components/cards.css' %}" rel="stylesheet">
 <link href="{% static 'css/components/empty-states.css' %}" rel="stylesheet">
@@ -106,11 +105,13 @@
                       data-pass-id="{{ p.id }}"
                       data-pass-type="{% if p.skiarea %}skiarea{% elif p.skiarea_network %}network{% else %}unknown{% endif %}"
                       data-pass-skiarea-id="{% if p.skiarea %}{{ p.skiarea.id }}{% endif %}"
+                      data-pass-skiarea-name="{% if p.skiarea %}{{ p.skiarea.name|default_if_none:'' }}{% endif %}"
                       data-pass-network-id="{% if p.skiarea_network %}{{ p.skiarea_network.id }}{% endif %}"
+                      data-pass-network-name="{% if p.skiarea_network %}{{ p.skiarea_network.name }}{% endif %}"
                       data-pass-valid-from="{{ p.valid_from|date:'Y-m-d' }}"
                       data-pass-valid-until="{{ p.valid_until|date:'Y-m-d' }}"
                       data-pass-price-currency="{% if p.price %}{{ p.price.currency }}{% else %}CHF{% endif %}"
-                      data-pass-price-amount="{% if p.price %}{{ p.price.amount }}{% endif %}"
+                      data-pass-price-amount="{% if p.price %}{{ p.price.amount|unlocalize }}{% endif %}"
                       data-pass-price="{{ p.price }}"
                       data-pass-active="{% if p.is_active %}true{% else %}false{% endif %}"
                   >
@@ -255,6 +256,7 @@
       </div>
       <div class="modal-body">
         <form id="addSeasonPassForm">
+          <div class="alert alert-danger d-none" role="alert" data-errors-all></div>
           <div class="row g-3">
             <div class="col-md-6">
               <label class="form-label fw-bold">Pass Type</label>
@@ -270,12 +272,23 @@
               </div>
             </div>
 
-            <div class="col-md-6" id="addSkiareaWrap">
+            <div class="col-md-6" id="addSkiareaWrap" data-field="skiarea">
                 <label class="form-label fw-bold">Ski Area</label>
                 {{ form.skiareaAdd }}
+                <div class="invalid-feedback"></div>
+                {% if top_areas %}
+                  <div class="mt-2">
+                    <div class="small text-muted mb-1">Your ski areas</div>
+                    <div class="d-flex flex-wrap gap-1">
+                      {% for area in top_areas %}
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-skiarea-id="{{ area.id|unlocalize }}">{{ area.name }}</button>
+                      {% endfor %}
+                    </div>
+                  </div>
+                {% endif %}
             </div>
 
-            <div class="col-md-6 d-none" id="addNetworkWrap">
+            <div class="col-md-6 d-none" id="addNetworkWrap" data-field="skiarea_network">
               <label for="addNetworkSelect" class="form-label fw-bold">Network</label>
               <select class="form-select" id="addNetworkSelect" name="skiarea_network">
                 <option value="">Select Network</option>
@@ -287,18 +300,21 @@
               </select>
             </div>
 
-            <div class="col-md-6">
+            <div class="col-md-6" data-field="valid_from">
               <label for="addValidFrom" class="form-label fw-bold">Valid From</label>
-              <input type="text" class="form-control datepicker" id="addValidFrom" name="valid_from" required>
+              <input type="date" class="form-control" id="addValidFrom" name="valid_from" value="{{ season_start|date:'Y-m-d' }}" required>
+              <div class="invalid-feedback"></div>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" data-field="valid_until">
               <label for="addValidUntil" class="form-label fw-bold">Valid Until</label>
-              <input type="text" class="form-control datepicker" id="addValidUntil" name="valid_until" required>
+              <input type="date" class="form-control" id="addValidUntil" name="valid_until" value="{{ season_end|date:'Y-m-d' }}" required>
+              <div class="invalid-feedback"></div>
             </div>
 
-            <div class="col-md-6">
+            <div class="col-md-6" data-field="price">
               <label for="addPriceAmount" class="form-label fw-bold">Price</label>
                 {{ form.priceAdd }}
+              <div class="invalid-feedback"></div>
             </div>
 
           </div>
@@ -326,6 +342,7 @@
       </div>
       <div class="modal-body">
         <form id="editSeasonPassForm">
+          <div class="alert alert-danger d-none" role="alert" data-errors-all></div>
           <input type="hidden" id="editPassId">
           <div class="row g-3">
 
@@ -343,12 +360,13 @@
               </div>
             </div>
 
-            <div class="col-md-6" id="editSkiareaWrap">
+            <div class="col-md-6" id="editSkiareaWrap" data-field="skiarea">
                 <label class="form-label fw-bold">Ski Area</label>
                 {{ form.skiareaEdit }}
+                <div class="invalid-feedback"></div>
             </div>
 
-            <div class="col-md-6 d-none" id="editNetworkWrap">
+            <div class="col-md-6 d-none" id="editNetworkWrap" data-field="skiarea_network">
               <label for="editNetworkSelect" class="form-label fw-bold">Network</label>
               <select class="form-select" id="editNetworkSelect" name="skiarea_network">
                 <option value="">Select Network</option>
@@ -360,18 +378,21 @@
               </select>
             </div>
 
-            <div class="col-md-6">
+            <div class="col-md-6" data-field="valid_from">
               <label for="editValidFrom" class="form-label fw-bold">Valid From</label>
-              <input type="text" class="form-control datepicker" id="editValidFrom" name="valid_from" required>
+              <input type="date" class="form-control" id="editValidFrom" name="valid_from" required>
+              <div class="invalid-feedback"></div>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-6" data-field="valid_until">
               <label for="editValidUntil" class="form-label fw-bold">Valid Until</label>
-              <input type="text" class="form-control datepicker" id="editValidUntil" name="valid_until" required>
+              <input type="date" class="form-control" id="editValidUntil" name="valid_until" required>
+              <div class="invalid-feedback"></div>
             </div>
 
-            <div class="col-md-6">
+            <div class="col-md-6" data-field="price">
               <label for="editPriceAmount" class="form-label fw-bold">Price</label>
               {{ form.priceEdit }}
+              <div class="invalid-feedback"></div>
             </div>
           </div>
         </form>
@@ -399,6 +420,7 @@
       <div class="modal-body">
         <p class="mb-0">Are you sure you want to delete <span class="fw-bold" id="deletePassName">this pass</span>? This action cannot be undone.</p>
         <input type="hidden" id="deletePassId">
+        <div class="alert alert-danger d-none mt-3 mb-0" role="alert" data-errors-all></div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -420,12 +442,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<!-- Bootstrap Datepicker JS -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-datepicker/1.9.0/js/bootstrap-datepicker.min.js"></script>
-
-<!-- Load only German locale for datepicker (since we use dd.mm.yyyy format) -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-datepicker/1.9.0/locales/bootstrap-datepicker.de.min.js"></script>
-
 <!-- Custom JS for this page -->
 <script src="{% static 'js/cost_home.js' %}"></script>
 

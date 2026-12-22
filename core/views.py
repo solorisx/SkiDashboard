@@ -10,7 +10,8 @@ from django.db import connection
 from django_countries import countries
 from django.http import HttpResponse, HttpResponseNotAllowed
 from activities.models import LiftRide, Lap, PisteRide
-from osm.models import SkiArea, Aerialway, SkiAreaNetwork, LiftFilterConfig
+from osm.models import SkiArea, Aerialway, LiftFilterConfig
+from cost.forms import SeasonPassAPIForm
 from cost.models import SeasonPass
 
 
@@ -35,7 +36,6 @@ from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 from allauth.socialaccount.models import SocialAccount, SocialToken
-from djmoney.money import Money
 
 from .forms import UserDeleteForm, UserProfileForm, timezone_names
 from .models import UserProfile
@@ -575,79 +575,42 @@ class SeasonPassAPI(LoginRequiredMixin, View):
     def get(self, request, season_pass_id=None):
         raise NotImplementedError("GET method not implemented in SeasonPassAPI.")
 
+    def _read_payload(self, request):
+        """The JSON object in the request body as form data, or None if there is no such object."""
+        try:
+            data = json.loads(request.body)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        # Form fields expect text: a number or a list sent as a date would otherwise raise
+        return {key: value if value is None or isinstance(value, str) else str(value) for key, value in data.items()}
+
+    def _save(self, request, season_pass, status):
+        data = self._read_payload(request)
+        if data is None:
+            return JsonResponse({"errors": {"__all__": ["The request is not valid JSON."]}}, status=400)
+        logger.debug("Received season pass data: %s", data)
+        form = SeasonPassAPIForm(data, instance=season_pass)
+        if not form.is_valid():
+            return JsonResponse({"errors": form.errors}, status=400)
+        form.save()
+        return HttpResponse(status=status)
+
     def post(self, request):
         err = self._check_premium(request)
         if err:
             return err
-        data = json.loads(request.body)
-        logger.debug("Received season pass data: %s", data)
-        if (
-            (data.get("skiarea") or data.get("skiarea_network"))
-            and data.get("valid_from")
-            and data.get("valid_until")
-            and data.get("price_0")
-            and data.get("price_1")
-        ):
-            if data.get("skiarea") and data.get("skiarea_network"):
-                return JsonResponse(
-                    {"error": "A season pass must be for either a ski area or a ski area network, not both."},
-                    status=400,
-                )
-            if data.get("skiarea_network"):
-                skiarea_network = SkiAreaNetwork.objects.filter(id=data["skiarea_network"]).first()
-            if data.get("skiarea"):
-                skiarea = SkiArea.objects.filter(id=data["skiarea"]).first()
-            valid_from = datetime.strptime(data["valid_from"], "%Y-%m-%d")
-            valid_until = datetime.strptime(data["valid_until"], "%Y-%m-%d")
-            amount = data.get("price_0")  # string like "549.00"
-            currency = data.get("price_1")  # "CHF"
-            price = Money(amount, currency) if amount and currency else None
-            season_pass = SeasonPass.objects.create(
-                user=request.user,
-                skiarea=skiarea if data.get("skiarea") else None,
-                skiarea_network=skiarea_network if data.get("skiarea_network") else None,
-                valid_from=valid_from,
-                valid_until=valid_until,
-                price=price,
-            )
-            season_pass.save()
-            return HttpResponse(status=201)
-
-        else:
-            return HttpResponse(status=400)
+        return self._save(request, SeasonPass(user=request.user), status=201)
 
     def patch(self, request, season_pass_id):
         err = self._check_premium(request)
         if err:
             return err
-        data = json.loads(request.body)
-        logger.debug("Received season pass update data: %s", data)
         season_pass = SeasonPass.objects.filter(id=season_pass_id, user=request.user).first()
         if not season_pass:
             return JsonResponse({"error": "Season pass not found or does not belong to user."}, status=404)
-        if data.get("skiarea"):
-            skiarea = SkiArea.objects.filter(id=data["skiarea"]).first()
-            if not skiarea:
-                return JsonResponse({"error": "Ski area not found."}, status=404)
-            season_pass.skiarea = skiarea
-            season_pass.skiarea_network = None
-        if data.get("skiarea_network"):
-            skiarea_network = SkiAreaNetwork.objects.filter(id=data["skiarea_network"]).first()
-            if not skiarea_network:
-                return JsonResponse({"error": "Ski area network not found."}, status=404)
-            season_pass.skiarea_network = skiarea_network
-            season_pass.skiarea = None
-        if data.get("valid_from"):
-            season_pass.valid_from = datetime.strptime(data["valid_from"], "%Y-%m-%d")
-        if data.get("valid_until"):
-            season_pass.valid_until = datetime.strptime(data["valid_until"], "%Y-%m-%d")
-        amount = data.get("price_0")  # string like "549.00"
-        currency = data.get("price_1")  # "CHF"
-        price = Money(amount, currency) if amount and currency else None
-        if price:
-            season_pass.price = price
-        season_pass.save()
-        return HttpResponse(status=204)
+        return self._save(request, season_pass, status=204)
 
     def delete(self, request, season_pass_id):
         err = self._check_premium(request)
