@@ -1,0 +1,104 @@
+"""A soft time limit inside ``process_track`` must reach the caller, not be swallowed by a broad except."""
+
+from unittest.mock import MagicMock, patch
+
+from celery.exceptions import SoftTimeLimitExceeded
+from django.contrib.auth import get_user_model
+from django.contrib.gis.geos import LineString
+from django.test import TestCase
+
+from activities.activity_parser import ActivityParser, ProfileManager, process_track
+from activities.badges import _available_lift_ids
+from activities.models import Activity
+from activities.signals import _recluster_trips_for_user
+from activities.utils import completeness
+from core.models import UserProfile
+from osm.models import Piste, SkiArea, Way
+
+from .test_process_track import make_track
+
+User = get_user_model()
+
+
+class SoftTimeLimitTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+
+    def patch(self, target, attribute, **kwargs):
+        patcher = patch.object(target, attribute, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def assert_propagates(self, call, *args):
+        with self.assertRaises(SoftTimeLimitExceeded):
+            call(*args)
+
+    def test_from_get_aerialways(self):
+        station = MagicMock()
+        station.get_osm_url.side_effect = SoftTimeLimitExceeded()
+        self.patch(ActivityParser, "find_direct_lift", return_value=(None, True))
+        self.patch(ActivityParser, "get_closest_stations", return_value=[station])
+        self.patch(ActivityParser, "build_lift_graph", return_value={})
+        self.patch(ActivityParser, "dijkstra", return_value=[station])
+
+        self.assert_propagates(process_track, self.user, make_track())
+        station.get_osm_url.assert_called_once()
+        self.assertFalse(Activity.objects.exists())
+
+    def test_from_piste_coverage(self):
+        # Along the whole synthetic track
+        Piste.objects.create(way=Way.objects.create(osm_id=1), geom=LineString((8.0, 46.0), (8.0, 46.02), srid=4326))
+        is_area = self.patch(Piste, "is_area", side_effect=SoftTimeLimitExceeded())
+
+        self.assert_propagates(process_track, self.user, make_track())
+        is_area.assert_called_once()
+        self.assertFalse(Activity.objects.exists())
+
+    def test_from_summary_email(self):
+        UserProfile.objects.create(user=self.user, opt_in_summary_email=True)
+        self.patch(completeness, "calculate_activity_completeness")
+        patcher = patch("django.template.loader.render_to_string", side_effect=SoftTimeLimitExceeded())
+        render = patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.assert_propagates(process_track, self.user, make_track())
+        render.assert_called_once()
+
+    def test_from_summary_email_completeness(self):
+        UserProfile.objects.create(user=self.user, opt_in_summary_email=True)
+        activity = process_track(self.user, make_track(), notify=False)
+        activity.ski_area = SkiArea.objects.create(name="Area", osm_id=1)
+        self.patch(completeness, "calculate_activity_completeness", side_effect=SoftTimeLimitExceeded())
+
+        self.assert_propagates(ActivityParser().send_activity_summary_email, activity)
+
+    def test_from_profiling(self):
+        parser = ActivityParser()
+        parser.activity = MagicMock()
+        self.patch(ProfileManager, "get_summary", side_effect=SoftTimeLimitExceeded())
+
+        self.assert_propagates(parser.profiler.persist_stats)
+        self.assert_propagates(parser.profiler.notify_admin)
+
+    def test_from_lift_and_piste_lookups(self):
+        area = MagicMock()
+        type(area).geom = property(lambda self: (_ for _ in ()).throw(SoftTimeLimitExceeded()))
+        self.assert_propagates(completeness.get_available_lifts_in_ski_area, area)
+        self.assert_propagates(completeness.get_available_pistes_in_ski_area, area)
+
+        boundary = MagicMock()
+        type(boundary).envelope = property(lambda self: (_ for _ in ()).throw(SoftTimeLimitExceeded()))
+        self.assert_propagates(completeness._find_lifts_by_constructed_geometry, area, boundary)
+
+    def test_from_badge_lift_lookup(self):
+        self.patch(completeness, "get_available_lifts_in_ski_area", side_effect=SoftTimeLimitExceeded())
+        self.assert_propagates(_available_lift_ids, MagicMock())
+
+    def test_from_trip_clustering(self):
+        with patch("activities.trips.cluster_activities_into_trips", side_effect=SoftTimeLimitExceeded()):
+            self.assert_propagates(_recluster_trips_for_user, self.user)
+
+    def test_from_way_geometry(self):
+        way = Way.objects.create(osm_id=2)
+        with patch.object(type(way.nodes), "all", side_effect=SoftTimeLimitExceeded(), create=True):
+            self.assert_propagates(getattr, way, "constructed_geom")

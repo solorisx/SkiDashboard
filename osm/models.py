@@ -1,3 +1,4 @@
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.gis.geos import LineString, Polygon
 from django.contrib.gis.db import models
 from djmoney.models.fields import MoneyField
@@ -168,6 +169,8 @@ class Way(models.Model):
             # For open ways or insufficient points for polygon, create LineString
             return LineString(coords)
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Error constructing geometry for way {self.osm_id}: {e}")
             return None

@@ -1,4 +1,5 @@
 import logging
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
 from django.db.models import Count, Min
 
@@ -64,6 +65,8 @@ def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None, rais
         else:
             return Aerialway.objects.none()
 
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as e:
         if raise_errors:
             raise
@@ -156,6 +159,8 @@ def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback
                 )
 
         return lifts
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as e:
         if raise_errors:
             raise
@@ -656,6 +661,8 @@ def get_available_pistes_in_ski_area(ski_area, user=None):
 
         return Piste.objects.filter(id__in=line_piste_ids)
 
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as e:
         logger.warning(f"Error finding pistes in ski area {ski_area.id}: {e}")
         return Piste.objects.none()
