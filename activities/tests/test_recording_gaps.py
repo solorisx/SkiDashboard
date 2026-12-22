@@ -12,10 +12,11 @@ from activities.activity_parser import ActivityParser, ActivityParserConfig, Pro
 from activities.models import Activity, Lap, LiftRide
 
 from .regression.resort import build_resort
-from .regression.tracks import DAYS, RUN_SPEED, day, gap, lift, pause, run
+from .regression.tracks import DAYS, LIFT_SPEED, RUN_SPEED, day, gap, lift, pause, run
 
 THRESHOLD = ActivityParserConfig.RECORDING_GAP_SECONDS
 WALK_SPEED = 1.5
+ALPHA_DOWN = [pause(), run("Alpha Upper"), run("Alpha Valley"), pause()]
 
 
 def move(*points, speed=RUN_SPEED):
@@ -103,8 +104,47 @@ class LapTests(RecordingGapTestCase):
         [lap] = self.laps
         self.assertEqual(lap.end_index_stream, resumed - 1)
 
+    def test_gap_during_a_stop_at_the_summit_gives_one_lap(self):
+        # The highest sample may be before or after the gap
+        for before, after in ((60, 0), (240, 10), (10, 240)):
+            with self.subTest(before=before, after=after):
+                self.parse(pause(), lift("Alpha Gondola"), pause(before), gap(1800), pause(after), *ALPHA_DOWN)
+                self.assertEqual(self.rides(), [["Alpha Gondola"]])
+                self.assertGreaterEqual(self.laps[0].start_index_stream, self.after_gap[0])
+                Activity.objects.all().delete()
+
 
 class LiftRideTests(RecordingGapTestCase):
+    def test_gap_at_a_mid_station_gives_one_ride(self):
+        self.parse(
+            pause(),
+            lift("Alpha Gondola", leave="alpha_mid"),
+            gap(600),
+            lift("Alpha Gondola", board="alpha_mid"),
+            *ALPHA_DOWN,
+        )
+
+        self.assertEqual(self.rides(), [["Alpha Gondola"]])
+        self.assertEqual(LiftRide.objects.get().timestamp, self.start)
+
+    def test_gap_between_two_stations_gives_one_ride(self):
+        between = (420, 585)  # over 250 m from both stations
+        self.parse(
+            pause(),
+            move("alpha_bottom", between, speed=LIFT_SPEED),
+            gap(600),
+            move(between, "alpha_mid", "alpha_top", speed=LIFT_SPEED),
+            *ALPHA_DOWN,
+        )
+
+        self.assertEqual(self.rides(), [["Alpha Gondola"]])
+        self.assertEqual(LiftRide.objects.get().timestamp, self.start)
+
+    def test_lift_ridden_again_after_the_gap_gives_two_rides(self):
+        self.parse(pause(), lift("Alpha Gondola"), gap(600), lift("Alpha Gondola"), *ALPHA_DOWN)
+
+        self.assertEqual(self.rides(), [["Alpha Gondola", "Alpha Gondola"]])
+
     def test_gap_in_a_lift_queue_gives_the_lift_once(self):
         up = [pause(), gap(600), pause(), lift("Alpha Gondola"), pause()]
         down = [run("Alpha Upper"), run("Alpha Valley")]
