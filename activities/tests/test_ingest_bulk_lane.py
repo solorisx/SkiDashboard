@@ -22,7 +22,7 @@ class Killed(BaseException):
     """A worker that dies mid-import: nothing in the process gets to handle it."""
 
 
-@override_settings(CACHES=CACHES)
+@override_settings(CACHES=CACHES, BULK_IMPORT_ENABLED=True)
 class BulkLaneTestCase(UploadTestCase):
     def setUp(self):
         super().setUp()

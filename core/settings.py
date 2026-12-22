@@ -94,6 +94,7 @@ MIDDLEWARE = [
 REQUEST_BODY_MAX_BYTES = 2_621_440  # 2.5 MiB
 REQUEST_BODY_PATH_MAX_BYTES = {
     "/activities/upload/": 27_262_976,  # 26 MiB
+    "/activities/upload/file/": 27_262_976,  # 26 MiB
     "/osm/admin/upload_skiarea_networks/": 27_262_976,  # 26 MiB
 }
 
@@ -282,6 +283,9 @@ USER_ACTION_RATE_LIMITS = {
     "strava_description": [(10, 3600), (30, 86400)],
     "completeness_reload": [(6, 600)],
     "file_upload": [(20, 3600), (60, 86400)],
+    # Bulk import: files that were queued, and every request of the two POSTs that do work for one
+    "file_import": [(400, 3600), (800, 86400)],
+    "file_import_request": [(1200, 3600), (3000, 86400)],
     "share_image": [(10, 600), (50, 86400)],
     "data_export": [(3, 86400)],
 }
@@ -490,6 +494,9 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 OSM_WEEKLY_IMPORT_ENABLED = os.getenv("OSM_WEEKLY_IMPORT_ENABLED", "true").lower() == "true"
+
+# Bulk import of activity files (ADR-0013). Off: its URLs answer 404 and waiting files are not processed
+BULK_IMPORT_ENABLED = os.getenv("BULK_IMPORT_ENABLED", "false").lower() == "true"
 
 # --- Premium / Free Tier ---
 # Off: every signed-in user has every feature, premium is not mentioned and the payment webhook answers 404

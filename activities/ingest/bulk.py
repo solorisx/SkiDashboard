@@ -4,6 +4,9 @@ The pending bulk rows of ``UploadedFile`` are the queue. A chain of steps works 
 file and then queues the next step behind whatever else is waiting, so there is never more than one bulk message and
 other tasks start after at most the current file.
 
+The requests of the import page (``views/upload_bulk.py``) use the functions below the chain. All of it is behind
+``BULK_IMPORT_ENABLED``: off, no chain starts, a queued step imports nothing and waiting files stay.
+
 The state is in the cache: a lease naming the chain that is alive, and the file being imported with the number of
 times it was tried. ``kick()`` starts a chain; ``scheduled_strava_sync`` calls it on every tick, which restarts a
 chain that was lost. Losing the cache costs at most one more attempt per file, not correctness.
@@ -11,15 +14,19 @@ chain that was lost. Losing the cache costs at most one more attempt per file, n
 
 import logging
 import uuid
+from datetime import timedelta
 from typing import Optional
 
+from django.conf import settings
 from django.core.cache import cache
-from django.db.models import QuerySet
+from django.db import transaction
+from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 
-from activities.models import UploadedFile
+from activities.models import ActivitySource, UploadedFile
+from activities.sources import find_strava_imports, ignored_external_ids
 
-from .uploads import MSG_STALE, import_upload
+from .uploads import MAX_STRAVA_ID, MSG_STALE, import_upload
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +35,12 @@ LEASE_KEY = "zz-bulk:lease"  # token of the chain that is alive
 ATTEMPT_KEY = "zz-bulk:attempt"  # {"pk", "tries"} of the file being imported
 LEASE_SECONDS = 900  # longer than one step plus the usual wait in the queue
 MAX_TRIES = 2  # a file whose import did not finish this often is marked failed
+
+FILE_EXTENSIONS = (".gpx", ".fit", ".gpx.gz", ".fit.gz")
+MAX_KNOWN_IDS = 2000
+PROGRESS_WINDOW = timedelta(hours=48)
+PROGRESS_FILES = 50
+MSG_ATTACHED = "Added to an activity you already have."
 
 
 def _pending() -> QuerySet:
@@ -47,7 +60,7 @@ def _release(token: str) -> None:
 
 def kick() -> None:
     """Start the chain of steps, unless one is alive. Cheap to call when there is nothing to do."""
-    if not _pending().exists():
+    if not settings.BULK_IMPORT_ENABLED or not _pending().exists():
         return
     token = uuid.uuid4().hex
     if cache.add(LEASE_KEY, token, LEASE_SECONDS):
@@ -62,12 +75,15 @@ def step(token: str, after_user: int = 0) -> None:
     """Import one file, of the next user after ``after_user``, and queue the next step."""
     if cache.get(LEASE_KEY) not in (None, token):
         return  # another chain has taken over
+    if not settings.BULK_IMPORT_ENABLED:
+        _release(token)
+        return
     try:
         cache.set(LEASE_KEY, token, LEASE_SECONDS)
         user_id = _import_next(after_user)
         waiting = _pending().count()
         logger.info("Bulk import: step done for user %s, %s waiting", user_id, waiting)
-        if waiting:
+        if waiting and settings.BULK_IMPORT_ENABLED:
             _queue_step(token, user_id)
         else:
             _release(token)
@@ -112,3 +128,64 @@ def _import_next(after_user: int) -> int:
         import_upload(pk)
     cache.delete(ATTEMPT_KEY)
     return user_id
+
+
+def parse_strava_id(value: object) -> int:
+    """A Strava id from a request, as text or a JSON number. Raises ValueError for anything else."""
+    if isinstance(value, str):
+        # The digits are checked first: int() also takes signs, spaces and underscores
+        if not (value.isascii() and value.isdigit() and len(value) <= len(str(MAX_STRAVA_ID))):
+            raise ValueError("Not a Strava id")
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= MAX_STRAVA_ID:
+        raise ValueError("Not a Strava id")
+    return value
+
+
+def known_ids(user, strava_ids: list[int]) -> tuple[list[str], list[str]]:
+    """Which of ``strava_ids`` the user holds and which they deleted, in a constant number of queries."""
+    ids = list(dict.fromkeys(str(strava_id) for strava_id in strava_ids))
+    deleted = ignored_external_ids(user, ActivitySource.Provider.STRAVA.value)
+    held = find_strava_imports(user, ids)
+    # A deleted id is not imported, whatever else holds it (as in ``store_upload``)
+    return [i for i in ids if i in held and i not in deleted], [i for i in ids if i in deleted]
+
+
+def progress(user) -> dict:
+    """The user's bulk files that wait or finished lately: counts by state, and the latest ones that need a word."""
+    Status = UploadedFile.Status
+    # A file may wait longer than the window: waiting ones always count, finished ones by when they finished
+    since = timezone.now() - PROGRESS_WINDOW
+    recent = UploadedFile.objects.filter(Q(status=Status.PENDING) | Q(processed_on__gte=since), user=user, bulk=True)
+    counts = dict(recent.values_list("status").annotate(Count("pk")))
+    files = (
+        recent.filter(status__in=(Status.FAILED, Status.ATTACHED))
+        .order_by("-processed_on", "-pk")
+        .values_list("pk", "original_name", "status", "error", "source__activity_id")[:PROGRESS_FILES]
+    )
+    return {
+        "waiting": counts.get(Status.PENDING, 0),
+        "done": counts.get(Status.DONE, 0),
+        "attached": counts.get(Status.ATTACHED, 0),
+        "failed": counts.get(Status.FAILED, 0),
+        "files": [
+            {
+                "id": pk,
+                "name": name,
+                "message": MSG_ATTACHED if status == Status.ATTACHED else error,
+                "activity_id": activity_id,
+            }
+            for pk, name, status, error, activity_id in files
+        ],
+    }
+
+
+@transaction.atomic
+def cancel_waiting(user) -> int:
+    """Delete the user's waiting bulk files and return their number.
+
+    Never waits: the row an import is writing is locked and stays, so that file ends up complete.
+    """
+    waiting = list(_pending().filter(user=user).select_for_update(skip_locked=True).values_list("pk", flat=True))
+    UploadedFile.objects.filter(pk__in=waiting).delete()
+    return len(waiting)
