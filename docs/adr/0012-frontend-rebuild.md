@@ -1,6 +1,6 @@
 # ADR-0012: Rebuild the logged-in app as a typed client on a JSON API
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Milestone:** 2.0 (front end)
 - **Issues:** solorisx/slopelog-planning#254 (decision), #258–#261, #268, #277
