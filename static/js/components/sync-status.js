@@ -6,6 +6,7 @@
     const POLL_MS = 5000;
     const GIVE_UP_MS = 15 * 60 * 1000;
     const RESUME_GRACE_MS = 60 * 1000;
+    const OLD_DONE_MS = 10 * 60 * 1000;
     const ACTIVE = ['queued', 'listing', 'importing', 'waiting'];
     const REASONS = {
         reconnect: 'Strava access has expired',
@@ -29,6 +30,23 @@
         return data.state === 'waiting' && !(Date.parse(data.resume_at) + grace > Date.now());
     }
 
+    // A result this page did not watch is only news for a short while
+    function isOldNews(data) {
+        return data.state === 'done' && !wasActive && Date.now() - Date.parse(data.last_synced) > OLD_DONE_MS;
+    }
+
+    // HH:MM in the profile's time zone, like "Last synced"
+    function clockTime(value) {
+        const format = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+        let formatter;
+        try {
+            formatter = new Intl.DateTimeFormat([], { ...format, timeZone: root.dataset.timeZone });
+        } catch (error) {
+            formatter = new Intl.DateTimeFormat([], format); // a zone name this browser does not know
+        }
+        return formatter.format(new Date(value));
+    }
+
     function doneText(data) {
         const parts = [`Done: imported ${data.ok}`];
         const reasons = Object.keys(SKIPPED).filter(key => data.skipped[key] > 0);
@@ -46,12 +64,7 @@
             case 'queued': return 'Waiting to start';
             case 'listing': return 'Checking Strava';
             case 'importing': return `Importing ${data.ok + data.failed} of ${data.total}`;
-            case 'waiting': {
-                const time = new Date(data.resume_at).toLocaleTimeString([], {
-                    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-                });
-                return `Strava is busy, continuing at ${time}`;
-            }
+            case 'waiting': return `Strava is busy, continuing at ${clockTime(data.resume_at)}`;
             case 'done': return doneText(data);
             case 'failed': return REASONS[data.reason] ? `Sync failed: ${REASONS[data.reason]}` : 'Sync failed';
             default: return '';
@@ -60,7 +73,7 @@
 
     function show(data) {
         const active = ACTIVE.includes(data.state) && !isStale(data);
-        const message = isStale(data) ? '' : text(data);
+        const message = isStale(data) || isOldNews(data) ? '' : text(data);
         // Only write on change, so screen readers are not told the same thing every few seconds
         if (line.textContent !== message) line.textContent = message;
         spinner.classList.toggle('d-none', !active);

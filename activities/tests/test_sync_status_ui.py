@@ -70,6 +70,20 @@ class PartialTests(SyncUiBase):
             with self.subTest(page=name):
                 self.assertIn("Last synced 10 Feb 2026, 11:05", self.page(name))
 
+    def test_reconnect_returns_to_the_current_page(self):
+        self.connect()
+        for name in PAGES:
+            with self.subTest(page=name):
+                url = f'{reverse("strava_login")}?process=connect&amp;next={reverse(name)}'
+                self.assertIn(f'data-reconnect-url="{url}"', self.page(name))
+
+    def test_passes_the_users_time_zone_to_the_script(self):
+        self.connect()
+        UserProfile.objects.filter(user=self.user).update(timezone="Europe/Zurich")
+        for name in PAGES:
+            with self.subTest(page=name):
+                self.assertIn('data-time-zone="Europe/Zurich"', self.page(name))
+
     def test_never_synced(self):
         self.connect()
         self.assertIn("Not synced yet", self.page("home"))
