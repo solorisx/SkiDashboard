@@ -20,7 +20,6 @@ from osm.models import (
     LiftFilterConfig,
     SkiArea,
     Station,
-    SkiAreaBoundary,
     PisteSegment,
     Piste,
     WayNode,
@@ -430,98 +429,23 @@ class ActivityParser:
         """Generate OSM URL for a given point."""
         return f"https://www.openstreetmap.org/?mlat={point.y}&mlon={point.x}#map=17/{point.y}/{point.x}"
 
-    def create_point(self, lat_field: str, lon_field: str, data: Dict[str, Any]) -> Optional[Point]:
-        """Create a Point from latitude and longitude fields in data."""
-        self.profiler.start_operation("create_point")
-        if lat_field in data and lon_field in data:
-            lon = data[lon_field] / 11930465
-            lat = data[lat_field] / 11930465
-            point = Point(lon, lat)
-            duration = self.profiler.end_operation("create_point")
-            logger.debug(f"Created point: {point} (took {duration:.4f} seconds)")
-            return point
-        self.profiler.end_operation("create_point")
-        return None
-
-    def add_lift_ride(
-        self, aerialway: Aerialway, lift_ride: LiftRide, before: Optional[bool] = None, after: Optional[bool] = None
-    ) -> None:
-        """
-        Adds a lift ride to a lap.
-        If before is True, the lift ride is added before the lift ride.
-        If after is True, the lift ride is added after the lift ride.
-        """
-        if before:
-            timestamp = lift_ride.timestamp - timedelta(seconds=1)
-        elif after:
-            timestamp = lift_ride.timestamp + timedelta(seconds=1)
-        else:
-            raise ValueError("Either before or after must be True")
-
-        new_lift_ride = LiftRide.create(
-            lap=lift_ride.lap,
-            aerialway=aerialway,
-            timestamp=timestamp,
-            uphill=False,
-        )
-        new_lift_ride.save()
-
-    def get_ski_area_boundary(self, point: Point, buffer: int = 0) -> Optional[SkiAreaBoundary]:
-        """
-        Finds the ski area boundary containing the given point.
-        If buffer > 0, it expands the search to ski areas within the buffered distance.
-
-        :param point: A GeoDjango Point object (longitude, latitude)
-        :param buffer: Optional buffer distance in meters
-        :return: SkiAreaBoundary object or None if no match found
-        """
-        self.profiler.start_operation("get_ski_area_boundary")
-
-        if buffer > 0:
-            # Find ski areas where the point is within a buffered geometry
-            ski_area_boundary = (
-                SkiAreaBoundary.objects.filter(geom__dwithin=(point, buffer))
-                .annotate(distance=Distance("geom", point))
-                .order_by("distance")
-                .first()
-            )
-        else:
-            # Find the ski area that directly contains the point
-            ski_area_boundary = SkiAreaBoundary.objects.filter(geom__contains=point).first()
-
-        self.profiler.end_operation("get_ski_area_boundary")
-        return ski_area_boundary
-
-    def get_ski_area(self, point: Point, buffer: int = 0) -> Optional[SkiArea]:
+    def get_ski_area(self, point: Point) -> Optional[SkiArea]:
         """
         Finds the ski area containing the given point.
-        If buffer > 0, it expands the search to ski areas within the buffered distance.
 
         :param point: A GeoDjango Point object (longitude, latitude)
-        :param buffer: Optional buffer distance in meters
         :return: SkiArea object or None if no match found
         """
         self.profiler.start_operation("get_ski_area")
 
         # Check cache first
-        cache_key = f"{point.x:.6f}_{point.y:.6f}_{buffer}"
+        cache_key = f"{point.x:.6f}_{point.y:.6f}"
         if cache_key in self._cached_ski_areas:
             self.profiler.end_operation("get_ski_area")
             return self._cached_ski_areas[cache_key]
 
-        ski_areas = SkiArea.objects.filter(geom__isnull=False)
-
-        if buffer > 0:
-            # Find ski areas where the point is within a buffered geometry
-            ski_area = (
-                ski_areas.filter(geom__dwithin=(point, buffer))
-                .annotate(distance=Distance("geom", point))
-                .order_by("distance")
-                .first()
-            )
-        else:
-            # Find the ski area that directly contains the point
-            ski_area = ski_areas.filter(geom__contains=point).first()
+        # Find the ski area that directly contains the point
+        ski_area = SkiArea.objects.filter(geom__isnull=False, geom__contains=point).first()
 
         # Cache the result
         self._cached_ski_areas[cache_key] = ski_area
@@ -1773,9 +1697,6 @@ class ActivityParser:
         lap_ids = activity_instance.laps.values_list("id", flat=True)
         PisteRide.objects.filter(lap_id__in=lap_ids).delete()
 
-        # Track unique pistes by name across all laps to avoid duplicates
-        # (some pistes are modeled as both line and area)
-        seen_piste_names = {}  # name -> piste object (first occurrence)
         piste_rides_to_create = []
 
         # Process each lap separately
@@ -1824,17 +1745,6 @@ class ActivityParser:
                         f"Lap {lap.lap_index} - Piste '{piste_name}' qualified with {coverage_pct:.1f}% coverage"
                     )
 
-                    """
-                    # Check if we've already seen this piste name
-                    if piste_name not in seen_piste_names:
-                        seen_piste_names[piste_name] = piste
-                        lap_ridden_pistes.append(piste)
-                        logger.info(f"Lap {lap.lap_index} - Piste '{piste_name}' qualified with {coverage_pct:.1f}% coverage")
-                    else:
-                        # Skip duplicate (e.g., same piste as line and area)
-                        logger.debug(f"Lap {lap.lap_index} - Skipping duplicate piste '{piste_name}' (already seen)")
-                    """
-
             # Create PisteRides for this lap, in the order they were ridden
             piste_rides_to_create += self._timed_piste_rides(lap, lap_ridden_pistes, activity_streams)
 
@@ -1846,7 +1756,6 @@ class ActivityParser:
             logger.info(
                 f"Created {len(piste_rides_to_create)} PisteRides across {len(laps)} laps for activity {activity_instance.id}"
             )
-            logger.info(f"Unique pistes by name: {len(seen_piste_names)}")
         else:
             logger.info(f"No pistes met 80% threshold for activity {activity_instance.id}")
 
