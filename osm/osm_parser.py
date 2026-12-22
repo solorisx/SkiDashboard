@@ -38,6 +38,7 @@ class OSMHandler(osmium.SimpleHandler):
         self.areas = [] if scope[3] else None
         self.batch_size = OSM_IMPORT_BATCH
         self.processed_count = 0
+        self.progress = None
 
     def add(self, item):
         batch = getattr(self, self.kind)
@@ -50,6 +51,8 @@ class OSMHandler(osmium.SimpleHandler):
         self.process()
         self.processed_count += len(getattr(self, self.kind))
         setattr(self, self.kind, [])
+        if self.progress:
+            self.progress(self.kind, self.processed_count)
 
 
 class NodeHandler(OSMHandler):
@@ -614,11 +617,12 @@ def delete_orphan_nodes_batch(batch_size=1000, dry_run=False):
         return total_deleted
 
 
-def _run_pass(handler_class, file_path, **apply_options):
+def _run_pass(handler_class, file_path, progress, **apply_options):
     """Read the file once for one kind of item; return how many were handed on."""
     kind = handler_class.kind
     started = time.time()
     handler = handler_class(tuple(kind == name for name in ("nodes", "ways", "relations", "areas")))
+    handler.progress = progress
     handler.apply_file(file_path, **apply_options)
     handler.flush()
     if kind == "ways":
@@ -631,8 +635,11 @@ def _run_pass(handler_class, file_path, **apply_options):
     return handler.processed_count
 
 
-def parse_osm_file(file_path, scope):
-    """Import the enabled scopes (nodes, ways, relations, areas), one pass each; return the number of items per kind."""
+def parse_osm_file(file_path, scope, progress=None):
+    """Import the enabled scopes (nodes, ways, relations, areas), one pass each; return the number of items per kind.
+
+    ``progress(kind, count)``, if given, is called after each batch with the items of that pass done so far.
+    """
     logger.info(f"Starting to parse OSM file: {file_path}")
     logger.info(
         f"{'parsing' if scope[0] else 'skipping'} nodes, {'parsing' if scope[1] else 'skipping'} ways, {'parsing' if scope[2] else 'skipping'} relations"
@@ -643,19 +650,19 @@ def parse_osm_file(file_path, scope):
     try:
         # The order matters: ways need their nodes in the database, relations and areas need their ways
         if scope[0]:
-            counts["nodes"] = _run_pass(NodeHandler, file_path)
+            counts["nodes"] = _run_pass(NodeHandler, file_path, progress)
 
         if scope[1]:
-            counts["ways"] = _run_pass(WayHandler, file_path)
+            counts["ways"] = _run_pass(WayHandler, file_path, progress)
 
         if scope[2]:
-            counts["relations"] = _run_pass(RelationHandler, file_path)
+            counts["relations"] = _run_pass(RelationHandler, file_path, progress)
 
         if scope[3]:
             # Only area geometries need node locations. The index is on disk so it does not count against memory.
             with tempfile.TemporaryDirectory() as directory:
                 index = f"sparse_file_array,{os.path.join(directory, 'locations')}"
-                counts["areas"] = _run_pass(AreaHandler, file_path, locations=True, idx=index)
+                counts["areas"] = _run_pass(AreaHandler, file_path, progress, locations=True, idx=index)
     finally:
         # Node and way changes can move stations or lifts, so cached lift graphs are stale. Bump once here so a
         # failure after earlier steps have committed still invalidates them.

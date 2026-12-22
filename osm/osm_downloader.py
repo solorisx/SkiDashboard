@@ -15,7 +15,12 @@ DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 logger = logging.getLogger(__name__)
 
 
+class OSMDownloadError(Exception):
+    """The server did not deliver the state file or the OSM file."""
+
+
 def load_osm():
+    """Download the OSM file if it changed; return True if it did. The old files stay on an error."""
     url = "https://www.opensnowmap.org/download/planet_pistes.osm.gz"
     state_url = "https://www.opensnowmap.org/download/planet_pistes-state.txt"
     dest = "planet_pistes-osmium.osm"
@@ -72,13 +77,11 @@ def load_osm():
                 updated = True
                 logging.info(f"File downloaded and extracted to {dest}, file timestamp {new_state}")
             else:
-                updated = False
-                logging.error(f"Failed to download file, status code: {response.status_code}")
+                raise OSMDownloadError(f"Failed to download file, status code: {response.status_code}")
         else:
             updated = False
             logging.info("File is up to date. No download needed.")
     else:
-        updated = False
-        logging.error(f"Failed to download state file, status code: {state_response.status_code}")
+        raise OSMDownloadError(f"Failed to download state file, status code: {state_response.status_code}")
 
     return updated
