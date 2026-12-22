@@ -18,3 +18,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0010](0010-premium-payments.md) | Premium payments ledger | Accepted |
 | [0011](0011-correction-log.md) | Correction log for parser analysis | Accepted |
 | [0012](0012-frontend-rebuild.md) | Rebuild the logged-in app as a typed client on a JSON API | Accepted |
+| [0013](0013-bulk-file-import.md) | Bulk import of activity files | Proposed |
