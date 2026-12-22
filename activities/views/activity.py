@@ -38,6 +38,7 @@ from osm.geodesy import line_length_m
 from osm.osm_util import get_aerialways_with_distance
 
 from core.premium import get_current_season_label, is_premium_user, is_valid_season_label
+from core.ratelimit import hit, refund, wait_text
 
 from ..models import Activity
 from ..sources import ignore_strava_ids, lock_user_imports
@@ -605,6 +606,14 @@ def generate_share_image(request, activity_id):
     # Get activity and verify ownership
     activity = get_object_or_404(Activity, id=activity_id, user=request.user)
 
+    limit = hit("share_image", request.user)
+    if not limit.allowed:
+        response = HttpResponse(
+            f"Too many requests. Please try again in {wait_text(limit)}.", content_type="text/plain", status=429
+        )
+        response["Retry-After"] = str(limit.retry_after)
+        return response
+
     try:
         # Generate the image
         img_bytes = generate_activity_share_image_bytes(activity)
@@ -621,5 +630,6 @@ def generate_share_image(request, activity_id):
         return response
 
     except Exception as e:
-        logger.error(f"Error generating share image for activity {activity_id}: {e}")
+        refund(limit)
+        logger.error(f"Error generating share image for activity {activity_id}: {type(e).__name__}")
         return HttpResponse("Error generating share image. Please try again later.", status=500)
