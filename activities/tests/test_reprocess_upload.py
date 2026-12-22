@@ -15,7 +15,7 @@ from activities.models import Activity, ActivitySource, Lap, UploadedFile
 from activities.reprocess import reprocess_from_upload, reprocess_provider
 from activities.sources import ensure_source
 from activities.tasks import reprocess_uploaded_activity_task
-from activities.tests.test_ingest_uploads import START, User, UploadTestCase, make_activity, make_gpx
+from activities.tests.test_ingest_uploads import START, User, UploadTestCase, make_activity, make_fit, make_gpx
 from activities.utils.seasons import local_date
 from core.models import UserProfile
 
@@ -133,6 +133,13 @@ class ReprocessFromUploadTests(ReprocessTestCase):
 
     def set_data(self, activity, data):
         UploadedFile.objects.filter(source__activity=activity).update(data=data)
+
+    def test_processes_a_stored_fit_file(self):
+        activity = self.make_file_activity(data=make_fit())
+        process_track = self.patch_reprocess()
+        reprocess_from_upload(activity.pk)
+
+        self.assertEqual(len(process_track.call_args.args[1]), 3)
 
     def test_processes_the_stored_track(self):
         activity = self.make_file_activity()

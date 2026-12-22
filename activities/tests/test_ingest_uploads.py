@@ -15,6 +15,8 @@ from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import ensure_source, find_overlapping_activity
 from activities.tasks import import_uploaded_file_task
 
+from . import fit_builder as fb
+
 User = get_user_model()
 
 START = datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc)
@@ -74,6 +76,27 @@ class UploadTestCase(TestCase):
     def age(self, upload, minutes=31):
         created = upload.created_on - timedelta(minutes=minutes)
         UploadedFile.objects.filter(pk=upload.pk).update(created_on=created)
+
+
+def make_fit(start=START):
+    return fb.wrap(
+        b"".join(
+            fb.record(timestamp=start + timedelta(minutes=i), lat=46 + i * 0.0001, lon=8.0, altitude=1200.0)
+            for i in range(3)
+        )
+    )
+
+
+class FitUploadTests(UploadTestCase):
+    def test_fit_upload_is_imported(self):
+        process = self.patch_process_track()
+        upload = self.store(make_fit(), filename="day.fit").upload
+
+        import_upload(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual(upload.status, "done")
+        self.assertEqual(len(process.call_args.args[1]), 3)
 
 
 class StoreUploadTests(UploadTestCase):

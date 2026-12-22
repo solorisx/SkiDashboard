@@ -42,8 +42,10 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       # Resolves the full dependency tree (direct + transitive) and fails on any known vulnerability.
+      # GHSA-rr9w-vmjp-9cg9: Pillow ImageMath, not used by this app and no fixed release yet.
+      # Remove the ignore once a fixed Pillow is pinned (solorisx/slopelog-planning#214).
       - name: pip-audit
-        run: pip-audit -r requirements.txt --progress-spinner off
+        run: pip-audit -r requirements.txt --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   secret-scan:
     name: Secret scan
