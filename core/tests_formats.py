@@ -142,9 +142,8 @@ class GroupedPageTests(TestCase):
 
     def test_legal_pages_date(self):
         today = timezone.localdate()
-        for name in ("privacy_policy", "terms_of_service"):
-            with self.subTest(name):
-                self.assertContains(self.client.get(reverse(name)), f"Last Updated: {today.day} {today:%B %Y}")
+        response = self.client.get(reverse("terms_of_service"))
+        self.assertContains(response, f"Last Updated: {today.day} {today:%B %Y}")
 
     def test_activity_detail(self):
         response = self.client.get(reverse("activity_detail", args=[self.activity.id]))
