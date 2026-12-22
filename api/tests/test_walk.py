@@ -11,9 +11,10 @@ from activities.models import Activity, Lap
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
-from osm.models import SkiArea
+from osm.models import Aerialway, Piste, SkiArea
 
 from .support import Num, build, make_activity, make_area, make_lap
+from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
 
 
 class Row(Schema):
@@ -66,6 +67,43 @@ def covered_area_setup():
     return {"path.area_id": area.pk}
 
 
+def ridden_area_setup():
+    area = make_covered_area()
+    make_lift(area)
+    make_piste(area)
+    return {"path.area_id": area.pk}
+
+
+def on_covered_area(owner, shared):
+    """An activity with a lift and a piste ride in the area, and a pass for it."""
+    area = SkiArea.objects.get(pk=shared["path.area_id"])
+    ride(owner, area, [*Aerialway.objects.all(), *Piste.objects.all()])
+    make_pass(owner, skiarea=area)
+    return {}
+
+
+def on_new_area(owner, shared):
+    area = make_covered_area()
+    ride(owner, area, [make_lift(area), make_piste(area)])
+    make_pass(owner, skiarea=area)
+    return {}
+
+
+def search_setup():
+    """A search lists every covered area by name, so A's data must go to one that exists beforehand."""
+    ridden_area_setup()
+    return {}
+
+
+def on_searched_area(owner, shared):
+    area = SkiArea.objects.get(name="Alp")
+    return on_covered_area(owner, {"path.area_id": area.pk})
+
+
+def areas_case(q="", season="", **kwargs):
+    return Case(plain={"query.q": q, "query.season": season}, **kwargs)
+
+
 # Every operation of the real API needs a case here
 CASES = {
     ("GET", "/api/v1/me"): Case(),
@@ -73,6 +111,13 @@ CASES = {
         make=on_area, shared_setup=covered_area_setup, shared=frozenset({"path.area_id"})
     ),
     ("GET", "/api/v1/map-config"): Case(make=plain_make),
+    ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
+    ("GET", "/api/v1/areas/{area_id}/ridden"): Case(
+        make=on_covered_area,
+        shared_setup=ridden_area_setup,
+        shared=frozenset({"path.area_id"}),
+        plain={"query.season": ""},
+    ),
 }
 # Pinned: operations that are the same for every user, and reads that show no rows of an owned model
 SHARED_OPERATIONS = frozenset({("GET", "/api/v1/areas/{area_id}/map"), ("GET", "/api/v1/map-config")})
@@ -85,6 +130,18 @@ class RealApiWalk(TestCase):
         b = User.objects.create_user("b")
         problems = cross_user_problems(v1, CASES, a, b, SHARED_OPERATIONS, NO_USER_DATA)
         self.assertEqual(problems, [])
+
+    def test_areas_with_a_search_and_with_a_season(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        variants = (
+            areas_case(q="alp", make=on_searched_area, shared_setup=search_setup),
+            areas_case(season="2025-2026", make=on_new_area),
+        )
+        for case in variants:
+            cases = {**CASES, ("GET", "/api/v1/areas"): case}
+            with self.subTest(case.plain):
+                self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
 
 @override_settings(ROOT_URLCONF="api.tests.support")

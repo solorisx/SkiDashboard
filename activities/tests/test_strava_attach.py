@@ -28,6 +28,7 @@ from activities.tasks import (
     delete_strava_activity_task,
     drain_strava_sync_task,
     remove_non_ski_activity_task,
+    sync_strava_activity_task,
 )
 from activities.tests.test_process_track import START, make_track, track_to_streams
 from activities.tests.test_strava_webhook import WebhookBase, event
@@ -205,6 +206,32 @@ class AttachTests(StravaApiMixin, TestCase):
             self.streams.assert_not_called()
             source.refresh_from_db()
             self.assertIsNotNone(source.last_synced_on)
+
+    def test_an_update_of_an_attached_id_leaves_the_activity_alone(self):
+        activities = {"strava": self.sync(self.user, "11"), "file": make_upload(self.user, start=START + 24 * HOUR)}
+        ensure_source(activities["strava"], "strava", "22")
+        ensure_source(activities["file"], "strava", "33")
+
+        for kind, strava_id in (("strava", 22), ("file", 33)):
+            for force in (False, True):
+                with self.subTest(kind=kind, force=force):
+                    self.load.reset_mock()
+
+                    result = sync_strava_activity(self.user, str(strava_id), update=True, force=force)
+                    sync_strava_activity_task(self.user.id, strava_id, True, force=force)
+
+                    self.assertEqual(result.pk, activities[kind].pk)
+                    self.load.assert_not_called()
+                    self.assertEqual(Activity.objects.count(), 2)
+
+    def test_an_update_of_the_own_id_still_reparses_beside_an_attached_id(self):
+        activity = self.sync(self.user, "11")
+        ensure_source(activity, "strava", "22")
+
+        sync_strava_activity_task(self.user.id, 11, True)
+
+        activity.refresh_from_db()
+        self.assertEqual((activity.version, Activity.objects.count()), (2, 1))
 
     def test_reimport_of_a_strava_activity_does_not_attach_it_elsewhere(self):
         activity = self.sync(self.user, "42")

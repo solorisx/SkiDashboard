@@ -45,6 +45,7 @@ from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
 from .utils.track_stats import altitude_data, day_figures, day_vertical, lap_figures, vertical
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
+from .sport_types import is_imported_type, type_from_file
 from .ingest.track import Track, track_to_streams
 from cost.costing import compute_activity_cost
 from cost.models import user_season_passes
@@ -1256,8 +1257,9 @@ class ActivityParser:
                     user=user,
                     provider=ActivitySource.Provider.STRAVA,
                     external_id=str(activity_id),
-                    activity__strava_id__isnull=True,
                 )
+                # Attached: the id is not the holding activity's own, whether that came from a file or from Strava
+                .exclude(activity__strava_id=activity_id)
                 .select_related("activity")
                 .first()
             )
@@ -1272,8 +1274,8 @@ class ActivityParser:
                 logger.error(f"Strava activity {activity_id} not found", exc_info=True, stack_info=True)
                 raise ValueError(f"Strava activity {activity_id} not found")
 
-            if not activity.type == "AlpineSki":
-                logger.warning(f"Strava activity {activity_id} is not an AlpineSki activity.")
+            if not is_imported_type(activity.type):
+                logger.warning(f"Strava activity {activity_id} is not a ski or snowboard activity.")
                 return None
 
             if not exists:
@@ -1409,7 +1411,7 @@ class ActivityParser:
         device_name = track.device.get("creator")
 
         return {
-            "type": "AlpineSki",
+            "type": activity.type if activity else type_from_file(track.sport_type),
             "start_time": start_time,
             "timestamp": start_time,
             "timezone": timezone_name,
@@ -2236,7 +2238,7 @@ Unsubscribe: {context['unsubscribe_url']}
         """Log a summary of all profiling data; ``notify_admin=False`` skips the admin email."""
         self.profiler.log_summary()
         if self.activity is None:
-            # Nothing was imported (e.g. not an AlpineSki activity): no profile to store or report
+            # Nothing was imported (e.g. not a ski or snowboard activity): no profile to store or report
             return
         self.profiler.persist_stats()
         if notify_admin and self.config.NOTIFY_ADMIN:

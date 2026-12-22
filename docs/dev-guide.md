@@ -65,6 +65,17 @@ React and TypeScript client on `/api/v1/`, served at `/app/` ([ADR-0012](adr/001
 python3 manage.py shell -c "from django.contrib.auth.models import User; print(list(User.objects.values_list('id', 'email')))"
 ```
 
+For browser tests and screenshots, `seed_demo_account` puts a synthetic user (`demo@slopelog.invalid`, seasons 2024/25 and 2025/26) and a fictional resort into an empty database. It refuses on a cloud deployment and in a database that already has ski areas. Its last output line is the user id for `NEW_CLIENT_USER_IDS`; a second run changes nothing. To sign in, set `DEMO_PASSWORD` (without it, a new account has no password).
+
+```bash
+createdb skidashboard_demo
+export DATABASE_NAME=skidashboard_demo   # for runserver too
+python3 manage.py migrate
+DEMO_PASSWORD=<choose one> python3 manage.py seed_demo_account
+```
+
+With Docker Compose, create the database with `docker compose exec db createdb -U <POSTGRES_USER> skidashboard_demo`, set `DATABASE_NAME=skidashboard_demo` in `.env`, and run the two `manage.py` commands through `docker compose run --rm web` (add `-e DEMO_PASSWORD` for the seed).
+
 With `runserver` on port 8000 (`DJANGO_DEBUG=True`):
 
 ```bash
@@ -239,6 +250,9 @@ SkiDashboard/
 - `GET /api/v1/me` — the signed-in user
 - `GET /api/v1/areas/<id>/map` — boundary, lifts and pistes of a covered area, the same for every user; cached per area until the OSM data or an admin edit changes it (direct SQL: up to 24 h), with an ETag
 - `GET /api/v1/map-config` — base layer (`MAP_TILE_*`)
+- `GET /api/v1/areas?q=&season=` — covered areas the user visited or holds a pass for, newest visit first, with ridden and total lifts and pistes; with `q` (2–100 characters), the first 25 covered areas by name
+- `GET /api/v1/areas/<id>/ridden?season=` — the lifts and pistes of the area's map that the user has ridden, with first date and ride count, and the user's excluded lift types
+- `season` is `YYYY-YYYY`; missing or empty means all time, which needs premium features (403 `plan_limit`)
 
 ### OSM Admin
 - `POST /osm/admin/sync-osm-api/` — Sync from Overpass API
@@ -551,6 +565,9 @@ python3 manage.py shell
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
+- **Bulk file imports** (`activities/ingest/bulk.py`, ADR-0013): pending `UploadedFile` rows with `bulk` set are imported one at a time across all users, users in turn. `import_bulk_file_task` imports one file and then queues itself again on the normal queue, so there is at most one bulk message and other tasks (webhooks, single uploads) wait for at most the current file. No extra queue or worker is needed
+  - `store_upload(..., bulk=...)` starts the chain; the `scheduled_strava_sync` tick restarts it after a lost message, a killed worker or an unexpected error, within 20 minutes (lease of 15 minutes plus a tick). Without beat (local), an interrupted import waits for the next bulk upload
+  - A file whose import does not finish twice is marked failed. The state is in two cache keys, `zz-bulk:lease` and `zz-bulk:attempt`
 
 **Command reference:**
 ```bash
