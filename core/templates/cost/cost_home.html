@@ -73,7 +73,7 @@
                 {% with usage=p.usage %}
                 <div class="metrics-grid">
                   <div class="metric-item">
-                    <span class="metric-value">{{ p.price|default:"—" }}</span>
+                    <span class="metric-value">{{ p.price|format_money|default:"—" }}</span>
                     <span class="metric-label">Price</span>
                   </div>
                   <div class="metric-item">
@@ -81,7 +81,7 @@
                     <span class="metric-label">Activities</span>
                   </div>
                   <div class="metric-item">
-                    <span class="metric-value">{{ usage.cost_per_day|default:"—" }}</span>
+                    <span class="metric-value">{{ usage.cost_per_day|format_money|default:"—" }}</span>
                     <span class="metric-label">Avg Cost / Day</span>
                   </div>
                   <div class="metric-item">

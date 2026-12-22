@@ -155,7 +155,7 @@
                             <thead><tr><th scope="col">Ski area</th><th scope="col">Descent</th></tr></thead>
                             <tbody>
                                 {% for area in area_breakdown %}
-                                <tr><th scope="row">{{ area.name }}</th><td>{{ area.descent }} m</td></tr>
+                                <tr><th scope="row">{{ area.name }}</th><td>{{ area.descent|num }} m</td></tr>
                                 {% endfor %}
                             </tbody>
                         </table>
@@ -225,7 +225,7 @@
                     </div>
                     {% if sp_data.cost_per_day %}
                     <div class="pass-cost">
-                        {{ sp_data.cost_per_day.amount }}<small>{{ sp_data.cost_per_day.currency }}</small>/day
+                        {{ sp_data.cost_per_day|format_money }}<small>/day</small>
                     </div>
                     {% endif %}
                 </div>
@@ -315,8 +315,8 @@ const areaBreakdown     = {{ area_breakdown|json_js }};
         head.scope = 'row';
         head.textContent = week;
         row.appendChild(head);
-        row.insertCell().textContent = current.get(week) || 0;
-        row.insertCell().textContent = prior.get(week) || 0;
+        row.insertCell().textContent = SlopelogFormat.number(current.get(week) || 0);
+        row.insertCell().textContent = SlopelogFormat.number(prior.get(week) || 0);
     });
 
     const series = (label, data, order) => ({

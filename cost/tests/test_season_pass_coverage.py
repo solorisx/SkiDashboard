@@ -238,8 +238,8 @@ class SeasonPassCallerTests(SeasonPassCoverageBase):
 
     def test_cost_home(self):
         response = self.client.get(reverse("cost_home"))
-        self.assertContains(response, "CHF150.00")
-        self.assertContains(response, "CHF100.00")
+        self.assertContains(response, "CHF 150.00")
+        self.assertContains(response, "CHF 100.00")
 
     def test_dashboard_cost_per_day_spanning_two_seasons(self):
         # One ski day in the previous season, on the same pass as the two days of this one

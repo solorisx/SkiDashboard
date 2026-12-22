@@ -18,6 +18,8 @@ from activities.tests.helpers import make_activity
 from core.models import UserProfile
 from core.templatetags.custom_filters import format_money
 from core.templatetags.sl_format import num
+from cost.models import SeasonPass
+from osm.models import SkiArea
 
 NNBSP = "\u202f"
 TEMPLATES = Path(settings.BASE_DIR) / "core" / "templates"
@@ -88,6 +90,7 @@ class NumberFilterTests(SimpleTestCase):
 
     def test_money_uses_the_same_separator(self):
         self.assertEqual(format_money(Money("1234.5", "CHF")), f"CHF 1{NNBSP}234.50")
+        self.assertEqual(format_money({"amount": 1500.0, "currency": "CHF"}), f"CHF 1{NNBSP}500.00")
         self.assertEqual(format_money(None), "")
 
 
@@ -113,11 +116,35 @@ class GroupedPageTests(TestCase):
         now = timezone.now() - timedelta(hours=1)
         self.activity = make_activity(self.user, now, 1)
         self.activity.total_descent = 45230
+        self.activity.ski_area = SkiArea.objects.create(osm_id=1, name="Home Area")
         self.activity.save()
+        today = timezone.localdate()
+        SeasonPass.objects.create(
+            user=self.user,
+            skiarea=self.activity.ski_area,
+            valid_from=today - timedelta(days=30),
+            valid_until=today + timedelta(days=30),
+            price=Money(1200, "CHF"),
+        )
 
     def test_dashboard(self):
         response = self.client.get("/home/")
         self.assertContains(response, f'id="kpiDescent">45{NNBSP}230<')
+        self.assertContains(response, f"<td>45{NNBSP}230 m</td>")  # hidden descent-by-area table
+        self.assertContains(response, "SlopelogFormat.number(current.get(week) || 0)")
+        self.assertContains(response, f"CHF 1{NNBSP}200.00<small>/day</small>")
+
+    def test_season_pass_list(self):
+        UserProfile.objects.filter(user=self.user).update(is_premium=True)  # season passes are a premium page
+        response = self.client.get(reverse("cost_home"))
+        # Price and cost per day
+        self.assertContains(response, f'<span class="metric-value">CHF 1{NNBSP}200.00</span>', count=2)
+
+    def test_legal_pages_date(self):
+        today = timezone.localdate()
+        for name in ("privacy_policy", "terms_of_service"):
+            with self.subTest(name):
+                self.assertContains(self.client.get(reverse(name)), f"Last Updated: {today.day} {today:%B %Y}")
 
     def test_activity_detail(self):
         response = self.client.get(reverse("activity_detail", args=[self.activity.id]))
