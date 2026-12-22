@@ -114,6 +114,8 @@ def create_aerialway_stations_task():
     """
     from django.utils import timezone
 
+    from . import topology
+
     logger.info("Starting create_aerialway_stations_task")
 
     aerialways = Aerialway.objects.filter(station_nodes__isnull=True).select_related("way").distinct()
@@ -132,6 +134,8 @@ def create_aerialway_stations_task():
         except Exception as e:
             failed_count += 1
             logger.error(f"Failed to create stations for aerialway {aerialway.id} " f"(way {aerialway.way_id}): {e}")
+
+    topology.bump()
 
     summary = {"total": total, "created": created_count, "failed": failed_count}
     logger.info(f"create_aerialway_stations_task completed: {summary}")

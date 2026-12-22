@@ -15,6 +15,7 @@ import re
 from activities.models import Activity, ActivitySource, Lap, LiftRide, ActivityPisteSegment, PisteRide
 from osm.models import Node, Aerialway, SkiArea, Station, SkiAreaBoundary, PisteSegment, Piste
 from osm.geodesy import line_length_m
+from osm import topology
 from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -46,6 +47,9 @@ from .strava_interface import (
 # Get an instance of a logger
 logger = logging.getLogger("core")
 
+# Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
+LIFT_GRAPH_FORMAT = 1
+
 
 @dataclass
 class ActivityParserConfig:
@@ -53,7 +57,7 @@ class ActivityParserConfig:
 
     DEFAULT_MAX_DISTANCE: int = 250
     DEFAULT_BUFFER_METERS: int = 200
-    CACHE_TIMEOUT_SECONDS: int = None  # no expiration
+    CACHE_TIMEOUT_SECONDS: int = 7 * 24 * 60 * 60
     MAX_SPATIAL_INDEX_ENTRIES: int = 300
     MIN_LAPS_FOR_SPLIT: int = 30
     OLD_ACTIVITY_CUTOFF_YEAR: int = 2019
@@ -518,11 +522,17 @@ class ActivityParser:
         return direct_lift, uphill
 
     def _find_nearby_cached_graph(
-        self, start_point: Point, max_area: int, max_distance: int, max_walking_connections: int, cache_radius: int
+        self,
+        start_point: Point,
+        max_area: int,
+        max_distance: int,
+        max_walking_connections: int,
+        cache_radius: int,
+        version: str,
     ) -> Optional[Dict[str, Any]]:
         """Find cached graph for nearby points within cache_radius"""
         # Get spatial cache index
-        spatial_index_key = f"spatial_cache_index_{max_area}_{max_distance}_{max_walking_connections}"
+        spatial_index_key = f"spatial_cache_index_{version}_{max_area}_{max_distance}_{max_walking_connections}"
         spatial_index = cache.get(spatial_index_key, [])
 
         for entry in spatial_index:
@@ -542,10 +552,10 @@ class ActivityParser:
         return None
 
     def _store_spatial_cache_entry(
-        self, point: Point, cache_key: str, max_area: int, max_distance: int, max_walking_connections: int
+        self, point: Point, cache_key: str, max_area: int, max_distance: int, max_walking_connections: int, version: str
     ) -> None:
         """Store cache entry in spatial index for nearby lookups"""
-        spatial_index_key = f"spatial_cache_index_{max_area}_{max_distance}_{max_walking_connections}"
+        spatial_index_key = f"spatial_cache_index_{version}_{max_area}_{max_distance}_{max_walking_connections}"
         spatial_index = cache.get(spatial_index_key, [])
 
         # Add new entry
@@ -586,9 +596,12 @@ class ActivityParser:
 
         self.profiler.start_operation("build_lift_graph")
 
+        # Read once: a graph built while an import finishes is stored under the old version
+        version = f"{LIFT_GRAPH_FORMAT}.{topology.version()}"
+
         # Try to find cached graph for nearby points
         cached_result = self._find_nearby_cached_graph(
-            start, max_area, max_distance, max_walking_connections, self.config.CACHE_RADIUS_METERS
+            start, max_area, max_distance, max_walking_connections, self.config.CACHE_RADIUS_METERS, version
         )
         if cached_result:
             logger.info(f"Retrieved nearby cached lift graph for {start} (cache point: {cached_result['cache_point']})")
@@ -596,7 +609,7 @@ class ActivityParser:
             return cached_result["graph"]
 
         # Create cache key for this exact location
-        cache_data = f"{start.x:.6f}_{start.y:.6f}_{max_area}_{max_distance}_{max_walking_connections}"
+        cache_data = f"{version}_{start.x:.6f}_{start.y:.6f}_{max_area}_{max_distance}_{max_walking_connections}"
         cache_key = f"lift_graph_{hashlib.md5(cache_data.encode()).hexdigest()}"
 
         logger.info("Building lift graph")
@@ -665,7 +678,7 @@ class ActivityParser:
         cache.set(cache_key, cache_data, self.config.CACHE_TIMEOUT_SECONDS)
 
         # Also store in a spatial index for nearby lookups
-        self._store_spatial_cache_entry(start, cache_key, max_area, max_distance, max_walking_connections)
+        self._store_spatial_cache_entry(start, cache_key, max_area, max_distance, max_walking_connections, version)
 
         logger.info(f"Cached lift graph for {start}")
 
