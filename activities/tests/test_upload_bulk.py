@@ -245,6 +245,7 @@ class FileTests(BulkRequestTestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertNotIn("secret", "".join(logs.output) + response.content.decode())
+        self.assertFalse(cache.get(f"zz-rl:file_import:{self.user.id}:3600:{int(NOW // 3600)}"))
 
 
 LIMITS = {"file_import": [(400, 3600), (800, 86400)], "file_import_request": [(1200, 3600), (3000, 86400)]}
@@ -350,8 +351,7 @@ class StatusTests(BulkRequestTestCase):
         failed = self.bulk_row(4, "failed", error="Broken.", processed_on=timezone.now())
         self.bulk_row(5, "failed", user=self.other)
         make_upload(self.user, name="single.gpx", status="failed", sha="6" * 64)
-        old = self.bulk_row(7, "failed")
-        UploadedFile.objects.filter(pk=old.pk).update(created_on=timezone.now() - timedelta(hours=49))
+        self.bulk_row(7, "failed", processed_on=timezone.now() - timedelta(hours=49))
 
         response = self.client.get(STATUS)
 
@@ -368,6 +368,16 @@ class StatusTests(BulkRequestTestCase):
                 ],
             },
         )
+
+    def test_old_rows_count_while_they_wait_and_after_they_finish_lately(self):
+        waiting = self.bulk_row(1)
+        late = self.bulk_row(2, "failed", error="Broken.", processed_on=timezone.now())
+        UploadedFile.objects.filter(pk__in=(waiting.pk, late.pk)).update(created_on=timezone.now() - timedelta(days=5))
+
+        data = self.client.get(STATUS).json()
+
+        self.assertEqual((data["waiting"], data["failed"]), (1, 1))
+        self.assertEqual([file["id"] for file in data["files"]], [late.pk])
 
     def test_the_latest_50_files(self):
         now = timezone.now()

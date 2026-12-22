@@ -20,7 +20,7 @@ from typing import Optional
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, QuerySet
+from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 
 from activities.models import ActivitySource, UploadedFile
@@ -152,9 +152,11 @@ def known_ids(user, strava_ids: list[int]) -> tuple[list[str], list[str]]:
 
 
 def progress(user) -> dict:
-    """The user's bulk files stored lately: counts by state, and the latest ones that need a word."""
+    """The user's bulk files that wait or finished lately: counts by state, and the latest ones that need a word."""
     Status = UploadedFile.Status
-    recent = UploadedFile.objects.filter(user=user, bulk=True, created_on__gte=timezone.now() - PROGRESS_WINDOW)
+    # A file may wait longer than the window: waiting ones always count, finished ones by when they finished
+    since = timezone.now() - PROGRESS_WINDOW
+    recent = UploadedFile.objects.filter(Q(status=Status.PENDING) | Q(processed_on__gte=since), user=user, bulk=True)
     counts = dict(recent.values_list("status").annotate(Count("pk")))
     files = (
         recent.filter(status__in=(Status.FAILED, Status.ATTACHED))
