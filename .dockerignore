@@ -14,4 +14,5 @@ pgdata/
 web/node_modules
 web/.env*
 web/src/generated
+web/e2e-results
 /static/app

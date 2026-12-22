@@ -56,6 +56,7 @@ Decided in [ADR-0005](adr/0005-main-integration-and-fast-forward-production-bran
 
 - `production` is always an ancestor of `main`.
 - A release is the owner fast-forwarding `production` to the SHA named in a release issue in the planning repo.
+- **Parser changes:** before a promotion that changes parser output (`activities/activity_parser.py` or its helpers), the owner runs `baseline check --aggregate` ([dev guide](dev-guide.md#baseline-of-checked-days-baseline)) on the old and the new commit, and the release issue states both results. Agents never see the baseline file or the ids of changed days.
 - Agents act as `solorisx-agent` and can't update `production`.
 
 ## Roles

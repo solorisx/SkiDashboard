@@ -4,7 +4,9 @@ import json
 import logging
 import tempfile
 from time import monotonic
+from urllib.parse import urlparse
 import pytz
+from django.conf import settings
 from django.shortcuts import render, redirect
 from django.core.cache import cache
 from django.db import connection
@@ -38,6 +40,7 @@ from allauth.socialaccount.models import SocialAccount, SocialToken
 
 from .export import EXPORT_SECONDS, ExportTooLarge, build_export
 from .forms import UserDeleteForm, UserProfileForm, timezone_names
+from .map_tiles import get_map_tile_config
 from .models import UserProfile
 from .ratelimit import hit, refund, wait_text
 from .unsubscribe import read_token
@@ -256,7 +259,20 @@ def data_export(request):
 
 
 def privacy_policy(request):
-    return render(request, "base/privacy.html")
+    from core.signup_forms import turnstile_enabled  # importing allauth.account.forms at startup can be circular
+
+    # Only the host is shown: the tile URL can contain a key
+    tile_url = get_map_tile_config()["url"]
+    # {s} stands for Leaflet's subdomain: drop it, and any label or hyphen it leaves behind
+    labels = (label.replace("{s}", "").strip("-") for label in (urlparse(tile_url).hostname or "").split("."))
+    tile_host = ".".join(filter(None, labels))
+    context = {
+        "tile_host": tile_host,
+        "tiles_are_osm": tile_host == "openstreetmap.org" or tile_host.endswith(".openstreetmap.org"),
+        "turnstile_on": turnstile_enabled(),
+        "retention_days": settings.UNVERIFIED_USER_RETENTION_DAYS,
+    }
+    return render(request, "base/privacy.html", context)
 
 
 def terms_of_service(request):
