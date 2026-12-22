@@ -1,12 +1,17 @@
 import logging
-from datetime import timedelta
+import threading
+from collections import defaultdict
+from datetime import datetime, timedelta
 
-from django.db import transaction
+from django.contrib.auth import get_user_model
+from django.db import connection, transaction
 from django.db.models import Q
 
 from .models import Activity, Badge, ActivityBadge, LiftRide
 
 logger = logging.getLogger(__name__)
+
+_local = threading.local()
 
 BADGE_CONFIGS = {
     # Lift ride badges
@@ -282,6 +287,35 @@ def _mapped_lift_ids(activity, lift_ids_cache):
     return lift_ids_cache[key]
 
 
+def _ridden_lift_ids(activity, lift_ids_cache):
+    """Ids of the available lifts including the "lifts somebody rode" fallback, or None if the lookup failed."""
+    key = (activity.user_id, activity.ski_area_id, "ridden")
+    if key not in lift_ids_cache:
+        lift_ids = _available_lift_ids(activity)
+        if lift_ids is None:
+            return None
+        lift_ids_cache[key] = lift_ids
+    return lift_ids_cache[key]
+
+
+def _user_days(user):
+    """The user's local ski days as {None: all of them, ski area id: those in that area}."""
+    from .utils.seasons import local_date
+
+    activities = (
+        Activity.objects.filter(user=user)
+        .select_related("user__userprofile")
+        .only("start_time", "timezone", "ski_area", "user", "user__userprofile__timezone")
+    )
+    days = defaultdict(set)
+    for activity in activities:
+        date = local_date(activity)
+        days[None].add(date)
+        if activity.ski_area_id:
+            days[activity.ski_area_id].add(date)
+    return days
+
+
 def _streak_length(day, days):
     """Number of consecutive days in ``days`` ending on ``day``."""
     length = 1
@@ -290,33 +324,28 @@ def _streak_length(day, days):
     return length
 
 
-def _streak_badges(activity):
-    """Streak badges of the activity as {natural_key: config}, counted in local days."""
+def _streak_badges(activity, days=None):
+    """Streak badges of the activity as {natural_key: config}, counted in local days (see ``_user_days``)."""
     from .utils.seasons import local_date
 
+    if days is None:
+        days = _user_days(activity.user)
     day = local_date(activity)
-    # A local date is at most a day away from the UTC date, so this bound keeps every earlier local day
-    others = (
-        Activity.objects.filter(user=activity.user, start_time__lt=activity.start_time + timedelta(days=2))
-        .select_related("user__userprofile")
-        .only("start_time", "timezone", "ski_area", "user", "user__userprofile__timezone")
-    )
-    dated = [(local_date(other), other.ski_area_id) for other in others]
 
     badges = {}
     if activity.ski_area_id:
-        length = _streak_length(day, {date for date, area_id in dated if area_id == activity.ski_area_id})
+        length = _streak_length(day, days.get(activity.ski_area_id, set()))
         if length > 1:
             natural_key, config = get_streak_badge_config(length, ski_area_specific=True)
             badges[natural_key] = config
-    length = _streak_length(day, {date for date, _ in dated})
+    length = _streak_length(day, days.get(None, set()))
     if length > 1:
         natural_key, config = get_streak_badge_config(length, ski_area_specific=False)
         badges[natural_key] = config
     return badges
 
 
-def _day_badges(activity, mapped_ids):
+def _day_badges(activity, mapped_ids, lift_ids_cache, days):
     """Badges the activity earns on its own.
 
     Returns ``(badges, unknown_keys)``: ``badges`` is {natural_key: config} (empty config: see BADGE_CONFIGS),
@@ -333,7 +362,7 @@ def _day_badges(activity, mapped_ids):
 
     if activity.ski_area:
         # Lift variety also counts in areas without mapped lifts, using the ridden ones
-        variety_ids = mapped_ids if mapped_ids or mapped_ids is None else _available_lift_ids(activity)
+        variety_ids = mapped_ids if mapped_ids or mapped_ids is None else _ridden_lift_ids(activity, lift_ids_cache)
         if mapped_ids is None:
             unknown_keys.update(DAILY_COMPLETENESS_KEYS)
         if variety_ids is None:
@@ -350,7 +379,7 @@ def _day_badges(activity, mapped_ids):
                     badges[natural_key] = {}
                     break
 
-    badges.update(_streak_badges(activity))
+    badges.update(_streak_badges(activity, days))
     return badges, unknown_keys
 
 
@@ -400,18 +429,19 @@ def _assign_completeness_badges(activity, mapped_ids):
         ActivityBadge.objects.get_or_create(activity_id=activity_id, badge=badge, defaults={"achieved_on": start_time})
 
 
-def assign_badges(activity: Activity, lift_ids_cache=None):
+def assign_badges(activity: Activity, lift_ids_cache=None, days=None):
     """Bring the badges of an activity up to date. Rerunnable.
 
     Args:
         activity: The activity.
         lift_ids_cache: Optional dict shared between calls to look up each ski area's lifts only once.
+        days: Optional ``_user_days`` of the activity's user, shared between calls.
     """
     if lift_ids_cache is None:
         lift_ids_cache = {}
     mapped_ids = _mapped_lift_ids(activity, lift_ids_cache) if activity.ski_area else set()
 
-    day_badges, unknown_keys = _day_badges(activity, mapped_ids)
+    day_badges, unknown_keys = _day_badges(activity, mapped_ids, lift_ids_cache, days)
     judged_keys = [key for key in DAY_BADGE_KEYS if key not in unknown_keys]
     ActivityBadge.objects.filter(
         Q(badge__natural_key__in=judged_keys) | Q(badge__natural_key__startswith="STREAK_"), activity=activity
@@ -462,7 +492,7 @@ def assign_badges(activity: Activity, lift_ids_cache=None):
             start_time__gte=season_start_date,
             start_time__lte=season_end_date,
             num_lift_rides__isnull=False,
-        ).order_by("-num_lift_rides")
+        ).order_by("-num_lift_rides", "start_time", "id")
 
         if season_activities.exists() and season_activities.first().id == activity.id:
             badge, _ = get_or_create_badge_by_natural_key("SEASON_BEST_LIFTS")
@@ -485,7 +515,7 @@ def assign_badges(activity: Activity, lift_ids_cache=None):
             start_time__gte=season_start_date,
             start_time__lte=season_end_date,
             total_distance__isnull=False,
-        ).order_by("-total_distance")
+        ).order_by("-total_distance", "start_time", "id")
 
         if season_activities.exists() and season_activities.first().id == activity.id:
             badge, _ = get_or_create_badge_by_natural_key("SEASON_BEST_DISTANCE")
@@ -504,7 +534,7 @@ def assign_badges(activity: Activity, lift_ids_cache=None):
     # Overall best - lift rides
     if activity.num_lift_rides:
         all_activities = Activity.objects.filter(user=activity.user, num_lift_rides__isnull=False).order_by(
-            "-num_lift_rides"
+            "-num_lift_rides", "start_time", "id"
         )
 
         if all_activities.exists() and all_activities.first().id == activity.id:
@@ -519,7 +549,7 @@ def assign_badges(activity: Activity, lift_ids_cache=None):
     # Overall best - distance
     if activity.total_distance:
         all_activities = Activity.objects.filter(user=activity.user, total_distance__isnull=False).order_by(
-            "-total_distance"
+            "-total_distance", "start_time", "id"
         )
 
         if all_activities.exists() and all_activities.first().id == activity.id:
@@ -564,8 +594,9 @@ def reassign_all_badges(user=None):
 
         logger.info(f"Processing {activities.count()} activities for user {user_obj.username}")
 
+        days = _user_days(user_obj)
         for activity in activities:
-            assign_badges(activity, lift_ids_cache)
+            assign_badges(activity, lift_ids_cache, days)
             total_activities += 1
 
     badges_after = ActivityBadge.objects.count()
@@ -580,3 +611,79 @@ def reassign_all_badges(user=None):
 
     logger.info(f"Badge reassignment complete: {result}")
     return result
+
+
+def schedule_badge_refresh(user_id, start_time, timezone, area_ids):
+    """Refresh the badges of other activities after one was added, changed or deleted.
+
+    Changes are collected per user and queued once, when the transaction commits.
+    """
+    pending = getattr(_local, "changes", None)
+    registered = pending is not None and any(entry[1] is _flush_changes for entry in connection.run_on_commit)
+    if not registered:
+        # Anything still buffered belongs to a rolled back transaction
+        _local.changes = pending = {}
+    change = [start_time.isoformat(), timezone, [area_id for area_id in area_ids if area_id]]
+    pending.setdefault(user_id, []).append(change)
+    if not registered:
+        # Runs at once outside a transaction, so only after the change is buffered
+        transaction.on_commit(_flush_changes, robust=True)
+
+
+def _flush_changes():
+    from .tasks import refresh_badges_task
+
+    pending, _local.changes = getattr(_local, "changes", None), None
+    for user_id, changes in (pending or {}).items():
+        refresh_badges_task.delay(user_id, changes)
+
+
+def refresh_badges(user_id, changes):
+    """Reassign the badges of the activities affected by ``changes`` (see ``schedule_badge_refresh``)."""
+    from .utils.seasons import get_season_bounds, get_season_for_activity, local_date, local_dates
+
+    user = get_user_model().objects.select_related("userprofile").filter(pk=user_id).first()
+    if user is None:
+        return
+
+    days = _user_days(user)
+    activities = Activity.objects.filter(user=user)
+    changed_days, area_ids, season_years = set(), set(), set()
+    for start_time, timezone_name, changed_area_ids in changes:
+        changed = Activity(user=user, start_time=datetime.fromisoformat(start_time), timezone=timezone_name)
+        changed_days.add(local_date(changed))
+        season_years.add(get_season_for_activity(changed)[0])
+        area_ids.update(changed_area_ids)
+
+    # Streaks: the unbroken run of days after each changed day
+    later_days = set()
+    for day in changed_days:
+        day += timedelta(days=1)
+        while day in days.get(None, set()) and day not in later_days:
+            later_days.add(day)
+            day += timedelta(days=1)
+    target_ids = set()
+    if later_days:
+        dates = local_dates(activities.values("pk"))
+        target_ids.update(pk for pk, date in dates.items() if date in later_days)
+
+    # Completeness and first visit: assigning the area's earliest activity places both again
+    for area_id in area_ids:
+        target_ids.update(
+            activities.filter(ski_area_id=area_id).order_by("start_time", "id").values_list("pk", flat=True)[:1]
+        )
+
+    # Season and overall bests
+    scopes = [activities]
+    for year in season_years:
+        start, end = get_season_bounds(year, user)
+        scopes.append(activities.filter(start_time__gte=start, start_time__lte=end))
+    for scope in scopes:
+        for field in ("num_lift_rides", "total_distance"):
+            top = scope.filter(**{f"{field}__isnull": False}).order_by(f"-{field}", "start_time", "id")
+            target_ids.update(top.values_list("pk", flat=True)[:1])
+
+    lift_ids_cache = {}
+    for activity in activities.filter(pk__in=target_ids).order_by("start_time"):
+        activity.user = user
+        assign_badges(activity, lift_ids_cache, days)

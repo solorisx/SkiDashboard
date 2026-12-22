@@ -26,7 +26,7 @@ from django.core.cache import cache
 from django.db import transaction
 import numpy as np
 from .utils import get_turning_points, completeness, completeness_cache
-from .badges import assign_badges
+from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
 from .ingest.track import Track, track_to_streams
@@ -1924,6 +1924,12 @@ Unsubscribe: {context['unsubscribe_url']}
         if final:
             # Assign badges
             assign_badges(activity_instance)
+            schedule_badge_refresh(
+                activity_instance.user_id,
+                activity_instance.start_time,
+                activity_instance.timezone,
+                {activity_instance.ski_area_id, getattr(activity_instance, "_loaded_ski_area_id", None)},
+            )
             logger.info(f"Assigned badges to activity {activity_instance.id}")
 
         # Update Strava description if user has opted in. A missing write scope must not abort the import:

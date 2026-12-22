@@ -2,6 +2,7 @@ import logging
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 
+from .badges import schedule_badge_refresh
 from .models import Activity, LiftRide, PisteRide
 from .utils import completeness_cache
 
@@ -41,6 +42,13 @@ def invalidate_activity_cache_on_delete(sender, instance, **kwargs):
     """
     completeness_cache.bump(instance.user_id)
     _recluster_trips_for_user(instance.user)
+
+
+@receiver(post_delete, sender=Activity)
+def refresh_badges_on_delete(sender, instance, **kwargs):
+    """Badges of other activities can depend on the deleted one."""
+    # user_id, not user: a deleted account cascades here
+    schedule_badge_refresh(instance.user_id, instance.start_time, instance.timezone, [instance.ski_area_id])
 
 
 @receiver(post_save, sender=LiftRide)

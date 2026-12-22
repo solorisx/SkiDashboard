@@ -17,6 +17,7 @@ from django.contrib.admin.views.decorators import staff_member_required
 from activities.views import home_stats, season_stats
 
 from activities.strava_interface import deauthorize_strava
+from activities.tasks import reassign_badges_task
 from activities.trips import cluster_activities_into_trips
 from activities.utils import completeness_cache
 from cost.tasks import recompute_activity_costs
@@ -165,6 +166,8 @@ def _refresh_date_dependent_data(user, timezone_changed):
         completeness_cache.bump(user.id)
     cluster_activities_into_trips(user)
     user_id = user.id
+    # Local dates and seasons shift for every activity, so the badges are all reassigned
+    transaction.on_commit(lambda: reassign_badges_task.delay(user_id), robust=True)
     # Robust, so an unreachable broker doesn't fail the save
     transaction.on_commit(lambda: recompute_activity_costs.delay(user_id), robust=True)
 

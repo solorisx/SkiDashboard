@@ -109,6 +109,9 @@ class ProfileSaveRefreshTests(ProfileTestCase):
         delay = mock.patch("cost.tasks.recompute_activity_costs.delay")
         self.delay = delay.start()
         self.addCleanup(delay.stop)
+        reassign = mock.patch("activities.tasks.reassign_badges_task.delay")
+        reassign.start()
+        self.addCleanup(reassign.stop)
 
     def post(self, **overrides):
         with self.captureOnCommitCallbacks(execute=True):
@@ -141,12 +144,12 @@ class ProfileSaveRefreshTests(ProfileTestCase):
     def test_changing_the_season_start_day_refreshes(self):
         self.assert_refreshes(season_start_day=15)
 
-    def test_cost_task_waits_for_the_commit(self):
+    def test_tasks_wait_for_the_commit(self):
         with self.captureOnCommitCallbacks() as callbacks:
             self.client.post(reverse("profile_management"), self.data(timezone="Europe/Zurich"))
 
         self.delay.assert_not_called()
-        self.assertEqual(len(callbacks), 1)
+        self.assertEqual(len(callbacks), 2)  # costs and badges
 
     def test_unreachable_broker_does_not_fail_the_save(self):
         self.delay.side_effect = OSError("broker down")

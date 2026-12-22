@@ -370,6 +370,13 @@ def reassign_badges_task(user_id):
     logger.info(f"Reassigned badges for {'user ' + str(user) if user else 'all users'}. Result: {result}")
 
 
+@shared_task(ignore_result=True)
+def refresh_badges_task(user_id, changes):
+    from .badges import refresh_badges
+
+    refresh_badges(user_id, changes)
+
+
 @shared_task
 def recalculate_completeness_task(user_id=None, skiarea_id=None):
     from .utils.completeness import calculate_ski_area_completeness
