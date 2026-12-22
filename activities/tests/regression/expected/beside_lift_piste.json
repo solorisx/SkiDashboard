@@ -1,34 +1,26 @@
 {
   "known": [
-    "#163: two equal altitude maxima at a summit split off an extra lap; the first run's lap has no lift ride",
     "#162: wide buffer counts pistes that were not skied",
     "#164: descent and ascent include raw altitude noise"
   ],
   "laps": [
     {
       "index": 1,
-      "start": 117,
-      "end": 129,
+      "start": 129,
+      "end": 199,
       "lift_rides": [
         {
           "name": "Charlie T-Bar",
           "uphill": true
         }
       ],
-      "piste_rides": []
-    },
-    {
-      "index": 2,
-      "start": 129,
-      "end": 199,
-      "lift_rides": [],
       "piste_rides": [
         "Charlie Liftline",
         "Charlie Side"
       ]
     },
     {
-      "index": 3,
+      "index": 2,
       "start": 305,
       "end": 407,
       "lift_rides": [
@@ -44,8 +36,8 @@
     }
   ],
   "total_distance": 5028.3,
-  "total_descent": 613.0,
-  "total_ascent": 191.9,
+  "total_descent": 595.1,
+  "total_ascent": 179.1,
   "avg_speed": 6.18,
   "segment_count": 4
 }

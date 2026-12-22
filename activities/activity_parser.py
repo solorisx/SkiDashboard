@@ -65,7 +65,7 @@ class ActivityParserConfig:
     GRAPH_MAX_DISTANCE: int = 500
     GRAPH_MAX_WALKING_CONNECTIONS: int = 10
     CACHE_RADIUS_METERS: int = 5000
-    TURNING_POINT_PROMINENCE: int = 100
+    TURNING_POINT_PROMINENCE: int = 50
     LAP_POSITION_OFFSET: int = 5
     DEGREE_TO_METERS_APPROX: float = 111320.0
     MIN_LIFT_DISTANCE_METERS: int = 200
@@ -869,11 +869,19 @@ class ActivityParser:
 
         lap_data = []
 
-        turning_points = get_turning_points(
-            activity_streams["altitude"].data, prominence=self.config.TURNING_POINT_PROMINENCE
-        )
+        altitude = activity_streams["altitude"].data
+        prominence = self.config.TURNING_POINT_PROMINENCE
+        turning_points = get_turning_points(altitude, prominence=prominence)
+        # The first and last sample are never turning points: add them where a run starts or ends the recording
+        if turning_points:
+            index, direction = turning_points[0]
+            if direction == "valley" and altitude[0] - altitude[index] >= prominence:
+                turning_points.insert(0, (0, "peak"))
+            index, direction = turning_points[-1]
+            if direction == "peak" and altitude[index] - altitude[-1] >= prominence:
+                turning_points.append((len(altitude) - 1, "valley"))
 
-        diff = np.diff(activity_streams["altitude"].data)
+        diff = np.diff(altitude)
         logger.debug(f"Number of turning points: {len(turning_points)}")
         for i, (index, direction) in enumerate(turning_points):
             logger.debug(f"Turning point {i+1}: {index}, {direction}")
@@ -883,7 +891,7 @@ class ActivityParser:
             if direction == "peak":
                 next = (
                     turning_points[i + 1][0]
-                    if i + 1 < len(turning_points) - 1
+                    if i + 1 < len(turning_points)
                     else len(activity_streams["altitude"].data) - 1
                 )
                 lap_diff = diff[index:next]

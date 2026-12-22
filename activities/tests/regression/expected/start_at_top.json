@@ -1,11 +1,26 @@
 {
   "known": [
-    "#163: first run lost",
+    "the first lap is given a gondola ride that was not recorded",
     "#164: descent and ascent include raw altitude noise"
   ],
   "laps": [
     {
       "index": 1,
+      "start": 0,
+      "end": 128,
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Alpha Upper",
+        "Alpha Valley"
+      ]
+    },
+    {
+      "index": 2,
       "start": 328,
       "end": 451,
       "lift_rides": [
@@ -21,8 +36,8 @@
     }
   ],
   "total_distance": 6377.5,
-  "total_descent": 582.4,
-  "total_ascent": 72.1,
+  "total_descent": 1196.0,
+  "total_ascent": 183.2,
   "avg_speed": 7.07,
   "segment_count": 4
 }

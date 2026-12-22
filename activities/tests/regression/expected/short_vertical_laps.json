@@ -1,11 +1,68 @@
 {
   "known": [
-    "#163: laps under 100 m vertical are dropped (configured prominence ignored)"
+    "#164: descent and ascent include raw altitude noise"
   ],
-  "laps": [],
+  "laps": [
+    {
+      "index": 1,
+      "start": 78,
+      "end": 134,
+      "lift_rides": [
+        {
+          "name": "Delta Platter",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Delta Nursery"
+      ]
+    },
+    {
+      "index": 2,
+      "start": 196,
+      "end": 240,
+      "lift_rides": [
+        {
+          "name": "Delta Platter",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Delta Nursery"
+      ]
+    },
+    {
+      "index": 3,
+      "start": 308,
+      "end": 368,
+      "lift_rides": [
+        {
+          "name": "Delta Platter",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Delta Nursery"
+      ]
+    },
+    {
+      "index": 4,
+      "start": 443,
+      "end": 509,
+      "lift_rides": [
+        {
+          "name": "Delta Platter",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Delta Nursery"
+      ]
+    }
+  ],
   "total_distance": 5518.3,
-  "total_descent": 0.0,
-  "total_ascent": 0.0,
+  "total_descent": 558.7,
+  "total_ascent": 292.8,
   "avg_speed": 5.42,
   "segment_count": 2
 }
