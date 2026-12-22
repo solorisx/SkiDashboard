@@ -33,6 +33,7 @@ else:
 from activities.models import LiftRide, PisteRide
 from cost.models import mark_season_pass
 from osm.models import Aerialway, Piste, PisteSegment, SkiArea
+from osm.geodesy import line_length_m
 from osm.osm_util import get_aerialways_with_distance
 
 from core.premium import get_current_season_label, is_premium_user, is_valid_season_label
@@ -283,12 +284,10 @@ def activity_detail(request, activity_id):
         .order_by("lap__lap_index", "timestamp")
     )
 
-    # Calculate length in meters for each piste (transform from degrees to meters)
+    # Calculate length in meters for each piste
     for piste_ride in piste_rides:
         if piste_ride.piste.geom:
-            # Transform to Web Mercator (EPSG:3857) for accurate length calculation
-            geom_meters = piste_ride.piste.geom.transform(3857, clone=True)
-            piste_ride.length_meters = int(geom_meters.length)
+            piste_ride.length_meters = int(line_length_m(piste_ride.piste.geom))
         else:
             piste_ride.length_meters = None
 
