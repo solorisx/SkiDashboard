@@ -5,7 +5,8 @@
 {% if social_accounts.strava %}
 <div class="d-flex flex-wrap align-items-center gap-2 gap-md-3 mb-4" data-sync-status
      data-status-url="{% url 'sync_status' %}"
-     data-reconnect-url="{% url 'strava_login' %}?process=connect">
+     data-reconnect-url="{% url 'strava_login' %}?process=connect&amp;next={{ request.path|urlencode }}"
+     data-time-zone="{{ user.userprofile.timezone }}">
   <div class="small">
     <div class="text-muted">
       {% if user.userprofile.last_strava_sync %}
