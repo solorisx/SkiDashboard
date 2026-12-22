@@ -88,7 +88,7 @@ class PostWorksTests(PostOnlyViewsBase):
         self.client.force_login(self.user)
         resp = self.client.post("/activities/sync_strava/")
         self.assertEqual(resp.status_code, 302)
-        self.assertNotEqual(resp["Location"], "/home/")
+        self.assertEqual(resp["Location"], "/home/")
         self.mocks["sync_task"].delay.assert_not_called()
         self.assertIn("Connect your Strava account", str([str(m) for m in resp.wsgi_request._messages]))
 
@@ -191,6 +191,7 @@ class TemplateTests(PostOnlyViewsBase):
     def test_home_sync_now_is_post_form(self):
         user = User.objects.create_user("fresh", "fresh@example.com", "pw")
         UserProfile.objects.create(user=user, profile_confirmed=True)
+        SocialAccount.objects.create(user=user, provider="strava", uid="2")
         self.client.force_login(user)
         html = self.client.get("/home/").content.decode()
         self.assertIn('action="/activities/sync_strava/"', html)
