@@ -1,6 +1,6 @@
 # ADR-0010: Premium payments ledger
 
-- **Status:** Proposed
+- **Status:** Accepted (owner, 2026-12-22)
 - **Date:** 2026-12-22
 - **Milestone:** 2.0 · Business
 - **Issues:** slopelog-planning #176 (this decision), #236, #235, #83 (later subscriptions), #80 (pricing)
