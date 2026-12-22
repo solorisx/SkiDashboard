@@ -16,8 +16,8 @@ const DIFFICULTY = {
   novice: { dot: "bg-diff-easy", text: t("difficulty.novice") },
   easy: { dot: "bg-diff-intermediate", text: t("difficulty.easy") },
   intermediate: { dot: "bg-diff-advanced", text: t("difficulty.intermediate") },
-  advanced: { dot: "bg-diff-expert", text: t("difficulty.advanced") },
-  expert: { dot: "bg-diff-expert", text: t("difficulty.expert") },
+  advanced: { dot: "bg-diff-expert dark:border-text-muted", text: t("difficulty.advanced") },
+  expert: { dot: "bg-diff-expert dark:border-text-muted", text: t("difficulty.expert") },
 };
 const isGrade = (value: string | null): value is keyof typeof DIFFICULTY => value !== null && value in DIFFICULTY;
 
@@ -42,11 +42,14 @@ function Marker({ ride }: { ride: Lift | Piste }) {
 function PisteItem({ piste }: { piste: Piste }) {
   const grade = isGrade(piste.difficulty) ? DIFFICULTY[piste.difficulty] : undefined;
   return (
-    <li className="flex flex-wrap items-center gap-x-2 text-text-secondary">
-      <span aria-hidden="true" className={`size-3 rounded-full border border-border-strong ${grade?.dot ?? ""}`} />
-      <span>{pisteName(piste)}</span>
-      {grade && <span className="text-xs text-text-muted">{grade.text}</span>}
-      <Marker ride={piste} />
+    <li className="flex gap-2 text-text-secondary">
+      {/* Beside the first line of a long name */}
+      <span aria-hidden="true" className={`mt-1.5 size-3 shrink-0 rounded-full border border-border-strong ${grade?.dot ?? "bg-border-strong"}`} />
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+        <span>{pisteName(piste)}</span>
+        {grade && <span className="text-xs text-text-muted">{grade.text}</span>}
+        <Marker ride={piste} />
+      </span>
     </li>
   );
 }
