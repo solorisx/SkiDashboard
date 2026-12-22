@@ -1380,6 +1380,9 @@ class ActivityParser:
         else:
             activity.laps.all().delete()
             activity.version += 1
+            # Any manual corrections were on the laps that are replaced
+            activity.manually_modified = False
+            activity.strava_description_updated = False
             for key, value in fields.items():
                 setattr(activity, key, value)
             activity.save()
@@ -1511,6 +1514,9 @@ class ActivityParser:
         if not created:
             activity_instance.version += 1
             activity_instance.laps.all().delete()
+            # Any manual corrections were on the laps that are replaced
+            activity_instance.manually_modified = False
+            activity_instance.strava_description_updated = False
             logger.info(f"Deleted existing laps for Activity: {activity_instance.id}")
 
         # Laps come from elevation, as for uploads; device laps (distance, manual) don't follow runs

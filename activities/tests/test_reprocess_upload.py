@@ -268,3 +268,20 @@ class EndToEndTests(ReprocessTestCase):
         self.send_activity_summary_email.assert_not_called()
         self.update_strava_description.assert_not_called()
         self.assertEqual(mail.outbox, [])
+
+    def test_failed_reprocess_keeps_the_manual_corrections(self):
+        import_upload(self.store().upload.pk)
+        Activity.objects.update(manually_modified=True, strava_description_updated=True)
+        activity = Activity.objects.values().get()
+        lap_ids = set(Lap.objects.values_list("pk", flat=True))
+
+        # Fails after the laps were replaced
+        with (
+            patch.object(ActivityParser, "_finalize_activity_processing", side_effect=RuntimeError("boom")) as finalize,
+            self.assertLogs("activities.tasks", "ERROR"),
+        ):
+            reprocess_uploaded_activity_task(activity["id"], force=True)
+
+        finalize.assert_called_once()
+        self.assertEqual(Activity.objects.values().get(), activity)
+        self.assertEqual(set(Lap.objects.values_list("pk", flat=True)), lap_ids)
