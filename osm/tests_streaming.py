@@ -166,9 +166,9 @@ class DownloadTests(SimpleTestCase):
         self.assert_files(b"<osm/>", "2")
 
     def test_error_status_keeps_the_old_files(self):
-        result, _ = self.load(status_code=503)
+        with self.assertRaises(osm_downloader.OSMDownloadError):
+            self.load(status_code=503)
 
-        self.assertFalse(result)
         self.assert_files(b"old data", "1")
 
     def test_failure_part_way_keeps_the_old_files(self):
