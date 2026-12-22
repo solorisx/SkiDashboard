@@ -10,7 +10,7 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
-from activities.ingest import files, uploads
+from activities.ingest import files, fit, uploads
 from activities.ingest.uploads import import_upload, store_upload
 from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import ensure_source, find_overlapping_activity
@@ -324,6 +324,14 @@ class ImportUploadTests(UploadTestCase):
         with patch.object(uploads, "parse_activity_file", side_effect=SoftTimeLimitExceeded()):
             with self.assertNoLogs(uploads.logger, "ERROR"):
                 import_upload(upload.pk)
+
+        self.assert_failed(upload, uploads.MSG_TOO_SLOW)
+
+    def test_time_limit_while_decoding_fit(self):
+        upload = self.store(make_fit(), filename="day.fit").upload
+
+        with patch.object(fit, "_decode", side_effect=SoftTimeLimitExceeded()):
+            import_upload(upload.pk)
 
         self.assert_failed(upload, uploads.MSG_TOO_SLOW)
 
