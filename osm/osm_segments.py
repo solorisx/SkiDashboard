@@ -5,6 +5,7 @@ from django.contrib.gis.geos import LineString
 from django.db import transaction
 
 from activities.models import Activity
+from . import topology
 from .models import Piste, WayNode
 
 logger = logging.getLogger("core")
@@ -91,4 +92,5 @@ def update_piste_segments(osm_id=None, force=False):
         except Exception:
             logger.exception(f"Segment update failed for piste {piste.id}")
 
+    topology.bump_map()  # piste lines may have changed
     return affected_ids

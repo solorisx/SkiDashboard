@@ -237,6 +237,10 @@ def _other_sections(user):
                 "created_on": _time(u.created_on),
                 "processed_on": _time(u.processed_on),
                 "activity_id": u.source.activity_id if u.source else None,
+                "bulk": u.bulk,
+                "strava_id": u.strava_id,
+                "title": u.title,
+                "sport_type": u.sport_type,
             }
             for u in uploads
         ],

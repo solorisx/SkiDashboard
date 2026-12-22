@@ -99,6 +99,10 @@ def make_everything(user, world, number, label):
         user=user,
         sha256=f"{number:064d}",
         original_name=f"{label}.gpx",
+        bulk=True,
+        strava_id=7000 + number,
+        title=f"{label} title",
+        sport_type="Snowboard",
         data=UPLOAD_BYTES,
         size_bytes=len(UPLOAD_BYTES),
         compressed_bytes=1,
@@ -231,7 +235,8 @@ class ExportContentTests(TestCase):
             (data["ignored_sources"][0], {"provider", "external_id", "ignored_on"}),
             (
                 data["uploads"][0],
-                {"original_name", "size_bytes", "status", "created_on", "processed_on", "activity_id"},
+                {"original_name", "size_bytes", "status", "created_on", "processed_on", "activity_id"}
+                | {"bulk", "strava_id", "title", "sport_type"},
             ),
         ]
         for number, (obj, keys) in enumerate(expected):
@@ -250,6 +255,11 @@ class ExportContentTests(TestCase):
         self.assertEqual(activity["laps"][0]["lift_rides"][0]["osm_id"], 501)
         self.assertEqual(activity["laps"][0]["piste_rides"][0]["osm_id"], 601)
         self.assertEqual(data["uploads"][0]["activity_id"], self.activity.pk)
+        upload = data["uploads"][0]
+        self.assertEqual(
+            (upload["bulk"], upload["strava_id"], upload["title"], upload["sport_type"]),
+            (True, 7001, "mine title", "Snowboard"),
+        )
         self.assertEqual(
             sorted((p["ski_area"] is None, p["network"] is None) for p in data["season_passes"]),
             [(False, True), (True, False)],
