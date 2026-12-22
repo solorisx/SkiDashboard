@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from django.contrib.auth.models import User
 from django.http import Http404
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from ninja.errors import ConfigError
 
@@ -82,6 +82,11 @@ class Season(TestCase):
             with self.subTest(label=label), self.assertRaises(Http404):
                 Scope(self.user).season(label)
 
+    @override_settings(PREMIUM_ENABLED=False)
+    def test_no_plan_limit_without_premium(self):
+        self.assertEqual(Scope(self.user).season("2001-2002")[0].year, 2001)
+
+    @override_settings(PREMIUM_ENABLED=True)
     def test_plan_limit(self):
         with self.assertRaises(ApiError) as caught:
             Scope(self.user).season("2001-2002")
