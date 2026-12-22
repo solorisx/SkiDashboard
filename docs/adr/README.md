@@ -17,3 +17,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0007](0007-lean-agent-workflow.md) | Lean agent workflow | Accepted |
 | [0008](0008-unattended-orchestrator-runs.md) | Unattended orchestrator runs and owner notifications | Accepted |
 | [0009](0009-remember-deleted-imports.md) | Remember deleted imports | Accepted |
+| [0010](0010-premium-payments.md) | Premium payments ledger | Proposed |
