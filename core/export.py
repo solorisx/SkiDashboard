@@ -30,9 +30,10 @@ from cost.models import SeasonPass, TicketPrice
 from .models import UserProfile
 
 FORMAT = 1
-# Well inside gunicorn's 30 s worker timeout, including the time a slow client needs for the download
+# Builds stop after this long. Gunicorn's 30 s worker timeout covers building and sending, so the size cap below
+# limits the send time: a worker killed mid-send leaves a truncated ZIP and no refund.
 EXPORT_SECONDS = 20
-MAX_ZIP_BYTES = 50 * 1024 * 1024
+MAX_ZIP_BYTES = 10 * 1024 * 1024
 CHUNK_SIZE = 100
 
 README = """Your Slopelog data

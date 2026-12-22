@@ -27,7 +27,7 @@ from activities.models import (
     UploadedFile,
 )
 from activities.tests.helpers import make_activity, make_lift_ride
-from core.export import ExportTooLarge, build_export
+from core.export import MAX_ZIP_BYTES, ExportTooLarge, build_export
 from core.models import UserProfile
 from cost.models import SeasonPass, TicketPrice
 from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaNetwork, Way
@@ -300,6 +300,7 @@ class ExportContentTests(TestCase):
             build_export(self.user, io.BytesIO(), deadline=99.0)
 
     def test_size_cap(self):
+        self.assertEqual(MAX_ZIP_BYTES, 10 * 1024 * 1024)
         with patch("core.export.MAX_ZIP_BYTES", 100), self.assertRaises(ExportTooLarge):
             build_export(self.user, io.BytesIO(), deadline=float("inf"))
 
