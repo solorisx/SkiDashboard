@@ -5,7 +5,8 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
-from django.http import HttpResponse
+from django.db import transaction
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -13,8 +14,9 @@ from core.ratelimit import hit, refund, wait_text
 
 from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
-from ..models import Activity, ActivitySource
+from ..models import Activity, ActivitySource, IgnoredSource
 from ..reprocess import reprocess_provider
+from ..sources import restore_ignored
 from ..tasks import (
     scheduled_strava_sync,
     sync_strava_activity_task,
@@ -128,6 +130,33 @@ def sync_strava(request):
         return redirect("home")
     messages.success(request, "Strava sync started. New activities will appear in a few minutes.")
     return redirect("home")
+
+
+@login_required
+@require_POST
+def restore_deleted_activity(request, pk):
+    """Let one of the user's deleted Strava activities be imported again, and queue that import."""
+    if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
+        messages.error(request, "Connect your Strava account first.")
+        return redirect("strava-connection")
+
+    def queue_import(ignored):
+        try:
+            sync_strava_activity_task.delay(request.user.id, int(ignored.external_id))
+        except Exception as e:
+            # Put the row back so the user can try again
+            IgnoredSource.objects.bulk_create([ignored], ignore_conflicts=True)
+            logger.error(f"Failed to queue a restore for user {request.user.id}: {type(e).__name__}")
+            messages.error(request, "Could not restore the activity. Please try again later.")
+            return
+        messages.success(request, "Restoring the activity. It will appear in a few minutes.")
+
+    with transaction.atomic():
+        ignored = restore_ignored(request.user, pk)
+        if ignored is None:
+            raise Http404("No such deleted activity")
+        transaction.on_commit(lambda: queue_import(ignored))
+    return redirect("strava-connection")
 
 
 @staff_member_required

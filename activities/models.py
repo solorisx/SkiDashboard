@@ -149,6 +149,24 @@ class ActivitySource(models.Model):
         return f"{self.provider}:{self.external_id}"
 
 
+class IgnoredSource(models.Model):
+    """An import the user deleted. No importer brings it back until the user restores it (ADR-0009)."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="ignored_sources")
+    provider = models.CharField(max_length=16, choices=ActivitySource.Provider.choices)
+    external_id = models.CharField(max_length=64)
+    ignored_on = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-ignored_on", "-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "provider", "external_id"], name="ignoredsource_unique_external"),
+        ]
+
+    def __str__(self):
+        return f"{self.provider} import ignored on {self.ignored_on:%Y-%m-%d}"
+
+
 class UploadedFile(models.Model):
     """A file a user uploaded, stored gzipped so it can be reprocessed (ADR-0001 §2)."""
 

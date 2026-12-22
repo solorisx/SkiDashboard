@@ -4,7 +4,7 @@ from typing import Optional
 from django.db import connection, transaction
 from django.utils import timezone
 
-from activities.models import Activity, ActivitySource
+from activities.models import Activity, ActivitySource, IgnoredSource
 
 
 def _missing_strava_sources(activity_model):
@@ -101,6 +101,38 @@ def delete_strava_import(user, strava_id) -> int:
     ).delete()
     deleted, _ = Activity.objects.filter(user=user, strava_id=strava_id).delete()
     return attached + deleted
+
+
+def ignore_strava_ids(activity: Activity) -> None:
+    """Record every Strava id ``activity`` holds, canonical or attached, so no sync imports it again (ADR-0009).
+
+    Call it before deleting the activity, in the same transaction and under ``lock_user_imports``.
+    """
+    ids = set(activity.sources.filter(provider=ActivitySource.Provider.STRAVA).values_list("external_id", flat=True))
+    if activity.strava_id is not None:
+        ids.add(str(activity.strava_id))
+    IgnoredSource.objects.bulk_create(
+        [
+            IgnoredSource(user_id=activity.user_id, provider=ActivitySource.Provider.STRAVA, external_id=external_id)
+            for external_id in ids
+        ],
+        ignore_conflicts=True,
+    )
+
+
+def is_ignored(user, provider: str, external_id) -> bool:
+    """Whether the user deleted this import. ``user`` may be a user or a user id."""
+    return IgnoredSource.objects.filter(user=user, provider=provider, external_id=str(external_id)).exists()
+
+
+@transaction.atomic
+def restore_ignored(user, pk: int) -> Optional[IgnoredSource]:
+    """Remove the user's ignore row ``pk`` and return it; ``None`` when the user has no such row."""
+    lock_user_imports(user.id)
+    ignored = IgnoredSource.objects.filter(user=user, pk=pk).first()
+    if ignored is not None:
+        IgnoredSource.objects.filter(pk=ignored.pk).delete()
+    return ignored
 
 
 # First key of the two-key advisory lock; the second is the user id.
