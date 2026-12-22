@@ -10,7 +10,8 @@ from django.core.cache import cache
 from django.db import connection
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
-from osm.models import SkiArea, LiftFilterConfig
+from osm.area_map import covered
+from osm.models import LiftFilterConfig
 
 
 from .core.skiarea_manager import init_networks
@@ -85,10 +86,6 @@ LIFTS_PER_AREA_SQL = """
 """
 
 
-def _named_areas():
-    return SkiArea.objects.filter(geom__isnull=False, name__gt="").exclude(name__icontains="unnamed")
-
-
 def _covered_areas():
     """Named ski areas with a boundary and their lift counts, cached for an hour (two queries)."""
     areas = cache.get(COVERED_AREAS_CACHE_KEY)
@@ -98,7 +95,7 @@ def _covered_areas():
             lift_counts = dict(cursor.fetchall())
         areas = [
             {**area, "lift_count": lift_counts.get(area["id"], 0)}
-            for area in _named_areas().order_by("name").values("id", "name", "country")
+            for area in covered().order_by("name").values("id", "name", "country")
         ]
         cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
     return areas
@@ -108,7 +105,7 @@ def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
     # Only the number is shown, so the lifts are not counted here
-    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: _named_areas().count(), 3600)
+    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: covered().count(), 3600)
     return render(request, "landing.html", {"area_count": f"{count // 10 * 10}+" if count >= 10 else count})
 
 

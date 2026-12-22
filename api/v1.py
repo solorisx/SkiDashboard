@@ -2,10 +2,11 @@
 
 from django.urls import path
 
-from . import me
+from . import maps, me
 from .base import V1Api
 
 api = V1Api()
 api.add_router("", me.router)
+api.add_router("", maps.router)
 
 urlpatterns = [path("", api.urls)]

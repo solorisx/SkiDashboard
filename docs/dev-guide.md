@@ -246,6 +246,11 @@ SkiDashboard/
 - `POST /api/activity/<id>/` — Update activity
 - `POST /api/update-strava-description/<id>/` — Update Strava description
 
+`/api/v1/`, for the new client only:
+- `GET /api/v1/me` — the signed-in user
+- `GET /api/v1/areas/<id>/map` — boundary, lifts and pistes of a covered area, the same for every user; cached per area until the OSM data or an admin edit changes it (direct SQL: up to 24 h), with an ETag
+- `GET /api/v1/map-config` — base layer (`MAP_TILE_*`)
+
 ### OSM Admin
 - `POST /osm/admin/sync-osm-api/` — Sync from Overpass API
 - `POST /osm/admin/sync-osm-file/` — Sync from OSM file

@@ -746,8 +746,11 @@ def parse_osm_file(file_path, scope, progress=None):
     finally:
         # Node and way changes can move stations or lifts, so cached lift graphs are stale. Bump once here so a
         # failure after earlier steps have committed still invalidates them.
+        # Relations and areas change what is on a map, but not the lift topology.
         if scope[0] or scope[1]:
             topology.bump()
+        else:
+            topology.bump_map()
 
     total_duration = time.time() - start_time
     logger.info(f"Finished parsing OSM file: {file_path} in {total_duration:.4f} seconds: {counts}")
