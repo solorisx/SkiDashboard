@@ -1,6 +1,5 @@
 {
   "known": [
-    "#212: the first lap is given a gondola ride that was not recorded",
     "#164: descent and ascent include raw altitude noise"
   ],
   "laps": [
@@ -8,12 +7,7 @@
       "index": 1,
       "start": 0,
       "end": 128,
-      "lift_rides": [
-        {
-          "name": "Alpha Gondola",
-          "uphill": true
-        }
-      ],
+      "lift_rides": [],
       "piste_rides": [
         "Alpha Upper",
         "Alpha Valley"

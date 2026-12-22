@@ -1,6 +1,5 @@
 {
   "known": [
-    "#161: a lift without stations is never found",
     "#164: descent and ascent include raw altitude noise"
   ],
   "laps": [
@@ -8,7 +7,12 @@
       "index": 1,
       "start": 148,
       "end": 229,
-      "lift_rides": [],
+      "lift_rides": [
+        {
+          "name": "Echo Chair",
+          "uphill": true
+        }
+      ],
       "piste_rides": [
         "Echo Run"
       ]
@@ -17,7 +21,12 @@
       "index": 2,
       "start": 337,
       "end": 451,
-      "lift_rides": [],
+      "lift_rides": [
+        {
+          "name": "Echo Chair",
+          "uphill": true
+        }
+      ],
       "piste_rides": [
         "Echo Run"
       ]

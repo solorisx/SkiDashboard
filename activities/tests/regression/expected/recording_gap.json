@@ -1,6 +1,6 @@
 {
   "known": [
-    "#161: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
+    "unassigned: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
     "#162: wide buffer counts pistes that were not skied",
     "#164: descent and ascent include raw altitude noise"
   ],
