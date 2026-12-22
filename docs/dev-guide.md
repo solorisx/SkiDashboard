@@ -236,6 +236,13 @@ python3 manage.py reprocess <user_id>              # Re-sync all of a user's act
 python3 manage.py reprocess <user_id> --segments   # Only recalculate their piste segments
 ```
 
+**Background reprocess of every activity** (`activities/reprocess_campaign.py`): applying `activities` 0031 starts it once, about 10 minutes later, on a tick of `scheduled_strava_sync`. No manual step is needed.
+
+- It redoes every activity last processed before the migration time plus 10 minutes. Manually corrected activities and those without a source are skipped. Activities that workers import during those 10 minutes are synced a second time; that costs quota but is harmless.
+- Strava activities are queued a minute apart. It waits while Strava usage is at 50 % of the 15-minute limit or 60 % of the daily limit. It never updates Strava descriptions. Failures are logged and not retried.
+- **Stop switch:** turn off both `enable_scheduled_sync` and `enable_webhook_sync` in Strava Sync Settings. Up to 10 activities that are already queued still run. Turning one of them on again resumes where it stopped. It never runs with `DEBUG` on.
+- The worker log ends with "Reprocess campaign: done" and the totals.
+
 ### Compare Parser Results (`compare_parse`)
 
 Re-runs the parser on stored activities, always rolls back, and writes `<output>.csv` and `<output>.json` with the

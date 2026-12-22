@@ -151,7 +151,7 @@ class ReprocessFromUploadTests(ReprocessTestCase):
 
         (user, track), kwargs = process_track.call_args
         self.assertEqual((user, len(track)), (self.user, 101))
-        self.assertEqual(kwargs, {"activity": activity, "force": True, "notify": False})
+        self.assertEqual(kwargs, {"activity": activity, "force": True, "notify": False, "notify_admin": True})
 
     def test_parse_error(self):
         activity = self.make_file_activity(b"<gpx>broken")
