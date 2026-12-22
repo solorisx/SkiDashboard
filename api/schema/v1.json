@@ -92,6 +92,31 @@
         "title": "AreaOut",
         "type": "object"
       },
+      "BadgeOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rarity": {
+            "enum": [
+              "bronze",
+              "silver",
+              "gold",
+              "platinum",
+              "legendary"
+            ],
+            "title": "Rarity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "rarity"
+        ],
+        "title": "BadgeOut",
+        "type": "object"
+      },
       "Completeness": {
         "properties": {
           "ridden": {
@@ -108,6 +133,239 @@
           "total"
         ],
         "title": "Completeness",
+        "type": "object"
+      },
+      "DayMapOut": {
+        "properties": {
+          "lifts": {
+            "items": {
+              "$ref": "#/components/schemas/MapLine"
+            },
+            "title": "Lifts",
+            "type": "array"
+          },
+          "pistes": {
+            "items": {
+              "$ref": "#/components/schemas/MapLine"
+            },
+            "title": "Pistes",
+            "type": "array"
+          },
+          "track": {
+            "items": {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Track",
+            "type": "array"
+          }
+        },
+        "required": [
+          "track",
+          "lifts",
+          "pistes"
+        ],
+        "title": "DayMapOut",
+        "type": "object"
+      },
+      "DayOut": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "badges": {
+            "items": {
+              "$ref": "#/components/schemas/BadgeOut"
+            },
+            "title": "Badges",
+            "type": "array"
+          },
+          "corrected": {
+            "title": "Corrected",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "descent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descent"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lift_rides": {
+            "title": "Lift Rides",
+            "type": "integer"
+          },
+          "new": {
+            "$ref": "#/components/schemas/NewCounts"
+          },
+          "new_in_season": {
+            "$ref": "#/components/schemas/NewCounts"
+          },
+          "other_areas": {
+            "items": {
+              "$ref": "#/components/schemas/NamedArea"
+            },
+            "title": "Other Areas",
+            "type": "array"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "boolean"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          },
+          "season_pass": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Pass"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "strava_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strava Url"
+          },
+          "time_zone": {
+            "title": "Time Zone",
+            "type": "string"
+          },
+          "uncovered_start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StartPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "season",
+          "area",
+          "processed",
+          "lift_rides",
+          "new",
+          "time_zone",
+          "started_at",
+          "ended_at",
+          "other_areas",
+          "new_in_season",
+          "descent",
+          "runs",
+          "badges",
+          "season_pass",
+          "corrected",
+          "strava_url",
+          "uncovered_start"
+        ],
+        "title": "DayOut",
+        "type": "object"
+      },
+      "DayRow": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lift_rides": {
+            "title": "Lift Rides",
+            "type": "integer"
+          },
+          "new": {
+            "$ref": "#/components/schemas/NewCounts"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "boolean"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "season",
+          "area",
+          "processed",
+          "lift_rides",
+          "new"
+        ],
+        "title": "DayRow",
         "type": "object"
       },
       "ErrorBody": {
@@ -180,6 +438,31 @@
           "beta_tester"
         ],
         "title": "Flags",
+        "type": "object"
+      },
+      "Input": {
+        "properties": {
+          "page": {
+            "default": 1,
+            "maximum": 1000000,
+            "minimum": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Size"
+          }
+        },
+        "title": "Input",
         "type": "object"
       },
       "LiftCollection": {
@@ -256,6 +539,58 @@
         "title": "LiftProperties",
         "type": "object"
       },
+      "LiftRideOut": {
+        "properties": {
+          "is_new_ever": {
+            "title": "Is New Ever",
+            "type": "boolean"
+          },
+          "is_new_season": {
+            "title": "Is New Season",
+            "type": "boolean"
+          },
+          "lift_id": {
+            "title": "Lift Id",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "boolean"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "lift_id",
+          "name",
+          "type",
+          "recorded",
+          "is_new_ever",
+          "is_new_season"
+        ],
+        "title": "LiftRideOut",
+        "type": "object"
+      },
       "LineStringOut": {
         "properties": {
           "coordinates": {
@@ -317,6 +652,30 @@
           "referrer_policy"
         ],
         "title": "MapConfigOut",
+        "type": "object"
+      },
+      "MapLine": {
+        "properties": {
+          "coordinates": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Coordinates",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "coordinates"
+        ],
+        "title": "MapLine",
         "type": "object"
       },
       "MeOut": {
@@ -384,6 +743,63 @@
           "coordinates"
         ],
         "title": "MultiPolygonOut",
+        "type": "object"
+      },
+      "NamedArea": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NamedArea",
+        "type": "object"
+      },
+      "NewCounts": {
+        "properties": {
+          "lifts": {
+            "title": "Lifts",
+            "type": "integer"
+          },
+          "pistes": {
+            "title": "Pistes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lifts",
+          "pistes"
+        ],
+        "title": "NewCounts",
+        "type": "object"
+      },
+      "PagedDayRow": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DayRow"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "PagedDayRow",
         "type": "object"
       },
       "PisteCollection": {
@@ -484,6 +900,68 @@
         "title": "PisteProperties",
         "type": "object"
       },
+      "PisteRideOut": {
+        "properties": {
+          "difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "is_new_ever": {
+            "title": "Is New Ever",
+            "type": "boolean"
+          },
+          "is_new_season": {
+            "title": "Is New Season",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "piste_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Piste Ids",
+            "type": "array"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "piste_ids",
+          "name",
+          "ref",
+          "difficulty",
+          "is_new_ever",
+          "is_new_season"
+        ],
+        "title": "PisteRideOut",
+        "type": "object"
+      },
       "RiddenLine": {
         "properties": {
           "first_ridden": {
@@ -538,6 +1016,54 @@
           "excluded_lift_types"
         ],
         "title": "RiddenOut",
+        "type": "object"
+      },
+      "RunOut": {
+        "properties": {
+          "lifts": {
+            "items": {
+              "$ref": "#/components/schemas/LiftRideOut"
+            },
+            "title": "Lifts",
+            "type": "array"
+          },
+          "pistes": {
+            "items": {
+              "$ref": "#/components/schemas/PisteRideOut"
+            },
+            "title": "Pistes",
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "started_at",
+          "lifts",
+          "pistes"
+        ],
+        "title": "RunOut",
+        "type": "object"
+      },
+      "StartPoint": {
+        "properties": {
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "StartPoint",
         "type": "object"
       }
     },
@@ -893,6 +1419,365 @@
           }
         ],
         "summary": "Area Ridden"
+      }
+    },
+    "/api/v1/days": {
+      "get": {
+        "description": "Newest first. Without premium features only the current season is listed.",
+        "operationId": "list_days",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Season",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "area_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Area Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagedDayRow"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "List Days"
+      }
+    },
+    "/api/v1/days/{day_id}": {
+      "get": {
+        "operationId": "get_day",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "day_id",
+            "required": true,
+            "schema": {
+              "title": "Day Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Day"
+      }
+    },
+    "/api/v1/days/{day_id}/map": {
+      "get": {
+        "operationId": "get_day_map",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "day_id",
+            "required": true,
+            "schema": {
+              "title": "Day Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayMapOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Day Map"
       }
     },
     "/api/v1/map-config": {

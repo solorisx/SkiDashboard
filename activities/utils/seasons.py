@@ -146,7 +146,7 @@ def local_date(activity):
 
     Load activities with ``select_related("user__userprofile")`` when calling this in a loop.
     """
-    return timezone.localtime(activity.start_time, _activity_timezone(activity)).date()
+    return timezone.localtime(activity.start_time, activity_timezone(activity)).date()
 
 
 def local_dates(activity_ids):
@@ -174,7 +174,7 @@ def count_ski_days(activities):
     return len({local_date(activity) for activity in lean})
 
 
-def _activity_timezone(activity):
+def activity_timezone(activity):
     """The activity's own timezone if known, else its user's profile timezone."""
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 

@@ -4,6 +4,7 @@ from datetime import timedelta, datetime
 from core.models import UserProfile
 from .strava_interface import load_activities
 
+from .sport_types import is_imported_type
 from .tasks import sync_strava_activity_task
 
 logger = logging.getLogger(__name__)
@@ -23,7 +24,7 @@ def parse_strava_activities(user, all=False, update=False):
     activities = load_activities(user, after=after)
 
     for activity in activities:
-        if activity.type == "AlpineSki":
+        if is_imported_type(activity.type):
             try:
                 activity_id = activity.id
                 sync_strava_activity_task.delay(user.id, activity_id, update)

@@ -18,6 +18,7 @@ from django.views.decorators.http import require_http_methods
 
 from ..models import ActivitySource
 from ..sources import find_strava_import, is_ignored
+from ..sport_types import is_imported_type
 from ..tasks import (
     delete_strava_activity_task,
     handle_strava_deauthorization_task,
@@ -260,11 +261,11 @@ def _handle_activity_update(user, event):
     exists = find_strava_import(user, event["object_id"]) is not None
     if (
         not exists
-        and new_type == "AlpineSki"
+        and is_imported_type(new_type)
         and not is_ignored(user, ActivitySource.Provider.STRAVA, event["object_id"])
     ):
         response = _enqueue_once(event, sync_strava_activity_task, user)
-    elif exists and new_type != "AlpineSki":
+    elif exists and not is_imported_type(new_type):
         response = _enqueue_once(event, remove_non_ski_activity_task, user)
     else:
         return HttpResponse("OK")

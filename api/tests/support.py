@@ -50,10 +50,10 @@ def make_activity(user, **fields):
     return Activity.objects.create(user=user, **{**values, **fields})
 
 
-def make_lap(activity):
+def make_lap(activity, index=1):
     return Lap.objects.create(
         activity=activity,
-        lap_index=1,
+        lap_index=index,
         timestamp=NOON,
         start_time=NOON,
         start_position=Point(7.0, 46.0),

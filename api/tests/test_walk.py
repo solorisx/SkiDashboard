@@ -7,13 +7,13 @@ from django.test import TestCase, override_settings
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
-from activities.models import Activity, Lap
+from activities.models import Activity, ActivityBadge, Badge, Lap
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
 from osm.models import Aerialway, Piste, SkiArea
 
-from .support import Num, build, make_activity, make_area, make_lap
+from .support import NOON, Num, build, make_activity, make_area, make_lap
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
 
 
@@ -104,6 +104,30 @@ def areas_case(q="", season="", **kwargs):
     return Case(plain={"query.q": q, "query.season": season}, **kwargs)
 
 
+def ridden_day(owner, area, lines):
+    """A day with rides on the lines, a badge and a pass for the area."""
+    activity = ride(owner, area, lines, processed_on=NOON)
+    badge, _ = Badge.objects.get_or_create(natural_key="walk", name="Walk")
+    ActivityBadge.objects.create(activity=activity, badge=badge)
+    make_pass(owner, skiarea=area)
+    return activity
+
+
+def on_listed_day(owner, shared):
+    area = SkiArea.objects.get(pk=shared["query.area_id"])
+    ridden_day(owner, area, [*Aerialway.objects.all(), *Piste.objects.all()])
+    return {}
+
+
+def listed_day_setup():
+    return {"query.area_id": ridden_area_setup()["path.area_id"]}
+
+
+def own_day(owner, shared):
+    area = make_covered_area()
+    return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
+
+
 # Every operation of the real API needs a case here
 CASES = {
     ("GET", "/api/v1/me"): Case(),
@@ -118,6 +142,14 @@ CASES = {
         shared=frozenset({"path.area_id"}),
         plain={"query.season": ""},
     ),
+    ("GET", "/api/v1/days"): Case(
+        make=on_listed_day,
+        shared_setup=listed_day_setup,
+        shared=frozenset({"query.area_id"}),
+        plain={"query.season": ""},
+    ),
+    ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
+    ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
 }
 # Pinned: operations that are the same for every user, and reads that show no rows of an owned model
 SHARED_OPERATIONS = frozenset({("GET", "/api/v1/areas/{area_id}/map"), ("GET", "/api/v1/map-config")})
