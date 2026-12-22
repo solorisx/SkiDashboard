@@ -125,7 +125,7 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Superseded PR runs are cancelled; push runs always complete, so every commit on `main` gets its own result. Required checks: `Lint & format`, `Dependency audit` and `Tests`, on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on. Job details and local commands: `docs/dev-guide.md`.
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Superseded PR runs are cancelled; push runs always complete, so every commit on `main` gets its own result. Required checks: `Lint & format`, `Dependency audit`, `Tests` and `Secret scan`, on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on. Job details and local commands: `docs/dev-guide.md`.
 
 ---
 
@@ -138,6 +138,7 @@ Work is planned as GitHub milestones (phases) and issues (one agent session each
 - Implementation work (implementer, grunt) only picks up issues labelled `agent-ready`; the architect is the one who turns `needs-spec` issues into `agent-ready` specs. Read the issue and its linked ADRs before touching code.
 - Never change the schema, a public API or the infrastructure without an Accepted ADR.
 - Releases: a release issue in the planning repo; the owner fast-forwards `production` (ADR-0005).
+- No manual steps after a promotion: data fixes run as idempotent data migrations; long or networked work is queued as a task from a migration.
 - Length budgets (ADR-0007): spec ≤4 kB, review ≤2 kB, run log ≤1.5 kB, ADR ≤6 kB, this file ≤10 kB.
 
 ### Public and private (canonical policy)
