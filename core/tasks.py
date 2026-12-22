@@ -120,6 +120,9 @@ def send_premium_expiry_reminders():
     from django.conf import settings
     from core.models import UserProfile
 
+    if not settings.PREMIUM_ENABLED:
+        return
+
     now = timezone.now()
     from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@example.com")
 

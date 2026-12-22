@@ -1,11 +1,15 @@
+from django.conf import settings
+
+from core.premium import is_premium_user
+
+
 def premium_status(request):
-    """Tell templates whether the current user has active premium."""
-    if request.user.is_authenticated:
-        try:
-            return {"user_is_premium": request.user.userprofile.is_premium_active()}
-        except Exception:
-            return {"user_is_premium": False}
-    return {"user_is_premium": False}
+    """Tell templates whether premium is switched on and the current user may use its features."""
+    return {
+        "user_is_premium": request.user.is_authenticated and is_premium_user(request.user),
+        "premium_enabled": settings.PREMIUM_ENABLED,
+        "support_url": settings.SUPPORT_URL,
+    }
 
 
 def map_tiles(request):

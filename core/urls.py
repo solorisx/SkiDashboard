@@ -16,7 +16,7 @@ Including another URLconf
 """
 
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
 from . import views
 from activities.views.api import lift_ride_api, piste_ride_api
 from cost.views import SeasonPassAPI
@@ -56,6 +56,7 @@ urlpatterns = [
     path("api/piste-ride/<int:piste_ride_id>/", piste_ride_api, name="piste_ride_api"),
     path("api/season-pass/", SeasonPassAPI.as_view(), name="season_pass_api"),
     path("api/season-pass/<int:season_pass_id>/", SeasonPassAPI.as_view(), name="season_pass_api"),
+    re_path(r"^api/v1(?:/|\Z)", include("api.v1")),  # without the slash too: no HTML redirect
 ]
 
 if os.getenv("ENABLE_SILK", "false").lower() == "true":
