@@ -57,8 +57,8 @@ function PisteItem({ piste }: { piste: Piste }) {
   return (
     <li className="flex gap-2 text-text-secondary">
       {/* Beside the first line of a long name. In dark, black sits on a light sign: on the card it would look empty */}
-      <span aria-hidden="true" className={`mt-1 grid size-4 shrink-0 place-items-center rounded-sm ${grade?.black ? "dark:bg-text-primary" : ""}`}>
-        <span className={`size-3 rounded-full ${grade?.dot ?? "bg-border-strong"}`} />
+      <span aria-hidden="true" className={`mt-1 grid size-4 shrink-0 place-items-center rounded-xs ${grade?.black ? "dark:bg-text-primary" : ""}`}>
+        <span className={`size-3 rounded-full ${grade?.dot ?? "bg-border-strong"} ${grade?.black ? "dark:size-2" : ""}`} />
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
         <span>{pisteName(piste)}</span>
