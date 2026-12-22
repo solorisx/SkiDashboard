@@ -17,3 +17,11 @@ def utm_srid(point) -> int:
     """EPSG code of the WGS84 UTM zone (326xx north, 327xx south) containing a lon/lat point."""
     zone = min(int((point.x + 180) // 6) + 1, 60)
     return (32600 if point.y >= 0 else 32700) + zone
+
+
+def metric_buffer(geom, metres: float):
+    """A lon/lat geometry buffered by ``metres``, as lon/lat. The buffer is made in the centroid's UTM zone."""
+    projected = geom.transform(utm_srid(geom.centroid), clone=True)
+    buffered = projected.buffer(metres)
+    buffered.transform(4326)
+    return buffered

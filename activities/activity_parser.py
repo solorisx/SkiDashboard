@@ -25,13 +25,13 @@ from osm.models import (
     Piste,
     WayNode,
 )
-from osm.geodesy import line_length_m, utm_srid
+from osm.geodesy import line_length_m, metric_buffer, utm_srid
 from osm import topology
 from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.urls import reverse
 from core.unsubscribe import make_token
-from django.contrib.gis.geos import MultiPoint, Point, LineString
+from django.contrib.gis.geos import MultiLineString, MultiPoint, Point, LineString
 from django.db.models import F, Count, Prefetch, QuerySet, prefetch_related_objects
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Subquery
@@ -69,7 +69,7 @@ class ActivityParserConfig:
     """Configuration settings for the activity parser."""
 
     DEFAULT_MAX_DISTANCE: int = 250
-    DEFAULT_BUFFER_METERS: int = 200
+    PISTE_BUFFER_METERS: int = 50
     CACHE_TIMEOUT_SECONDS: int = 7 * 24 * 60 * 60
     MAX_SPATIAL_INDEX_ENTRIES: int = 300
     GRAPH_MAX_AREA: int = 20_000
@@ -227,6 +227,17 @@ def _ride_samples(activity_streams: Dict[str, Any], prev_lap: Optional[Lap], lap
         return []
     indices = np.linspace(start, end, min(end - start + 1, MAX_RIDE_SAMPLES)).round().astype(int)
     return [(lon, lat) for lat, lon in (activity_streams["latlng"].data[i] for i in indices)]
+
+
+def _is_downhill(lap: Lap) -> bool:
+    """Only these laps can ride a piste."""
+    return (lap.total_descent or 0) > (lap.total_ascent or 0)
+
+
+def activities_without_lap_geometry() -> QuerySet:
+    """Activities whose laps all lack a geometry (parsed before laps had one): segments can't be recomputed."""
+    laps = Lap.objects.filter(activity=OuterRef("pk"))
+    return Activity.objects.filter(Exists(laps), ~Exists(laps.filter(geom__isnull=False)))
 
 
 def _ridable_lifts() -> QuerySet:
@@ -1166,16 +1177,21 @@ class ActivityParser:
         self.profiler.end_operation("calc_line_geom")
 
     def calc_ridden_segments(self, activity: Activity) -> None:
-        """Calculate piste segments ridden during an activity."""
+        """Calculate piste segments ridden during the downhill laps of an activity."""
         self.profiler.start_operation("calc_ridden_segments")
         logger.info(f"Calculating segments for activity: {activity.strava_id}")
 
-        if not activity.geom:
-            self.calc_line_geom(activity)
+        laps = list(activity.laps.all())
+        if laps and not any(lap.geom for lap in laps):
+            logger.warning(f"Keeping segments of activity {activity.id}: its laps have no geometry")
+            self.profiler.end_operation("calc_ridden_segments")
+            return
 
-        buffer_width = self.config.DEFAULT_BUFFER_METERS / 40000000 * 360  # roughly 100 meters
-        buffered_geom = activity.geom.buffer(buffer_width)
-        segments = PisteSegment.objects.filter(geom__coveredby=buffered_geom)
+        lines = [lap.geom for lap in laps if lap.geom and _is_downhill(lap)]
+        segments = PisteSegment.objects.none()
+        if lines:
+            buffered_geom = metric_buffer(MultiLineString(lines, srid=4326), self.config.PISTE_BUFFER_METERS)
+            segments = PisteSegment.objects.filter(geom__coveredby=buffered_geom)
 
         for segment in segments:
             logger.debug(f"Found segment: {segment}")
@@ -1540,7 +1556,7 @@ class ActivityParser:
 
         Args:
             piste: The piste to check coverage for
-            buffered_lap_geom: Lap geometry buffered by ~100m
+            buffered_lap_geom: Buffered lap geometry in a metric projection, in which coverage is measured
 
         Returns:
             Coverage percentage (0-100)
@@ -1549,8 +1565,10 @@ class ActivityParser:
             return 0.0
 
         try:
+            piste_geom = piste.geom.transform(buffered_lap_geom.srid, clone=True)
+
             # Get intersection of piste with buffered lap track
-            intersection = piste.geom.intersection(buffered_lap_geom)
+            intersection = piste_geom.intersection(buffered_lap_geom)
 
             if not intersection or intersection.empty:
                 return 0.0
@@ -1562,27 +1580,27 @@ class ActivityParser:
                 # For area pistes (closed ways), use area coverage
                 # The buffered track intersection with the piste area
                 covered_area = intersection.area if hasattr(intersection, "area") else 0
-                total_area = piste.geom.area
+                total_area = piste_geom.area
 
                 if total_area <= 0:
                     return 0.0
 
                 coverage_pct = (covered_area / total_area) * 100
                 logger.debug(
-                    f"Piste {piste.id} is area-based (closed way): covered={covered_area:.6f}, total={total_area:.6f}"
+                    f"Piste {piste.id} is area-based (closed way): covered={covered_area:.0f} m², total={total_area:.0f} m²"
                 )
 
             else:
                 # For line pistes (open ways), use length coverage
                 covered_length = intersection.length if hasattr(intersection, "length") else 0
-                total_length = piste.geom.length
+                total_length = piste_geom.length
 
                 if total_length <= 0:
                     return 0.0
 
                 coverage_pct = (covered_length / total_length) * 100
                 logger.debug(
-                    f"Piste {piste.id} is line-based (open way): covered={covered_length:.6f}, total={total_length:.6f}"
+                    f"Piste {piste.id} is line-based (open way): covered={covered_length:.0f} m, total={total_length:.0f} m"
                 )
 
             return min(coverage_pct, 100.0)  # Cap at 100%
@@ -1597,13 +1615,14 @@ class ActivityParser:
         """
         Process and create piste ride instances based on 80% coverage threshold.
 
-        A piste is considered "ridden" if 80% or more of its length intersects
-        with a lap's GPS track (buffered by ~100m). Processing is done lap by lap
+        A piste is considered "ridden" if 80% or more of its length lies within
+        PISTE_BUFFER_METERS of a downhill lap's GPS track. Processing is done lap by lap
         to avoid counting pistes during lift rides (gaps between laps).
 
         Args:
             activity_instance: The activity to process
-            activity_streams: Optional activity stream data (unused but kept for consistency)
+            activity_streams: Activity stream data. With it a ride is timed by the lap's first
+                sample near the piste; without it rides count up from the lap's start.
         """
         self.profiler.start_operation("process_piste_rides")
 
@@ -1616,9 +1635,6 @@ class ActivityParser:
         seen_piste_names = {}  # name -> piste object (first occurrence)
         piste_rides_to_create = []
 
-        # Buffer width for ~100 meters
-        buffer_width = self.config.DEFAULT_BUFFER_METERS / 40000000 * 360
-
         # Process each lap separately
         laps = list(activity_instance.laps.all().order_by("lap_index"))
         logger.info(f"Processing {len(laps)} laps for activity {activity_instance.id}")
@@ -1626,13 +1642,17 @@ class ActivityParser:
         for lap in laps:
             logger.debug(f"Processing lap {lap.lap_index} for activity {activity_instance.id}")
 
+            if not _is_downhill(lap):
+                continue
+
             lap_geom = lap.geom
             if not lap_geom:
                 logger.warning(f"Lap {lap.lap_index} has no geometry, skipping piste ride processing")
                 continue
 
-            # Buffer the lap geometry
-            buffered_lap_geom = lap_geom.buffer(buffer_width)
+            # Buffer the lap geometry, and project it to measure coverage in metres
+            buffered_lap_geom = metric_buffer(lap_geom, self.config.PISTE_BUFFER_METERS)
+            projected_lap_geom = buffered_lap_geom.transform(utm_srid(lap_geom.centroid), clone=True)
 
             # Find intersecting pistes for this lap
             intersecting_pistes = (
@@ -1650,7 +1670,7 @@ class ActivityParser:
             # Calculate coverage for each piste
             lap_ridden_pistes = []
             for piste in intersecting_pistes:
-                coverage_pct = self._calculate_piste_coverage(piste, buffered_lap_geom)
+                coverage_pct = self._calculate_piste_coverage(piste, projected_lap_geom)
 
                 piste_name = piste.name or piste.ref or f"unnamed_{piste.id}"
                 logger.debug(f"Lap {lap.lap_index} - Piste {piste.id} '{piste_name}': {coverage_pct:.1f}% coverage")
@@ -1672,12 +1692,8 @@ class ActivityParser:
                         logger.debug(f"Lap {lap.lap_index} - Skipping duplicate piste '{piste_name}' (already seen)")
                     """
 
-            # Create PisteRides for this lap
-            for piste_index, piste in enumerate(lap_ridden_pistes):
-                # Calculate timestamp (sequential within lap)
-                timestamp = lap.start_time + timedelta(seconds=piste_index)
-
-                piste_rides_to_create.append(PisteRide(lap=lap, piste=piste, timestamp=timestamp))
+            # Create PisteRides for this lap, in the order they were ridden
+            piste_rides_to_create += self._timed_piste_rides(lap, lap_ridden_pistes, activity_streams)
 
             logger.debug(f"Lap {lap.lap_index}: {len(lap_ridden_pistes)} unique pistes qualified")
 
@@ -1692,6 +1708,25 @@ class ActivityParser:
             logger.info(f"No pistes met 80% threshold for activity {activity_instance.id}")
 
         self.profiler.end_operation("process_piste_rides")
+
+    def _timed_piste_rides(self, lap: Lap, pistes: List[Piste], activity_streams=None) -> List[PisteRide]:
+        """Unsaved PisteRides for a lap, sorted by timestamp. See _process_piste_rides for the timestamps."""
+        start, end = lap.start_index_stream, lap.end_index_stream
+        if not pistes or not activity_streams or start is None or end is None:
+            return [
+                PisteRide(lap=lap, piste=piste, timestamp=lap.start_time + timedelta(seconds=index))
+                for index, piste in enumerate(pistes)
+            ]
+
+        times = activity_streams["time"].data
+        points = [Point(lon, lat, srid=4326) for lat, lon in activity_streams["latlng"].data[start : end + 1]]
+        rides = []
+        for piste in pistes:
+            near_piste = metric_buffer(piste.geom, self.config.PISTE_BUFFER_METERS).prepared
+            first = next((index for index, point in enumerate(points) if near_piste.intersects(point)), 0)
+            timestamp = lap.start_time + timedelta(seconds=times[start + first] - times[start])
+            rides.append(PisteRide(lap=lap, piste=piste, timestamp=timestamp))
+        return sorted(rides, key=lambda ride: (ride.timestamp, ride.piste_id))
 
     def _calculate_completeness(self, activity_instance: Activity) -> None:
         """Calculate and update completeness scores for activity, ski area, and pistes."""

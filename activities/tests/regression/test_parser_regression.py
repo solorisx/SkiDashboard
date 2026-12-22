@@ -24,22 +24,22 @@ TOLERANCES = {"total_distance": 1.0, "total_descent": 1.0, "total_ascent": 1.0, 
 
 # Defects visible in today's expected results; they are written into the JSON files
 _NOISE = "#164: descent and ascent include raw altitude noise"
-_BUFFER = "#162: wide buffer counts pistes that were not skied"
+_NEIGHBOUR = "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
 KNOWN = {
-    "gondola_and_chair": [_BUFFER, _NOISE],
-    "tbar_laps": [_BUFFER, _NOISE],
+    "gondola_and_chair": [_NEIGHBOUR, _NOISE],
+    "tbar_laps": [_NEIGHBOUR, _NOISE],
     "same_lift_twice": [_NOISE],
-    "parallel_chairs": [_BUFFER, _NOISE],
+    "parallel_chairs": [_NEIGHBOUR, _NOISE],
     "recording_gap": [
         "unassigned: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
-        _BUFFER,
+        _NEIGHBOUR,
         _NOISE,
     ],
     "lift_without_stations": [_NOISE],
     "two_areas": [_NOISE],
     "start_at_top": [_NOISE],
     "short_vertical_laps": [_NOISE],
-    "beside_lift_piste": [_BUFFER, _NOISE],
+    "beside_lift_piste": [_NEIGHBOUR, _NOISE],
     "mid_station": [_NOISE],
     "device_laps": [_NOISE],
 }
@@ -80,15 +80,14 @@ def _result(activity):
     laps = []
     for lap in activity.laps.order_by("lap_index"):
         lifts = LiftRide.objects.filter(lap=lap).select_related("aerialway").order_by("timestamp", "id")
-        pistes = PisteRide.objects.filter(lap=lap).select_related("piste")
+        pistes = PisteRide.objects.filter(lap=lap).select_related("piste").order_by("timestamp", "id")
         laps.append(
             {
                 "index": lap.lap_index,
                 "start": lap.start_index_stream,
                 "end": lap.end_index_stream,
                 "lift_rides": [{"name": r.aerialway.name, "uphill": r.uphill} for r in lifts],
-                # sorted: the parser's order within a lap is the database's row order
-                "piste_rides": sorted(r.piste.name for r in pistes),
+                "piste_rides": [r.piste.name for r in pistes],
             }
         )
     return {
