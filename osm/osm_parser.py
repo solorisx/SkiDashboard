@@ -1,10 +1,13 @@
 import osmium
 import osmium.geom
 import logging
+import math
+import re
 import time
 from django.utils import timezone
 from .models import Way, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary
 from .osm_segments import mark_outdated_pistes
+from . import topology
 from django.db import transaction
 
 # Get an instance of a logger
@@ -61,11 +64,20 @@ class OSMHandler(osmium.SimpleHandler):
                 self.relations.append(relation_data)
 
 
-def duration_to_minutes(duration):
+def duration_to_minutes(value):
+    """Parse an OSM duration (minutes, mm:ss or hh:mm:ss) into whole minutes, at least 1; None if it is none of them."""
     try:
-        minutes = duration.split(":")
-        return int(minutes[0])
-    except:
+        value = value.strip()
+        if re.fullmatch(r"\d+(\.\d+)?", value):
+            minutes = float(value)
+        elif re.fullmatch(r"\d+(:\d+){1,2}", value):
+            parts = [int(part) for part in value.split(":")]
+            hours, mins, seconds = parts if len(parts) == 3 else [0, *parts]
+            minutes = hours * 60 + mins + seconds / 60
+        else:
+            return None
+        return max(1, math.floor(minutes + 0.5))  # round half up
+    except Exception:
         return None
 
 
@@ -75,7 +87,7 @@ def ele_to_float(ele):
         # format 1234.56m
         ele = ele.replace("m", "")
         return float(ele)
-    except:
+    except Exception:
         return None
 
 
@@ -83,7 +95,7 @@ def str_to_int(s):
     """Parse an OSM tag value as an int; None if it isn't one."""
     try:
         return int(s)
-    except:
+    except Exception:
         return None
 
 
@@ -303,9 +315,6 @@ def process_ways(handler):
             raise e
     logger.info("Finished processing ways")
 
-    marked = mark_outdated_pistes(Piste.objects.filter(way__osm_id__in=[way["osm_id"] for way in handler.ways]))
-    logger.info(f"Marked {marked} pistes with changed geometry")
-
     logger.info("Starting to process aerialways and pistes")
     counter = 0
 
@@ -333,7 +342,7 @@ def process_ways(handler):
                             "aerialway_bubble": "bubble" in tags and tags["bubble"] == "yes",
                             "aerialway_capacity": str_to_int(tags.get("aerialway:capacity")),
                             "aerialway_duration": duration_to_minutes(tags.get("aerialway:duration")),
-                            "aerialway_heating": "heating" in tags and tags["aerialway:heating"] == "yes",
+                            "aerialway_heating": "yes" in (tags.get("aerialway:heating"), tags.get("heating")),
                             "aerialway_occupancy": str_to_int(tags.get("aerialway:occupancy")),
                             "name": tags.get("name")[0:255] if "name" in tags else f"Unnamed aerialway {way['osm_id']}",
                             "verified_on": verification_time,
@@ -402,6 +411,10 @@ def process_ways(handler):
                     logger.debug(f"No aerialway or piste, way: {way['osm_id']}, count {counter}")
         except Exception as e:
             logger.error(f"Error processing way {way['osm_id']} with tags {tags}: {e}")
+
+    # After the loop above, so that pistes it has just retagged as downhill are included
+    marked = mark_outdated_pistes(Piste.objects.filter(way__osm_id__in=[way["osm_id"] for way in handler.ways]))
+    logger.info(f"Marked {marked} pistes with changed geometry")
 
     logger.info("Finished processing ways")
 
@@ -597,6 +610,9 @@ def parse_osm_file(file_path, scope):
 
     if scope[3]:
         process_areas(handler)
+
+    if scope[1]:
+        topology.bump()
 
     total_duration = time.time() - start_time
     logger.info(f"Finished parsing OSM file: {file_path} in {total_duration:.4f} seconds")
