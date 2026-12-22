@@ -56,6 +56,7 @@ BUSY = "busy"
 
 GZIP_MAGIC = b"\x1f\x8b"
 SPORT_TYPES = ("AlpineSki", "Snowboard")
+MAX_STRAVA_ID = 2**63 - 1  # the column is a bigint
 STRAVA = ActivitySource.Provider.STRAVA.value
 
 
@@ -78,8 +79,10 @@ class BulkDetails:
     def __post_init__(self) -> None:
         if self.sport_type and self.sport_type not in SPORT_TYPES:
             raise ValueError("Unsupported sport_type")
-        title = _strip_control(self.title)[: UploadedFile._meta.get_field("title").max_length]
-        object.__setattr__(self, "title", title)
+        if self.strava_id is not None and not 1 <= self.strava_id <= MAX_STRAVA_ID:
+            raise ValueError("strava_id out of range")
+        title = _strip_control(self.title).strip()[: UploadedFile._meta.get_field("title").max_length]
+        object.__setattr__(self, "title", title.strip())
 
 
 def _strip_control(text: str) -> str:
@@ -232,7 +235,9 @@ def _fill_pending(duplicate: UploadResult, bulk: BulkDetails) -> UploadResult:
     if upload is None:
         # Being imported, or finished just now
         return UploadResult(BUSY, MSG_BUSY)
-    # A row that already has an id keeps its details: they belong to that id
+    if upload.strava_id not in (None, bulk.strava_id):
+        # The row holds one id only. Once it is imported, a retry links this one to the activity
+        return UploadResult(BUSY, MSG_BUSY)
     if upload.strava_id is None:
         upload.strava_id = bulk.strava_id
         upload.title = upload.title or bulk.title

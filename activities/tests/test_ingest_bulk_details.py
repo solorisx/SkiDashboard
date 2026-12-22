@@ -19,10 +19,12 @@ from activities.ingest import uploads
 from activities.ingest.uploads import BulkDetails, import_upload, store_upload
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
 from activities.sources import ensure_source, lock_user_imports
+from activities.tasks import send_activity_summary_email_task
 from core.models import UserProfile
 
 from .test_ignored_sources import listed
 from .test_ingest_uploads import START, UploadTestCase, make_activity, make_gpx
+from .test_process_track import admin_email_on
 from .test_strava_attach import CACHES
 
 User = get_user_model()
@@ -55,10 +57,19 @@ class BulkDetailsTests(BulkTestCase):
 
     def test_title_is_cleaned(self):
         self.assertEqual(BulkDetails(title="a\x00b\n\u202ec" + "x" * 200).title, "abc" + "x" * 97)
+        self.assertEqual(BulkDetails(title="  Powder day \t").title, "Powder day")
+        self.assertEqual(BulkDetails(title="   ").title, "")
 
     def test_other_sport_types_are_refused(self):
         with self.assertRaises(ValueError):
             BulkDetails(sport_type="Run")
+
+    def test_strava_id_range(self):
+        for strava_id in (1, 2**63 - 1):
+            BulkDetails(strava_id=strava_id)
+        for strava_id in (0, -1, 2**63):
+            with self.subTest(strava_id), self.assertRaises(ValueError):
+                BulkDetails(strava_id=strava_id)
 
     def test_a_bulk_row_is_never_stale(self):
         bulk = self.store_bulk().upload
@@ -112,13 +123,22 @@ class BulkImportTests(BulkTestCase):
     def setUp(self):
         super().setUp()
         UserProfile.objects.update_or_create(user=self.user, defaults={"opt_in_summary_email": True})
-        patcher = patch.object(ProfileManager, "notify_admin")
-        self.notify_admin = patcher.start()
+        # The admin's email is off by default, and there is no worker: run the queued summary email here
+        self._patch(admin_email_on())
+        self.notify_admin = self._patch(patch.object(ProfileManager, "notify_admin"))
+        self._patch(patch.object(send_activity_summary_email_task, "delay", send_activity_summary_email_task))
+        self._patch(patch("activities.tasks.refresh_badges_task.delay"))  # no broker here
+
+    def _patch(self, patcher):
+        mocked = patcher.start()
         self.addCleanup(patcher.stop)
+        return mocked
 
     def import_day(self, **kwargs):
         upload = self.store_bulk(**kwargs).upload
-        import_upload(upload.pk)
+        # Emails go out on commit
+        with self.captureOnCommitCallbacks(execute=True):
+            import_upload(upload.pk)
         upload.refresh_from_db()
         return upload
 
@@ -194,13 +214,40 @@ class BulkImportTests(BulkTestCase):
         self.assertEqual(
             (first.bulk, first.strava_id, first.title, first.sport_type), (False, 42, "Powder day", "Snowboard")
         )
-        # A second id doesn't replace the first one
-        self.store_bulk(bulk=BulkDetails(strava_id=43, title="Other"))
-        first.refresh_from_db()
-        self.assertEqual((first.strava_id, first.title), (42, "Powder day"))
+        # The same id again is no conflict
+        self.assertEqual(self.store_bulk().status, "duplicate")
 
-        import_upload(first.pk)
-        self.assertEqual(strava_ids(Activity.objects.get()), [("42", False)])
+    def test_second_id_for_a_pending_file_is_linked_after_the_import(self):
+        upload = self.store_bulk().upload
+        second = BulkDetails(strava_id=43, title="Other")
+
+        self.assertEqual(self.store_bulk(bulk=second).status, "busy")
+        upload.refresh_from_db()
+        self.assertEqual((upload.strava_id, upload.title), (42, "Powder day"))
+
+        import_upload(upload.pk)
+        activity = Activity.objects.get()
+        self.assertEqual(self.store_bulk(bulk=second).status, "duplicate")
+        self.assertEqual(strava_ids(activity), [("42", False), ("43", False)])
+
+        self.delete_day(activity)
+        for bulk in (DETAILS, second):
+            self.assertEqual(self.store_bulk(bulk=bulk).status, "deleted")
+        self.assertEqual(Activity.objects.count(), 0)
+
+    def test_id_deleted_before_the_link_is_locked(self):
+        self.import_day(bulk=BulkDetails())
+        link = uploads._link_to_activity
+
+        def delete_first(user, duplicate, strava_id):
+            IgnoredSource.objects.create(user=user, provider="strava", external_id=str(strava_id))
+            return link(user, duplicate, strava_id)
+
+        with patch.object(uploads, "_link_to_activity", side_effect=delete_first):
+            result = self.store_bulk()
+
+        self.assertEqual(result.status, "deleted")
+        self.assertEqual(strava_ids(Activity.objects.get()), [])
 
     def test_id_imported_between_store_and_import(self):
         upload = self.store_bulk().upload
