@@ -63,15 +63,15 @@ class BadgeReassignmentForm(forms.Form):
 
 class ActivityFileUploadForm(forms.Form):
     file = forms.FileField(
-        label="GPX file",
-        widget=forms.FileInput(attrs={"class": "form-control", "accept": ".gpx"}),
+        label="GPX or FIT file",
+        widget=forms.FileInput(attrs={"class": "form-control", "accept": ".gpx,.fit"}),
     )
 
     def clean_file(self):
         """Check name and size only: the content is not read here."""
         upload = self.cleaned_data["file"]
-        if not upload.name.lower().endswith(".gpx"):
-            raise forms.ValidationError("Only .gpx files can be uploaded.")
+        if not upload.name.lower().endswith((".gpx", ".fit")):
+            raise forms.ValidationError("Only .gpx and .fit files can be uploaded.")
         if upload.size > MAX_FILE_BYTES:
             raise forms.ValidationError(MSG_TOO_LARGE)
         return upload
