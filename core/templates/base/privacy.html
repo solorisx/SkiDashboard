@@ -37,7 +37,7 @@
     <p>Cookies keep you signed in, protect forms and carry short notices. Your browser stores display choices. Server logs record actions and errors and can identify an account. Railway handles every request, including your IP address.</p>
 
     <h2 class="h5 mt-4">Your data</h2>
-    <p>You can <a href="{% url 'data_export' %}">download your data</a> (without the original uploads, your Strava profile and some recording details), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
+    <p>You can <a href="{% url 'data_export' %}">download your data</a> (without the original uploads, your name, Strava profile and some recording details), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
     <ul>
         <li>Disconnecting deletes the Strava link and tokens. Imported activities stay.</li>
         <li>Deleting an activity deletes its uploaded file. Its Strava number is kept to prevent a new import.</li>
