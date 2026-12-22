@@ -500,7 +500,7 @@ class StravaCacheTests(CompareParseTestCase):
         rows, summary = self.run_compare(**options)
         return rows[self.activity.pk], summary
 
-    def test_cached_day_uses_the_payload_laps_and_changes_nothing(self):
+    def test_cached_day_is_split_into_runs_and_changes_nothing(self):
         self.write()
         cache.set("kept", "value")
         before = table_snapshot()
@@ -521,14 +521,13 @@ class StravaCacheTests(CompareParseTestCase):
 
     def test_same_figures_as_the_strava_sync(self):
         self.write()
-        detail, streams, laps = strava_cache.load_payload(strava_cache.cache_path(self.cache, STRAVA_ID))
+        detail, streams, _ = strava_cache.load_payload(strava_cache.cache_path(self.cache, STRAVA_ID))
         row, _ = self.row()
 
         parser = "activities.activity_parser"
         with (
             patch(f"{parser}.load_activity", return_value=detail),
             patch(f"{parser}.load_activity_streams", return_value=streams),
-            patch(f"{parser}.load_activity_laps", return_value=laps),
             patch.object(ActivityParser, "update_strava_description"),
         ):
             ActivityParser().sync_strava_activity(self.user, STRAVA_ID, update=True)

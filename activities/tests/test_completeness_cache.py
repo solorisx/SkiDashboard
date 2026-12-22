@@ -255,7 +255,6 @@ class CompletenessCacheImportTests(TestCase):
         with (
             mock.patch("activities.activity_parser.load_activity", return_value=strava_payload()),
             mock.patch("activities.activity_parser.load_activity_streams", return_value=track_to_streams(make_track())),
-            mock.patch("activities.activity_parser.load_activity_laps", return_value=[]),
         ):
             activity = sync_strava_activity(self.user, "42")
 

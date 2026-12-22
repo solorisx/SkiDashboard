@@ -90,7 +90,6 @@ class StravaApiMixin:
         self.streams = self.start_patch(
             "activities.activity_parser.load_activity_streams", return_value=track_to_streams(make_track())
         )
-        self.laps = self.start_patch("activities.activity_parser.load_activity_laps", return_value=[])
         self.write_back = self.start_patch("activities.activity_parser.update_activity_description")
         self.describe = self._patch(mock.patch.object(ActivityParser, "update_strava_description"))
         self.badges = self.start_patch("activities.activity_parser.assign_badges")
@@ -132,7 +131,6 @@ class AttachTests(StravaApiMixin, TestCase):
         self.assertEqual(Activity.objects.filter(pk=upload.pk).values().get(), before)
         self.assert_attached(upload, "42")
         self.streams.assert_not_called()
-        self.laps.assert_not_called()
         self.describe.assert_not_called()
         self.write_back.assert_not_called()
         self.badges.assert_not_called()

@@ -40,7 +40,6 @@ from cost.models import user_season_passes
 from .strava_interface import (
     load_activity,
     load_activity_streams,
-    load_activity_laps,
     update_activity_description,
     StravaWritePermissionError,
 )
@@ -60,14 +59,11 @@ class ActivityParserConfig:
     DEFAULT_BUFFER_METERS: int = 200
     CACHE_TIMEOUT_SECONDS: int = 7 * 24 * 60 * 60
     MAX_SPATIAL_INDEX_ENTRIES: int = 300
-    MIN_LAPS_FOR_SPLIT: int = 30
-    OLD_ACTIVITY_CUTOFF_YEAR: int = 2019
     GRAPH_MAX_AREA: int = 20_000
     GRAPH_MAX_DISTANCE: int = 500
     GRAPH_MAX_WALKING_CONNECTIONS: int = 10
     CACHE_RADIUS_METERS: int = 5000
     TURNING_POINT_PROMINENCE: int = 50
-    LAP_POSITION_OFFSET: int = 5
     DEGREE_TO_METERS_APPROX: float = 111320.0
     MIN_LIFT_DISTANCE_METERS: int = 200
     NOTIFY_ADMIN: bool = True
@@ -200,6 +196,11 @@ def _lap_line(activity_streams: Dict[str, Any], start: int, end: int) -> Optiona
         if not points or points[-1] != (lon, lat):
             points.append((lon, lat))
     return LineString(points, srid=4326) if len(points) > 1 else None
+
+
+def _lap_values(stream, start: int, end: int) -> List[float]:
+    """A stream's values within a lap, both ends included; empty if the activity has no such stream."""
+    return [value for value in stream.data[start : end + 1] if value is not None] if stream else []
 
 
 class ActivityParser:
@@ -889,6 +890,8 @@ class ActivityParser:
                 turning_points.append((len(altitude) - 1, "valley"))
 
         diff = np.diff(altitude)
+        speed_stream = activity_streams.get("velocity_smooth")
+        heart_rate_stream = activity_streams.get("heartrate")
         logger.debug(f"Number of turning points: {len(turning_points)}")
         for i, (index, direction) in enumerate(turning_points):
             logger.debug(f"Turning point {i+1}: {index}, {direction}")
@@ -902,6 +905,10 @@ class ActivityParser:
                     else len(activity_streams["altitude"].data) - 1
                 )
                 lap_diff = diff[index:next]
+                seconds = activity_streams["time"].data[next] - activity_streams["time"].data[index]
+                distance = activity_streams["distance"].data[next] - activity_streams["distance"].data[index]
+                speeds = _lap_values(speed_stream, index, next)
+                heart_rates = _lap_values(heart_rate_stream, index, next)
                 lap_data.append(
                     {
                         "timestamp": activity.start_time + timedelta(seconds=activity_streams["time"].data[index]),
@@ -913,14 +920,13 @@ class ActivityParser:
                         "end_position": Point(
                             activity_streams["latlng"].data[next][1], activity_streams["latlng"].data[next][0]
                         ),
-                        "total_elapsed_time": timedelta(
-                            seconds=activity_streams["time"].data[next] - activity_streams["time"].data[index]
-                        ),
-                        "total_timer_time": timedelta(
-                            seconds=activity_streams["time"].data[next] - activity_streams["time"].data[index]
-                        ),
-                        "total_distance": activity_streams["distance"].data[next]
-                        - activity_streams["distance"].data[index],
+                        "total_elapsed_time": timedelta(seconds=seconds),
+                        "total_timer_time": timedelta(seconds=seconds),
+                        "total_distance": distance,
+                        "avg_speed": distance / seconds if seconds else 0.0,
+                        "max_speed": max(speeds) if speeds else None,
+                        "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
+                        "max_heart_rate": max(heart_rates) if heart_rates else None,
                         "total_ascent": np.sum(lap_diff[lap_diff > 0]),
                         "total_descent": np.sum(np.abs(lap_diff[lap_diff < 0])),
                         "start_index_stream": index,
@@ -1104,11 +1110,10 @@ class ActivityParser:
                     return match
 
             activity_streams = load_activity_streams(user, activity_id)
-            activity_laps = load_activity_laps(user, activity_id)
 
             # Process the activity using the new structured approach
             activity_instance, was_created = self._process_strava_activity(
-                activity, activity_streams, activity_laps, user, activity_id, update
+                activity, activity_streams, user, activity_id, update
             )
 
             # Finalize processing
@@ -1249,7 +1254,7 @@ class ActivityParser:
         }
 
     def _process_strava_activity(
-        self, activity, activity_streams, activity_laps, user: User, activity_id: str, update: bool
+        self, activity, activity_streams, user: User, activity_id: str, update: bool
     ) -> Tuple[Activity, bool]:
         """Process the core Strava activity data and create/update the Activity instance.
 
@@ -1310,72 +1315,16 @@ class ActivityParser:
             activity_instance.laps.all().delete()
             logger.info(f"Deleted existing laps for Activity: {activity_instance.id}")
 
-        # Process laps
-        self._process_activity_laps(activity_instance, activity_laps, activity_streams)
+        # Laps come from elevation, as for uploads; device laps (distance, manual) don't follow runs
+        self.split_activity(activity_instance, activity_streams)
+        # split_activity replaces the distance with the sum of the laps; keep Strava's distance
+        activity_instance.total_distance = activity.distance
 
         # Process lift rides
         self._process_lift_rides(activity_instance, activity_streams)
 
         self.profiler.end_operation("process_strava_activity")
         return activity_instance, created
-
-    def _process_activity_laps(self, activity_instance: Activity, activity_laps, activity_streams) -> None:
-        """Process and create lap instances from Strava lap data."""
-        self.profiler.start_operation("process_activity_laps")
-
-        activity_start_time = activity_instance.start_time
-
-        # Convert to list to get length and ensure we can iterate multiple times
-        activity_laps_list = list(activity_laps)
-        logger.info(f"Processing {len(activity_laps_list)} laps for activity {activity_instance.id}")
-
-        for lap in activity_laps_list:
-            # a short lap at the very end of the streams has no sample LAP_POSITION_OFFSET after its start
-            start_sample = min(
-                lap.start_index + self.config.LAP_POSITION_OFFSET, len(activity_streams["latlng"].data) - 1
-            )
-            # the end point must not come from before the lap (a negative index would wrap to the activity end)
-            end_sample = max(lap.start_index, lap.end_index - self.config.LAP_POSITION_OFFSET)
-            lap_data = {
-                "start_time": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.start_index]),
-                "timestamp": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.start_index]),
-                "total_elapsed_time": timedelta(seconds=lap.elapsed_time),
-                "total_timer_time": timedelta(seconds=lap.moving_time),
-                "total_distance": lap.distance,
-                "total_ascent": lap.total_elevation_gain,
-                "start_index_stream": lap.start_index,
-                "end_index_stream": lap.end_index,
-                "avg_speed": lap.average_speed,
-                "max_speed": lap.max_speed,
-                "avg_heart_rate": lap.average_heartrate,
-                "max_heart_rate": lap.max_heartrate,
-                "start_position": Point(
-                    activity_streams["latlng"].data[start_sample][1],
-                    activity_streams["latlng"].data[start_sample][0],
-                ),
-                "end_position": Point(
-                    activity_streams["latlng"].data[end_sample][1],
-                    activity_streams["latlng"].data[end_sample][0],
-                ),
-                "end_time": activity_start_time + timedelta(seconds=activity_streams["time"].data[lap.end_index]),
-            }
-            lap_instance, created = Lap.objects.update_or_create(
-                lap_index=lap.lap_index, activity=activity_instance, defaults=lap_data
-            )
-            lap_instance.geom = _lap_line(activity_streams, lap.start_index, lap.end_index)
-            lap_instance.save()
-            logger.info(f'{"Created" if created else "Updated"} Lap: {lap_instance.lap_index}')
-
-        # Handle lap splitting for activities with insufficient auto-pause data
-        if activity_instance.laps.count() == 1 or (
-            activity_instance.laps.count() > self.config.MIN_LAPS_FOR_SPLIT
-            and activity_instance.timestamp.year < self.config.OLD_ACTIVITY_CUTOFF_YEAR
-        ):
-            logger.info("Splitting activity into custom laps based on elevation data")
-            activity_instance.laps.all().delete()
-            self.split_activity(activity_instance, activity_streams)
-
-        self.profiler.end_operation("process_activity_laps")
 
     def _process_lift_rides(self, activity_instance: Activity, activity_streams) -> None:
         """Process and create lift ride instances for each lap."""

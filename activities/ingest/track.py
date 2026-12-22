@@ -113,9 +113,15 @@ def track_to_streams(track: Track) -> Dict[str, SimpleNamespace]:
         for prev, cur in zip(points, points[1:]):
             distance.append(distance[-1] + haversine_m(prev.lat, prev.lon, cur.lat, cur.lon))
 
-    return {
+    streams = {
         "time": SimpleNamespace(data=[(p.time - start).total_seconds() for p in points]),
         "latlng": SimpleNamespace(data=[[p.lat, p.lon] for p in points]),
         "distance": SimpleNamespace(data=distance),
         "altitude": SimpleNamespace(data=[p.altitude for p in points]),
     }
+    # Optional sensor streams, only when complete
+    for key, attribute in (("velocity_smooth", "speed"), ("heartrate", "heart_rate")):
+        values = [getattr(p, attribute) for p in points]
+        if all(value is not None for value in values):
+            streams[key] = SimpleNamespace(data=values)
+    return streams

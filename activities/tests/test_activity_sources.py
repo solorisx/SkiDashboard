@@ -175,11 +175,11 @@ class DualWriteTests(TestCase):
         with (
             patch.object(parser, "get_closest_aerialway", return_value=None),
             patch.object(parser, "get_ski_area", return_value=None),
-            patch.object(parser, "_process_activity_laps"),
+            patch.object(parser, "split_activity"),
             patch.object(parser, "_process_lift_rides"),
         ):
             for update in (False, True):
-                activity, _ = parser._process_strava_activity(strava_activity, streams, [], user, "4242", update)
+                activity, _ = parser._process_strava_activity(strava_activity, streams, user, "4242", update)
         source = activity.sources.get()
         self.assertEqual((source.provider, source.external_id, source.canonical), ("strava", "4242", True))
         self.assertEqual(source.user_id, user.id)
