@@ -17,11 +17,14 @@ export const LIMITS = Object.freeze({
   entries: 50000,
   directoryBytes: 20 * MB,
   csvBytes: 20 * MB,
+  csvRows: 50000,
+  csvColumns: 256,
   fileBytes: 25 * MB,
   skiFiles: 2000,
 });
 
-const NEEDS_EXTRACTED_FILES = new Set(['zip-encrypted', 'zip-method', 'no-inflate', 'zip-too-big']);
+// 'zip-bad' too: some tools write archives over 4 GB without valid ZIP64 records.
+const NEEDS_EXTRACTED_FILES = new Set(['zip-bad', 'zip-encrypted', 'zip-method', 'no-inflate', 'zip-too-big']);
 
 export class ArchiveError extends Error {
   constructor(code) {
@@ -33,8 +36,21 @@ export class ArchiveError extends Error {
 }
 
 const CSV_NAME = 'activities.csv';
+const MACOS_FOLDER = '__MACOSX/';
 // `activities/` plus one plain file name: no further directory, backslash or control character.
 const ACTIVITY_PATH = /^activities\/(?!\.{1,2}$)[^/\\\u0000-\u001f]+$/;
+
+/**
+ * The single top-level folder to drop (a re-zipped export, or the export's parent folder was chosen),
+ * or '' if `activities.csv` is already at the top or no such folder holds it. `__MACOSX/` is ignored.
+ */
+function rootFolder(names) {
+  const visible = names.filter((name) => !name.startsWith(MACOS_FOLDER));
+  if (visible.includes(CSV_NAME)) return '';
+  const prefix = visible[0]?.match(/^(?!\.{1,2}\/)[^/\\\u0000-\u001f]+\//)?.[0];
+  const holdsExport = prefix && visible.includes(prefix + CSV_NAME) && visible.every((name) => name.startsWith(prefix));
+  return holdsExport ? prefix : '';
+}
 
 async function readRange(file, start, end) {
   let buffer;
@@ -183,7 +199,7 @@ export async function openZip(file) {
   const bytes = await readRange(file, directory.offset, directory.offset + directory.size);
   const data = view(bytes);
   const decoder = new TextDecoder();
-  const entries = new Map();
+  const records = [];
   let at = 0;
   for (let index = 0; index < directory.count; index += 1) {
     if (at + 46 > bytes.length || data.getUint32(at, true) !== 0x02014b50) throw new ArchiveError('zip-bad');
@@ -202,6 +218,16 @@ export async function openZip(file) {
     };
     applyZip64(record, bytes.subarray(nameEnd, extraEnd));
     if (record.offset + 30 + record.compressedSize > directory.offset) throw new ArchiveError('zip-bad');
+    records.push(record);
+    at = next;
+  }
+  if (at !== bytes.length) throw new ArchiveError('zip-bad');
+
+  const root = rootFolder(records.map((record) => record.name));
+  const entries = new Map();
+  for (const record of records) {
+    if (!record.name.startsWith(root)) continue;
+    record.name = record.name.slice(root.length);
     // The first of duplicate names wins.
     if ((record.name === CSV_NAME || ACTIVITY_PATH.test(record.name)) && !entries.has(record.name)) {
       entries.set(record.name, {
@@ -210,30 +236,38 @@ export async function openZip(file) {
         read: () => readMember(file, record, directory.offset),
       });
     }
-    at = next;
   }
-  if (at !== bytes.length) throw new ArchiveError('zip-bad');
   return [...entries.values()];
 }
 
-/** Entries for loose files or a chosen folder; the folder's own name is dropped from the paths. */
+/**
+ * Entries for loose files or a chosen folder; the folder's own name is dropped from the paths.
+ * An `activities.csv` that is only found further down is 'csv-misplaced': the export's own folder is needed.
+ */
 export async function openFiles(files) {
   const list = Array.from(files);
   if (list.length > LIMITS.entries) throw new ArchiveError('too-many-entries');
-  return list.map((file) => {
+  const chosen = list.map((file) => {
     const path = file.webkitRelativePath || '';
-    const name = path ? path.slice(path.indexOf('/') + 1) : file.name;
-    return {
-      name,
-      size: file.size,
-      loose: !path,
-      read: async () => {
-        const [limit, tooLarge] = limitFor(name);
-        if (file.size > limit) throw new ArchiveError(tooLarge);
-        return readRange(file, 0, file.size);
-      },
-    };
+    return { file, loose: !path, path: path ? path.slice(path.indexOf('/') + 1) : file.name };
   });
+  const root = rootFolder(chosen.map((item) => item.path));
+  const kept = chosen
+    .filter((item) => !item.path.startsWith(MACOS_FOLDER))
+    .map((item) => ({ ...item, name: item.path.slice(root.length) }));
+  if (!kept.some((item) => item.name === CSV_NAME) && kept.some((item) => item.name.endsWith(`/${CSV_NAME}`))) {
+    throw new ArchiveError('csv-misplaced');
+  }
+  return kept.map(({ file, loose, name }) => ({
+    name,
+    size: file.size,
+    loose,
+    read: async () => {
+      const [limit, tooLarge] = limitFor(name);
+      if (file.size > limit) throw new ArchiveError(tooLarge);
+      return readRange(file, 0, file.size);
+    },
+  }));
 }
 
 function parseCsv(text) {
@@ -241,6 +275,16 @@ function parseCsv(text) {
   let row = [];
   let at = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   const separator = /[,\r\n]/g;
+  const addCell = (cell) => {
+    if (row.length >= LIMITS.csvColumns) throw new ArchiveError('csv-too-many-columns');
+    row.push(cell);
+  };
+  const addRow = () => {
+    // The header does not count.
+    if (rows.length > LIMITS.csvRows) throw new ArchiveError('csv-too-many-rows');
+    rows.push(row);
+    row = [];
+  };
   while (at < text.length) {
     let value = '';
     if (text[at] === '"') {
@@ -258,17 +302,16 @@ function parseCsv(text) {
     separator.lastIndex = at;
     const found = separator.exec(text);
     const stop = found ? found.index : text.length;
-    row.push(value + text.slice(at, stop));
+    addCell(value + text.slice(at, stop));
     at = stop + 1;
     if (found && found[0] === ',') {
-      if (at >= text.length) row.push('');
+      if (at >= text.length) addCell('');
       continue;
     }
     if (found && found[0] === '\r' && text[at] === '\n') at += 1;
-    rows.push(row);
-    row = [];
+    addRow();
   }
-  if (row.length) rows.push(row);
+  if (row.length) addRow();
   return rows;
 }
 

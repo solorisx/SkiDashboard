@@ -382,3 +382,71 @@ test('broken ZIP64 records give a code', async () => {
   await assert.rejects(openZip(patched(extra, u16(2))), fails('zip-bad'));
   await assert.rejects(openZip(patched(extra + 2, u16(8))), fails('zip-bad'));
 });
+
+const titles = async (entries) => (await plan(entries)).ski.map((file) => file.title);
+const exportMembers = (prefix) =>
+  [csvMember([csvRow(1, 'Day', 'Alpine Ski', 'activities/1.gpx')]), gpx('1.gpx')].map((member) => ({
+    ...member,
+    name: prefix + member.name,
+  }));
+
+test('a ZIP with one top-level folder around the export', async () => {
+  const members = [
+    { name: 'export_1/', store: true },
+    ...exportMembers('export_1/'),
+    { name: '__MACOSX/export_1/activities/._1.gpx', data: 'x' },
+  ];
+  const entries = await openZip(zipBlob(members));
+  assert.deepEqual(entries.map((e) => e.name), ['activities.csv', 'activities/1.gpx']);
+  assert.deepEqual(await titles(entries), ['Day']);
+});
+
+test('deeper, mixed or hostile top-level folders stay skipped', async () => {
+  for (const members of [
+    exportMembers('a/b/'),
+    [...exportMembers('export_1/'), { name: 'other.txt', data: 'x' }],
+    exportMembers('../'),
+    exportMembers('/'),
+  ]) {
+    assert.deepEqual(await openZip(zipBlob(members)), [], members[0].name);
+  }
+});
+
+const folderFiles = (paths) =>
+  paths.map((path) => {
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const data = name === 'activities.csv' ? exportMembers('')[0].data : 'x';
+    return looseFile(name, data, `chosen/${path}`);
+  });
+
+test("choosing the export's parent folder finds the export", async () => {
+  const paths = ['export_1/activities.csv', 'export_1/activities/1.gpx', '__MACOSX/export_1/activities/._1.gpx'];
+  const entries = await openFiles(folderFiles(paths));
+  assert.deepEqual(entries.map((e) => e.name), ['activities.csv', 'activities/1.gpx']);
+  assert.deepEqual(await titles(entries), ['Day']);
+});
+
+test('an activities.csv further down gives a code instead of planning everything', async () => {
+  for (const paths of [
+    ['export_1/activities.csv', 'export_1/activities/1.gpx', 'run.gpx'],
+    ['a/export_1/activities.csv', 'a/export_1/activities/1.gpx'],
+  ]) {
+    await assert.rejects(openFiles(folderFiles(paths)), fails('csv-misplaced'));
+  }
+});
+
+test('CSV rows and columns are capped', async () => {
+  const planCsv = async (data) => plan(await openZip(zipBlob([{ name: 'activities.csv', data }])));
+  const rows = (n) => `${HEADER}\n${'1,d,n,Alpine Ski\n'.repeat(n)}`;
+  assert.equal((await planCsv(rows(LIMITS.csvRows))).noFile, LIMITS.csvRows);
+  await assert.rejects(planCsv(rows(LIMITS.csvRows + 1)), fails('csv-too-many-rows'));
+  await assert.rejects(planCsv('\n'.repeat(LIMITS.csvBytes)), fails('csv-too-many-rows'));
+  await assert.rejects(planCsv(','.repeat(LIMITS.csvBytes)), fails('csv-too-many-columns'));
+  await assert.rejects(planCsv(`${HEADER}\n${','.repeat(LIMITS.csvColumns)}`), fails('csv-too-many-columns'));
+});
+
+test('a broken ZIP asks for the extracted files', async () => {
+  const good = buildZip([gpx('1.gpx')]);
+  good.writeUInt32LE(1e9, good.length - 6);
+  await assert.rejects(openZip(new Blob([good])), (e) => fails('zip-bad')(e) && e.needsExtractedFiles);
+});
