@@ -23,6 +23,14 @@
         </p>
     </div>
 
+    {% if not user.userprofile.profile_confirmed %}
+    <div class="highlight-card mb-4">
+        <h2 class="dash-section-title mb-2">Finish setting up</h2>
+        <p class="text-muted">Check your season start, time zone, lift types and email preferences.</p>
+        <a href="{% url 'profile_management' %}" class="btn btn-primary rounded-pill px-4">Open settings</a>
+    </div>
+    {% endif %}
+
     {% if total_stats.total_num_activities %}
 
     <!-- KPI Strip -->

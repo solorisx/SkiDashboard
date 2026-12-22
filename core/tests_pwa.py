@@ -114,14 +114,12 @@ class ManifestViewTests(TestCase):
         self.assertEqual(self.client.get("/manifest.webmanifest").status_code, 200)
 
 
-class MiddlewareExemptionTests(TestCase):
-    def test_exemption_is_exact(self):
+class UnconfirmedProfileRoutingTests(TestCase):
+    def test_unconfirmed_user_is_never_redirected_to_settings(self):
         self.client.force_login(make_user("unconfirmed3@example.test", False))
-        for path in ("/sw.js.evil", "/sw.jsx", "/sw.js/x", "/manifest.webmanifest.x"):
+        for path, status in (("/home/", 200), ("/sw.js.evil", 404), ("/manifest.webmanifest.x", 404)):
             with self.subTest(path=path):
-                response = self.client.get(path)
-                self.assertEqual(response.status_code, 302)
-                self.assertEqual(response["Location"], reverse("profile_management"))
+                self.assertEqual(self.client.get(path).status_code, status)
 
 
 class HeadMarkupTests(TestCase):
