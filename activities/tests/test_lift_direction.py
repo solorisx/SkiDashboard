@@ -2,10 +2,11 @@
 
 from itertools import product
 
+from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from activities.activity_parser import _leg_uphill
-from osm.models import Station
+from osm.models import Aerialway, Station
 
 from .test_lift_fallbacks import START, FallbackTestCase, track
 from .test_lift_ranking import BOTTOM, TOP, point
@@ -67,6 +68,27 @@ class SharedStationTests(FallbackTestCase):
             Station.objects.filter(pk=self.stations[xy].pk).update(altitude=altitude)
 
         self.assertEqual(self.found(BOTTOM, top), [("A", True), ("L", True)])
+
+    def test_second_lift_with_a_mid_station_is_one_ride(self):
+        mid = (0, 1800)
+        self.lifts()
+        Aerialway.objects.get(name="B").station_nodes.add(self.station(mid, "mid"))
+
+        # Without altitudes, on a plain lift and on one over a ridge
+        for altitudes in ((None,) * 4, (1500, 1900, 2300, 2600), (1500, 1900, 2300, 2200)):
+            for xy, altitude in zip((BOTTOM, TOP, mid, self.SUMMIT), altitudes):
+                Station.objects.filter(pk=self.stations[xy].pk).update(altitude=altitude)
+            cache.clear()  # the graph holds the altitudes
+            with self.subTest(altitudes=altitudes):
+                self.assertEqual(self.found(BOTTOM, self.SUMMIT), [("A", True), ("B", True)])
+
+    def test_down_through_a_mid_station_is_one_ride(self):
+        bottom, mid = (0, 1060), (0, 1800)
+        self.lift("A")
+        self.lift("L", bottom=bottom, top=self.SUMMIT).station_nodes.add(self.station(mid, "mid"))
+
+        self.assertEqual(self.found(self.SUMMIT, bottom), [("L", False)])
+        self.assertEqual(self.found(self.SUMMIT, BOTTOM), [("L", False), ("A", False)])
 
 
 class DirectLiftDirectionTests(FallbackTestCase):

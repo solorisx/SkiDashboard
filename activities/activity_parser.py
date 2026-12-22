@@ -280,7 +280,7 @@ def _leg_samples(ride: List[Tuple[float, float]], start: Station, end: Station) 
 
 def _leg_uphill(station_a: Station, station_b: Station) -> bool:
     """
-    Whether a lift goes up from one of its stations to another.
+    Whether a ride on a lift from one of its stations to another goes up.
 
     The station tags decide. If they conflict, as a station shared by two lifts has the tag of only one of them, or
     give no direction, the altitudes do. Uphill if those are unknown or equal.
@@ -986,8 +986,9 @@ class ActivityParser:
             except Exception as e:
                 logger.debug(f"Could not get OSM URL for station {station}: {e}")
 
-        # Extract aerialways from station path
-        aerialway_path = []
+        # Extract aerialways from station path, as [lift, first station, last station].
+        # Riding on through a mid-station is one ride, and its ends decide the direction
+        stretches = []
 
         for i in range(len(station_path) - 1):
             station_a, station_b = station_path[i], station_path[i + 1]
@@ -1006,11 +1007,12 @@ class ActivityParser:
             logger.debug(connection if connection else "No connection found")
 
             if connection:
-                uphill = _leg_uphill(station_a, station_b)
-                # Riding on through a mid-station is one ride
-                if not aerialway_path or aerialway_path[-1] != (connection, uphill):
-                    aerialway_path.append((connection, uphill))
+                if stretches and stretches[-1][0] == connection:
+                    stretches[-1][2] = station_b
+                else:
+                    stretches.append([connection, station_a, station_b])
 
+        aerialway_path = [(lift, _leg_uphill(first, last)) for lift, first, last in stretches]
         logger.debug(f"Aerialway path: {aerialway_path}")
         self.profiler.end_operation("get_aerialways")
         return aerialway_path
