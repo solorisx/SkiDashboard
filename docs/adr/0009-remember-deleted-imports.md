@@ -1,6 +1,6 @@
 # ADR-0009: Remember deleted imports
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Milestone:** 2.0 · P2 Source-agnostic model
 - **Issues:** slopelog-planning #175
