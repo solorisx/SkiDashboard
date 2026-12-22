@@ -2,6 +2,7 @@
 
 *.fit
 *.osm
+!osm/testdata/*.osm
 *.json
 planet_pistes-state.txt
 pgdata/

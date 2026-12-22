@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="slopelog-tests">
+  <node id="1" lat="46.000" lon="7.000"/>
+  <node id="2" lat="46.001" lon="7.001"/>
+  <node id="3" lat="46.002" lon="7.002"/>
+  <node id="4" lat="46.010" lon="7.010">
+    <tag k="aerialway" v="station"/>
+    <tag k="aerialway:station" v="bottom"/>
+    <tag k="name" v="Valley"/>
+    <tag k="ele" v="1500"/>
+  </node>
+  <node id="5" lat="46.011" lon="7.011">
+    <tag k="aerialway" v="station"/>
+    <tag k="aerialway:station" v="top"/>
+    <tag k="name" v="Summit"/>
+    <tag k="ele" v="2100"/>
+  </node>
+  <node id="6" lat="45.990" lon="6.990"/>
+  <node id="7" lat="45.990" lon="7.020"/>
+  <node id="8" lat="46.020" lon="7.020"/>
+  <node id="9" lat="46.020" lon="6.990"/>
+  <node id="10" lat="46.500" lon="7.500"/>
+  <way id="100">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <tag k="piste:type" v="downhill"/>
+    <tag k="piste:difficulty" v="easy"/>
+    <tag k="name" v="Home run"/>
+  </way>
+  <way id="200">
+    <nd ref="4"/>
+    <nd ref="5"/>
+    <tag k="aerialway" v="chair_lift"/>
+    <tag k="name" v="Sun chair"/>
+  </way>
+  <way id="300">
+    <nd ref="6"/>
+    <nd ref="7"/>
+    <nd ref="8"/>
+    <nd ref="9"/>
+    <nd ref="6"/>
+    <tag k="landuse" v="winter_sports"/>
+    <tag k="name" v="Testberg"/>
+  </way>
+  <relation id="500">
+    <member type="way" ref="100" role=""/>
+    <member type="way" ref="200" role=""/>
+    <tag k="site" v="piste"/>
+    <tag k="type" v="site"/>
+    <tag k="name" v="Testberg resort"/>
+  </relation>
+</osm>

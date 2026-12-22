@@ -1,10 +1,13 @@
 from datetime import timedelta
+from unittest import mock
 
+from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from activities import sync_status
 from core.models import UserProfile
 from core.premium import grant_premium, revoke_premium
 
@@ -15,6 +18,10 @@ def make_user(name, with_profile):
     if with_profile:
         UserProfile.objects.create(user=user)
     return User.objects.get(pk=user.pk)
+
+
+def link_strava(user):
+    SocialAccount.objects.create(user=user, provider="strava", uid=f"synthetic-{user.pk}")
 
 
 class GrantPremiumTests(TestCase):
@@ -53,6 +60,69 @@ class GrantPremiumTests(TestCase):
         self.assertIn(f"user {user.pk}", output)
         self.assertNotIn(user.email, output)
         self.assertNotIn(user.username, output)
+
+    def grant(self, user):
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            grant_premium(user, source="manual")
+        return callbacks
+
+    @mock.patch("activities.tasks.sync_user_activities_task.delay")
+    def test_first_grant_with_strava_queues_history_after_commit(self, delay):
+        user = make_user("linked", with_profile=True)
+        link_strava(user)
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            grant_premium(user, source="manual")
+            delay.assert_not_called()
+
+        self.assertEqual(len(callbacks), 1)
+        delay.assert_called_once_with(user.id, all=True, update=False)
+        self.assertEqual(sync_status.get(user.id)["state"], sync_status.QUEUED)
+
+    @mock.patch("activities.tasks.sync_user_activities_task.delay")
+    def test_renewal_while_active_queues_nothing(self, delay):
+        user = make_user("renewal", with_profile=True)
+        link_strava(user)
+        self.grant(user)
+        delay.reset_mock()
+
+        self.assertEqual(self.grant(User.objects.get(pk=user.pk)), [])
+        delay.assert_not_called()
+
+    @mock.patch("activities.tasks.sync_user_activities_task.delay")
+    def test_grant_after_expiry_queues_again(self, delay):
+        user = make_user("expired", with_profile=True)
+        link_strava(user)
+        self.grant(user)
+        delay.reset_mock()
+        UserProfile.objects.filter(user=user).update(premium_expires_at=timezone.now() - timedelta(days=1))
+
+        self.grant(User.objects.get(pk=user.pk))
+        delay.assert_called_once_with(user.id, all=True, update=False)
+
+    @mock.patch("activities.tasks.sync_user_activities_task.delay")
+    def test_grant_without_strava_queues_nothing(self, delay):
+        user = make_user("unlinked", with_profile=True)
+
+        self.assertEqual(self.grant(user), [])
+        delay.assert_not_called()
+        self.assertTrue(UserProfile.objects.get(user=user).is_premium)
+
+    @mock.patch("activities.tasks.sync_user_activities_task.delay", side_effect=RuntimeError("broker-detail"))
+    def test_queue_error_keeps_grant_and_marks_sync_failed(self, delay):
+        user = make_user("brokerdown", with_profile=True)
+        link_strava(user)
+        with self.assertLogs("core.premium", level="INFO") as logs:
+            self.grant(user)
+
+        delay.assert_called_once()
+        self.assertTrue(UserProfile.objects.get(user=user).is_premium)
+        entry = sync_status.get(user.id)
+        self.assertEqual(entry["state"], sync_status.FAILED)
+        self.assertEqual(entry["reason"], sync_status.STRAVA_ERROR)
+        output = "\n".join(logs.output)
+        self.assertIn("RuntimeError", output)
+        self.assertNotIn("broker-detail", output)
+        self.assertTrue(all(record.exc_info is None for record in logs.records))
 
 
 class RevokePremiumTests(TestCase):

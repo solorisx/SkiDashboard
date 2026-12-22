@@ -23,25 +23,20 @@ UPDATE = os.environ.get("REGRESSION_UPDATE") == "1"
 TOLERANCES = {"total_distance": 1.0, "total_descent": 1.0, "total_ascent": 1.0, "avg_speed": 0.1}
 
 # Defects visible in today's expected results; they are written into the JSON files
-_NOISE = "#164: descent and ascent include raw altitude noise"
 _NEIGHBOUR = "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
 KNOWN = {
-    "gondola_and_chair": [_NEIGHBOUR, _NOISE],
-    "tbar_laps": [_NEIGHBOUR, _NOISE],
-    "same_lift_twice": [_NOISE],
-    "parallel_chairs": [_NEIGHBOUR, _NOISE],
-    "recording_gap": [
-        "unassigned: the gondola ride before the gap is lost (lifts chosen by lap endpoints)",
-        _NEIGHBOUR,
-        _NOISE,
-    ],
-    "lift_without_stations": [_NOISE],
-    "two_areas": [_NOISE],
-    "start_at_top": [_NOISE],
-    "short_vertical_laps": [_NOISE],
-    "beside_lift_piste": [_NEIGHBOUR, _NOISE],
-    "mid_station": [_NOISE],
-    "device_laps": [_NOISE],
+    "gondola_and_chair": [_NEIGHBOUR],
+    "tbar_laps": [_NEIGHBOUR],
+    "same_lift_twice": [],
+    "parallel_chairs": [_NEIGHBOUR],
+    "recording_gap": [_NEIGHBOUR],
+    "lift_without_stations": [],
+    "two_areas": [],
+    "start_at_top": [],
+    "short_vertical_laps": [],
+    "beside_lift_piste": [_NEIGHBOUR],
+    "mid_station": [],
+    "device_laps": [],
 }
 
 

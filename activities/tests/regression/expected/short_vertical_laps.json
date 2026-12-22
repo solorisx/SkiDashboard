@@ -1,7 +1,5 @@
 {
-  "known": [
-    "#164: descent and ascent include raw altitude noise"
-  ],
+  "known": [],
   "laps": [
     {
       "index": 1,
@@ -60,9 +58,9 @@
       ]
     }
   ],
-  "total_distance": 5518.3,
-  "total_descent": 558.7,
-  "total_ascent": 292.8,
-  "avg_speed": 5.42,
+  "total_distance": 2746.3,
+  "total_descent": 272.7,
+  "total_ascent": 260.1,
+  "avg_speed": 6.08,
   "segment_count": 2
 }

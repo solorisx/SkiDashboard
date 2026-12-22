@@ -24,7 +24,7 @@ from allauth.socialaccount.models import SocialAccount
 from stravalib.exc import AccessUnauthorized, Fault
 
 from core.models import UserProfile
-from . import strava_quota, sync_status
+from . import reprocess_campaign, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity
 
 User = get_user_model()
@@ -160,8 +160,11 @@ def run_scheduled_strava_sync(manual=False):
 
 
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
-def sync_strava_activity_task(self, user_id, activity_id, update=False, track=False, _deferrals=0):
-    """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing)."""
+def sync_strava_activity_task(self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0):
+    """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing).
+
+    ``force`` lets an update replace manual corrections; only the user's own reprocess sets it.
+    """
 
     def body():
         try:
@@ -172,7 +175,7 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
                 if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
                     logger.info(f"Skipping the import of a deleted activity for user {user_id}.")
                 else:
-                    sync_strava_activity(user, activity_id, update=update)
+                    sync_strava_activity(user, activity_id, update=update, force=force)
         except Exception as e:
             if not strava_quota.is_rate_limited(e):
                 logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
@@ -183,6 +186,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             sync_status.advance(user_id, ok=1)
 
     kwargs = {"user_id": user_id, "activity_id": activity_id, "update": update}
+    if force:
+        kwargs["force"] = True
     on_defer = None
     if track:
         kwargs["track"] = True
@@ -372,13 +377,9 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
                 skipped["already_imported"] += 1
                 continue  # already imported (e.g. inside the reconcile overlap window)
             if imported[external_id]:  # manually modified
-                if all:
-                    logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
-                    skipped["already_imported"] += 1
-                    continue
-                logger.info(
-                    f"Updating manually modified activity {activity_id} for user {user} due to per activity sync"
-                )
+                logger.info(f"Skipping update of manually modified activity {activity_id} for user {user}")
+                skipped["already_imported"] += 1
+                continue
         activity_ids.append(activity_id)
 
     # Before the drain is queued, so that no import can finish ahead of the total
@@ -451,6 +452,10 @@ def scheduled_strava_sync(manual=False):
     Sweep all Strava-connected users for new activities.
     Honours the enable_scheduled_sync toggle.
     """
+    try:
+        reprocess_campaign.kick()
+    except Exception as exc:
+        logger.error(f"Reprocess campaign: could not start: {type(exc).__name__}")
     return run_scheduled_strava_sync(manual)
 
 
@@ -587,11 +592,69 @@ def import_uploaded_file_task(upload_id):
 
 
 @shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
-def reprocess_uploaded_activity_task(activity_id, force=False):
+def reprocess_uploaded_activity_task(activity_id, force=False, *, notify_admin=True):
     try:
-        reprocess_from_upload(activity_id, force)
+        reprocess_from_upload(activity_id, force, notify_admin=notify_admin)
     except SoftTimeLimitExceeded:
         logger.warning("Reprocess of activity %s took too long", activity_id)
     except Exception:
         # Caught outside the transaction, which has rolled back by now. No retry.
         logger.error("Reprocess of activity %s failed", activity_id)
+
+
+@shared_task(ignore_result=True)
+def reprocess_campaign_step_task():
+    reprocess_campaign.step()
+
+
+@shared_task(bind=True, ignore_result=True, max_retries=None, rate_limit="10/m")
+def reprocess_strava_activity_task(self, activity_id, _deferrals=0):
+    """Reprocess one activity from Strava for the campaign, unless that is no longer needed.
+
+    Waits at a lower Strava usage than the other tasks. A failure is logged and not retried.
+    """
+    label = f"Reprocess of activity {activity_id}"
+    if not self.request.called_directly and reprocess_campaign.usage_high():
+        if _deferrals >= MAX_STRAVA_DEFERRALS:
+            logger.warning(f"{label}: dropped after {_deferrals} deferrals")
+            return
+        self.retry(
+            args=(),
+            kwargs={"activity_id": activity_id, "_deferrals": _deferrals + 1},
+            countdown=reprocess_campaign.USAGE_WAIT_SECONDS,
+        )
+
+    def body():
+        try:
+            _reprocess_from_strava(activity_id)
+        except Exception as exc:
+            if strava_quota.is_rate_limited(exc):
+                raise
+            logger.error(f"{label} failed")
+
+    return _run_with_usage_backstop(self, _deferrals, {"activity_id": activity_id}, body, label)
+
+
+def _reprocess_from_strava(activity_id):
+    from .activity_parser import ActivityParser
+
+    user_id = Activity.objects.filter(pk=activity_id).values_list("user_id", flat=True).first()
+    if user_id is None:
+        return
+    with transaction.atomic():
+        # The same order as an import: first the user's lock, then the row
+        lock_user_imports(user_id)
+        activity = Activity.objects.select_for_update().filter(pk=activity_id).first()
+        before = reprocess_campaign.marker()
+        if (
+            activity is None
+            or not activity.strava_id
+            or activity.manually_modified
+            or before is None
+            or (activity.processed_on and activity.processed_on >= before)
+        ):
+            logger.info(f"Reprocess of activity {activity_id}: not needed any more")
+            return
+        parser = ActivityParser()
+        parser.sync_strava_activity(activity.user, activity.strava_id, update=True, force=False, write_back=False)
+        parser.log_performance_summary(notify_admin=False)

@@ -1,12 +1,14 @@
+import calendar
 import json
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
 from django.core.serializers import serialize
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Max, Q
 from django.http import HttpResponseNotFound
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.decorators import method_decorator
@@ -15,6 +17,7 @@ from django.views.decorators.http import require_POST
 
 from dal import autocomplete
 
+from . import import_status
 from .forms import (
     OSMSyncForm,
     OSMFileSyncForm,
@@ -36,6 +39,7 @@ from .models import (
 from .osm_interface import load_osm_data
 from .tasks import (
     parse_osm_file_task,
+    OSM_IMPORT_LOCK_KEY,
     SEGMENT_UPDATE_LOCK_SECONDS,
     segment_update_lock_key,
     update_piste_segments_task,
@@ -74,11 +78,34 @@ def sync_osm(request):
         "nodes": Node.objects.count(),
     }
 
+    last_run = import_status.last_run()
+    last_success = import_status.last_success()
+    # The cache may have dropped the status; the ways still show when they were last imported
+    ways_verified_on = None if last_success else Way.objects.aggregate(latest=Max("verified_on"))["latest"]
+
     return render(
         request,
         "admin/osm-admin.html",
-        {"form1": form1, "form2": form2, "form3": form3, "form4": form4, "form5": form5, "db_stats": db_stats},
+        {
+            "form1": form1,
+            "form2": form2,
+            "form3": form3,
+            "form4": form4,
+            "form5": form5,
+            "db_stats": db_stats,
+            "import_runs": [("Last run", last_run), ("Last successful run", last_success)],
+            "ways_verified_on": ways_verified_on,
+            "weekly_import": _weekly_import_text(),
+        },
     )
+
+
+def _weekly_import_text():
+    schedule = settings.CELERY_BEAT_SCHEDULE["osm-weekly-import"]["schedule"]
+    (day,), (hour,), (minute,) = schedule.day_of_week, schedule.hour, schedule.minute
+    # crontab counts days from Sunday = 0, calendar.day_name from Monday = 0
+    state = "on" if settings.OSM_WEEKLY_IMPORT_ENABLED else "off"
+    return f"{calendar.day_name[(day - 1) % 7]}s {hour:02d}:{minute:02d} UTC, {state}"
 
 
 @staff_member_required
@@ -104,6 +131,9 @@ def sync_osm_file(request):
         try:
             form = OSMFileSyncForm(request.POST)
             if form.is_valid():
+                if cache.has_key(OSM_IMPORT_LOCK_KEY):
+                    messages.warning(request, "An OSM import is already running.")
+                    return redirect("sync_osm")
                 sync_ways = form.cleaned_data["sync_ways"]
                 sync_relations = form.cleaned_data["sync_relations"]
                 sync_nodes = form.cleaned_data["sync_nodes"]

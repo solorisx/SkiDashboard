@@ -8,6 +8,40 @@
 {% block content %}
 <h1>Admin Sync Actions</h1>
 
+<!-- OSM Import Status Section -->
+<div style="margin-bottom: 20px;">
+    <h2>OSM Import</h2>
+    <table style="width: 100%; border-collapse: collapse;">
+        {% for label, run in import_runs %}
+        <tr>
+            <td style="padding: 5px; font-weight: bold;">{{ label }}:</td>
+            <td style="padding: 5px;">
+                {% if run %}
+                    {% if run.state == "stopped" %}did not finish (stopped or killed){% elif run.state == "skipped" %}skipped (file unchanged){% else %}{{ run.state }}{% endif %}{% if run.reason %} ({{ run.reason }}){% endif %}<br>
+                    started {{ run.started_at|date:"Y-m-d H:i T" }}{% if run.finished_at %}, ended {{ run.finished_at|date:"Y-m-d H:i T" }}, took {{ run.duration }}{% endif %}
+                    {% if run.state == "running" and run.phase %}<br>phase: {{ run.phase }}, {{ run.progress }} so far{% endif %}
+                    {% if run.counts %}<br>{% for kind, count in run.counts.items %}{{ kind }}: {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}
+                    {% if run.peak_rss %}<br>worker peak: {{ run.peak_rss }} MiB{% endif %}
+                    {% if run.note %}<br>{{ run.note }}{% endif %}
+                {% else %}
+                    none recorded
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+        {% if ways_verified_on %}
+        <tr>
+            <td style="padding: 5px; font-weight: bold;">Ways last verified:</td>
+            <td style="padding: 5px;">{{ ways_verified_on|date:"Y-m-d H:i T" }}</td>
+        </tr>
+        {% endif %}
+        <tr>
+            <td style="padding: 5px; font-weight: bold;">Weekly import:</td>
+            <td style="padding: 5px;">{{ weekly_import }}</td>
+        </tr>
+    </table>
+</div>
+
 <!-- Database Overview Section -->
 <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 5px;">
     <h2>Database Overview</h2>

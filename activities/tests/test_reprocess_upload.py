@@ -86,7 +86,9 @@ class ViewTests(ReprocessTestCase):
         legacy = make_activity(self.user, strava_id=11)
         for activity in (with_source, legacy):
             self.post(activity)
-            self.strava.assert_called_with(user=self.user, activity_id=activity.strava_id, update=True, background=True)
+            self.strava.assert_called_with(
+                user=self.user, activity_id=activity.strava_id, update=True, background=True, force=True
+            )
         self.assertEqual(self.strava.call_count, 2)
         self.queue.assert_not_called()
 
@@ -149,7 +151,7 @@ class ReprocessFromUploadTests(ReprocessTestCase):
 
         (user, track), kwargs = process_track.call_args
         self.assertEqual((user, len(track)), (self.user, 101))
-        self.assertEqual(kwargs, {"activity": activity, "force": True, "notify": False})
+        self.assertEqual(kwargs, {"activity": activity, "force": True, "notify": False, "notify_admin": True})
 
     def test_parse_error(self):
         activity = self.make_file_activity(b"<gpx>broken")

@@ -1,0 +1,398 @@
+"""The OSM import task: single run, time limits, status for the staff page and follow-ups."""
+
+import contextlib
+import inspect
+import tempfile
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+from billiard.exceptions import SoftTimeLimitExceeded
+from celery import current_app
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from osm import import_status, osm_downloader, osm_parser, tasks
+from osm.models import Way
+from osm.tests_streaming import ALL, COUNTS, FIXTURE
+
+SCOPE = [True, True, False, False]
+
+
+class DownloadFailureTests(SimpleTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        chdir = contextlib.chdir(directory.name)
+        chdir.__enter__()
+        self.addCleanup(chdir.__exit__, None, None, None)
+        Path("planet_pistes-osmium.osm").write_bytes(b"old data")
+        Path("planet_pistes-state.txt").write_text("1")
+
+    def assert_old_files_kept(self):
+        self.assertEqual(Path("planet_pistes-osmium.osm").read_bytes(), b"old data")
+        self.assertEqual(Path("planet_pistes-state.txt").read_text(), "1")
+
+    def load(self, *responses):
+        with mock.patch("requests.get", side_effect=responses):
+            return osm_downloader.load_osm()
+
+    def test_unchanged_returns_false(self):
+        self.assertFalse(self.load(mock.Mock(status_code=200, text="1\n")))
+        self.assert_old_files_kept()
+
+    def test_state_error_status_raises(self):
+        with self.assertRaises(osm_downloader.OSMDownloadError):
+            self.load(mock.Mock(status_code=500, text="oops"))
+        self.assert_old_files_kept()
+
+    def test_file_error_status_raises(self):
+        with self.assertRaises(osm_downloader.OSMDownloadError):
+            self.load(mock.Mock(status_code=200, text="2"), mock.Mock(status_code=404))
+        self.assert_old_files_kept()
+
+
+class ImportTaskTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.load = self.patch(tasks, "load_osm", return_value=True)
+        self.parse = self.patch(tasks, "parse_osm_file", return_value=COUNTS)
+        self.followups = self.patch(tasks.osm_import_followups_task, "delay")
+
+    def patch(self, target, name, **kwargs):
+        patcher = mock.patch.object(target, name, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def run_task(self, scope=SCOPE, **kwargs):
+        tasks.parse_osm_file_task("file.osm", scope, **kwargs)
+
+    def assert_lock_free(self):
+        self.assertIsNone(cache.get(tasks.OSM_IMPORT_LOCK_KEY))
+
+    def test_time_limits(self):
+        self.assertEqual(tasks.parse_osm_file_task.soft_time_limit, 2 * 3600)
+        self.assertEqual(tasks.parse_osm_file_task.time_limit, 2 * 3600 + 600)
+        self.assertEqual(import_status.LOCK_SECONDS, tasks.parse_osm_file_task.time_limit + 600)
+        self.assertEqual(tasks.osm_import_followups_task.time_limit, 3600)
+
+    def test_success_records_both_runs_and_queues_follow_ups_once(self):
+        self.run_task()
+
+        for run in (import_status.last_run(), import_status.last_success()):
+            self.assertEqual(run["state"], import_status.DONE)
+            self.assertEqual(run["counts"], COUNTS)
+            self.assertGreater(run["peak_rss"], 0)
+            self.assertIsNotNone(run["started_at"])
+            self.assertIsNotNone(run["finished_at"])
+            self.assertIsNotNone(run["duration"])
+        self.followups.assert_called_once_with()
+        self.assert_lock_free()
+
+    def test_status_keys_do_not_expire(self):
+        with mock.patch.object(import_status.cache, "set") as cache_set:
+            import_status.finish(import_status.start(), import_status.DONE)
+
+        for call in cache_set.call_args_list:
+            self.assertTrue(call.args[0].startswith("zz-"))
+            self.assertIsNone(call.args[2])
+
+    def test_no_follow_ups_without_nodes_or_ways(self):
+        self.run_task([False, False, True, True])
+
+        self.followups.assert_not_called()
+
+    def test_held_lock_leaves_everything_alone(self):
+        cache.add(tasks.OSM_IMPORT_LOCK_KEY, 1)
+
+        self.run_task()
+
+        self.load.assert_not_called()
+        self.parse.assert_not_called()
+        self.followups.assert_not_called()
+        self.assertIsNone(import_status.last_run())
+        self.assertIsNotNone(cache.get(tasks.OSM_IMPORT_LOCK_KEY))
+
+    def test_parse_failure_is_recorded_and_releases_the_lock(self):
+        self.run_task()
+        self.followups.reset_mock()
+        self.parse.side_effect = ValueError("secret detail")
+
+        with self.assertRaises(ValueError):
+            self.run_task()
+
+        run = import_status.last_run()
+        self.assertEqual((run["state"], run["reason"]), (import_status.FAILED, "ValueError"))
+        self.assertNotIn("secret detail", str(run))
+        self.assertEqual(import_status.last_success()["state"], import_status.DONE)
+        self.followups.assert_not_called()
+        self.assert_lock_free()
+
+    def test_download_error_fails_without_parsing_in_both_modes(self):
+        self.load.side_effect = osm_downloader.OSMDownloadError("status 503")
+
+        for only_if_changed in (False, True):
+            with self.subTest(only_if_changed=only_if_changed):
+                with self.assertRaises(osm_downloader.OSMDownloadError):
+                    self.run_task(only_if_changed=only_if_changed)
+                run = import_status.last_run()
+                self.assertEqual((run["state"], run["reason"]), (import_status.FAILED, "OSMDownloadError"))
+        self.parse.assert_not_called()
+
+    def test_unchanged_is_skipped_only_if_asked(self):
+        self.load.return_value = False
+
+        self.run_task(only_if_changed=True)
+
+        self.assertEqual(import_status.last_run()["state"], import_status.SKIPPED)
+        self.assertIsNone(import_status.last_success())
+        self.parse.assert_not_called()
+        self.followups.assert_not_called()
+        self.assert_lock_free()
+
+        self.run_task()
+
+        self.assertEqual(import_status.last_run()["state"], import_status.DONE)
+        self.parse.assert_called_once()
+
+    def test_soft_time_limit_is_recorded(self):
+        self.parse.side_effect = SoftTimeLimitExceeded()
+
+        with self.assertRaises(SoftTimeLimitExceeded):
+            self.run_task()
+
+        run = import_status.last_run()
+        self.assertEqual((run["state"], run["reason"]), (import_status.FAILED, "time limit"))
+        self.assert_lock_free()
+
+    def test_swallowed_soft_time_limit_stops_at_the_next_batch(self):
+        """The parser's per-item error handling can swallow the signal's exception."""
+        clock = self.patch(tasks, "monotonic", return_value=0)
+
+        def parse(path, scope, progress):
+            clock.return_value = tasks.OSM_IMPORT_SOFT_TIME_LIMIT
+            progress("ways", 1000)
+            self.fail("not stopped")
+
+        self.parse.side_effect = parse
+
+        with self.assertRaises(SoftTimeLimitExceeded):
+            self.run_task()
+
+        self.assertEqual(import_status.last_run()["reason"], "time limit")
+
+    def test_swallowed_soft_time_limit_is_noticed_at_the_end(self):
+        clock = self.patch(tasks, "monotonic", return_value=0)
+
+        def parse(path, scope, progress):
+            clock.return_value = tasks.OSM_IMPORT_SOFT_TIME_LIMIT
+            return COUNTS
+
+        self.parse.side_effect = parse
+
+        with self.assertRaises(SoftTimeLimitExceeded):
+            self.run_task()
+
+        self.assertEqual(import_status.last_run()["state"], import_status.FAILED)
+        self.followups.assert_not_called()
+
+    def test_progress_is_written_at_most_once_per_minute(self):
+        clock = self.patch(import_status.time, "monotonic", return_value=1000.0)
+        seen = []
+
+        def parse(path, scope, progress):
+            for seconds, phase, count in ((0, "nodes", 1000), (59, "ways", 1000), (60, "ways", 2000)):
+                clock.return_value = 1000.0 + seconds
+                progress(phase, count)
+                run = import_status.last_run()
+                seen.append((run["state"], run["phase"], run["progress"]))
+            raise ValueError
+
+        self.parse.side_effect = parse
+
+        with self.assertRaises(ValueError):
+            self.run_task()
+
+        running = import_status.RUNNING
+        self.assertEqual(seen, [(running, "nodes", 1000), (running, "nodes", 1000), (running, "ways", 2000)])
+
+    def test_running_past_the_hard_limit_did_not_finish(self):
+        import_status.start()
+        self.assertEqual(import_status.last_run()["state"], import_status.RUNNING)
+
+        later = timezone.now() + timedelta(seconds=import_status.TIME_LIMIT + 1)
+        with mock.patch.object(import_status.timezone, "now", return_value=later):
+            self.assertEqual(import_status.last_run()["state"], import_status.STOPPED)
+
+    def test_status_never_raises(self):
+        with mock.patch.object(import_status, "cache") as broken:
+            broken.get.side_effect = broken.set.side_effect = RuntimeError
+
+            run = import_status.start()
+            import_status.progress(run, "nodes", 1)
+            import_status.finish(run, import_status.DONE)
+            import_status.note("text")
+
+            self.assertIsNone(import_status.last_run())
+            self.assertIsNone(import_status.last_success())
+
+
+class WeeklyImportTests(SimpleTestCase):
+    def run_weekly(self):
+        with mock.patch.object(tasks.parse_osm_file_task, "delay") as delay:
+            tasks.weekly_osm_import_task()
+        return delay
+
+    def test_is_scheduled_on_wednesdays(self):
+        entry = settings.CELERY_BEAT_SCHEDULE["osm-weekly-import"]
+
+        self.assertEqual(entry["task"], "osm.tasks.weekly_osm_import_task")
+        self.assertIn(entry["task"], current_app.tasks)
+        self.assertNotIn("args", entry)
+        schedule = entry["schedule"]
+        self.assertEqual((schedule.day_of_week, schedule.hour, schedule.minute), ({3}, {2}, {40}))
+
+    @override_settings(OSM_WEEKLY_IMPORT_ENABLED=True)
+    def test_enabled_queues_a_full_import_of_a_changed_file(self):
+        delay = self.run_weekly()
+
+        delay.assert_called_once_with("planet_pistes-osmium.osm", [True, True, True, True], only_if_changed=True)
+        inspect.signature(tasks.parse_osm_file_task.run).bind(*delay.call_args.args, **delay.call_args.kwargs)
+
+    @override_settings(OSM_WEEKLY_IMPORT_ENABLED=False)
+    def test_disabled_queues_nothing(self):
+        with self.assertLogs("osm.tasks", "INFO"):
+            delay = self.run_weekly()
+
+        delay.assert_not_called()
+
+
+class ParserProgressTests(TestCase):
+    def test_progress_reports_each_batch_per_kind(self):
+        calls = []
+
+        with mock.patch.object(osm_parser, "OSM_IMPORT_BATCH", 4):
+            counts = osm_parser.parse_osm_file(FIXTURE, ALL, progress=lambda *call: calls.append(call))
+
+        self.assertEqual(counts, COUNTS)
+        self.assertEqual([count for phase, count in calls if phase == "nodes"], [4, 8, 10])
+        self.assertEqual(list(dict(calls)), ["nodes", "ways", "relations", "areas"])
+        self.assertEqual(dict(calls), COUNTS)
+
+
+class FollowupTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.order = mock.Mock()
+        for name in ("update_piste_geometry_task", "create_aerialway_stations_task"):
+            patcher = mock.patch.object(tasks, name, getattr(self.order, name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(tasks.update_piste_segments_task, "delay", self.order.segments)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        import_status.finish(import_status.start(), import_status.DONE)
+
+    def test_runs_in_order_and_queues_segments_under_the_lock(self):
+        tasks.osm_import_followups_task()
+
+        self.assertEqual(
+            self.order.mock_calls,
+            [
+                mock.call.update_piste_geometry_task(),
+                mock.call.create_aerialway_stations_task(),
+                mock.call.segments(None),
+            ],
+        )
+        self.assertIsNotNone(cache.get(tasks.segment_update_lock_key(None)))
+
+    def test_held_segment_lock_is_noted(self):
+        cache.add(tasks.segment_update_lock_key(None), 1)
+
+        tasks.osm_import_followups_task()
+
+        self.order.segments.assert_not_called()
+        for run in (import_status.last_run(), import_status.last_success()):
+            self.assertEqual(run["note"], "segments already running")
+
+    def test_failed_queueing_releases_the_segment_lock(self):
+        self.order.segments.side_effect = OSError
+
+        with self.assertRaises(OSError):
+            tasks.osm_import_followups_task()
+
+        self.assertIsNone(cache.get(tasks.segment_update_lock_key(None)))
+
+
+class StaffPageTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        user = get_user_model().objects.create_user("staff", "staff@example.com", "x", is_staff=True)
+        self.client.force_login(user)
+
+    def page(self):
+        response = self.client.get(reverse("sync_osm"))
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_without_status_falls_back_to_ways_verified(self):
+        verified = timezone.now().replace(year=2025, month=3, day=4)
+        Way.objects.create(osm_id=1, tags={}, verified_on=verified)
+
+        response = self.page()
+
+        self.assertEqual(response.context["ways_verified_on"], verified)
+        self.assertContains(response, "Ways last verified")
+
+    def test_shows_the_failed_run_and_the_last_success(self):
+        import_status.finish(import_status.start(), import_status.DONE, counts=COUNTS)
+        import_status.finish(import_status.start(), import_status.FAILED, reason="OSMDownloadError")
+
+        response = self.page()
+
+        self.assertContains(response, "failed")
+        self.assertContains(response, "OSMDownloadError")
+        self.assertContains(response, "Last successful run")
+        self.assertContains(response, "nodes: 10")
+        self.assertNotContains(response, "Ways last verified")
+
+    def test_shows_the_weekly_schedule_and_whether_it_is_on(self):
+        for enabled, state in ((True, "on"), (False, "off")):
+            with self.subTest(enabled=enabled), override_settings(OSM_WEEKLY_IMPORT_ENABLED=enabled):
+                self.assertContains(self.page(), f"Wednesdays 02:40 UTC, {state}")
+
+    def test_shows_progress_of_a_running_import(self):
+        run = import_status.start()
+        import_status.progress(run, "ways", 4000)
+
+        self.assertContains(self.page(), "ways, 4000 so far")
+
+    def test_shows_a_run_that_did_not_finish(self):
+        import_status.start()
+        later = timezone.now() + timedelta(seconds=import_status.TIME_LIMIT + 1)
+
+        with mock.patch.object(import_status.timezone, "now", return_value=later):
+            self.assertContains(self.page(), "did not finish (stopped or killed)")
+
+    def post_sync(self):
+        data = {"sync_nodes": "on", "sync_ways": "on"}
+        with mock.patch.object(tasks.parse_osm_file_task, "delay") as delay:
+            response = self.client.post(reverse("sync-osm-file"), data, follow=True)
+        return delay, [str(message) for message in response.context["messages"]]
+
+    def test_sync_is_queued(self):
+        delay, _ = self.post_sync()
+
+        delay.assert_called_once()
+
+    def test_sync_is_not_queued_while_an_import_runs(self):
+        cache.add(tasks.OSM_IMPORT_LOCK_KEY, 1)
+
+        delay, messages = self.post_sync()
+
+        delay.assert_not_called()
+        self.assertEqual(messages, ["An OSM import is already running."])

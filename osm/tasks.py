@@ -1,8 +1,12 @@
+from billiard.exceptions import SoftTimeLimitExceeded
 from celery import shared_task
+from django.conf import settings
 from django.core.cache import cache
+from time import monotonic
 import logging
 
 from osm.osm_downloader import load_osm
+from . import import_status
 from .osm_parser import parse_osm_file, create_stations_from_way_endpoints
 from .models import Aerialway, Piste
 import os
@@ -14,6 +18,11 @@ logger = logging.getLogger(__name__)
 SEGMENT_UPDATE_LOCK_SECONDS = 2 * 3600
 
 
+OSM_IMPORT_LOCK_KEY = "zz-lock:osm-import"
+OSM_IMPORT_SOFT_TIME_LIMIT = import_status.SOFT_TIME_LIMIT
+OSM_IMPORT_FOLLOWUPS_TIME_LIMIT = 3600
+
+
 def segment_update_lock_key(osm_id=None):
     return f"zz-lock:update-segments:{osm_id or 'all'}"
 
@@ -21,8 +30,6 @@ def segment_update_lock_key(osm_id=None):
 @shared_task(time_limit=SEGMENT_UPDATE_LOCK_SECONDS - 300)
 def update_piste_segments_task(osm_id=None):
     """Regenerate piste segments, then queue one recompute of the affected activities' segment links."""
-    from time import monotonic
-
     from activities.tasks import recompute_activity_segments_task
     from .osm_segments import update_piste_segments
 
@@ -39,16 +46,83 @@ def update_piste_segments_task(osm_id=None):
         cache.delete(segment_update_lock_key(osm_id))
 
 
-@shared_task
-def parse_osm_file_task(osm_file_path, parse_options):
-    logger.debug(f"Working directory: {os.getcwd()}")
+@shared_task(soft_time_limit=OSM_IMPORT_SOFT_TIME_LIMIT, time_limit=import_status.TIME_LIMIT)
+def parse_osm_file_task(osm_file_path, parse_options, only_if_changed=False):
+    """Download and import the OSM file. Only one import runs at a time.
+
+    A killed run cannot release the lock, so it blocks further runs until the lock expires.
+    """
+    if not cache.add(OSM_IMPORT_LOCK_KEY, 1, timeout=import_status.LOCK_SECONDS):
+        logger.warning("An OSM import is already running, not starting another one")
+        return
     try:
-        load_osm()
+        imported = _import_osm_file(osm_file_path, parse_options, only_if_changed)
+    finally:
+        cache.delete(OSM_IMPORT_LOCK_KEY)
+    # Only nodes and ways change what the follow-ups work on
+    if imported and (parse_options[0] or parse_options[1]):
+        osm_import_followups_task.delay()
+
+
+def _import_osm_file(osm_file_path, parse_options, only_if_changed):
+    """Run the import and record it; return False if it was skipped."""
+    run = import_status.start()
+    deadline = monotonic() + OSM_IMPORT_SOFT_TIME_LIMIT
+
+    # The parser's per-item error handling can swallow the exception of the soft limit, so check it here too
+    def check_time_limit():
+        if monotonic() >= deadline:
+            raise SoftTimeLimitExceeded()
+
+    def progress(phase, count):
+        check_time_limit()
+        import_status.progress(run, phase, count)
+
+    try:
+        logger.debug(f"Working directory: {os.getcwd()}")
+        if not load_osm() and only_if_changed:
+            import_status.finish(run, import_status.SKIPPED)
+            return False
         logger.debug("Loaded OSM data")
-        parse_osm_file(osm_file_path, parse_options)
-        logger.info(f"Successfully parsed OSM file: {osm_file_path}")
+        counts = parse_osm_file(osm_file_path, parse_options, progress=progress)
+        check_time_limit()
+    except SoftTimeLimitExceeded:
+        import_status.finish(run, import_status.FAILED, reason="time limit")
+        logger.error(f"Time limit reached while importing OSM file {osm_file_path}")
+        raise
     except Exception as e:
+        import_status.finish(run, import_status.FAILED, reason=type(e).__name__)
         logger.error(f"Error parsing OSM file {osm_file_path}: {e}")
+        raise
+    import_status.finish(run, import_status.DONE, counts=counts)
+    logger.info(f"Successfully parsed OSM file: {osm_file_path}")
+    return True
+
+
+@shared_task
+def weekly_osm_import_task():
+    """Beat entry: queue a full import, which is skipped if the file is unchanged."""
+    if not settings.OSM_WEEKLY_IMPORT_ENABLED:
+        logger.info("The weekly OSM import is switched off")
+        return
+    parse_osm_file_task.delay("planet_pistes-osmium.osm", [True, True, True, True], only_if_changed=True)
+
+
+@shared_task(time_limit=OSM_IMPORT_FOLLOWUPS_TIME_LIMIT)
+def osm_import_followups_task():
+    """After an import: fill in piste geometry and aerialway stations, then queue the segment update."""
+    update_piste_geometry_task()
+    create_aerialway_stations_task()
+
+    lock_key = segment_update_lock_key(None)
+    if not cache.add(lock_key, 1, timeout=SEGMENT_UPDATE_LOCK_SECONDS):
+        logger.info("Segment update is already queued or running")
+        import_status.note("segments already running")
+        return
+    try:
+        update_piste_segments_task.delay(None)
+    except Exception:
+        cache.delete(lock_key)
         raise
 
 

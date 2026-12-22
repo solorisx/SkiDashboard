@@ -236,6 +236,13 @@ python3 manage.py reprocess <user_id>              # Re-sync all of a user's act
 python3 manage.py reprocess <user_id> --segments   # Only recalculate their piste segments
 ```
 
+**Background reprocess of every activity** (`activities/reprocess_campaign.py`): applying `activities` 0031 starts it once, about 10 minutes later, on a tick of `scheduled_strava_sync`. No manual step is needed.
+
+- It redoes every activity last processed before the migration time plus 10 minutes. Manually corrected activities and those without a source are skipped. Activities that workers import during those 10 minutes are synced a second time; that costs quota but is harmless.
+- Strava activities are queued a minute apart. It waits while Strava usage is at 50 % of the 15-minute limit or 60 % of the daily limit. It never updates Strava descriptions. Failures are logged and not retried.
+- **Stop switch:** turn off both `enable_scheduled_sync` and `enable_webhook_sync` in Strava Sync Settings. Up to 10 activities that are already queued still run. Turning one of them on again resumes where it stopped. It never runs with `DEBUG` on.
+- The worker log ends with "Reprocess campaign: done" and the totals.
+
 ### Compare Parser Results (`compare_parse`)
 
 Re-runs the parser on stored activities, always rolls back, and writes `<output>.csv` and `<output>.json` with the
@@ -331,6 +338,8 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
 python3 manage.py download_osm                   # worldwide piste extract, into the current directory
 python3 manage.py parse planet_pistes-osmium.osm
 ```
+
+In the app, staff start the import on `/osm/admin/`; it runs as `osm.tasks.parse_osm_file_task`. A cache lock lets only one import run at a time: a second one logs a warning and stops. The task has a soft limit of 2 h, which records the run as failed ("time limit"), and a hard limit 10 minutes later. A killed run can't release the lock, so it blocks new imports until the lock expires, 2 h 20 min after the start. The same page shows the last run and the last successful run: state, phase and progress, duration, counts and the worker's peak memory (the maximum since the worker process started, not of that run alone). The commands above take no lock and record no run.
 
 ### Update Piste Segments
 
@@ -435,6 +444,7 @@ python3 manage.py shell
 - **Scheduled Tasks (Beat):** `CELERY_BEAT_SCHEDULE` in `core/settings.py`:
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC
+  - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
 
 **Command reference:**

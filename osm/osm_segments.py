@@ -1,4 +1,5 @@
 import logging
+from itertools import islice
 
 from django.contrib.gis.geos import LineString
 from django.db import transaction
@@ -19,14 +20,21 @@ def mark_outdated_pistes(pistes):
     """
     outdated_ids = []
     # Only downhill pistes are ever updated, so marking others would never be cleared
-    for piste in pistes.filter(piste_type="downhill").only("id", "way_id", "geom").iterator():
-        nodes = WayNode.objects.filter(way_id=piste.way_id).order_by("sequence")
-        points = list(nodes.values_list("node__geom", flat=True))
-        if len(points) < 2:
-            continue  # no line can be built, so there is nothing to update to
-        line = LineString(*points, srid=4326)
-        if piste.geom is None or not piste.geom.equals_exact(line, GEOMETRY_TOLERANCE):
-            outdated_ids.append(piste.id)
+    downhill = pistes.filter(piste_type="downhill").only("id", "way_id", "geom").iterator(chunk_size=1000)
+    while batch := list(islice(downhill, 1000)):
+        points = {}
+        for way_id, geom in (
+            WayNode.objects.filter(way__in=[piste.way_id for piste in batch])
+            .order_by("sequence")
+            .values_list("way_id", "node__geom")
+        ):
+            points.setdefault(way_id, []).append(geom.coords)
+        for piste in batch:
+            if len(points.get(piste.way_id, [])) < 2:
+                continue  # no line can be built, so there is nothing to update to
+            line = LineString(points[piste.way_id], srid=4326)
+            if piste.geom is None or not piste.geom.equals_exact(line, GEOMETRY_TOLERANCE):
+                outdated_ids.append(piste.id)
     # update() rather than save(): leave every other field as it is
     return Piste.objects.filter(id__in=outdated_ids, geom_updated_on__isnull=False).update(geom_updated_on=None)
 
