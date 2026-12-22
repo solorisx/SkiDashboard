@@ -1,11 +1,33 @@
 import logging
 
+from django.contrib.gis.geos import LineString
 from django.db import transaction
 
 from activities.models import Activity
-from .models import Piste
+from .models import Piste, WayNode
 
 logger = logging.getLogger("core")
+
+# Degrees (about 1 cm): smaller differences are coordinate round-trip noise, not an edit.
+GEOMETRY_TOLERANCE = 1e-7
+
+
+def mark_outdated_pistes(pistes):
+    """Mark the pistes whose stored line no longer matches their way's nodes; return how many.
+
+    Clearing geom_updated_on makes is_geom_outdated() true, so update_piste_segments() rebuilds them.
+    """
+    outdated_ids = []
+    for piste in pistes.only("id", "way_id", "geom").iterator():
+        nodes = WayNode.objects.filter(way_id=piste.way_id).order_by("sequence")
+        points = list(nodes.values_list("node__geom", flat=True))
+        if len(points) < 2:
+            continue  # no line can be built, so there is nothing to update to
+        line = LineString(*points, srid=4326)
+        if piste.geom is None or not piste.geom.equals_exact(line, GEOMETRY_TOLERANCE):
+            outdated_ids.append(piste.id)
+    # update() rather than save(): leave every other field as it is
+    return Piste.objects.filter(id__in=outdated_ids).update(geom_updated_on=None)
 
 
 def _update_one_piste(piste, force):
