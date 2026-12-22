@@ -9,11 +9,15 @@ from django.core.cache import cache
 from django.db import OperationalError, connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
+from activities import badges, tasks
+from activities.activity_parser import ActivityParser
 from activities.badges import BADGE_CONFIGS, assign_badges, reassign_all_badges
-from activities.models import ActivityBadge
+from activities.models import Activity, ActivityBadge
 from activities.tests.helpers import make_activity, make_lift_ride
 from activities.utils import completeness
+from core.models import UserProfile
 from osm.models import Aerialway, LiftFilterConfig, SkiArea, Way
 
 WHEN = datetime(2026, 2, 1, 10, tzinfo=dt_timezone.utc)
@@ -243,3 +247,256 @@ class RemovalTests(BadgeTestCase):
 
         self.assertEqual(self._keys(activity, "DAILY_"), set())
         self.assertEqual(self._keys(activity, "LIFT_VARIETY_"), set())
+
+
+class RefreshTestCase(BadgeTestCase):
+    """Changes queue a refresh on commit; here the task runs inline."""
+
+    def setUp(self):
+        super().setUp()
+        self._map_lifts()
+        self.other_area = SkiArea.objects.create(osm_id=2, name="Other Area")
+        patcher = mock.patch.object(
+            tasks.refresh_badges_task, "delay", side_effect=lambda *args: tasks.refresh_badges_task(*args)
+        )
+        self.delay = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _finalize(self, activity, final=True):
+        """What the end of an import does for badges."""
+        parser = ActivityParser()
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            mock.patch.multiple(
+                parser,
+                calc_vertical_activity=mock.DEFAULT,
+                calc_line_geom=mock.DEFAULT,
+                calc_ridden_segments=mock.DEFAULT,
+                _process_piste_rides=mock.DEFAULT,
+                assign_cost=mock.DEFAULT,
+                _calculate_completeness=mock.DEFAULT,
+                send_activity_summary_email=mock.DEFAULT,
+            ),
+        ):
+            streams = {"altitude": mock.Mock(), "latlng": mock.Mock()}
+            parser._finalize_activity_processing(activity, streams, final=final, write_back=False)
+
+    def _delete(self, *activities):
+        with self.captureOnCommitCallbacks(execute=True):
+            Activity.objects.filter(pk__in=[activity.pk for activity in activities]).delete()
+
+    def _all_badges(self):
+        return set(ActivityBadge.objects.values_list("activity_id", "badge__natural_key"))
+
+    def _assert_settled(self):
+        before = self._all_badges()
+        reassign_all_badges(self.user)
+        self.assertEqual(self._all_badges(), before)
+
+
+class StreakRefreshTests(RefreshTestCase):
+    def _streaks(self, activity):
+        return self._keys(activity, "STREAK_")
+
+    def test_filling_a_gap_extends_the_later_streaks(self):
+        first = self._activity(WHEN)
+        third = self._activity(WHEN + 2 * DAY)
+        fourth = self._activity(WHEN + 3 * DAY)
+        reassign_all_badges(self.user)
+
+        self._finalize(self._activity(WHEN + DAY))
+
+        self.assertEqual(self._streaks(first), set())
+        self.assertEqual(self._streaks(third), {"STREAK_GENERAL_3D", "STREAK_SKI_AREA_3D"})
+        self.assertEqual(self._streaks(fourth), {"STREAK_GENERAL_4D", "STREAK_SKI_AREA_4D"})
+        self._assert_settled()
+
+    def test_moving_an_activity_to_another_day_breaks_the_old_streak(self):
+        first = self._activity(WHEN)
+        second = self._activity(WHEN + DAY)
+        third = self._activity(WHEN + 2 * DAY)
+        reassign_all_badges(self.user)
+
+        moved = Activity.objects.get(pk=first.pk)
+        moved.start_time -= 7 * DAY
+        self._finalize(moved)
+
+        self.assertEqual(self._streaks(second), set())
+        self.assertEqual(self._streaks(third), {"STREAK_GENERAL_2D", "STREAK_SKI_AREA_2D"})
+        self._assert_settled()
+
+    def test_deleting_a_day_shortens_the_later_streaks(self):
+        days = [self._activity(WHEN + n * DAY) for n in range(5)]
+        reassign_all_badges(self.user)
+
+        self._delete(days[2])
+
+        self.assertEqual(self._streaks(days[3]), set())
+        self.assertEqual(self._streaks(days[4]), {"STREAK_GENERAL_2D", "STREAK_SKI_AREA_2D"})
+        self._assert_settled()
+
+
+class AreaRefreshTests(RefreshTestCase):
+    def setUp(self):
+        super().setUp()
+        self.a = self._activity(WHEN, self.lifts[:2])
+        self.b = self._activity(WHEN + 7 * DAY, self.lifts[1:3])
+        self.c = self._activity(WHEN + 14 * DAY, self.lifts)
+        reassign_all_badges(self.user)
+
+    def _assert_taken_over(self):
+        self.assertEqual(self._keys(self.b, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
+        self.assertEqual(self._keys(self.c, "COMPLETENESS_"), {"COMPLETENESS_75", "COMPLETENESS_100"})
+        self.assertIn("FIRST_SKI_AREA", self._keys(self.b))
+        self._assert_settled()
+
+    def test_deleting_the_first_activity(self):
+        self._delete(self.a)
+
+        self._assert_taken_over()
+
+    def test_moving_an_activity_out_of_the_area(self):
+        moved = Activity.objects.get(pk=self.a.pk)
+        moved.ski_area = self.other_area
+
+        self._finalize(moved)
+
+        self.assertEqual(self._keys(moved, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
+        self.assertEqual(self._keys(self.b, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
+        self.assertEqual(self._keys(self.c, "COMPLETENESS_"), {"COMPLETENESS_75", "COMPLETENESS_100"})
+        self.assertIn("FIRST_SKI_AREA", self._keys(self.b))
+        self._assert_settled()
+
+
+class FirstVisitTests(RefreshTestCase):
+    def setUp(self):
+        super().setUp()
+        self.earlier = self._activity(WHEN, area=False)
+        self.earlier.ski_area = self.other_area
+        self.earlier.save()
+        self.moved = self._activity(WHEN + 7 * DAY)
+        self.later = self._activity(WHEN + 14 * DAY)
+        reassign_all_badges(self.user)
+        self.assertIn("FIRST_SKI_AREA", self._keys(self.moved))
+
+    def _move_to(self, area):
+        moved = Activity.objects.get(pk=self.moved.pk)
+        moved.ski_area = area
+        self._finalize(moved)
+
+        self.assertNotIn("FIRST_SKI_AREA", self._keys(self.moved))
+        self.assertIn("FIRST_SKI_AREA", self._keys(self.later))
+        self._assert_settled()
+
+    def test_moving_to_an_area_already_visited_drops_the_badge(self):
+        self._move_to(self.other_area)
+
+    def test_losing_the_area_drops_the_badge(self):
+        self._move_to(None)
+
+
+class BestRefreshTests(RefreshTestCase):
+    def test_deleting_the_best_moves_it_to_the_new_top(self):
+        best = self._activity(WHEN, num_lift_rides=9, total_distance=50000)
+        runner_up = self._activity(WHEN + 7 * DAY, num_lift_rides=8, total_distance=40000)
+        self._activity(WHEN + 14 * DAY, num_lift_rides=1, total_distance=100)
+        reassign_all_badges(self.user)
+
+        self._delete(best)
+
+        self.assertEqual(
+            {key for key in self._keys(runner_up) if "_BEST_" in key},
+            {"SEASON_BEST_LIFTS", "SEASON_BEST_DISTANCE", "OVERALL_BEST_LIFTS", "OVERALL_BEST_DISTANCE"},
+        )
+        self._assert_settled()
+
+
+class RefreshSchedulingTests(RefreshTestCase):
+    def test_bulk_delete_queues_one_task_on_commit(self):
+        activities = [self._activity(WHEN + n * DAY) for n in range(20)]
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            Activity.objects.filter(pk__in=[activity.pk for activity in activities]).delete()
+            self.delay.assert_not_called()
+
+        self.assertEqual(len([callback for callback in callbacks if callback is badges._flush_changes]), 1)
+        self.delay.assert_called_once()
+
+    def test_unfinished_track_queues_nothing(self):
+        self._finalize(self._activity(), final=False)
+
+        self.delay.assert_not_called()
+
+    def test_deleting_the_user(self):
+        self._activity(WHEN)
+        self._activity(WHEN + DAY)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.user.delete()
+
+        self.delay.assert_called_once_with(mock.ANY, [])
+
+    def test_deleting_users_in_bulk_buffers_no_changes(self):
+        self._activity(WHEN)
+        user_id = self.user.id
+
+        with self.captureOnCommitCallbacks(execute=True):
+            User.objects.filter(pk=user_id).delete()
+
+        self.delay.assert_called_once_with(user_id, [])
+
+    def test_reassign_task_for_a_missing_user_does_nothing(self):
+        with mock.patch.object(badges, "reassign_all_badges") as reassign:
+            tasks.reassign_badges_task(999999)
+
+        reassign.assert_not_called()
+
+    def test_missing_user_is_a_no_op(self):
+        with mock.patch.object(badges, "assign_badges") as assign:
+            tasks.refresh_badges_task(999999, [[WHEN.isoformat(), None, [self.area.pk]]])
+
+        assign.assert_not_called()
+
+
+class LookupCountTests(RefreshTestCase):
+    def test_days_are_loaded_once_per_reassign_and_once_per_refresh(self):
+        activities = [self._activity(WHEN + n * DAY) for n in range(3)]
+        with mock.patch.object(badges, "_user_days", wraps=badges._user_days) as user_days:
+            reassign_all_badges(self.user)
+            self.assertEqual(user_days.call_count, 1)
+
+            self._delete(activities[0])
+            self.assertEqual(user_days.call_count, 2)
+
+    def test_ridden_fallback_is_looked_up_once_per_run(self):
+        for n in range(3):
+            self._activity(WHEN + n * DAY, self.lifts)
+
+        def lookup(area, user=None, raise_errors=False, include_ridden_fallback=True):
+            ids = [lift.pk for lift in self.lifts] if include_ridden_fallback else []
+            return Aerialway.objects.filter(pk__in=ids)
+
+        with mock.patch.object(completeness, "get_available_lifts_in_ski_area", side_effect=lookup) as lifts:
+            reassign_all_badges(self.user)
+
+        self.assertEqual(lifts.call_count, 2)  # mapped and ridden
+
+
+class ProfileChangeTests(BadgeTestCase):
+    def test_time_zone_change_queues_a_full_reassign_on_commit(self):
+        profile, _ = UserProfile.objects.get_or_create(user=self.user)
+        self.client.force_login(self.user)
+        data = {
+            "username": self.user.username,
+            "timezone": "Asia/Tokyo",
+            "season_start_month": profile.season_start_month,
+            "season_start_day": profile.season_start_day,
+        }
+        with (
+            mock.patch.object(tasks.reassign_badges_task, "delay") as delay,
+            mock.patch("cost.tasks.recompute_activity_costs.delay"),
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(reverse("profile_management"), data)
+                delay.assert_not_called()
+
+        delay.assert_called_once_with(self.user.id)

@@ -89,6 +89,15 @@ class Activity(models.Model):
             models.Index(fields=["user", "ski_area"], name="activity_user_skiarea_idx"),
         ]
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        # The values before any change, so badges can be refreshed for both
+        for name in ("ski_area_id", "start_time", "timezone"):
+            if name in field_names:
+                setattr(instance, f"_loaded_{name}", getattr(instance, name))
+        return instance
+
     def __str__(self):
         return f"{self.name}"
 

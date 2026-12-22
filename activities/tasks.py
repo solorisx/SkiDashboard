@@ -365,9 +365,19 @@ def scheduled_strava_sync(manual=False):
 def reassign_badges_task(user_id):
     from .badges import reassign_all_badges
 
-    user = User.objects.get(id=user_id) if user_id else None
+    user = User.objects.filter(id=user_id).first() if user_id else None
+    if user_id and user is None:
+        # Deleted since the task was queued; None would reassign everyone
+        return
     result = reassign_all_badges(user)
     logger.info(f"Reassigned badges for {'user ' + str(user) if user else 'all users'}. Result: {result}")
+
+
+@shared_task(ignore_result=True)
+def refresh_badges_task(user_id, changes):
+    from .badges import refresh_badges
+
+    refresh_badges(user_id, changes)
 
 
 @shared_task
