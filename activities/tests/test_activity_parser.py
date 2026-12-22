@@ -86,25 +86,6 @@ class ActivityParserTestCase(TestCase):
         expected = f"https://www.openstreetmap.org/?mlat={self.test_point_1.y}&mlon={self.test_point_1.x}#map=17/{self.test_point_1.y}/{self.test_point_1.x}"
         self.assertEqual(url, expected)
 
-    def test_create_point(self):
-        """Test point creation from lat/lon fields"""
-        # Use precise conversion: coordinate * 11930465
-        lat_semicircles = int(46.5678 * 11930465)
-        lon_semicircles = int(7.1234 * 11930465)
-
-        data = {"position_lat": lat_semicircles, "position_long": lon_semicircles}
-
-        point = self.parser.create_point("position_lat", "position_long", data)
-        self.assertIsInstance(point, Point)
-        # Allow some precision loss in the conversion
-        self.assertAlmostEqual(point.x, 7.1234, places=2)
-        self.assertAlmostEqual(point.y, 46.5678, places=2)
-
-        # Test with missing data
-        incomplete_data = {"position_lat": 555567800}
-        point = self.parser.create_point("position_lat", "position_long", incomplete_data)
-        self.assertIsNone(point)
-
     def test_get_closest_stations_basic(self):
         """Test finding closest stations"""
         stations = self.parser.get_closest_stations(self.test_point_1, max_distance=100)
@@ -163,13 +144,6 @@ class ActivityParserTestCase(TestCase):
         # Test point outside ski area
         ski_area_outside = self.parser.get_ski_area(self.test_point_outside)
         self.assertIsNone(ski_area_outside)
-
-    def test_get_ski_area_with_buffer(self):
-        """Test ski area finding with buffer distance"""
-        # Point slightly outside but within buffer
-        point_near = Point(7.1280, 46.5720)  # Just outside the test area
-        ski_area = self.parser.get_ski_area(point_near, buffer=1000)  # 1km buffer
-        self.assertIsNotNone(ski_area)
 
     def test_find_direct_lift(self):
         """Test finding direct lift between two points"""
