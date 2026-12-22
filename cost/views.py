@@ -1,9 +1,13 @@
 from django.shortcuts import render
 from django.db.models import Count, Sum
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.http import HttpResponse, JsonResponse
+from django.views.generic import View
 from django.shortcuts import get_object_or_404, redirect
-from .forms import SeasonPassForm
+from .forms import SeasonPassAPIForm, SeasonPassForm
 from .models import SeasonPass
+import json
 import logging
 from osm.models import SkiAreaNetwork
 from activities.models import Activity
@@ -65,3 +69,68 @@ def delete_season_pass(request, pass_id):
     season_pass = get_object_or_404(SeasonPass, id=pass_id, user=request.user)
     season_pass.delete()
     return redirect("cost_home")
+
+
+class SeasonPassAPI(LoginRequiredMixin, View):
+    """
+    API endpoint to get, create, update, or delete a season pass.
+    Requires an active Premium subscription.
+    """
+
+    def _check_premium(self, request):
+        try:
+            if not request.user.userprofile.is_premium_active():
+                return JsonResponse({"error": "Season pass tracking requires a Premium membership."}, status=403)
+        except Exception:
+            return JsonResponse({"error": "Season pass tracking requires a Premium membership."}, status=403)
+        return None
+
+    def get(self, request, season_pass_id=None):
+        raise NotImplementedError("GET method not implemented in SeasonPassAPI.")
+
+    def _read_payload(self, request):
+        """The JSON object in the request body as form data, or None if there is no such object."""
+        try:
+            data = json.loads(request.body)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        # Form fields expect text: a number or a list sent as a date would otherwise raise
+        return {key: value if value is None or isinstance(value, str) else str(value) for key, value in data.items()}
+
+    def _save(self, request, season_pass, status):
+        data = self._read_payload(request)
+        if data is None:
+            return JsonResponse({"errors": {"__all__": ["The request is not valid JSON."]}}, status=400)
+        logger.debug("Received season pass data: %s", data)
+        form = SeasonPassAPIForm(data, instance=season_pass)
+        if not form.is_valid():
+            return JsonResponse({"errors": form.errors}, status=400)
+        form.save()
+        return HttpResponse(status=status)
+
+    def post(self, request):
+        err = self._check_premium(request)
+        if err:
+            return err
+        return self._save(request, SeasonPass(user=request.user), status=201)
+
+    def patch(self, request, season_pass_id):
+        err = self._check_premium(request)
+        if err:
+            return err
+        season_pass = SeasonPass.objects.filter(id=season_pass_id, user=request.user).first()
+        if not season_pass:
+            return JsonResponse({"error": "Season pass not found or does not belong to user."}, status=404)
+        return self._save(request, season_pass, status=204)
+
+    def delete(self, request, season_pass_id):
+        err = self._check_premium(request)
+        if err:
+            return err
+        season_pass = SeasonPass.objects.filter(id=season_pass_id, user=request.user).first()
+        if not season_pass:
+            return JsonResponse({"error": "Season pass not found or does not belong to user."}, status=404)
+        season_pass.delete()
+        return HttpResponse(status=204)
