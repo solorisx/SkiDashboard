@@ -266,6 +266,21 @@ python3 manage.py compare_parse <output> [--user ID] [--since YYYY-MM-DD] [--sou
 A dump holds personal data and Strava tokens. Work in a **fresh clone** of the repository (`pgdata/` lives inside
 it, so deleting the clone later removes the data), with your usual dev stack stopped.
 
+0. **Before the restore**, in your own local setup (the one with your Strava connection), cache your Strava days.
+   The files hold GPS tracks and go into `strava/` in the output directory, outside the clone:
+   ```bash
+   mkdir -p -m 700 ~/slopelog-compare
+   python3 manage.py fetch_strava_tracks ~/slopelog-compare/strava --user <id> --wait
+   ```
+   If that setup runs in Docker, mount the directory, or the files stay in the container:
+   ```bash
+   docker compose run --rm --user "$(id -u):$(id -g)" -v "$HOME/slopelog-compare:/compare" web \
+       python3 manage.py fetch_strava_tracks /compare/strava --user <id> --wait
+   ```
+   `<id>` is your user id in that setup; files are matched by Strava activity id. Three requests per activity means
+   about 30 activities per 15 minutes; `--wait` sleeps through the limit. Without it the command stops, and a later
+   run carries on where it left off.
+
 1. Create `.env` with local values only: `DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `DATABASE_USER=django`,
    `DATABASE_PASSWORD` (same as `POSTGRES_PASSWORD`), `DATABASE_HOST=db`, `DATABASE_PORT=5432`,
    `DATABASE_NAME=compare`, `REDIS_URL=redis://redis:6379/0`. **No `SMTP_*` or `MAILGUN_*`**, no Strava
@@ -290,6 +305,7 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
    ```
 4. Run A, the current parser on the OSM data in the dump. The output directory is mounted from outside the clone:
    ```bash
+   mkdir -p -m 700 ~/slopelog-compare
    compare() { docker compose run --rm --user "$(id -u):$(id -g)" -v "$HOME/slopelog-compare:/compare" web \
        python3 manage.py compare_parse "$@"; }
    compare /compare/A --strava-cache /compare/strava
@@ -303,10 +319,10 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
    docker compose run --rm web python3 manage.py refresh_piste_geometry
    docker compose logs -f worker
    ```
-6. Run B, the effect of the new OSM data: 
+6. Run B, the effect of the new OSM data:
    `compare /compare/B --baseline /compare/A.csv --strava-cache /compare/strava`
 7. After the parser changes are merged, update the clone, rebuild (`docker compose build`), migrate, and run C,
-   the effect of those changes: 
+   the effect of those changes:
    `compare /compare/C --baseline /compare/B.csv --strava-cache /compare/strava`
 8. Delete everything: `docker compose down -v`, then the clone (including `pgdata/`, which may need `sudo`),
    the dump file and `~/slopelog-compare` (it includes the Strava cache). Share only aggregate figures, never the CSV.

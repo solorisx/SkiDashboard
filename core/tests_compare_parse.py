@@ -566,6 +566,17 @@ class StravaCacheTests(CompareParseTestCase):
         self.assertEqual((row["status"], row["reason"], row["track"]), ("error", "JSONDecodeError", "strava_cache"))
         self.assertNotIn("zebra", json.dumps(summary))
 
+    def test_file_of_another_activity_is_an_error_row(self):
+        payload = strava_payload()
+        payload["detail"]["id"] = 987654
+        strava_cache.write_payload(strava_cache.cache_path(self.cache, STRAVA_ID), payload)
+
+        row, summary = self.row()
+
+        self.assertEqual((row["status"], row["reason"]), ("error", "strava_cache_mismatch"))
+        self.assertEqual(row["new_laps"], "")
+        self.assertNotIn("987654", self.stdout + json.dumps(summary) + "".join(row.values()))
+
     def test_other_sports_are_skipped(self):
         self.write(kind="Run")
         row, _ = self.row()

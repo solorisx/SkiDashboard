@@ -140,6 +140,9 @@ def compare(activity_id, baseline, strava_cache=None):
         if cached is not None and cached.exists():
             result["track"] = "strava_cache"
             detail, streams, laps = load_payload(cached)
+            if detail.id != int(activity.strava_id):
+                result.update(status="error", reason="strava_cache_mismatch")
+                return result
             if not detail.type == "AlpineSki":
                 result["reason"] = "not_alpine_ski"
                 return result

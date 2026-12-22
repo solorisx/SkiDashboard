@@ -126,6 +126,15 @@ class FetchTests(FetchTestCase):
         self.assertIn("fetched 2", output)
         self.assertNotIn("zebra", output)
 
+    def test_an_existing_directory_keeps_its_permissions(self):
+        self.directory.mkdir()
+        self.directory.chmod(0o755)
+
+        self.fetch()
+
+        self.assertEqual(stat.S_IMODE(self.directory.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((self.directory / "1.json").stat().st_mode), 0o600)
+
     def test_requests_are_the_ones_the_sync_makes(self):
         self.strava.activities = [{"id": 1, "type": "AlpineSki"}]
 

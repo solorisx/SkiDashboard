@@ -53,8 +53,9 @@ class Command(BaseCommand):
             # The type only: the message names the user
             raise CommandError(f"No usable Strava token for this user: {type(exc).__name__}")
         try:
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(directory, 0o700)
+            if not directory.is_dir():  # an existing directory keeps its permissions
+                directory.mkdir(mode=0o700, parents=True)
+                os.chmod(directory, 0o700)
         except OSError as exc:
             raise CommandError(f"Cannot use the directory: {type(exc).__name__}")
 
