@@ -1,0 +1,300 @@
+"""The days API over HTTP, on parsed synthetic ski days."""
+
+from dataclasses import replace
+from datetime import datetime, timezone
+
+from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString, MultiPolygon
+from django.core.cache import cache
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+
+from activities.activity_parser import process_track
+from activities.models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
+from activities.tests.regression import resort, tracks
+from core.models import UserProfile
+from core.premium import get_current_season_label, grant_premium
+from cost.models import SeasonPass
+from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
+
+from .support import make_activity, make_lap
+
+
+class DaysTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cache.clear()
+        resort.build_resort()
+        cls.user = User.objects.create_user("u")
+        UserProfile.objects.create(user=cls.user, timezone="Europe/Zurich")
+
+    def setUp(self):
+        cache.clear()
+        self.client.force_login(self.user)
+        enabled = override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({self.user.pk}))
+        enabled.enable()
+        self.addCleanup(enabled.disable)
+
+    def ride(self, start, name):
+        """Parse the synthetic day ``name`` as if it had started at ``start``."""
+        track = tracks.day(name)
+        shift = start - tracks.START
+        points = [replace(point, time=point.time + shift) for point in track.points]
+        track = replace(track, external_id=f"{start.isoformat()} {name}", points=points)
+        return process_track(self.user, track, notify=False, notify_admin=False)
+
+    def get(self, url, status=200, **params):
+        response = self.client.get(f"/api/v1{url}", params)
+        self.assertEqual(response.status_code, status, response.content)
+        return response.json()
+
+    def day(self, activity, status=200):
+        return self.get(f"/days/{activity.pk}", status)
+
+    def queries(self, url):
+        with CaptureQueriesContext(connection) as captured:
+            self.get(url)
+        return len(captured)
+
+
+def on(year, month, day, hour=8, minute=0):
+    return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+
+
+def summary(data):
+    """[(lift names, piste names)] of the runs."""
+    return [([x["name"] for x in r["lifts"]], [x["name"] for x in r["pistes"]]) for r in data["runs"]]
+
+
+def flags(data, flag="is_new_ever"):
+    return [([x[flag] for x in r["lifts"]], [x[flag] for x in r["pistes"]]) for r in data["runs"]]
+
+
+class ParsedDays(DaysTestCase):
+    def test_one_day(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        area = SkiArea.objects.get(name="Fictive Peak")
+        SeasonPass.objects.create(
+            user=self.user, skiarea=area, valid_from="2025-11-01", valid_until="2026-04-30", price=100
+        )
+        ActivityBadge.objects.filter(activity=activity).delete()
+        for key, name, rarity in (("b", "Bronze one", "bronze"), ("g", "Gold one", "gold")):
+            badge = Badge.objects.create(natural_key=key, name=name, rarity=rarity)
+            ActivityBadge.objects.create(activity=activity, badge=badge)
+
+        data = self.day(activity)
+
+        self.assertEqual(
+            summary(data),
+            [(["Alpha Gondola"], ["Ridge Traverse"]), (["Bravo East"], ["Bravo Red", "Bravo Blue"])],
+        )
+        self.assertEqual(flags(data), [([True], [True]), ([True], [True, True])])
+        self.assertEqual(flags(data, "is_new_season"), flags(data))
+        self.assertTrue(all(lift["recorded"] for run in data["runs"] for lift in run["lifts"]))
+        self.assertEqual(data["new"], {"lifts": 2, "pistes": 3})
+        self.assertEqual(data["new_in_season"], {"lifts": 2, "pistes": 3})
+        self.assertEqual(
+            (data["date"], data["season"], data["time_zone"]), ("2026-01-15", "2025-2026", "Europe/Zurich")
+        )
+        self.assertEqual(data["area"], {"id": area.pk, "name": "Fictive Peak"})
+        self.assertEqual(data["other_areas"], [])
+        self.assertEqual(data["lift_rides"], 2)
+        self.assertEqual(
+            data["badges"], [{"name": "Gold one", "rarity": "gold"}, {"name": "Bronze one", "rarity": "bronze"}]
+        )
+        self.assertEqual(data["season_pass"], "Fictive Peak")
+        self.assertEqual((data["processed"], data["corrected"], data["strava_url"]), (True, False, None))
+        self.assertIsNone(data["uncovered_start"])
+        self.assertLess(data["started_at"], data["ended_at"])
+        self.assertLess(data["runs"][0]["started_at"], data["runs"][1]["started_at"])
+        self.assertNotRegex(str(data), "speed|heart|calories")
+
+        row = self.get("/days")["items"][0]
+        self.assertEqual(row, {key: data[key] for key in row})
+        self.assertEqual(set(row), {"id", "date", "season", "area", "processed", "lift_rides", "new"})
+
+        lines = self.get(f"/days/{activity.pk}/map")
+        self.assertEqual(len(lines["track"]), 1)
+        self.assertEqual(
+            {x["id"] for x in lines["lifts"]}, set(LiftRide.objects.values_list("aerialway_id", flat=True))
+        )
+        self.assertEqual({x["id"] for x in lines["pistes"]}, set(PisteRide.objects.values_list("piste_id", flat=True)))
+        self.assertTrue(all(len(x["coordinates"]) >= 2 for x in lines["lifts"] + lines["pistes"]))
+
+    def test_two_areas(self):
+        activity = self.ride(on(2026, 1, 15), "two_areas")
+        data = self.day(activity)
+        self.assertEqual(data["area"]["name"], "Fictive Peak")
+        self.assertEqual([x["name"] for x in data["other_areas"]], ["Fictive Far"])
+        self.assertEqual(len(self.get(f"/days/{activity.pk}/map")["track"]), 2)
+
+    def test_of_nested_areas_the_smallest(self):
+        far = SkiArea.objects.get(name="Fictive Far")
+        around = MultiPolygon(far.geom.envelope.buffer(0.005), srid=4326)
+        SkiArea.objects.create(osm_id=1, name="Around Far", geom=around)
+        activity = self.ride(on(2026, 1, 15), "two_areas")
+        self.assertEqual([x["name"] for x in self.day(activity)["other_areas"]], ["Fictive Far"])
+
+    def test_older_day_imported_later_takes_over(self):
+        newer = self.ride(on(2026, 1, 20), "gondola_and_chair")
+        self.assertEqual(self.day(newer)["new"], {"lifts": 2, "pistes": 3})
+        older = self.ride(on(2025, 1, 20), "gondola_and_chair")
+        data = self.day(newer)
+        self.assertEqual(data["new"], {"lifts": 0, "pistes": 0})
+        self.assertEqual(data["new_in_season"], {"lifts": 2, "pistes": 3})
+        self.assertEqual(self.day(older)["new"], {"lifts": 2, "pistes": 3})
+
+    def test_copied_lift_and_recut_piste_are_not_new(self):
+        self.ride(on(2026, 1, 20), "same_lift_twice")
+        old = Aerialway.objects.get(name="Alpha Gondola")
+        way = Way.objects.create(osm_id=1)
+        for way_node in WayNode.objects.filter(way=old.way):
+            WayNode.objects.create(way=way, node=way_node.node, sequence=way_node.sequence)
+        copy = Aerialway.objects.create(
+            way=way,
+            aerialway="gondola",
+            name=old.name,
+            bottom_station=old.bottom_station,
+            top_station=old.top_station,
+        )
+        copy.station_nodes.set(old.station_nodes.all())
+        upper = Piste.objects.get(name="Alpha Upper")
+        for osm_id, (first, last) in enumerate(((0, 2), (1, 3)), start=2):
+            Piste.objects.create(
+                way=Way.objects.create(osm_id=osm_id),
+                name=upper.name,
+                piste_type="downhill",
+                geom=LineString(upper.geom.coords[first:last], srid=4326),
+            )
+        later = self.ride(on(2026, 1, 25), "same_lift_twice")
+        self.assertGreater(PisteRide.objects.filter(lap__activity=later, piste__name=upper.name).count(), 2)
+        self.assertEqual(self.day(later)["new"], {"lifts": 0, "pistes": 0})
+
+    def test_a_chain_without_gps_is_not_recorded(self):
+        lift = Aerialway.objects.get(name="Echo Chair")
+        for point, value in (("echo_bottom", "bottom"), ("echo_top", "top")):
+            lon, lat = resort.lonlat(*resort.xy(point))
+            node = next(n for n in Node.objects.all() if abs(n.geom.x - lon) < 1e-7 and abs(n.geom.y - lat) < 1e-7)
+            lift.station_nodes.add(Station.objects.create(node=node, name=point, station=value, altitude=0))
+        legs = [tracks.pause(), tracks.run("Bravo Red"), tracks.pause(), tracks.gap(290)]
+        legs += [tracks.pause(), tracks.run("Echo Run"), tracks.pause()]
+        tracks.DAYS["chain"] = legs
+        self.addCleanup(tracks.DAYS.pop, "chain")
+        data = self.day(self.ride(on(2026, 1, 15), "chain"))
+        lifts = [(x["name"], x["recorded"]) for run in data["runs"] for x in run["lifts"]]
+        self.assertEqual(lifts, [("Bravo East", False), ("Echo Chair", False)])
+
+    def test_excluded_lift_type(self):
+        UserProfile.objects.filter(user=self.user).update(excluded_lift_types=["chair_lift"])
+        data = self.day(self.ride(on(2026, 1, 15), "gondola_and_chair"))
+        self.assertEqual(summary(data)[1][0], ["Bravo East"])
+        self.assertEqual(flags(data)[1][0], [False])
+        self.assertEqual(data["new"]["lifts"], 1)
+
+    def test_local_date_and_season_just_after_midnight(self):
+        # 00:30 on 1 July in Zurich, still 30 June in UTC
+        activity = self.ride(on(2026, 6, 30, 22, 30), "tbar_laps")
+        data = self.day(activity)
+        self.assertEqual((data["date"], data["season"]), ("2026-07-01", "2026-2027"))
+        self.assertEqual(data["new_in_season"]["lifts"], 1)
+        self.assertEqual(self.get("/days", season="2026-2027")["count"], 1)
+        self.assertEqual(self.get("/days", season="2025-2026")["count"], 0)
+
+    def test_days_without_lifts_unprocessed_uncovered_and_corrected(self):
+        area = SkiArea.objects.get(name="Fictive Peak")
+        without_lifts = make_activity(self.user, start_time=on(2026, 1, 1), ski_area=area, processed_on=on(2026, 1, 1))
+        unprocessed = make_activity(self.user, start_time=on(2026, 1, 2))
+        uncovered = make_activity(self.user, start_time=on(2026, 1, 3), processed_on=on(2026, 1, 3))
+        corrected = make_activity(
+            self.user, start_time=on(2026, 1, 4), manually_modified=True, strava_id=123, processed_on=on(2026, 1, 4)
+        )
+        LiftRide.objects.create(
+            lap=make_lap(corrected), aerialway=Aerialway.objects.first(), timestamp=corrected.start_time
+        )
+
+        data = self.day(without_lifts)
+        self.assertEqual((data["runs"], data["lift_rides"], data["uncovered_start"]), ([], 0, None))
+        self.assertEqual(self.get(f"/days/{without_lifts.pk}/map"), {"track": [], "lifts": [], "pistes": []})
+        data = self.day(unprocessed)
+        self.assertEqual((data["processed"], data["uncovered_start"], data["area"]), (False, None, None))
+        data = self.day(uncovered)
+        self.assertEqual(data["uncovered_start"], {"lat": 46.0, "lon": 7.0})
+        data = self.day(corrected)
+        self.assertEqual((data["corrected"], data["uncovered_start"]), (True, None))
+        self.assertEqual(data["strava_url"], "https://www.strava.com/activities/123")
+        self.assertEqual(
+            [x["id"] for x in self.get("/days")["items"]],
+            [corrected.pk, uncovered.pk, unprocessed.pk, without_lifts.pk],
+        )
+        self.assertEqual([x["id"] for x in self.get("/days", area_id=area.pk)["items"]], [without_lifts.pk])
+        self.assertEqual([x["id"] for x in self.get("/days", page_size=1, page=2)["items"]], [uncovered.pk])
+
+    def test_other_users_day_is_not_found(self):
+        theirs = make_activity(User.objects.create_user("o"))
+        for url in (f"/days/{theirs.pk}", f"/days/{theirs.pk}/map"):
+            self.get(url, 404)
+        self.get("/days", 404, season="2025")
+
+
+class SeasonLimit(DaysTestCase):
+    def setUp(self):
+        super().setUp()
+        year = int(get_current_season_label(self.user)[:4])
+        self.old = self.ride(on(year - 1, 9, 1), "gondola_and_chair")
+        self.now = self.ride(on(year, 9, 1), "gondola_and_chair")
+
+    def ids(self, **params):
+        return [row["id"] for row in self.get("/days", **params)["items"]]
+
+    def test_nothing_is_limited_with_premium_off(self):
+        self.assertEqual(self.ids(), [self.now.pk, self.old.pk])
+        self.day(self.old)
+        self.get(f"/days/{self.old.pk}/map")
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_limited_to_the_current_season(self):
+        self.assertEqual(self.ids(), [self.now.pk])
+        for url, params in (
+            (f"/days/{self.old.pk}", {}),
+            (f"/days/{self.old.pk}/map", {}),
+            ("/days", {"season": self.label(self.old)}),
+        ):
+            self.assertEqual(self.get(url, 403, **params)["error"]["code"], "plan_limit")
+        # The flags still know the older season
+        data = self.day(self.now)
+        self.assertEqual(data["new"], {"lifts": 0, "pistes": 0})
+        self.assertEqual(data["new_in_season"], {"lifts": 2, "pistes": 3})
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_premium_member_sees_everything(self):
+        grant_premium(self.user, source="test")
+        self.assertEqual(self.ids(), [self.now.pk, self.old.pk])
+        self.day(self.old)
+
+    def label(self, activity):
+        year = Activity.objects.get(pk=activity.pk).start_time.year
+        return f"{year}-{year + 1}"
+
+
+class Queries(DaysTestCase):
+    def test_same_for_one_and_ten_days(self):
+        self.ride(on(2026, 1, 1), "gondola_and_chair")
+        one = self.queries("/days")
+        for day in range(2, 11):
+            self.ride(on(2026, 1, day), "gondola_and_chair")
+        self.assertEqual(self.queries("/days"), one)
+
+    def test_same_for_one_and_twenty_rides(self):
+        activity = self.ride(on(2026, 1, 1), "gondola_and_chair")
+        lift_ride = LiftRide.objects.filter(lap__activity=activity).first()
+        piste_ride = PisteRide.objects.filter(lap=lift_ride.lap).first()
+        LiftRide.objects.filter(lap__activity=activity).exclude(pk=lift_ride.pk).delete()
+        PisteRide.objects.filter(lap__activity=activity).exclude(pk=piste_ride.pk).delete()
+        urls = (f"/days/{activity.pk}", f"/days/{activity.pk}/map")
+        few = [self.queries(url) for url in urls]
+        lifts, pistes = list(Aerialway.objects.all()), list(Piste.objects.all())
+        for n in range(19):
+            LiftRide.objects.create(lap=lift_ride.lap, aerialway=lifts[n % len(lifts)], timestamp=lift_ride.timestamp)
+            PisteRide.objects.create(lap=lift_ride.lap, piste=pistes[n % len(pistes)], timestamp=lift_ride.timestamp)
+        self.assertEqual([self.queries(url) for url in urls], few)

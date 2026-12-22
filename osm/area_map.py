@@ -94,6 +94,16 @@ def members(area_ids):
     return found
 
 
+def lines(lift_ids, piste_ids):
+    """([{id, coordinates}] of the lifts, the same of the pistes), simplified as in the documents."""
+    with connection.cursor() as cursor:
+        cursor.execute(LIFT_LINES_SQL, [LINE_TOLERANCE, DECIMALS, list(lift_ids)])
+        lifts = [{"id": pk, "coordinates": json.loads(line)["coordinates"]} for pk, _, line in cursor.fetchall()]
+        cursor.execute(PISTE_LINES_SQL, [LINE_TOLERANCE, DECIMALS, list(piste_ids)])
+        pistes = [{"id": pk, "coordinates": json.loads(line)["coordinates"]} for pk, *_, line in cursor.fetchall()]
+    return lifts, pistes
+
+
 def _feature(feature_id, geometry, **properties):
     return {"type": "Feature", "id": feature_id, "geometry": json.loads(geometry), "properties": properties}
 
