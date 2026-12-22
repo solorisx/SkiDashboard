@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.contrib.gis.geos import Point, LineString
 from django.contrib.auth.models import User
 
-from activities.activity_parser import ActivityParser
+from activities.activity_parser import ActivityParser, ActivityParserConfig
 from osm.models import Node, Way, Aerialway, Station, SkiArea
 
 
@@ -411,10 +411,8 @@ class PerformanceTestCase(TestCase):
 class StravaWritePermissionDuringImportTestCase(TestCase):
     """A missing Strava write scope must not abort (and roll back) an activity import."""
 
-    def test_finalize_continues_when_description_update_lacks_write_permission(self):
+    def test_finalize_continues_when_description_update_cannot_be_queued(self):
         from unittest.mock import MagicMock
-
-        from activities.strava_interface import StravaWritePermissionError
 
         parser = ActivityParser()
         activity = MagicMock()
@@ -432,17 +430,20 @@ class StravaWritePermissionDuringImportTestCase(TestCase):
         with (
             patch.multiple(parser, **{name: Mock() for name in steps}),
             patch("activities.activity_parser.assign_badges"),
-            patch.object(parser, "update_strava_description", side_effect=StravaWritePermissionError("missing")),
-            patch.object(parser, "send_activity_summary_email") as send_email,
+            patch("activities.tasks.update_strava_description_task.delay", side_effect=OSError("broker down")),
+            patch("activities.tasks.send_activity_summary_email_task.delay") as send_email,
+            self.assertLogs("django.test", "ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
         ):
             parser._finalize_activity_processing(activity, streams, was_created=True)
 
-        # Processing carried on past the failed description update
-        send_email.assert_called_once_with(activity)
+        # A description update that can't be queued does not stop the email
+        send_email.assert_called_once_with(activity.id)
 
     def test_log_performance_summary_skips_when_nothing_imported(self):
-        parser = ActivityParser()
+        parser = ActivityParser(ActivityParserConfig(NOTIFY_ADMIN=True))
         with (
+            self.captureOnCommitCallbacks(execute=True),
             patch.object(parser.profiler, "persist_stats") as persist,
             patch.object(parser.profiler, "notify_admin") as notify,
         ):

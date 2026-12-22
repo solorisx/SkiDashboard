@@ -11,6 +11,7 @@ from activities.activity_parser import ActivityParser, ProfileManager, process_t
 from activities.badges import _available_lift_ids
 from activities.models import Activity
 from activities.signals import _flush_trip_reclusters, _local
+from activities.tasks import send_activity_summary_email_task
 from activities.utils import completeness
 from core.models import UserProfile
 from osm.models import Piste, SkiArea, Way
@@ -61,7 +62,8 @@ class SoftTimeLimitTests(TestCase):
         render = patcher.start()
         self.addCleanup(patcher.stop)
 
-        self.assert_propagates(process_track, self.user, make_track())
+        activity = process_track(self.user, make_track(), notify=False)
+        self.assert_propagates(send_activity_summary_email_task, activity.id)
         render.assert_called_once()
 
     def test_from_summary_email_completeness(self):

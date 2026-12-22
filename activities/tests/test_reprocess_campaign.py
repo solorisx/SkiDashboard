@@ -21,6 +21,7 @@ from activities.models import Activity, Lap, StravaSyncSettings
 from activities.sources import ensure_source
 from core.models import UserProfile
 
+from .test_process_track import admin_email_on
 from .test_reprocess_upload import ReprocessTestCase
 from .regression.resort import build_resort
 from .regression.test_parser_regression import _strava_import
@@ -369,12 +370,18 @@ class StravaReprocessTests(CampaignTestCase):
     def test_reprocess_only_changes_the_activity(self):
         build_resort()
         UserProfile.objects.create(user=self.user, profile_confirmed=True, opt_in_summary_email=True)
-        write_back = self.start_patch("activities.activity_parser.ActivityParser.update_strava_description")
+        write_back = self.start_patch("activities.tasks.update_strava_description_task.delay")
+        # No worker: the queued email task runs here
+        self.start_patch(
+            "activities.tasks.send_activity_summary_email_task.delay", new=tasks.send_activity_summary_email_task
+        )
+        self.start_patch("activities.tasks.refresh_badges_task.delay")
         self.start_patch("activities.activity_parser.assign_badges")
         # Without an address no admin email could be sent anyway
         self.start_patch("activities.activity_parser.ActivityParserConfig.ADMIN_EMAIL", new="admin@example.com")
         track = day("same_lift_twice")
-        activity = _strava_import(self.user, track)
+        with self.captureOnCommitCallbacks(execute=True):
+            activity = _strava_import(self.user, track)
         Activity.objects.filter(pk=activity.pk).update(processed_on=self.marker - timedelta(days=1))
         activity.laps.all().delete()
         self.assertTrue(mail.outbox)  # a normal import does send emails
@@ -386,7 +393,10 @@ class StravaReprocessTests(CampaignTestCase):
 
         campaign.step()
         self.assertEqual(self.queued()[0], [activity.pk])
-        with patch("activities.tests.regression.test_parser_regression.sync_strava_activity") as run:
+        with (
+            patch("activities.tests.regression.test_parser_regression.sync_strava_activity") as run,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             run.side_effect = lambda user, strava_id: tasks.reprocess_strava_activity_task(activity.pk)
             _strava_import(self.user, track)  # with Strava's answers patched in
 
@@ -414,11 +424,19 @@ class FileReprocessTests(ReprocessTestCase):
         self.addCleanup(patcher.stop)
         self.activity = self.make_file_activity()
         mail.outbox.clear()
+        # On, so that the tests can tell who suppresses it
+        patcher = admin_email_on()
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def reprocess(self, trigger):
         """Run the task with the arguments ``trigger`` queued it with."""
         run = tasks.reprocess_uploaded_activity_task
-        with patch.object(run, "delay", side_effect=lambda *args, **kwargs: run(*args, **kwargs)) as queue:
+        with (
+            patch.object(run, "delay", side_effect=lambda *args, **kwargs: run(*args, **kwargs)) as queue,
+            patch("activities.tasks.refresh_badges_task.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             trigger()
         queue.assert_called_once()
         self.activity.refresh_from_db()
