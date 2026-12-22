@@ -16,4 +16,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0006](0006-agent-github-identity.md) | Agent GitHub identity and enforced merge gates | Accepted |
 | [0007](0007-lean-agent-workflow.md) | Lean agent workflow | Accepted |
 | [0008](0008-unattended-orchestrator-runs.md) | Unattended orchestrator runs and owner notifications | Accepted |
-| [0009](0009-remember-deleted-imports.md) | Remember deleted imports | Proposed |
+| [0009](0009-remember-deleted-imports.md) | Remember deleted imports | Accepted |
