@@ -10,6 +10,11 @@ from zoneinfo import available_timezones
 logger = logging.getLogger(__name__)
 
 
+def timezone_names():
+    """Zones a user can have. Area/Location names only: abbreviations such as "EST" have no daylight saving rules."""
+    return sorted({"UTC"} | {name for name in available_timezones() if "/" in name})
+
+
 class UserDeleteForm(forms.Form):
     confirm = forms.CharField(
         help_text="Type DELETE to confirm.", widget=forms.TextInput(attrs={"autocomplete": "off"})
@@ -68,8 +73,7 @@ class UserProfileForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        # Area/Location names only: abbreviations such as "EST" have no daylight saving rules
-        zones = sorted({"UTC"} | {name for name in available_timezones() if "/" in name})
+        zones = timezone_names()
         self.fields["timezone"].choices = [(name, name) for name in zones]
         if self.initial.get("timezone") not in zones:
             self.initial["timezone"] = "UTC"

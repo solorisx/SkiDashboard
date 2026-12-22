@@ -32,7 +32,7 @@ from django.http import JsonResponse
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from djmoney.money import Money
 
-from .forms import UserDeleteForm, UserProfileForm
+from .forms import UserDeleteForm, UserProfileForm, timezone_names
 from .models import UserProfile
 from .unsubscribe import read_token
 
@@ -279,6 +279,25 @@ def toggle_dark_mode(request):
     profile.dark_mode = not profile.dark_mode
     profile.save(update_fields=["dark_mode"])
     return JsonResponse({"dark_mode": profile.dark_mode})
+
+
+@require_http_methods(["POST"])
+@login_required
+def detect_timezone(request):
+    """Store the browser's time zone for a user who is still on UTC and hasn't saved their settings."""
+    try:
+        zone = json.loads(request.body)["timezone"]
+    except (ValueError, KeyError, TypeError):
+        zone = None
+    if not isinstance(zone, str) or zone == "UTC" or zone not in timezone_names():
+        return JsonResponse({"error": "invalid timezone"}, status=400)
+    # One conditional update, so a settings save that lands first is not overwritten
+    updated = UserProfile.objects.filter(user=request.user, timezone="UTC", profile_confirmed=False).update(
+        timezone=zone
+    )
+    if updated:
+        _refresh_date_dependent_data(request.user, timezone_changed=True)
+    return JsonResponse({"updated": bool(updated)})
 
 
 def _parse_int_id(value):
