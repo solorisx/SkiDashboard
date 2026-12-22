@@ -9,7 +9,8 @@
     "generate": "node scripts/generate.mjs",
     "dev": "npm run generate && vite --config vite.config.ts",
     "build": "npm run generate && vite build --config vite.config.ts",
-    "check": "npm run generate && tsc --noEmit -p tsconfig.json && oxlint -c .oxlintrc.json --disable-nested-config --no-ignore=vcs,cli --deny-warnings src scripts vite.config.ts && node scripts/check-source.mjs && vitest run --config vite.config.ts && vite build --config vite.config.ts && node scripts/check-bundle.mjs"
+    "check": "npm run generate && tsc --noEmit -p tsconfig.json && oxlint -c .oxlintrc.json --disable-nested-config --no-ignore=vcs,cli --deny-warnings src scripts e2e vite.config.ts playwright.config.ts && node scripts/check-source.mjs && vitest run --config vite.config.ts && vite build --config vite.config.ts && node scripts/check-bundle.mjs",
+    "e2e": "npm run build && playwright test --config playwright.config.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.9",
@@ -19,6 +20,8 @@
     "react-router": "8.5.5"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
@@ -29,6 +32,7 @@
     "jsdom": "31.3.0",
     "openapi-typescript": "7.13.0",
     "oxlint": "1.99.0",
+    "playwright-core": "1.65.2",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.4.5",

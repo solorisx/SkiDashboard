@@ -75,7 +75,7 @@ jobs:
       - name: Type check
         run: node_modules/.bin/tsc --noEmit -p tsconfig.json
       - name: Lint
-        run: node_modules/.bin/oxlint -c .oxlintrc.json --disable-nested-config --no-ignore=vcs,cli --deny-warnings src scripts vite.config.ts
+        run: node_modules/.bin/oxlint -c .oxlintrc.json --disable-nested-config --no-ignore=vcs,cli --deny-warnings src scripts e2e vite.config.ts playwright.config.ts
       - name: Colours and texts
         run: node scripts/check-source.mjs
       - name: Unit tests
@@ -100,6 +100,101 @@ jobs:
       - run: docker build -t slopelog .
       - name: Client is in, Node is not
         run: docker run --rm slopelog sh -c 'test -s static/app/index.html && ls static/app/assets/*.js.gz && ! command -v node'
+
+  # Not a required check yet: see ADR-0012 §5
+  screens:
+    name: Screens
+    runs-on: ubuntu-24.04 # fixed: another image can change every screenshot
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the baseline screenshots of main
+    services:
+      postgres: # as in `test`
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: django
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: slopelog_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U django"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env: # as in `test`, but for the database name
+      DJANGO_SECRET_KEY: ci-only-not-secret
+      DATABASE_USER: django
+      DATABASE_PASSWORD: password
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: slopelog_e2e
+      CSRF_TRUSTED_ORIGINS: http://localhost
+      LOG_LEVEL: WARNING
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # HEAD^1 is the commit of main that this run is compared with
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev libgeos-dev libproj-dev faketime
+      - run: pip install -r ../requirements.txt
+      - run: npm ci --ignore-scripts
+      - run: node_modules/.bin/playwright install --only-shell --with-deps chromium
+      - name: Environment
+        run: |
+          echo "Runner image: ${ImageOS:-?} ${ImageVersion:-?}"
+          node_modules/.bin/playwright install --list
+      - run: node scripts/generate.mjs && node_modules/.bin/vite build --config vite.config.ts
+      - name: Screens
+        id: tests
+        run: node_modules/.bin/playwright test --config playwright.config.ts
+      - name: Baseline from main
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          no_baseline() { echo "::warning title=Screens::No baseline: $1"; rm -rf e2e-results/baseline; exit 0; }
+          mkdir -p e2e-results/baseline
+          BASE=$(git rev-parse HEAD^1) || no_baseline "no parent commit"
+          export BASE
+          # Only runs of this repository's main; the base commit if it is there, else the newest
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=screens-main&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not) | .workflow_run
+              | select(.head_branch == "main" and .head_repository_id == .repository_id)]
+            | (map(select(.head_sha == env.BASE)) + .)[0] // empty | "\(.id) \(.head_sha)"') || no_baseline "the API call failed"
+          [ -n "$found" ] || no_baseline "no artifact of main"
+          read -r run sha <<<"$found"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n screens-main -D e2e-results/baseline || no_baseline "the download failed"
+          note=$sha
+          [ "$sha" = "$BASE" ] || note="$sha, not the base commit $BASE"
+          echo "BASELINE_NOTE=$note" >> "$GITHUB_ENV"
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: node scripts/e2e-report.mjs e2e-results e2e-results/baseline/screens
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # A failed run of main must not become the baseline
+        if: ${{ !cancelled() && (github.event_name != 'push' || steps.tests.outcome == 'success') }}
+        with:
+          name: ${{ github.event_name == 'push' && 'screens-main' || 'screens' }}
+          path: |
+            web/e2e-results/screens
+            web/e2e-results/before
+          overwrite: true # a re-run of the job replaces its artifact
+          retention-days: ${{ github.event_name == 'push' && 90 || 14 }}
 
   secret-scan:
     name: Secret scan
