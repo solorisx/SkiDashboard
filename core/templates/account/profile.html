@@ -1,5 +1,6 @@
 {% extends "base/base.html" %}
 {% load i18n %}
+{% load static %}
 
 {% block pagetitle %}Profile Settings{% endblock %}
 
@@ -96,6 +97,29 @@
                     {% endif %}
                   </div>
                 </div>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <div class="mb-3">
+                <label for="{{ form.timezone.id_for_label }}" class="form-label fw-bold">
+                  {% trans "Time zone" %}
+                </label>
+                <select name="{{ form.timezone.html_name }}" id="{{ form.timezone.id_for_label }}" class="form-select"
+                        aria-describedby="timezone-help"{% if is_first_time and form.timezone.value == "UTC" %} data-detect-timezone{% endif %}>
+                  {% for value, label in form.timezone.field.choices %}
+                    <option value="{{ value }}"{% if value == form.timezone.value %} selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+                <div class="form-text" id="timezone-help">
+                  {% trans "Used for season boundaries and for activities without their own time zone." %}
+                </div>
+                {% if form.timezone.errors %}
+                  <div class="invalid-feedback d-block">
+                    {% for error in form.timezone.errors %}
+                      {{ error }}
+                    {% endfor %}
+                  </div>
+                {% endif %}
               </div>
             </div>
           </div>
@@ -328,4 +352,8 @@
   }
 }
 </style>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/pages/profile-timezone.js' %}" defer></script>
 {% endblock %}

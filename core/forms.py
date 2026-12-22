@@ -5,6 +5,7 @@ from allauth.socialaccount.models import SocialAccount
 
 import logging
 from datetime import datetime
+from zoneinfo import available_timezones
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,8 @@ class UserProfileForm(forms.ModelForm):
         required=False, disabled=True, widget=forms.EmailInput(attrs={"class": "form-control", "readonly": "readonly"})
     )
 
+    timezone = forms.ChoiceField(widget=forms.Select(attrs={"class": "form-select"}))
+
     excluded_lift_types = forms.MultipleChoiceField(
         required=False,
         widget=forms.CheckboxSelectMultiple,
@@ -42,7 +45,8 @@ class UserProfileForm(forms.ModelForm):
     class Meta:
         model = UserProfile
         fields = [
-            # 'language', 'timezone', 'metric_units', 'dark_mode',
+            # 'language', 'metric_units', 'dark_mode',
+            "timezone",
             "excluded_lift_types",
             "season_start_month",
             "season_start_day",
@@ -52,7 +56,6 @@ class UserProfileForm(forms.ModelForm):
         ]
         widgets = {
             #'language': forms.Select(attrs={'class': 'form-select'}),
-            #'timezone': forms.Select(attrs={'class': 'form-select'}),
             #'metric_units': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             #'dark_mode': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
             "season_start_month": forms.NumberInput(attrs={"class": "form-control", "min": 1, "max": 12}),
@@ -64,6 +67,12 @@ class UserProfileForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
+        # Area/Location names only: abbreviations such as "EST" have no daylight saving rules
+        zones = sorted({"UTC"} | {name for name in available_timezones() if "/" in name})
+        self.fields["timezone"].choices = [(name, name) for name in zones]
+        if self.initial.get("timezone") not in zones:
+            self.initial["timezone"] = "UTC"
 
         # Get popular lift types for choices
         popular_lift_types = LiftFilterConfig.get_popular_lift_types()
