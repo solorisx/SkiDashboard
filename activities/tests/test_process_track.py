@@ -201,7 +201,7 @@ class NoSkiAreaTests(TestCase):
         self.assertIsNone(activity.ski_area)
         self.assertEqual([m.to for m in mail.outbox], [["a@example.com"]])
         message = mail.outbox[0]
-        self.assertIn("Your ski activity on January 10, 2026", message.body)
+        self.assertIn("Your ski activity on 10 January 2026", message.body)
         html = message.alternatives[0][0]
         for text in (message.body, html):
             self.assertNotIn("📍", text)
