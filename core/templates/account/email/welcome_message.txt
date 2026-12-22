@@ -1,4 +1,4 @@
-Hi {{ user.email }}!
+Hi {% if user.first_name %}{{ user.first_name }}{% elif user.username and "@" not in user.username %}{{ user.username }}{% else %}there{% endif %}!
 
 Welcome to SlopeLog! 🎿
 
