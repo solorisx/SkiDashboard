@@ -1,12 +1,16 @@
 from datetime import datetime, timedelta
+from itertools import groupby
 import json
 import logging
 import re
 import pytz
 from django.shortcuts import render, redirect
+from django.core.cache import cache
+from django.db import connection
+from django_countries import countries
 from django.http import HttpResponse, HttpResponseNotAllowed
 from activities.models import LiftRide, Lap, PisteRide
-from osm.models import SkiArea, Aerialway, SkiAreaNetwork
+from osm.models import SkiArea, Aerialway, SkiAreaNetwork, LiftFilterConfig
 from cost.models import SeasonPass
 
 
@@ -59,10 +63,66 @@ def web_manifest(request):
     return response
 
 
+COVERED_AREAS_CACHE_KEY = "covered_ski_areas"
+COVERED_AREA_COUNT_CACHE_KEY = "covered_ski_area_count"
+
+# One spatial join over all stations, grouped by area. A subquery per area takes too long on the full data.
+# MATERIALIZED, so that only station nodes are ever tested against the areas, not all OSM nodes.
+# A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty.
+LIFTS_PER_AREA_SQL = """
+    WITH lift_station AS MATERIALIZED (
+        SELECT lift.id AS lift_id, node.geom
+        FROM osm_station station
+        JOIN osm_node node ON node.id = station.node_id
+        JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
+        JOIN osm_aerialway lift ON lift.id = link.aerialway_id
+        WHERE NOT (lift.aerialway = ANY(%s))
+    )
+    SELECT area.id, COUNT(DISTINCT lift_station.lift_id)
+    FROM lift_station
+    JOIN osm_skiarea area ON ST_Within(lift_station.geom, area.geom)
+    GROUP BY area.id
+"""
+
+
+def _named_areas():
+    return SkiArea.objects.filter(geom__isnull=False, name__gt="").exclude(name__icontains="unnamed")
+
+
+def _covered_areas():
+    """Named ski areas with a boundary and their lift counts, cached for an hour (two queries)."""
+    areas = cache.get(COVERED_AREAS_CACHE_KEY)
+    if areas is None:
+        with connection.cursor() as cursor:
+            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types())])
+            lift_counts = dict(cursor.fetchall())
+        areas = [
+            {**area, "lift_count": lift_counts.get(area["id"], 0)}
+            for area in _named_areas().order_by("name").values("id", "name", "country")
+        ]
+        cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
+    return areas
+
+
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
-    return render(request, "landing.html")
+    # Only the number is shown, so the lifts are not counted here
+    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: _named_areas().count(), 3600)
+    return render(request, "landing.html", {"area_count": f"{count // 10 * 10}+" if count >= 10 else count})
+
+
+@require_http_methods(["GET", "HEAD"])
+def coverage(request):
+    """Public list of the covered ski areas, grouped by country."""
+
+    def country_name(area):
+        return str(countries.name(area["country"]) or "") if area["country"] else ""
+
+    # Areas without a country go last, under "Other"
+    ordered = sorted(_covered_areas(), key=lambda area: (not country_name(area), country_name(area)))
+    grouped = [(name or "Other", list(areas)) for name, areas in groupby(ordered, key=country_name)]
+    return render(request, "base/coverage.html", {"countries": grouped})
 
 
 @login_required

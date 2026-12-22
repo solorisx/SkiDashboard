@@ -1,0 +1,236 @@
+"""Coverage notice on the activity page and dashboard, the public coverage page and the landing numbers."""
+
+import re
+from datetime import datetime, timedelta, timezone as dt_timezone
+from urllib.parse import parse_qs, urlsplit
+
+from django.contrib.auth.models import User
+from django.contrib.gis.geos import MultiPolygon, Point, Polygon
+from django.core.cache import cache
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from activities.models import Activity
+from core.tests_heading_order import heading_levels
+from osm.models import Aerialway, Node, SkiArea, Station
+
+# The database cache would add its own queries to the counts
+LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "coverage-tests"}}
+
+NOTICE = "started outside the ski areas Slopelog covers"
+
+
+def square(lon, lat, size=0.1):
+    ring = ((lon, lat), (lon + size, lat), (lon + size, lat + size), (lon, lat + size), (lon, lat))
+    return MultiPolygon(Polygon(ring), srid=4326)
+
+
+def make_area(osm_id, name, country="CH", geom=None):
+    return SkiArea.objects.create(osm_id=osm_id, name=name, country=country, geom=geom)
+
+
+def make_lift(osm_id, lon, lat, kind="chair_lift"):
+    """A lift with two stations inside the square that starts at lon, lat."""
+    lift = Aerialway.objects.create(aerialway=kind)
+    for n, offset in enumerate((0.02, 0.04)):
+        node = Node.objects.create(osm_id=osm_id * 10 + n, geom=Point(lon + offset, lat + offset, srid=4326))
+        lift.station_nodes.add(Station.objects.create(node=node))
+    return lift
+
+
+def make_activity(user, **kwargs):
+    values = {
+        "user": user,
+        "name": "Ski day",
+        "timestamp": timezone.now(),
+        "start_time": timezone.now(),
+        "processed_on": timezone.now(),
+        "total_elapsed_time": timedelta(hours=1),
+        "total_timer_time": timedelta(hours=1),
+        "total_distance": 1000,
+        "start_position": Point(7.123456, 46.567891, srid=4326),
+        "sport_profile_name": "Ski",
+    }
+    values.update(kwargs)
+    return Activity.objects.create(**values)
+
+
+@override_settings(CACHES=LOCMEM)
+class CoverageTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(
+            username="skier", email="skier@example.com", password="x", first_name="Ada", last_name="Skier"
+        )
+        cls.area = make_area(1, "Verbier", geom=square(7.0, 46.0))
+        make_lift(101, 7.0, 46.0)
+        make_lift(102, 7.0, 46.0, "gondola")
+        make_lift(103, 7.0, 46.0, "goods")  # never a ski lift
+        make_area(2, "No Geometry")
+
+    def setUp(self):
+        cache.clear()
+
+
+class ActivityNoticeTests(CoverageTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def page(self, activity):
+        response = self.client.get(reverse("activity_detail", args=[activity.id]))
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def test_processed_without_ski_area_shows_notice_and_links(self):
+        html = self.page(make_activity(self.user))
+        self.assertIn(NOTICE, html)
+        self.assertIn("Request this area", html)
+        self.assertIn('href="%s"' % reverse("coverage"), html.split(NOTICE)[1].split("</section>")[0])
+
+    def test_request_link_holds_date_and_rounded_start_only(self):
+        when = datetime(2026, 1, 15, 23, 30, tzinfo=dt_timezone.utc)  # 16 January in Zurich
+        activity = make_activity(
+            self.user, name="Secret name", start_time=when, timestamp=when, timezone="Europe/Zurich"
+        )
+        href = re.search(r'href="(mailto:[^"]*subject=[^"]*)"', self.page(activity)).group(1)
+        link = urlsplit(href.replace("&amp;", "&"))
+        self.assertEqual(link.path, "contact@slopelog.com")
+        self.assertEqual(
+            parse_qs(link.query),
+            {"subject": ["Ski area request"], "body": ["Date: 2026-01-16\nStart point: 46.57, 7.12"]},
+        )
+
+    def test_with_ski_area_or_unprocessed_is_unchanged(self):
+        for activity in (make_activity(self.user, ski_area=self.area), make_activity(self.user, processed_on=None)):
+            html = self.page(activity)
+            self.assertNotIn(NOTICE, html)
+            self.assertNotIn("Request this area", html)
+
+
+class DashboardNoteTests(CoverageTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def get(self):
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_note_counts_this_seasons_unmatched_activities(self):
+        make_activity(self.user, ski_area=self.area)
+        make_activity(self.user)
+        make_activity(self.user)
+        old = timezone.now() - timedelta(days=800)
+        make_activity(self.user, timestamp=old, start_time=old)
+        response = self.get()
+        self.assertEqual(response.context["unmatched_activities"], 2)
+        html = response.content.decode()
+        self.assertIn("2 activities this season are outside the ski areas", html)
+        self.assertIn('href="%s"' % reverse("coverage"), html)
+
+    def test_note_is_singular_for_one(self):
+        make_activity(self.user)
+        self.assertIn("1 activity this season is outside the ski areas", self.get().content.decode())
+
+    def test_no_note_when_all_matched(self):
+        make_activity(self.user, ski_area=self.area)
+        response = self.get()
+        self.assertEqual(response.context["unmatched_activities"], 0)
+        self.assertNotIn("outside the ski areas", response.content.decode())
+
+
+class CoveragePageTests(CoverageTestCase):
+    def get(self):
+        response = self.client.get(reverse("coverage"))
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_logged_out_lists_named_areas_with_geometry_by_country(self):
+        make_area(3, "Unnamed area 3", geom=square(8.0, 46.0))
+        make_area(4, "Unnamed relation 4", geom=square(8.0, 46.0))
+        make_area(5, None, geom=square(8.0, 46.0))
+        make_area(6, "", geom=square(8.0, 46.0))
+        make_area(7, "Arlberg", country="AT", geom=square(10.0, 47.0))
+        make_area(8, "Nowhere", country=None, geom=square(11.0, 47.0))
+        make_area(9, "Zermatt", geom=square(7.7, 45.9))
+        response = self.get()
+        groups = [
+            (country, [(area["name"], area["lift_count"]) for area in areas])
+            for country, areas in response.context["countries"]
+        ]
+        self.assertEqual(
+            groups,
+            [
+                ("Austria", [("Arlberg", 0)]),
+                ("Switzerland", [("Verbier", 2), ("Zermatt", 0)]),
+                ("Other", [("Nowhere", 0)]),
+            ],
+        )
+        html = response.content.decode()
+        self.assertNotIn("No Geometry", html)
+        self.assertNotIn("Unnamed", html)
+        self.assertEqual(heading_levels(html.split("<main>")[1].split("</main>")[0]), [1, 2, 2, 2])
+
+    def test_excluded_lift_types_are_not_counted(self):
+        for osm_id, kind in enumerate(("magic_carpet", "rope_tow", "zip_line", "disused"), start=110):
+            make_lift(osm_id, 7.0, 46.0, kind)
+        [(_, [area])] = self.get().context["countries"]
+        self.assertEqual(area["lift_count"], 2)
+
+    def test_lift_with_both_stations_inside_counts_once_per_area(self):
+        make_area(30, "Overlap", geom=square(7.0, 46.0))
+        [(_, areas)] = self.get().context["countries"]
+        self.assertEqual([(area["name"], area["lift_count"]) for area in areas], [("Overlap", 2), ("Verbier", 2)])
+
+    def test_query_count_does_not_grow_with_areas(self):
+        with self.assertNumQueries(2):
+            self.get()
+        cache.clear()
+        for n in range(20, 25):
+            make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
+        with self.assertNumQueries(2):
+            self.get()
+        with self.assertNumQueries(0):
+            self.get()
+
+    def test_footer_links_to_the_page(self):
+        self.assertIn('href="%s"' % reverse("coverage"), self.client.get(reverse("privacy_policy")).content.decode())
+
+
+class LandingNumberTests(CoverageTestCase):
+    def get(self):
+        response = self.client.get(reverse("landing"))
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def numbers(self, html):
+        return re.findall(r'<span class="preview-stat-number">([^<]*)</span>', html)
+
+    def test_area_count_is_floored_to_ten(self):
+        for n in range(10, 33):  # 23 more than the one in the fixtures
+            make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
+        html = self.get()
+        self.assertEqual(self.numbers(html), ["20+", "24/7"])
+        self.assertNotIn("1000+", html)
+        self.assertNotIn("50+", html)
+        self.assertNotIn("Activities Tracked", html)
+
+    def test_fewer_than_ten_areas_shows_the_exact_count(self):
+        self.assertEqual(self.numbers(self.get()), ["1", "24/7"])
+
+    def test_landing_counts_areas_without_counting_lifts(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.get()
+        self.assertEqual(len(queries), 1)
+        self.assertIn("COUNT(*)", queries[0]["sql"])
+        self.assertNotIn("osm_station", queries[0]["sql"])
+
+    def test_count_is_cached(self):
+        self.get()
+        with self.assertNumQueries(0):
+            self.get()

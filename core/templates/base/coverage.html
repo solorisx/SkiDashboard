@@ -1,0 +1,26 @@
+{% extends "base/base.html" %}
+
+{% block title %}SlopeLog — Covered ski areas{% endblock %}
+
+{% block content %}
+<div class="container px-3 px-md-4 py-4">
+    <h1 class="h3 mb-2">Covered ski areas</h1>
+    <p class="text-muted">Days that start in one of these areas get a ski area and area completeness.</p>
+
+    {% for country, areas in countries %}
+    <section class="mb-4">
+        <h2 class="h5">{{ country }}</h2>
+        <ul class="list-group">
+            {% for area in areas %}
+            <li class="list-group-item d-flex justify-content-between gap-3">
+                <span>{{ area.name }}</span>
+                <span class="text-muted text-nowrap">{{ area.lift_count }} lift{{ area.lift_count|pluralize }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% empty %}
+    <p>No ski areas yet.</p>
+    {% endfor %}
+</div>
+{% endblock %}
