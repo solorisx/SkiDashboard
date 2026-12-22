@@ -1,4 +1,5 @@
 {% extends 'base/base.html' %}
+{% load sl_format %}
 
 {% block title %}Premium Membership — SlopeLog{% endblock %}
 
@@ -17,7 +18,7 @@
                         <span class="badge bg-warning text-dark ms-2">{{ premium_plan|title }}</span>
                     {% endif %}
                     {% if premium_expires_at %}
-                        &mdash; valid until <strong>{{ premium_expires_at|date:"F j, Y" }}</strong>.
+                        &mdash; valid until <strong>{{ premium_expires_at|sl_date }}</strong>.
                     {% endif %}
                     {% if premium_payment_source %}
                         <span class="badge bg-secondary ms-2">{{ premium_payment_source|title }}</span>

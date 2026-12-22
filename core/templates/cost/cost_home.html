@@ -1,5 +1,5 @@
 {% extends "base/base.html" %}
-{% load custom_filters %}
+{% load custom_filters sl_format %}
 {% load static %}
 
 {% block pagetitle %}Season Passes{% endblock %}
@@ -85,11 +85,11 @@
                     <span class="metric-label">Avg Cost / Day</span>
                   </div>
                   <div class="metric-item">
-                    <span class="metric-value">{{ p.valid_from|date:"SHORT_DATE_FORMAT" }}</span>
+                    <span class="metric-value">{{ p.valid_from|sl_short_date }}</span>
                     <span class="metric-label">Valid From</span>
                   </div>
                   <div class="metric-item">
-                    <span class="metric-value">{{ p.valid_until|date:"SHORT_DATE_FORMAT" }}</span>
+                    <span class="metric-value">{{ p.valid_until|sl_short_date }}</span>
                     <span class="metric-label">Valid Until</span>
                   </div>
                 </div>

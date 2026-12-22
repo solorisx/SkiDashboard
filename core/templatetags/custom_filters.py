@@ -1,6 +1,8 @@
 from django import template
 import logging
 
+from core.templatetags.sl_format import num
+
 logger = logging.getLogger(__name__)
 register = template.Library()
 
@@ -73,7 +75,7 @@ def format_money(value):
     currency = value.currency
     amount = value.amount
 
-    return f"{currency} {amount:,.2f}"
+    return f"{currency} {num(amount, 2)}"
 
 
 @register.filter

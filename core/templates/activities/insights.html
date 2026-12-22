@@ -1,5 +1,5 @@
 {% extends '../base/base.html' %}
-{% load custom_filters %}
+{% load custom_filters sl_format %}
 {% load l10n %}
 
 {% block pagetitle %} Activity Insights {% endblock %}
@@ -80,7 +80,7 @@
               <i class="bi bi-snow text-primary"></i>
             </div>
           </div>
-          <div class="fs-2 fw-bold text-primary mb-2">{{ overall_stats.total_activities }}</div>
+          <div class="fs-2 fw-bold text-primary mb-2">{{ overall_stats.total_activities|num }}</div>
           <div class="text-muted fw-medium">Total Activities</div>
         </div>
       </div>
@@ -97,7 +97,7 @@
               <i class="bi bi-speedometer text-success"></i>
             </div>
           </div>
-          <div class="fs-2 fw-bold text-success mb-2">{{ overall_stats.total_distance_km }}</div>
+          <div class="fs-2 fw-bold text-success mb-2">{{ overall_stats.total_distance_km|num:1 }}</div>
           <div class="text-muted fw-medium">Total Distance (km)</div>
         </div>
       </div>
@@ -114,7 +114,7 @@
               <i class="bi bi-cable-car text-info"></i>
             </div>
           </div>
-          <div class="fs-2 fw-bold text-info mb-2">{{ overall_stats.total_lift_rides }}</div>
+          <div class="fs-2 fw-bold text-info mb-2">{{ overall_stats.total_lift_rides|num }}</div>
           <div class="text-muted fw-medium">Total Lift Rides</div>
         </div>
       </div>
@@ -131,7 +131,7 @@
               <i class="bi bi-award text-warning"></i>
             </div>
           </div>
-          <div class="fs-2 fw-bold text-warning mb-2">{{ total_badges_count }}</div>
+          <div class="fs-2 fw-bold text-warning mb-2">{{ total_badges_count|num }}</div>
           <div class="text-muted fw-medium">Total Badges</div>
         </div>
       </div>
@@ -198,8 +198,8 @@
               </tr>
               <tr>
                 <td class="ps-0 text-muted">Distance (km)</td>
-                <td class="text-end fw-bold">{{ overall_stats.total_distance_km }}</td>
-                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.total_distance_km }}</td>
+                <td class="text-end fw-bold">{{ overall_stats.total_distance_km|num:1 }}</td>
+                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.total_distance_km|num:1 }}</td>
                 <td class="text-end">
                   {% if overall_stats.total_distance_km > prior_season_stats.total_distance_km %}<span class="text-success">↑</span>
                   {% elif overall_stats.total_distance_km < prior_season_stats.total_distance_km %}<span class="text-danger">↓</span>
@@ -208,8 +208,8 @@
               </tr>
               <tr>
                 <td class="ps-0 text-muted">Descent (m)</td>
-                <td class="text-end fw-bold">{{ overall_stats.total_descent }}</td>
-                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.total_descent }}</td>
+                <td class="text-end fw-bold">{{ overall_stats.total_descent|num }}</td>
+                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.total_descent|num }}</td>
                 <td class="text-end">
                   {% if overall_stats.total_descent > prior_season_stats.total_descent %}<span class="text-success">↑</span>
                   {% elif overall_stats.total_descent < prior_season_stats.total_descent %}<span class="text-danger">↓</span>
@@ -218,8 +218,8 @@
               </tr>
               <tr>
                 <td class="ps-0 text-muted">Lift Rides</td>
-                <td class="text-end fw-bold">{{ overall_stats.total_lift_rides }}</td>
-                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.total_lift_rides }}</td>
+                <td class="text-end fw-bold">{{ overall_stats.total_lift_rides|num }}</td>
+                {% if not is_all_seasons %}<td class="text-end text-muted">{{ prior_season_stats.total_lift_rides|num }}</td>
                 <td class="text-end">
                   {% if overall_stats.total_lift_rides > prior_season_stats.total_lift_rides %}<span class="text-success">↑</span>
                   {% elif overall_stats.total_lift_rides < prior_season_stats.total_lift_rides %}<span class="text-danger">↓</span>
@@ -289,10 +289,10 @@
                           <h3 class="h6 mb-1 fw-bold">{{ activity.name }}</h3>
                           {% load tz %}
                           {% timezone activity.timezone %}
-                          <small class="text-muted">{{ activity.start_time|date:"DATE_FORMAT" }} • {{ activity.ski_area.name }}</small>
+                          <small class="text-muted">{{ activity.start_time|sl_date }} • {{ activity.ski_area.name }}</small>
                           {% endtimezone %}
                         </div>
-                        <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}, {% timezone activity.timezone %}{{ activity.start_time|date:"DATE_FORMAT" }}{% endtimezone %}">
+                        <a href="{% url 'activity_detail' activity.id %}" class="btn btn-sm btn-outline-primary" aria-label="View {{ activity.name }}, {% timezone activity.timezone %}{{ activity.start_time|sl_date }}{% endtimezone %}">
                           <i class="bi bi-eye"></i>
                         </a>
                       </div>
@@ -302,7 +302,7 @@
                           <small class="text-muted">km</small>
                         </div>
                         <div class="col-4 text-center">
-                          <div class="fw-bold text-primary">{{ activity.total_descent|round_to:0 }}</div>
+                          <div class="fw-bold text-primary">{{ activity.total_descent|default_if_none:0|num }}</div>
                           <small class="text-muted">m ↓</small>
                         </div>
                         <div class="col-4 text-center">
@@ -349,11 +349,11 @@
                 </a>
               </div>
               <div class="mb-2">
-                <div class="fs-5 fw-bold">{{ most_vertical_activity.total_descent|round_to:0 }}m</div>
+                <div class="fs-5 fw-bold">{{ most_vertical_activity.total_descent|default_if_none:0|num }}m</div>
                 <div class="text-muted">{{ most_vertical_activity.name }}</div>
                 {% load tz %}
                 {% timezone most_vertical_activity.timezone %}
-                <small class="text-muted">{{ most_vertical_activity.start_time|date:"DATE_FORMAT" }}</small>
+                <small class="text-muted">{{ most_vertical_activity.start_time|sl_date }}</small>
                 {% endtimezone %}
               </div>
             </div>
@@ -378,7 +378,7 @@
                 <div class="text-muted">{{ most_lifts_activity.name }}</div>
                 {% load tz %}
                 {% timezone most_lifts_activity.timezone %}
-                <small class="text-muted">{{ most_lifts_activity.start_time|date:"DATE_FORMAT" }}</small>
+                <small class="text-muted">{{ most_lifts_activity.start_time|sl_date }}</small>
                 {% endtimezone %}
               </div>
             </div>
@@ -835,7 +835,7 @@ document.addEventListener("DOMContentLoaded", function() {
       if (descent > 0) {
         const alpha = (0.25 + Math.min(0.75, (descent / maxDescent) * 0.75)).toFixed(2);
         cell.style.background = `rgba(14,165,233,${alpha})`;
-        cell.title = `${dateStr}: ${descent.toLocaleString()}m`;
+        cell.title = `${dateStr}: ${SlopelogFormat.number(descent)}m`;
       } else {
         cell.style.background = '#dee2e6';
         cell.style.opacity = '0.35';

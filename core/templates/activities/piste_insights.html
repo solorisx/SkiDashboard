@@ -1,5 +1,5 @@
 {% extends '../base/base.html' %}
-{% load custom_filters %}
+{% load custom_filters sl_format %}
 {% load l10n %}
 
 {% block pagetitle %} Piste Ride Insights {% endblock %}
@@ -54,7 +54,7 @@
     <div class="col-12 col-md-3">
       <div class="card border-0 shadow-sm h-100 bg-info bg-opacity-10">
         <div class="card-body text-center p-4">
-          <div class="fs-2 fw-bold text-info mb-2">{{ season_stats.total_piste_rides }}</div>
+          <div class="fs-2 fw-bold text-info mb-2">{{ season_stats.total_piste_rides|num }}</div>
           <div class="text-muted fw-medium">Total Piste Rides</div>
         </div>
       </div>
@@ -70,7 +70,7 @@
     <div class="col-12 col-md-3">
       <div class="card border-0 shadow-sm h-100 bg-primary bg-opacity-10">
         <div class="card-body text-center p-4">
-          <div class="fs-2 fw-bold text-primary mb-2">{% widthratio season_stats.total_distance_skied 1000 1 %}km</div>
+          <div class="fs-2 fw-bold text-primary mb-2">{% widthratio season_stats.total_distance_skied 1000 1 as distance_km %}{{ distance_km|num }}km</div>
           <div class="text-muted fw-medium">Total Distance</div>
         </div>
       </div>
@@ -107,14 +107,14 @@
                           <h3 class="h6 mb-1 fw-bold">{{ ride.piste.name|default:"Unnamed Piste" }}</h3>
                           <small class="text-muted">
                             {{ ride.lap.activity.ski_area.name }} •
-                            {% if ride.length_meters %}{{ ride.length_meters }}m{% endif %}
+                            {% if ride.length_meters %}{{ ride.length_meters|num }}m{% endif %}
                             {% load tz %}
                             {% timezone ride.lap.activity.timezone %}
-                            • {{ ride.timestamp|date:"DATE_FORMAT" }}
+                            • {{ ride.timestamp|sl_date }}
                             {% endtimezone %}
                           </small>
                         </div>
-                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View {{ ride.lap.activity.name }}, {% timezone ride.lap.activity.timezone %}{{ ride.timestamp|date:"DATE_FORMAT" }}{% endtimezone %}">
+                        <a href="{% url 'activity_detail' ride.lap.activity.id %}" class="btn btn-sm btn-outline-info" aria-label="View {{ ride.lap.activity.name }}, {% timezone ride.lap.activity.timezone %}{{ ride.timestamp|sl_date }}{% endtimezone %}">
                           <i class="bi bi-eye"></i>
                         </a>
                       </div>
@@ -158,8 +158,8 @@
                 </a>
               </div>
               <div class="mt-2">
-                <div class="fs-5 fw-bold">{{ most_ridden_piste_ever.piste__name|default:"Unnamed Piste" }} ({{ most_ridden_piste_ever.piste.length|floatformat:0 }}m)</div>
-                <div class="text-muted">{{ most_ridden_piste_ever.ride_count }} rides all-{% if selected_season %}season{% else %}time{% endif %}</div>
+                <div class="fs-5 fw-bold">{{ most_ridden_piste_ever.piste__name|default:"Unnamed Piste" }} ({{ most_ridden_piste_ever.piste.length|num }}m)</div>
+                <div class="text-muted">{{ most_ridden_piste_ever.ride_count|num }} rides all-{% if selected_season %}season{% else %}time{% endif %}</div>
               </div>
             </div>
           </div>
@@ -183,7 +183,7 @@
                 <div class="fs-5 fw-bold">{{ most_distance_piste_ever.piste__name|default:"Unnamed Piste" }}</div>
                 <div class="text-muted">
                   {% widthratio most_distance_piste_ever.total_distance 1000 1 %}km total
-                  ({{ most_distance_piste_ever.ride_count }} rides × {% widthratio most_distance_piste_ever.piste.length 1000 1 %}km)
+                  ({{ most_distance_piste_ever.ride_count|num }} rides × {% widthratio most_distance_piste_ever.piste.length 1000 1 %}km)
                 </div>
               </div>
             </div>
@@ -208,7 +208,7 @@
                 <div class="text-muted">{{ best_single_day_activity.0.name }}</div>
                 {% load tz %}
                 {% timezone best_single_day_activity.0.timezone %}
-                <small class="text-muted">{{ best_single_day_activity.0.start_time|date:"DATE_FORMAT" }}</small>
+                <small class="text-muted">{{ best_single_day_activity.0.start_time|sl_date }}</small>
                 {% endtimezone %}
               </div>
             </div>
@@ -233,7 +233,7 @@
                 <div class="text-muted">{{ most_unique_pistes_day.0.name }}</div>
                 {% load tz %}
                 {% timezone most_unique_pistes_day.0.timezone %}
-                <small class="text-muted">{{ most_unique_pistes_day.0.timestamp|date:"DATE_FORMAT" }}</small>
+                <small class="text-muted">{{ most_unique_pistes_day.0.timestamp|sl_date }}</small>
                 {% endtimezone %}
               </div>
             </div>
@@ -352,7 +352,7 @@
                     {% elif diff_stat.piste__piste_difficulty == 'freeride' %}#ff9800
                     {% else %}#9e9e9e{% endif %};">
                     <div class="card-body text-center p-3">
-                      <div class="fs-4 fw-bold mb-1">{{ diff_stat.count }}</div>
+                      <div class="fs-4 fw-bold mb-1">{{ diff_stat.count|num }}</div>
                       <div class="small text-muted text-capitalize">{{ diff_stat.piste__piste_difficulty|default:"Unknown" }}</div>
                     </div>
                   </div>

@@ -1,5 +1,5 @@
 {% extends '../base/base.html' %}
-{% load custom_filters %}
+{% load custom_filters sl_format %}
 {% load l10n %}
 
 {% block pagetitle %}Trips{% endblock %}
@@ -42,11 +42,10 @@
                 </h2>
                 <small class="text-muted">
                   <i class="bi bi-calendar me-1"></i>
-                  {{ trip.start_date|date:"M j" }}
                   {% if trip.start_date != trip.end_date %}
-                    &ndash; {{ trip.end_date|date:"M j, Y" }}
+                    {{ trip.start_date|sl_day_month }} &ndash; {{ trip.end_date|sl_date }}
                   {% else %}
-                    , {{ trip.start_date|date:"Y" }}
+                    {{ trip.start_date|sl_date }}
                   {% endif %}
                   &middot; {{ trip.duration_days }} day{{ trip.duration_days|pluralize }}
                 </small>
@@ -79,19 +78,19 @@
               </div>
               <div class="col-6">
                 <div class="stats-card bg-info bg-opacity-10 rounded-3 p-3 text-center">
-                  <div class="fs-5 fw-bold text-info mb-0">{{ trip.total_lift_rides }}</div>
+                  <div class="fs-5 fw-bold text-info mb-0">{{ trip.total_lift_rides|num }}</div>
                   <small class="text-muted fw-medium">Lift Rides</small>
                 </div>
               </div>
               <div class="col-6">
                 <div class="stats-card bg-success bg-opacity-10 rounded-3 p-3 text-center">
-                  <div class="fs-5 fw-bold text-success mb-0">{{ trip.total_distance_km }}</div>
+                  <div class="fs-5 fw-bold text-success mb-0">{{ trip.total_distance_km|num:1 }}</div>
                   <small class="text-muted fw-medium">Distance (km)</small>
                 </div>
               </div>
               <div class="col-6">
                 <div class="stats-card bg-warning bg-opacity-10 rounded-3 p-3 text-center">
-                  <div class="fs-5 fw-bold text-warning mb-0">{{ trip.total_descent|round_to:0 }}</div>
+                  <div class="fs-5 fw-bold text-warning mb-0">{{ trip.total_descent|num }}</div>
                   <small class="text-muted fw-medium">Descent (m)</small>
                 </div>
               </div>

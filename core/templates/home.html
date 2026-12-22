@@ -1,5 +1,5 @@
 {% extends "base/base.html" %}
-{% load static custom_filters %}
+{% load static custom_filters sl_format %}
 
 {% block title %}SlopeLog — Dashboard{% endblock %}
 
@@ -39,12 +39,12 @@
         <div class="col">
             <div class="kpi-card">
                 <div class="kpi-label"><i class="bi bi-arrow-down me-1 accent-slope" aria-hidden="true"></i>Descent</div>
-                <div class="kpi-value" id="kpiDescent">{{ total_stats.total_descent|floatformat:0 }}<small class="kpi-unit"> m</small></div>
+                <div class="kpi-value" id="kpiDescent">{{ total_stats.total_descent|num }}<small class="kpi-unit"> m</small></div>
                 {% if prev_stats.total_descent %}
                 <span class="kpi-delta {% if total_stats.total_descent > prev_stats.total_descent %}up{% elif total_stats.total_descent < prev_stats.total_descent %}down{% else %}flat{% endif %}">
                     <i class="bi bi-{% if total_stats.total_descent > prev_stats.total_descent %}arrow-up{% elif total_stats.total_descent < prev_stats.total_descent %}arrow-down{% else %}dash{% endif %}" aria-hidden="true"></i>
                     <span class="visually-hidden">{% if total_stats.total_descent > prev_stats.total_descent %}up{% elif total_stats.total_descent < prev_stats.total_descent %}down{% else %}no change{% endif %} vs last season:</span>
-                    {{ deltas.descent }} m <span aria-hidden="true">vs last season</span>
+                    {{ deltas.descent|num }} m <span aria-hidden="true">vs last season</span>
                 </span>
                 {% endif %}
             </div>
@@ -52,12 +52,12 @@
         <div class="col">
             <div class="kpi-card">
                 <div class="kpi-label"><i class="bi bi-geo-alt me-1 accent-pine" aria-hidden="true"></i>Distance</div>
-                <div class="kpi-value" id="kpiDistance">{{ total_stats.total_distance_km }}<small class="kpi-unit"> km</small></div>
+                <div class="kpi-value" id="kpiDistance">{{ total_stats.total_distance_km|num:1 }}<small class="kpi-unit"> km</small></div>
                 {% if prev_stats.total_distance_km %}
                 <span class="kpi-delta {% if total_stats.total_distance_km > prev_stats.total_distance_km %}up{% elif total_stats.total_distance_km < prev_stats.total_distance_km %}down{% else %}flat{% endif %}">
                     <i class="bi bi-{% if total_stats.total_distance_km > prev_stats.total_distance_km %}arrow-up{% elif total_stats.total_distance_km < prev_stats.total_distance_km %}arrow-down{% else %}dash{% endif %}" aria-hidden="true"></i>
                     <span class="visually-hidden">{% if total_stats.total_distance_km > prev_stats.total_distance_km %}up{% elif total_stats.total_distance_km < prev_stats.total_distance_km %}down{% else %}no change{% endif %} vs last season:</span>
-                    {{ deltas.distance_km }} km <span aria-hidden="true">vs last season</span>
+                    {{ deltas.distance_km|num:1 }} km <span aria-hidden="true">vs last season</span>
                 </span>
                 {% endif %}
             </div>
@@ -65,12 +65,12 @@
         <div class="col">
             <div class="kpi-card">
                 <div class="kpi-label"><i class="bi bi-arrow-up-circle me-1 accent-summit" aria-hidden="true"></i>Lift Rides</div>
-                <div class="kpi-value" id="kpiLifts">{{ total_stats.total_num_lift_rides }}</div>
+                <div class="kpi-value" id="kpiLifts">{{ total_stats.total_num_lift_rides|num }}</div>
                 {% if prev_stats.total_num_lift_rides %}
                 <span class="kpi-delta {% if total_stats.total_num_lift_rides > prev_stats.total_num_lift_rides %}up{% elif total_stats.total_num_lift_rides < prev_stats.total_num_lift_rides %}down{% else %}flat{% endif %}">
                     <i class="bi bi-{% if total_stats.total_num_lift_rides > prev_stats.total_num_lift_rides %}arrow-up{% elif total_stats.total_num_lift_rides < prev_stats.total_num_lift_rides %}arrow-down{% else %}dash{% endif %}" aria-hidden="true"></i>
                     <span class="visually-hidden">{% if total_stats.total_num_lift_rides > prev_stats.total_num_lift_rides %}up{% elif total_stats.total_num_lift_rides < prev_stats.total_num_lift_rides %}down{% else %}no change{% endif %} vs last season:</span>
-                    {{ deltas.lift_rides }} <span aria-hidden="true">vs last season</span>
+                    {{ deltas.lift_rides|num }} <span aria-hidden="true">vs last season</span>
                 </span>
                 {% endif %}
             </div>
@@ -125,7 +125,7 @@
                                 aria-label="Bar chart of descent per week, this season compared with last season"></canvas>
                     </div>
                     <div class="visually-hidden">
-                        <p>Total descent {{ season }}: {{ total_stats.total_descent|floatformat:0 }} m. Season {{ prev_season }}: {{ prev_stats.total_descent|floatformat:0 }} m.</p>
+                        <p>Total descent {{ season }}: {{ total_stats.total_descent|num }} m. Season {{ prev_season }}: {{ prev_stats.total_descent|num }} m.</p>
                         <table id="weeklyDescentTable">
                             <caption>Descent per week in metres</caption>
                             <thead><tr><th scope="col">Week</th><th scope="col">This season</th><th scope="col">Last season</th></tr></thead>
@@ -336,7 +336,7 @@ const areaBreakdown     = {{ area_breakdown|json_js }};
                 legend: { display: false },
                 tooltip: {
                     callbacks: {
-                        label: item => `${item.dataset.label}: ${item.raw.toLocaleString()} m`
+                        label: item => `${item.dataset.label}: ${SlopelogFormat.number(item.raw)} m`
                     }
                 }
             },
@@ -381,7 +381,7 @@ const areaBreakdown     = {{ area_breakdown|json_js }};
                 },
                 tooltip: {
                     callbacks: {
-                        label: item => ` ${item.label}: ${item.raw.toLocaleString()} m`
+                        label: item => ` ${item.label}: ${SlopelogFormat.number(item.raw)} m`
                     }
                 }
             }
