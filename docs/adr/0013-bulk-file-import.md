@@ -1,6 +1,6 @@
 # ADR-0013: Bulk import of activity files
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Milestone:** 2.0 (import)
 - **Issues:** slopelog-planning #263, #139
