@@ -407,22 +407,22 @@ class DrainTests(QuotaTestMixin, TestCase):
 
     def test_one_import_per_run_and_requeue_with_countdown(self):
         delay, requeue, _ = self.run_drain([10, 11, 12])
-        delay.assert_called_once_with(1, 10, False)
+        delay.assert_called_once_with(1, 10, False, track=True)
         requeue.assert_called_once_with(args=(1, [11, 12], False), countdown=60)
         self.assertLess(requeue.call_args.kwargs["countdown"], 3600)
 
     def test_last_id_does_not_requeue(self):
         delay, requeue, _ = self.run_drain([10])
-        delay.assert_called_once_with(1, 10, False)
+        delay.assert_called_once_with(1, 10, False, track=True)
         requeue.assert_not_called()
 
     def test_skips_leading_existing_ids_unless_updating(self):
         delay, requeue, _ = self.run_drain([10, 11, 12], existing={10})
-        delay.assert_called_once_with(1, 11, False)
+        delay.assert_called_once_with(1, 11, False, track=True)
         requeue.assert_called_once_with(args=(1, [12], False), countdown=60)
 
         delay, requeue, lookup = self.run_drain([10, 11], update=True, existing={10})
-        delay.assert_called_once_with(1, 10, True)
+        delay.assert_called_once_with(1, 10, True, track=True)
         lookup.assert_not_called()
 
     def test_all_existing_ids_end_the_chain(self):

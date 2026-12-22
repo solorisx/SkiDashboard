@@ -87,7 +87,7 @@ class DeleteTests(TestCase):
                 mock.patch.object(drain_strava_sync_task, "apply_async"),
             ):
                 drain_strava_sync_task(self.user.id, [42, 43], update)
-            sync_task.delay.assert_called_once_with(self.user.id, 43, update)
+            sync_task.delay.assert_called_once_with(self.user.id, 43, update, track=True)
 
     def test_another_users_deletion_does_not_hide_the_id(self):
         other = User.objects.create_user("b", "b@example.com")
