@@ -1,6 +1,8 @@
 import logging
 import threading
 
+from allauth.account.signals import user_signed_up
+from allauth.socialaccount.signals import social_account_added
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
@@ -8,6 +10,7 @@ from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 
 from .badges import schedule_account_deletion, schedule_badge_refresh
+from .first_import import queue_first_import
 from .models import Activity, LiftRide, PisteRide
 from .utils import completeness_cache
 
@@ -89,3 +92,16 @@ def invalidate_completeness_cache_on_ride_change(sender, instance, **kwargs):
     Invalidate the user's completeness caches when a lift or piste ride is added, modified or deleted.
     """
     completeness_cache.bump(instance.lap.activity.user_id)
+
+
+@receiver(social_account_added)
+def import_history_on_strava_connect(sender, request, sociallogin, **kwargs):
+    if sociallogin.account.provider == "strava":
+        queue_first_import(sociallogin.user)
+
+
+@receiver(user_signed_up)
+def import_history_on_strava_signup(sender, request, user, sociallogin=None, **kwargs):
+    # Email signups send no sociallogin
+    if sociallogin is not None and sociallogin.account.provider == "strava":
+        queue_first_import(user)

@@ -98,7 +98,7 @@ class ScheduledStravaSyncTests(TestCase):
 
     def test_enabled_queues_users_and_records_status(self):
         result, queue = self.run_sync()
-        queue.assert_called_once_with(args=(self.user.id,), countdown=0)
+        queue.assert_called_once_with(args=(self.user.id,), kwargs={"scheduled": True}, countdown=0)
         self.assertIsNotNone(self.row.last_run_at)
         self.assertIsNotNone(self.row.last_success_at)
         self.assertEqual(self.row.last_users_queued, 1)

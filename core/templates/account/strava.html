@@ -126,8 +126,9 @@
         </div>
         {% endif %}
 
+        {% url 'home' as home_url %}
         <a class="btn btn-primary fw-bold"
-           href="{% provider_login_url 'strava' process='connect' next=request.path %}">
+           href="{% provider_login_url 'strava' process='connect' next=home_url %}">
           {% trans "Connect Strava" %}
         </a>
       {% endif %}
