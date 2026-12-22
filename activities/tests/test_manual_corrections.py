@@ -11,7 +11,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
-from activities.activity_parser import sync_strava_activity
+from activities.activity_parser import ActivityParser, sync_strava_activity
 from activities.batch import parse_strava_activity
 from activities.ingest.track import track_to_streams
 from activities.models import Activity, LiftRide, PisteRide
@@ -43,7 +43,7 @@ class ReprocessProtectionTests(StravaSplitTestCase):
         return (
             activity.name,
             activity.version,
-            activity.manually_modified,
+            (activity.manually_modified, activity.strava_description_updated),
             list(activity.laps.order_by("id").values_list("id", flat=True)),
             list(LiftRide.objects.filter(lap__activity=activity).order_by("id").values_list("id", flat=True)),
         )
@@ -51,7 +51,9 @@ class ReprocessProtectionTests(StravaSplitTestCase):
     def manual_activity(self):
         activity = self.sync()
         LiftRide.objects.filter(lap__activity=activity).first().delete()
-        Activity.objects.filter(pk=activity.pk).update(manually_modified=True, name="Mine")
+        Activity.objects.filter(pk=activity.pk).update(
+            manually_modified=True, strava_description_updated=True, name="Mine"
+        )
         activity.refresh_from_db()
         return activity
 
@@ -63,6 +65,7 @@ class ReprocessProtectionTests(StravaSplitTestCase):
 
         self.assertEqual(result.pk, activity.pk)
         self.assertEqual(self.snapshot(result), before)
+        self.assertEqual((result.manually_modified, result.strava_description_updated), (True, True))
         for loader in self.loaders:
             loader.assert_not_called()
 
@@ -72,11 +75,49 @@ class ReprocessProtectionTests(StravaSplitTestCase):
 
         result = self.sync(update=True, force=True)
 
-        _, _, _, new_lap_ids, new_ride_ids = self.snapshot(result)
+        _, version, flags, new_lap_ids, new_ride_ids = self.snapshot(result)
+        self.assertEqual(flags, (False, False))
+        self.assertEqual(version, activity.version + 1)
         self.assertTrue(new_lap_ids)
         self.assertFalse(set(new_lap_ids) & set(lap_ids))
         self.assertEqual(len(new_ride_ids), len(ride_ids) + 1)  # the deleted ride is back
         self.assertEqual(result.name, "Mine")
+
+    def test_failed_forced_update_keeps_the_corrections(self):
+        activity = self.manual_activity()
+        before = self.snapshot(activity)
+
+        with (
+            mock.patch.object(ActivityParser, "_finalize_activity_processing", side_effect=RuntimeError("boom")),
+            self.assertRaises(RuntimeError),
+            self.assertLogs("core", "ERROR"),
+        ):
+            self.sync(update=True, force=True)
+
+        activity.refresh_from_db()
+        self.assertEqual(self.snapshot(activity), before)
+
+    def test_page_after_a_forced_update_and_a_new_edit(self):
+        UserProfile.objects.update_or_create(
+            user=self.user, defaults={"profile_confirmed": True, "opt_in_strava_write": True}
+        )
+        self.client.force_login(self.user)
+        activity = self.manual_activity()
+        with mock.patch.object(ActivityParser, "update_strava_description"):
+            self.sync(update=True, force=True)
+
+        def page():
+            return self.client.get(reverse("activity_detail", args=[activity.pk])).content.decode()
+
+        html = page()
+        self.assertIn('data-confirm="Are you sure you want to reprocess this activity?"', html)
+        self.assertNotIn('id="updateStravaBtn"', html)
+
+        ride = LiftRide.objects.filter(lap__activity=activity).first()
+        self.assertEqual(self.client.delete(reverse("lift_ride_api", args=[ride.pk])).status_code, 204)
+        html = page()
+        self.assertIn("Your manual lift and piste edits will be replaced.", html)
+        self.assertIn('id="updateStravaBtn"', html)
 
     def test_new_import_takes_the_strava_name_and_a_reprocess_keeps_a_rename(self):
         activity = self.sync()

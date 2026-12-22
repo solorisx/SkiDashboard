@@ -156,7 +156,9 @@ class ProcessTrackTests(TestCase):
 
     def test_manually_modified(self):
         activity = process_track(self.user, make_track())
-        Activity.objects.filter(pk=activity.pk).update(manually_modified=True)
+        Activity.objects.filter(pk=activity.pk).update(
+            manually_modified=True, strava_description_updated=True, name="Mine"
+        )
         lap_ids = list(Lap.objects.values_list("id", flat=True))
         self.reset_mocks()
 
@@ -165,9 +167,13 @@ class ProcessTrackTests(TestCase):
         self.assertEqual(result.version, 1)
         self.assertEqual(list(Lap.objects.values_list("id", flat=True)), lap_ids)
         self.badges.assert_not_called()
+        result.refresh_from_db()
+        self.assertEqual((result.manually_modified, result.strava_description_updated), (True, True))
 
         result = process_track(self.user, make_track(), activity=activity, force=True)
-        self.assertEqual(result.version, 2)
+        result.refresh_from_db()
+        self.assertEqual((result.version, result.name), (2, "Mine"))
+        self.assertEqual((result.manually_modified, result.strava_description_updated), (False, False))
 
     def test_invalid_track(self):
         one_point = make_track()
