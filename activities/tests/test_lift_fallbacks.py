@@ -172,6 +172,25 @@ class NodeFallbackTests(FallbackTestCase):
         found = self.parser.get_aerialways(point(BOTTOM), point(TOP))
         self.assertEqual([(lift.name, uphill) for lift, uphill in found], [("bare", True)])
 
+    def test_lift_near_one_end_only_is_not_ridden(self):
+        self.bare_lift("passing", (-1000, 0), (50, 0), (1000, 0))
+
+        self.assertEqual(self.parser.get_aerialways(point(BOTTOM), point(TOP)), [])
+        self.assertEqual(self.parser.get_aerialways(point(TOP), point(BOTTOM)), [])
+
+    def test_climb_on_foot_past_a_tower_has_no_lift(self):
+        self.bare_lift("passing", (-1000, 0), (50, 0), (1000, 0))
+
+        laps = self.lift_rides(track((0, 0, 1500), (0, 1000, 1900), (0, 0, 1500)))
+
+        self.assertEqual(laps, [[]])
+
+    def test_nearest_lift_that_reaches_the_other_end_wins(self):
+        self.bare_lift("passing", (-1000, 0), (10, 0), (1000, 0))
+        self.bare_lift("ridden", (60, 0), (60, 1000))
+
+        self.assertEqual([lift.name for lift, _ in self.parser.get_aerialways(point(BOTTOM), point(TOP))], ["ridden"])
+
 
 class StationFallbackTests(FallbackTestCase):
     """One end of the ride has stations nearby, the other has none within 250 m."""
@@ -184,6 +203,13 @@ class StationFallbackTests(FallbackTestCase):
 
         self.assertEqual(self.found(BOTTOM, (0, 1400)), [])
         self.assertEqual(self.found((0, 1400), BOTTOM), [])
+
+    def test_lift_passing_the_end_without_stations_is_ignored(self):
+        self.lift("lift")
+        self.bare_lift("passing", (-1000, 1500), (50, 1500), (1000, 1500))
+
+        self.assertEqual(self.found(BOTTOM, (0, 1500)), [])
+        self.assertEqual(self.found((0, 1500), BOTTOM), [])
 
     def test_lift_with_a_node_near_the_other_end_is_found(self):
         self.lift("lift", via=[(0, 500)])

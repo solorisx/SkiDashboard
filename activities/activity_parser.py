@@ -533,15 +533,15 @@ class ActivityParser:
         return closest_aerialways
 
     @staticmethod
-    def _with_node_distance(aerialways: QuerySet, point: Point) -> QuerySet:
-        """Annotate aerialways with ``distance``, the metres from a point to the nearest node of their line."""
+    def _with_node_distance(aerialways: QuerySet, point: Point, name: str = "distance") -> QuerySet:
+        """Annotate aerialways with ``name``, the metres from a point to the nearest node of their line."""
         nearest_node_distance = (
             Node.objects.filter(waynode__way__aerialway=OuterRef("pk"))
             .annotate(distance=Distance("geom", point))
             .order_by("distance")
             .values("distance")[:1]
         )
-        return aerialways.annotate(distance=Subquery(nearest_node_distance))
+        return aerialways.annotate(**{name: Subquery(nearest_node_distance)})
 
     def get_closest_stations(
         self, point: Point, max_distance: int = 250, bottom_only: bool = False, top_only: bool = False
@@ -990,12 +990,18 @@ class ActivityParser:
                     .first()
                 )
 
-        # An end without a station: a lift whose line passes there. Closer, as all nodes count, including towers.
+        # An end without a station: a lift whose line passes there and also reaches the other end.
+        # Closer, as all nodes count, including towers.
         # Not at an end with stations: their lifts were rejected above for being too far from the other end
-        for stations, point in ((start_stations, start), (end_stations, end)):
+        for stations, point, other_end in ((start_stations, start, end), (end_stations, end, start)):
             if not stations and not lift:
                 logger.debug("No valid stations found, trying to find aerialway with all nodes")
-                lift = self.get_closest_aerialway(point, max_distance=100, use_nodes=True)
+                aerialways = self.get_closest_aerialways(point, max_distance=100, use_nodes=True)
+                lift = (
+                    self._with_node_distance(aerialways, other_end, name="other_distance")
+                    .filter(other_distance__lte=self.config.DEFAULT_MAX_DISTANCE)
+                    .first()
+                )
 
         logger.debug(lift)
         return lift
