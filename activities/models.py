@@ -256,6 +256,29 @@ class PisteRide(models.Model):
     timestamp = models.DateTimeField()
 
 
+class RideCorrection(models.Model):
+    """One manual ride edit, kept for parser analysis and never re-applied (ADR-0011)."""
+
+    class Kind(models.TextChoices):
+        LIFT_ADD = "lift_add", "Lift ride added"
+        LIFT_DELETE = "lift_delete", "Lift ride deleted"
+        LIFT_EDIT = "lift_edit", "Lift ride edited"
+        PISTE_DELETE = "piste_delete", "Piste ride deleted"
+
+    activity = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name="corrections")
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    # Not a foreign key: a re-parse deletes the ride
+    ride_id = models.PositiveBigIntegerField()
+    before = models.JSONField(null=True)
+    after = models.JSONField(null=True)
+    activity_version = models.PositiveIntegerField()
+    parsed_on = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    def __str__(self):
+        return f"{self.kind} on activity {self.activity_id}"
+
+
 class Badge(models.Model):
     RARITY_CHOICES = [
         ("bronze", "Bronze"),

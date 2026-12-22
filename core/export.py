@@ -22,6 +22,7 @@ from activities.models import (
     Lap,
     LiftRide,
     PisteRide,
+    RideCorrection,
     Trip,
     UploadedFile,
 )
@@ -126,6 +127,10 @@ def _activity(activity):
             for b in activity.badges.all()
         ],
         "laps": [_lap(lap) for lap in activity.laps.all()],
+        "corrections": [
+            {"kind": c.kind, "created_at": _time(c.created_at), "before": c.before, "after": c.after}
+            for c in activity.corrections.all()
+        ],
     }
 
 
@@ -153,6 +158,7 @@ def _activities(user):
             Prefetch("laps", laps),
             Prefetch("sources", ActivitySource.objects.filter(user=user).order_by("pk")),
             Prefetch("badges", ActivityBadge.objects.select_related("badge").order_by("pk")),
+            Prefetch("corrections", RideCorrection.objects.order_by("created_at", "pk")),
         )
         .order_by("start_time", "pk")
     )
