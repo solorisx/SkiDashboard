@@ -1,3 +1,13 @@
+# --- Client build: Node exists only in this stage ---
+FROM node:24-slim AS client
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json web/.npmrc ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY api/schema/v1.json /src/api/schema/v1.json
+COPY static/css/design-tokens.css /src/static/css/design-tokens.css
+COPY web/ ./
+RUN node scripts/generate.mjs && node_modules/.bin/vite build --config vite.config.ts
+
 # Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
 FROM python:3.11-slim-trixie
 
@@ -24,6 +34,8 @@ RUN pip install --upgrade pip \
 
 # Copy project
 COPY . .
+COPY --from=client /src/static/app/ /app/static/app/
+RUN python3 -m whitenoise.compress -q static/app/assets
 
 # make sure the logs directory exists
 RUN mkdir -p /app/core/logs

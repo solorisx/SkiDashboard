@@ -339,6 +339,8 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 # Optional (recommended):
 WHITENOISE_KEEP_ONLY_HASHED_FILES = True
+# Client build (static/app/assets/): the file names contain a content hash, so browsers may keep them for good
+WHITENOISE_IMMUTABLE_FILE_TEST = r"^/static/app/assets/"
 
 
 # Add project-level "static" directory
