@@ -4,6 +4,7 @@ from datetime import timedelta
 from functools import wraps
 
 from allauth.socialaccount.models import SocialAccount
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.http import Http404
@@ -90,11 +91,8 @@ def get_current_season_label(user):
 
 def filter_seasons_for_user(seasons, user):
     """Return only seasons the user may view. Free users see current season only."""
-    try:
-        if user.userprofile.is_premium_active():
-            return seasons
-    except Exception:
-        pass
+    if is_premium_user(user):
+        return seasons
     current = get_current_season_label(user)
     return [s for s in seasons if s == current]
 
@@ -104,14 +102,9 @@ def premium_required(view_func):
 
     @wraps(view_func)
     def wrapped(request, *args, **kwargs):
-        if request.user.is_authenticated:
-            try:
-                is_premium = request.user.userprofile.is_premium_active()
-            except Exception:
-                is_premium = False
-            if not is_premium:
-                messages.warning(request, "This feature requires a Premium membership.")
-                return redirect("premium_info")
+        if request.user.is_authenticated and not is_premium_user(request.user):
+            messages.warning(request, "This feature requires a Premium membership.")
+            return redirect("premium_info")
         return view_func(request, *args, **kwargs)
 
     return wrapped
@@ -121,7 +114,13 @@ _SEASON_RE = re.compile(r"^(\d{4})-(\d{4})$")
 
 
 def is_premium_user(user):
-    """True if the user has an active premium membership. Fails closed when there is no profile."""
+    """True if the user may use premium features.
+
+    With PREMIUM_ENABLED off that is every signed-in user. Otherwise it takes an active membership,
+    and fails closed when there is no profile.
+    """
+    if not settings.PREMIUM_ENABLED:
+        return bool(user.is_authenticated)
     try:
         return bool(user.userprofile.is_premium_active())
     except Exception:

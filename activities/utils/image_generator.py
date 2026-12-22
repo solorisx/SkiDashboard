@@ -10,6 +10,7 @@ import matplotlib
 
 matplotlib.use("Agg")  # Use non-interactive backend
 import matplotlib.pyplot as plt
+from django.conf import settings
 from django.contrib.gis.geos import LineString
 from osm.geodesy import line_length_m
 
@@ -839,7 +840,8 @@ def create_season_share_image(
     draw.rectangle([(0, footer_y - 1), (IMAGE_WIDTH, IMAGE_HEIGHT)], fill=hex_to_rgb("#070c17"))
     draw.line([(0, footer_y - 1), (IMAGE_WIDTH, footer_y - 1)], fill=ACCENT, width=2)
     draw.text((CX, footer_y + 12), "slopelog.com", fill=ACCENT, anchor="mt", font=f_branding)
-    draw.text((CX, footer_y + 54), "✦  Premium Season Summary  ✦", fill=MUTED, anchor="mt", font=f_tiny)
+    summary_label = "Premium Season Summary" if settings.PREMIUM_ENABLED else "Season Summary"
+    draw.text((CX, footer_y + 54), f"✦  {summary_label}  ✦", fill=MUTED, anchor="mt", font=f_tiny)
 
     return img
 

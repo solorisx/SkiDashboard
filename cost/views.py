@@ -13,7 +13,7 @@ from osm.models import SkiAreaNetwork
 from activities.models import Activity
 from activities.utils.seasons import get_season_dates
 from django.db.models.functions import Round
-from core.premium import premium_required
+from core.premium import is_premium_user, premium_required
 from django.views.decorators.http import require_POST
 
 logger = logging.getLogger(__name__)
@@ -78,10 +78,7 @@ class SeasonPassAPI(LoginRequiredMixin, View):
     """
 
     def _check_premium(self, request):
-        try:
-            if not request.user.userprofile.is_premium_active():
-                return JsonResponse({"error": "Season pass tracking requires a Premium membership."}, status=403)
-        except Exception:
+        if not is_premium_user(request.user):
             return JsonResponse({"error": "Season pass tracking requires a Premium membership."}, status=403)
         return None
 

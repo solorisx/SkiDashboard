@@ -6,7 +6,7 @@ from unittest import mock
 from allauth.account.adapter import DefaultAccountAdapter
 from anymail.exceptions import AnymailAPIError, AnymailRecipientsRefused
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.account_adapter import AsyncEmailAccountAdapter
@@ -113,6 +113,7 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
         self.assertEqual(warning.count("(550,"), 1)
 
 
+@override_settings(PREMIUM_ENABLED=True)
 class ExpiryReminderLoggingTests(LogAssertionsMixin, TestCase):
     def test_reminders_log_user_id_only(self):
         user = User.objects.create_user("pii-user", email=ADDR)
