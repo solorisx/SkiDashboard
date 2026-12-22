@@ -234,9 +234,77 @@ python3 manage.py migrate
 ### Reprocess Activities
 
 ```bash
-python3 manage.py reprocess --all     # Reprocess all activities
-python3 manage.py reprocess <id>      # Reprocess specific activity
+python3 manage.py reprocess <user_id>              # Re-sync all of a user's activities from Strava
+python3 manage.py reprocess <user_id> --segments   # Only recalculate their piste segments
 ```
+
+### Compare Parser Results (`compare_parse`)
+
+Re-runs the parser on stored activities, always rolls back, and writes `<output>.csv` and `<output>.json` with the
+reference figure, the new figure and the delta per activity.
+
+```bash
+python3 manage.py compare_parse <output> [--user ID] [--since YYYY-MM-DD] [--source strava|upload] \
+    [--limit N] [--baseline earlier.csv]
+```
+
+- The reference is what is stored now or, with `--baseline`, the new figures of an earlier run.
+- Only activities with a stored file can be re-run: Strava streams are not kept, so a Strava day without an
+  attached file is `skipped` / `strava_no_local_track`. Manually modified days are skipped too.
+- Attached files have no device laps, so read `track` = `upload` and `attached_file` separately (`by_track`).
+- Stored figures come from mixed parser versions. Comparing runs (below) separates the effect of new OSM data from
+  that of parser changes.
+- The CSV holds activity ids and lift names, which show where someone skied. It stays on your machine: the output
+  path must be outside the project.
+
+#### Running it on a copy of the production database
+
+A dump holds personal data and Strava tokens. Work in a **fresh clone** of the repository (`pgdata/` lives inside
+it, so deleting the clone later removes the data), with your usual dev stack stopped.
+
+1. Create `.env` with local values only: `DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `DATABASE_USER=django`,
+   `DATABASE_PASSWORD` (same as `POSTGRES_PASSWORD`), `DATABASE_HOST=db`, `DATABASE_PORT=5432`,
+   `DATABASE_NAME=compare`, `REDIS_URL=redis://redis:6379/0`. **No `SMTP_*` or `MAILGUN_*`**, no Strava
+   credentials. Never start `beat` or `web`, so do not run a plain `docker compose up`.
+2. Restore the `pg_dump` (custom format; use `psql` instead for a plain SQL dump):
+   ```bash
+   docker compose up -d db redis
+   docker compose exec db createdb -U django compare
+   docker compose exec -T db pg_restore --no-owner --no-privileges -U django -d compare < /path/to/prod.dump
+   ```
+3. Scrub it before running anything else: delete Strava tokens and secrets, and turn sync off.
+   ```bash
+   docker compose exec -T db psql -v ON_ERROR_STOP=1 -U django -d compare <<'SQL'
+   DELETE FROM socialaccount_socialtoken;
+   UPDATE socialaccount_socialapp SET secret = '';
+   UPDATE activities_stravasyncsettings SET enable_scheduled_sync = false, enable_webhook_sync = false,
+       webhook_verify_token = '', webhook_signing_secret = '';
+   DELETE FROM django_session;
+   TRUNCATE django_cache_table;
+   SQL
+   docker compose run --rm web python3 manage.py migrate
+   ```
+4. Run A, the current parser on the OSM data in the dump. The output directory is mounted from outside the clone:
+   ```bash
+   mkdir -m 700 ~/slopelog-compare
+   compare() { docker compose run --rm --user "$(id -u):$(id -g)" -v "$HOME/slopelog-compare:/compare" web \
+       python3 manage.py compare_parse "$@"; }
+   compare /compare/A
+   ```
+5. Import current OSM data. `refresh_piste_geometry` queues work for the worker: wait until its log is quiet.
+   ```bash
+   docker compose up -d worker
+   docker compose run --rm web python3 manage.py download_osm
+   docker compose run --rm web python3 manage.py parse planet_pistes-osmium.osm
+   docker compose run --rm web python3 manage.py recompute_piste_lengths
+   docker compose run --rm web python3 manage.py refresh_piste_geometry
+   docker compose logs -f worker
+   ```
+6. Run B, the effect of the new OSM data: `compare /compare/B --baseline /compare/A.csv`
+7. After the parser changes are merged, update the clone, rebuild (`docker compose build`), migrate, and run C,
+   the effect of those changes: `compare /compare/C --baseline /compare/B.csv`
+8. Delete everything: `docker compose down -v`, then the clone (including `pgdata/`, which may need `sudo`),
+   the dump file and `~/slopelog-compare`. Share only aggregate figures, never the CSV.
 
 ### Download OSM Data
 
