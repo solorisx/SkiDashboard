@@ -1256,8 +1256,9 @@ class ActivityParser:
                     user=user,
                     provider=ActivitySource.Provider.STRAVA,
                     external_id=str(activity_id),
-                    activity__strava_id__isnull=True,
                 )
+                # Attached: the id is not the holding activity's own, whether that came from a file or from Strava
+                .exclude(activity__strava_id=activity_id)
                 .select_related("activity")
                 .first()
             )
