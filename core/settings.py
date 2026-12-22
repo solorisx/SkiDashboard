@@ -473,7 +473,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "activities.tasks.scheduled_strava_sync",
         "schedule": float(STRAVA_SYNC_TICK_SECONDS),
     },
+    # Wednesdays; OSM_WEEKLY_IMPORT_ENABLED switches the run off without restarting beat
+    "osm-weekly-import": {
+        "task": "osm.tasks.weekly_osm_import_task",
+        "schedule": crontab(minute=40, hour=2, day_of_week=3),
+    },
 }
+
+OSM_WEEKLY_IMPORT_ENABLED = os.getenv("OSM_WEEKLY_IMPORT_ENABLED", "true").lower() == "true"
 
 # --- Premium / Free Tier ---
 FREE_TIER_MAX_SYNC_DAYS = int(os.getenv("FREE_TIER_MAX_SYNC_DAYS", 365))

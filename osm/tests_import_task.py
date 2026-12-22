@@ -1,15 +1,18 @@
 """The OSM import task: single run, time limits, status for the staff page and follow-ups."""
 
 import contextlib
+import inspect
 import tempfile
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 from billiard.exceptions import SoftTimeLimitExceeded
+from celery import current_app
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -72,8 +75,8 @@ class ImportTaskTests(TestCase):
         self.assertIsNone(cache.get(tasks.OSM_IMPORT_LOCK_KEY))
 
     def test_time_limits(self):
-        self.assertEqual(tasks.parse_osm_file_task.soft_time_limit, 5 * 3600)
-        self.assertEqual(tasks.parse_osm_file_task.time_limit, 5 * 3600 + 600)
+        self.assertEqual(tasks.parse_osm_file_task.soft_time_limit, 2 * 3600)
+        self.assertEqual(tasks.parse_osm_file_task.time_limit, 2 * 3600 + 600)
         self.assertEqual(import_status.LOCK_SECONDS, tasks.parse_osm_file_task.time_limit + 600)
         self.assertEqual(tasks.osm_import_followups_task.time_limit, 3600)
 
@@ -238,6 +241,36 @@ class ImportTaskTests(TestCase):
             self.assertIsNone(import_status.last_success())
 
 
+class WeeklyImportTests(SimpleTestCase):
+    def run_weekly(self):
+        with mock.patch.object(tasks.parse_osm_file_task, "delay") as delay:
+            tasks.weekly_osm_import_task()
+        return delay
+
+    def test_is_scheduled_on_wednesdays(self):
+        entry = settings.CELERY_BEAT_SCHEDULE["osm-weekly-import"]
+
+        self.assertEqual(entry["task"], "osm.tasks.weekly_osm_import_task")
+        self.assertIn(entry["task"], current_app.tasks)
+        self.assertNotIn("args", entry)
+        schedule = entry["schedule"]
+        self.assertEqual((schedule.day_of_week, schedule.hour, schedule.minute), ({3}, {2}, {40}))
+
+    @override_settings(OSM_WEEKLY_IMPORT_ENABLED=True)
+    def test_enabled_queues_a_full_import_of_a_changed_file(self):
+        delay = self.run_weekly()
+
+        delay.assert_called_once_with("planet_pistes-osmium.osm", [True, True, True, True], only_if_changed=True)
+        inspect.signature(tasks.parse_osm_file_task.run).bind(*delay.call_args.args, **delay.call_args.kwargs)
+
+    @override_settings(OSM_WEEKLY_IMPORT_ENABLED=False)
+    def test_disabled_queues_nothing(self):
+        with self.assertLogs("osm.tasks", "INFO"):
+            delay = self.run_weekly()
+
+        delay.assert_not_called()
+
+
 class ParserProgressTests(TestCase):
     def test_progress_reports_each_batch_per_kind(self):
         calls = []
@@ -326,6 +359,11 @@ class StaffPageTests(TestCase):
         self.assertContains(response, "Last successful run")
         self.assertContains(response, "nodes: 10")
         self.assertNotContains(response, "Ways last verified")
+
+    def test_shows_the_weekly_schedule_and_whether_it_is_on(self):
+        for enabled, state in ((True, "on"), (False, "off")):
+            with self.subTest(enabled=enabled), override_settings(OSM_WEEKLY_IMPORT_ENABLED=enabled):
+                self.assertContains(self.page(), f"Wednesdays 02:40 UTC, {state}")
 
     def test_shows_progress_of_a_running_import(self):
         run = import_status.start()

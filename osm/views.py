@@ -1,6 +1,8 @@
+import calendar
 import json
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
@@ -93,8 +95,17 @@ def sync_osm(request):
             "db_stats": db_stats,
             "import_runs": [("Last run", last_run), ("Last successful run", last_success)],
             "ways_verified_on": ways_verified_on,
+            "weekly_import": _weekly_import_text(),
         },
     )
+
+
+def _weekly_import_text():
+    schedule = settings.CELERY_BEAT_SCHEDULE["osm-weekly-import"]["schedule"]
+    (day,), (hour,), (minute,) = schedule.day_of_week, schedule.hour, schedule.minute
+    # crontab counts days from Sunday = 0, calendar.day_name from Monday = 0
+    state = "on" if settings.OSM_WEEKLY_IMPORT_ENABLED else "off"
+    return f"{calendar.day_name[(day - 1) % 7]}s {hour:02d}:{minute:02d} UTC, {state}"
 
 
 @staff_member_required
