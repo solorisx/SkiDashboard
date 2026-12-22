@@ -19,6 +19,7 @@ urlpatterns = [
     path("skiarea/<int:ski_area_id>/<str:season>", views.ski_area_completeness_detail, name="skiarea_detail_season"),
     path("sync_strava_all/", views.sync_strava_all, name="sync_strava_all"),
     path("sync_strava/", views.sync_strava, name="sync_strava"),
+    path("sync/status/", views.sync_status, name="sync_status"),
     path("reprocess_all/", views.sync_reprocess_all, name="reprocess_all"),
     path("reset_all", views.reset_all, name="reset_all"),
     path("liftrides", views.lift_ride_list_season, name="lift_ride_list"),

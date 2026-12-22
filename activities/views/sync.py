@@ -6,12 +6,14 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.db import transaction
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
+from core.models import UserProfile
 from core.ratelimit import hit, refund, wait_text
 
+from .. import sync_status as sync_state
 from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
 from ..models import Activity, ActivitySource, IgnoredSource
@@ -128,8 +130,21 @@ def sync_strava(request):
         logger.error(f"Failed to queue Strava sync for user {request.user.id}: {e}", exc_info=True)
         messages.error(request, "Could not start the Strava sync. Please try again later.")
         return redirect("home")
+    sync_state.start(request.user.id, sync_state.QUEUED)
     messages.success(request, "Strava sync started. New activities will appear in a few minutes.")
     return redirect("home")
+
+
+@login_required
+@require_GET
+def sync_status(request):
+    """The state of the current user's Strava sync, as JSON."""
+    data = dict(sync_state.get(request.user.id))
+    last_synced = UserProfile.objects.filter(user=request.user).values_list("last_strava_sync", flat=True).first()
+    data["last_synced"] = last_synced.isoformat() if last_synced else None
+    response = JsonResponse(data)
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @login_required

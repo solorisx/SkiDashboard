@@ -1,0 +1,123 @@
+"""Per-user state of the current Strava sync, for display only.
+
+One cache entry per user. The database cache may cull it, so the state is best effort;
+``UserProfile.last_strava_sync`` is the persistent part. Writes never raise: showing progress must not break a sync.
+Exception text is never stored.
+"""
+
+import logging
+from datetime import timedelta
+
+from django.core.cache import cache
+from django.db import transaction
+from django.utils import timezone
+
+from .sources import lock_user_imports
+
+logger = logging.getLogger(__name__)
+
+# "zz-" keys sort last, so the database cache culls them last (see core/ratelimit.py)
+KEY_PREFIX = "zz-sync"
+TIMEOUT = 7 * 24 * 3600
+
+IDLE = "idle"
+QUEUED = "queued"
+LISTING = "listing"
+IMPORTING = "importing"
+WAITING = "waiting"
+DONE = "done"
+FAILED = "failed"
+
+NOT_CONNECTED = "not_connected"
+RECONNECT = "reconnect"
+STRAVA_ERROR = "strava_error"
+
+
+def key(user_id):
+    return f"{KEY_PREFIX}:{user_id}"
+
+
+def _entry(state=IDLE):
+    return {
+        "state": state,
+        "total": 0,
+        "ok": 0,
+        "failed": 0,
+        "skipped": {"not_ski": 0, "deleted": 0, "already_imported": 0},
+        "reason": None,
+        "resume_at": None,
+    }
+
+
+def get(user_id):
+    try:
+        entry = cache.get(key(user_id))
+    except Exception as exc:
+        logger.warning(f"Could not read the sync state of user {user_id}: {type(exc).__name__}")
+        entry = None
+    return entry or _entry()
+
+
+def _write(user_id, change):
+    """Apply ``change(entry or None)`` under the user's import lock and store the entry it returns, if any."""
+    try:
+        with transaction.atomic():
+            lock_user_imports(user_id)
+            entry = change(cache.get(key(user_id)))
+            if entry is not None:
+                cache.set(key(user_id), entry, TIMEOUT)
+    except Exception as exc:
+        logger.warning(f"Could not store the sync state of user {user_id}: {type(exc).__name__}")
+
+
+def start(user_id, state):
+    """Begin a new sync in ``state``, dropping the previous one."""
+    _write(user_id, lambda entry: _entry(state))
+
+
+def listed(user_id, total, skipped):
+    """The listing found ``total`` activities to import."""
+
+    def change(entry):
+        entry = _entry(IMPORTING if total else DONE)
+        entry.update(total=total, skipped=dict(skipped))
+        return entry
+
+    _write(user_id, change)
+
+
+def advance(user_id, ok=0, failed=0):
+    """Count finished imports. Ignored unless a listed sync is running, e.g. for leftovers of an earlier one."""
+
+    def change(entry):
+        if not entry or entry["state"] not in (IMPORTING, WAITING) or not entry["total"]:
+            return None
+        entry["ok"] += ok
+        entry["failed"] += failed
+        entry["state"] = DONE if entry["ok"] + entry["failed"] >= entry["total"] else IMPORTING
+        entry["resume_at"] = None
+        return entry
+
+    _write(user_id, change)
+
+
+def waiting(user_id, seconds):
+    """The sync is deferred for ``seconds`` because Strava API usage is high."""
+    resume_at = (timezone.now() + timedelta(seconds=seconds)).isoformat()
+
+    def change(entry):
+        if not entry or entry["state"] in (DONE, FAILED):
+            entry = _entry()
+        entry.update(state=WAITING, resume_at=resume_at)
+        return entry
+
+    _write(user_id, change)
+
+
+def fail(user_id, reason):
+    def change(entry):
+        entry = entry or _entry()
+        entry.update(state=FAILED, reason=reason, resume_at=None)
+        return entry
+
+    _write(user_id, change)

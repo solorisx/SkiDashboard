@@ -40,6 +40,7 @@ from .sync import (
     sync_strava,
     sync_strava_admin,
     sync_strava_all,
+    sync_status,
 )
 
 from .upload import activity_upload
@@ -122,6 +123,7 @@ __all__ = [
     "sync_strava",
     "sync_strava_admin",
     "sync_strava_all",
+    "sync_status",
     # Upload views
     "activity_upload",
     # Webhook views
