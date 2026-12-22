@@ -19,7 +19,7 @@ from activities.ingest import uploads
 from activities.ingest.uploads import BulkDetails, import_upload, store_upload
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
 from activities.sources import ensure_source, lock_user_imports
-from activities.tasks import send_activity_summary_email_task
+from activities.tasks import import_bulk_file_task, send_activity_summary_email_task
 from core.models import UserProfile
 
 from .test_ignored_sources import listed
@@ -39,6 +39,12 @@ def strava_ids(activity):
 
 
 class BulkTestCase(UploadTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = patch.object(import_bulk_file_task, "delay")  # the chain is tested in test_ingest_bulk_lane
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def store_bulk(self, data=None, filename="day.gpx", bulk=DETAILS):
         with self.captureOnCommitCallbacks(execute=True):
             return store_upload(self.user, filename, make_gpx() if data is None else data, bulk=bulk)
