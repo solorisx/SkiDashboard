@@ -586,6 +586,18 @@ def _update_strava_description(activity_id):
         logger.info(f"Strava description update skipped or failed for activity {activity_id}")
 
 
+@shared_task(ignore_result=True)
+def send_activity_summary_email_task(activity_id):
+    """Send the summary email of a newly imported activity, if its user opted in (queued after the import commits)."""
+    from .activity_parser import ActivityParser
+
+    activity = Activity.objects.filter(id=activity_id).first()
+    if activity is None:
+        logger.info(f"Activity summary email: activity {activity_id} not found")
+        return
+    ActivityParser().send_activity_summary_email(activity)
+
+
 @shared_task(soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
 def import_uploaded_file_task(upload_id):
     import_upload(upload_id)

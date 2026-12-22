@@ -57,6 +57,31 @@ celery -A activities worker -l info
 celery -A activities beat -l info
 ```
 
+### New client (`web/`)
+
+React and TypeScript client on `/api/v1/`, served at `/app/` ([ADR-0012](adr/0012-frontend-rebuild.md)). It needs Node 22.22 or newer (CI and Docker use 24). Set `NEW_CLIENT_ENABLED=true` and `NEW_CLIENT_USER_IDS=<your user id>`; everyone else gets a 404. To find your id:
+
+```bash
+python3 manage.py shell -c "from django.contrib.auth.models import User; print(list(User.objects.values_list('id', 'email')))"
+```
+
+With `runserver` on port 8000 (`DJANGO_DEBUG=True`):
+
+```bash
+cd web
+npm ci
+npm run dev     # http://localhost:5173/app/, live reload; DJANGO_ORIGIN changes the Django address
+npm run check   # what the CI job `Client` runs, without the Docker build stage
+npm run build   # writes static/app/; then http://localhost:8000/app/ serves what production does
+```
+
+With Docker Compose, put the two settings in `.env`, run `npm ci && npm run build` in `web/` on the host (the mounted checkout hides the image's own build), then `docker compose up -d --build`. After a later build: `docker compose restart web`.
+
+- Without a build, `/app/` answers 503. Django tests don't need one.
+- `web/src/generated/` (API types from `api/schema/v1.json`, Tailwind theme from `static/css/design-tokens.css`) and `static/app/` are not committed.
+- Colours come from the design tokens and texts from `web/src/messages/`; `scripts/check-source.mjs` and oxlint fail otherwise.
+- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk (`scripts/check-bundle.mjs`).
+
 ## Project Structure
 
 ```
@@ -612,9 +637,11 @@ ENABLE_SILK=True  # in .env
 | Job | What it runs |
 |-----|--------------|
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
-| Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) |
+| Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) and `node web/scripts/audit.mjs`: the npm lockfile fails on any advisory in a shipped package and on high or worse in the tools. Exceptions (advisory, reason, planning issue) are listed in the script |
 | Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test` against a PostGIS 16-3.4 service |
 | Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
+| Client (not yet required) | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
+| Docker image (pushes to `main` only, not required) | Builds the full image and checks that the client is in it and Node is not. Check it before promoting |
 
 Run the same checks locally before pushing:
 
@@ -622,6 +649,8 @@ Run the same checks locally before pushing:
 python3 -m pip install -r requirements-dev.txt
 ruff check . && black --check .
 pip-audit -r requirements.txt
+node web/scripts/audit.mjs
+(cd web && npm ci && npm run check)
 # optional, needs the gitleaks binary (v8.19+): scan the working tree and the full history
 gitleaks dir . --redact && gitleaks git --redact --log-opts="--all" .
 ```

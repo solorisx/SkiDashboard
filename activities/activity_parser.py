@@ -86,7 +86,7 @@ class ActivityParserConfig:
     RECORDING_GAP_SECONDS: int = 300  # a longer step between two samples ends a run and splits a lift ride
     DEGREE_TO_METERS_APPROX: float = 111320.0
     MIN_LIFT_DISTANCE_METERS: int = 200
-    NOTIFY_ADMIN: bool = True
+    NOTIFY_ADMIN: bool = False  # per-import performance email
     ADMIN_EMAIL: str = os.environ.get("ADMIN_EMAIL")
     FROM_EMAIL: str = os.environ.get("DEFAULT_FROM_EMAIL")
 
@@ -2196,25 +2196,29 @@ Unsubscribe: {context['unsubscribe_url']}
                 schedule_badge_refresh(activity_instance.user_id, start_time, timezone_name, area_ids)
             logger.info(f"Assigned badges to activity {activity_instance.id}")
 
-        # Update Strava description if user has opted in. A missing write scope must not abort the import:
-        # this runs inside sync_strava_activity's transaction, so re-raising would roll back the whole activity.
+        # Both run after the commit: they see the stored activity, don't hold the import lock, and a rolled back
+        # import sends nothing. robust: a failing broker must not turn a committed import into an error.
         if final and write_back:
-            try:
-                self.update_strava_description(activity_instance)
-            except StravaWritePermissionError:
-                logger.warning(
-                    f"Skipped Strava description update for activity {activity_instance.id}: "
-                    "token is missing activity:write_permission"
-                )
+            self._queue_after_commit("update_strava_description_task", activity_instance.id)
 
-        # Send activity summary email if user has opted in (only on initial creation)
+        # Activity summary email, if the user has opted in (only on initial creation)
         if final and was_created:
-            self.send_activity_summary_email(activity_instance)
-            logger.info(f"Sent activity summary email for newly created activity {activity_instance.id}")
+            self._queue_after_commit("send_activity_summary_email_task", activity_instance.id)
         else:
             logger.debug(f"Skipping activity summary email for activity {activity_instance.id}")
 
         self.profiler.end_operation("finalize_activity_processing")
+
+    @staticmethod
+    def _queue_after_commit(task_name: str, activity_id: int) -> None:
+        """Queue the task of that name in ``activities.tasks`` for the activity, once the transaction commits."""
+
+        def queue():
+            from activities import tasks  # imports this module
+
+            getattr(tasks, task_name).delay(activity_id)
+
+        transaction.on_commit(queue, robust=True)
 
     def get_performance_summary(self) -> Dict[str, Any]:
         """Get a summary of all profiling data."""
@@ -2228,7 +2232,7 @@ Unsubscribe: {context['unsubscribe_url']}
             return
         self.profiler.persist_stats()
         if notify_admin and self.config.NOTIFY_ADMIN:
-            self.profiler.notify_admin()
+            transaction.on_commit(self.profiler.notify_admin, robust=True)
 
 
 # Minimal compatibility functions for existing application code

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from functools import partialmethod
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -6,9 +7,10 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase, override_settings
 
-from activities.activity_parser import ActivityParser, ProfileManager, process_track, sync_strava_activity
+from activities.activity_parser import ActivityParserConfig, ProfileManager, process_track, sync_strava_activity
 from activities.ingest.track import Track, TrackPoint, track_to_streams
 from activities.models import Activity, ActivitySource, Lap
+from activities.tasks import send_activity_summary_email_task
 from core.models import UserProfile
 
 User = get_user_model()
@@ -37,17 +39,29 @@ def make_track(external_id="abc", **kwargs):
     return Track(**defaults)
 
 
+def admin_email_on():
+    """Parsers built from here on send the admin's performance email, which is off by default."""
+    init = partialmethod(ActivityParserConfig.__init__, NOTIFY_ADMIN=True)
+    return patch.object(ActivityParserConfig, "__init__", init)
+
+
 class ProcessTrackTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("a", "a@example.com")
-        self.email = self._patch(ActivityParser, "send_activity_summary_email")
-        self.write_back = self._patch(ActivityParser, "update_strava_description")
+        self.email = self._patch("activities.tasks.send_activity_summary_email_task.delay")
+        self.write_back = self._patch("activities.tasks.update_strava_description_task.delay")
         self.badges = self._patch("activities.activity_parser.assign_badges")
+        self._patch("activities.tasks.refresh_badges_task.delay")  # no broker here
 
     def _patch(self, target, attribute=None):
         patcher = patch.object(target, attribute) if attribute else patch(target)
         self.addCleanup(patcher.stop)
         return patcher.start()
+
+    def process(self, *args, **kwargs):
+        """``process_track``, with what it queues for after the commit."""
+        with self.captureOnCommitCallbacks(execute=True):
+            return process_track(*args, **kwargs)
 
     def reset_mocks(self):
         for mock in (self.email, self.write_back, self.badges):
@@ -55,7 +69,7 @@ class ProcessTrackTests(TestCase):
 
     def test_create(self):
         track = make_track()
-        activity = process_track(self.user, track)
+        activity = self.process(self.user, track)
         activity.refresh_from_db()
 
         self.assertEqual(activity.name, "Ski day 2026-01-10")  # no timezone known: UTC date
@@ -89,53 +103,61 @@ class ProcessTrackTests(TestCase):
         self.write_back.assert_not_called()
 
     def test_track_name_and_timezone(self):
-        activity = process_track(self.user, make_track(name="Morning", timezone="Europe/Zurich"))
+        activity = self.process(self.user, make_track(name="Morning", timezone="Europe/Zurich"))
         self.assertEqual((activity.name, activity.timezone), ("Morning", "Europe/Zurich"))
 
         # Falls back to the latest activity's timezone, and names by the local date there
-        other = process_track(self.user, make_track("def"))
+        other = self.process(self.user, make_track("def"))
         self.assertEqual((other.name, other.timezone), ("Ski day 2026-01-11", "Europe/Zurich"))
 
     def test_optional_point_values_absent(self):
         track = make_track()
         track.points = [TrackPoint(time=p.time, lat=p.lat, lon=p.lon, altitude=p.altitude) for p in track.points]
         track.device = {}
-        activity = process_track(self.user, track)
+        activity = self.process(self.user, track)
         self.assertIsNone(activity.max_speed)
         self.assertIsNone(activity.avg_heart_rate)
         self.assertIsNone(activity.max_heart_rate)
         self.assertIsNone(activity.device_name)
 
     def test_not_final(self):
-        process_track(self.user, make_track(), final=False, notify=True)
+        self.process(self.user, make_track(), final=False, notify=True)
         self.email.assert_not_called()
         self.badges.assert_not_called()
         self.write_back.assert_not_called()
 
     def test_admin_email_only_on_final_runs(self):
         notify_admin = self._patch(ProfileManager, "notify_admin")
-        activity = process_track(self.user, make_track(), final=False)
+        with admin_email_on():
+            activity = self.process(self.user, make_track(), final=False)
+            notify_admin.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                process_track(self.user, make_track(), activity=activity)
+                notify_admin.assert_not_called()  # not before the commit
+            notify_admin.assert_called_once()
+
+    def test_no_admin_email_by_default(self):
+        notify_admin = self._patch(ProfileManager, "notify_admin")
+        self.process(self.user, make_track())
         notify_admin.assert_not_called()
-        process_track(self.user, make_track(), activity=activity)
-        notify_admin.assert_called_once()
 
     def test_notify_on_existing_activity(self):
-        activity = process_track(self.user, make_track(), final=False)
-        process_track(self.user, make_track(), activity=activity, notify=True)
+        activity = self.process(self.user, make_track(), final=False)
+        self.process(self.user, make_track(), activity=activity, notify=True)
         self.email.assert_called_once()
 
     def test_notify_false(self):
-        process_track(self.user, make_track(), notify=False)
+        self.process(self.user, make_track(), notify=False)
         self.email.assert_not_called()
 
     def test_reprocess_in_place(self):
-        activity = process_track(self.user, make_track())
+        activity = self.process(self.user, make_track())
         activity.name = "Renamed"
         activity.save()
         old_laps = set(Lap.objects.values_list("id", flat=True))
         self.reset_mocks()
 
-        result = process_track(self.user, make_track(), activity=activity)
+        result = self.process(self.user, make_track(), activity=activity)
 
         self.assertEqual((result.id, result.version, result.name), (activity.id, 2, "Renamed"))
         self.assertEqual(Activity.objects.count(), 1)
@@ -147,7 +169,7 @@ class ProcessTrackTests(TestCase):
         self.badges.assert_called_once()
 
     def test_other_users_activity(self):
-        activity = process_track(self.user, make_track())
+        activity = self.process(self.user, make_track())
         other = User.objects.create_user("b", "b@example.com")
         with self.assertRaises(ValueError):
             process_track(other, make_track(), activity=activity, force=True)
@@ -155,7 +177,7 @@ class ProcessTrackTests(TestCase):
         self.assertEqual(activity.version, 1)
 
     def test_manually_modified(self):
-        activity = process_track(self.user, make_track())
+        activity = self.process(self.user, make_track())
         Activity.objects.filter(pk=activity.pk).update(
             manually_modified=True, strava_description_updated=True, name="Mine"
         )
@@ -163,14 +185,14 @@ class ProcessTrackTests(TestCase):
         self.reset_mocks()
 
         # the caller's instance is stale: the flag is read from the database
-        result = process_track(self.user, make_track(), activity=activity)
+        result = self.process(self.user, make_track(), activity=activity)
         self.assertEqual(result.version, 1)
         self.assertEqual(list(Lap.objects.values_list("id", flat=True)), lap_ids)
         self.badges.assert_not_called()
         result.refresh_from_db()
         self.assertEqual((result.manually_modified, result.strava_description_updated), (True, True))
 
-        result = process_track(self.user, make_track(), activity=activity, force=True)
+        result = self.process(self.user, make_track(), activity=activity, force=True)
         result.refresh_from_db()
         self.assertEqual((result.version, result.name), (2, "Mine"))
         self.assertEqual((result.manually_modified, result.strava_description_updated), (False, False))
@@ -180,13 +202,13 @@ class ProcessTrackTests(TestCase):
         one_point.points = one_point.points[:1]
         for track in (make_track(external_id=""), make_track(external_id=None), one_point):
             with self.assertRaises(ValueError):
-                process_track(self.user, track)
+                self.process(self.user, track)
         self.assertEqual(Activity.objects.count(), 0)
 
     def test_failure_rolls_back(self):
         self.badges.side_effect = RuntimeError("boom")
         with self.assertRaises(RuntimeError):
-            process_track(self.user, make_track())
+            self.process(self.user, make_track())
         self.assertEqual(Activity.objects.count(), 0)
         self.assertEqual(ActivitySource.objects.count(), 0)
         self.assertEqual(Lap.objects.count(), 0)
@@ -197,12 +219,18 @@ class NoSkiAreaTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("a", "a@example.com")
         UserProfile.objects.update_or_create(user=self.user, defaults={"opt_in_summary_email": True})
-        patcher = patch.object(ProfileManager, "notify_admin")
+        # Run the queued email task here: there is no worker
+        patcher = patch.object(send_activity_summary_email_task, "delay", send_activity_summary_email_task)
         patcher.start()
         self.addCleanup(patcher.stop)
+        for task in ("refresh_badges_task", "update_strava_description_task"):  # no broker here
+            patcher = patch(f"activities.tasks.{task}.delay")
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_summary_email_is_sent(self):
-        activity = process_track(self.user, make_track())
+        with self.captureOnCommitCallbacks(execute=True):
+            activity = process_track(self.user, make_track())
 
         self.assertIsNone(activity.ski_area)
         self.assertEqual([m.to for m in mail.outbox], [["a@example.com"]])
@@ -237,6 +265,7 @@ class NoSkiAreaTests(TestCase):
         with (
             patch("activities.activity_parser.load_activity", return_value=strava_activity),
             patch("activities.activity_parser.load_activity_streams", return_value=streams),
+            self.captureOnCommitCallbacks(execute=True),
         ):
             activity = sync_strava_activity(self.user, "42")
 
