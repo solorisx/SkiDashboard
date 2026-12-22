@@ -278,6 +278,21 @@ def _leg_samples(ride: List[Tuple[float, float]], start: Station, end: Station) 
     return ride[first : last + 1]
 
 
+def _leg_uphill(station_a: Station, station_b: Station) -> bool:
+    """
+    Whether a ride on a lift from one of its stations to another goes up.
+
+    The station tags decide. If they conflict, as a station shared by two lifts has the tag of only one of them, or
+    give no direction, the altitudes do. Uphill if those are unknown or equal.
+    """
+    up = station_a.station == "bottom" or station_b.station == "top"
+    down = station_a.station == "top" or station_b.station == "bottom"
+    if up != down:
+        return up
+    a, b = station_a.altitude, station_b.altitude
+    return a is None or b is None or b >= a
+
+
 def _stations_along_lifts(aerialways: QuerySet) -> Dict[int, List[Station]]:
     """
     Each lift's stations by lift id, in the order the lift passes them.
@@ -687,7 +702,7 @@ class ActivityParser:
         uphill = True
         if candidates:
             direct_lift, start_station, end_station = _pick_lift(candidates, start, end, ride)
-            uphill = not (start_station.station == "top" and end_station.station == "bottom")
+            uphill = _leg_uphill(start_station, end_station)
 
         self.profiler.end_operation("find_direct_lift")
         logger.debug(f"Direct lift: {direct_lift}, uphill: {uphill}")
@@ -971,8 +986,9 @@ class ActivityParser:
             except Exception as e:
                 logger.debug(f"Could not get OSM URL for station {station}: {e}")
 
-        # Extract aerialways from station path
-        aerialway_path = []
+        # Extract aerialways from station path, as [lift, first station, last station].
+        # Riding on through a mid-station is one ride, and its ends decide the direction
+        stretches = []
 
         for i in range(len(station_path) - 1):
             station_a, station_b = station_path[i], station_path[i + 1]
@@ -990,14 +1006,13 @@ class ActivityParser:
 
             logger.debug(connection if connection else "No connection found")
 
-            uphill = True
             if connection:
-                if station_a.station == "top" or station_b.station == "bottom":
-                    uphill = False
-                # Riding on through a mid-station is one ride
-                if not aerialway_path or aerialway_path[-1] != (connection, uphill):
-                    aerialway_path.append((connection, uphill))
+                if stretches and stretches[-1][0] == connection:
+                    stretches[-1][2] = station_b
+                else:
+                    stretches.append([connection, station_a, station_b])
 
+        aerialway_path = [(lift, _leg_uphill(first, last)) for lift, first, last in stretches]
         logger.debug(f"Aerialway path: {aerialway_path}")
         self.profiler.end_operation("get_aerialways")
         return aerialway_path
@@ -1560,11 +1575,37 @@ class ActivityParser:
             )
             if not lift_rides and not prev_lap and len(parts) == 1:
                 # The track may start away from the lift, at a car park for example: take the lift nearest to its top
-                lift_rides = self.get_aerialways(None, lift_end_pos)
+                track = activity_streams["latlng"].data[: lap.start_index_stream + 1]
+                lift_rides = [
+                    (lift, uphill)
+                    for lift, uphill in self.get_aerialways(None, lift_end_pos)
+                    if self._passed_far_end(lift, lift_end_pos, track)
+                ]
 
             self._create_lift_rides(lap, lift_rides, lift_start_time)
 
         self.profiler.end_operation("process_lift_rides")
+
+    def _passed_far_end(self, lift: Aerialway, position: Point, track: List[List[float]]) -> bool:
+        """
+        Whether a (lat, lon) ``track`` starts on a lift's line, or passes its end that is farther from ``position``.
+
+        False for a lift without a line. Without this, a climb on foot to a top station would count as a ride.
+        """
+        if not lift.way_id:
+            return False
+        way_nodes = WayNode.objects.filter(way_id=lift.way_id).order_by("sequence", "id")
+        nodes = list(way_nodes.values_list("node__geom", flat=True))
+        if len(nodes) < 2:
+            return False
+        srid = utm_srid(position)
+        position = _project(position.clone(), srid)
+        samples = _project(MultiPoint([Point(lon, lat) for lat, lon in track]), srid)
+        line = _project(LineString([node.coords for node in nodes]), srid)
+        if line.distance(samples[0]) <= self.config.DEFAULT_MAX_DISTANCE:
+            return True
+        far_end = max((_project(node, srid) for node in (nodes[0], nodes[-1])), key=position.distance)
+        return samples.distance(far_end) <= self.config.DEFAULT_MAX_DISTANCE
 
     def _process_ride_parts(
         self, activity_instance: Activity, activity_streams: Dict[str, Any], lap: Lap, parts: List[Tuple[int, int]]
@@ -1592,7 +1633,8 @@ class ActivityParser:
                 resumed = against < self.config.TURNING_POINT_PROMINENCE
             start_time = activity_instance.start_time + timedelta(seconds=times[first])
             self._create_lift_rides(lap, rides or [], start_time, resumed=resumed)
-            previous_rides, previous_last = rides, last
+            if rides is not None:  # a stop between two gaps does not end the ride
+                previous_rides, previous_last = rides, last
         return True
 
     def _match_ride_part(
