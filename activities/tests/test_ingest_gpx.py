@@ -251,6 +251,13 @@ class RejectedInputTests(SimpleTestCase):
         foreign = gpx(two_points()).replace(b"<trkseg>", b'<trkseg xmlns="urn:other">')
         self.assert_rejected(foreign, gpx_files.MSG_NO_POINTS)
 
+    def test_duration_cap(self):
+        def data(end):
+            return gpx([trkpt(time="2026-01-10T09:00:00Z"), trkpt(lat="46.001", time=end)])
+
+        self.assertEqual(len(parse_gpx(data("2026-01-12T09:00:00Z"))), 2)
+        self.assert_rejected(data("2026-01-12T09:00:01Z"), gpx_files.MSG_TOO_LONG)
+
     def test_missing_time(self):
         self.assert_rejected(gpx([trkpt(time=None), trkpt()]), gpx_files.MSG_NO_TIME)
 
