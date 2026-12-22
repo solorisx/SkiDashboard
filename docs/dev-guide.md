@@ -256,7 +256,7 @@ SkiDashboard/
 - `GET /api/v1/days?season=&area_id=&page=` — the user's ski days (one per activity), newest first, with area, lift rides and how many lifts and named pistes were new; without premium features only the current season, also when `season` is missing
 - `GET /api/v1/days/<id>` — one day: runs in order with lifts and pistes, new ever and new this season, other areas, badges and season pass; `recorded: false` marks a lift without a track point near it
 - `GET /api/v1/days/<id>/map` — the simplified track, cut at recording gaps, and the lines ridden
-- A lift or piste is new on the day of the user's first ride on it, by the day's start time (not the import order), computed on each request. Piste parts with the same name (or ref) and difficulty are one piste. Without premium features, another season's day is 403 `plan_limit`; the flags still use the whole history
+- A lift or piste is new on the day of the user's first ride on it, by the day's start time (not the import order), computed on each request. OSM piste parts with the same name (or ref) and difficulty within 2 km of each other are one piste, chained: a part close to two others joins them. A day's season is the one whose bounds (profile time zone) contain its start. Without premium features, another season's day is 403 `plan_limit`; the flags still use the whole history
 
 ### OSM Admin
 - `POST /osm/admin/sync-osm-api/` — Sync from Overpass API

@@ -10,7 +10,7 @@ from ninja import Schema
 
 from activities import days
 from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide
-from activities.utils.seasons import activity_timezone, get_season_for_activity, local_date
+from activities.utils.seasons import activity_timezone, local_date
 from core.premium import get_current_season_label, is_premium_user
 from cost.models import SeasonPass
 from osm import area_map as area_maps
@@ -105,16 +105,12 @@ class DayMapOut(Schema):
     pistes: list[MapLine]
 
 
-def _season_label(activity):
-    return "-".join(map(str, get_season_for_activity(activity)))
-
-
 def _row(activity, laps):
     area = activity.ski_area
     return {
         "id": activity.pk,
         "date": local_date(activity),
-        "season": _season_label(activity),
+        "season": days.season_of(activity)[0],
         "area": {"id": area.pk, "name": area.name} if area else None,
         "processed": activity.processed_on is not None,
         "lift_rides": sum(len(lap["lifts"]) for lap in laps),
@@ -164,7 +160,7 @@ def _day(request, day_id):
     if activity is None:
         raise Http404
     if not is_premium_user(request.user):
-        request.scope.season(_season_label(activity))
+        request.scope.season(days.season_of(activity)[0])
     return activity
 
 
@@ -213,7 +209,7 @@ def _season_pass_name(scope, activity):
 def get_day(request, day_id: int):
     activity = _day(request, day_id)
     scope = request.scope
-    rides = days.day_rides(scope, request.user, [activity.pk], days.season_bounds(activity))[activity.pk]
+    rides = days.day_rides(scope, request.user, [activity.pk], days.season_of(activity)[1])[activity.pk]
     badges = sorted(
         (row.badge for row in scope.mine(ActivityBadge).filter(activity=activity).select_related("badge")),
         key=lambda badge: (-badge.rarity_order, badge.name),

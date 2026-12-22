@@ -7,16 +7,48 @@ import math
 from collections import defaultdict
 
 from django.contrib.gis.geos import LineString
+from django.db import connection
 
 from activities.models import LiftRide, PisteRide
-from activities.utils.seasons import get_season_bounds, get_season_for_activity
+from activities.utils.seasons import get_season_bounds
 from osm.models import LiftFilterConfig, WayNode
 
 NO_NAME = "Unnamed aerialway "  # the importer's placeholder
 MIN_COUNTED_PISTE_M = 100  # as in osm.area_map.PISTE_MEMBERS_SQL
 NEAR_LIFT_M = 75
+SAME_PISTE_M = 2000
 GAP_M = 500  # a longer step between two points is a gap in the recording, not a way
 METRES_PER_DEGREE = 111_200
+
+# (part, neighbour) for every part reachable from the given pistes: same name (else ref) and difficulty, at most
+# SAME_PISTE_M apart. The degree box only narrows the search through the spatial index; geography measures.
+# LATERAL with OFFSET 0 keeps the planner on the indexes: it would otherwise join all pistes by name.
+PARTS_SQL = """
+    WITH RECURSIVE link(a, b) AS (
+        SELECT id, id FROM osm_piste WHERE id = ANY(%(ids)s)
+      UNION
+        SELECT part.id, near.id
+        FROM link
+        CROSS JOIN LATERAL (
+            SELECT * FROM osm_piste WHERE id = link.b AND piste_type IN ('downhill', 'connection') OFFSET 0
+        ) part
+        CROSS JOIN LATERAL (
+            SELECT other.id FROM osm_piste other
+            WHERE other.geom && ST_Expand(
+                    part.geom,
+                    %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(part.geom)))), 0.1)),
+                    %(metres)s / 100000.0
+                )
+                AND COALESCE(NULLIF(other.name, ''), NULLIF(other.ref, ''))
+                    = COALESCE(NULLIF(part.name, ''), NULLIF(part.ref, ''))
+                AND COALESCE(other.piste_difficulty, '') = COALESCE(part.piste_difficulty, '')
+                AND other.piste_type IN ('downhill', 'connection')
+                AND ST_DWithin(part.geom::geography, other.geom::geography, %(metres)s)
+            OFFSET 0
+        ) near
+    )
+    SELECT a, b FROM link
+"""
 
 
 def _first_rides(rides, field, line_ids, bounds=None):
@@ -37,24 +69,63 @@ def _counted(ride):
     )
 
 
-def _piste_items(rides, ever, season):
-    """One item per named piste of a lap: OSM cuts a piste into several ways."""
+def _whole_pistes(piste_ids):
+    """{part id: piste key} for the given pistes and all other OSM parts of them, in one query.
+
+    OSM cuts a piste into several ways. Parts are chained: one within reach of two others joins them into one piste.
+    """
+    if not piste_ids:
+        return {}
+    with connection.cursor() as cursor:
+        cursor.execute(PARTS_SQL, {"ids": list(piste_ids), "metres": SAME_PISTE_M})
+        links = cursor.fetchall()
+    parent = {}
+
+    def root(part):
+        while parent.setdefault(part, part) != part:
+            parent[part] = parent[parent[part]]
+            part = parent[part]
+        return part
+
+    for a, b in links:
+        parent[root(a)] = root(b)
+    return {part: root(part) for part in list(parent)}
+
+
+def _first_piste_rides(rides, pistes, bounds=None):
+    """Ids of the user's first counted ride on each whole piste, in the order of ``_first_rides``."""
+    if bounds:
+        rides = rides.filter(lap__activity__start_time__range=bounds)
+    rows = (
+        rides.filter(piste__in=list(pistes), piste__piste_type="downhill", piste__length__gt=MIN_COUNTED_PISTE_M)
+        .exclude(piste__piste_difficulty="freeride")
+        .exclude(piste__piste_grooming="backcountry")
+        .order_by("piste", "lap__activity__start_time", "lap__activity_id", "timestamp", "id")
+        .distinct("piste")
+        .values_list("piste", "lap__activity__start_time", "lap__activity_id", "timestamp", "id")
+    )
+    first = {}
+    for piste_id, *order in rows:
+        key = pistes[piste_id]
+        first[key] = min(first.get(key, order), order)
+    return {order[-1] for order in first.values()}
+
+
+def _piste_items(rides, pistes, ever, season):
+    """One item per whole piste of a lap."""
     groups = defaultdict(list)
     for ride in rides:
-        label = ride["piste__name"] or ride["piste__ref"]
-        if label or _counted(ride):
-            groups[(label, ride["piste__piste_difficulty"]) if label else ride["piste_id"]].append(ride)
-    for key, parts in groups.items():
-        counted = [ride["id"] for ride in parts if _counted(ride)]
+        if ride["piste__name"] or ride["piste__ref"] or _counted(ride):
+            groups[pistes[ride["piste_id"]]].append(ride)
+    for parts in groups.values():
         yield {
-            "key": key,
             "piste_ids": sorted({ride["piste_id"] for ride in parts}),
             "name": parts[0]["piste__name"] or None,
             "ref": parts[0]["piste__ref"] or None,
             "difficulty": parts[0]["piste__piste_difficulty"] or None,
-            # A piste of which one part was ridden before is not new
-            "is_new_ever": bool(counted) and ever.issuperset(counted),
-            "is_new_season": bool(counted) and season.issuperset(counted),
+            # The first ride on the whole piste is one of this item's
+            "is_new_ever": any(ride["id"] in ever for ride in parts),
+            "is_new_season": any(ride["id"] in season for ride in parts),
         }
 
 
@@ -82,11 +153,14 @@ def day_rides(scope, user, activity_ids, bounds=None):
         )  # fmt: skip
     )
     lift_ids = {ride["aerialway_id"] for ride in lift_rides}
-    piste_ids = {ride["piste_id"] for ride in piste_rides}
+    named = {ride["piste_id"] for ride in piste_rides if ride["piste__name"] or ride["piste__ref"]}
+    pistes = _whole_pistes(named)
+    for ride in piste_rides:
+        pistes.setdefault(ride["piste_id"], ride["piste_id"])  # an unnamed piste is its own
     lifts_ever = _first_rides(scope.mine(LiftRide), "aerialway", lift_ids)
-    pistes_ever = _first_rides(scope.mine(PisteRide), "piste", piste_ids)
+    pistes_ever = _first_piste_rides(scope.mine(PisteRide), pistes)
     lifts_season = _first_rides(scope.mine(LiftRide), "aerialway", lift_ids, bounds) if bounds else set()
-    pistes_season = _first_rides(scope.mine(PisteRide), "piste", piste_ids, bounds) if bounds else set()
+    pistes_season = _first_piste_rides(scope.mine(PisteRide), pistes, bounds) if bounds else set()
 
     excluded = LiftFilterConfig.get_excluded_lift_types(user)
     days = defaultdict(lambda: defaultdict(lambda: {"lifts": [], "pistes": []}))
@@ -107,22 +181,27 @@ def day_rides(scope, user, activity_ids, bounds=None):
     for ride in piste_rides:
         by_lap[ride["lap__activity_id"], ride["lap_id"]].append(ride)
     for (activity_id, lap_id), rides in by_lap.items():
-        days[activity_id][lap_id]["pistes"] = list(_piste_items(rides, pistes_ever, pistes_season))
+        days[activity_id][lap_id]["pistes"] = list(_piste_items(rides, pistes, pistes_ever, pistes_season))
     return days
 
 
 def new_counts(laps, flag="is_new_ever"):
-    """Lifts and named pistes that were new, each counted once."""
+    """Lifts and pistes that were new. Only the item with the first ride is flagged, so each counts once."""
     laps = list(laps)
-    return {
-        "lifts": sum(lift[flag] for lap in laps for lift in lap["lifts"]),
-        "pistes": len({piste["key"] for lap in laps for piste in lap["pistes"] if piste[flag]}),
-    }
+    return {kind: sum(item[flag] for lap in laps for item in lap[kind]) for kind in ("lifts", "pistes")}
 
 
-def season_bounds(activity):
-    """Aware (start, end) of the season the activity belongs to."""
-    return get_season_bounds(get_season_for_activity(activity)[0], activity.user)
+def season_of(activity):
+    """(label, (start, end)) of the season whose bounds contain the day's start.
+
+    The bounds are in the profile's time zone, so this can differ from the season of the day's local date.
+    """
+    year = activity.start_time.year + 1  # the UTC year can be one behind the profile's
+    bounds = get_season_bounds(year, activity.user)
+    while activity.start_time < bounds[0]:
+        year -= 1
+        bounds = get_season_bounds(year, activity.user)
+    return f"{year}-{year + 1}", bounds
 
 
 def _marks(line):
@@ -167,11 +246,12 @@ def unrecorded_lifts(activity, laps, lift_ids_by_lap):
     found, before = set(), 0
     for lap in laps:
         start, end = lap["start_index_stream"], lap["end_index_stream"]
-        if start is None or end is None or start >= len(points):
+        if start is None or end is None:
             continue
         # The lifts of a lap are on the track between the run before and this one
-        track = points[before : start + 1]
-        for lift_id in lift_ids_by_lap.get(lap["id"], ()):
+        track = points[before : start + 1] if start < len(points) else ()
+        # Without such a track nothing is known, and the rides count as recorded
+        for lift_id in lift_ids_by_lap.get(lap["id"], ()) if track else ():
             marks = _marks(lines[lift_id])
             if marks and all(_metres(mark, point) > NEAR_LIFT_M for mark in marks for point in track):
                 found.add((lap["id"], lift_id))

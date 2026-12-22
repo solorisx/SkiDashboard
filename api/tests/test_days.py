@@ -201,6 +201,19 @@ class ParsedDays(DaysTestCase):
         self.assertEqual(self.get("/days", season="2026-2027")["count"], 1)
         self.assertEqual(self.get("/days", season="2025-2026")["count"], 0)
 
+    def test_one_season_for_label_bounds_and_access(self):
+        # The profile is ahead of the track: 1 July in Auckland, still 30 June in Zurich
+        UserProfile.objects.filter(user=self.user).update(timezone="Pacific/Auckland")
+        year = int(get_current_season_label(User.objects.get(pk=self.user.pk))[:4])
+        activity = self.ride(on(year, 6, 30, 13), "tbar_laps")
+        label = f"{year}-{year + 1}"
+        for enabled in (False, True):
+            with self.subTest(premium=enabled), override_settings(PREMIUM_ENABLED=enabled):
+                data = self.day(activity)
+                self.assertEqual((data["date"], data["season"]), (f"{year}-06-30", label))
+                self.assertEqual(data["new_in_season"]["lifts"], 1)
+                self.assertEqual([row["id"] for row in self.get("/days", season=label)["items"]], [activity.pk])
+
     def test_days_without_lifts_unprocessed_uncovered_and_corrected(self):
         area = SkiArea.objects.get(name="Fictive Peak")
         without_lifts = make_activity(self.user, start_time=on(2026, 1, 1), ski_area=area, processed_on=on(2026, 1, 1))

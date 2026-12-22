@@ -29,9 +29,10 @@ def make_lift(name="Chair", kind="chair_lift", points=((7.0, 46.0), (7.0, 46.01)
     return Aerialway.objects.create(way=way, aerialway=kind, name=name, aerialway_duration=5)
 
 
-def make_piste(name=None, ref=None, difficulty="easy", kind="downhill", length=500, grooming=None):
+def make_piste(name=None, ref=None, difficulty="easy", kind="downhill", length=500, grooming=None, north=0):
+    """A short piste, ``north`` degrees of latitude (about 111 km each) from the others."""
     way = Way.objects.create(osm_id=next(_ids))
-    geom = LineString((7.0, 46.0), (7.001, 46.001), srid=4326)
+    geom = LineString((7.0, 46.0 + north), (7.001, 46.001 + north), srid=4326)
     piste = Piste.objects.create(
         way=way, geom=geom, name=name, ref=ref, piste_difficulty=difficulty, piste_type=kind, piste_grooming=grooming
     )
@@ -54,13 +55,13 @@ class DayRidesTestCase(TestCase):
 
     def day(self, activity, season=True):
         """(lifts, pistes) of the day's only lap."""
-        bounds = days.season_bounds(activity) if season else None
+        bounds = days.season_of(activity)[1] if season else None
         laps = days.day_rides(self.scope, self.user, [activity.pk], bounds)[activity.pk]
         lap = next(iter(laps.values()))
         return lap["lifts"], lap["pistes"]
 
     def counts(self, activity, flag="is_new_ever"):
-        laps = days.day_rides(self.scope, self.user, [activity.pk], days.season_bounds(activity))
+        laps = days.day_rides(self.scope, self.user, [activity.pk], days.season_of(activity)[1])
         return days.new_counts(laps[activity.pk].values(), flag)
 
 
@@ -102,6 +103,40 @@ class NewRides(DayRidesTestCase):
         later = self.ride(at(2026, 1, 11), old, cut)
         self.assertFalse(self.day(later)[1][0]["is_new_ever"])
         self.assertEqual(self.counts(later), {"lifts": 0, "pistes": 0})
+
+    def test_part_ridden_on_an_earlier_day(self):
+        upper, lower = make_piste("Run"), make_piste("Run", north=0.005)
+        self.ride(at(2026, 1, 10), upper)
+        later = self.ride(at(2026, 1, 11), lower)
+        self.assertEqual(self.counts(later), {"lifts": 0, "pistes": 0})
+        self.assertEqual(self.counts(later, "is_new_season"), {"lifts": 0, "pistes": 0})
+
+    def test_parts_in_two_runs_are_new_only_in_the_first(self):
+        upper, lower = make_piste("Run"), make_piste("Run", north=0.005)
+        activity = self.ride(at(2026, 1, 10), upper)
+        PisteRide.objects.create(lap=make_lap(activity, 2), piste=lower, timestamp=at(2026, 1, 10, 10))
+        laps = days.day_rides(self.scope, self.user, [activity.pk])[activity.pk].values()
+        self.assertEqual([item["is_new_ever"] for lap in laps for item in lap["pistes"]], [True, False])
+        self.assertEqual(days.new_counts(laps)["pistes"], 1)
+
+    def test_same_ref_far_apart_is_two_pistes(self):
+        activity = self.ride(at(2026, 1, 10), make_piste(ref="1"), make_piste(ref="1", north=0.05))
+        self.assertEqual([item["is_new_ever"] for item in self.day(activity)[1]], [True, True])
+        self.assertEqual(self.counts(activity)["pistes"], 2)
+
+    def test_parts_are_chained_also_by_a_part_nobody_rode(self):
+        # 3.3 km apart: only the part between them, which no day has, makes them one piste
+        low, high = make_piste("Long"), make_piste("Long", north=0.03)
+        self.ride(at(2026, 1, 10), low)
+        later = self.ride(at(2026, 1, 11), high)
+        self.assertEqual(self.counts(later)["pistes"], 1)
+        make_piste("Long", north=0.015)
+        self.assertEqual(self.counts(later)["pistes"], 0)
+
+    def test_another_users_ride_does_not_decide(self):
+        upper, lower = make_piste("Run"), make_piste("Run", north=0.005)
+        self.ride(at(2025, 1, 10), upper, user=User.objects.create_user("other"))
+        self.assertEqual(self.counts(self.ride(at(2026, 1, 10), lower))["pistes"], 1)
 
     def test_same_name_another_difficulty_is_another_piste(self):
         activity = self.ride(at(2026, 1, 10), make_piste("Run"), make_piste("Run", difficulty="advanced"))
@@ -158,6 +193,17 @@ class Recorded(DayRidesTestCase):
     def test_points_only_at_the_stations_are_not(self):
         lift = make_lift()
         self.assertEqual(self.unrecorded(lift, [(7.0, 46.0), (7.0, 46.01)]), {(1, lift.pk)})
+
+    def test_no_track_between_the_runs_counts_as_recorded(self):
+        lift = make_lift()
+        activity = make_activity(self.user, geom=LineString((8.0, 47.0), (8.0, 47.1), (8.0, 47.2), srid=4326))
+        # The next start lies before the previous end, or past the track
+        for previous_end, start in ((2, 0), (0, 7)):
+            laps = [
+                {"id": 1, "start_index_stream": 0, "end_index_stream": previous_end},
+                {"id": 2, "start_index_stream": start, "end_index_stream": 8},
+            ]
+            self.assertEqual(days.unrecorded_lifts(activity, laps, {2: [lift.pk]}), set())
 
     def test_a_day_without_a_track(self):
         activity = make_activity(self.user)
