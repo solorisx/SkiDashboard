@@ -172,13 +172,13 @@ jobs:
           BASE=$(git rev-parse HEAD^1) || no_baseline "no parent commit"
           export BASE
           # Only runs of this repository's main; the base commit if it is there, else the newest
-          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=screens&per_page=100" --jq '
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=screens-main&per_page=100" --jq '
             [.artifacts[] | select(.expired | not) | .workflow_run
-              | select(.head_branch == "claude/260-browser-tests" and .head_repository_id == .repository_id)]
+              | select(.head_branch == "main" and .head_repository_id == .repository_id)]
             | (map(select(.head_sha == env.BASE)) + .)[0] // empty | "\(.id) \(.head_sha)"') || no_baseline "the API call failed"
           [ -n "$found" ] || no_baseline "no artifact of main"
           read -r run sha <<<"$found"
-          gh run download "$run" -R "$GITHUB_REPOSITORY" -n screens -D e2e-results/baseline || no_baseline "the download failed"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n screens-main -D e2e-results/baseline || no_baseline "the download failed"
           note=$sha
           [ "$sha" = "$BASE" ] || note="$sha, not the base commit $BASE"
           echo "BASELINE_NOTE=$note" >> "$GITHUB_ENV"
