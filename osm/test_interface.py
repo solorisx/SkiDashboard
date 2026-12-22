@@ -68,7 +68,8 @@ class OutboundIdentificationTests(SimpleTestCase):
         self.assertEqual(send.call_args_list[0].kwargs["headers"]["Content-Type"], "application/x-www-form-urlencoded")
 
     def test_download_requests(self):
-        responses = [fake_response(text="1"), fake_response(gzip.compress(b"<osm/>"))]
+        download = fake_response(iter_content=mock.Mock(return_value=[gzip.compress(b"<osm/>")]))
+        responses = [fake_response(text="1"), download]
 
         with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
             with mock.patch("requests.Session.request", side_effect=responses) as send:

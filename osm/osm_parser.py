@@ -2,7 +2,10 @@ import osmium
 import osmium.geom
 import logging
 import math
+import os
 import re
+import resource
+import tempfile
 import time
 from django.utils import timezone
 from .models import Way, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary
@@ -15,7 +18,17 @@ logger = logging.getLogger(__name__)
 wkbfab = osmium.geom.WKBFactory()
 
 
+# Items a handler holds before it writes them, so memory does not grow with the file
+OSM_IMPORT_BATCH = 1000
+
+
 class OSMHandler(osmium.SimpleHandler):
+    """Collects the items of one pass over the file and writes them in batches.
+
+    The subclasses below define one osmium callback each. osmium reads only the kinds it has a callback for, and
+    assembles areas (which needs node locations) as soon as an area callback exists.
+    """
+
     def __init__(self, scope):
         osmium.SimpleHandler.__init__(self)
         self.scope = scope
@@ -23,45 +36,77 @@ class OSMHandler(osmium.SimpleHandler):
         self.ways = [] if scope[1] else None
         self.relations = [] if scope[2] else None
         self.areas = [] if scope[3] else None
+        self.batch_size = OSM_IMPORT_BATCH
         self.processed_count = 0
 
-    def way(self, w):
-        if self.ways is not None:
-            way_data = {
-                "osm_id": w.id,
-                "geom": wkbfab.create_linestring(w),
-                "nodes": [n.ref for n in w.nodes],
-                "tags": dict(w.tags),
-            }
-            self.ways.append(way_data)
+    def add(self, item):
+        batch = getattr(self, self.kind)
+        batch.append(item)
+        if len(batch) >= self.batch_size:
+            self.flush()
+
+    def flush(self):
+        """Write the collected items, even if there are none, and start a new batch."""
+        self.process()
+        self.processed_count += len(getattr(self, self.kind))
+        setattr(self, self.kind, [])
+
+
+class NodeHandler(OSMHandler):
+    kind = "nodes"
 
     def node(self, n):
-        if self.nodes is not None:
-            node_data = {"osm_id": n.id, "geom": f"POINT({n.location.lon} {n.location.lat})", "tags": dict(n.tags)}
-            self.nodes.append(node_data)
+        self.add({"osm_id": n.id, "geom": f"POINT({n.location.lon} {n.location.lat})", "tags": dict(n.tags)})
 
-    def area(self, a):
-        if self.areas is not None:
-            if "landuse" in a.tags and a.tags["landuse"] == "winter_sports":
-                area_data = {
-                    "osm_id": a.orig_id(),
-                    "geom": wkbfab.create_multipolygon(a),
-                    "name": a.tags.get("name"),
-                    "tags": dict(a.tags),
-                }
-                self.areas.append(area_data)
+    def process(self):
+        process_nodes(self)
+
+
+class WayHandler(OSMHandler):
+    kind = "ways"
+
+    def way(self, w):
+        self.add({"osm_id": w.id, "nodes": [n.ref for n in w.nodes], "tags": dict(w.tags)})
+
+    def process(self):
+        process_ways(self)
+
+
+class RelationHandler(OSMHandler):
+    kind = "relations"
 
     def relation(self, r):
-        if self.relations is not None:
-            if "site" in r.tags and r.tags["site"] == "piste":
-                relation_data = {
+        if "site" in r.tags and r.tags["site"] == "piste":
+            self.add(
+                {
                     "osm_id": r.id,
                     "name": r.tags.get("name"),
                     "url": r.tags.get("url"),
                     "wikipedia": r.tags.get("wikipedia"),
                     "member_ids": [member.ref for member in r.members if member.type == "w"],
                 }
-                self.relations.append(relation_data)
+            )
+
+    def process(self):
+        process_relations(self)
+
+
+class AreaHandler(OSMHandler):
+    kind = "areas"
+
+    def area(self, a):
+        if "landuse" in a.tags and a.tags["landuse"] == "winter_sports":
+            self.add(
+                {
+                    "osm_id": a.orig_id(),
+                    "geom": wkbfab.create_multipolygon(a),
+                    "name": a.tags.get("name"),
+                    "tags": dict(a.tags),
+                }
+            )
+
+    def process(self):
+        process_areas(self)
 
 
 def duration_to_minutes(value):
@@ -101,7 +146,7 @@ def str_to_int(s):
 
 def process_nodes(handler):
     chunk_size = 1000
-    logger.info(f"Starting to process nodes with chunk size {chunk_size}")
+    logger.debug(f"Starting to process nodes with chunk size {chunk_size}")
     node_chunks = [handler.nodes[i : i + chunk_size] for i in range(0, len(handler.nodes), chunk_size)]
     verification_time = timezone.now()
     for i, chunk in enumerate(node_chunks):
@@ -118,13 +163,9 @@ def process_nodes(handler):
                 unique_fields=["osm_id"],
             )
             logger.debug(f"Processed {min((i + 1) * chunk_size, len(handler.nodes))} / {len(handler.nodes)} nodes")
-            if i % 100 == 0:
-                logger.info(
-                    f"Processed {round(i * chunk_size / len(handler.nodes) * 100,2)}% ({i * chunk_size} / {len(handler.nodes)} nodes)"
-                )
         except Exception as e:
             logger.error(f"Error processing chunk {i} of nodes: {e}")
-    logger.info("Finished processing nodes")
+    logger.debug("Finished processing nodes")
 
 
 def chunks(lst, n):
@@ -240,7 +281,7 @@ def create_stations_from_way_endpoints(aerialway, way_obj, verification_time=Non
 def process_ways(handler):
 
     chunk_size = 1000
-    logger.info(f"Starting to process way with chunk size {chunk_size}")
+    logger.debug(f"Starting to process way with chunk size {chunk_size}")
     verification_time = timezone.now()
 
     # Split handler.ways into chunks
@@ -306,16 +347,12 @@ def process_ways(handler):
                     logger.info(f"Replaced the node list of {len(changed_way_ids)} ways")
 
             logger.debug(f"Processed {min((i + 1) * chunk_size, len(handler.ways))} / {len(handler.ways)} ways")
-            if i % 10000 == 0:
-                logger.info(
-                    f"Processed {round(i * chunk_size / len(handler.ways) * 100, 2)}% ({i * chunk_size} / {len(handler.ways)} ways)"
-                )
         except Exception as e:
             logger.error(f"Error processing chunk {i} of ways: {e}")
             raise e
-    logger.info("Finished processing ways")
+    logger.debug("Finished processing ways")
 
-    logger.info("Starting to process aerialways and pistes")
+    logger.debug("Starting to process aerialways and pistes")
     counter = 0
 
     for way in handler.ways:
@@ -414,13 +451,13 @@ def process_ways(handler):
 
     # After the loop above, so that pistes it has just retagged as downhill are included
     marked = mark_outdated_pistes(Piste.objects.filter(way__osm_id__in=[way["osm_id"] for way in handler.ways]))
-    logger.info(f"Marked {marked} pistes with changed geometry")
+    logger.debug(f"Marked {marked} pistes with changed geometry")
 
-    logger.info("Finished processing ways")
+    logger.debug("Finished processing ways")
 
 
 def process_areas(handler):
-    logger.info("Starting to process areas")
+    logger.debug("Starting to process areas")
     verification_time = timezone.now()
     for area_data in handler.areas:
         try:
@@ -463,11 +500,11 @@ def process_areas(handler):
         except Exception as e:
             logger.error(f"Error processing area {area_data['osm_id']}: {e}")
 
-    logger.info("Finished processing areas")
+    logger.debug("Finished processing areas")
 
 
 def process_relations(handler):
-    logger.info("Starting to process relations")
+    logger.debug("Starting to process relations")
     verification_time = timezone.now()
     for relation_data in handler.relations:
         try:
@@ -495,7 +532,7 @@ def process_relations(handler):
                         logger.warning(f"Way {way_id} does not exist for ski area {relation_data['osm_id']}")
         except Exception as e:
             logger.error(f"Error processing relation {relation_data['osm_id']}, {relation_data}: {e}")
-    logger.info("Finished processing relations")
+    logger.debug("Finished processing relations")
 
 
 def delete_orphan_nodes(dry_run=False):
@@ -577,40 +614,48 @@ def delete_orphan_nodes_batch(batch_size=1000, dry_run=False):
         return total_deleted
 
 
+def _run_pass(handler_class, file_path, **apply_options):
+    """Read the file once for one kind of item; return how many were handed on."""
+    kind = handler_class.kind
+    started = time.time()
+    handler = handler_class(tuple(kind == name for name in ("nodes", "ways", "relations", "areas")))
+    handler.apply_file(file_path, **apply_options)
+    handler.flush()
+    if kind == "ways":
+        # Only now are all ways written; earlier, nodes of later ways would still look like orphans
+        delete_orphan_nodes_batch()
+    peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KiB on Linux
+    logger.info(
+        f"Processed {handler.processed_count} {kind} in {time.time() - started:.1f} seconds, peak RSS {peak_mib:.0f} MiB"
+    )
+    return handler.processed_count
+
+
 def parse_osm_file(file_path, scope):
+    """Import the enabled scopes (nodes, ways, relations, areas), one pass each; return the number of items per kind."""
     logger.info(f"Starting to parse OSM file: {file_path}")
     logger.info(
         f"{'parsing' if scope[0] else 'skipping'} nodes, {'parsing' if scope[1] else 'skipping'} ways, {'parsing' if scope[2] else 'skipping'} relations"
     )
     start_time = time.time()
-
-    logger.info(f"Starting to apply OSM file to handler: {file_path}")
-    start_time_handler = time.time()
-    handler = OSMHandler(scope)
-    handler.apply_file(file_path, locations=True)
-    total_duration_handler = time.time() - start_time_handler
-    logger.info(f"Applied OSM file to handler in {total_duration_handler:.4f} seconds")
-
-    logger.info(
-        f"OSM file has {len(handler.nodes) if handler.nodes is not None else 'N/A'} nodes, {len(handler.ways) if handler.ways is not None else 'N/A'} ways, {len(handler.relations) if handler.relations is not None else 'N/A'} relations, {len(handler.areas) if handler.areas is not None else 'N/A'} areas"
-    )
+    counts = {"nodes": 0, "ways": 0, "relations": 0, "areas": 0}
 
     try:
-        # Process and save or update nodes
+        # The order matters: ways need their nodes in the database, relations and areas need their ways
         if scope[0]:
-            process_nodes(handler)
+            counts["nodes"] = _run_pass(NodeHandler, file_path)
 
-        # Process and save or update ways, aerialways, and pistes
         if scope[1]:
-            process_ways(handler)
-            delete_orphan_nodes_batch()
+            counts["ways"] = _run_pass(WayHandler, file_path)
 
-        # Process and save or update ski areas
         if scope[2]:
-            process_relations(handler)
+            counts["relations"] = _run_pass(RelationHandler, file_path)
 
         if scope[3]:
-            process_areas(handler)
+            # Only area geometries need node locations. The index is on disk so it does not count against memory.
+            with tempfile.TemporaryDirectory() as directory:
+                index = f"sparse_file_array,{os.path.join(directory, 'locations')}"
+                counts["areas"] = _run_pass(AreaHandler, file_path, locations=True, idx=index)
     finally:
         # Node and way changes can move stations or lifts, so cached lift graphs are stale. Bump once here so a
         # failure after earlier steps have committed still invalidates them.
@@ -618,4 +663,5 @@ def parse_osm_file(file_path, scope):
             topology.bump()
 
     total_duration = time.time() - start_time
-    logger.info(f"Finished parsing OSM file: {file_path} in {total_duration:.4f} seconds")
+    logger.info(f"Finished parsing OSM file: {file_path} in {total_duration:.4f} seconds: {counts}")
+    return counts
