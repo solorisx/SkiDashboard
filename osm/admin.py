@@ -1,25 +1,39 @@
 from django.contrib import admin
+from django.db import transaction
 
 from . import topology
 from .models import Node, Way, Station, Aerialway, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 
-class TopologyAdmin(admin.ModelAdmin):
-    """Admin edits to stations and aerialways change lift topology, so they invalidate cached lift graphs.
+class MapAdmin(admin.ModelAdmin):
+    """Admin edits to what maps draw invalidate the cached area maps, in the transaction of the edit.
 
     Model signals are not used: they would fire for every way during an import.
     """
 
+    def bump(self):
+        topology.bump_map()
+
     def save_model(self, request, obj, form, change):
-        super().save_model(request, obj, form, change)
-        topology.bump()
+        with transaction.atomic():
+            super().save_model(request, obj, form, change)
+            self.bump()
 
     def delete_model(self, request, obj):
-        super().delete_model(request, obj)
-        topology.bump()
+        with transaction.atomic():
+            super().delete_model(request, obj)
+            self.bump()
 
     def delete_queryset(self, request, queryset):
-        super().delete_queryset(request, queryset)
+        with transaction.atomic():
+            super().delete_queryset(request, queryset)
+            self.bump()
+
+
+class TopologyAdmin(MapAdmin):
+    """Stations and aerialways also change lift topology, so their edits invalidate cached lift graphs too."""
+
+    def bump(self):
         topology.bump()
 
 
@@ -33,9 +47,9 @@ class AerialwayAdmin(TopologyAdmin):
     pass
 
 
-admin.site.register(Node)
-admin.site.register(Way)
-admin.site.register(Piste)
-admin.site.register(SkiArea)
+admin.site.register(Node, MapAdmin)
+admin.site.register(Way, MapAdmin)
+admin.site.register(Piste, MapAdmin)
+admin.site.register(SkiArea, MapAdmin)
 admin.site.register(SkiAreaNetwork)
 admin.site.register(SkiAreaNetworkMember)

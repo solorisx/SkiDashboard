@@ -6,7 +6,7 @@ from time import monotonic
 import logging
 
 from osm.osm_downloader import load_osm
-from . import import_status
+from . import import_status, topology
 from .osm_parser import parse_osm_file, create_stations_from_way_endpoints
 from .models import Aerialway, Piste
 import os
@@ -168,6 +168,8 @@ def update_piste_geometry_task(ski_area_id=None):
             failed_count += 1
             logger.error(f"Failed to update geometry for piste {piste.id}: {e}")
 
+    topology.bump_map()
+
     summary = {"total": total_pistes, "updated": updated_count, "skipped": skipped_count, "failed": failed_count}
 
     logger.info(f"Piste geometry update completed: {summary}")
@@ -187,8 +189,6 @@ def create_aerialway_stations_task():
         dict: Summary containing 'total', 'created', and 'failed' counts.
     """
     from django.utils import timezone
-
-    from . import topology
 
     logger.info("Starting create_aerialway_stations_task")
 

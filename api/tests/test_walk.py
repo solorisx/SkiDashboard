@@ -1,6 +1,7 @@
 """The cross-user walk: run over the real API, and checked against endpoints that leak on purpose."""
 
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from ninja import Schema, Status
@@ -13,20 +14,6 @@ from api.v1 import api as v1
 from osm.models import SkiArea
 
 from .support import Num, build, make_activity, make_area, make_lap
-
-# Every operation of the real API needs a case here
-CASES = {("GET", "/api/v1/me"): Case()}
-# Pinned: operations that are the same for every user, and reads that show no rows of an owned model
-SHARED_OPERATIONS = frozenset()
-NO_USER_DATA = frozenset({("GET", "/api/v1/me")})
-
-
-class RealApiWalk(TestCase):
-    def test_no_cross_user_problems(self):
-        a = User.objects.create_user("a", first_name="Ann")
-        b = User.objects.create_user("b")
-        problems = cross_user_problems(v1, CASES, a, b, SHARED_OPERATIONS, NO_USER_DATA)
-        self.assertEqual(problems, [])
 
 
 class Row(Schema):
@@ -70,6 +57,34 @@ def owned(name):
         return {name: make_activity(owner).pk}
 
     return make
+
+
+def covered_area_setup():
+    area = make_area()
+    area.geom = MultiPolygon(Polygon.from_bbox((7.0, 46.0, 7.1, 46.1)), srid=4326)
+    area.save()
+    return {"path.area_id": area.pk}
+
+
+# Every operation of the real API needs a case here
+CASES = {
+    ("GET", "/api/v1/me"): Case(),
+    ("GET", "/api/v1/areas/{area_id}/map"): Case(
+        make=on_area, shared_setup=covered_area_setup, shared=frozenset({"path.area_id"})
+    ),
+    ("GET", "/api/v1/map-config"): Case(make=plain_make),
+}
+# Pinned: operations that are the same for every user, and reads that show no rows of an owned model
+SHARED_OPERATIONS = frozenset({("GET", "/api/v1/areas/{area_id}/map"), ("GET", "/api/v1/map-config")})
+NO_USER_DATA = frozenset({("GET", "/api/v1/me")})
+
+
+class RealApiWalk(TestCase):
+    def test_no_cross_user_problems(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        problems = cross_user_problems(v1, CASES, a, b, SHARED_OPERATIONS, NO_USER_DATA)
+        self.assertEqual(problems, [])
 
 
 @override_settings(ROOT_URLCONF="api.tests.support")
