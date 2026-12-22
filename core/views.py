@@ -4,7 +4,7 @@ import logging
 import re
 import pytz
 from django.shortcuts import render, redirect
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseNotAllowed
 from activities.models import LiftRide, Lap, PisteRide
 from osm.models import SkiArea, Aerialway, SkiAreaNetwork
 from cost.models import SeasonPass
@@ -34,6 +34,7 @@ from djmoney.money import Money
 
 from .forms import UserDeleteForm, UserProfileForm
 from .models import UserProfile
+from .unsubscribe import read_token
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +167,25 @@ def _refresh_date_dependent_data(user, timezone_changed):
     user_id = user.id
     # Robust, so an unreachable broker doesn't fail the save
     transaction.on_commit(lambda: recompute_activity_costs.delay(user_id), robust=True)
+
+
+@csrf_exempt  # RFC 8058 one-click POSTs carry no token. The POST may only ever switch this one opt-in off.
+def summary_email_unsubscribe(request, token):
+    """Turn off activity summary emails from the signed link in the email. No login; GET changes nothing."""
+    user_id = read_token(token)
+    profiles = UserProfile.objects.filter(user_id=user_id)
+    if request.method not in ("GET", "HEAD", "POST"):
+        response = HttpResponseNotAllowed(["GET", "HEAD", "POST"])
+    elif user_id is None or not profiles.exists():
+        response = render(request, "404.html", status=404)
+    elif request.method == "POST":
+        profiles.update(opt_in_summary_email=False)
+        return render(request, "emails/unsubscribe_done.html")
+    else:
+        return render(request, "emails/unsubscribe.html")
+    # django.request would log the path, which holds the token
+    response._has_been_logged = True
+    return response
 
 
 @login_required

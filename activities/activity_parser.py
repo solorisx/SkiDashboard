@@ -3,6 +3,7 @@ import hashlib
 import logging
 import time
 import os
+import traceback
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import timedelta, datetime
@@ -15,6 +16,8 @@ from activities.models import Activity, ActivitySource, Lap, LiftRide, ActivityP
 from osm.models import Node, Aerialway, SkiArea, Station, SkiAreaBoundary, PisteSegment, Piste
 from core.models import UserProfile
 from django.contrib.auth.models import User
+from django.urls import reverse
+from core.unsubscribe import make_token
 from django.contrib.gis.geos import Point, LineString
 from django.db.models import F, Count
 from django.contrib.gis.db.models.functions import Distance
@@ -24,6 +27,7 @@ from django.db import transaction
 import numpy as np
 from .utils import get_turning_points, completeness, completeness_cache
 from .badges import assign_badges
+from .utils.seasons import local_date
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
 from .ingest.track import Track, track_to_streams
 from cost.costing import compute_activity_cost
@@ -1713,19 +1717,19 @@ class ActivityParser:
             # Check if user has opted in for summary emails
             profile = UserProfile.objects.get(user=activity_instance.user)
             if not profile.opt_in_summary_email:
-                logger.debug(f"User {activity_instance.user.username} has not opted in for summary emails")
+                logger.debug(f"User {activity_instance.user_id} has not opted in for summary emails")
                 self.profiler.end_operation("send_activity_summary_email")
                 return False
 
             # Check if user has an email address
             if not activity_instance.user.email:
-                logger.warning(f"User {activity_instance.user.username} has no email address")
+                logger.warning(f"User {activity_instance.user_id} has no email address")
                 self.profiler.end_operation("send_activity_summary_email")
                 return False
 
             # Gather activity data for email
             from django.template.loader import render_to_string
-            from django.core.mail import send_mail
+            from django.core.mail import EmailMultiAlternatives
             from django.conf import settings
 
             # Get lift rides (uphill only for summary)
@@ -1779,6 +1783,9 @@ class ActivityParser:
                 else:
                     site_url = "https://www.slopelog.com"  # fallback
 
+            unsubscribe_path = reverse("summary_email_unsubscribe", args=[make_token(activity_instance.user_id)])
+            unsubscribe_url = f"{site_url}{unsubscribe_path}"
+
             context = {
                 "activity": activity_instance,
                 "device_name": activity_instance.device_name,
@@ -1802,7 +1809,8 @@ class ActivityParser:
                 "total_lifts_available": completeness_data.get("total_lifts_available", 0) if completeness_data else 0,
                 "new_lifts_discovered": completeness_data.get("new_lifts_discovered", 0) if completeness_data else 0,
                 "activity_url": f"{site_url}/activities/{activity_instance.id}/",
-                "settings_url": f"{site_url}/account/profile/",
+                "settings_url": f"{site_url}{reverse('profile_management')}",
+                "unsubscribe_url": unsubscribe_url,
             }
 
             # Render email template
@@ -1813,7 +1821,7 @@ class ActivityParser:
             plain_message = f"""
 {activity_instance.name}
 
-Your ski activity{location} on {activity_instance.start_time.strftime('%B %d, %Y')}
+Your ski activity{location} on {local_date(activity_instance).strftime('%d %B %Y')}
 
 Key Stats:
 - Descent: {context['total_descent']}m
@@ -1826,6 +1834,7 @@ View full details: {context['activity_url']}
 ---
 You're receiving this email because you opted in to activity summaries.
 Manage your preferences: {context['settings_url']}
+Unsubscribe: {context['unsubscribe_url']}
             """.strip()
 
             # Send email
@@ -1835,30 +1844,34 @@ Manage your preferences: {context['settings_url']}
                 self.profiler.end_operation("send_activity_summary_email")
                 return False
 
-            send_mail(
+            email = EmailMultiAlternatives(
                 subject=f"🎿 {activity_instance.name} - Activity Summary",
-                message=plain_message,
+                body=plain_message,
                 from_email=from_email,
-                recipient_list=[activity_instance.user.email],
-                html_message=html_message,
-                fail_silently=False,
+                to=[activity_instance.user.email],
+                headers={
+                    "List-Unsubscribe": f"<{unsubscribe_url}>",
+                    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                },
             )
+            email.attach_alternative(html_message, "text/html")
+            email.send(fail_silently=False)
 
             logger.info(
-                f"Activity summary email sent to {activity_instance.user.email} for activity {activity_instance.id}"
+                f"Activity summary email sent to user {activity_instance.user_id} for activity {activity_instance.id}"
             )
             self.profiler.end_operation("send_activity_summary_email")
             return True
 
         except UserProfile.DoesNotExist:
-            logger.warning(f"No profile found for user {activity_instance.user.username}")
+            logger.warning(f"No profile found for user {activity_instance.user_id}")
             self.profiler.end_operation("send_activity_summary_email")
             return False
         except Exception as e:
+            # Type and frames only: a mail error's text can quote the address or the unsubscribe link
             logger.error(
-                f"Error sending activity summary email for activity {activity_instance.id}: {e}",
-                exc_info=True,
-                stack_info=True,
+                f"Error sending activity summary email for activity {activity_instance.id}: {type(e).__name__}\n"
+                + "".join(traceback.format_tb(e.__traceback__))
             )
             self.profiler.end_operation("send_activity_summary_email")
             return False

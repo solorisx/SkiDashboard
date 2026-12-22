@@ -40,6 +40,7 @@ urlpatterns = [
     path("osm/", include("osm.urls")),
     path("privacy/", views.privacy_policy, name="privacy_policy"),
     path("terms/", views.terms_of_service, name="terms_of_service"),
+    path("email/unsubscribe/<str:token>/", views.summary_email_unsubscribe, name="summary_email_unsubscribe"),
     path("premium/", views.premium_info, name="premium_info"),
     path("webhooks/buymeacoffee/", views.buymeacoffee_webhook, name="buymeacoffee_webhook"),
     path("manage/membership/", views.membership_admin, name="membership_admin"),
