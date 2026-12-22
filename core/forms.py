@@ -5,14 +5,16 @@ from allauth.socialaccount.models import SocialAccount
 
 import logging
 from datetime import datetime
+from functools import lru_cache
 from zoneinfo import available_timezones
 
 logger = logging.getLogger(__name__)
 
 
+@lru_cache
 def timezone_names():
     """Zones a user can have. Area/Location names only: abbreviations such as "EST" have no daylight saving rules."""
-    return sorted({"UTC"} | {name for name in available_timezones() if "/" in name})
+    return tuple(sorted({"UTC"} | {name for name in available_timezones() if "/" in name}))
 
 
 class UserDeleteForm(forms.Form):

@@ -3,9 +3,10 @@
     const card = document.querySelector('[data-detect-timezone-url]');
     if (!card) return;
 
+    const utcAliases = ['UTC', 'Etc/UTC', 'Etc/UCT', 'Etc/Universal', 'Etc/Zulu', 'UCT', 'Universal', 'Zulu'];
     try {
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (!zone || zone === 'UTC' || sessionStorage.getItem('timezoneSent')) return;
+        if (!zone || utcAliases.includes(zone) || sessionStorage.getItem('timezoneSent')) return;
         sessionStorage.setItem('timezoneSent', '1');
         fetch(card.dataset.detectTimezoneUrl, {
             method: 'POST',

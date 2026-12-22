@@ -253,7 +253,6 @@ class DetectTimezoneTests(ProfileTestCase):
         bodies = (
             {"timezone": "Mars/Olympus"},
             {"timezone": "EST"},
-            {"timezone": "UTC"},
             {"timezone": ["Europe/Zurich"]},
             {"timezone": None},
             {},
@@ -265,6 +264,12 @@ class DetectTimezoneTests(ProfileTestCase):
         for body in bodies:
             with self.subTest(body=body):
                 self.assertEqual(self.post(body).status_code, 400)
+                self.assert_unchanged()
+
+    def test_rejects_utc_aliases(self):
+        for zone in ("UTC", "Etc/UTC", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "UCT", "Universal", "Zulu"):
+            with self.subTest(zone=zone):
+                self.assertEqual(self.post({"timezone": zone}).status_code, 400)
                 self.assert_unchanged()
 
     def test_get_is_not_allowed(self):

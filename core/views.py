@@ -281,6 +281,10 @@ def toggle_dark_mode(request):
     return JsonResponse({"dark_mode": profile.dark_mode})
 
 
+# Storing one of these would end detection while the profile is effectively still on UTC
+UTC_ALIASES = frozenset({"UTC", "Etc/UTC", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "UCT", "Universal", "Zulu"})
+
+
 @require_http_methods(["POST"])
 @login_required
 def detect_timezone(request):
@@ -289,7 +293,7 @@ def detect_timezone(request):
         zone = json.loads(request.body)["timezone"]
     except (ValueError, KeyError, TypeError):
         zone = None
-    if not isinstance(zone, str) or zone == "UTC" or zone not in timezone_names():
+    if not isinstance(zone, str) or zone in UTC_ALIASES or zone not in timezone_names():
         return JsonResponse({"error": "invalid timezone"}, status=400)
     # One conditional update, so a settings save that lands first is not overwritten
     updated = UserProfile.objects.filter(user=request.user, timezone="UTC", profile_confirmed=False).update(
