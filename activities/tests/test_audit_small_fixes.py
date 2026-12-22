@@ -60,9 +60,8 @@ class AnonymousNavbarTests(TestCase):
         html = self.client.get(reverse("landing")).content.decode()
         navbar = html[html.index("<nav") : html.index("</nav>")]
         links = [a["href"] for tag, a in Elements(navbar).elements if tag == "a"]
-        self.assertEqual(links, ["/", reverse("premium_info"), reverse("account_login"), reverse("account_signup")])
-        # The premium page still requires login; making it public needs a change in core/views.py
-        for url in [u for u in links if u != reverse("premium_info")]:
+        self.assertEqual(links, ["/", reverse("account_login"), reverse("account_signup")])
+        for url in links:
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertNotIn(reverse("account_login") + "?next=", response.get("Location", ""))
@@ -135,7 +134,7 @@ class AccessibleNameTests(TestCase):
         html = self.client.get(reverse("ski_area_completeness_detail", args=[area.id])).content.decode()
         self.assert_icon_hidden(html, 'aria-label="About lift types"')
 
-    def test_theme_toggle_state_is_rendered(self):
+    def test_theme_toggle_label_and_icon_follow_the_theme(self):
         for dark, label, icon in [(False, "Dark mode", "bi-moon"), (True, "Light mode", "bi-sun")]:
             UserProfile.objects.update_or_create(
                 user=self.user, defaults={"dark_mode": dark, "profile_confirmed": True}
@@ -143,10 +142,19 @@ class AccessibleNameTests(TestCase):
             html = self.client.get(reverse("home")).content.decode()
             elements = Elements(html).elements
             (button,) = [a for _, a in elements if a.get("id") == "darkModeToggle"]
-            self.assertEqual(button["aria-pressed"], "true" if dark else "false")
+            self.assertNotIn("aria-pressed", button)
             (node,) = [a for _, a in elements if a.get("id") == "darkModeIcon"]
             self.assertIn(icon, node["class"].split())
             self.assertRegex(html, rf'id="darkModeLabel">\s*{label}\s*</span>')
+
+
+class ThemeToggleScriptTests(SimpleTestCase):
+    def test_script_updates_label_and_icon_without_pressed_state(self):
+        script = (Path(settings.BASE_DIR) / "core/templates/base/base.html").read_text()
+        script = script[script.index("function toggleDarkMode") :]
+        for expected in ("'bi-sun', data.dark_mode", "'bi-moon', !data.dark_mode", "'Light mode' : 'Dark mode'"):
+            self.assertIn(expected, script)
+        self.assertNotIn("aria-pressed", script)
 
 
 class WelcomeEmailTests(SimpleTestCase):

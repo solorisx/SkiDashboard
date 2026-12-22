@@ -147,7 +147,6 @@ function toggleDarkMode() {
         document.getElementById('darkModeIcon').classList.toggle('bi-sun', data.dark_mode);
         document.getElementById('darkModeIcon').classList.toggle('bi-moon', !data.dark_mode);
         document.getElementById('darkModeLabel').textContent = data.dark_mode ? 'Light mode' : 'Dark mode';
-        document.getElementById('darkModeToggle').setAttribute('aria-pressed', String(data.dark_mode));
         document.dispatchEvent(new CustomEvent('sl:themechange'));
     });
 }

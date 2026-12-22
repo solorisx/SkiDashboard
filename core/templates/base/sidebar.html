@@ -127,8 +127,7 @@
         </a>
         {% endif %}
 
-        <button type="button" class="sl-user-item" id="darkModeToggle" onclick="toggleDarkMode()" data-label="Toggle dark mode"
-                aria-pressed="{% if user.userprofile.dark_mode %}true{% else %}false{% endif %}">
+        <button type="button" class="sl-user-item" id="darkModeToggle" onclick="toggleDarkMode()" data-label="Toggle dark mode">
             <i class="bi {% if user.userprofile.dark_mode %}bi-sun{% else %}bi-moon{% endif %}"
                id="darkModeIcon" aria-hidden="true"
                style="width:20px;text-align:center;flex-shrink:0;font-size:1rem;"></i>
