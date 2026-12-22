@@ -35,6 +35,7 @@ from .statistics import (
 from .sync import (
     reprocess_activity,
     reset_all,
+    restore_deleted_activity,
     sync_reprocess_all,
     sync_strava,
     sync_strava_admin,
@@ -116,6 +117,7 @@ __all__ = [
     # Sync views
     "reprocess_activity",
     "reset_all",
+    "restore_deleted_activity",
     "sync_reprocess_all",
     "sync_strava",
     "sync_strava_admin",

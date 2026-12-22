@@ -5,6 +5,7 @@ from django.views import View
 from django.http import JsonResponse
 from django.core.paginator import Paginator
 from django.core.serializers import serialize
+from django.db import transaction
 from django.contrib.gis.geos import LineString, Point
 from django.db.models import F
 from django.db.models.functions import Round
@@ -39,6 +40,7 @@ from osm.osm_util import get_aerialways_with_distance
 from core.premium import get_current_season_label, is_premium_user, is_valid_season_label
 
 from ..models import Activity
+from ..sources import ignore_strava_ids, lock_user_imports
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import get_seasons, parse_season_string
 
@@ -577,10 +579,14 @@ class ActivityAPI(LoginRequiredMixin, View):
 
     def delete(self, request, activity_id):
         """Handle DELETE requests to delete an activity."""
-        activity = get_object_or_404(Activity, id=activity_id, user=request.user)
-        activity_name = activity.name
-        skiarea_id = activity.ski_area.id if activity.ski_area else None
-        activity.delete()
+        with transaction.atomic():
+            # Under the import lock, so an import cannot slip in between recording the ids and deleting
+            lock_user_imports(request.user.id)
+            activity = get_object_or_404(Activity, id=activity_id, user=request.user)
+            activity_name = activity.name
+            skiarea_id = activity.ski_area.id if activity.ski_area else None
+            ignore_strava_ids(activity)
+            activity.delete()
         from activities.tasks import recalculate_completeness_task
 
         recalculate_completeness_task.delay(user_id=request.user.id, skiarea_id=skiarea_id)

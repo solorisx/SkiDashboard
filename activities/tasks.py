@@ -4,12 +4,13 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
 from .ingest.uploads import import_upload
-from .models import Activity, StravaSyncSettings
+from .models import Activity, ActivitySource, StravaSyncSettings
 from .reprocess import reprocess_from_upload
-from .sources import delete_strava_import, find_strava_import
+from .sources import delete_strava_import, find_strava_import, is_ignored, lock_user_imports
 import functools
 import logging
 from datetime import timedelta, datetime
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount
@@ -149,7 +150,13 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, _deferra
     def body():
         try:
             user = User.objects.get(id=user_id)
-            sync_strava_activity(user, activity_id, update=update)
+            # One lock for the check and the import, so a delete in between cannot be undone
+            with transaction.atomic():
+                lock_user_imports(user.id)
+                if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
+                    logger.info(f"Skipping the import of a deleted activity for user {user_id}.")
+                    return
+                sync_strava_activity(user, activity_id, update=update)
         except Exception as e:
             if not strava_quota.is_rate_limited(e):
                 logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
@@ -213,7 +220,6 @@ def handle_strava_deauthorization_task(self, user_id, owner_id, _deferrals=0, _e
     removed, so a reconnect that happened while the task was waiting survives.
     """
     from allauth.socialaccount.models import SocialToken
-    from django.db import transaction
     from stravalib.exc import AccessUnauthorized, Fault
 
     from .strava_interface import _client, get_access_token
@@ -307,6 +313,8 @@ def _list_and_queue_strava_activities(user_id, all, update):
         if activity.type == "AlpineSki":
             try:
                 activity_id = activity.id
+                if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
+                    continue  # deleted by the user
                 existing = find_strava_import(user, activity_id)
                 if existing is not None and not update:
                     continue  # already imported (e.g. inside the reconcile overlap window)
@@ -337,10 +345,13 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, _deferrals
 
     def body():
         ids = list(activity_ids)
-        if not update:
-            # Chains of consecutive syncs can overlap (the reconcile window re-lists ids not reached yet)
-            while ids and find_strava_import(user_id, ids[0]) is not None:
-                ids.pop(0)
+        # Chains of consecutive syncs can overlap (the reconcile window re-lists ids not reached yet), and the user
+        # may have deleted an activity since it was listed
+        while ids and (
+            is_ignored(user_id, ActivitySource.Provider.STRAVA, ids[0])
+            or (not update and find_strava_import(user_id, ids[0]) is not None)
+        ):
+            ids.pop(0)
         if not ids:
             return
         try:

@@ -16,7 +16,8 @@ from django.shortcuts import redirect
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from ..sources import find_strava_import
+from ..models import ActivitySource
+from ..sources import find_strava_import, is_ignored
 from ..tasks import (
     delete_strava_activity_task,
     handle_strava_deauthorization_task,
@@ -223,6 +224,9 @@ def _handle_activity_create(user, event):
     if find_strava_import(user, event["object_id"]) is not None:
         logger.info(f"Activity {event['object_id']} for user {user.id} already exists; skipping.")
         return HttpResponse("OK")
+    if is_ignored(user, ActivitySource.Provider.STRAVA, event["object_id"]):
+        logger.info(f"Skipping create event for a deleted activity of user {user.id}.")
+        return HttpResponse("OK")
     response = _enqueue_once(event, sync_strava_activity_task, user)
     logger.info(f"Handled create event for user {user.id}")
     return response
@@ -254,7 +258,11 @@ def _handle_activity_update(user, event):
     if not isinstance(new_type, str):
         return HttpResponse("OK")
     exists = find_strava_import(user, event["object_id"]) is not None
-    if not exists and new_type == "AlpineSki":
+    if (
+        not exists
+        and new_type == "AlpineSki"
+        and not is_ignored(user, ActivitySource.Provider.STRAVA, event["object_id"])
+    ):
         response = _enqueue_once(event, sync_strava_activity_task, user)
     elif exists and new_type != "AlpineSki":
         response = _enqueue_once(event, remove_non_ski_activity_task, user)
