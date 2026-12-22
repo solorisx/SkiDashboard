@@ -21,6 +21,8 @@ NAV_SECTIONS = {
     "lift_ride_list_year": "lift_statistics",
     "lift_ride_list_season": "lift_statistics",
     "lift_ride_list_season_all": "lift_statistics",
+    "skiarea_detail": "ski_areas",
+    "skiarea_detail_season": "ski_areas",
     "ski_area_completeness_all": "ski_areas",
     "ski_area_completeness_all_season": "ski_areas",
     "ski_area_completeness_detail": "ski_areas",

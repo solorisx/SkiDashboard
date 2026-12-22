@@ -95,6 +95,8 @@ class SkiAreaNavigationTests(TestCase):
             ("ski_area_piste_completeness_all_season", ["2025-2026"]),
             ("ski_area_piste_completeness_detail", [self.area.id]),
             ("ski_area_piste_completeness_detail_season", [self.area.id, "2025-2026"]),
+            ("skiarea_detail", [self.area.id]),
+            ("skiarea_detail_season", [self.area.id, "2025-2026"]),
         ]:
             with self.subTest(name=name):
                 self.assertEqual(self.current_links(reverse(name, args=args)), [target])
@@ -193,6 +195,8 @@ class ActivityDeleteTests(TestCase):
             response = self.client.delete(reverse("activity_api", args=[activity.id]))
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.content, b"")
+        # The test client empties any 204 body, so the header is what shows that no JSON was built.
+        self.assertNotEqual(response.get("Content-Type", "").split(";")[0], "application/json")
         self.assertFalse(Activity.objects.filter(id=activity.id).exists())
 
 
