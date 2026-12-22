@@ -92,9 +92,10 @@ class Activity(models.Model):
     @classmethod
     def from_db(cls, db, field_names, values):
         instance = super().from_db(db, field_names, values)
-        # The area before any change, so badges can be refreshed for both
-        if "ski_area_id" in field_names:
-            instance._loaded_ski_area_id = instance.ski_area_id
+        # The values before any change, so badges can be refreshed for both
+        for name in ("ski_area_id", "start_time", "timezone"):
+            if name in field_names:
+                setattr(instance, f"_loaded_{name}", getattr(instance, name))
         return instance
 
     def __str__(self):

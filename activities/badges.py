@@ -298,8 +298,11 @@ def _ridden_lift_ids(activity, lift_ids_cache):
     return lift_ids_cache[key]
 
 
-def _user_days(user):
-    """The user's local ski days as {None: all of them, ski area id: those in that area}."""
+def _user_days(user, dates_by_id=None):
+    """The user's local ski days as {None: all of them, ski area id: those in that area}.
+
+    ``dates_by_id``, if given, is filled with each activity's local date.
+    """
     from .utils.seasons import local_date
 
     activities = (
@@ -310,6 +313,8 @@ def _user_days(user):
     days = defaultdict(set)
     for activity in activities:
         date = local_date(activity)
+        if dates_by_id is not None:
+            dates_by_id[activity.pk] = date
         days[None].add(date)
         if activity.ski_area_id:
             days[activity.ski_area_id].add(date)
@@ -453,13 +458,13 @@ def assign_badges(activity: Activity, lift_ids_cache=None, days=None):
         )
 
     # first day in a ski area - award for first visit to each unique ski area
-    if (
+    first_visit = (
         activity.ski_area
-        and Activity.objects.filter(
+        and not Activity.objects.filter(
             user=activity.user, ski_area=activity.ski_area, start_time__lt=activity.start_time
-        ).count()
-        == 0
-    ):
+        ).exists()
+    )
+    if first_visit:
         badge, _ = get_or_create_badge_by_natural_key("FIRST_SKI_AREA")
         ActivityBadge.objects.get_or_create(
             activity=activity, badge=badge, defaults={"achieved_on": activity.start_time}
@@ -471,6 +476,9 @@ def assign_badges(activity: Activity, lift_ids_cache=None, days=None):
             user=activity.user, ski_area=activity.ski_area, start_time__gt=activity.start_time
         )
         ActivityBadge.objects.filter(badge=badge, activity__in=later_activities_same_area).delete()
+    else:
+        # It may have been the first before its area or date changed
+        ActivityBadge.objects.filter(activity=activity, badge__natural_key="FIRST_SKI_AREA").delete()
 
     if mapped_ids is not None:
         _assign_completeness_badges(activity, mapped_ids)
@@ -613,21 +621,30 @@ def reassign_all_badges(user=None):
     return result
 
 
-def schedule_badge_refresh(user_id, start_time, timezone, area_ids):
-    """Refresh the badges of other activities after one was added, changed or deleted.
-
-    Changes are collected per user and queued once, when the transaction commits.
-    """
+def _buffer_user_changes(user_id, change=None):
+    """Collect a user's changes and queue them once, when the transaction commits."""
     pending = getattr(_local, "changes", None)
     registered = pending is not None and any(entry[1] is _flush_changes for entry in connection.run_on_commit)
     if not registered:
         # Anything still buffered belongs to a rolled back transaction
         _local.changes = pending = {}
-    change = [start_time.isoformat(), timezone, [area_id for area_id in area_ids if area_id]]
-    pending.setdefault(user_id, []).append(change)
+    changes = pending.setdefault(user_id, [])
+    if change:
+        changes.append(change)
     if not registered:
         # Runs at once outside a transaction, so only after the change is buffered
         transaction.on_commit(_flush_changes, robust=True)
+
+
+def schedule_badge_refresh(user_id, start_time, timezone, area_ids):
+    """Refresh the badges of other activities after one was added, changed or deleted."""
+    change = [start_time.isoformat(), timezone, [area_id for area_id in area_ids if area_id]]
+    _buffer_user_changes(user_id, change)
+
+
+def schedule_account_deletion(user_id):
+    """Mark a user whose activities go with the account: no changes to collect."""
+    _buffer_user_changes(user_id)
 
 
 def _flush_changes():
@@ -640,13 +657,16 @@ def _flush_changes():
 
 def refresh_badges(user_id, changes):
     """Reassign the badges of the activities affected by ``changes`` (see ``schedule_badge_refresh``)."""
-    from .utils.seasons import get_season_bounds, get_season_for_activity, local_date, local_dates
+    from .utils.seasons import get_season_bounds, get_season_for_activity, local_date
 
+    if not changes:
+        return
     user = get_user_model().objects.select_related("userprofile").filter(pk=user_id).first()
     if user is None:
         return
 
-    days = _user_days(user)
+    dates_by_id = {}
+    days = _user_days(user, dates_by_id)
     activities = Activity.objects.filter(user=user)
     changed_days, area_ids, season_years = set(), set(), set()
     for start_time, timezone_name, changed_area_ids in changes:
@@ -662,10 +682,7 @@ def refresh_badges(user_id, changes):
         while day in days.get(None, set()) and day not in later_days:
             later_days.add(day)
             day += timedelta(days=1)
-    target_ids = set()
-    if later_days:
-        dates = local_dates(activities.values("pk"))
-        target_ids.update(pk for pk, date in dates.items() if date in later_days)
+    target_ids = {pk for pk, date in dates_by_id.items() if date in later_days}
 
     # Completeness and first visit: assigning the area's earliest activity places both again
     for area_id in area_ids:
@@ -684,6 +701,6 @@ def refresh_badges(user_id, changes):
             target_ids.update(top.values_list("pk", flat=True)[:1])
 
     lift_ids_cache = {}
-    for activity in activities.filter(pk__in=target_ids).order_by("start_time"):
+    for activity in activities.filter(pk__in=target_ids).select_related("ski_area").order_by("start_time"):
         activity.user = user
         assign_badges(activity, lift_ids_cache, days)

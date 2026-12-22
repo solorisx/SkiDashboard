@@ -1924,12 +1924,15 @@ Unsubscribe: {context['unsubscribe_url']}
         if final:
             # Assign badges
             assign_badges(activity_instance)
-            schedule_badge_refresh(
-                activity_instance.user_id,
-                activity_instance.start_time,
-                activity_instance.timezone,
-                {activity_instance.ski_area_id, getattr(activity_instance, "_loaded_ski_area_id", None)},
+            area_ids = {activity_instance.ski_area_id, getattr(activity_instance, "_loaded_ski_area_id", None)}
+            current = (activity_instance.start_time, activity_instance.timezone)
+            loaded = (
+                getattr(activity_instance, "_loaded_start_time", current[0]),
+                getattr(activity_instance, "_loaded_timezone", current[1]),
             )
+            # A reprocessing can move the activity to another local day, which changes both
+            for start_time, timezone_name in {current, loaded}:
+                schedule_badge_refresh(activity_instance.user_id, start_time, timezone_name, area_ids)
             logger.info(f"Assigned badges to activity {activity_instance.id}")
 
         # Update Strava description if user has opted in. A missing write scope must not abort the import:

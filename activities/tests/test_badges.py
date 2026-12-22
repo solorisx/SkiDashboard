@@ -311,6 +311,20 @@ class StreakRefreshTests(RefreshTestCase):
         self.assertEqual(self._streaks(fourth), {"STREAK_GENERAL_4D", "STREAK_SKI_AREA_4D"})
         self._assert_settled()
 
+    def test_moving_an_activity_to_another_day_breaks_the_old_streak(self):
+        first = self._activity(WHEN)
+        second = self._activity(WHEN + DAY)
+        third = self._activity(WHEN + 2 * DAY)
+        reassign_all_badges(self.user)
+
+        moved = Activity.objects.get(pk=first.pk)
+        moved.start_time -= 7 * DAY
+        self._finalize(moved)
+
+        self.assertEqual(self._streaks(second), set())
+        self.assertEqual(self._streaks(third), {"STREAK_GENERAL_2D", "STREAK_SKI_AREA_2D"})
+        self._assert_settled()
+
     def test_deleting_a_day_shortens_the_later_streaks(self):
         days = [self._activity(WHEN + n * DAY) for n in range(5)]
         reassign_all_badges(self.user)
@@ -351,6 +365,34 @@ class AreaRefreshTests(RefreshTestCase):
         self.assertEqual(self._keys(self.b, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
         self.assertEqual(self._keys(self.c, "COMPLETENESS_"), {"COMPLETENESS_75", "COMPLETENESS_100"})
         self.assertIn("FIRST_SKI_AREA", self._keys(self.b))
+        self._assert_settled()
+
+
+class FirstVisitTests(RefreshTestCase):
+    def setUp(self):
+        super().setUp()
+        self.earlier = self._activity(WHEN, area=False)
+        self.earlier.ski_area = self.other_area
+        self.earlier.save()
+        self.moved = self._activity(WHEN + 7 * DAY)
+        self.later = self._activity(WHEN + 14 * DAY)
+        reassign_all_badges(self.user)
+        self.assertIn("FIRST_SKI_AREA", self._keys(self.moved))
+
+    def _move_to(self, area):
+        moved = Activity.objects.get(pk=self.moved.pk)
+        moved.ski_area = area
+        self._finalize(moved)
+
+        self.assertNotIn("FIRST_SKI_AREA", self._keys(self.moved))
+        self.assertIn("FIRST_SKI_AREA", self._keys(self.later))
+        self._assert_settled()
+
+    def test_moving_to_an_area_already_visited_drops_the_badge(self):
+        self._move_to(self.other_area)
+
+    def test_losing_the_area_drops_the_badge(self):
+        self._move_to(None)
 
 
 class BestRefreshTests(RefreshTestCase):
@@ -391,7 +433,22 @@ class RefreshSchedulingTests(RefreshTestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.user.delete()
 
-        self.delay.assert_called_once()
+        self.delay.assert_called_once_with(mock.ANY, [])
+
+    def test_deleting_users_in_bulk_buffers_no_changes(self):
+        self._activity(WHEN)
+        user_id = self.user.id
+
+        with self.captureOnCommitCallbacks(execute=True):
+            User.objects.filter(pk=user_id).delete()
+
+        self.delay.assert_called_once_with(user_id, [])
+
+    def test_reassign_task_for_a_missing_user_does_nothing(self):
+        with mock.patch.object(badges, "reassign_all_badges") as reassign:
+            tasks.reassign_badges_task(999999)
+
+        reassign.assert_not_called()
 
     def test_missing_user_is_a_no_op(self):
         with mock.patch.object(badges, "assign_badges") as assign:
