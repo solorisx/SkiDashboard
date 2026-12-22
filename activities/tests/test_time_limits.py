@@ -10,7 +10,7 @@ from django.test import TestCase
 from activities.activity_parser import ActivityParser, ProfileManager, process_track
 from activities.badges import _available_lift_ids
 from activities.models import Activity
-from activities.signals import _recluster_trips_for_user
+from activities.signals import _flush_trip_reclusters, _local
 from activities.utils import completeness
 from core.models import UserProfile
 from osm.models import Piste, SkiArea, Way
@@ -96,7 +96,8 @@ class SoftTimeLimitTests(TestCase):
 
     def test_from_trip_clustering(self):
         with patch("activities.trips.cluster_activities_into_trips", side_effect=SoftTimeLimitExceeded()):
-            self.assert_propagates(_recluster_trips_for_user, self.user)
+            _local.trip_users = {self.user.pk}
+            self.assert_propagates(_flush_trip_reclusters)
 
     def test_from_way_geometry(self):
         way = Way.objects.create(osm_id=2)

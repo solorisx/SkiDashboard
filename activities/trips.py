@@ -1,8 +1,15 @@
 import logging
 
+from django.contrib.auth import get_user_model
+from django.db import connection, transaction
+from django.utils import timezone
+
 from .utils.seasons import local_date
 
 logger = logging.getLogger(__name__)
+
+# First key of the two-key advisory lock; the second is the user id.
+USER_TRIPS_LOCK_NAMESPACE = 0x53545250  # "STRP"
 
 
 def generate_trip_name(activities):
@@ -45,6 +52,17 @@ def generate_trip_name(activities):
         return f"Ski Trip – {date_str}"
 
 
+def recluster_user_trips(user_id: int) -> None:
+    """Cluster the trips of one user, if they still exist. Concurrent runs for a user are serialized."""
+    with transaction.atomic():
+        user = get_user_model().objects.filter(pk=user_id).first()
+        if user is None:
+            return
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [USER_TRIPS_LOCK_NAMESPACE, user_id])
+        cluster_activities_into_trips(user)
+
+
 def cluster_activities_into_trips(user):
     """
     Cluster a user's activities into trips.
@@ -58,9 +76,12 @@ def cluster_activities_into_trips(user):
     """
     from .models import Activity, Trip
 
-    # Fetch all activities ordered oldest-first so we can compute gaps
+    # Fetch all activities ordered oldest-first so we can compute gaps, without tracks and area outlines
     activities = list(
-        Activity.objects.filter(user=user).select_related("ski_area", "user__userprofile").order_by("timestamp")
+        Activity.objects.filter(user=user)
+        .select_related("ski_area", "user__userprofile")
+        .only("start_time", "timezone", "trip", "user", "ski_area__name", "user__userprofile__timezone")
+        .order_by("timestamp")
     )
 
     if not activities:
@@ -108,37 +129,46 @@ def cluster_activities_into_trips(user):
                 matches[index] = max(candidates, key=lambda t: t.name_modified)
                 used_trip_ids.add(matches[index].id)
 
-    # --- Create/update trips ---
-    for cluster, (start_date, end_date), trip in zip(clusters, date_ranges, matches):
+    # --- Create/update trips, writing only what changed ---
+    new_trips, changed_trips = [], []
+    now = timezone.now()
+    for index, (cluster, (start_date, end_date), trip) in enumerate(zip(clusters, date_ranges, matches)):
         auto_name = generate_trip_name(cluster)
 
         if trip:
-            trip.start_date = start_date
-            trip.end_date = end_date
-            trip.auto_name = auto_name
             # Only overwrite the display name if the user hasn't changed it
-            if not trip.name_modified:
-                trip.name = auto_name
-            trip.save(update_fields=["start_date", "end_date", "auto_name", "name", "modified_on"])
+            name = trip.name if trip.name_modified else auto_name
+            values = {"start_date": start_date, "end_date": end_date, "auto_name": auto_name, "name": name}
+            if any(getattr(trip, field) != value for field, value in values.items()):
+                for field, value in values.items():
+                    setattr(trip, field, value)
+                trip.modified_on = now  # bulk_update skips auto_now
+                changed_trips.append(trip)
         else:
-            trip = Trip.objects.create(
-                user=user,
-                name=auto_name,
-                auto_name=auto_name,
-                start_date=start_date,
-                end_date=end_date,
+            matches[index] = Trip(
+                user=user, name=auto_name, auto_name=auto_name, start_date=start_date, end_date=end_date
             )
-            used_trip_ids.add(trip.id)
+            new_trips.append(matches[index])
 
-        # Assign activities to this trip
-        Activity.objects.filter(pk__in=[a.pk for a in cluster]).update(trip=trip)
+    if new_trips:
+        Trip.objects.bulk_create(new_trips)
+    if changed_trips:
+        Trip.objects.bulk_update(changed_trips, ["start_date", "end_date", "auto_name", "name", "modified_on"])
 
-    # --- Clear trip from activities that no longer belong to any cluster ---
-    # (shouldn't normally happen, but defensive)
-    Activity.objects.filter(user=user).exclude(pk__in=[a.pk for cluster in clusters for a in cluster]).update(trip=None)
+    # --- Assign activities to their trips ---
+    moved = []
+    for cluster, trip in zip(clusters, matches):
+        for activity in cluster:
+            if activity.trip_id != trip.pk:
+                activity.trip_id = trip.pk
+                moved.append(activity)
+    if moved:
+        Activity.objects.bulk_update(moved, ["trip"])
 
     # --- Delete trips that are no longer referenced ---
-    Trip.objects.filter(user=user).exclude(pk__in=used_trip_ids).delete()
+    unused_trip_ids = trips_by_id.keys() - {trip.pk for trip in matches}
+    if unused_trip_ids:
+        Trip.objects.filter(pk__in=unused_trip_ids).delete()
 
     logger.info(
         "Clustered %d activities into %d trips for user %s",
