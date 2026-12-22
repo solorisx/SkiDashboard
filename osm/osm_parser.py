@@ -1,5 +1,6 @@
 import osmium
 import osmium.geom
+import json
 import logging
 import math
 import os
@@ -15,7 +16,7 @@ from .geodesy import line_length_m
 from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary
 from .osm_segments import mark_outdated_pistes
 from . import topology
-from django.db import transaction
+from django.db import connection, transaction
 
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
@@ -158,23 +159,33 @@ def str_to_int(s):
 
 
 def process_nodes(handler):
+    """Insert new nodes and update those with a changed position or tags, one statement per chunk.
+
+    Unchanged rows are not written, so their modified_on and verified_on keep the time of the last change.
+    """
     chunk_size = 1000
     logger.debug(f"Starting to process nodes with chunk size {chunk_size}")
-    node_chunks = [handler.nodes[i : i + chunk_size] for i in range(0, len(handler.nodes), chunk_size)]
-    verification_time = timezone.now()
-    for i, chunk in enumerate(node_chunks):
+    now = timezone.now()
+    table = connection.ops.quote_name(Node._meta.db_table)
+    sql = f"""
+        INSERT INTO {table} AS stored (osm_id, geom, tags, created_on, modified_on, verified_on)
+        SELECT osm_id, ST_GeomFromText(wkt, 4326), tags::jsonb, %s, %s, %s
+        FROM unnest(%s::bigint[], %s::text[], %s::text[]) AS new (osm_id, wkt, tags)
+        ON CONFLICT (osm_id) DO UPDATE SET
+            geom = EXCLUDED.geom,
+            tags = EXCLUDED.tags,
+            modified_on = EXCLUDED.modified_on,
+            verified_on = EXCLUDED.verified_on
+        WHERE stored.geom IS DISTINCT FROM EXCLUDED.geom OR stored.tags IS DISTINCT FROM EXCLUDED.tags
+    """
+    for i, chunk in enumerate(chunks(handler.nodes, chunk_size)):
         try:
-            node_objs = [
-                Node(osm_id=node["osm_id"], geom=node["geom"], tags=node.get("tags", {}), verified_on=verification_time)
-                for node in chunk
-            ]
-            Node.objects.bulk_create(
-                node_objs,
-                batch_size=chunk_size,
-                update_conflicts=True,
-                update_fields=["geom", "tags", "verified_on"],
-                unique_fields=["osm_id"],
-            )
+            osm_ids = [node["osm_id"] for node in chunk]
+            points = [node["geom"] for node in chunk]
+            tags = [json.dumps(node.get("tags", {})) for node in chunk]
+            # Atomic inside try: a failed chunk leaves the connection usable for the next one
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(sql, [now, now, now, osm_ids, points, tags])
             logger.debug(f"Processed {min((i + 1) * chunk_size, len(handler.nodes))} / {len(handler.nodes)} nodes")
         except SoftTimeLimitExceeded:
             raise

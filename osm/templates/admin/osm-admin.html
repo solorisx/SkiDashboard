@@ -21,7 +21,7 @@
                     started {{ run.started_at|date:"Y-m-d H:i T" }}{% if run.finished_at %}, ended {{ run.finished_at|date:"Y-m-d H:i T" }}, took {{ run.duration }}{% endif %}
                     {% if run.state == "running" and run.phase %}<br>phase: {{ run.phase }}, {{ run.progress }} so far{% endif %}
                     {% if run.counts %}<br>{% for kind, count in run.counts.items %}{{ kind }}: {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}
-                    {% if run.peak_rss %}<br>peak memory: {{ run.peak_rss }} MiB{% endif %}
+                    {% if run.peak_rss %}<br>worker peak: {{ run.peak_rss }} MiB{% endif %}
                     {% if run.note %}<br>{{ run.note }}{% endif %}
                 {% else %}
                     none recorded

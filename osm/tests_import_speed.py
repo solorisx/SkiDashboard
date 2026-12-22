@@ -434,7 +434,7 @@ class SoftTimeLimitTests(TestCase):
 
     def test_raised_in_every_pass(self):
         targets = {
-            "nodes": (Node.objects, "bulk_create"),
+            "nodes": (osm_parser.json, "dumps"),
             "ways": (Way.objects, "bulk_create"),
             "relations": (osm_parser.SkiArea.objects, "update_or_create"),
             "areas": (osm_parser.SkiAreaBoundary.objects, "update_or_create"),
@@ -466,3 +466,75 @@ class TagParserTests(SimpleTestCase):
         for parse in (osm_parser.duration_to_minutes, osm_parser.ele_to_float, osm_parser.str_to_int):
             with self.subTest(parse=parse.__name__), self.assertRaises(SoftTimeLimitExceeded):
                 parse(value)
+
+
+class NodeRowsTests(TestCase):
+    def process(self, nodes):
+        handler = OSMHandler((True, False, False, False))
+        handler.nodes = [{"osm_id": i, "geom": f"POINT({x} {y})", "tags": tags} for i, (x, y, tags) in nodes.items()]
+        process_nodes(handler)
+
+    def rows(self):
+        return {row.pop("osm_id"): row for row in Node.objects.values()}
+
+    def test_same_rows_as_the_orm_stores(self):
+        nodes = {
+            1: (-122.9574281, -45.1234567, {}),
+            2: (0.1 + 0.2, 1e-07, {"name": "Größe 雪 🎿", "quote": "a\"b\\c'd%s{}"}),
+            3: (179.9999999, -89.9999999, {"nested": {"list": [1, None, True, "x"]}, "empty": ""}),
+            2**40: (7, 46, {"ele": "1200"}),
+        }
+        self.process(nodes)
+        actual = {i: (row["geom"].srid, row["geom"].wkb.hex(), row["tags"]) for i, row in self.rows().items()}
+
+        Node.objects.all().delete()
+        Node.objects.bulk_create(Node(osm_id=i, geom=f"POINT({x} {y})", tags=tags) for i, (x, y, tags) in nodes.items())
+        expected = {i: (row["geom"].srid, row["geom"].wkb.hex(), row["tags"]) for i, row in self.rows().items()}
+
+        self.assertEqual(actual, expected)
+
+    def test_new_rows_share_one_timestamp(self):
+        self.process({1: (7, 46, {}), 2: (8, 46, {})})
+
+        stamps = {row[name] for row in self.rows().values() for name in ("created_on", "modified_on", "verified_on")}
+        self.assertEqual(len(stamps), 1)
+        self.assertIsNotNone(stamps.pop())
+
+    def test_only_changed_rows_are_written(self):
+        nodes = {1: (7.1, 46, {"a": "1", "b": "2"}), 2: (7.2, 46, {}), 3: (7.3, 46, {"a": "1"}), 4: (7.4, 46, {})}
+        self.process(nodes)
+        before = self.rows()
+
+        # The key order of tags is not a change; a move of 1e-7 degrees is
+        self.process({**nodes, 1: (7.1, 46, {"b": "2", "a": "1"}), 2: (7.2000001, 46, {}), 3: (7.3, 46, {"a": "2"})})
+
+        after = self.rows()
+        self.assertEqual((after[1], after[4]), (before[1], before[4]))
+        self.assertEqual(after[2]["geom"].coords, (7.2000001, 46))
+        self.assertEqual(after[3]["tags"], {"a": "2"})
+        for osm_id in (2, 3):
+            self.assertEqual(after[osm_id]["id"], before[osm_id]["id"])
+            self.assertEqual(after[osm_id]["created_on"], before[osm_id]["created_on"])
+            self.assertGreater(after[osm_id]["modified_on"], before[osm_id]["modified_on"])
+            self.assertEqual(after[osm_id]["verified_on"], after[osm_id]["modified_on"])
+
+    def test_query_count_does_not_depend_on_the_number_of_nodes(self):
+        counts = []
+        for count in (2, 20):
+            with CaptureQueriesContext(connection) as queries:
+                self.process({i: (7, 46, {}) for i in range(count)})
+            counts.append(len(queries))
+            self.assertEqual(len([q for q in queries if "INSERT" in q["sql"]]), 1)
+
+        self.assertEqual(counts[0], counts[1])
+
+    def test_a_bad_row_fails_only_its_own_batch(self):
+        nodes = {i: (7, 46, {}) for i in range(2500)}
+        nodes[1500] = ("east", 46, {})
+
+        with self.assertLogs("osm.osm_parser", "ERROR") as logs:
+            self.process(nodes)
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("chunk 1 of nodes", logs.output[0])
+        self.assertEqual(set(self.rows()), {*range(1000), *range(2000, 2500)})
