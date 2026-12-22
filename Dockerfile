@@ -9,7 +9,7 @@ COPY web/ ./
 RUN node scripts/generate.mjs && node_modules/.bin/vite build --config vite.config.ts
 
 # Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
-FROM python:3.11-slim-trixie
+FROM python:3.15-slim-trixie
 
 # --- System deps (GDAL/GEOS/PROJ + build tools) ---
 ENV DEBIAN_FRONTEND=noninteractive
