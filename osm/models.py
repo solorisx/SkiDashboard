@@ -2,9 +2,9 @@ from django.contrib.gis.geos import LineString, Polygon
 from django.contrib.gis.db import models
 from djmoney.models.fields import MoneyField
 from django_countries.fields import CountryField
-from django.contrib.gis.geos.error import GEOSException
 from datetime import datetime
 import logging
+from .geodesy import line_length_m
 from .osm_interface import get_country_code
 from django.utils.functional import cached_property
 
@@ -263,11 +263,7 @@ class Piste(models.Model):
     def save(self, *args, **kwargs):
         """Override save to auto-calculate length for line-based pistes."""
         if self.geom and not self.is_area():
-            try:
-                metric_geom = self.geom.transform(3857, clone=True)
-                self.length = metric_geom.length
-            except GEOSException:
-                self.length = None
+            self.length = line_length_m(self.geom)
         else:
             self.length = None
         super().save(*args, **kwargs)
@@ -389,11 +385,7 @@ class PisteSegment(models.Model):
 
     def save(self, *args, **kwargs):
         if self.geom:
-            try:
-                metric_geom = self.geom.transform(3857, clone=True)
-                self.length = metric_geom.length  # Get length in meters
-            except GEOSException:
-                self.length = None  # Handle invalid geometries
+            self.length = line_length_m(self.geom)
         super().save(*args, **kwargs)
 
 

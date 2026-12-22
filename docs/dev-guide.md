@@ -170,7 +170,7 @@ SkiDashboard/
 - **WayNode** — Ordered node membership in a way
 - **Station** — Lift stations (OneToOne with Node)
 - **Aerialway** — Ski lifts: `aerialway` type, capacity, duration, heating, `bottom_station`, `top_station`, `station_nodes` M2M
-- **Piste** — Ski runs: difficulty, grooming, type, `lit`, `oneway`, `length` (auto-computed in EPSG:3857), `segments_generated`
+- **Piste** — Ski runs: difficulty, grooming, type, `lit`, `oneway`, `length` (auto-computed, geodesic metres (WGS84); `recompute_piste_lengths` refreshes stored values), `segments_generated`
 - **PisteSegment** — Piste sub-segments for fine-grained tracking; shared across pistes
 - **SkiArea** — Ski resort: `osm_id`, `geom` MultiPolygon, `ways` M2M, `country` (CountryField), price fields
 - **SkiAreaBoundary** — Alternative boundary representation (abstract base `AbstractSkiArea`)

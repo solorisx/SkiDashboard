@@ -14,6 +14,7 @@ import pytz
 import re
 from activities.models import Activity, ActivitySource, Lap, LiftRide, ActivityPisteSegment, PisteRide
 from osm.models import Node, Aerialway, SkiArea, Station, SkiAreaBoundary, PisteSegment, Piste
+from osm.geodesy import line_length_m
 from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -1750,9 +1751,7 @@ class ActivityParser:
             piste_rides_filtered = []
             for piste_ride in piste_rides:
                 if piste_ride.piste.geom:
-                    # Transform to Web Mercator (EPSG:3857) for accurate length calculation
-                    geom_meters = piste_ride.piste.geom.transform(3857, clone=True)
-                    length_meters = int(geom_meters.length)
+                    length_meters = int(line_length_m(piste_ride.piste.geom) or 0)
                     if length_meters > 500:
                         piste_ride.length_meters = length_meters
                         piste_rides_filtered.append(piste_ride)

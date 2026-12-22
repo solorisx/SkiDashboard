@@ -11,6 +11,7 @@ import matplotlib
 matplotlib.use("Agg")  # Use non-interactive backend
 import matplotlib.pyplot as plt
 from django.contrib.gis.geos import LineString
+from osm.geodesy import line_length_m
 
 logger = logging.getLogger(__name__)
 
@@ -379,8 +380,7 @@ def create_shareable_image(activity):
 
     for piste_ride in piste_rides:
         if piste_ride.piste.geom:
-            geom_meters = piste_ride.piste.geom.transform(3857, clone=True)
-            length_meters = int(geom_meters.length)
+            length_meters = int(line_length_m(piste_ride.piste.geom) or 0)
             logger.debug(f"Piste {piste_ride.piste.name or piste_ride.piste.id}: {length_meters}m")
 
             if length_meters > 500 and piste_ride.piste.name:  # Only count named pistes
