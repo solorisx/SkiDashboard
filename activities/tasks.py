@@ -53,7 +53,6 @@ SCHEDULED_SYNC_LOCK_KEY = "zz-strava-scheduled-sync-lock"
 SCHEDULED_SYNC_USER_STAGGER_SECONDS = 10
 # Re-scan this far back past the last sync so activities whose import failed are picked up again
 SYNC_RECONCILE_OVERLAP = timedelta(days=3)
-ACTIVE_SYNC_STATES = (sync_status.QUEUED, sync_status.LISTING, sync_status.IMPORTING, sync_status.WAITING)
 
 
 # A task that finds Strava usage high (or gets a 429) re-queues itself for the next window instead of calling Strava.
@@ -335,7 +334,7 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
             after = datetime.now() - timedelta(days=90)
 
     # A scheduled sweep imports silently while another sync is showing its progress
-    report = not (scheduled and sync_status.get(user.id)["state"] in ACTIVE_SYNC_STATES)
+    report = not (scheduled and sync_status.get(user.id)["state"] in sync_status.ACTIVE_STATES)
     if report:
         sync_status.start(user.id, sync_status.LISTING)
     # The listing is lazy: if Strava answers 429 part-way, the retry starts again at page 1. That is accepted, as

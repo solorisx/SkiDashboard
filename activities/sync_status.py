@@ -1,16 +1,19 @@
 """Per-user state of the current Strava sync, for display only.
 
 One cache entry per user. The database cache may cull it, so the state is best effort;
-``UserProfile.last_strava_sync`` is the persistent part. Writes never raise: showing progress must not break a sync.
+``UserProfile.last_strava_sync`` is the persistent part.
+An active state that nothing has written to for ``SYNC_STALE_SECONDS`` was left behind by a lost run and reads as idle. Writes never raise: showing progress must not break a sync.
 Exception text is never stored.
 """
 
 import logging
+import time
 from datetime import timedelta
 
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from .sources import lock_user_imports
 
@@ -19,6 +22,7 @@ logger = logging.getLogger(__name__)
 # "zz-" keys sort last, so the database cache culls them last (see core/ratelimit.py)
 KEY_PREFIX = "zz-sync"
 TIMEOUT = 7 * 24 * 3600
+SYNC_STALE_SECONDS = 3600
 
 IDLE = "idle"
 QUEUED = "queued"
@@ -27,6 +31,7 @@ IMPORTING = "importing"
 WAITING = "waiting"
 DONE = "done"
 FAILED = "failed"
+ACTIVE_STATES = (QUEUED, LISTING, IMPORTING, WAITING)
 
 NOT_CONNECTED = "not_connected"
 RECONNECT = "reconnect"
@@ -49,13 +54,29 @@ def _entry(state=IDLE):
     }
 
 
+def _is_stale(entry):
+    if entry["state"] not in ACTIVE_STATES:
+        return False
+    since = entry.get("updated_at", 0)
+    # Nothing is written while a sync waits, so measure from when it is due to resume
+    if entry["state"] == WAITING and entry["resume_at"]:
+        since = parse_datetime(entry["resume_at"]).timestamp()
+    return time.time() - since > SYNC_STALE_SECONDS
+
+
 def get(user_id):
     try:
         entry = cache.get(key(user_id))
     except Exception as exc:
         logger.warning(f"Could not read the sync state of user {user_id}: {type(exc).__name__}")
         entry = None
-    return entry or _entry()
+    if not entry or _is_stale(entry):
+        return _entry()
+    return entry
+
+
+def _store(user_id, entry):
+    cache.set(key(user_id), {**entry, "updated_at": time.time()}, TIMEOUT)
 
 
 def _write(user_id, change):
@@ -65,7 +86,7 @@ def _write(user_id, change):
             lock_user_imports(user_id)
             entry = change(cache.get(key(user_id)))
             if entry is not None:
-                cache.set(key(user_id), entry, TIMEOUT)
+                _store(user_id, entry)
     except Exception as exc:
         logger.warning(f"Could not store the sync state of user {user_id}: {type(exc).__name__}")
 
@@ -73,7 +94,7 @@ def _write(user_id, change):
 def _replace(user_id, entry):
     """Store ``entry`` without the import lock, so that a web request never waits for a running import."""
     try:
-        cache.set(key(user_id), entry, TIMEOUT)
+        _store(user_id, entry)
     except Exception as exc:
         logger.warning(f"Could not store the sync state of user {user_id}: {type(exc).__name__}")
 

@@ -1,3 +1,5 @@
+import time
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -344,3 +346,77 @@ class AdvanceTransactionTests(SyncStatusBase):
             with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "ERROR"):
                 sync_strava_activity_task(self.user.id, 1, track=True)
         self.assertEqual(self.state()["failed"], 1)
+
+
+class StaleStateTests(SyncStatusBase):
+    def store(self, state, age, resume_in=None):
+        entry = sync_status._entry(state)
+        entry.update(total=5, ok=1, updated_at=time.time() - age)
+        if resume_in is not None:
+            entry["resume_at"] = (timezone.now() + timedelta(seconds=resume_in)).isoformat()
+        cache.set(sync_status.key(self.user.id), entry)
+
+    def test_every_write_is_stamped(self):
+        writes = {
+            "start": lambda: sync_status.start(self.user.id, sync_status.QUEUED),
+            "listed": lambda: sync_status.listed(self.user.id, 2, NOTHING_SKIPPED),
+            "advance": lambda: sync_status.advance(self.user.id, ok=1),
+            "waiting": lambda: sync_status.waiting(self.user.id, 60),
+            "fail": lambda: sync_status.fail(self.user.id, sync_status.STRAVA_ERROR),
+        }
+        for name, write in writes.items():
+            with self.subTest(name=name), mock.patch("activities.sync_status.time") as clock:
+                clock.time.return_value = 1234.0
+                if name == "advance":
+                    self.store(sync_status.IMPORTING, age=0)
+                write()
+                self.assertEqual(cache.get(sync_status.key(self.user.id))["updated_at"], 1234.0)
+
+    def test_an_old_active_state_reads_as_idle(self):
+        for state in sync_status.ACTIVE_STATES:
+            with self.subTest(state=state):
+                self.store(state, age=2 * 3600)
+                self.assertEqual(self.state(), sync_status._entry())
+
+    def test_a_recent_active_state_is_kept(self):
+        for state in sync_status.ACTIVE_STATES:
+            with self.subTest(state=state):
+                self.store(state, age=3500)
+                self.assertEqual(self.state()["state"], state)
+
+    def test_an_active_state_without_a_stamp_is_stale(self):
+        cache.set(sync_status.key(self.user.id), sync_status._entry(sync_status.IMPORTING))
+        self.assertEqual(self.state()["state"], "idle")
+
+    def test_finished_states_do_not_go_stale(self):
+        for state in (sync_status.DONE, sync_status.FAILED):
+            with self.subTest(state=state):
+                self.store(state, age=2 * 3600)
+                self.assertEqual(self.state()["state"], state)
+
+    def test_waiting_is_stale_only_an_hour_after_it_resumes(self):
+        self.store(sync_status.WAITING, age=10 * 3600, resume_in=-3500)
+        self.assertEqual(self.state()["state"], "waiting")
+        self.store(sync_status.WAITING, age=10 * 3600, resume_in=-3700)
+        self.assertEqual(self.state()["state"], "idle")
+
+    def test_a_late_import_revives_a_stale_state(self):
+        self.store(sync_status.IMPORTING, age=2 * 3600)
+        sync_status.advance(self.user.id, ok=1)
+        self.assertEqual((self.state()["state"], self.state()["ok"]), ("importing", 2))
+
+    def test_the_endpoint_returns_a_stale_state_as_idle(self):
+        self.store(sync_status.IMPORTING, age=2 * 3600)
+        self.client.force_login(self.user)
+        data = self.client.get("/activities/sync/status/").json()
+        self.assertEqual((data["state"], data["total"]), ("idle", 0))
+
+    def test_the_sweep_shows_progress_over_a_stale_state(self):
+        self.store(sync_status.IMPORTING, age=2 * 3600)
+        with (
+            mock.patch("activities.tasks.load_activities", return_value=[ski(1)]),
+            mock.patch("activities.tasks.drain_strava_sync_task.delay") as drain,
+        ):
+            parse_strava_activities_task(self.user.id, scheduled=True)
+        drain.assert_called_once_with(self.user.id, [1], False)
+        self.assertEqual((self.state()["state"], self.state()["total"]), ("importing", 1))
