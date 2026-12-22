@@ -47,11 +47,6 @@ from ..utils.seasons import get_seasons, parse_season_string
 logger = logging.getLogger(__name__)
 
 
-def get_unique_lift_rides(activity):
-    """Get count of unique lift rides for an activity."""
-    return activity.laps.lift_rides.values("aerialway").distinct().count()
-
-
 @login_required
 @silk_profile(name="activity_list")
 def activity_list(request):
