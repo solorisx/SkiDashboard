@@ -133,6 +133,29 @@ class TopologyImportTests(TestCase):
         self.assertEqual(mark_outdated_pistes(Piste.objects.all()), 0)
         WayNode.objects.filter(way__osm_id=PISTE_WAY, sequence=2).delete()
         self.assertEqual(mark_outdated_pistes(Piste.objects.all()), 1)
+        self.assertEqual(mark_outdated_pistes(Piste.objects.all()), 0)  # already marked
+
+    def test_non_downhill_pistes_are_not_marked(self):
+        Piste.objects.filter(way__osm_id=PISTE_WAY).update(piste_type="nordic")
+        WayNode.objects.filter(way__osm_id=PISTE_WAY, sequence=2).delete()
+
+        self.assertEqual(mark_outdated_pistes(Piste.objects.all()), 0)
+        self.assertIsNotNone(piste(PISTE_WAY).geom_updated_on)
+
+    def test_marked_piste_without_segments_is_updated_in_one_run(self):
+        piste(PISTE_WAY).segments.clear()
+        moved = (7.0015, 46.001)
+        run_import(nodes={**NODES, 2: moved})
+        self.assertIsNone(piste(PISTE_WAY).geom_updated_on)
+
+        update_piste_segments()
+
+        self.assertEqual(coords(PISTE_WAY), [NODES[1], moved, NODES[3]])
+        segment_ends = {
+            tuple(round(v, 6) for v in point) for s in piste(PISTE_WAY).segments.all() for point in s.geom.coords
+        }
+        self.assertEqual(segment_ends, {NODES[1], moved, NODES[3]})
+        self.assertIsNotNone(piste(PISTE_WAY).geom_updated_on)
 
 
 class RefreshPisteGeometryCommandTests(TestCase):
