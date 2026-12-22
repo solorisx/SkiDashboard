@@ -1,11 +1,34 @@
 import logging
 
+from django.contrib.gis.geos import LineString
 from django.db import transaction
 
 from activities.models import Activity
-from .models import Piste
+from .models import Piste, WayNode
 
 logger = logging.getLogger("core")
+
+# Degrees (about 1 cm): smaller differences are coordinate round-trip noise, not an edit.
+GEOMETRY_TOLERANCE = 1e-7
+
+
+def mark_outdated_pistes(pistes):
+    """Mark the downhill pistes whose stored line no longer matches their way's nodes; return how many are newly marked.
+
+    Clearing geom_updated_on makes is_geom_outdated() true, so update_piste_segments() rebuilds them.
+    """
+    outdated_ids = []
+    # Only downhill pistes are ever updated, so marking others would never be cleared
+    for piste in pistes.filter(piste_type="downhill").only("id", "way_id", "geom").iterator():
+        nodes = WayNode.objects.filter(way_id=piste.way_id).order_by("sequence")
+        points = list(nodes.values_list("node__geom", flat=True))
+        if len(points) < 2:
+            continue  # no line can be built, so there is nothing to update to
+        line = LineString(*points, srid=4326)
+        if piste.geom is None or not piste.geom.equals_exact(line, GEOMETRY_TOLERANCE):
+            outdated_ids.append(piste.id)
+    # update() rather than save(): leave every other field as it is
+    return Piste.objects.filter(id__in=outdated_ids, geom_updated_on__isnull=False).update(geom_updated_on=None)
 
 
 def _update_one_piste(piste, force):
@@ -16,6 +39,8 @@ def _update_one_piste(piste, force):
         return affected_ids
     if not piste.segments.all():
         logger.debug(f"No segments for piste {piste.id}")
+        if piste.is_geom_outdated():
+            piste.update_geometry()  # otherwise the segments are cut from the old line
         piste.generate_segments(regenerate=True)
         logger.debug(f"Generated segments for piste {piste.id} - {piste.way.osm_id} - {piste.name}")
     else:
