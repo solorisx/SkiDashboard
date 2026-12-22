@@ -7,8 +7,12 @@ import re
 import resource
 import tempfile
 import time
+from datetime import datetime
+from celery.exceptions import SoftTimeLimitExceeded
+from django.contrib.gis.geos import LineString
 from django.utils import timezone
-from .models import Way, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary
+from .geodesy import line_length_m
+from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary
 from .osm_segments import mark_outdated_pistes
 from . import topology
 from django.db import transaction
@@ -125,6 +129,8 @@ def duration_to_minutes(value):
         else:
             return None
         return max(1, math.floor(minutes + 0.5))  # round half up
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         return None
 
@@ -135,6 +141,8 @@ def ele_to_float(ele):
         # format 1234.56m
         ele = ele.replace("m", "")
         return float(ele)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         return None
 
@@ -143,6 +151,8 @@ def str_to_int(s):
     """Parse an OSM tag value as an int; None if it isn't one."""
     try:
         return int(s)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         return None
 
@@ -166,6 +176,8 @@ def process_nodes(handler):
                 unique_fields=["osm_id"],
             )
             logger.debug(f"Processed {min((i + 1) * chunk_size, len(handler.nodes))} / {len(handler.nodes)} nodes")
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Error processing chunk {i} of nodes: {e}")
     logger.debug("Finished processing nodes")
@@ -281,16 +293,149 @@ def create_stations_from_way_endpoints(aerialway, way_obj, verification_time=Non
     return stations
 
 
-def process_ways(handler):
+def _upsert(model, objs, key, defaults):
+    """Insert the objects, or update the ``defaults`` fields and modified_on of the rows that exist; set their pks."""
+    model.objects.bulk_create(
+        objs, update_conflicts=True, unique_fields=[key], update_fields=[*defaults, "modified_on"]
+    )
 
+
+def _lift_defaults(osm_id, tags, verification_time):
+    return {
+        "aerialway": tags.get("aerialway"),
+        "aerialway_bubble": tags.get("bubble") == "yes",
+        "aerialway_capacity": str_to_int(tags.get("aerialway:capacity")),
+        "aerialway_duration": duration_to_minutes(tags.get("aerialway:duration")),
+        "aerialway_heating": "yes" in (tags.get("aerialway:heating"), tags.get("heating")),
+        "aerialway_occupancy": str_to_int(tags.get("aerialway:occupancy")),
+        "name": tags["name"][0:255] if "name" in tags else f"Unnamed aerialway {osm_id}",
+        "verified_on": verification_time,
+    }
+
+
+def _piste_defaults(tags, verification_time):
+    return {
+        "lit": tags.get("lit") == "yes",
+        "name": tags["name"][0:255] if "name" in tags else tags.get("piste:name"),
+        "oneway": tags.get("oneway") == "yes",
+        "piste_difficulty": tags.get("piste:difficulty"),
+        "piste_grooming": tags.get("piste:grooming"),
+        "piste_type": tags.get("piste:type"),
+        "ref": tags["ref"] if "ref" in tags else tags.get("piste:ref"),
+        "verified_on": verification_time,
+    }
+
+
+def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
+    """Write the lifts of a batch with their stations. ``nodes_dict`` maps a node's OSM id to its (pk, tags)."""
+    if not lift_ways:
+        return
+
+    # A station can belong to several lifts, but an upsert may touch each row only once
+    stations = {}  # by node pk
+    station_node_ids = {}  # way OSM id -> pks of its station nodes
+    for way in lift_ways:
+        nodes = sorted(nodes_dict[ref] for ref in set(way["nodes"]) if ref in nodes_dict)
+        station_node_ids[way["osm_id"]] = []
+        for node_id, tags in nodes:
+            if tags.get("aerialway") != "station":
+                continue
+            station_node_ids[way["osm_id"]].append(node_id)
+            stations[node_id] = Station(
+                node_id=node_id,
+                name=tags.get("name"),
+                altitude=ele_to_float(tags.get("ele")),
+                station=tags.get("aerialway:station"),
+                verified_on=verification_time,
+            )
+    _upsert(Station, list(stations.values()), "node", ["name", "altitude", "station", "verified_on"])
+
+    lifts = []
+    links = set()  # wanted (way OSM id, station pk)
+    for way in lift_ways:
+        osm_id = way["osm_id"]
+        # By pk, so that the oldest station is taken if several have the same tag
+        own = sorted((stations[node_id] for node_id in station_node_ids[osm_id]), key=lambda station: station.pk)
+        links.update((osm_id, station.pk) for station in own)
+        defaults = {
+            **_lift_defaults(osm_id, way.get("tags", {}), verification_time),
+            "bottom_station": next((station for station in own if station.station == "bottom"), None),
+            "top_station": next((station for station in own if station.station == "top"), None),
+        }
+        lifts.append(Aerialway(way=ways_dict[osm_id], **defaults))
+    _upsert(Aerialway, lifts, "way", defaults)
+
+    through = Aerialway.station_nodes.through
+    lift_ids = {lift.way.osm_id: lift.pk for lift in lifts}
+    wanted = {(lift_ids[osm_id], station_id) for osm_id, station_id in links}
+    stored = through.objects.filter(aerialway__in=lift_ids.values()).values_list("id", "aerialway_id", "station_id")
+    unwanted = [link_id for link_id, *link in stored if tuple(link) not in wanted]
+    through.objects.filter(id__in=unwanted).delete()
+    through.objects.bulk_create(
+        [through(aerialway_id=lift_id, station_id=station_id) for lift_id, station_id in sorted(wanted)],
+        ignore_conflicts=True,
+    )
+
+    # If no station nodes found in OSM data, create stations from way endpoints
+    without_stations = [lift.pk for lift in lifts if not station_node_ids[lift.way.osm_id]]
+    if without_stations:
+        # Read them back: the objects above lack the stored fields the import does not set, and the helper saves all
+        stored_lifts = Aerialway.objects.select_related("way").in_bulk(without_stations)
+        for lift_id in without_stations:
+            lift = stored_lifts[lift_id]
+            create_stations_from_way_endpoints(lift, lift.way, verification_time)
+            logger.info(f"Created endpoint stations for aerialway without station nodes: {lift.way.osm_id}")
+
+
+def _write_pistes(piste_ways, ways_dict, nodes_dict, verification_time):
+    """Write the pistes of a batch, with the line of those that have none yet."""
+    pistes = []
+    for way in piste_ways:
+        if len({ref for ref in way["nodes"] if ref in nodes_dict}) < 2:
+            # TODO: add support for polygons
+            logger.warning(f"Piste {way['osm_id']} has the same start and end node, probably a polygon - not supported")
+            continue
+        defaults = _piste_defaults(way.get("tags", {}), verification_time)
+        pistes.append(Piste(way=ways_dict[way["osm_id"]], **defaults))
+    if not pistes:
+        return
+    _upsert(Piste, pistes, "way", defaults)
+
+    # The database knows which pistes lack a line: the new ones, and stored ones that never got one
+    without_line = list(Piste.objects.filter(id__in=[piste.pk for piste in pistes], geom__isnull=True))
+    if not without_line:
+        return
+    way_nodes = {}
+    for way_id, node_id, geom in (
+        WayNode.objects.filter(way__in=[piste.way_id for piste in without_line])
+        .order_by("sequence")
+        .values_list("way_id", "node_id", "node__geom")
+    ):
+        way_nodes.setdefault(way_id, []).append((node_id, geom.coords))
+    for piste in without_line:
+        node_ids, points = zip(*way_nodes[piste.way_id])
+        # As Piste.update_geometry() and Piste.save() do it: a closed way is an area and has no length
+        piste.geom = LineString(points, srid=4326)
+        piste.geom_updated_on = datetime.now()
+        piste.length = None if len(node_ids) > 2 and node_ids[0] == node_ids[-1] else line_length_m(piste.geom)
+    Piste.objects.bulk_update(without_line, ["geom", "geom_updated_on", "length"])
+
+
+def _write_lifts_and_pistes(ways, ways_dict, nodes_dict, verification_time):
+    lift_ways = [way for way in ways if "aerialway" in way.get("tags", {})]
+    piste_ways = [way for way in ways if "piste:type" in way.get("tags", {}) and "aerialway" not in way["tags"]]
+    with transaction.atomic():
+        _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time)
+        _write_pistes(piste_ways, ways_dict, nodes_dict, verification_time)
+
+
+def process_ways(handler):
+    """Write ways with their node lists, lifts, stations and pistes, using a fixed number of queries per chunk."""
     chunk_size = 1000
     logger.debug(f"Starting to process way with chunk size {chunk_size}")
     verification_time = timezone.now()
 
-    # Split handler.ways into chunks
-    ways_chunks = [handler.ways[i : i + chunk_size] for i in range(0, len(handler.ways), chunk_size)]
-
-    for i, chunk in enumerate(ways_chunks):
+    for i, chunk in enumerate(chunks(handler.ways, chunk_size)):
         try:
             # Create Way objects without assigning nodes
             way_objs = [
@@ -311,18 +456,16 @@ def process_ways(handler):
             ways = Way.objects.filter(osm_id__in=osm_ids)
             ways_dict = {way.osm_id: way for way in ways}
 
-            # Fetch all nodes required in this chunk
+            # Fetch all nodes required in this chunk, without their geometry
             node_ids = {node_id for way in chunk for node_id in way["nodes"]}
-            nodes = Node.objects.filter(osm_id__in=node_ids)
-            nodes_dict = {node.osm_id: node for node in nodes}
-
-            through = Way.nodes.through
+            nodes = Node.objects.filter(osm_id__in=node_ids).values_list("id", "osm_id", "tags")
+            nodes_dict = {osm_id: (node_id, tags) for node_id, osm_id, tags in nodes}
 
             with transaction.atomic():
                 # Stored (node OSM id, sequence) list per way; a closed way repeats a node, so a list, not a dict
                 stored = {}
                 for way_id, node_osm_id, sequence in (
-                    through.objects.filter(way__in=ways_dict.values())
+                    WayNode.objects.filter(way__in=ways_dict.values())
                     .order_by("sequence")
                     .values_list("way_id", "node__osm_id", "sequence")
                 ):
@@ -341,116 +484,35 @@ def process_ways(handler):
                         continue
                     changed_way_ids.append(way.id)
                     way_nodes_to_create.extend(
-                        through(way=way, node=nodes_dict[node_id], sequence=sequence) for node_id, sequence in wanted
+                        WayNode(way=way, node_id=nodes_dict[node_id][0], sequence=sequence)
+                        for node_id, sequence in wanted
                     )
 
                 if changed_way_ids:
-                    through.objects.filter(way_id__in=changed_way_ids).delete()
-                    through.objects.bulk_create(way_nodes_to_create, batch_size=chunk_size)
+                    WayNode.objects.filter(way_id__in=changed_way_ids).delete()
+                    WayNode.objects.bulk_create(way_nodes_to_create, batch_size=chunk_size)
                     logger.info(f"Replaced the node list of {len(changed_way_ids)} ways")
 
             logger.debug(f"Processed {min((i + 1) * chunk_size, len(handler.ways))} / {len(handler.ways)} ways")
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Error processing chunk {i} of ways: {e}")
             raise e
-    logger.debug("Finished processing ways")
 
-    logger.debug("Starting to process aerialways and pistes")
-    counter = 0
-
-    for way in handler.ways:
         try:
-            tags = way.get("tags", {})
-            nodes = way.get("nodes", [])
-
-            way_obj = Way.objects.get(osm_id=way["osm_id"])
-            if way_obj is None:
-                logger.warning(f"Way {way['osm_id']} does not exist")
-                continue
-
-            with transaction.atomic():
-
-                # Handle Aerialway
-                if "aerialway" in tags:
-                    # Get nodes associated with this way
-                    nodes = way.get("nodes", [])
-                    node_instances = Node.objects.filter(osm_id__in=nodes)
-                    aerialway, created = Aerialway.objects.update_or_create(
-                        way=way_obj,
-                        defaults={
-                            "aerialway": tags.get("aerialway"),
-                            "aerialway_bubble": "bubble" in tags and tags["bubble"] == "yes",
-                            "aerialway_capacity": str_to_int(tags.get("aerialway:capacity")),
-                            "aerialway_duration": duration_to_minutes(tags.get("aerialway:duration")),
-                            "aerialway_heating": "yes" in (tags.get("aerialway:heating"), tags.get("heating")),
-                            "aerialway_occupancy": str_to_int(tags.get("aerialway:occupancy")),
-                            "name": tags.get("name")[0:255] if "name" in tags else f"Unnamed aerialway {way['osm_id']}",
-                            "verified_on": verification_time,
-                        },
-                    )
-                    station_nodes = [node for node in node_instances if node.tags.get("aerialway") == "station"]
-                    stations = []
-                    for node in station_nodes:
-                        station, created = Station.objects.update_or_create(
-                            node=node,
-                            defaults={
-                                "name": node.tags.get("name"),
-                                "altitude": ele_to_float(node.tags.get("ele")),
-                                "station": node.tags.get("aerialway:station"),
-                                "verified_on": verification_time,
-                            },
-                        )
-                        stations.append(station)
-
-                    aerialway.station_nodes.set(stations)
-                    aerialway.bottom_station = aerialway.station_nodes.filter(station="bottom").first()
-                    aerialway.top_station = aerialway.station_nodes.filter(station="top").first()
-                    aerialway.save()
-
-                    # If no station nodes found in OSM data, create stations from way endpoints
-                    if not stations:
-                        create_stations_from_way_endpoints(aerialway, way_obj, verification_time)
-                        logger.info(f"Created endpoint stations for aerialway without station nodes: {way['osm_id']}")
-
-                    logger.debug(f"Processed aerialway for way: {way['osm_id']}")
-
-                # Handle Piste
-                elif "piste:type" in tags:
-                    if way_obj.nodes.first() == way_obj.nodes.last():
-                        # TODO: add support for polygons
-                        logger.warning(
-                            f"Piste {way['osm_id']} has the same start and end node, probably a polygon - not supported"
-                        )
-                        continue
-                    piste, created = Piste.objects.update_or_create(
-                        way=way_obj,
-                        defaults={
-                            "lit": "lit" in tags and tags["lit"] == "yes",
-                            "name": (
-                                tags.get("name")[0:255]
-                                if "name" in tags
-                                else tags.get("piste:name") if "piste:name" in tags else None
-                            ),
-                            "oneway": "oneway" in tags and tags["oneway"] == "yes",
-                            "piste_difficulty": tags.get("piste:difficulty"),
-                            "piste_grooming": tags.get("piste:grooming"),
-                            "piste_type": tags.get("piste:type"),
-                            "ref": (
-                                tags.get("ref")
-                                if "ref" in tags
-                                else tags.get("piste:ref") if "piste:ref" in tags else None
-                            ),
-                            "verified_on": verification_time,
-                        },
-                    )
-                    if created or piste.geom is None:
-                        piste.update_geometry()
-                    logger.debug(f"Processed piste for way: {way['osm_id']}")
-                else:
-                    counter += 1
-                    logger.debug(f"No aerialway or piste, way: {way['osm_id']}, count {counter}")
+            _write_lifts_and_pistes(chunk, ways_dict, nodes_dict, verification_time)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
-            logger.error(f"Error processing way {way['osm_id']} with tags {tags}: {e}")
+            logger.warning(f"Writing the lifts and pistes of chunk {i} way by way after {type(e).__name__}")
+            for way in chunk:
+                try:
+                    _write_lifts_and_pistes([way], ways_dict, nodes_dict, verification_time)
+                except SoftTimeLimitExceeded:
+                    raise
+                except Exception as e:
+                    logger.error(f"Error processing way {way['osm_id']} with tags {way.get('tags', {})}: {e}")
 
     # After the loop above, so that pistes it has just retagged as downhill are included
     marked = mark_outdated_pistes(Piste.objects.filter(way__osm_id__in=[way["osm_id"] for way in handler.ways]))
@@ -500,6 +562,8 @@ def process_areas(handler):
                 # Associate aerialway and pistes with this ski area boundary
                 # TODO
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Error processing area {area_data['osm_id']}: {e}")
 
@@ -533,6 +597,8 @@ def process_relations(handler):
                         ski_area.ways.add(way)
                     else:
                         logger.warning(f"Way {way_id} does not exist for ski area {relation_data['osm_id']}")
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Error processing relation {relation_data['osm_id']}, {relation_data}: {e}")
     logger.debug("Finished processing relations")
@@ -654,6 +720,9 @@ def parse_osm_file(file_path, scope, progress=None):
 
         if scope[1]:
             counts["ways"] = _run_pass(WayHandler, file_path, progress)
+            if progress:
+                # The last batch reported before the orphan nodes were deleted, which can take long as well
+                progress("ways", counts["ways"])
 
         if scope[2]:
             counts["relations"] = _run_pass(RelationHandler, file_path, progress)
