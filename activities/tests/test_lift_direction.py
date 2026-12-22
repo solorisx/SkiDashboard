@@ -13,23 +13,25 @@ from .test_lift_ranking import BOTTOM, TOP, point
 
 class LegUphillTests(SimpleTestCase):
     TAGS = ("bottom", "mid", "top", None)
-    # Without usable altitudes; every other pair is uphill
-    DOWNHILL = {("top", "bottom"), ("top", "mid"), ("top", None), ("mid", "bottom"), (None, "bottom")}
+    UPHILL = {("bottom", "mid"), ("bottom", "top"), ("bottom", None), ("mid", "top"), (None, "top")}
+    DOWNHILL = {(b, a) for a, b in UPHILL}  # every other pair conflicts or gives no direction
 
-    def check(self, altitudes, expected):
+    def check(self, altitudes, unclear):
+        """``unclear`` is the expected result for the tag pairs that give no direction."""
         for tags in product(self.TAGS, repeat=2):
             with self.subTest(tags=tags, altitudes=altitudes):
                 a, b = (Station(station=tag, altitude=altitude) for tag, altitude in zip(tags, altitudes))
-                self.assertIs(_leg_uphill(a, b), expected(tags))
+                expected = tags in self.UPHILL or (unclear and tags not in self.DOWNHILL)
+                self.assertIs(_leg_uphill(a, b), expected)
 
-    def test_altitudes_decide_when_they_differ(self):
-        self.check((1500, 1900), lambda tags: True)
-        self.check((1900, 1500), lambda tags: False)
-        self.check((0, 100), lambda tags: True)
+    def test_altitudes_decide_only_when_the_tags_do_not(self):
+        self.check((1500, 1900), True)
+        self.check((1900, 1500), False)
+        self.check((0, 100), True)
 
-    def test_tags_decide_without_two_different_altitudes(self):
+    def test_without_two_different_altitudes_an_unclear_leg_is_uphill(self):
         for altitudes in ((None, None), (1500, None), (None, 1500), (1500, 1500)):
-            self.check(altitudes, lambda tags: tags not in self.DOWNHILL)
+            self.check(altitudes, True)
 
 
 class SharedStationTests(FallbackTestCase):
@@ -56,6 +58,15 @@ class SharedStationTests(FallbackTestCase):
 
         self.assertEqual(self.found(BOTTOM, self.SUMMIT), [("A", True), ("B", True)])
         self.assertEqual(self.found(self.SUMMIT, BOTTOM), [("B", False), ("A", False)])
+
+    def test_lift_over_a_ridge_is_one_ride(self):
+        bottom, mid, top = (0, 1060), (0, 1800), (0, 2500)
+        self.lift("A")
+        self.lift("L", bottom=bottom, via=[mid], top=top).station_nodes.add(self.station(mid, "mid"))
+        for xy, altitude in ((BOTTOM, 1500), (TOP, 1900), (bottom, 1900), (mid, 2300), (top, 2200)):
+            Station.objects.filter(pk=self.stations[xy].pk).update(altitude=altitude)
+
+        self.assertEqual(self.found(BOTTOM, top), [("A", True), ("L", True)])
 
 
 class DirectLiftDirectionTests(FallbackTestCase):
@@ -94,6 +105,13 @@ class FirstClimbTests(FallbackTestCase):
         self.lift("lift", bottom=TOP, top=BOTTOM)
 
         self.assertEqual(self.lift_rides(self.CAR_PARK), [[("lift", True, START)]])
+
+    def test_recording_that_starts_on_a_lift_without_towers(self):
+        self.lift("lift", top=(0, 1200))  # the start is 600 m from both stations
+
+        laps = self.lift_rides(track((0, 600, 1700), (0, 1200, 1900), (0, 0, 1500)))
+
+        self.assertEqual(laps, [[("lift", True, START)]])
 
     def test_lift_without_a_line_is_not_taken(self):
         self.lift("lift", with_line=False)

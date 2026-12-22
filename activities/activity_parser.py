@@ -282,15 +282,15 @@ def _leg_uphill(station_a: Station, station_b: Station) -> bool:
     """
     Whether a lift goes up from one of its stations to another.
 
-    Altitudes decide if both are known and differ, else the station tags. A station shared by two lifts has the tag
-    of only one of them, so a tag at one end does not make the leg downhill if the other end's contradicts it.
+    The station tags decide. If they conflict, as a station shared by two lifts has the tag of only one of them, or
+    give no direction, the altitudes do. Uphill if those are unknown or equal.
     """
-    a, b = station_a.altitude, station_b.altitude
-    if a is not None and b is not None and a != b:
-        return b > a
-    down = station_a.station == "top" or station_b.station == "bottom"
     up = station_a.station == "bottom" or station_b.station == "top"
-    return up or not down
+    down = station_a.station == "top" or station_b.station == "bottom"
+    if up != down:
+        return up
+    a, b = station_a.altitude, station_b.altitude
+    return a is None or b is None or b >= a
 
 
 def _stations_along_lifts(aerialways: QuerySet) -> Dict[int, List[Station]]:
@@ -1586,7 +1586,7 @@ class ActivityParser:
 
     def _passed_far_end(self, lift: Aerialway, position: Point, track: List[List[float]]) -> bool:
         """
-        Whether a (lat, lon) sample of ``track`` is near the end of a lift's line that is farther from ``position``.
+        Whether a (lat, lon) ``track`` starts on a lift's line, or passes its end that is farther from ``position``.
 
         False for a lift without a line. Without this, a climb on foot to a top station would count as a ride.
         """
@@ -1598,8 +1598,11 @@ class ActivityParser:
             return False
         srid = utm_srid(position)
         position = _project(position.clone(), srid)
-        far_end = max((_project(node, srid) for node in (nodes[0], nodes[-1])), key=position.distance)
         samples = _project(MultiPoint([Point(lon, lat) for lat, lon in track]), srid)
+        line = _project(LineString([node.coords for node in nodes]), srid)
+        if line.distance(samples[0]) <= self.config.DEFAULT_MAX_DISTANCE:
+            return True
+        far_end = max((_project(node, srid) for node in (nodes[0], nodes[-1])), key=position.distance)
         return samples.distance(far_end) <= self.config.DEFAULT_MAX_DISTANCE
 
     def _process_ride_parts(
