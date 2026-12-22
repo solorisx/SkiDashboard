@@ -1,0 +1,230 @@
+"""The cross-user walk: run over the real API, and checked against endpoints that leak on purpose."""
+
+from django.contrib.auth.models import User
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from ninja import Schema, Status
+from ninja.pagination import PageNumberPagination, paginate
+
+from activities.models import Activity, Lap
+from api.base import shared_data
+from api.testing import Case, cross_user_problems
+from api.v1 import api as v1
+from osm.models import SkiArea
+
+from .support import Num, build, make_activity, make_area, make_lap
+
+# Every operation of the real API needs a case here
+CASES = {("GET", "/api/v1/me"): Case()}
+# Pinned: operations that are the same for every user, and reads that show no rows of an owned model
+SHARED_OPERATIONS = frozenset()
+NO_USER_DATA = frozenset({("GET", "/api/v1/me")})
+
+
+class RealApiWalk(TestCase):
+    def test_no_cross_user_problems(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        problems = cross_user_problems(v1, CASES, a, b, SHARED_OPERATIONS, NO_USER_DATA)
+        self.assertEqual(problems, [])
+
+
+class Row(Schema):
+    id: int
+    name: str
+
+
+class Item(Schema):
+    activity_id: int
+
+
+class Body(Schema):
+    items: list[Item]
+    note: str = ""
+
+
+class One(Schema):
+    activity_id: int
+
+
+class Free(Schema):
+    extra: dict
+
+
+def area_setup():
+    return {"path.area_id": make_area().pk}
+
+
+def on_area(owner, shared):
+    make_activity(owner, ski_area_id=shared["path.area_id"])
+    return {}
+
+
+def plain_make(owner, shared):
+    make_activity(owner)
+    return {}
+
+
+def owned(name):
+    def make(owner, shared):
+        return {name: make_activity(owner).pk}
+
+    return make
+
+
+@override_settings(ROOT_URLCONF="api.tests.support")
+class WalkCatches(TestCase):
+    """Each correct endpoint passes; its leaking twin, registered only here, is reported."""
+
+    def setUp(self):
+        self.a, self.b = User.objects.create_user("a"), User.objects.create_user("b")
+
+    def run_walk(self, endpoint, case, **kwargs):
+        api = build(endpoint)
+        key = (endpoint[0].upper(), "/api/v1" + endpoint[1])
+        if endpoint[3].__dict__.get("_shared_reason"):
+            kwargs["shared_operations"] = {key}
+        return cross_user_problems(api, {key: case}, self.a, self.b, **kwargs)
+
+    def ok(self, *args, **kwargs):
+        self.assertEqual(self.run_walk(*args, **kwargs), [])
+
+    def bad(self, text, *args, **kwargs):
+        problems = self.run_walk(*args, **kwargs)
+        self.assertTrue(any(text in p for p in problems), problems)
+
+    def test_shared_id_with_own_data(self):
+        def good(request, area_id: int):
+            area = request.scope.get(SkiArea, pk=area_id)
+            return Status(200, {"n": request.scope.mine(Activity).filter(ski_area=area).count()})
+
+        def leak(request, area_id: int):
+            return {"n": request.scope.get(SkiArea, pk=area_id).activity_set.count()}
+
+        url = "/areas/{area_id}/ridden"
+        case = Case(make=on_area, shared_setup=area_setup, shared=frozenset({"path.area_id"}))
+        self.ok(("get", url, Num, good), case)
+        self.bad("B's response changes with A's data", ("get", url, Num, leak), case)
+        self.bad("not declared", ("get", url, Num, good), Case(make=on_area))
+
+    def test_lists(self):
+        @paginate(PageNumberPagination, page_size=50, max_page_size=100)
+        def good(request):
+            return request.scope.mine(Activity).order_by("pk")
+
+        def leak(request):
+            return Activity.objects.order_by("pk")
+
+        def unrelated(request):
+            return []
+
+        def cached(request):
+            if cache.get("k") is None:
+                cache.set("k", [{"id": x.pk, "name": x.name} for x in request.scope.mine(Activity)])
+            return cache.get("k")
+
+        self.ok(("get", "/l", list[Row], good), Case(make=plain_make))
+        self.bad("B's response changes", ("get", "/l", list[Row], leak), Case(make=plain_make))
+        self.bad("creates no data", ("get", "/l", list[Row], leak), Case())
+        self.bad("doesn't show A's data", ("get", "/l", list[Row], unrelated), Case(make=plain_make))
+        self.bad("(cache)", ("get", "/l", list[Row], cached), Case(make=plain_make))
+
+    def test_bodies(self):
+        def good(request, body: Body):
+            for item in body.items:
+                request.scope.get(Activity, pk=item.activity_id)
+            return {"n": 1}
+
+        def leak(request, body: Body):
+            return {"n": Activity.objects.filter(pk__in=[i.activity_id for i in body.items]).count()}
+
+        def first_only(request, body: Body):
+            request.scope.get(Activity, pk=body.items[0].activity_id)
+            return {"n": 1}
+
+        def root(request, body: list[One]):
+            return {"n": 1}
+
+        def root_ids(request, body: list[int]):
+            return {"n": 1}
+
+        def free(request, body: Free):
+            return {"n": 1}
+
+        def free_root(request, body: dict):
+            return {"n": 1}
+
+        name = "body.items[].activity_id"
+        case = Case(make=owned(name), owned=frozenset({name}), plain={"body.note": "x"})
+        self.ok(("post", "/p", Num, good), case)
+        self.bad("foreign id gives 200", ("post", "/p", Num, leak), case)
+        self.bad("foreign id gives 200", ("post", "/p", Num, first_only), case)
+        self.bad("not declared", ("post", "/p", Num, good), Case(make=plain_make))
+        self.bad("an id cannot be plain", ("post", "/p", Num, good), Case(plain={"body.note": "", name: 1}))
+        self.bad("root array", ("post", "/p", Num, root), Case())
+        self.bad("root array", ("post", "/p", Num, root_ids), Case())
+        self.bad("free-form", ("post", "/p", Num, free), Case())
+        self.bad("free-form", ("post", "/p", Num, free_root), Case())
+
+    def test_nested_owner(self):
+        def good(request, lap_id: int):
+            return {"n": request.scope.get(Lap, pk=lap_id).lap_index}
+
+        def leak(request, lap_id: int):
+            return {"n": Lap.objects.get(pk=lap_id).lap_index}
+
+        def make(owner, shared):
+            return {"path.lap_id": make_lap(make_activity(owner)).pk}
+
+        case = Case(make=make, owned=frozenset({"path.lap_id"}))
+        self.ok(("get", "/laps/{lap_id}", Num, good), case)
+        self.bad("foreign id gives 200", ("get", "/laps/{lap_id}", Num, leak), case)
+
+    def test_writes(self):
+        def good(request):
+            request.scope.mine(Activity).update(name="new")
+            return {"n": 1}
+
+        def leak(request):
+            Activity.objects.update(name="new")
+            return {"n": 1}
+
+        def delete(request, act_id: int):
+            request.scope.get(Activity, pk=act_id).delete()
+            return Status(204, None)
+
+        self.ok(("post", "/rename", Num, good), Case(make=plain_make))
+        self.bad("B changed A's rows", ("post", "/rename", Num, leak), Case(make=plain_make))
+        case = Case(make=owned("path.act_id"), owned=frozenset({"path.act_id"}))
+        self.ok(("delete", "/a/{act_id}", {204: None}, delete), case)
+
+    def test_shared_operations(self):
+        @shared_data("map")
+        def good(request, area_id: int):
+            return {"id": area_id, "name": request.scope.get(SkiArea, pk=area_id).name}
+
+        @shared_data("map")
+        def leak(request, area_id: int):
+            return {"id": area_id, "name": str(request.scope.get(SkiArea, pk=area_id).activity_set.count())}
+
+        @shared_data("map")
+        def who(request, area_id: int):
+            return {"id": request.user.pk, "name": ""}
+
+        url = "/areas/{area_id}/map"
+        case = Case(make=on_area, shared_setup=area_setup, shared=frozenset({"path.area_id"}))
+        self.ok(("get", url, Row, good), case)
+        self.bad("shared response differs", ("get", url, Row, leak), case)
+        self.bad("shared response differs", ("get", url, Row, who), case)
+        empty = Case(shared_setup=area_setup, shared=frozenset({"path.area_id"}))
+        self.bad("creates no data", ("get", url, Row, leak), empty)
+
+    def test_missing_case_and_pin(self):
+        def e(request):
+            return {"n": 1}
+
+        api = build(("get", "/e", Num, e))
+        self.assertEqual(cross_user_problems(api, {}, self.a, self.b), ["GET /api/v1/e: no case"])
+        key = ("GET", "/api/v1/e")
+        self.assertEqual(cross_user_problems(api, {key: Case()}, self.a, self.b, no_user_data={key}), [])
+        self.assertIn("pinned", cross_user_problems(api, {key: Case()}, self.a, self.b, {key}, {key})[0])

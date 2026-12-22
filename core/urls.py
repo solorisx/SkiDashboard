@@ -56,6 +56,7 @@ urlpatterns = [
     path("api/piste-ride/<int:piste_ride_id>/", piste_ride_api, name="piste_ride_api"),
     path("api/season-pass/", SeasonPassAPI.as_view(), name="season_pass_api"),
     path("api/season-pass/<int:season_pass_id>/", SeasonPassAPI.as_view(), name="season_pass_api"),
+    path("api/v1/", include("api.v1")),
 ]
 
 if os.getenv("ENABLE_SILK", "false").lower() == "true":

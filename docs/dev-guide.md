@@ -370,6 +370,15 @@ python3 manage.py test --keepdb           # Preserve OSM data between runs (reco
 python3 manage.py test --parallel         # Parallel execution
 ```
 
+### API v1 schema
+
+The schema of `/api/v1/` is committed as `api/schema/v1.json`, and a test fails when it differs from the code.
+Regenerate it after changing an endpoint or its types, and when a `django-ninja` or `pydantic` bump fails that test:
+
+```bash
+python3 manage.py export_api_schema
+```
+
 ### Collect Static Files
 
 ```bash
@@ -430,6 +439,10 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host
+
+**New client and `/api/v1/`** (off by default, see "API v1 schema"):
+- `NEW_CLIENT_ENABLED` — `true` switches them on
+- `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them; invalid entries are dropped, empty means nobody
 
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)
