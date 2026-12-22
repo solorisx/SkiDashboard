@@ -1,5 +1,5 @@
 # --- Client build: Node exists only in this stage ---
-FROM node:24-slim AS client
+FROM node:26-slim AS client
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
