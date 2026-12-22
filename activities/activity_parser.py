@@ -14,15 +14,25 @@ from django.utils import timezone
 import pytz
 import re
 from activities.models import Activity, ActivitySource, Lap, LiftRide, ActivityPisteSegment, PisteRide
-from osm.models import Node, Aerialway, SkiArea, Station, SkiAreaBoundary, PisteSegment, Piste
-from osm.geodesy import line_length_m
+from osm.models import (
+    Node,
+    Aerialway,
+    LiftFilterConfig,
+    SkiArea,
+    Station,
+    SkiAreaBoundary,
+    PisteSegment,
+    Piste,
+    WayNode,
+)
+from osm.geodesy import line_length_m, utm_srid
 from osm import topology
 from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.urls import reverse
 from core.unsubscribe import make_token
-from django.contrib.gis.geos import Point, LineString
-from django.db.models import F, Count
+from django.contrib.gis.geos import MultiPoint, Point, LineString
+from django.db.models import F, Count, Prefetch, QuerySet, prefetch_related_objects
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Subquery
 from django.core.cache import cache
@@ -48,7 +58,10 @@ from .strava_interface import (
 logger = logging.getLogger("core")
 
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
-LIFT_GRAPH_FORMAT = 1
+LIFT_GRAPH_FORMAT = 2
+
+# Samples of a ride that are compared with the lines of the lifts it may have been on
+MAX_RIDE_SAMPLES = 30
 
 
 @dataclass
@@ -201,6 +214,67 @@ def _lap_line(activity_streams: Dict[str, Any], start: int, end: int) -> Optiona
 def _lap_values(stream, start: int, end: int) -> List[float]:
     """A stream's values within a lap, both ends included; empty if the activity has no such stream."""
     return [value for value in stream.data[start : end + 1] if value is not None] if stream else []
+
+
+def _ride_samples(activity_streams: Dict[str, Any], prev_lap: Lap, lap: Lap) -> List[Tuple[float, float]]:
+    """Evenly spaced (lon, lat) samples from the end of a lap to the start of the next, empty if out of order."""
+    start, end = prev_lap.end_index_stream, lap.start_index_stream
+    if start is None or end is None or end < start:
+        return []
+    indices = np.linspace(start, end, min(end - start + 1, MAX_RIDE_SAMPLES)).round().astype(int)
+    return [(lon, lat) for lat, lon in (activity_streams["latlng"].data[i] for i in indices)]
+
+
+def _ridable_lifts() -> QuerySet:
+    """All lifts except the types that never carry skiers. User preferences do not apply to parsing."""
+    return Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
+
+
+def _pick_lift(
+    candidates: List[Tuple[Aerialway, Station, Station]],
+    start: Point,
+    end: Point,
+    ride: Optional[List[Tuple[float, float]]] = None,
+) -> Tuple[Aerialway, Station, Station]:
+    """
+    The (lift, station near start, station near end) whose line the ride follows most closely.
+
+    Without at least 2 ride samples, the one whose stations are nearest to start and end. Ties go to the lowest id.
+    """
+    if len(candidates) == 1:
+        return candidates[0]
+
+    srid = utm_srid(start)
+
+    def project(geom):
+        # Distances between lon/lat geometries would be in degrees
+        geom.srid = 4326
+        return geom.transform(srid, clone=True)
+
+    if ride and len(ride) >= 2:
+        # Not Way.constructed_geom: it costs 2 queries per lift, and is a polygon for a closed way
+        prefetch_related_objects(
+            [lift for lift, _, _ in candidates],
+            Prefetch("way__waynode_set", WayNode.objects.select_related("node").order_by("sequence", "id")),
+        )
+        samples = project(MultiPoint([Point(sample) for sample in ride]))
+
+        def score(lift, start_station, end_station):
+            nodes = [way_node.node for way_node in lift.way.waynode_set.all()] if lift.way else []
+            if len(nodes) < 2:
+                nodes = [start_station.node, end_station.node]
+            line = project(LineString([node.geom.coords for node in nodes]))
+            return sum(line.distance(sample) for sample in samples) / len(samples)
+
+    else:
+        ends = project(MultiPoint(Point(start.coords), Point(end.coords)))
+
+        def score(lift, start_station, end_station):
+            stations = project(MultiPoint(start_station.node.geom, end_station.node.geom))
+            return sum(a.distance(b) for a, b in zip(ends, stations))
+
+    # Rounded to mm, so that floating-point noise does not break ties
+    return min(candidates, key=lambda candidate: (round(score(*candidate), 3), candidate[0].id))
 
 
 class ActivityParser:
@@ -384,7 +458,7 @@ class ActivityParser:
         self.profiler.start_operation("get_closest_aerialways")
         point.srid = 4326
 
-        aerialways = Aerialway.objects.all()
+        aerialways = _ridable_lifts()
 
         if in_ski_area:
             aerialways = aerialways.filter(way__ski_areas__isnull=False)
@@ -403,7 +477,7 @@ class ActivityParser:
                 .values("distance")[:1]  # Take the closest node's distance
             )
 
-            aerialways = Aerialway.objects.annotate(distance=Subquery(nearest_node_distance))
+            aerialways = _ridable_lifts().annotate(distance=Subquery(nearest_node_distance))
 
             aerialways.order_by("distance")
 
@@ -491,8 +565,14 @@ class ActivityParser:
         )
         return closest_aerialways[0] if closest_aerialways else None
 
-    def find_direct_lift(self, start: Point, end: Point) -> Tuple[Optional[Aerialway], bool]:
-        """Finds a direct lift (Aerialway) connecting two points."""
+    def find_direct_lift(
+        self, start: Point, end: Point, ride: Optional[List[Tuple[float, float]]] = None
+    ) -> Tuple[Optional[Aerialway], bool]:
+        """
+        Finds a direct lift (Aerialway) connecting two points, and whether it was ridden uphill.
+
+        If several lifts do, ``ride``, (lon, lat) samples between the points, decides; see ``_pick_lift``.
+        """
         logger.debug(f"Finding direct lift between {start} and {end}")
         logger.debug(f"Start OSM URL Lift: {self.get_osm_url(start)}")
         logger.debug(f"End OSM URL Lift: {self.get_osm_url(end)}")
@@ -506,22 +586,33 @@ class ActivityParser:
         logger.debug(f"Lift End stations: {end_stations}")
 
         # Get aerialways that have a start station
-        aerialways_with_start = Aerialway.objects.filter(station_nodes__in=start_stations).distinct()
+        aerialways_with_start = _ridable_lifts().filter(station_nodes__in=start_stations).distinct()
 
         # Get aerialways that have an end station
         end_station_ids = [station.id for station in end_stations]
-        direct_lift = aerialways_with_start.filter(
-            Exists(
-                Station.objects.filter(aerialways=OuterRef("pk"), id__in=end_station_ids)  # Ensure correct filtering
+        direct_lifts = (
+            aerialways_with_start.filter(
+                Exists(Station.objects.filter(aerialways=OuterRef("pk"), id__in=end_station_ids))
             )
-        ).first()  # Fetch the first matching aerialway
+            .select_related("way")
+            .prefetch_related(Prefetch("station_nodes", Station.objects.select_related("node")))
+        )
 
+        candidates = []
+        for lift in direct_lifts:
+            # The lift's own station nearest to each end: the lists are sorted by distance
+            own_stations = {station.id: station for station in lift.station_nodes.all()}
+            start_station, end_station = (
+                next(own_stations[station.id] for station in stations if station.id in own_stations)
+                for stations in (start_stations, end_stations)
+            )
+            candidates.append((lift, start_station, end_station))
+
+        direct_lift = None
         uphill = True
-        if direct_lift:
-            start_station = start_stations[0] if start_stations else None
-            end_station = end_stations[0] if end_stations else None
-            if start_station and end_station:
-                uphill = not (start_station.station == "top" and end_station.station == "bottom")
+        if candidates:
+            direct_lift, start_station, end_station = _pick_lift(candidates, start, end, ride)
+            uphill = not (start_station.station == "top" and end_station.station == "bottom")
 
         self.profiler.end_operation("find_direct_lift")
         logger.debug(f"Direct lift: {direct_lift}, uphill: {uphill}")
@@ -633,7 +724,7 @@ class ActivityParser:
         # **Filter aerialways whose stations are within the area**
         logger.info(f"Filtering aerialways with stations within {max_area}m of start position")
         nearby_aerialways = (
-            Aerialway.objects.filter(station_nodes__in=nearby_stations).distinct().prefetch_related("station_nodes")
+            _ridable_lifts().filter(station_nodes__in=nearby_stations).distinct().prefetch_related("station_nodes")
         )
 
         # **Add direct lift connections**
@@ -727,9 +818,17 @@ class ActivityParser:
         return []  # No path found
 
     def get_aerialways(
-        self, start: Optional[Point] = None, end: Optional[Point] = None, start_activity: Optional[Point] = None
+        self,
+        start: Optional[Point] = None,
+        end: Optional[Point] = None,
+        start_activity: Optional[Point] = None,
+        ride: Optional[List[Tuple[float, float]]] = None,
     ) -> List[Tuple[Aerialway, bool]]:
-        """Find aerialways connecting two points or the closest aerialway to a single point."""
+        """
+        Find aerialways connecting two points or the closest aerialway to a single point.
+
+        ``ride``, (lon, lat) samples between the points, decides between parallel lifts.
+        """
 
         self.profiler.start_operation("get_aerialways")
 
@@ -748,7 +847,7 @@ class ActivityParser:
             else:
                 return []
 
-        direct_lift, uphill = self.find_direct_lift(start, end)
+        direct_lift, uphill = self.find_direct_lift(start, end, ride=ride)
         if direct_lift:
             self.profiler.end_operation("get_aerialways")
             return [(direct_lift, uphill)]
@@ -803,9 +902,9 @@ class ActivityParser:
             logger.debug(f"Connection: {station_a} -> {station_b}")
             logger.debug(graph[station_a])
 
-            connection = next(
-                (aerialway for _, neighbor, aerialway in graph[station_a] if neighbor == station_b and aerialway), None
-            )
+            lifts = {lift.id: lift for _, neighbor, lift in graph[station_a] if neighbor == station_b and lift}
+            candidates = [(lift, station_a, station_b) for lift in lifts.values()]
+            connection = _pick_lift(candidates, start, end, ride)[0] if candidates else None
 
             logger.debug(connection if connection else "No connection found")
 
@@ -827,7 +926,7 @@ class ActivityParser:
 
         if start_stations:
             # Find aerialways that have at least one of the start stations
-            aerialways = Aerialway.objects.filter(station_nodes__in=start_stations)
+            aerialways = _ridable_lifts().filter(station_nodes__in=start_stations)
 
             # Subquery to find the closest node from the aerialway's way to `end`
             nearest_node_distance = (
@@ -844,7 +943,7 @@ class ActivityParser:
             lift = aerialways.order_by("distance").first()
 
         if not lift and end_stations:  # Only check end stations if no lift was found
-            aerialways = Aerialway.objects.filter(station_nodes__in=end_stations)
+            aerialways = _ridable_lifts().filter(station_nodes__in=end_stations)
 
             # Subquery to find the closest node from the aerialway's way to `start`
             nearest_node_distance = (
@@ -1357,9 +1456,11 @@ class ActivityParser:
                 lift_start_pos = None
                 lift_start_time = lap.start_time
 
+            ride = _ride_samples(activity_streams, prev_lap, lap) if prev_lap else None
+
             # Find aerialways connecting the positions
             lift_rides = self.get_aerialways(
-                lift_start_pos, lift_end_pos, start_activity=activity_instance.start_position
+                lift_start_pos, lift_end_pos, start_activity=activity_instance.start_position, ride=ride
             )
 
             # Create lift ride instances
