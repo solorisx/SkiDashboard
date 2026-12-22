@@ -11,6 +11,7 @@ pgdata/
 node_modules/
 /web/src/generated/
 /static/app/
+/web/e2e-results/
 !/web/package.json
 !/web/package-lock.json
 !/web/tsconfig.json

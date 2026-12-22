@@ -74,7 +74,7 @@ python3 manage.py migrate
 DEMO_PASSWORD=<choose one> python3 manage.py seed_demo_account
 ```
 
-With Docker Compose, create the database with `docker compose exec db createdb -U <POSTGRES_USER> skidashboard_demo`, set `DATABASE_NAME=skidashboard_demo` in `.env`, and run the two `manage.py` commands through `docker compose run --rm web` (add `-e DEMO_PASSWORD` for the seed).
+Afterwards set `DATABASE_NAME` back to the development database (or `unset` it). With Docker Compose, create the database with `docker compose exec db createdb -U <POSTGRES_USER> skidashboard_demo`, set `DATABASE_NAME=skidashboard_demo` in `.env`, and run the two `manage.py` commands through `docker compose run --rm web` (add `-e DEMO_PASSWORD` for the seed).
 
 With `runserver` on port 8000 (`DJANGO_DEBUG=True`):
 
@@ -87,6 +87,20 @@ npm run build   # writes static/app/; then http://localhost:8000/app/ serves wha
 ```
 
 With Docker Compose, put the two settings in `.env`, run `npm ci && npm run build` in `web/` on the host (the mounted checkout hides the image's own build), then `docker compose up -d --build`. After a later build: `docker compose restart web`.
+
+#### Browser tests (screenshots)
+
+Playwright (`web/playwright.config.ts`) signs in as the demo account, takes every screen of `web/e2e/screens.spec.ts` at phone and desktop size, light and dark, into `web/e2e-results/screens/`, and fails on a serious or critical accessibility violation (axe, WCAG 2.2 A/AA) or a request to another host. A new screen is one line in `screens.spec.ts`, with a text that only it shows. That covers the states the seeded account has; empty and error states are mocked with `page.route` in the spec.
+
+It needs PostgreSQL with PostGIS, `faketime`, the Python requirements and its own database, whose name must end in `_e2e` (anything else is refused). Port 8001 must be free.
+
+```bash
+createdb slopelog_e2e                                               # once
+cd web && npm ci && npx playwright install --only-shell chromium    # once per Playwright version
+DATABASE_NAME=slopelog_e2e npm run e2e
+```
+
+The server's clock starts at `E2E_NOW` (`scripts/e2e-fixture.ts`); PostgreSQL keeps the real time, so no screen may depend on SQL `now()`. The CI job `Screens` lists in its summary the screenshots that differ, byte for byte, from those of `main`; changes don't fail it. Look at the images in its artifact (`before/` holds the old ones). Screenshots from another machine differ from CI's.
 
 - Without a build, `/app/` answers 503. Django tests don't need one.
 - `web/src/generated/` (API types from `api/schema/v1.json`, Tailwind theme from `static/css/design-tokens.css`) and `static/app/` are not committed.
@@ -667,6 +681,7 @@ ENABLE_SILK=True  # in .env
 | Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test` against a PostGIS 16-3.4 service |
 | Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
 | Client (not yet required) | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
+| Screens (not yet required) | On `ubuntu-24.04`: the browser tests (see "New client"), a summary of changed screenshots and retried tests, and an artifact with the screenshots (`screens-main` from a passing push to `main` is the baseline) |
 | Docker image (pushes to `main` only, not required) | Builds the full image and checks that the client is in it and Node is not. Check it before promoting |
 
 Run the same checks locally before pushing:
