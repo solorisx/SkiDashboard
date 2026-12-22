@@ -28,7 +28,7 @@ SlopeLog is a Django GIS web application that tracks ski activities, analyzes GP
 1. **Strava API** → Import via webhook or scheduled sync (`StravaSyncSettings`)
 2. **GPS track analysis** → Lap detection, turning points (`activities/activity_parser.py`)
 3. **Spatial matching** → Identify lifts/pistes via PostGIS intersection
-4. **Segment matching** → Fine-grained piste tracking (`activities/segment_matcher.py`)
+4. **Segment matching** → Fine-grained piste tracking (`ActivityParser.calc_ridden_segments` in `activities/activity_parser.py`)
 5. **Cost calculation** → Season pass value analysis (`cost/seasonpass.py`)
 6. **Badge assignment** → Achievement tracking (`activities/badges.py`)
 7. **Trip clustering** → Group activities into trips (`activities/trips.py`)
