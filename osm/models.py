@@ -236,7 +236,8 @@ class Aerialway(models.Model):
     def get_location(self):
         """Ski area of this lift, or None if it cannot be determined."""
         if self.way:
-            skiarea = self.way.ski_areas.first()
+            # Lowest pk, picked in Python so that a prefetch of way__ski_areas is used
+            skiarea = min(self.way.ski_areas.all(), key=lambda area: area.pk, default=None)
             if skiarea:
                 return skiarea
         geom = self.geom or (self.way.constructed_geom if self.way else None)

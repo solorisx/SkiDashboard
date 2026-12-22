@@ -647,12 +647,8 @@ def get_available_pistes_in_ski_area(ski_area, user=None):
                 pistes = Piste.objects.filter(id__in=ridden_piste_ids).filter(query).exclude(geom__isnull=True)
                 logger.info(f"Found {pistes.count()} pistes using ride data for ski area {ski_area.id}")
 
-        # CRITICAL: Post-filter for line-based pistes only
-        # Since is_area() is a Python method, we must do this in-memory
-        line_piste_ids = []
-        for piste in pistes:
-            if not piste.is_area():
-                line_piste_ids.append(piste.id)
+        # Line-based pistes only: Piste.save stores no length for areas
+        line_piste_ids = list(pistes.filter(length__isnull=False).values_list("id", flat=True))
 
         logger.info(f"Found {len(line_piste_ids)} line-based pistes for ski area {ski_area.id}")
 

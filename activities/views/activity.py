@@ -277,28 +277,31 @@ def activity_detail(request, activity_id):
     mark_season_pass([activity], request.user)
 
     laps = activity.laps.all().order_by("lap_index")
-    lift_rides = LiftRide.objects.filter(lap__activity=activity).order_by("lap__lap_index", "timestamp")
+    lift_rides = (
+        LiftRide.objects.filter(lap__activity=activity)
+        .select_related("lap", "aerialway")
+        .order_by("lap__lap_index", "timestamp")
+    )
     piste_rides = (
         PisteRide.objects.filter(lap__activity=activity)
-        .select_related("piste", "piste__way")
+        .select_related("lap", "piste", "piste__way")
         .order_by("lap__lap_index", "timestamp")
     )
 
-    # Calculate length in meters for each piste
+    # Length in meters for each piste: the stored one; area pistes store none, so measure their outline
     for piste_ride in piste_rides:
-        if piste_ride.piste.geom:
-            piste_ride.length_meters = int(line_length_m(piste_ride.piste.geom))
-        else:
-            piste_ride.length_meters = None
+        length = piste_ride.piste.length
+        if length is None:
+            length = line_length_m(piste_ride.piste.geom)
+        piste_ride.length_meters = int(length) if length is not None else None
 
     # Filter to only show piste rides > 500m
     piste_rides = [pr for pr in piste_rides if pr.length_meters and pr.length_meters > 500]
-    aerialways = Aerialway.objects.filter(liftride__lap__activity=activity).distinct()
 
     aerialways_dropdown = get_aerialways_with_distance(
         lat=activity.start_position.y, lon=activity.start_position.x, distance_km=20
     )
-    badges = sorted(activity.badges.all(), key=lambda x: (-x.badge.rarity_order, x.badge.name))
+    badges = sorted(activity.badges.select_related("badge"), key=lambda x: (-x.badge.rarity_order, x.badge.name))
 
     # Check if user has opted in to Strava write
     user_opt_in_strava_write = False
@@ -354,7 +357,6 @@ def activity_detail(request, activity_id):
             "lift_rides": lift_rides,
             "piste_rides": piste_rides,
             "badges": badges,
-            "aerialways": aerialways,
             "aerialways_dropdown": aerialways_dropdown,
             "user_opt_in_strava_write": user_opt_in_strava_write,
             "piste_completeness": piste_completeness,
