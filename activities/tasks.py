@@ -175,8 +175,22 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             return True
         return False
 
+    def left_unchanged(user):
+        """Whether the parser would return without changing anything, and so needs no Strava data."""
+        # strava_id is unique across users, so this looks at every user's activities, as the parser does
+        modified = Activity.objects.filter(strava_id=activity_id).values_list("manually_modified", flat=True).first()
+        if modified is not None and (not update or (modified and not force)):
+            return True
+        return ActivitySource.objects.filter(
+            user=user,
+            provider=ActivitySource.Provider.STRAVA,
+            external_id=str(activity_id),
+            activity__strava_id__isnull=True,
+        ).exists()
+
     def import_activity(user):
-        if skipped(user):  # only saves the Strava calls; the check under the lock decides
+        was_imported = update and find_strava_import(user, activity_id) is not None
+        if skipped(user) or left_unchanged(user):  # only saves the Strava calls
             return
         # Strava is called before the lock, so the user's other imports and deletes don't wait for it
         detail = load_activity(user, activity_id)
@@ -189,8 +203,12 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
         # One lock for the check and the import, so a delete in between cannot be undone
         with transaction.atomic():
             lock_user_imports(user.id)
-            if not skipped(user):
-                sync_strava_activity(user, activity_id, update=update, force=force, prefetched=(detail, streams))
+            if skipped(user):
+                return
+            if was_imported and find_strava_import(user, activity_id) is None:
+                logger.info(f"Strava activity {activity_id} was removed during the update of user {user_id}.")
+                return
+            sync_strava_activity(user, activity_id, update=update, force=force, prefetched=(detail, streams))
 
     def body():
         try:

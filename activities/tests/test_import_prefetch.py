@@ -10,12 +10,12 @@ from stravalib.exc import RateLimitExceeded
 from activities.activity_parser import ActivityParser, sync_strava_activity
 from activities.ingest.track import track_to_streams
 from activities.models import Activity, IgnoredSource
-from activities.sources import lock_user_imports
+from activities.sources import delete_strava_import, ensure_source, lock_user_imports
 from activities.tasks import sync_strava_activity_task
 from core.models import UserProfile
 
 from .test_process_track import make_track
-from .test_strava_attach import CACHES, StravaApiMixin, strava_payload
+from .test_strava_attach import CACHES, StravaApiMixin, make_activity, strava_payload
 from .test_strava_quota import worker_request
 
 User = get_user_model()
@@ -136,3 +136,44 @@ class ImportPrefetchTests(StravaApiMixin, TestCase):
 
         self.assertEqual(Activity.objects.get().version, version + 1)
         self.assertEqual(self.detail.call_count, 2)
+
+    def test_an_import_removed_during_the_fetch_stays_removed(self):
+        def remove_meanwhile(*args):
+            delete_strava_import(self.user, 42)  # a Strava delete or non-ski removal: no ignore row
+            return track_to_streams(make_track())
+
+        for force in (False, True):
+            with self.subTest(force=force):
+                self.fetch_streams.side_effect = None
+                sync_strava_activity_task(self.user.id, 42)
+                self.fetch_streams.side_effect = remove_meanwhile
+
+                sync_strava_activity_task(self.user.id, 42, True, force=force)
+
+                self.assertEqual(Activity.objects.count(), 0)
+
+    def test_an_id_held_by_another_account_makes_no_strava_call(self):
+        make_activity(User.objects.create_user("b", "b@example.com"), strava_id=42)
+
+        sync_strava_activity_task(self.user.id, 42)
+
+        self.assert_no_strava_call()
+
+    def test_an_attached_source_makes_no_strava_call_on_update(self):
+        activity = make_activity(self.user)
+        ensure_source(activity, "strava", "42", canonical=False)
+
+        for force in (False, True):
+            sync_strava_activity_task(self.user.id, 42, True, force=force)
+
+        self.assert_no_strava_call()
+
+    def test_a_manually_modified_activity_makes_no_strava_call_unless_forced(self):
+        activity = make_activity(self.user, strava_id=42)
+        Activity.objects.filter(pk=activity.pk).update(manually_modified=True)
+
+        sync_strava_activity_task(self.user.id, 42, True)
+        self.assert_no_strava_call()
+
+        sync_strava_activity_task(self.user.id, 42, True, force=True)
+        self.detail.assert_called_once()
