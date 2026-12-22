@@ -3,7 +3,9 @@ import re
 from datetime import timedelta
 from functools import wraps
 
+from allauth.socialaccount.models import SocialAccount
 from django.contrib import messages
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect
 from django.utils import timezone
@@ -20,11 +22,26 @@ _PLAN_DURATIONS = {
 PLAN_DURATIONS = _PLAN_DURATIONS
 
 
+def _queue_history_import(user_id):
+    """Queue an import of the user's whole Strava history. Never raises: the grant is already saved."""
+    # Imported here to avoid an import cycle with core.models
+    from activities import sync_status
+    from activities.tasks import sync_user_activities_task
+
+    try:
+        sync_status.start(user_id, sync_status.QUEUED)
+        sync_user_activities_task.delay(user_id, all=True, update=False)
+    except Exception as exc:
+        logger.error(f"Could not queue the history import of user {user_id}: {type(exc).__name__}")
+        sync_status.fail(user_id, sync_status.STRAVA_ERROR)
+
+
 def grant_premium(user, source, plan="yearly", granted_by=None):
     """Grant premium to a user. Duration depends on plan: monthly=30 days, yearly=365 days."""
     if plan not in _PLAN_DURATIONS:
         plan = "yearly"
     profile, _ = UserProfile.objects.get_or_create(user=user)
+    was_active = profile.is_premium_active()
     profile.is_premium = True
     profile.premium_plan = plan
     profile.premium_expires_at = timezone.now() + timedelta(days=_PLAN_DURATIONS[plan])
@@ -46,6 +63,8 @@ def grant_premium(user, source, plan="yearly", granted_by=None):
         ]
     )
     logger.info(f"Granted {plan} premium to user {user.pk} via {source}, expires {profile.premium_expires_at}")
+    if not was_active and SocialAccount.objects.filter(user=user, provider="strava").exists():
+        transaction.on_commit(lambda: _queue_history_import(user.pk))
 
 
 def revoke_premium(user):
