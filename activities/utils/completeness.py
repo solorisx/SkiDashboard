@@ -12,11 +12,14 @@ logger = logging.getLogger(__name__)
 
 
 # A lift counts when the line through its way nodes meets the boundary. The materialized CTEs keep the planner on the
-# node index: a nested IN fell back to sequential scans. Lifts without a type are never excluded. ST_MakeValid joins
-# overlapping boundary parts, which otherwise count as outside.
+# node index: a nested IN fell back to sequential scans. Lifts without a type are never excluded. Overlapping parts of an invalid
+# boundary would count as outside, so each part is repaired and then joined.
 LIFTS_IN_BOUNDARY_SQL = """
-    WITH area AS MATERIALIZED (
-        SELECT ST_MakeValid(ST_GeomFromEWKB(%s), 'method=structure keepcollapsed=true') AS geom),
+    WITH boundary AS MATERIALIZED (SELECT ST_GeomFromEWKB(%s) AS geom),
+    area AS MATERIALIZED (
+        SELECT CASE WHEN ST_IsValid(geom) THEN geom
+            ELSE (SELECT ST_Union(ST_MakeValid(part.geom)) FROM ST_Dump(boundary.geom) part) END AS geom
+        FROM boundary),
     near AS MATERIALIZED (SELECT n.id FROM osm_node n, area WHERE n.geom && area.geom),
     candidate AS MATERIALIZED (
         SELECT DISTINCT a.id, a.way_id FROM near
