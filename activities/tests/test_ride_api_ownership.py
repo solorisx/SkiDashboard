@@ -1,4 +1,4 @@
-"""Ownership regression tests for the lift-ride and piste-ride JSON APIs (core/views.py)."""
+"""Ownership regression tests for the lift-ride and piste-ride JSON APIs (activities/views/api.py)."""
 
 import json
 from datetime import datetime, timedelta, timezone as dt_timezone

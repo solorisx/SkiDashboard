@@ -1,19 +1,21 @@
 import json
 import logging
+import re
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+import pytz
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, F, Sum
 from django.db.models.functions import Round
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from core.premium import is_premium_user
 from core.ratelimit import hit, wait_text
 from cost.models import SeasonPass
-from osm.models import SkiArea
+from osm.models import Aerialway, SkiArea
 
 from ..utils.completeness import (
     calculate_activity_completeness,
@@ -21,7 +23,7 @@ from ..utils.completeness import (
     calculate_activity_piste_completeness,
     calculate_batch_activity_piste_completeness,
 )
-from ..models import Activity
+from ..models import Activity, Lap, LiftRide, PisteRide
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import count_ski_days, get_season_dates, get_season_dates_containing, local_date
 
@@ -458,3 +460,197 @@ def update_strava_description_api(request, activity_id):
     except Exception as e:
         logger.error(f"Error updating Strava description for activity {activity_id}: {e}", exc_info=True)
         return JsonResponse({"error": f"Server error: {str(e)}"}, status=500)
+
+
+def _parse_int_id(value):
+    """Parse a client-supplied id; raises TypeError/ValueError for anything that isn't an integer."""
+    if isinstance(value, (bool, float)):
+        raise TypeError("id must be an integer")
+    if not value:
+        raise ValueError("id must not be empty")
+    return int(value)
+
+
+def _is_blank(value):
+    """True for the "not supplied" markers: absent (None) or an empty string."""
+    return value is None or (isinstance(value, str) and value == "")
+
+
+def _parse_hhmm(value):
+    """Parse an "HH:MM" string into a time; raises ValueError for anything else."""
+    if not isinstance(value, str):
+        raise ValueError("timestamp must be a string")
+    if not re.fullmatch(r"[0-9]{2}:[0-9]{2}", value):
+        raise ValueError("timestamp must be HH:MM")
+    return datetime.strptime(value, "%H:%M").time()
+
+
+def _parse_uphill(value):
+    """Accept JSON booleans and the strings "true"/"false" (any case); raises ValueError otherwise."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    raise ValueError("invalid uphill value")
+
+
+def _local_time_to_utc(activity, time_of_day):
+    """Combine the activity's (UTC) date with a local time of day and convert it to UTC.
+
+    Uses the activity's timezone when set and valid, otherwise treats the time as UTC.
+    """
+    naive_dt = datetime.combine(activity.start_time.date(), time_of_day)
+    if activity.timezone:
+        try:
+            return pytz.timezone(activity.timezone).localize(naive_dt).astimezone(pytz.UTC)
+        except Exception as e:
+            logger.error(f"Error converting timestamp to timezone: {e}")
+    return pytz.UTC.localize(naive_dt)
+
+
+@require_http_methods(["POST", "PATCH", "DELETE"])
+@login_required
+def lift_ride_api(request, lift_ride_id=None):
+    """API endpoint to get, delete, or modify a lift ride by ID."""
+    if request.method in ("PATCH", "DELETE") and not lift_ride_id:
+        return JsonResponse({"error": "Lift ride id is required."}, status=400)
+    if lift_ride_id:
+        lift_ride = LiftRide.objects.filter(id=lift_ride_id, lap__activity__user=request.user).first()
+        if not lift_ride:
+            return JsonResponse({"error": "Lift ride not found or does not belong to user."}, status=404)
+
+    data = None
+    if request.method in ("PATCH", "POST"):
+        try:
+            data = json.loads(request.body)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Request body must be a JSON object."}, status=400)
+
+    if request.method == "DELETE":
+        # Mark activity as manually modified
+        activity = lift_ride.lap.activity
+        activity.manually_modified = True
+        activity.save(update_fields=["manually_modified"])
+        lift_ride.delete()
+        activity.set_num_lift_rides()
+        return HttpResponse(status=204)
+
+    elif request.method == "PATCH":
+        logger.debug("Received PATCH data: %s", request.body)
+        # Parse and validate every field before looking anything up, assigning or saving.
+        # Absent, null and "" all mean "leave unchanged".
+        aerialway_id = None
+        if not _is_blank(data.get("aerialway")):
+            try:
+                aerialway_id = _parse_int_id(data["aerialway"])
+            except (TypeError, ValueError):
+                return JsonResponse({"error": "Invalid aerialway id."}, status=400)
+        requested_lap_id = None
+        if not _is_blank(data.get("lap")):
+            try:
+                requested_lap_id = _parse_int_id(data["lap"])
+            except (TypeError, ValueError):
+                return JsonResponse({"error": "Invalid lap id."}, status=400)
+        time_of_day = None
+        if not _is_blank(data.get("timestamp")):
+            try:
+                time_of_day = _parse_hhmm(data["timestamp"])
+            except ValueError:
+                return JsonResponse({"error": "Invalid timestamp, expected HH:MM."}, status=400)
+        uphill = None
+        if not _is_blank(data.get("uphill")):
+            try:
+                uphill = _parse_uphill(data["uphill"])
+            except ValueError:
+                return JsonResponse({"error": "Invalid uphill value."}, status=400)
+
+        aerialway = None
+        if aerialway_id is not None:
+            aerialway = Aerialway.objects.filter(id=aerialway_id).first()
+            if not aerialway:
+                return JsonResponse({"error": "Aerialway not found."}, status=404)
+        target_lap_id = None
+        if requested_lap_id is not None:
+            # Same-activity moves only; foreign and missing laps get an identical response.
+            target_lap = Lap.objects.filter(
+                id=requested_lap_id,
+                activity_id=lift_ride.lap.activity_id,
+                activity__user=request.user,
+            ).first()
+            if not target_lap:
+                return JsonResponse({"error": "Lap not found or does not belong to this activity."}, status=404)
+            target_lap_id = target_lap.id
+
+        if aerialway:
+            lift_ride.aerialway = aerialway
+        if time_of_day is not None:
+            lift_ride.timestamp = _local_time_to_utc(lift_ride.lap.activity, time_of_day)
+        if target_lap_id:
+            lift_ride.lap_id = target_lap_id
+        if uphill is not None:
+            lift_ride.uphill = uphill
+        lift_ride.save()
+        # Mark activity as manually modified
+        activity = lift_ride.lap.activity
+        activity.manually_modified = True
+        activity.save(update_fields=["manually_modified"])
+        return HttpResponse(status=204)
+
+    elif request.method == "POST":
+        logger.debug("Received lift ride data: %s", data)
+        required = ("aerialway", "lap", "timestamp", "uphill")
+        missing = [name for name in required if _is_blank(data.get(name))]
+        if missing:
+            return JsonResponse({"error": f"Missing required field(s): {', '.join(missing)}."}, status=400)
+
+        try:
+            aerialway_id = _parse_int_id(data["aerialway"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Invalid aerialway id."}, status=400)
+        try:
+            lap_id = _parse_int_id(data["lap"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Invalid lap id."}, status=400)
+        try:
+            time_of_day = _parse_hhmm(data["timestamp"])
+        except ValueError:
+            return JsonResponse({"error": "Invalid timestamp, expected HH:MM."}, status=400)
+        try:
+            uphill = _parse_uphill(data["uphill"])
+        except ValueError:
+            return JsonResponse({"error": "Invalid uphill value."}, status=400)
+
+        aerialway = Aerialway.objects.filter(id=aerialway_id).first()
+        if not aerialway:
+            return JsonResponse({"error": "Aerialway not found."}, status=404)
+        lap = Lap.objects.filter(id=lap_id, activity__user=request.user).first()
+        if not lap:
+            return JsonResponse({"error": "Lap not found or does not belong to user."}, status=404)
+
+        activity = lap.activity
+        utc_dt = _local_time_to_utc(activity, time_of_day)
+        LiftRide.objects.create(aerialway=aerialway, timestamp=utc_dt, lap=lap, uphill=uphill)
+        # Mark activity as manually modified
+        activity.manually_modified = True
+        activity.save(update_fields=["manually_modified"])
+        activity.set_num_lift_rides()
+        return HttpResponse(status=201)
+
+
+@require_http_methods(["DELETE"])
+@login_required
+def piste_ride_api(request, piste_ride_id):
+    """API endpoint to delete a piste ride by ID."""
+    piste_ride = PisteRide.objects.filter(id=piste_ride_id, lap__activity__user=request.user).first()
+    if not piste_ride:
+        return JsonResponse({"error": "Piste ride not found or does not belong to user."}, status=404)
+
+    if request.method == "DELETE":
+        # Mark activity as manually modified
+        activity = piste_ride.lap.activity
+        activity.manually_modified = True
+        activity.save(update_fields=["manually_modified"])
+        piste_ride.delete()
+        return HttpResponse(status=204)

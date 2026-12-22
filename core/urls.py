@@ -18,6 +18,8 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 from . import views
+from activities.views.api import lift_ride_api, piste_ride_api
+from cost.views import SeasonPassAPI
 import os
 
 urlpatterns = [
@@ -49,11 +51,11 @@ urlpatterns = [
     path("api/season-stats/", views.season_stats_api, name="season_stats_api"),
     path("api/toggle-dark-mode/", views.toggle_dark_mode, name="toggle_dark_mode"),
     path("api/profile-timezone/", views.detect_timezone, name="detect_timezone"),
-    path("api/lift-ride/", views.lift_ride_api, name="lift_ride_api"),
-    path("api/lift-ride/<int:lift_ride_id>/", views.lift_ride_api, name="lift_ride_api"),
-    path("api/piste-ride/<int:piste_ride_id>/", views.piste_ride_api, name="piste_ride_api"),
-    path("api/season-pass/", views.SeasonPassAPI.as_view(), name="season_pass_api"),
-    path("api/season-pass/<int:season_pass_id>/", views.SeasonPassAPI.as_view(), name="season_pass_api"),
+    path("api/lift-ride/", lift_ride_api, name="lift_ride_api"),
+    path("api/lift-ride/<int:lift_ride_id>/", lift_ride_api, name="lift_ride_api"),
+    path("api/piste-ride/<int:piste_ride_id>/", piste_ride_api, name="piste_ride_api"),
+    path("api/season-pass/", SeasonPassAPI.as_view(), name="season_pass_api"),
+    path("api/season-pass/<int:season_pass_id>/", SeasonPassAPI.as_view(), name="season_pass_api"),
 ]
 
 if os.getenv("ENABLE_SILK", "false").lower() == "true":
