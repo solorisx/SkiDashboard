@@ -278,6 +278,21 @@ def _leg_samples(ride: List[Tuple[float, float]], start: Station, end: Station) 
     return ride[first : last + 1]
 
 
+def _leg_uphill(station_a: Station, station_b: Station) -> bool:
+    """
+    Whether a lift goes up from one of its stations to another.
+
+    Altitudes decide if both are known and differ, else the station tags. A station shared by two lifts has the tag
+    of only one of them, so a tag at one end does not make the leg downhill if the other end's contradicts it.
+    """
+    a, b = station_a.altitude, station_b.altitude
+    if a is not None and b is not None and a != b:
+        return b > a
+    down = station_a.station == "top" or station_b.station == "bottom"
+    up = station_a.station == "bottom" or station_b.station == "top"
+    return up or not down
+
+
 def _stations_along_lifts(aerialways: QuerySet) -> Dict[int, List[Station]]:
     """
     Each lift's stations by lift id, in the order the lift passes them.
@@ -687,7 +702,7 @@ class ActivityParser:
         uphill = True
         if candidates:
             direct_lift, start_station, end_station = _pick_lift(candidates, start, end, ride)
-            uphill = not (start_station.station == "top" and end_station.station == "bottom")
+            uphill = _leg_uphill(start_station, end_station)
 
         self.profiler.end_operation("find_direct_lift")
         logger.debug(f"Direct lift: {direct_lift}, uphill: {uphill}")
@@ -990,10 +1005,8 @@ class ActivityParser:
 
             logger.debug(connection if connection else "No connection found")
 
-            uphill = True
             if connection:
-                if station_a.station == "top" or station_b.station == "bottom":
-                    uphill = False
+                uphill = _leg_uphill(station_a, station_b)
                 # Riding on through a mid-station is one ride
                 if not aerialway_path or aerialway_path[-1] != (connection, uphill):
                     aerialway_path.append((connection, uphill))
@@ -1560,11 +1573,34 @@ class ActivityParser:
             )
             if not lift_rides and not prev_lap and len(parts) == 1:
                 # The track may start away from the lift, at a car park for example: take the lift nearest to its top
-                lift_rides = self.get_aerialways(None, lift_end_pos)
+                track = activity_streams["latlng"].data[: lap.start_index_stream + 1]
+                lift_rides = [
+                    (lift, uphill)
+                    for lift, uphill in self.get_aerialways(None, lift_end_pos)
+                    if self._passed_far_end(lift, lift_end_pos, track)
+                ]
 
             self._create_lift_rides(lap, lift_rides, lift_start_time)
 
         self.profiler.end_operation("process_lift_rides")
+
+    def _passed_far_end(self, lift: Aerialway, position: Point, track: List[List[float]]) -> bool:
+        """
+        Whether a (lat, lon) sample of ``track`` is near the end of a lift's line that is farther from ``position``.
+
+        False for a lift without a line. Without this, a climb on foot to a top station would count as a ride.
+        """
+        if not lift.way_id:
+            return False
+        way_nodes = WayNode.objects.filter(way_id=lift.way_id).order_by("sequence", "id")
+        nodes = list(way_nodes.values_list("node__geom", flat=True))
+        if len(nodes) < 2:
+            return False
+        srid = utm_srid(position)
+        position = _project(position.clone(), srid)
+        far_end = max((_project(node, srid) for node in (nodes[0], nodes[-1])), key=position.distance)
+        samples = _project(MultiPoint([Point(lon, lat) for lat, lon in track]), srid)
+        return samples.distance(far_end) <= self.config.DEFAULT_MAX_DISTANCE
 
     def _process_ride_parts(
         self, activity_instance: Activity, activity_streams: Dict[str, Any], lap: Lap, parts: List[Tuple[int, int]]
@@ -1592,7 +1628,8 @@ class ActivityParser:
                 resumed = against < self.config.TURNING_POINT_PROMINENCE
             start_time = activity_instance.start_time + timedelta(seconds=times[first])
             self._create_lift_rides(lap, rides or [], start_time, resumed=resumed)
-            previous_rides, previous_last = rides, last
+            if rides is not None:  # a stop between two gaps does not end the ride
+                previous_rides, previous_last = rides, last
         return True
 
     def _match_ride_part(

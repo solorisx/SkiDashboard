@@ -140,6 +140,26 @@ class LiftRideTests(RecordingGapTestCase):
         self.assertEqual(self.rides(), [["Alpha Gondola"]])
         self.assertEqual(LiftRide.objects.get().timestamp, self.start)
 
+    def test_short_stop_between_two_gaps_does_not_split_the_ride(self):
+        self.parse(
+            pause(),
+            lift("Alpha Gondola", leave="alpha_mid"),
+            gap(600),
+            pause(20),
+            gap(600),
+            lift("Alpha Gondola", board="alpha_mid"),
+            *ALPHA_DOWN,
+        )
+
+        self.assertEqual(len(self.after_gap), 2)
+        self.assertEqual(self.rides(), [["Alpha Gondola"]])
+        self.assertEqual(LiftRide.objects.get().timestamp, self.start)
+
+    def test_lift_ridden_again_after_a_stop_between_two_gaps_gives_two_rides(self):
+        self.parse(pause(), lift("Alpha Gondola"), gap(600), pause(20), gap(600), lift("Alpha Gondola"), *ALPHA_DOWN)
+
+        self.assertEqual(self.rides(), [["Alpha Gondola", "Alpha Gondola"]])
+
     def test_lift_ridden_again_after_the_gap_gives_two_rides(self):
         self.parse(pause(), lift("Alpha Gondola"), gap(600), lift("Alpha Gondola"), *ALPHA_DOWN)
 
