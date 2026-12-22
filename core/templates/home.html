@@ -33,6 +33,13 @@
 
     {% if total_stats.total_num_activities %}
 
+    {% if unmatched_activities %}
+    <p class="text-muted">
+        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>{{ unmatched_activities }} activit{{ unmatched_activities|pluralize:"y,ies" }} this season {{ unmatched_activities|pluralize:"is,are" }} outside the ski areas Slopelog covers.
+        <a href="{% url 'coverage' %}">See covered areas</a>
+    </p>
+    {% endif %}
+
     <!-- KPI Strip -->
     <h2 class="visually-hidden">Season totals</h2>
     <div class="row row-cols-2 row-cols-sm-3 row-cols-xl-5 g-2 g-sm-3 mb-4" id="kpiRow">

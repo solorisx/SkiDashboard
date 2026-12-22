@@ -212,6 +212,8 @@ def home_stats(request):
                 },
             }
 
+    unmatched_activities = activities.filter(ski_area__isnull=True).count()
+
     # Unique ski areas this season and prior
     unique_areas = activities.exclude(ski_area__isnull=True).values("ski_area").distinct().count()
     prev_unique_areas = prev_activities.exclude(ski_area__isnull=True).values("ski_area").distinct().count()
@@ -251,6 +253,7 @@ def home_stats(request):
         "total_stats": total_stats,
         "prev_stats": prev_stats,
         "deltas": deltas,
+        "unmatched_activities": unmatched_activities,
         "unique_areas": unique_areas,
         "prev_unique_areas": prev_unique_areas,
         "weekly_current": weekly_current,

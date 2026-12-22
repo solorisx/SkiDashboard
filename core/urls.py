@@ -38,6 +38,7 @@ urlpatterns = [
     path("accounts/strava/unlink/", views.strava_unlink_view, name="strava-unlink"),
     path("cost/", include("cost.urls")),
     path("osm/", include("osm.urls")),
+    path("coverage/", views.coverage, name="coverage"),
     path("privacy/", views.privacy_policy, name="privacy_policy"),
     path("terms/", views.terms_of_service, name="terms_of_service"),
     path("email/unsubscribe/<str:token>/", views.summary_email_unsubscribe, name="summary_email_unsubscribe"),

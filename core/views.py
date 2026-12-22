@@ -1,12 +1,17 @@
 from datetime import datetime, timedelta
+from itertools import groupby
 import json
 import logging
 import re
 import pytz
 from django.shortcuts import render, redirect
+from django.core.cache import cache
+from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
+from django.db.models.functions import Coalesce
+from django_countries import countries
 from django.http import HttpResponse, HttpResponseNotAllowed
 from activities.models import LiftRide, Lap, PisteRide
-from osm.models import SkiArea, Aerialway, SkiAreaNetwork
+from osm.models import SkiArea, Aerialway, SkiAreaNetwork, LiftFilterConfig
 from cost.models import SeasonPass
 
 
@@ -59,10 +64,50 @@ def web_manifest(request):
     return response
 
 
+COVERED_AREAS_CACHE_KEY = "covered_ski_areas"
+
+
+def _covered_areas():
+    """Named ski areas with a boundary and their lift counts, cached for an hour (one query)."""
+    areas = cache.get(COVERED_AREAS_CACHE_KEY)
+    if areas is None:
+        # A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty
+        lifts = (
+            LiftFilterConfig.filter_lifts_queryset(Aerialway.objects.all())
+            .filter(station_nodes__node__geom__within=OuterRef("geom"))
+            .values(group=Value(1))
+            .annotate(total=Count("id", distinct=True))
+            .values("total")
+        )
+        areas = list(
+            SkiArea.objects.filter(geom__isnull=False, name__gt="")
+            .exclude(name__icontains="unnamed")
+            .annotate(lift_count=Coalesce(Subquery(lifts, output_field=IntegerField()), 0))
+            .order_by("name")
+            .values("name", "country", "lift_count")
+        )
+        cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
+    return areas
+
+
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
-    return render(request, "landing.html")
+    count = len(_covered_areas())
+    return render(request, "landing.html", {"area_count": f"{count // 10 * 10}+" if count >= 10 else count})
+
+
+@require_http_methods(["GET", "HEAD"])
+def coverage(request):
+    """Public list of the covered ski areas, grouped by country."""
+
+    def country_name(area):
+        return str(countries.name(area["country"]) or "") if area["country"] else ""
+
+    # Areas without a country go last, under "Other"
+    ordered = sorted(_covered_areas(), key=lambda area: (not country_name(area), country_name(area)))
+    grouped = [(name or "Other", list(areas)) for name, areas in groupby(ordered, key=country_name)]
+    return render(request, "base/coverage.html", {"countries": grouped})
 
 
 @login_required
