@@ -54,6 +54,9 @@
                     {{ upload.get_status_display }}
                   </span>
                   {% if upload.error %}<div class="small text-muted mt-1">{{ upload.error }}</div>{% endif %}
+                  {% if upload.status == 'attached' %}
+                    <div class="small text-muted mt-1">This day was already there. The file was added to it, and the statistics did not change. If this file is more complete, delete the day and upload the file here again, on its own.</div>
+                  {% endif %}
                 </td>
                 <td>
                   {% if upload.status == 'done' or upload.status == 'attached' %}
