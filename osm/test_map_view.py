@@ -1,10 +1,13 @@
 from unittest import mock
 
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import LineString, Point
+from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
-from osm.models import Node, Piste, PisteSegment, Way, WayNode
+from osm.models import Node, Piste, PisteSegment, SkiArea, Way, WayNode
 
 
 def make_piste(osm_id=1, with_segment=False):
@@ -88,3 +91,35 @@ class PisteMapViewTests(TestCase):
         resp = self.client.get(self.url(way.osm_id))
         self.assertEqual(resp.status_code, 404)
         self.assertContains(resp, "No piste found", status_code=404)
+
+
+class SegmentMapAccessTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.staff = User.objects.create_user("staff@example.com", "staff@example.com", "pw", is_staff=True)
+        cls.user = User.objects.create_user("user@example.com", "user@example.com", "pw")
+        square = Polygon(((7, 46), (7.1, 46), (7.1, 46.1), (7, 46.1), (7, 46)), srid=4326)
+        cls.area = SkiArea.objects.create(osm_id=424243, name="Segment area", geom=MultiPolygon(square, srid=4326))
+
+    def url(self):
+        return reverse("segment_map", args=[self.area.osm_id])
+
+    def test_anonymous_redirects_to_admin_login_without_touching_osm_tables(self):
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.get(self.url())
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/admin/login/", resp["Location"])
+        osm_queries = [q["sql"] for q in ctx.captured_queries if "osm_" in q["sql"]]
+        self.assertEqual(osm_queries, [])
+
+    def test_non_staff_user_redirects_to_admin_login(self):
+        self.client.force_login(self.user)
+        resp = self.client.get(self.url())
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/admin/login/", resp["Location"])
+
+    def test_staff_gets_segment_map(self):
+        self.client.force_login(self.staff)
+        resp = self.client.get(self.url())
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["osm_id"], self.area.osm_id)

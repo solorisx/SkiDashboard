@@ -198,6 +198,7 @@ def map(request, osm_id):
     )
 
 
+@staff_member_required
 def segment_map(request, osm_id):
     area = get_object_or_404(SkiArea, osm_id=osm_id)
     segments = PisteSegment.objects.filter(geom__coveredby=area.geom)
