@@ -77,7 +77,7 @@ function show(answers: Answers = {}, path: string | { pathname: string; search?:
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 const texts = (selector: string) => [...document.querySelectorAll(selector)].map((e) => e.textContent);
 const titles = () => texts("h2:not(.sr-only)");
-const rows = () => texts("li[data-row] > span:last-child > span:first-child");
+const rows = () => texts("li[data-row] > a > span:last-of-type > span:first-child");
 const groups = () => texts("h3");
 const listed = () => texts("main section:has(> h3)");
 const pressed = () => screen.queryAllByRole("button", { pressed: true }).map((button) => button.textContent);
@@ -492,4 +492,15 @@ test("each choice is announced once, and nothing outdated", async () => {
     "2 ridden, all time",
     "1 ridden this season",
   ]);
+});
+
+test("each row is one link to the page of its lift or piste, a piste of two ways by its id", async () => {
+  show();
+  await loaded();
+  press("Ridden 4");
+  await vi.waitFor(() => expect(groups()[0]).toBe("Gondolas 1"));
+  const links = [...document.querySelectorAll("li[data-row]")].map((row) => [...row.children].map((a) => a.getAttribute("href")));
+  expect(links).toEqual([["/areas/3/lifts/4"], ["/areas/3/lifts/1"], ["/areas/3/pistes/11"], ["/areas/3/pistes/14"]]);
+  // The link's name is what the row says
+  expect(screen.getByRole("link", { name: /^Cabin\s*First ridden 2 Jan 2025$/ })).toBeDefined();
 });

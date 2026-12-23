@@ -53,33 +53,17 @@ function NewLines({ day }: { day: DayRow }) {
   );
 }
 
-export function DaysPage() {
-  const query = useInfiniteQuery(daysQuery);
-  if (query.isPending) return <Loading />;
+export const useDayList = (options: typeof daysQuery, enabled = true) => useInfiniteQuery({ ...options, enabled });
+type DayListQuery = ReturnType<typeof useDayList>;
+
+/** The loaded days by season, with "Show older days" and the retry of a failed load. */
+export function DayList({ query }: { query: DayListQuery }) {
   // An import while the list is open shifts rows between pages: keep each day once
   const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
   const days = [...new Map(rows.map((day) => [day.id, day])).values()];
   const seasons = [...new Set(days.map((day) => day.season))];
-  if (query.isError && !query.data) {
-    return (
-      <Page>
-        <Failed page error={query.error} retry={() => void query.refetch()} />
-      </Page>
-    );
-  }
   return (
-    <Page>
-      <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
-        {t("days.title")}
-      </Heading>
-      {query.data && !days.length && (
-        <>
-          <p>{t("days.empty")}</p>
-          <a className={link} href="/activities/">
-            {t("days.import")}
-          </a>
-        </>
-      )}
+    <>
       {seasons.map((season) => (
         <Fragment key={season}>
           <h2 className="pt-3 pb-2 font-semibold text-text-secondary">{t("days.season", { season: season.replace("-", "/") })}</h2>
@@ -98,6 +82,34 @@ export function DaysPage() {
           {query.isFetchingNextPage ? t("app.loading") : t("days.more")}
         </button>
       )}
+    </>
+  );
+}
+
+export function DaysPage() {
+  const query = useDayList(daysQuery);
+  if (query.isPending) return <Loading />;
+  if (query.isError && !query.data) {
+    return (
+      <Page>
+        <Failed page error={query.error} retry={() => void query.refetch()} />
+      </Page>
+    );
+  }
+  return (
+    <Page>
+      <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
+        {t("days.title")}
+      </Heading>
+      {query.data && !query.data.pages.some((page) => page.items.length) && (
+        <>
+          <p>{t("days.empty")}</p>
+          <a className={link} href="/activities/">
+            {t("days.import")}
+          </a>
+        </>
+      )}
+      <DayList query={query} />
     </Page>
   );
 }

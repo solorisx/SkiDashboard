@@ -11,16 +11,24 @@ export type MapConfig = components["schemas"]["MapConfigOut"];
 const PAGE_SIZE = 50;
 export const POLL_MS = 5000;
 
-export const daysQuery = infiniteQueryOptions({
-  queryKey: ["days"],
-  queryFn: async ({ pageParam, signal }) => {
-    const { data } = await api.GET("/api/v1/days", { params: { query: { page: pageParam, page_size: PAGE_SIZE } }, signal });
-    if (!data) throw new Error("Empty response");
-    return data;
-  },
-  initialPageParam: 1,
-  getNextPageParam: (last, _pages, page) => (page * PAGE_SIZE < last.count ? page + 1 : undefined),
-});
+/** The user's days, newest first; with a filter, only those of one lift or piste. */
+const listQuery = (queryKey: readonly unknown[], filter: { lift_id?: number; piste_id?: number } = {}) =>
+  infiniteQueryOptions({
+    queryKey,
+    queryFn: async ({ pageParam, signal }) => {
+      const query = { page: pageParam, page_size: PAGE_SIZE, ...filter };
+      const { data } = await api.GET("/api/v1/days", { params: { query }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last, _pages, page) => (page * PAGE_SIZE < last.count ? page + 1 : undefined),
+  });
+
+export const daysQuery = listQuery(["days"]);
+
+export const lineDaysQuery = (kind: "lift" | "piste", id: number) =>
+  listQuery(["days", kind, id], kind === "lift" ? { lift_id: id } : { piste_id: id });
 
 export const dayQuery = (id: number) =>
   queryOptions({
