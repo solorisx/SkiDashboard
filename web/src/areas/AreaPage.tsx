@@ -248,7 +248,7 @@ function List({
             <span className="rounded-sm bg-text-primary px-1.5 py-1 text-xs leading-none text-bg-card">{t("areas.allRidden")}</span>
           </h2>
         ) : (
-          <div className="flex rounded-lg bg-bg-card ring-1 ring-border-strong">
+          <div className="flex flex-wrap rounded-lg bg-bg-card ring-1 ring-border-strong">
             {(["left", "ridden"] as const).map((value) => (
               <button key={value} type="button" aria-pressed={value === shown} onClick={() => change("show", value)} className={choice}>
                 <Count show={value} count={value === "left" ? left.length : ridden.length} most={lines.length} />
@@ -261,7 +261,7 @@ function List({
           <select
             value={picked}
             onChange={(event) => change("kind", event.target.value)}
-            className="min-h-11 w-full min-w-36 rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link sm:w-48"
+            className="min-h-11 w-full min-w-[min(9rem,100%)] rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link sm:w-48"
           >
             <option value="">{t("area.kind.all")}</option>
             {kinds.includes("lifts") && <option value="lifts">{t("area.kind.lifts")}</option>}

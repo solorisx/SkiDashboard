@@ -4,6 +4,7 @@ import type { components } from "../generated/api";
 import { api, ApiError } from "./client";
 
 export type Area = components["schemas"]["AreaOut"];
+export type Totals = components["schemas"]["TotalsOut"];
 export type AreaMap = components["schemas"]["AreaMapOut"];
 export type Ridden = components["schemas"]["RiddenOut"];
 
@@ -33,6 +34,33 @@ export const seasonAreasQuery = (season: string) =>
   queryOptions({
     queryKey: ["areas", "season", season],
     queryFn: ({ signal }) => fetchAreas(season, signal),
+    refetchOnWindowFocus: "always",
+  });
+
+async function fetchTotals(season: string, signal: AbortSignal) {
+  const { data } = await api.GET("/api/v1/areas/totals", { params: { query: season ? { season } : {} }, signal });
+  if (!data) throw new Error("Empty response");
+  return data;
+}
+
+/** As `allAreasQuery`: `null` when the plan has no all time. Under `["areas"]`, so both are refetched together. */
+export const allTotalsQuery = queryOptions({
+  queryKey: ["areas", "totals", "all"],
+  queryFn: async ({ signal }) => {
+    try {
+      return await fetchTotals("", signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "plan_limit") return null;
+      throw error;
+    }
+  },
+  refetchOnWindowFocus: "always",
+});
+
+export const seasonTotalsQuery = (season: string) =>
+  queryOptions({
+    queryKey: ["areas", "totals", "season", season],
+    queryFn: ({ signal }) => fetchTotals(season, signal),
     refetchOnWindowFocus: "always",
   });
 

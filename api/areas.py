@@ -5,7 +5,7 @@ whichever area its day was assigned to, because neighbouring areas share lines.
 """
 
 import datetime
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from django.db.models import Max
 from django.http import Http404
@@ -55,6 +55,19 @@ class AreaOut(Schema):
     pistes: Completeness
     last_visit: datetime.date | None
     on_pass: bool
+
+
+class PassOut(Schema):
+    name: str
+    area_ids: list[int]
+    lifts: Completeness
+    pistes: Completeness
+
+
+class TotalsOut(Schema):
+    lifts: Completeness
+    pistes: Completeness
+    passes: list[PassOut]
 
 
 def _search_text(value):
@@ -113,11 +126,15 @@ def area_ridden(request, area_id: int, season: str = ""):
     }
 
 
+def _visits(request, period):
+    """The user's activities of the period that are assigned to an area."""
+    activities = request.scope.mine(Activity).filter(ski_area__isnull=False)
+    return activities.filter(start_time__range=period) if period else activities
+
+
 def _last_visits(request, period):
     """{area id: local date of the user's latest activity there}."""
-    activities = request.scope.mine(Activity).filter(ski_area__isnull=False)
-    if period:
-        activities = activities.filter(start_time__range=period)
+    activities = _visits(request, period)
     latest = dict(
         activities.values("ski_area_id").annotate(last=Max("start_time")).values_list("ski_area_id", "last").order_by()
     )
@@ -130,9 +147,10 @@ def _last_visits(request, period):
 
 
 def _pass_areas(request, period):
-    """Ids of the areas on a pass of the user: current and future ones, or those that overlap the season.
+    """{(network id, area id): (name, ids of its areas)}, one entry per network or single area on a pass of the user.
 
-    Without a season, a network member that left before today is no longer on a pass.
+    Passes that are current or in the future, or those that overlap the season. Without a season, a network member that
+    left before today is no longer on a pass.
     """
     today = timezone.localdate()
     passes = request.scope.mine(SeasonPass)
@@ -143,17 +161,30 @@ def _pass_areas(request, period):
         passes = passes.filter(valid_until__gte=today)
     member = "skiarea_network__members__"
     rows = passes.values_list(
-        "skiarea_id", "valid_from", "valid_until", f"{member}member_id", f"{member}valid_from", f"{member}valid_to"
+        "skiarea_id",
+        "skiarea__name",
+        "skiarea_network_id",
+        "skiarea_network__name",
+        "valid_from",
+        "valid_until",
+        f"{member}member_id",
+        f"{member}valid_from",
+        f"{member}valid_to",
     )
-    found = set()
-    for area_id, valid_from, valid_until, member_id, joined, left in rows:
+    found = {}
+    for area_id, area_name, network_id, network_name, valid_from, valid_until, member_id, joined, left in rows:
         if area_id is not None:
-            found.add(area_id)
-            continue
-        since = valid_from if period else max(valid_from, today)
-        if member_id is not None and (joined is None or joined <= valid_until) and (left is None or left >= since):
-            found.add(member_id)
+            found.setdefault((None, area_id), (area_name or "", set()))[1].add(area_id)
+        elif network_id is not None:
+            areas = found.setdefault((network_id, None), (network_name, set()))[1]
+            since = valid_from if period else max(valid_from, today)
+            if member_id is not None and (joined is None or joined <= valid_until) and (left is None or left >= since):
+                areas.add(member_id)
     return found
+
+
+def _on_a_pass(passes):
+    return set().union(*(areas for _, areas in passes.values()))
 
 
 def _ridden_ids(request, model, line, line_ids, period):
@@ -171,6 +202,40 @@ def _completeness(lines, ridden, group_of=None):
     return {"ridden": len(ridden), "total": len(lines)}
 
 
+class _AreaLines(NamedTuple):
+    """The lifts and counted piste ways of some areas, and which of them the user has ridden."""
+
+    lifts: dict  # {area id: lift ids}, without the user's excluded types
+    pistes: dict  # {area id: counted way ids}
+    piste_of: dict  # {area id: {way id: piste id}}
+    ridden_lifts: set
+    ridden_pistes: set
+
+    def completeness(self, area_ids):
+        """{lifts, pistes} over the areas, each line once. Pistes of two areas that share a way are one."""
+        lifts = set().union(*(self.lifts[a] for a in area_ids))
+        pistes = set().union(*(self.pistes[a] for a in area_ids))
+        piste_of = area_maps.join_parts(link for a in area_ids for link in self.piste_of[a].items())
+        return {
+            "lifts": _completeness(lifts, self.ridden_lifts),
+            "pistes": _completeness(pistes, self.ridden_pistes, piste_of),
+        }
+
+
+def _area_lines(request, area_ids, period):
+    members = area_maps.members(area_ids)
+    excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
+    lifts = {a: {pk for pk, kind in lines.items() if kind not in excluded} for a, lines in members.lifts.items()}
+    pistes = {a: {pk for pk, counted in lines.items() if counted} for a, lines in members.pistes.items()}
+    return _AreaLines(
+        lifts,
+        pistes,
+        area_maps.whole_pistes(pistes),
+        _ridden_ids(request, LiftRide, "aerialway_id", set().union(*lifts.values()), period),
+        _ridden_ids(request, PisteRide, "piste_id", set().union(*pistes.values()), period),
+    )
+
+
 @router.get("/areas", response=list[AreaOut])
 def areas(request, q: Search = "", season: str = ""):
     """Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.
@@ -179,7 +244,7 @@ def areas(request, q: Search = "", season: str = ""):
     """
     period = _period(request, season)
     visits = _last_visits(request, period)
-    on_pass = _pass_areas(request, period)
+    on_pass = _on_a_pass(_pass_areas(request, period))
     covered = area_maps.covered()
     if q:
         covered = covered.filter(name__icontains=q).order_by("name", "pk")
@@ -192,22 +257,35 @@ def areas(request, q: Search = "", season: str = ""):
     if not found:
         return []
 
-    members = area_maps.members([area["id"] for area in found])
-    excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
-    lifts = {a: {pk for pk, kind in lines.items() if kind not in excluded} for a, lines in members.lifts.items()}
-    pistes = {a: {pk for pk, counted in lines.items() if counted} for a, lines in members.pistes.items()}
-    ridden_lifts = _ridden_ids(request, LiftRide, "aerialway_id", set().union(*lifts.values()), period)
-    ridden_pistes = _ridden_ids(request, PisteRide, "piste_id", set().union(*pistes.values()), period)
-    piste_of = area_maps.whole_pistes(pistes)
+    lines = _area_lines(request, [area["id"] for area in found], period)
     return [
         {
             "id": area["id"],
             "name": area["name"],
             "country": str(area["country"]) if area["country"] else None,
-            "lifts": _completeness(lifts[area["id"]], ridden_lifts),
-            "pistes": _completeness(pistes[area["id"]], ridden_pistes, piste_of[area["id"]]),
+            # One area: the same figures as over several
+            **lines.completeness([area["id"]]),
             "last_visit": visits.get(area["id"]),
             "on_pass": area["id"] in on_pass,
         }
         for area in found
     ]
+
+
+@router.get("/areas/totals", response=TotalsOut)
+def area_totals(request, season: str = ""):
+    """Over the areas that ``/areas`` lists without ``q``, and per network or single area on a pass, by name.
+
+    Each lift and piste counts once, also where it lies in several areas.
+    """
+    period = _period(request, season)
+    passes = _pass_areas(request, period)
+    visited = set(_visits(request, period).values_list("ski_area_id", flat=True).order_by().distinct())
+    listed = area_maps.covered().filter(pk__in=[*visited | _on_a_pass(passes)])
+    found = sorted(listed.values_list("pk", flat=True))
+    lines = _area_lines(request, found, period)
+    per_pass = []
+    for _, (name, areas) in sorted(passes.items(), key=lambda entry: (entry[1][0].casefold(), str(entry[0]))):
+        area_ids = sorted(areas.intersection(found))
+        per_pass.append({"name": name, "area_ids": area_ids, **lines.completeness(area_ids)})
+    return {**lines.completeness(found), "passes": per_pass}

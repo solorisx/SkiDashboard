@@ -9,8 +9,9 @@ const CHOICES = [
 export function SeasonSwitch({ thisSeason, onChange }: { thisSeason: boolean; onChange: (thisSeason: boolean) => void }) {
   return (
     // A fieldset would need a legend that says what the two buttons already say.
-    // A ring takes no room: the switch is as high as its buttons, and as the select beside it
-    <div className="flex rounded-lg bg-bg-card ring-1 ring-border-strong">
+    // A ring takes no room: the switch is as high as its buttons, and as the select beside it.
+    // With large text the two don't fit side by side on a small phone: they wrap
+    <div className="flex flex-wrap rounded-lg bg-bg-card ring-1 ring-border-strong">
       {CHOICES.map((choice) => (
         <button
           key={choice.label}
