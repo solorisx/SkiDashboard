@@ -231,7 +231,8 @@ test("while loading nothing of figures or days shows", async () => {
   await settle();
   expect(figures()).toBeUndefined();
   expect(screen.getByRole("status").textContent).toBe(t("app.loading"));
-  expect(screen.queryByText(t("day.osm"))).not.toBeNull();
+  // Nothing below that the days would push down
+  expect(screen.queryByText(t("day.osm"))).toBeNull();
   days.release(Response.json({ items: listOf(3), count: 3 }));
   expect(await sentence()).toBe("First ridden 10 Jan 2025 · 23 rides on 3 days");
 });

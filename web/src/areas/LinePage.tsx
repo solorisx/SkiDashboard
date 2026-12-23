@@ -162,7 +162,8 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
           {t("day.whatsLeft", { area })}
         </Link>
       )}
-      <p className="mt-8 border-t border-border pt-4 text-sm text-text-muted">{t("day.osm")}</p>
+      {/* Not while loading: the days would push it down */}
+      {(ready || error) && <p className="mt-8 border-t border-border pt-4 text-sm text-text-muted">{t("day.osm")}</p>}
     </Page>
   );
 }
