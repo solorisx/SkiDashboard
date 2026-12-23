@@ -26,6 +26,7 @@ test("has a link to each place, inside a named navigation", () => {
   const links = [...screen.getByRole("navigation", { name: t("nav.title") }).querySelectorAll("a")];
   expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     [t("nav.days"), "/"],
+    [t("nav.areas"), "/areas"],
     [t("nav.more"), "/more"],
   ]);
 });
@@ -34,6 +35,10 @@ test.each([
   ["/", ["Days"]],
   ["/days/7", ["Days"]],
   ["/days/7/", ["Days"]],
+  ["/areas", ["Areas"]],
+  ["/areas/", ["Areas"]],
+  ["/areas/3", ["Areas"]],
+  ["/areasx", []],
   ["/more", ["More"]],
   ["/more/", ["More"]],
   ["/nope", []],

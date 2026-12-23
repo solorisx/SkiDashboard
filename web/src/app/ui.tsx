@@ -33,11 +33,26 @@ export function Heading({ title, className, children }: { title: string; classNa
 
 export const message = "pb-2 text-lg font-semibold";
 
-/** A failed request. With `page` it is all the page has to say, and the message is its heading. */
-export function Failed({ error, retry, page = false }: { error: unknown; retry: () => void; page?: boolean }) {
-  const gone = error instanceof ApiError && error.status === 404;
-  const plan = error instanceof ApiError && error.code === "plan_limit";
-  const text = gone ? t("day.notFound") : plan ? t("day.planLimit") : t("app.error");
+const DAY_TEXTS = { gone: t("day.notFound"), plan: t("day.planLimit") };
+
+/**
+ * A failed request. With `page` it is all the page has to say, and the message is its heading.
+ * `texts`: what a 404 and a plan limit say, by default about a day. Without a text there is the general one.
+ */
+export function Failed({
+  error,
+  retry,
+  page = false,
+  texts = DAY_TEXTS,
+}: {
+  error: unknown;
+  retry: () => void;
+  page?: boolean;
+  texts?: { gone?: string; plan?: string };
+}) {
+  const gone = error instanceof ApiError && error.status === 404 ? texts.gone : undefined;
+  const plan = error instanceof ApiError && error.code === "plan_limit" ? texts.plan : undefined;
+  const text = gone ?? plan ?? t("app.error");
   return (
     <div role="alert" className="py-4">
       {page ? (
