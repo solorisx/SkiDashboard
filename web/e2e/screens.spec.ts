@@ -106,8 +106,8 @@ const manyAreas = Array.from({ length: 60 }, (_, i) => ({
   id: i + 1,
   name: i % 7 === 0 ? `Fictive Glacier Arena and Far Side Panorama World ${i + 1}` : `Fictive Area ${i + 1}`,
   country: ["CH", "AT", "FR", "IT", null][i % 5],
-  lifts: { ridden: i % 9 === 1 ? 15 : i % 16, total: i % 11 === 3 ? 0 : 15 },
-  pistes: { ridden: i % 9 === 1 ? 40 : (i * 3) % 41, total: i % 11 === 3 ? 0 : 40 },
+  lifts: { ridden: i >= 45 ? 0 : i % 9 === 1 ? 15 : i % 16, total: i % 11 === 3 ? 0 : 15 },
+  pistes: { ridden: i >= 45 ? 0 : i % 9 === 1 ? 40 : (i * 3) % 41, total: i % 11 === 3 ? 0 : 40 },
   last_visit: i < 45 ? `2026-01-${String(28 - (i % 28)).padStart(2, "0")}` : null,
   on_pass: i >= 45,
 }));
@@ -471,6 +471,14 @@ test.describe("navigation", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
   }
+
+  test("the season switch is as high as the order select", async ({ page }) => {
+    await page.goto("/app/areas");
+    const height = async (selector: string) => (await box(page, selector)).height;
+    const select = await height("main select");
+    expect(await height("main div:has(> button[aria-pressed])")).toBe(select);
+    expect(await height("main button[aria-pressed]")).toBe(select);
+  });
 
   test("the areas keep order and season through a reload and Back", async ({ page }) => {
     await page.goto("/app/areas");

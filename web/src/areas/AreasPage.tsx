@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 
-import { type Area, areasQuery } from "../api/areas";
+import { allAreasQuery, type Area, seasonAreasQuery } from "../api/areas";
 import { meQuery } from "../api/me";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
@@ -90,18 +91,21 @@ function Group({ title, areas, unvisited = "" }: { title: string; areas: Area[];
   );
 }
 
+/** A line ridden from a day next door counts as a visit: the area is not one that is still to visit. */
+const isVisited = (area: Area) => area.last_visit !== null || ridden(area) > 0;
+
 /** Visited areas first, then those a pass covers. One group alone has no heading, so its rows say what they are. */
 function List({ areas, order, thisSeason }: { areas: Area[]; order: Order; thisSeason: boolean }) {
   const sorted = areas.toSorted(ORDERS[order].compare);
-  const visited = sorted.filter((area) => area.last_visit);
-  const rest = sorted.filter((area) => !area.last_visit);
+  const visited = sorted.filter(isVisited);
+  const rest = sorted.filter((area) => !isVisited(area));
   const both = visited.length > 0 && rest.length > 0;
   return (
     <>
       {visited.length > 0 && <Group title={both ? t("areas.visited") : ""} areas={visited} />}
       {rest.length > 0 && (
         <Group
-          title={both ? t("areas.onPass") : ""}
+          title={both ? t(thisSeason ? "areas.onPassSeason" : "areas.onPass") : ""}
           areas={rest}
           unvisited={both ? "" : t(thisSeason ? "areas.notVisitedSeason" : "areas.notVisited")}
         />
@@ -116,8 +120,11 @@ export function AreasPage() {
   const order: Order = isOrder(sort) ? sort : "recent";
   const asked = params.get("season") === "this";
   const current = useQuery(meQuery).data?.current_season;
-  const query = useQuery({ ...areasQuery(asked, current ?? ""), enabled: current !== undefined });
-  const limited = query.data?.limited ?? false;
+  const all = useQuery(allAreasQuery);
+  const limited = all.data === null;
+  const thisSeason = asked || limited;
+  const season = useQuery({ ...seasonAreasQuery(current ?? ""), enabled: thisSeason && current !== undefined });
+  const [switched, setSwitched] = useState(false);
 
   /** The choice goes into the address. Replaced, so that Back leaves the list instead of undoing each choice. */
   const choose = (name: string, value: string) =>
@@ -131,43 +138,67 @@ export function AreasPage() {
       { replace: true, preventScrollReset: true },
     );
 
-  const areas = query.data?.areas;
+  const chosen = thisSeason ? season : all;
+  // The other period's rows stay while the chosen one loads
+  const areas = chosen.data ?? (chosen.isPending ? (thisSeason ? all : season).data : undefined);
   return (
     <Page>
       <Heading title={t("areas.title")} className="text-2xl font-bold">
         {t("areas.title")}
       </Heading>
       <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {!limited && <SeasonSwitch thisSeason={asked} onChange={(value) => choose("season", value ? "this" : "")} />}
-        <label className="flex items-center gap-2 text-sm text-text-muted">
-          {t("areas.order")}
-          <select
-            value={order}
-            onChange={(event) => choose("sort", event.target.value === "recent" ? "" : event.target.value)}
-            className="min-h-11 rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-          >
-            {Object.entries(ORDERS).map(([value, { label }]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {query.isError ? (
-        <Failed error={query.error} texts={{}} retry={() => void query.refetch()} />
-      ) : !areas ? (
+      {/* Says what a switch of the season brought, to screen readers only */}
+      <output data-count className="sr-only">
+        {switched && chosen.data ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", chosen.data.length) : ""}
+      </output>
+      {/* Nothing until the plan is known: the switch would come and go */}
+      {!all.isFetched ? (
         <Loading />
-      ) : areas.length ? (
-        <List areas={areas} order={order} thisSeason={asked || limited} />
       ) : (
-        <div className="pt-4">
-          <p>{t(asked || limited ? "areas.emptySeason" : "areas.empty")}</p>
-          <a className={link} href="/activities/">
-            {t("days.import")}
-          </a>
-        </div>
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {!limited && (
+              <SeasonSwitch
+                thisSeason={asked}
+                onChange={(value) => {
+                  setSwitched(true);
+                  choose("season", value ? "this" : "");
+                }}
+              />
+            )}
+            <label className="flex items-center gap-2 text-sm text-text-muted">
+              {t("areas.order")}
+              <select
+                value={order}
+                onChange={(event) => choose("sort", event.target.value === "recent" ? "" : event.target.value)}
+                className="min-h-11 rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+              >
+                {Object.entries(ORDERS).map(([value, { label }]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {/* A failed refetch leaves the list that is there */}
+          {areas ? (
+            areas.length ? (
+              <List areas={areas} order={order} thisSeason={thisSeason} />
+            ) : (
+              <div className="pt-4">
+                <p>{t(thisSeason ? "areas.emptySeason" : "areas.empty")}</p>
+                <a className={link} href="/activities/">
+                  {t("days.import")}
+                </a>
+              </div>
+            )
+          ) : chosen.isError ? (
+            <Failed error={chosen.error} texts={{}} retry={() => void chosen.refetch()} />
+          ) : (
+            <Loading />
+          )}
+        </>
       )}
     </Page>
   );

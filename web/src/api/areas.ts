@@ -1,4 +1,4 @@
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 
 import type { components } from "../generated/api";
 import { api, ApiError } from "./client";
@@ -12,24 +12,24 @@ async function fetchAreas(season: string, signal: AbortSignal) {
   return data;
 }
 
-/**
- * All time, or the season `current` with `thisSeason`. A plan without all time gets the current season and `limited`.
- * One query for both, so that the old rows stay while the other one loads.
- */
-export const areasQuery = (thisSeason: boolean, current: string) =>
+/** All time; `null` when the plan has no all time. Asked for first also for a season: it tells which plan this is. */
+export const allAreasQuery = queryOptions({
+  queryKey: ["areas", "all"],
+  queryFn: async ({ signal }) => {
+    try {
+      return await fetchAreas("", signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "plan_limit") return null;
+      throw error;
+    }
+  },
+  // A day imported or corrected in the current app shows on the way back
+  refetchOnWindowFocus: "always",
+});
+
+export const seasonAreasQuery = (season: string) =>
   queryOptions({
-    queryKey: ["areas", thisSeason ? "this" : "all", current],
-    queryFn: async ({ signal }) => {
-      if (!thisSeason) {
-        try {
-          return { areas: await fetchAreas("", signal), limited: false };
-        } catch (error) {
-          if (!(error instanceof ApiError && error.code === "plan_limit")) throw error;
-        }
-      }
-      return { areas: await fetchAreas(current, signal), limited: !thisSeason };
-    },
-    placeholderData: keepPreviousData,
-    // A day imported or corrected in the current app shows on the way back
+    queryKey: ["areas", "season", season],
+    queryFn: ({ signal }) => fetchAreas(season, signal),
     refetchOnWindowFocus: "always",
   });
