@@ -76,6 +76,19 @@ def _cut_to_width(draw, text, font, max_width):
     return f"{text.rstrip()}…"
 
 
+def _draw_brand(img, draw, text, middle_y, mark_height, font_size):
+    """The mark and ``text`` side by side, centred together, both on the line ``middle_y``."""
+    mark = Image.open(settings.BASE_DIR / "static" / "brand" / "mark-dark.png").convert("RGBA")
+    mark = mark.resize((round(mark.width * mark_height / mark.height), mark_height), Image.Resampling.LANCZOS)
+    font = get_font(font_size, bold=True)
+    gap = 20
+    # Where the letters end: the font's advance width adds blank space after the last one
+    text_mask, (text_offset, _) = font.getmask2(text, anchor="lm")
+    left = round((IMAGE_WIDTH - mark.width - gap - text_offset - text_mask.getbbox()[2]) / 2)
+    img.paste(mark, (left, middle_y - mark_height // 2), mark)
+    draw.text((left + mark.width + gap, middle_y), text, fill=hex_to_rgb(COLOR_TEXT_PRIMARY), anchor="lm", font=font)
+
+
 def generate_activity_map(activity, size=(600, 600)):
     """
     Generate a mini map showing the activity track.
@@ -223,7 +236,6 @@ def create_shareable_image(activity):
     font_stat_value = get_font(70, bold=True)
     font_stat_label = get_font(32)
     font_small = get_font(28)
-    font_branding = get_font(36)
 
     # --- HEADER SECTION ---
     y_offset = 60
@@ -502,40 +514,9 @@ def create_shareable_image(activity):
         y_offset += 20
 
     # --- BRANDING SECTION ---
-    branding_text = "SlopeLog.com"
-    draw.text(
-        (IMAGE_WIDTH // 2, IMAGE_HEIGHT - 80),
-        branding_text,
-        fill=hex_to_rgb(COLOR_TEXT_SECONDARY),
-        anchor="mt",
-        font=font_branding,
-    )
+    _draw_brand(img, draw, "slopelog.com", IMAGE_HEIGHT - 54, mark_height=64, font_size=48)
 
     return img
-
-
-def _draw_mountain_icon(draw, cx, top_y, size=46):
-    """Draw a simple mountain peak icon. cx = horizontal center, top_y = peak y-coordinate."""
-    half = size // 2
-    draw.polygon(
-        [
-            (cx, top_y),
-            (cx - half, top_y + size),
-            (cx + half, top_y + size),
-        ],
-        fill=hex_to_rgb(COLOR_SEASON_ACCENT),
-    )
-    # Snow cap (top ~35%)
-    cap_h = int(size * 0.35)
-    cap_hw = max(4, int(half * 0.42))
-    draw.polygon(
-        [
-            (cx, top_y),
-            (cx - cap_hw, top_y + cap_h),
-            (cx + cap_hw, top_y + cap_h),
-        ],
-        fill=(255, 255, 255),
-    )
 
 
 def _draw_horiz_bar(draw, x, y, total_w, h, fill_ratio, fill_color, bg_color="#1e3055"):
@@ -620,7 +601,6 @@ def create_season_share_image(
     CX = IMAGE_WIDTH // 2
 
     # Fonts
-    f_wordmark = get_font(56, bold=True)
     f_season_yr = get_font(96, bold=True)
     f_hero_num = get_font(86, bold=True)
     f_hero_lbl = get_font(30)
@@ -640,13 +620,8 @@ def create_season_share_image(
     # ─────────────────────────────────────────────────────────────────────
     # SECTION 1 — Logo header  (y 5 → ~185)
     # ─────────────────────────────────────────────────────────────────────
-    y = 28
-    icon_size = 42
-    _draw_mountain_icon(draw, CX, y, size=icon_size)
-    y += icon_size + 12
-
-    draw.text((CX, y), "SlopeLog", fill=ACCENT, anchor="mt", font=f_wordmark)
-    y += 66
+    _draw_brand(img, draw, "Slopelog", 80, mark_height=84, font_size=68)
+    y = 148
 
     draw.text((CX, y), "S E A S O N   R E C A P", fill=MUTED2, anchor="mt", font=f_tiny)
     y += 34
