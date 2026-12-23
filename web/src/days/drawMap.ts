@@ -93,7 +93,8 @@ export function drawMap(
   });
   // Without its worker the map shows tiles and no lines. Other errors, such as a missing tile, leave it usable
   map.on("error", ({ error }) => {
-    if (error.message.startsWith("Worker failed")) fail();
+    // MapLibre reports any later exception of the worker the same way: a map that was drawn stays
+    if (!("ready" in container.dataset) && error.message.startsWith("Worker failed")) fail();
   });
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();

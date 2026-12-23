@@ -1,9 +1,11 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { Day, DayMapData } from "../api/days";
+import { dayMapQuery, mapConfigQuery } from "../api/days";
+import { meQuery } from "../api/me";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
 import { DayMap } from "./DayMap";
@@ -32,7 +34,9 @@ const config = { url: "http://t/{z}/{x}/{y}.png", attribution: "A", subdomains: 
 
 const remove = vi.fn<() => void>();
 
-function show({ lines = full, mapStatus = 200, shown = day }: { lines?: DayMapData; mapStatus?: number; shown?: Day } = {}) {
+type Show = { lines?: DayMapData; mapStatus?: number; shown?: Day; client?: QueryClient };
+
+function show({ lines = full, mapStatus = 200, shown = day, client = createQueryClient() }: Show = {}) {
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname } = new URL(request.url);
     if (pathname.endsWith("/map")) return Response.json(lines, { status: mapStatus });
@@ -41,7 +45,7 @@ function show({ lines = full, mapStatus = 200, shown = day }: { lines?: DayMapDa
   });
   return render(
     <StrictMode>
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={client}>
         <DayMap day={shown} />
       </QueryClientProvider>
     </StrictMode>,
@@ -74,6 +78,17 @@ test("a map whose worker doesn't run is removed, and the page says so", async ()
   expect(remove).toHaveBeenCalledTimes(vi.mocked(drawMap).mock.calls.length);
 });
 
+// With the data there on mount, strict mode leaves the first effect before the script has arrived
+test("draws nothing for an effect that was left before the script arrived", async () => {
+  const client = createQueryClient();
+  client.setQueryData(dayMapQuery(day.id).queryKey, full);
+  client.setQueryData(mapConfigQuery.queryKey, config);
+  client.setQueryData(meQuery.queryKey, { theme: "dark" } as never);
+  show({ client });
+  await vi.waitFor(() => expect(drawMap).toHaveBeenCalled());
+  expect(drawMap).toHaveBeenCalledTimes(1);
+});
+
 test("the legend has only the styles that occur", async () => {
   show();
   await vi.waitFor(() => expect(legend()).toBe(`${t("map.new")}${t("map.ridden")}${t("map.track")}`));
@@ -88,7 +103,7 @@ test("the legend has only the styles that occur", async () => {
 test("no track and no lines: a sentence in place of the map", async () => {
   show({ lines: { track: [], lifts: [], pistes: [] } });
   expect(await screen.findByText(t("map.empty"))).toBeDefined();
-  expect(legend()).toBe("");
+  expect(document.querySelector("figure")).toBeNull();
   expect(drawMap).not.toHaveBeenCalled();
 });
 

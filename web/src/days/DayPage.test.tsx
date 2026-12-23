@@ -9,7 +9,7 @@ import { t } from "../messages";
 import { DayPage } from "./DayPage";
 
 // The map has its own tests
-vi.mock("./DayMap", () => ({ DayMap: () => null }));
+vi.mock("./DayMap", () => ({ DayMap: () => <div data-testid="map" /> }));
 
 type Run = Day["runs"][number];
 
@@ -150,12 +150,14 @@ test("an uncovered day offers a mail with the date and the rounded start point o
 test("a day without lifts or pistes says so", async () => {
   show(day({ lift_rides: 0, runs: [] }));
   expect((await heading()).textContent).toBe(t("day.noRides"));
+  expect(screen.getByTestId("map")).toBeDefined();
   expect(screen.queryByRole("heading", { name: t("day.runs") })).toBeNull();
 });
 
 test("a day still being analysed says so", async () => {
   show(day({ processed: false, lift_rides: 0, runs: [], descent: null }));
   expect((await heading()).textContent).toBe(t("day.processing"));
+  expect(screen.queryByTestId("map")).toBeNull();
 });
 
 test.each([

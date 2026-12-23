@@ -33,7 +33,9 @@ vi.mock("maplibre-gl", () => ({
     on(type: string, handler: Handler) {
       this.handlers[type] = handler;
     }
-    once() {}
+    once(type: string, handler: Handler) {
+      this.handlers[type] = handler;
+    }
     addControl() {}
     resize() {}
     remove() {}
@@ -66,10 +68,11 @@ const config: MapConfig = {
 };
 
 function draw(change: Partial<MapConfig> = {}, fail = vi.fn<() => void>()) {
-  drawMap(document.createElement("div"), [], { track: [], lifts: [], pistes: [] }, { ...config, ...change }, false, fail);
+  const container = document.createElement("div");
+  drawMap(container, [], { track: [], lifts: [], pistes: [] }, { ...config, ...change }, false, fail);
   const map = made.maps.at(-1);
   if (!map) throw new Error("no map");
-  return { map, fail, options: map.options as Options };
+  return { map, fail, container, options: map.options as Options };
 }
 
 const tiles = (change: Partial<MapConfig> = {}) => draw(change).options.style.sources.tiles.tiles;
@@ -107,4 +110,12 @@ test("only a worker that fails counts as a failed map", () => {
   expect(fail).not.toHaveBeenCalled();
   map.handlers.error?.({ error: new Error("Worker failed to load. Check that the worker URL is correct.") });
   expect(fail).toHaveBeenCalledOnce();
+});
+
+test("a worker error after the map was drawn leaves the map", () => {
+  const { map, fail, container } = draw();
+  map.handlers.idle?.({});
+  expect(container.dataset.ready).toBe("");
+  map.handlers.error?.({ error: new Error("Worker failed to load. Check that the worker URL is correct.") });
+  expect(fail).not.toHaveBeenCalled();
 });

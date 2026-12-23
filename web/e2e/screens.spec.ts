@@ -13,7 +13,6 @@ type Screen = {
   day?: string;
   map?: boolean;
   mock?: { url: string; status?: number; json: unknown };
-  noLines?: boolean;
 };
 
 const analysing = {
@@ -60,19 +59,16 @@ const SCREENS: Screen[] = [
     path: "/app/days/1",
     ready: "This day is still being analysed",
     mock: { url: "**/api/v1/days/1", json: analysing },
-    // Which day has this id differs between databases
-    noLines: true,
   },
 ];
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
-    for (const { name, path, ready, day, map, mock, noLines } of SCREENS) {
+    for (const { name, path, ready, day, map, mock } of SCREENS) {
       if (!ready) throw new Error(`${name}: ready must not be empty`);
       test(name, async ({ page, checkScreen }) => {
         if (mock) await page.route(mock.url, (route) => route.fulfill({ status: mock.status ?? 200, json: mock.json }));
-        if (noLines) await page.route("**/api/v1/days/*/map", (route) => route.fulfill({ json: { track: [], lifts: [], pistes: [] } }));
         await page.goto(path);
         if (day) await page.getByRole("link", { name: day }).click();
         await expect(page.getByRole("main")).toContainText(ready);

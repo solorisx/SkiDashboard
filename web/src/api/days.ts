@@ -36,10 +36,9 @@ export const dayQuery = (id: number) =>
     refetchOnWindowFocus: "always",
   });
 
-/** `processed` is part of the key: the lines of a day that was still being analysed are asked for again. */
-export const dayMapQuery = (id: number, processed: boolean) =>
+export const dayMapQuery = (id: number) =>
   queryOptions({
-    queryKey: ["days", id, "map", processed],
+    queryKey: ["days", id, "map"],
     queryFn: async ({ signal }) => {
       const { data } = await api.GET("/api/v1/days/{day_id}/map", { params: { path: { day_id: id } }, signal });
       if (!data) throw new Error("Empty response");

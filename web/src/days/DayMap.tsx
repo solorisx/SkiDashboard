@@ -11,7 +11,7 @@ const load = () => import("./drawMap");
 
 /** The track with the ridden lines. The runs below it hold the same as text. */
 export function DayMap({ day }: { day: Day }) {
-  const lines = useQuery(dayMapQuery(day.id, day.processed));
+  const lines = useQuery(dayMapQuery(day.id));
   const config = useQuery(mapConfigQuery);
   const theme = useQuery(meQuery).data?.theme;
   const box = useRef<HTMLDivElement>(null);
@@ -39,20 +39,20 @@ export function DayMap({ day }: { day: Day }) {
   }, [day.runs, lines.data, config.data, theme, failed]);
 
   const broken = failed || (lines.isError && !lines.data) || (config.isError && !config.data);
-  const sentence = broken
-    ? t(day.runs.length ? "map.failed" : "map.failedNoRuns")
-    : lines.data && isEmpty(lines.data) && t("map.empty");
+  if (!broken && lines.data && isEmpty(lines.data)) return <p className="pb-1 text-sm text-text-muted">{t("map.empty")}</p>;
   // The box and the legend keep their height, so that nothing below them jumps
   const size = "h-72 max-h-[75svh] rounded-xl border border-border bg-bg-subtle sm:h-96";
   return (
     <figure className="pb-1">
-      {sentence ? (
-        <p className={`${size} grid place-items-center p-4 text-center text-sm text-text-muted`}>{sentence}</p>
+      {broken ? (
+        <p className={`${size} grid place-items-center p-4 text-center text-sm text-text-muted`}>
+          {t(day.runs.length ? "map.failed" : "map.failedNoRuns")}
+        </p>
       ) : (
         <div ref={box} className={`${size} isolate overflow-hidden`} />
       )}
       <figcaption className="flex min-h-7 flex-wrap gap-x-4 pt-2 text-sm text-text-muted">
-        {!sentence && lines.data && <Legend day={day} lines={lines.data} />}
+        {!broken && lines.data && <Legend day={day} lines={lines.data} />}
       </figcaption>
     </figure>
   );

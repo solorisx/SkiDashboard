@@ -188,7 +188,8 @@ function DayView({ id }: { id: number }) {
       </p>
       <Headline day={day} title={title} />
       <p className="pt-2 pb-3 text-sm text-text-muted">{facts.join(" · ")}</p>
-      <DayMap day={day} />
+      {/* Lines of a day that is still being analysed are not final */}
+      {day.processed && <DayMap day={day} />}
       {day.runs.length > 0 && (
         <section aria-labelledby="runs">
           <h2 id="runs" className="pt-5 pb-2 text-lg font-semibold">
