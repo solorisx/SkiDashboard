@@ -8,6 +8,8 @@ import { t } from "../messages";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
 
+vi.mock("../days/DayMap", () => ({ DayMap: () => null }));
+
 const me = { id: 1, display_name: "Lea", theme: "dark", time_zone: "Europe/Zurich", flags: { beta_tester: false } };
 
 const row = {

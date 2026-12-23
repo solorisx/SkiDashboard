@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -20,6 +20,7 @@ const row = (id: number, change: Partial<DayRow> = {}): DayRow => ({
 });
 
 type Answer = (page: number) => Response;
+let client = createQueryClient();
 
 /** Answers each request with the next answer, which sees the page asked for. */
 function show(...answers: Answer[]) {
@@ -29,8 +30,9 @@ function show(...answers: Answer[]) {
   });
   vi.stubGlobal("fetch", fetch);
   const router = createMemoryRouter([{ path: "/", element: <DaysPage /> }]);
+  client = createQueryClient();
   render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
@@ -115,4 +117,16 @@ test("a failed first page has the message as heading and offers a retry", async 
   expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe(t("app.error"));
   fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   expect(await screen.findByText("Area 1")).toBeDefined();
+});
+
+test("a failed reload keeps the list, and the retry loads it again", async () => {
+  // 400 is not retried on its own
+  show(list([row(1)]), failure, list([row(1), row(2)]));
+  await screen.findByText("Area 1");
+  await act(() => client.refetchQueries());
+  const retry = await screen.findByRole("button", { name: t("app.retry") });
+  expect(screen.getByText("Area 1")).toBeDefined();
+  fireEvent.click(retry);
+  expect(await screen.findByText("Area 2")).toBeDefined();
+  expect(screen.queryByRole("button", { name: t("app.retry") })).toBeNull();
 });

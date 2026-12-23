@@ -3,6 +3,8 @@ import { defineConfig } from "@playwright/test";
 import { E2E_NOW } from "./scripts/e2e-fixture";
 
 process.env.DEMO_PASSWORD ??= randomUUID();
+// Read by the browser: see the file
+process.env.FONTCONFIG_FILE = `${import.meta.dirname}/scripts/e2e-fonts.conf`;
 
 export default defineConfig({
   testDir: "e2e",

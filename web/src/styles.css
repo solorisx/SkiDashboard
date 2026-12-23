@@ -17,3 +17,16 @@
     color-scheme: dark;
   }
 }
+
+/* Not in a layer: the map's own style sheet has none. The credits are links inside text */
+.maplibregl-map .maplibregl-ctrl-attrib a {
+  text-decoration: underline;
+}
+.maplibregl-map .maplibregl-ctrl-group button {
+  width: 44px;
+  height: 44px;
+}
+.maplibregl-map .maplibregl-canvas:focus-visible {
+  outline: 2px solid var(--sl-link);
+  outline-offset: -2px;
+}

@@ -105,7 +105,8 @@ The server's clock starts at `E2E_NOW` (`scripts/e2e-fixture.ts`); PostgreSQL ke
 - Without a build, `/app/` answers 503. Django tests don't need one.
 - `web/src/generated/` (API types from `api/schema/v1.json`, Tailwind theme from `static/css/design-tokens.css`) and `static/app/` are not committed.
 - Colours come from the design tokens and texts from `web/src/messages/`; `scripts/check-source.mjs` and oxlint fail otherwise.
-- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk (`scripts/check-bundle.mjs`).
+- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker (`scripts/check-bundle.mjs`).
+- The Day page's map (MapLibre, needs WebGL2) takes its base layer from `GET /api/v1/map-config` and is loaded on that page only.
 
 ## Project Structure
 
@@ -566,7 +567,8 @@ python3 manage.py shell
 - If the URL contains `{apikey}` but the key is empty (typical in dev), the default OSM config is used and one warning (host only) is logged
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
-- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host
+- The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
+- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self'`
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on

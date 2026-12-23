@@ -5,6 +5,8 @@ import { api } from "./client";
 
 export type DayRow = components["schemas"]["DayRow"];
 export type Day = components["schemas"]["DayOut"];
+export type DayMapData = components["schemas"]["DayMapOut"];
+export type MapConfig = components["schemas"]["MapConfigOut"];
 
 const PAGE_SIZE = 50;
 export const POLL_MS = 5000;
@@ -33,3 +35,24 @@ export const dayQuery = (id: number) =>
     // A correction made in the current app shows on the way back
     refetchOnWindowFocus: "always",
   });
+
+export const dayMapQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["days", id, "map"],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/days/{day_id}/map", { params: { path: { day_id: id } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    refetchOnWindowFocus: "always",
+  });
+
+export const mapConfigQuery = queryOptions({
+  queryKey: ["map-config"],
+  queryFn: async ({ signal }) => {
+    const { data } = await api.GET("/api/v1/map-config", { signal });
+    if (!data) throw new Error("Empty response");
+    return data;
+  },
+  staleTime: Infinity,
+});
