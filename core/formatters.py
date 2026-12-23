@@ -9,7 +9,8 @@ class JSONFormatter(logging.Formatter):
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage().replace("\n", "\\n").replace("\r", "\\r"),
-            "exc_info": self.formatException(record.exc_info) if record.exc_info else None,
+            # RedactSecretsFilter sets exc_text to a traceback without database error messages
+            "exc_info": record.exc_text or (self.formatException(record.exc_info) if record.exc_info else None),
             "stack_info": self.formatStack(record.stack_info) if record.stack_info else None,
         }
         return json.dumps(log_data)

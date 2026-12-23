@@ -58,11 +58,18 @@ PRIVATE_ATTRIBUTES = {
     "body",
 }
 # Private only on these objects: ``area.name`` or ``response.data`` are fine
-PRIVATE_MEMBERS = {("activity", "name"), ("form", "errors"), ("form", "data"), ("request", "GET")}
+PRIVATE_MEMBERS = {
+    ("activity", "name"),
+    ("form", "errors"),
+    ("form", "data"),
+    ("request", "GET"),
+    ("activity_instance", "name"),
+    ("upload_form", "errors"),
+}
 PRIVATE_VALUES = {"username", "new_username", "email"}
 # Logging the object itself prints private data; one of its attributes may not
 PRIVATE_OBJECTS = {"user", "user_obj", "profile", "activity"}
-PRIVATE_OBJECT_ATTRIBUTES = {"user", "profile"}
+PRIVATE_OBJECT_ATTRIBUTES = {"user", "profile", "activity"}
 # Sorting one of these dicts yields its field names only
 FIELD_NAME_SOURCES = {"POST", "GET", "cleaned_data", "data", "errors"}
 # Calls whose result holds nothing of the argument
@@ -154,6 +161,9 @@ class LogSourceGuardTests(SimpleTestCase):
             'logger.info("%s", form.errors.as_json())',
             'logger.info("%s", self.form.data)',
             'logger.info("%s", request.GET)',
+            'logger.info("%s", lap.activity)',
+            'logger.info("%s", activity_instance.name)',
+            'logger.info("%s", upload_form.errors)',
         ):
             with self.subTest(snippet=snippet):
                 self.assertEqual(private_log_lines(snippet), [1])
@@ -176,6 +186,8 @@ class LogSourceGuardTests(SimpleTestCase):
             'logger.info("%s", response.data)',
             'logger.info("%s", activity.start_date)',
             'logger.info("fields %s %s", sorted(form.errors), sorted(request.GET))',
+            'logger.info("%s %s", lap.activity.id, activity_instance.pk)',
+            'logger.info("fields %s", sorted(upload_form.errors))',
         ):
             with self.subTest(snippet=snippet):
                 self.assertEqual(private_log_lines(snippet), [])
