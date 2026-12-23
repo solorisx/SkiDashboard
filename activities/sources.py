@@ -116,7 +116,8 @@ def delete_strava_import(user, strava_id) -> int:
     """Remove Strava activity ``strava_id`` from the user's data and return the number of rows deleted.
 
     An activity imported from Strava is deleted. An activity the Strava data is only attached to stays and loses
-    just that source; the id is kept on one of its uploaded files, for a later ``ignore_strava_ids``. Takes the user's import lock, so it cannot run beside an import of the same id.
+    just that source; the id is kept on one of its uploaded files, for a later ``ignore_strava_ids``. Takes the
+    user's import lock, so it cannot run beside an import of the same id.
     """
     lock_user_imports(user.id)
     sources = ActivitySource.objects.filter(
@@ -136,7 +137,8 @@ def delete_strava_import(user, strava_id) -> int:
 def ignore_strava_ids(activity: Activity) -> None:
     """Record every Strava id ``activity`` holds, canonical or attached, so no sync imports it again (ADR-0009).
 
-    Also records the ids its uploaded files came with or were kept with, unless another activity holds them. Call it before deleting the activity, in the same transaction and under ``lock_user_imports``.
+    Also records the ids its uploaded files came with or were kept with, unless another activity holds them.
+    Call it before deleting the activity, in the same transaction and under ``lock_user_imports``.
     """
     ids = set(activity.sources.filter(provider=ActivitySource.Provider.STRAVA).values_list("external_id", flat=True))
     if activity.strava_id is not None:

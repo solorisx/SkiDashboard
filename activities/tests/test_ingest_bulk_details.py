@@ -378,6 +378,45 @@ class KeptDeletedTests(BulkTestCase):
 
         self.assertEqual(ignored_ids(self.user), [])
 
+    def test_another_days_file_is_not_read(self):
+        self.import_day()
+        activity = Activity.objects.get()
+        self.store_bulk(data=make_gpx(start=START - timedelta(days=30)), bulk=BulkDetails(strava_id=44))
+
+        self.delete_day(activity)
+
+        self.assertEqual(ignored_ids(self.user), [("strava", "42")])
+
+    def test_notes_are_per_user(self):
+        data = make_gpx()
+        self.store_bulk(data=data)
+        second = BulkDetails(strava_id=43)
+        self.store_bulk(data=data, bulk=second)
+        other = User.objects.create_user("b", "b@example.com")
+
+        # Neither does the other user's answer remove my note
+        self.assertEqual(store_upload(other, "day.gpx", data, bulk=second).status, "queued")
+        self.assertEqual(list(notes().values_list("user", flat=True)), [self.user.pk])
+
+        # nor does the other user's row stand in for it
+        notes().delete()
+        self.assertEqual(self.store_bulk(data=data, bulk=second).status, "busy")
+        self.assertEqual(list(notes().values_list("user", flat=True)), [self.user.pk])
+
+    def test_notes_are_per_file(self):
+        first = self.store_bulk().upload
+        other_data = make_gpx(name="Second")
+        second = self.store_bulk(data=other_data, bulk=BulkDetails(strava_id=52)).upload
+        third = BulkDetails(strava_id=43)
+
+        self.store_bulk(bulk=third)
+        self.assertEqual(self.store_bulk(data=other_data, bulk=third).status, "busy")
+        self.assertEqual(sorted(notes().values_list("sha256", flat=True)), sorted([first.sha256, second.sha256]))
+
+        second.delete()
+        self.assertEqual(self.store_bulk(data=other_data, bulk=third).status, "queued")
+        self.assertEqual(list(notes().values_list("sha256", flat=True)), [first.sha256])
+
     def test_busy_id_stays_deleted(self):
         upload = self.store_bulk().upload
         second = BulkDetails(strava_id=43)
@@ -535,6 +574,21 @@ class BusyTests(TransactionTestCase):
 
         self.assertFalse(ActivitySource.objects.filter(provider="strava").exists())
         self.assertIsNone(UploadedFile.objects.get(pk=waiting.pk).strava_id)
+
+    def test_a_locked_note_is_left_and_not_waited_for(self):
+        UploadedFile.objects.filter(pk=self.upload.pk).update(strava_id=41)  # so that 42 is answered with busy
+        store_upload(self.user, "day.gpx", self.data, bulk=DETAILS)
+        note = notes().get()
+        IgnoredSource.objects.create(user=self.user, provider="strava", external_id="42")
+
+        with self.held(lambda: UploadedFile.objects.select_for_update().get(pk=note.pk)):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL statement_timeout = '2s'")
+                result = store_upload(self.user, "day.gpx", self.data, bulk=DETAILS)
+
+        self.assertEqual(result.status, "deleted")
+        self.assertEqual(note_ids(), [42])
 
     def test_two_busy_answers_at_once_leave_one_note(self):
         UploadedFile.objects.filter(pk=self.upload.pk).update(strava_id=41)  # so that 42 is answered with busy

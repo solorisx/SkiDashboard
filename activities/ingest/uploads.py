@@ -185,7 +185,10 @@ def _update_busy_note(user: User, filename: str, sha256: str, bulk: BulkDetails,
     """
     rows = UploadedFile.objects.filter(user=user, sha256=sha256, strava_id=bulk.strava_id)
     if status != BUSY:
-        rows.filter(status=UploadedFile.Status.FAILED, error=MSG_BUSY).delete()
+        notes = rows.filter(status=UploadedFile.Status.FAILED, error=MSG_BUSY)
+        # Skipped, never waited for: an account delete holds the note and waits for the user row we hold
+        notes = list(notes.select_for_update(skip_locked=True).values_list("pk", flat=True))
+        UploadedFile.objects.filter(pk__in=notes).delete()
     elif not rows.exists():
         UploadedFile.objects.create(
             user=user,
