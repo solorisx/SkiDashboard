@@ -24,6 +24,8 @@ const UNREACHABLE =
 // A frame of a stack: "    at name (url:line:column)" in Chrome, "name@url:line:column" in Firefox and Safari
 const FRAME = /^(?:\s+at (?:async )?(?:.*\()?|[^@\n]*@)(\S+):(\d+):(\d+)\)?$/;
 const PER_PAGE = 2;
+// The paths of routes.tsx that the API knows; a new route goes into api/client_errors.py too
+const PATTERNS: Record<string, Report["route"]> = { "days/:id": "/days/:id", areas: "/areas", more: "/more" };
 
 const sent = new Set<string>();
 
@@ -41,7 +43,7 @@ function position(stack: string): Pick<Report, "asset" | "line" | "column"> | un
 function route(): Report["route"] {
   const match = matchRoutes(routes, window.location, "/app")?.at(-1)?.route;
   if (match?.index) return "/";
-  return match?.path === "days/:id" ? "/days/:id" : match?.path === "more" ? "/more" : "*";
+  return PATTERNS[match?.path ?? ""] ?? "*";
 }
 
 export function reportError(error: unknown): void {
