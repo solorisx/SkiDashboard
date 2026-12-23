@@ -13,6 +13,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from activities.models import Activity
+from activities.tasks import delete_strava_activity_task, remove_non_ski_activity_task
 from core.logging_filters import RedactSecretsFilter
 
 User = get_user_model()
@@ -115,11 +116,17 @@ class AcceptedEventTests(WebhookBase):
         self.assertEqual(self.post(event(aspect_type="delete")).status_code, 200)
         self.delete.apply_async.assert_called_once()
         self.assertEqual(self.delete.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
+        self.assertIsNone(self.delete.apply_async.call_args.kwargs["countdown"])
 
     def test_delete_is_scoped_to_validated_owner(self):
         activity = self.make_activity(self.other, 999)
         self.assertEqual(self.post(event(aspect_type="delete", owner_id=111)).status_code, 200)
-        self.assert_no_side_effects()
+        # The id is unknown for this owner: only a delayed check for the owner, which finds nothing
+        self.assertEqual(self.delete.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
+        self.assertEqual(self.delete.apply_async.call_args.kwargs["countdown"], 900)
+        with mock.patch("activities.tasks.load_activity") as load:
+            delete_strava_activity_task(self.owner.id, 999)
+        load.assert_not_called()
         self.assertTrue(Activity.objects.filter(pk=activity.pk).exists())
 
     def test_create_for_existing_activity_leaves_no_key(self):
@@ -229,11 +236,16 @@ class ActivityUpdateEventTests(WebhookBase):
         self.assertEqual(self.post(event(aspect_type="update", updates={"type": "Run"})).status_code, 200)
         self.remove.apply_async.assert_called_once()
         self.assertEqual(self.remove.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
+        self.assertIsNone(self.remove.apply_async.call_args.kwargs["countdown"])
         self.sync.apply_async.assert_not_called()
 
-    def test_type_change_to_non_ski_without_local_activity_is_ignored(self):
+    def test_type_change_to_non_ski_without_local_activity_only_queues_a_delayed_check(self):
         self.assertEqual(self.post(event(aspect_type="update", updates={"type": "Run"})).status_code, 200)
-        self.assert_no_side_effects()
+        self.assertEqual(self.remove.apply_async.call_args.kwargs["countdown"], 900)
+        self.sync.apply_async.assert_not_called()
+        with mock.patch("activities.tasks.load_activity") as load:
+            remove_non_ski_activity_task(self.owner.id, 999)
+        load.assert_not_called()
 
     def test_type_change_to_ski_imports_missing_activity(self):
         self.assertEqual(self.post(event(aspect_type="update", updates={"type": "AlpineSki"})).status_code, 200)

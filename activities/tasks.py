@@ -244,6 +244,10 @@ def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
     """Delete a user's activity after confirming with Strava that it no longer exists."""
     from stravalib.exc import ObjectNotFound
 
+    if find_strava_import(user_id, activity_id) is None:
+        logger.info(f"No activity to check for Strava id {activity_id} of user {user_id}.")
+        return
+
     def body():
         user = User.objects.get(id=user_id)
         try:
@@ -262,6 +266,10 @@ def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
 def remove_non_ski_activity_task(self, user_id, activity_id, _deferrals=0):
     """Delete a user's activity after confirming with Strava that it is gone or no longer ski or snowboard."""
     from stravalib.exc import ObjectNotFound
+
+    if find_strava_import(user_id, activity_id) is None:
+        logger.info(f"No activity to check for Strava id {activity_id} of user {user_id}.")
+        return
 
     def body():
         user = User.objects.get(id=user_id)
@@ -533,18 +541,23 @@ def recalculate_completeness_task(user_id=None, skiarea_id=None):
 
     user = User.objects.get(id=user_id) if user_id else None
     skiareas = (
-        Activity.objects.filter(user=user).values_list("ski_area", flat=True).distinct()
+        Activity.objects.filter(user=user, ski_area__isnull=False).values_list("ski_area", flat=True).distinct()
         if not skiarea_id
         else [skiarea_id]
     )
     who = f"user {user.id}" if user else "all users"
-    for skiarea in skiareas:
-        skiarea = SkiArea.objects.get(id=skiarea)
-        logger.info(f"Recalculating completeness for ski area {skiarea} and {who}")
-        result = calculate_ski_area_completeness(user, skiarea, force_calc=True)
-        for season in get_seasons(user=user):
-            result = calculate_ski_area_completeness(user, skiarea, season=season, force_calc=True)
-        logger.info(f"Recalculated completeness for {who}. Result: {result}")
+    for area_id in skiareas:
+        try:
+            skiarea = SkiArea.objects.get(id=area_id)
+            logger.info(f"Recalculating completeness for ski area {skiarea} and {who}")
+            result = calculate_ski_area_completeness(user, skiarea, force_calc=True)
+            for season in get_seasons(user=user):
+                result = calculate_ski_area_completeness(user, skiarea, season=season, force_calc=True)
+            logger.info(f"Recalculated completeness for {who}. Result: {result}")
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            logger.error(f"Completeness of ski area {area_id} and {who} not recalculated: {type(exc).__name__}")
 
 
 RECOMPUTE_SEGMENTS_CHUNK = 50

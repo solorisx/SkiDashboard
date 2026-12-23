@@ -36,6 +36,8 @@ OBJECT_TYPES = {"activity", "athlete"}
 ASPECT_TYPES = {"create", "update", "delete"}
 # Strava expects an answer within 2 s, so a failing broker connection must give up quickly.
 ENQUEUE_RETRY_POLICY = {"max_retries": 2, "interval_start": 0, "interval_step": 0.1, "interval_max": 0.2}
+# Delay of a delete or type check for an id without an activity, so an import running now has committed by then
+IMPORT_WAIT_SECONDS = 900
 
 _signature_warning_logged = False
 
@@ -183,11 +185,11 @@ def _dedupe_key(event):
     return "zz-strava-webhook:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _enqueue_once(event, task, user, args=None, kwargs=None):
+def _enqueue_once(event, task, user, args=None, kwargs=None, countdown=None):
     """Queue ``task`` unless this event was already accepted.
 
     ``args`` default to ``(user.id, object_id)``. The queued tasks are idempotent or re-confirm with Strava, so
-    queueing a repeat is harmless.
+    queueing a repeat is harmless. ``countdown`` delays the task by that many seconds.
     """
     if args is None:
         args = (user.id, event["object_id"])
@@ -210,6 +212,7 @@ def _enqueue_once(event, task, user, args=None, kwargs=None):
                 args=args,
                 kwargs=kwargs or {},
                 connection=connection,
+                countdown=countdown,
                 retry=True,
                 retry_policy=ENQUEUE_RETRY_POLICY,
             )
@@ -236,12 +239,12 @@ def _handle_activity_create(user, event):
 def _handle_activity_delete(user, event):
     """Handle deletion of activity.
 
-    The deletion is only queued for the owner's activity and the task confirms with Strava that it is really gone.
+    The task only acts on the owner's activity and confirms with Strava that it is really gone. Without one, the
+    check waits for an import that may be running.
     """
-    if find_strava_import(user, event["object_id"]) is None:
-        logger.info(f"Activity {event['object_id']} not found for deletion.")
-        return HttpResponse("OK")
-    response = _enqueue_once(event, delete_strava_activity_task, user)
+    exists = find_strava_import(user, event["object_id"]) is not None
+    countdown = None if exists else IMPORT_WAIT_SECONDS
+    response = _enqueue_once(event, delete_strava_activity_task, user, countdown=countdown)
     logger.info(f"Handled delete event for user {user.id}")
     return response
 
@@ -259,14 +262,11 @@ def _handle_activity_update(user, event):
     if not isinstance(new_type, str):
         return HttpResponse("OK")
     exists = find_strava_import(user, event["object_id"]) is not None
-    if (
-        not exists
-        and is_imported_type(new_type)
-        and not is_ignored(user, ActivitySource.Provider.STRAVA, event["object_id"])
-    ):
+    if not is_imported_type(new_type):
+        countdown = None if exists else IMPORT_WAIT_SECONDS
+        response = _enqueue_once(event, remove_non_ski_activity_task, user, countdown=countdown)
+    elif not exists and not is_ignored(user, ActivitySource.Provider.STRAVA, event["object_id"]):
         response = _enqueue_once(event, sync_strava_activity_task, user)
-    elif exists and not is_imported_type(new_type):
-        response = _enqueue_once(event, remove_non_ski_activity_task, user)
     else:
         return HttpResponse("OK")
     logger.info(f"Handled type change event for user {user.id}")

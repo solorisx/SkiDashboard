@@ -4,6 +4,11 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.template import Context, Template
 from django.test import TestCase
+from django.utils import timezone
+
+from activities.models import Activity
+
+from .helpers import make_activity
 
 
 class JsonJsFilterTests(TestCase):
@@ -32,9 +37,10 @@ class StravaWebhookDeleteTests(TestCase):
     def test_task_keeps_activity_that_still_exists_on_strava(self, load):
         from activities.tasks import delete_strava_activity_task
 
-        with mock.patch("activities.tasks.Activity.objects.filter") as qs:
-            delete_strava_activity_task(self.owner.id, 999)
-        qs.assert_not_called()
+        activity = make_activity(self.owner, timezone.now(), 999)
+        delete_strava_activity_task(self.owner.id, 999)
+        load.assert_called_once()
+        self.assertTrue(Activity.objects.filter(pk=activity.pk).exists())
 
     @mock.patch("activities.tasks.load_activity")
     def test_task_deletes_activity_gone_from_strava(self, load):
@@ -42,7 +48,8 @@ class StravaWebhookDeleteTests(TestCase):
         from activities.tasks import delete_strava_activity_task
 
         load.side_effect = ObjectNotFound("gone")
-        with mock.patch("activities.tasks.Activity.objects.filter") as qs:
-            qs.return_value.delete.return_value = (1, {})
-            delete_strava_activity_task(self.owner.id, 999)
-        qs.assert_called_once_with(user=self.owner, strava_id=999)
+        activity = make_activity(self.owner, timezone.now(), 999)
+        kept = make_activity(self.other, timezone.now(), 998)
+        delete_strava_activity_task(self.owner.id, 999)
+        self.assertFalse(Activity.objects.filter(pk=activity.pk).exists())
+        self.assertTrue(Activity.objects.filter(pk=kept.pk).exists())
