@@ -20,6 +20,7 @@ const row = {
   processed: true,
   lift_rides: 0,
   new: { lifts: 0, pistes: 0 },
+  device: null,
 };
 const day = {
   ...row,

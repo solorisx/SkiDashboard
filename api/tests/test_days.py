@@ -112,7 +112,9 @@ class ParsedDays(DaysTestCase):
 
         row = self.get("/days")["items"][0]
         self.assertEqual(row, {key: data[key] for key in row})
-        self.assertEqual(set(row), {"id", "date", "season", "area", "processed", "lift_rides", "descent", "new"})
+        self.assertEqual(
+            set(row), {"id", "date", "season", "area", "processed", "lift_rides", "descent", "new", "device"}
+        )
 
         lines = self.get(f"/days/{activity.pk}/map")
         self.assertEqual(len(lines["track"]), 1)
@@ -242,6 +244,22 @@ class ParsedDays(DaysTestCase):
         )
         self.assertEqual([x["id"] for x in self.get("/days", area_id=area.pk)["items"]], [without_lifts.pk])
         self.assertEqual([x["id"] for x in self.get("/days", page_size=1, page=2)["items"]], [uncovered.pk])
+
+    def test_device_in_the_list_and_on_the_day(self):
+        activity = make_activity(self.user, device_name="garmin edge_530", processed_on=on(2026, 1, 10))
+        unknown = make_activity(self.user, start_time=on(2026, 1, 9), device_name="StravaGPX")
+        theirs = make_activity(User.objects.create_user("o"), device_name="Their Watch")
+
+        rows = self.get("/days", season="2025-2026")["items"]
+
+        self.assertEqual(
+            [(row["id"], row["device"]) for row in rows], [(activity.pk, "Garmin edge 530"), (unknown.pk, None)]
+        )
+        self.assertEqual(self.day(activity)["device"], "Garmin edge 530")
+        self.assertIsNone(self.day(unknown)["device"])
+        activity.refresh_from_db()
+        self.assertEqual(activity.device_name, "garmin edge_530")
+        self.day(theirs, 404)
 
     def test_other_users_day_is_not_found(self):
         theirs = make_activity(User.objects.create_user("o"))
@@ -411,9 +429,11 @@ class Queries(DaysTestCase):
 
     def test_same_for_one_and_ten_days(self):
         self.ride(on(2026, 1, 1), "gondola_and_chair")
+        Activity.objects.update(device_name="garmin fr745")
         one = self.queries("/days")
         for day in range(2, 11):
             self.ride(on(2026, 1, day), "gondola_and_chair")
+        Activity.objects.update(device_name="garmin fr745")
         self.assertEqual(self.queries("/days"), one)
 
     def test_same_for_one_and_twenty_rides(self):

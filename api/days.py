@@ -9,6 +9,7 @@ from django.http import Http404
 from ninja import Schema
 
 from activities import days
+from activities.devices import shown_device
 from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide
 from activities.utils.seasons import activity_timezone, local_date
 from core.premium import get_current_season_label, is_premium_user
@@ -32,6 +33,7 @@ LIST_FIELDS = (
     "ski_area__name",
     "processed_on",
     "total_descent",
+    "device_name",
 )
 
 
@@ -54,6 +56,7 @@ class DayRow(Schema):
     lift_rides: int
     descent: Metres | None
     new: NewCounts
+    device: str | None
 
 
 class LiftRideOut(Schema):
@@ -134,6 +137,7 @@ def _row(activity, laps):
         "lift_rides": sum(len(lap["lifts"]) for lap in laps),
         "descent": activity.total_descent,
         "new": days.new_counts(laps),
+        "device": shown_device(activity.device_name),
     }
 
 

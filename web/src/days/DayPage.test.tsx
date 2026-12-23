@@ -65,6 +65,7 @@ const day = (change: Partial<Day> = {}): Day => ({
   corrected: false,
   strava_url: null,
   uncovered_start: null,
+  device: null,
   ...change,
 });
 
@@ -424,4 +425,24 @@ test("loads the day again when the window gets the focus back", async () => {
   });
   expect(await screen.findByText(t("day.corrected"))).toBeDefined();
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+const garmin = "Garmin fēnix 6X";
+const uncovered = { area: null, lift_rides: 0, runs: [], uncovered_start: { lat: 46.02, lon: 7.75 } };
+/** The line above the headline, without the areas */
+const whenLine = async () => [...(await heading()).parentElement!.querySelector("p")!.childNodes].filter((node) => node.nodeName !== "SPAN").map((node) => node.textContent).join("");
+
+test.each<[string, Partial<Day>]>([
+  ["analysed", {}],
+  ["being analysed", { processed: false, runs: [] }],
+  ["outside covered areas", uncovered],
+])("names the device after the times: %s", async (_, change) => {
+  show(day({ ...change, device: garmin }));
+  expect(await whenLine()).toBe(`10 Jan 2026 · 09:00–15:30 · ${garmin}`);
+  expect((await heading()).textContent).not.toContain("Garmin");
+});
+
+test("without a device the line ends with the times", async () => {
+  show(day());
+  expect(await whenLine()).toBe("10 Jan 2026 · 09:00–15:30");
 });

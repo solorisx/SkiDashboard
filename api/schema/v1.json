@@ -304,6 +304,17 @@
             ],
             "title": "Descent"
           },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
           "distance": {
             "anyOf": [
               {
@@ -422,6 +433,7 @@
           "lift_rides",
           "descent",
           "new",
+          "device",
           "time_zone",
           "started_at",
           "ended_at",
@@ -469,6 +481,17 @@
             ],
             "title": "Descent"
           },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -497,7 +520,8 @@
           "processed",
           "lift_rides",
           "descent",
-          "new"
+          "new",
+          "device"
         ],
         "title": "DayRow",
         "type": "object"
