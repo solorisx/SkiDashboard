@@ -82,14 +82,15 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     Custom adapter that modifies Strava scopes based on user preferences.
     """
 
-    def authentication_error(self, request, provider_id, error=None, exception=None, extra_context=None):
+    def on_authentication_error(self, request, provider, error=None, exception=None, extra_context=None):
         """
-        Handle authentication errors.
+        Log a cancelled or failed sign-in; allauth then shows its own page.
+
+        Types and codes only: the exception text can quote Strava's response.
         """
         logger.error(
-            f"Strava authentication error: provider={provider_id}, error={error}, exception={exception}, extra={extra_context}"
+            f"Strava authentication error: provider={provider.id}, error={error}, exception={type(exception).__name__}"
         )
-        return super().authentication_error(request, provider_id, error, exception, extra_context)
 
     def pre_social_login(self, request, sociallogin):
         """
@@ -124,11 +125,11 @@ def get_dynamic_strava_scope(request):
             profile = UserProfile.objects.get(user=request.user)
             if profile.opt_in_strava_write:
                 scopes.append("activity:write")
-                logger.info(f"Adding activity:write scope for user {request.user.username}")
+                logger.info(f"Adding activity:write scope for user {request.user.id}")
         except UserProfile.DoesNotExist:
             logger.debug("No profile found for user")
         except Exception as e:
-            logger.warning(f"Could not check user profile for Strava scopes: {e}")
+            logger.warning(f"Could not check user profile for Strava scopes: {type(e).__name__}")
 
     # Also check session for reauth scenario
     if request and hasattr(request, "session"):

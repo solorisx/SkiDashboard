@@ -25,8 +25,7 @@ def test_strava():
 def print_activities():
     user = User.objects.get(username="admin")
     for activity in Activity.objects.filter(user=user):
-        name = activity.name if activity.name else "Unnamed activity"
-        logger.debug(f"Activity {activity.strava_id} {name}")
+        logger.debug(f"Activity {activity.id}")
         logger.debug(f"  {activity.get_strava_url()}")
         logger.debug(activity.ski_area.name if activity.ski_area else "Unknown ski area")
         laps = Lap.objects.filter(activity=activity)

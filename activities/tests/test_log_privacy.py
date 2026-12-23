@@ -1,8 +1,9 @@
 """Log lines identify users by id, and hold no usernames, emails, form contents or activity names."""
 
 import ast
+import contextlib
 import logging
-from collections import Counter
+import smtplib
 from pathlib import Path
 from unittest import mock
 
@@ -10,6 +11,7 @@ from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
@@ -19,12 +21,20 @@ from stravalib.exc import ObjectNotFound
 from activities import strava_interface
 from activities.activity_parser import ActivityParser
 from activities.badges import reassign_all_badges
+from activities.models import Activity
 from activities.strava_interface import StravaWritePermissionError
-from activities.tasks import delete_strava_activity_task, parse_strava_activities_task
+from activities.tasks import (
+    delete_strava_activity_task,
+    parse_strava_activities_task,
+    recalculate_completeness_task,
+    reassign_badges_task,
+)
 from activities.tests.helpers import make_activity
 from activities.trips import cluster_activities_into_trips
 from core.forms import UserProfileForm
 from core.models import UserProfile
+from core.tasks import send_email_async
+from osm.models import SkiArea
 
 USERNAME = "privacy_probe_name"
 EMAIL = "privacy_probe@example.com"
@@ -38,8 +48,6 @@ USER_NAMES = {"user", "user_obj"}
 # Sorting one of these dicts yields its field names only
 FIELD_NAME_SOURCES = {"POST", "cleaned_data"}
 GUARDED_PACKAGES = ("activities", "api", "core", "cost", "osm")
-# Lines still to be changed. Compared exactly, so remove an entry together with its lines.
-ALLOWED = {"activities/tasks.py": 3, "core/strava_adapter.py": 1}
 
 
 def _is_logger_call(node):
@@ -78,8 +86,7 @@ def private_log_lines(source):
 
 
 class LogSourceGuardTests(SimpleTestCase):
-    def test_only_the_allowed_lines_log_private_data(self):
-        found = Counter()
+    def test_no_line_logs_private_data(self):
         lines = []
         for package in GUARDED_PACKAGES:
             for path in sorted(Path(settings.BASE_DIR, package).rglob("*.py")):
@@ -87,9 +94,8 @@ class LogSourceGuardTests(SimpleTestCase):
                 if {"tests", "migrations"} & set(relative.parts) or path.name.startswith("test"):
                     continue
                 for line in private_log_lines(path.read_text(encoding="utf-8")):
-                    found[relative.as_posix()] += 1
                     lines.append(f"{relative.as_posix()}:{line}")
-        self.assertEqual(dict(found), ALLOWED, "\n".join(lines))
+        self.assertEqual(lines, [])
 
     def test_reports_private_data(self):
         for snippet in (
@@ -338,3 +344,48 @@ class LogPrivacyTests(TestCase):
             self.assertTrue(ActivityParser().send_activity_summary_email(activity))
         self.assertEqual(mail.outbox[0].to, [EMAIL])
         self.assert_id_only(logs)
+
+    def test_badge_task(self):
+        for user_id, expected in ((self.user.id, f"for user {self.user.id}"), (None, "for all users")):
+            with self.subTest(user_id=user_id):
+                _, output = self.capture(lambda: reassign_badges_task.apply(args=(user_id,), throw=True))
+                self.assertIn(f"Reassigned badges {expected}", output)
+
+    def test_completeness_task(self):
+        area = SkiArea.objects.create(name="Invented Area", osm_id=1)
+        activity = make_activity(self.user, timezone.now(), 42)
+        Activity.objects.filter(pk=activity.pk).update(ski_area=area)
+        # Without a ski area argument, the areas come from the user's activities
+        for args, expected in (((self.user.id,), f"user {self.user.id}"), ((None, area.id), "all users")):
+            with self.subTest(args=args):
+                # The calculation itself needs a user; only the task's own lines matter for "all users"
+                stub = mock.patch("activities.utils.completeness.calculate_ski_area_completeness", return_value={})
+                with stub if args[0] is None else contextlib.nullcontext():
+                    _, output = self.capture(lambda: recalculate_completeness_task.apply(args=args, throw=True))
+                self.assertIn(f"Recalculating completeness for ski area Invented Area and {expected}", output)
+                self.assertIn(f"Recalculated completeness for {expected}", output)
+
+    def send_summary(self, *replies):
+        """Run the e-mail task, each send attempt ending in the next reply; return the calls and the log."""
+        subject = f"Summary of {ACTIVITY_NAME}"
+        with mock.patch.object(EmailMultiAlternatives, "send", side_effect=replies) as send:
+            result, output = self.capture(
+                lambda: send_email_async.apply(args=(subject, TYPED, "noreply@example.com", [EMAIL]))
+            )
+        return send.call_count, result, output
+
+    def test_email_task_sent(self):
+        calls, result, output = self.send_summary(1)
+        self.assertEqual((calls, result.get()), (1, True))
+        self.assertIn(f"Email sent successfully to 1 recipient(s), task {result.id}", output)
+
+    def test_email_task_permanent_failure(self):
+        calls, result, output = self.send_summary(smtplib.SMTPResponseException(554, "rejected"))
+        self.assertEqual((calls, result.get()), (1, False))
+        self.assertIn(f"Permanent failure sending email to 1 recipient(s), task {result.id}", output)
+
+    def test_email_task_retried_until_it_gives_up(self):
+        calls, result, output = self.send_summary(*[smtplib.SMTPServerDisconnected("gone")] * 4)
+        self.assertEqual(calls, 4)
+        self.assertTrue(result.failed())
+        self.assertIn(f"task {result.id} (attempt 4 of 4)", output)

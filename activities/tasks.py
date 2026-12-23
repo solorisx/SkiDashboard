@@ -509,7 +509,7 @@ def reassign_badges_task(user_id):
         # Deleted since the task was queued; None would reassign everyone
         return
     result = reassign_all_badges(user)
-    logger.info(f"Reassigned badges for {'user ' + str(user) if user else 'all users'}. Result: {result}")
+    logger.info(f"Reassigned badges for {f'user {user.id}' if user else 'all users'}. Result: {result}")
 
 
 @shared_task(ignore_result=True)
@@ -531,13 +531,14 @@ def recalculate_completeness_task(user_id=None, skiarea_id=None):
         if not skiarea_id
         else [skiarea_id]
     )
+    who = f"user {user.id}" if user else "all users"
     for skiarea in skiareas:
         skiarea = SkiArea.objects.get(id=skiarea)
-        logger.info(f"Recalculating completeness for ski area {skiarea} and user {user}")
+        logger.info(f"Recalculating completeness for ski area {skiarea} and {who}")
         result = calculate_ski_area_completeness(user, skiarea, force_calc=True)
         for season in get_seasons(user=user):
             result = calculate_ski_area_completeness(user, skiarea, season=season, force_calc=True)
-        logger.info(f"Recalculated completeness for {'user ' + str(user) if user else 'all users'}. Result: {result}")
+        logger.info(f"Recalculated completeness for {who}. Result: {result}")
 
 
 RECOMPUTE_SEGMENTS_CHUNK = 50
