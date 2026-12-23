@@ -1,0 +1,74 @@
+{% extends 'base/base.html' %}
+
+{% block title %}Usage — SlopeLog{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4 px-3 px-md-4">
+
+    <h1 class="h3 fw-bold mb-1">Usage</h1>
+    <p class="text-muted small mb-4">Accounts with a confirmed email address or a Strava link, without staff. Deleted accounts and days are not counted, also not in past weeks.</p>
+
+    <dl class="row row-cols-3 g-2 g-md-3 mb-4 text-center">
+        <div class="col">
+            <div class="card h-100"><div class="card-body p-2 p-md-3 d-flex flex-column-reverse justify-content-end">
+                <dt class="small text-muted fw-normal">Signed up</dt>
+                <dd class="fs-3 fw-bold mb-0">{{ signed_up }}</dd>
+            </div></div>
+        </div>
+        <div class="col">
+            <div class="card h-100"><div class="card-body p-2 p-md-3 d-flex flex-column-reverse justify-content-end">
+                <dt class="small text-muted fw-normal">Activated</dt>
+                <dd class="fs-3 fw-bold mb-0">{{ activated }}</dd>
+            </div></div>
+        </div>
+        <div class="col">
+            <div class="card h-100"><div class="card-body p-2 p-md-3 d-flex flex-column-reverse justify-content-end">
+                <dt class="small text-muted fw-normal">Second day, of {{ with_activity }} with a day</dt>
+                <dd class="fs-3 fw-bold mb-0">{{ second_day }}</dd>
+            </div></div>
+        </div>
+    </dl>
+
+    <h2 class="h5">Last {{ weeks|length }} weeks</h2>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle text-end w-auto">
+            <thead>
+                <tr>
+                    <th scope="col" class="text-start">Week (UTC)</th>
+                    <th scope="col">Signed up</th>
+                    <th scope="col">Acti&shy;vated</th>
+                    <th scope="col">Skied</th>
+                    <th scope="col">Gone quiet</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in weeks %}
+                <tr>
+                    <th scope="row" class="text-start fw-normal">
+                        <span class="text-nowrap">{{ row.year }}-W{{ row.week|stringformat:"02d" }}</span>
+                        <div class="small text-muted text-nowrap">{{ row.monday|date:"j M" }}{% if row.so_far %} · so far{% endif %}</div>
+                    </th>
+                    <td>{{ row.signed_up }}</td>
+                    <td>{{ row.activated }}</td>
+                    <td>{{ row.skied }}</td>
+                    <td>{{ row.gone_quiet|default_if_none:"–" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <dl class="small text-muted col-lg-8">
+        <dt>Signed up</dt>
+        <dd>Joined in that week.</dd>
+        <dt>Activated</dt>
+        <dd>Of those, imported a first day within 7 days of joining. "So far": that time is not over for everyone.</dd>
+        <dt>Skied</dt>
+        <dd>Users with a ski day in that week, after joining.</dd>
+        <dt>Second day</dt>
+        <dd>Users with ski days on two dates after joining, of all with a day.</dd>
+        <dt>Gone quiet</dt>
+        <dd class="mb-0">Skied in the 4 weeks before the last 4, but not in the last 4. December to April only.</dd>
+    </dl>
+</div>
+{% endblock %}
