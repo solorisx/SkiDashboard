@@ -575,7 +575,7 @@ def lift_ride_api(request, lift_ride_id=None):
         return HttpResponse(status=204)
 
     elif request.method == "PATCH":
-        logger.debug("Received PATCH data: %s", request.body)
+        logger.debug("Received PATCH fields: %s", sorted(data))
         # Parse and validate every field before looking anything up, assigning or saving.
         # Absent, null and "" all mean "leave unchanged".
         aerialway_id = None
@@ -646,7 +646,7 @@ def lift_ride_api(request, lift_ride_id=None):
         return HttpResponse(status=204)
 
     elif request.method == "POST":
-        logger.debug("Received lift ride data: %s", data)
+        logger.debug("Received lift ride fields: %s", sorted(data))
         required = ("aerialway", "lap", "timestamp", "uphill")
         missing = [name for name in required if _is_blank(data.get(name))]
         if missing:

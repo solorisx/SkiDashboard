@@ -159,7 +159,7 @@ class UserDeleteView(LoginRequiredMixin, View):
                     import logging
 
                     logger = logging.getLogger(__name__)
-                    logger.warning(f"Failed to deauthorize Strava for user {user.username}: {e}")
+                    logger.warning(f"Failed to deauthorize Strava for user {user.id}: {type(e).__name__}")
             logout(request)
             user.delete()
             messages.success(request, "Account successfully deleted")
@@ -204,7 +204,7 @@ def strava_unlink_view(request):
     except Exception:
         messages.warning(request, "Could not reach Strava to revoke; unlinking locally.")
 
-    logger.debug("Deleting Strava SocialAccount and SocialToken for user %s", request.user.username)
+    logger.debug("Deleting Strava SocialAccount and SocialToken for user %s", request.user.id)
     SocialToken.objects.filter(account=sa).delete()
     sa.delete()
     messages.success(request, "Strava has been unlinked.")
@@ -320,7 +320,7 @@ def profile_management(request):
     is_first_time = not profile.profile_confirmed
 
     if request.method == "POST":
-        logger.debug("Received profile update POST data: %s", request.POST)
+        logger.debug("Received profile update POST fields: %s", sorted(request.POST))
 
         # Store original opt_in_strava_write value
         original_strava_write = profile.opt_in_strava_write
@@ -360,7 +360,7 @@ def profile_management(request):
             # Redirect to home after successful save
             return redirect("home")
         else:
-            logger.warning("UserProfileForm is not valid: %s", form.errors)
+            logger.warning("UserProfileForm is not valid: %s", sorted(form.errors))
             messages.error(request, "Please correct the errors below.")
     else:
         form = UserProfileForm(instance=profile)

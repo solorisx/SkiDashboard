@@ -174,5 +174,5 @@ def cluster_activities_into_trips(user):
         "Clustered %d activities into %d trips for user %s",
         len(activities),
         len(clusters),
-        user.username,
+        user.id,
     )

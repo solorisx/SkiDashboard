@@ -1,24 +1,126 @@
-"""Strava-path log lines identify users by id, never by username or email."""
+"""Log lines identify users by id, and hold no usernames, emails, form contents or activity names."""
 
+import ast
 import logging
+from collections import Counter
+from pathlib import Path
 from unittest import mock
 
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core import mail
-from django.test import TestCase, override_settings
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from stravalib.exc import ObjectNotFound
 
 from activities import strava_interface
 from activities.activity_parser import ActivityParser
+from activities.badges import reassign_all_badges
 from activities.strava_interface import StravaWritePermissionError
 from activities.tasks import delete_strava_activity_task, parse_strava_activities_task
 from activities.tests.helpers import make_activity
+from activities.trips import cluster_activities_into_trips
+from core.forms import UserProfileForm
 from core.models import UserProfile
 
 USERNAME = "privacy_probe_name"
 EMAIL = "privacy_probe@example.com"
+ACTIVITY_NAME = "privacy_probe_activity"
+NEW_ACTIVITY_NAME = "privacy_probe_renamed"
+TYPED = "privacy_probe_typed"
+
+LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
+PRIVATE_ATTRIBUTES = {"username", "email", "first_name", "last_name", "get_full_name", "cleaned_data", "POST", "body"}
+USER_NAMES = {"user", "user_obj"}
+# Sorting one of these dicts yields its field names only
+FIELD_NAME_SOURCES = {"POST", "cleaned_data"}
+GUARDED_PACKAGES = ("activities", "api", "core", "cost", "osm")
+# Lines still to be changed. Compared exactly, so remove an entry together with its lines.
+ALLOWED = {"activities/tasks.py": 3, "core/strava_adapter.py": 1}
+
+
+def _is_logger_call(node):
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in LOG_METHODS):
+        return False
+    receiver = node.func.value
+    if isinstance(receiver, ast.Call):
+        receiver = receiver.func
+    name = receiver.attr if isinstance(receiver, ast.Attribute) else getattr(receiver, "id", "")
+    return name == "getLogger" or "log" in name.lower()
+
+
+def _holds_private_data(node, followed_by_attribute=False):
+    if isinstance(node, ast.IfExp):  # the condition is not logged
+        return _holds_private_data(node.body) or _holds_private_data(node.orelse)
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "sorted" and len(node.args) == 1:
+        if getattr(node.args[0], "attr", "") in FIELD_NAME_SOURCES:
+            return False
+    if isinstance(node, ast.Attribute):
+        if node.attr in PRIVATE_ATTRIBUTES or (node.attr == "user" and not followed_by_attribute):
+            return True
+        return _holds_private_data(node.value, followed_by_attribute=True)
+    if isinstance(node, ast.Name):
+        return node.id in USER_NAMES and not followed_by_attribute
+    return any(_holds_private_data(child) for child in ast.iter_child_nodes(node))
+
+
+def private_log_lines(source):
+    """Line numbers of the logger calls in ``source`` whose arguments hold private data."""
+    return sorted(
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if _is_logger_call(node)
+        and any(_holds_private_data(arg) for arg in [*node.args, *(keyword.value for keyword in node.keywords)])
+    )
+
+
+class LogSourceGuardTests(SimpleTestCase):
+    def test_only_the_allowed_lines_log_private_data(self):
+        found = Counter()
+        lines = []
+        for package in GUARDED_PACKAGES:
+            for path in sorted(Path(settings.BASE_DIR, package).rglob("*.py")):
+                relative = path.relative_to(settings.BASE_DIR)
+                if {"tests", "migrations"} & set(relative.parts) or path.name.startswith("test"):
+                    continue
+                for line in private_log_lines(path.read_text(encoding="utf-8")):
+                    found[relative.as_posix()] += 1
+                    lines.append(f"{relative.as_posix()}:{line}")
+        self.assertEqual(dict(found), ALLOWED, "\n".join(lines))
+
+    def test_reports_private_data(self):
+        for snippet in (
+            'logger.info(f"for {user.username}")',
+            'logger.info("for %s", user)',
+            'logger.info("for %s", str(user))',
+            'logger.info(f"by {request.user}")',
+            'logging.getLogger(__name__).info("by %s", request.user)',
+            'self.logger.debug("to %s", self.account.email)',
+            'logger.debug("got %s", request.POST)',
+            'logger.debug("got %s", sorted(request.body))',
+            'logger.debug("got %s", sorted(user.email))',
+            'logger.info("x", extra={"who": user_obj})',
+            'logger.log(10, "%s", form.cleaned_data)',
+            'logger.info("%s", user.username if user else "nobody")',
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(private_log_lines(snippet), [1])
+
+    def test_passes_ids_and_field_names(self):
+        for snippet in (
+            'logger.info(f"user {user.id}")',
+            'logger.info("user %s", user_id)',
+            'logger.info("user %s", request.user.id)',
+            'logger.info("fields %s", sorted(request.POST))',
+            'logger.info("fields %s", sorted(self.cleaned_data))',
+            'logger.info("%s", "one user" if user else "all users")',
+            'messages.info(request, f"Hello {user.username}")',
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(private_log_lines(snippet), [])
 
 
 class LogPrivacyTests(TestCase):
@@ -33,6 +135,112 @@ class LogPrivacyTests(TestCase):
         self.assertIn(f"user {self.user.id}", output.lower())
         self.assertNotIn(USERNAME, output)
         self.assertNotIn(EMAIL, output)
+
+    def capture(self, run):
+        """Run ``run`` and check everything the app's loggers write at DEBUG."""
+        with self.assertLogs("activities", "DEBUG") as activities, self.assertLogs("core", "DEBUG") as core:
+            with self.assertLogs("cost", "DEBUG") as cost:
+                # assertLogs fails on a silent logger, and not every path logs in all three
+                for name in ("activities", "core", "cost"):
+                    logging.getLogger(name).debug("start")
+                result = run()
+        formatter = logging.Formatter()
+        records = activities.records + core.records + cost.records
+        output = "\n".join(formatter.format(record) for record in records)
+        for private in (USERNAME, EMAIL, ACTIVITY_NAME, NEW_ACTIVITY_NAME, TYPED):
+            self.assertNotIn(private, output)
+        return result, output
+
+    def profile_data(self, **changes):
+        form = UserProfileForm(instance=self.profile)
+        data = {name: form[name].value() for name in form.fields}
+        return {name: value for name, value in data.items() if value not in (None, False)} | changes
+
+    def test_rename_and_delete_activity(self):
+        activity = make_activity(self.user, timezone.now(), 42)
+        activity.name = ACTIVITY_NAME
+        activity.save(update_fields=["name"])
+        self.client.force_login(self.user)
+        url = reverse("activity_api", args=[activity.pk])
+
+        response, output = self.capture(
+            lambda: self.client.patch(url, {"name": NEW_ACTIVITY_NAME}, content_type="application/json")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f"by user {self.user.id}", output)
+
+        with mock.patch("activities.tasks.recalculate_completeness_task.delay"):
+            response, output = self.capture(lambda: self.client.delete(url))
+        self.assertEqual(response.status_code, 204)
+        self.assertIn(f"by user {self.user.id}", output)
+
+    def test_change_username(self):
+        self.client.force_login(self.user)
+        data = self.profile_data(username=TYPED)
+        response, output = self.capture(lambda: self.client.post(reverse("profile_management"), data))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(User.objects.get(pk=self.user.pk).username, TYPED)
+        self.assertIn(f"Updated username of user {self.user.id}", output)
+
+    def test_invalid_profile_form(self):
+        self.client.force_login(self.user)
+        data = self.profile_data(timezone=TYPED)
+        response, output = self.capture(lambda: self.client.post(reverse("profile_management"), data))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("UserProfileForm is not valid: ['timezone']", output)
+
+    def test_unlink_strava(self):
+        self.make_token()
+        self.client.force_login(self.user)
+        with mock.patch("core.views.deauthorize_strava"):
+            _, output = self.capture(lambda: self.client.post(reverse("strava-unlink")))
+        self.assertIn(f"for user {self.user.id}", output)
+
+    def test_delete_account_with_failing_strava_call(self):
+        self.make_token()
+        self.client.force_login(self.user)
+        user_id = self.user.id
+        with mock.patch("core.views.deauthorize_strava", side_effect=RuntimeError(f"{TYPED} {USERNAME}")):
+            _, output = self.capture(
+                lambda: self.client.post(reverse("account_delete"), {"confirm": "DELETE"}),
+            )
+        self.assertFalse(User.objects.filter(pk=user_id).exists())
+        self.assertIn(f"Failed to deauthorize Strava for user {user_id}: RuntimeError", output)
+
+    def test_season_pass_data(self):
+        self.client.force_login(self.user)
+        response, output = self.capture(
+            lambda: self.client.post(reverse("season_pass_api"), {"valid_from": TYPED}, content_type="application/json")
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("season pass fields: ['valid_from']", output)
+
+    def test_lift_ride_data(self):
+        self.client.force_login(self.user)
+        response, output = self.capture(
+            lambda: self.client.post(reverse("lift_ride_api"), {"lap": TYPED}, content_type="application/json")
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("lift ride fields: ['lap']", output)
+
+    def test_change_lift_types(self):
+        self.profile.excluded_lift_types = ["rope_tow"]
+        with mock.patch("activities.tasks.recalculate_completeness_task.delay"):
+            with mock.patch("activities.tasks.reassign_badges_task.delay"):
+                _, output = self.capture(self.profile.save)
+        self.assertIn(f"User {self.user.id} changed excluded_lift_types", output)
+
+    def test_trips_badges_and_reprocess_command(self):
+        make_activity(self.user, timezone.now(), 42)
+
+        def run():
+            cluster_activities_into_trips(self.user)
+            reassign_all_badges(self.user)
+            call_command("reprocess", self.user.id, segments=True)
+
+        _, output = self.capture(run)
+        for expected in ("trips for user", "activities for user", "segments for user"):
+            self.assertIn(f"{expected} {self.user.id}", output)
 
     def make_token(self):
         app = SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
