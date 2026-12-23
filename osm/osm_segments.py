@@ -95,6 +95,9 @@ def update_piste_segments(osm_id=None, force=False):
                 raise  # ends the run; it is not this piste's failure
             except Exception:
                 logger.exception(f"Segment update failed for piste {piste.id}")
+    except SoftTimeLimitExceeded:
+        # The pistes done so far are up to date and won't report these activities again, so the caller must get them
+        logger.error(f"Time limit reached in the segment update, {len(affected_ids)} affected activities found so far")
     finally:
         topology.bump_map()  # piste lines may have changed, also in a run that ends early
     return affected_ids
