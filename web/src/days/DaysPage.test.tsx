@@ -15,6 +15,7 @@ const row = (id: number, change: Partial<DayRow> = {}): DayRow => ({
   area: { id: 1, name: `Area ${id}` },
   processed: true,
   lift_rides: 4,
+  descent: 4520,
   new: { lifts: 0, pistes: 0 },
   ...change,
 });
@@ -51,7 +52,7 @@ test("groups by season and links each day", async () => {
   show(list([row(1), row(2, { date: "2025-02-08", season: "2024-2025" })]));
   const first = await rowOf("Area 1");
   expect(first.getAttribute("href")).toBe("/days/1");
-  expect(within(first).getByText("10 Jan 2026")).toBeDefined();
+  expect(within(first).getByText("10 Jan 2026 · 4 520 m down")).toBeDefined();
   expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
     "Season 2025/2026",
     "Season 2024/2025",
@@ -63,20 +64,24 @@ test("says what was new on each day", async () => {
     list([
       row(1, { new: { lifts: 1, pistes: 3 } }),
       row(2),
-      row(3, { area: null, lift_rides: 0 }),
+      row(3, { area: null, lift_rides: 0, descent: null }),
       row(4, { processed: false, lift_rides: 0 }),
       row(5, { area: null, processed: false, lift_rides: 0 }),
       row(6, { lift_rides: 0 }),
+      row(7, { lift_rides: 1, descent: 0 }),
     ]),
   );
   const fresh = await rowOf("Area 1");
   expect(within(fresh).getByText("3 new pistes")).toBeDefined();
   expect(within(fresh).getByText("1 new lift")).toBeDefined();
-  expect(within(await rowOf("Area 2")).getByText(t("days.nothingNew"))).toBeDefined();
+  expect(within(await rowOf("Area 2")).getByText("4 lift rides")).toBeDefined();
   expect((await rowOf(t("day.uncoveredShort"))).textContent).toBe(`${t("day.uncoveredShort")}10 Jan 2026`);
-  expect(within(await rowOf("Area 4")).getByText(t("days.processing"))).toBeDefined();
+  // Figures of a day that is still being analysed are not final
+  expect((await rowOf("Area 4")).textContent).toBe(`Area 410 Jan 2026${t("days.processing")}`);
   expect(within(await rowOf(t("days.noArea"))).getByText(t("days.processing"))).toBeDefined();
-  expect(within(await rowOf("Area 6")).getByText(t("days.noLiftRides"))).toBeDefined();
+  expect((await rowOf("Area 6")).textContent).toBe(`Area 610 Jan 2026 · 4\u202f520 m down${t("days.noLiftRides")}`);
+  expect((await rowOf("Area 7")).textContent).toBe("Area 710 Jan 20261 lift ride");
+  expect(document.body.textContent).not.toMatch(/nothing new|inferred/i);
 });
 
 test("an empty list links to the current app", async () => {
