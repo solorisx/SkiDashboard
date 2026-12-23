@@ -3,6 +3,7 @@
 import gzip
 import json
 import math
+import random
 import threading
 import time
 from itertools import count
@@ -18,9 +19,11 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from activities.days import _whole_pistes
+from activities.models import ActivityPisteSegment
 from activities.tests.regression.resort import build_resort, lonlat
-from osm import area_map, topology
-from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
+from api.tests.support import make_activity
+from osm import area_map, osm_segments, topology
+from osm.models import Aerialway, Node, Piste, PisteSegment, SkiArea, Station, Way, WayNode
 from osm.osm_parser import parse_osm_file
 from osm.osm_segments import update_piste_segments
 from osm.tasks import update_piste_geometry_task, update_piste_segments_task
@@ -305,6 +308,90 @@ class WholePistes(TestCase):
         self.assertEqual(self.groups(area), sorted(days.values(), key=min))
         self.assertEqual(len(days), 6)
 
+    def test_a_ref_only_part_joins_a_named_one_within_50_metres(self):
+        for latitude in (0.0, 46.0, 69.0):
+            with self.subTest(latitude=latitude):
+                area = self.make_area(latitude, longitude=7.0 + latitude / 100)
+                named = self.piste(area, 0, 200, "Run", ref="7")
+                near = self.piste(area, 240, 400, None, ref="7")
+                other = self.piste(area, 5000, 5200, "Far", ref="8")
+                far = self.piste(area, 5260, 5400, None, ref="8")
+                self.assertEqual(self.groups(area), [{named.pk, near.pk}, {other.pk}, {far.pk}])
+
+    def test_the_lowest_way_id_is_the_piste_when_the_ref_only_part_is_older(self):
+        area = self.make_area()
+        bare = self.piste(area, 0, 200, None, ref="7")
+        a, b = self.piste(area, 200, 400, ref="7"), self.piste(area, 400, 600, ref="7")
+        self.assertEqual(self.groups(area), [{bare.pk, a.pk, b.pk}])
+
+    def test_only_a_part_with_just_the_same_ref_joins_at_50_metres(self):
+        area = self.make_area()
+        ways = [
+            self.piste(area, 0, 200, "Run"),  # no ref of its own
+            self.piste(area, 200, 400, None, ref="7"),
+            self.piste(area, 1000, 1200, "One", ref="1"),
+            self.piste(area, 1200, 1400, "Two", ref="1"),
+            self.piste(area, 2000, 2200, "Red", ref="2"),
+            self.piste(area, 2200, 2400, None, ref="2", piste_difficulty="advanced"),
+        ]
+        self.assertEqual(self.groups(area), [{way.pk} for way in ways])
+
+    def test_a_ref_only_part_can_join_two_names(self):
+        area = self.make_area()
+        ways = [
+            self.piste(area, 0, 200, "One", ref="1"),
+            self.piste(area, 200, 400, None, ref="1"),
+            self.piste(area, 400, 600, "Two", ref="1"),
+        ]
+        self.assertEqual(self.groups(area), [{way.pk for way in ways}])
+
+    def test_case_and_spaces_do_not_matter(self):
+        area = self.make_area()
+        names = [self.piste(area, 0, 100, name) for name in ("Blue Run", "blue run", "BlueRun")]
+        refs = [
+            self.piste(area, 5000, 5100, None, ref="7a", piste_difficulty="Easy"),
+            self.piste(area, 5100, 5200, "  ", ref="7 A"),
+        ]
+        spaces = [self.piste(area, 9000, 9100, " "), self.piste(area, 9100, 9200, " ")]
+        self.assertEqual(
+            self.groups(area), [{p.pk for p in names}, {p.pk for p in refs}, {spaces[0].pk}, {spaces[1].pk}]
+        )
+
+    def test_same_groups_as_the_day_page_on_random_ways(self):
+        ways_in = {}
+        for seed in range(6):
+            rng = random.Random(seed)
+            area = self.make_area(latitude=(46.0, 69.0)[seed % 2], longitude=7.0 + seed / 4)
+            north, ids = 0, set()
+            for _ in range(14):
+                length = rng.choice((100, 300))
+                way = self.piste(
+                    area,
+                    north,
+                    north + length,
+                    rng.choice((None, None, " ", "Run", "run", "Far")),
+                    ref=rng.choice((None, "7", "7", "7 a", "7A")),
+                    piste_difficulty=rng.choice(("easy", "easy", "Easy", "advanced", None)),
+                    piste_type=rng.choice(("downhill", "connection")),
+                )
+                ids.add(way.pk)
+                north += length + rng.choice((40, 40, 40, 60, 60, 60, 1900, 2100))
+            self.assertEqual(set(area_map.whole_pistes([area.pk])[area.pk]), ids, "all ways inside the area")
+            ways_in[area] = ids
+        areas = [area.pk for area in ways_in]
+        together = area_map.whole_pistes(areas)
+        for seed, (area, ids) in enumerate(ways_in.items()):
+            with self.subTest(seed=seed):
+                days = {}
+                for way, piste in _whole_pistes(ids).items():
+                    days.setdefault(piste, set()).add(way)
+                self.assertEqual(self.groups(area), sorted(days.values(), key=min))
+                self.assertEqual({way: piste for piste, ways in days.items() for way in ways}, together[area.pk])
+        # The ways exercise both distances
+        for name in ("SAME_PISTE_M", "SAME_REF_M"):
+            with patch(f"osm.area_map.{name}", 0):
+                self.assertNotEqual(area_map.whole_pistes(areas), together, name)
+
 
 class Caching(ResortTestCase):
     def rebuilds(self, change):
@@ -324,10 +411,10 @@ class Caching(ResortTestCase):
                 self.read()
         self.assertTrue(build.called)
 
-    def test_entries_from_before_the_whole_pistes_are_rebuilt(self):
+    def test_entries_with_the_old_whole_pistes_are_rebuilt(self):
         def age():
             key = f"areamap:{self.area.pk}"
-            cache.set(key, {**cache.get(key), "format": 1})
+            cache.set(key, {**cache.get(key), "format": 2})
 
         self.assertTrue(self.rebuilds(age))
 
@@ -347,12 +434,16 @@ class Caching(ResortTestCase):
                 self.assertIsNone(area_map.document(pk), pk)
             self.assertFalse([q for q in queries.captured_queries if "advisory" in q["sql"]], pk)
 
-    def test_the_segment_run_ends_at_the_soft_limit(self):
+    @patch("activities.tasks.recompute_activity_segments_task")
+    def test_a_segment_run_stopped_by_the_soft_limit_queues_what_it_has(self, recompute):
         before = topology.map_version()
-        with patch("osm.osm_segments._update_one_piste", side_effect=SoftTimeLimitExceeded()) as one:
-            with self.assertRaises(SoftTimeLimitExceeded), self.assertNoLogs("core", "ERROR"):
-                update_piste_segments()
-        self.assertEqual(one.call_count, 1)
+        with patch("osm.osm_segments._update_one_piste", side_effect=[{2, 1}, SoftTimeLimitExceeded()]) as one:
+            with self.assertLogs("core", "ERROR") as logs:
+                update_piste_segments_task()
+        self.assertEqual(one.call_count, 2)
+        recompute.delay.assert_called_once_with([1, 2])
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("2 affected activities", logs.output[0])
         self.assertNotEqual(topology.map_version(), before)
 
     def test_the_soft_limit_comes_before_the_hard_one(self):
@@ -479,6 +570,36 @@ class Caching(ResortTestCase):
         self.assertEqual(len(self.read()[0]["lifts"]["features"]), 20)
 
 
+class StoppedSegmentRun(TestCase):
+    def test_the_next_run_does_not_report_the_updated_pistes_again(self):
+        user = User.objects.create_user("u")
+        activity_of = {}
+        for number in range(2):
+            y = 100 + 500 * number
+            way, _ = make_way([(100, y), (100, y + 200)])
+            stored = LineString(lonlat(100, y), lonlat(100, y + 100), srid=4326)  # shorter than the way
+            piste = Piste.objects.create(way=way, piste_type="downhill", geom=stored)
+            segment = PisteSegment.objects.create(geom=stored)
+            segment.piste.add(piste)
+            activity = make_activity(user)
+            ActivityPisteSegment.objects.create(activity=activity, piste_segment=segment)
+            activity_of[piste.pk] = activity.pk
+
+        real, done = osm_segments._update_one_piste, []
+
+        def stop_at_the_second(piste, force):
+            if done:
+                raise SoftTimeLimitExceeded()
+            done.append(piste.pk)
+            return real(piste, force)
+
+        with patch("osm.osm_segments._update_one_piste", stop_at_the_second):
+            with self.assertLogs("core", "ERROR"):
+                first = update_piste_segments()
+        self.assertEqual(first, {activity_of.pop(done[0])})
+        self.assertEqual(update_piste_segments(), set(activity_of.values()))
+
+
 class BuildLock(TransactionTestCase):
     """One builder per area. Committed data and real connections: every thread has its own."""
 
@@ -500,6 +621,25 @@ class BuildLock(TransactionTestCase):
         with other.cursor() as cursor:
             cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [area_map.BUILD_LOCK_NAMESPACE, self.area.pk])
             return cursor.fetchone()[0]
+
+    def lock_timeout_after_document(self):
+        area_map.document(self.area.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW lock_timeout")
+            return cursor.fetchone()[0]
+
+    def test_the_lock_timeout_ends_with_the_build(self):
+        with patch("osm.area_map._build", wraps=area_map._build) as build:
+            self.assertEqual(self.lock_timeout_after_document(), "0")
+        self.assertTrue(build.called)
+
+    def test_the_lock_timeout_ends_after_a_timeout(self):
+        holder = self.other_connection()
+        self.assertTrue(self.take_lock(holder))
+        with patch("osm.area_map.LOCK_TIMEOUT", "100ms"):
+            with patch("osm.area_map._store", wraps=area_map._store) as store:
+                self.assertEqual(self.lock_timeout_after_document(), "0")
+        self.assertEqual(store.call_count, 1)
 
     def reader(self, results):
         def run():

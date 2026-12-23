@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import json
 import logging
+from collections import defaultdict
 from typing import NamedTuple
 
 from django.core.cache import cache
@@ -18,7 +19,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 2  # raise when the document changes
+FORMAT = 3  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
@@ -31,7 +32,11 @@ COARSE_LINE_TOLERANCE = 0.0001
 BOUNDARY_TOLERANCE = 0.0001
 DECIMALS = 5
 NO_NAME = "Unnamed aerialway "  # the importer's placeholder
-SAME_PISTE_M = 2000  # as in activities.days
+# OSM cuts a piste into several ways. Two ways of the same type group (downhill or connection) and grade are parts of
+# one piste if their label (name, else ref) is the same and they are at most SAME_PISTE_M apart, or if one has a name
+# and a ref, the other only that ref, and they are at most SAME_REF_M apart. Parts are chained. Here and on the Day page.
+SAME_PISTE_M = 2000
+SAME_REF_M = 50
 
 # A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty
 LIFT_MEMBERS_SQL = """
@@ -49,6 +54,26 @@ MAP_PISTES = """
     AND piste.piste_difficulty IS DISTINCT FROM 'freeride'
     AND piste.piste_grooming IS DISTINCT FROM 'backcountry'
 """
+
+
+def _key_sql(column):
+    """Text as pistes are compared: without case and spaces, NULL if nothing is left."""
+    return f"NULLIF(lower(replace({column}, ' ', '')), '')"
+
+
+def grade_sql(alias):
+    """The grade of the osm_piste row ``alias`` as pistes are compared; "" for none."""
+    return f"COALESCE({_key_sql(f'{alias}.piste_difficulty')}, '')"
+
+
+def piste_keys_sql(alias):
+    """The columns ``name_key``, ``ref_key`` and ``grade`` of the osm_piste row ``alias``."""
+    return (
+        f"{_key_sql(f'{alias}.name')} AS name_key, {_key_sql(f'{alias}.ref')} AS ref_key, "
+        f"{grade_sql(alias)} AS grade"
+    )
+
+
 # "counted" is the rule of completeness.get_available_pistes_in_ski_area
 PISTE_MEMBERS_SQL = f"""
     SELECT area.id, piste.id, COALESCE(piste.piste_type = 'downhill' AND piste.length > 100, false)
@@ -56,26 +81,36 @@ PISTE_MEMBERS_SQL = f"""
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
     WHERE area.id = ANY(%s) AND {MAP_PISTES}
 """
-# OSM cuts a piste into several ways. The ways of an area with the same name (else ref) and grade are one piste if
-# at most SAME_PISTE_M apart, chained (minpoints 1); a way with neither is its own. The members are filtered before
-# the window functions. Mercator metres times the cosine of the area's latitude are about true metres.
+# The pistes of each area, by the rule at SAME_PISTE_M, in two kinds of rows: (area, way, group, false) with the ways
+# chained by label (minpoints 1; a way with neither name nor ref is its own group), and (area, group, group, true) for
+# the groups that a part with only a ref joins to a named one. The members are filtered before the window functions.
+# Mercator metres times the cosine of the area's latitude are about true metres.
+# An area ignores parts outside its boundary or groomed "backcountry", so it can show as two a piste that the Day page
+# chains through such a part. Accepted: reading the surroundings too takes up to 4 times as long.
 WHOLE_PISTES_SQL = f"""
     WITH area AS MATERIALIZED (
         SELECT id, geom, cos(radians(ST_Y(ST_Centroid(geom)))) AS k FROM osm_skiarea WHERE id = ANY(%s)
     ), part AS MATERIALIZED (
-        SELECT area.id AS area_id, piste.id, COALESCE(NULLIF(piste.name, ''), NULLIF(piste.ref, '')) AS label,
-            COALESCE(piste.piste_difficulty, '') AS grade,
+        SELECT area.id AS area_id, piste.id, {piste_keys_sql("piste")},
             ST_Scale(ST_Transform(piste.geom, 3857), area.k, area.k) AS line
         FROM area JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
         WHERE {MAP_PISTES}
     ), chained AS (
-        SELECT area_id, id, label, grade,
-            ST_ClusterDBSCAN(line, %s, 1) OVER (PARTITION BY area_id, label, grade) AS chain
-        FROM part WHERE label IS NOT NULL
+        SELECT *, COALESCE(name_key, ref_key) AS label,
+            ST_ClusterDBSCAN(line, %s, 1) OVER (PARTITION BY area_id, COALESCE(name_key, ref_key), grade) AS chain
+        FROM part WHERE COALESCE(name_key, ref_key) IS NOT NULL
+    ), grouped AS MATERIALIZED (
+        SELECT area_id, id, name_key, ref_key, grade, line,
+            min(id) OVER (PARTITION BY area_id, label, grade, chain) AS group_id
+        FROM chained
     )
-    SELECT area_id, id, min(id) OVER (PARTITION BY area_id, label, grade, chain) FROM chained
+    SELECT area_id, id, group_id, false FROM grouped
     UNION ALL
-    SELECT area_id, id, id FROM part WHERE label IS NULL
+    SELECT area_id, id, id, false FROM part WHERE COALESCE(name_key, ref_key) IS NULL
+    UNION ALL
+    SELECT named.area_id, named.group_id, bare.group_id, true
+    FROM grouped named JOIN grouped bare USING (area_id, grade, ref_key)
+    WHERE named.name_key IS NOT NULL AND bare.name_key IS NULL AND ST_DWithin(named.line, bare.line, %s)
 """
 # A line with fewer than two points has no geometry to draw and is left out
 LIFT_LINES_SQL = """
@@ -125,6 +160,22 @@ def members(area_ids):
     return found
 
 
+def join_parts(links):
+    """{part: lowest part of its piste} for every part named in the (part, part) links."""
+    parent = {}
+
+    def root(part):
+        while parent.setdefault(part, part) != part:
+            parent[part] = parent[parent[part]]
+            part = parent[part]
+        return part
+
+    for a, b in links:
+        low, high = sorted((root(a), root(b)))
+        parent[high] = low
+    return {part: root(part) for part in list(parent)}
+
+
 def whole_pistes(area_ids):
     """{area id: {way id: piste id}} of the map pistes of the areas, in one query.
 
@@ -132,10 +183,17 @@ def whole_pistes(area_ids):
     """
     area_ids = list(area_ids)
     found = {area_id: {} for area_id in area_ids}
+    links = defaultdict(list)
     with connection.cursor() as cursor:
-        cursor.execute(WHOLE_PISTES_SQL, [area_ids, SAME_PISTE_M])
-        for area_id, way_id, piste_id in cursor.fetchall():
-            found[area_id][way_id] = piste_id
+        cursor.execute(WHOLE_PISTES_SQL, [area_ids, SAME_PISTE_M, SAME_REF_M])
+        for area_id, first, second, joins_groups in cursor.fetchall():
+            if joins_groups:
+                links[area_id].append((first, second))
+            else:
+                found[area_id][first] = second
+    for area_id, pairs in links.items():
+        joined = join_parts(pairs)
+        found[area_id] = {way: joined.get(group, group) for way, group in found[area_id].items()}
     return found
 
 
