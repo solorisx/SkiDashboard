@@ -1,3 +1,5 @@
+import requests
+from django.db import transaction
 from stravalib import Client
 
 from .strava_quota import RecordingRateLimiter
@@ -24,18 +26,29 @@ STREAM_TYPES = [
     "grade_smooth",
 ]
 LAPS_PER_PAGE = 200
+TOKEN_REFRESH_MARGIN = timedelta(minutes=120)
+# The token row is locked while it is refreshed, and stravalib sets no timeout of its own
+TOKEN_REFRESH_TIMEOUT_SECONDS = 10
 
 
-def _client(access_token=None):
+class _TokenRefreshSession(requests.Session):
+    """A session whose requests give up if Strava does not connect or answer in time."""
+
+    def request(self, *args, **kwargs):
+        kwargs.setdefault("timeout", TOKEN_REFRESH_TIMEOUT_SECONDS)
+        return super().request(*args, **kwargs)
+
+
+def _client(access_token=None, requests_session=None):
     """Build a stravalib client that records API usage and never sleeps on Strava's rate limits."""
-    return Client(access_token, rate_limiter=RecordingRateLimiter())
+    return Client(access_token, rate_limiter=RecordingRateLimiter(), requests_session=requests_session)
 
 
 def refresh_strava_token(user, token, app):
     """
     Refreshes the Strava access token using the refresh token.
     """
-    client = _client()
+    client = _client(requests_session=_TokenRefreshSession())
     try:
         refresh_response = client.refresh_access_token(
             client_id=app.client_id, client_secret=app.secret, refresh_token=token.token_secret
@@ -58,22 +71,31 @@ def get_access_token(user):
     """
     Retrieves the latest valid Strava access token for a given user.
     Refreshes the token if it's expired.
+
+    A refresh locks the token row, so that only one caller refreshes it. Don't call this inside a longer
+    transaction: its rollback would lose the new token.
     """
     try:
         account = SocialAccount.objects.select_related("user").get(user=user, provider="strava")
-        token = SocialToken.objects.select_related("app").get(account=account)
+        token = SocialToken.objects.get(account=account)
+        if not _expires_soon(token):
+            return token.token
+
+        with transaction.atomic():
+            # Read again under the lock: another caller or a login may have saved a new token meanwhile.
+            # of=("self",): the app is nullable, and Postgres can't lock that side of the join
+            token = SocialToken.objects.select_for_update(of=("self",)).select_related("app").get(account=account)
+            if not _expires_soon(token):
+                return token.token
+            return refresh_strava_token(user, token, token.app)
     except SocialAccount.DoesNotExist:
         raise ValueError(f"User {user.id} does not have a Strava account")
     except SocialToken.DoesNotExist:
         raise ValueError(f"No Strava token found for user {user.id}")
 
-    app = token.app
 
-    # Refresh token if it's close to expiring
-    if token.expires_at < UTC.localize(datetime.now()) + timedelta(minutes=120):
-        return refresh_strava_token(user, token, app)
-
-    return token.token
+def _expires_soon(token):
+    return token.expires_at < UTC.localize(datetime.now()) + TOKEN_REFRESH_MARGIN
 
 
 def deauthorize_strava(user):
