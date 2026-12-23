@@ -3,7 +3,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.db import connection, connections, transaction
+from django.db import OperationalError, connection, connections, transaction
 from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 
@@ -125,6 +125,11 @@ class RemoveTests(RemoveMixin, BulkRequestTestCase):
 
         self.assertTrue(UploadedFile.objects.filter(pk=upload.pk).exists())
 
+    def test_other_database_errors_are_not_reported_as_busy(self):
+        with patch.object(bulk, "_remove_upload", side_effect=OperationalError("connection lost")):
+            with self.assertRaises(OperationalError):
+                bulk.remove_upload(self.user, 1)
+
     def test_off_it_is_not_found(self):
         upload = make_upload(self.user)
 
@@ -184,8 +189,8 @@ class RemoveLockedTests(RemoveMixin, Setup, TransactionTestCase):
         before = snapshot()
         try:
             with transaction.atomic(), connection.cursor() as cursor:
-                # A wait for the lock would fail the request
-                cursor.execute("SET LOCAL lock_timeout = '2s'")
+                # A wait for the lock would fail the request. Not lock_timeout: its error reads as "busy" too
+                cursor.execute("SET LOCAL statement_timeout = '2s'")
                 response = self.remove(upload)
         finally:
             other.rollback()
@@ -207,6 +212,13 @@ class RemoveLockedTests(RemoveMixin, Setup, TransactionTestCase):
         )
 
         self.assertEqual(self.remove(attached).status_code, 200)
+
+    def test_an_attached_file_is_busy_while_its_source_row_is_locked(self):
+        _, attached = self.day_with_attached_file()
+
+        self.assert_busy_while(
+            "SELECT id FROM activities_activitysource WHERE id = %s FOR UPDATE", [attached.source_id], attached
+        )
 
     def test_remove_answers_once_the_row_is_free(self):
         upload = make_upload(self.user)
