@@ -4,14 +4,13 @@ import gzip
 from typing import Literal
 
 from django.http import Http404, HttpResponse
-from django.middleware.gzip import re_accepts_gzip
 from django.utils.cache import get_conditional_response
 from ninja import Schema
 
 from core.map_tiles import get_map_tile_config
 from osm import area_map as area_maps
 
-from .base import ScopedRouter, shared_data
+from .base import ScopedRouter, accepts_gzip, shared_data
 
 router = ScopedRouter()
 
@@ -90,7 +89,7 @@ def area_map(request, area_id: int):
     if found is None:
         raise Http404
     body, etag = found  # the body is stored gzipped
-    gzipped = bool(re_accepts_gzip.search(request.headers.get("accept-encoding", "")))
+    gzipped = accepts_gzip(request)
     if gzipped:
         etag = f"W/{etag}"  # weak: the bytes differ from the uncompressed answer (RFC 9110 §8.8.1)
     response = HttpResponse(content_type="application/json", headers={"ETag": etag})
