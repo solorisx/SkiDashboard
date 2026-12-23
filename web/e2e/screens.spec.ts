@@ -101,6 +101,17 @@ const mockDay = async (page: Page, json: unknown) => {
   await page.route("**/api/v1/days/1/map", (route) => route.fulfill({ json: { track: [], lifts: [], pistes: [], attribution: "" } }));
 };
 
+// 60 areas: two groups, long names, nothing and everything ridden, nothing mapped, with and without country
+const manyAreas = Array.from({ length: 60 }, (_, i) => ({
+  id: i + 1,
+  name: i % 7 === 0 ? `Fictive Glacier Arena and Far Side Panorama World ${i + 1}` : `Fictive Area ${i + 1}`,
+  country: ["CH", "AT", "FR", "IT", null][i % 5],
+  lifts: { ridden: i % 9 === 1 ? 15 : i % 16, total: i % 11 === 3 ? 0 : 15 },
+  pistes: { ridden: i % 9 === 1 ? 40 : (i * 3) % 41, total: i % 11 === 3 ? 0 : 40 },
+  last_visit: i < 45 ? `2026-01-${String(28 - (i % 28)).padStart(2, "0")}` : null,
+  on_pass: i >= 45,
+}));
+
 // One line covers a state the seed has
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
@@ -108,6 +119,15 @@ const SCREENS: Screen[] = [
   { name: "day-nothing-new", path: "/app/", map: true, day: "11 Jan 2026", ready: "First this season: 2 pistes" },
   { name: "day-two-areas", path: "/app/", map: true, day: "7 Mar 2026", ready: "Fictive Peak · Fictive Far" },
   { name: "day-uncovered", path: "/app/", map: true, day: "14 Mar 2026", ready: "Outside the covered ski areas" },
+  { name: "areas", path: "/app/areas", ready: "Fictive Peak" },
+  {
+    name: "areas-60",
+    path: "/app/areas",
+    ready: "On your pass, not visited yet",
+    mock: { url: "**/api/v1/areas*", json: manyAreas },
+  },
+  { name: "areas-empty", path: "/app/areas", ready: "No ski areas yet.", mock: { url: "**/api/v1/areas*", json: [] } },
+  { name: "areas-error", path: "/app/areas", ready: "Something went wrong.", mock: { url: "**/api/v1/areas*", status: 400, json: {} } },
   { name: "more", path: "/app/more", ready: "In the current app" },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
@@ -422,17 +442,67 @@ test.describe("navigation", () => {
   test("targets are at least 44 px", async ({ page }) => {
     await page.goto("/app/more");
     await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
-    for (const link of await page.getByRole("link").all()) {
-      const size = await link.boundingBox();
-      expect(size?.height).toBeGreaterThanOrEqual(44);
-      expect(size?.width).toBeGreaterThanOrEqual(44);
-    }
+    const check = async () => {
+      for (const target of await page.locator("a, button, select").all()) {
+        const size = await target.boundingBox();
+        expect(size?.height).toBeGreaterThanOrEqual(44);
+        expect(size?.width).toBeGreaterThanOrEqual(44);
+      }
+    };
+    await check();
+    await page.goto("/app/areas");
+    await expect(page.getByRole("main")).toContainText("Fictive Peak");
+    await check();
+  });
+
+  for (const width of [320, 360]) {
+    test(`at ${width} px the three tabs fit, and the areas don't scroll sideways`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+      await page.goto("/app/areas");
+      await expect(page.getByRole("main")).toContainText("Fictive Area 2");
+      const tabs = await nav(page).getByRole("link").all();
+      expect(tabs).toHaveLength(3);
+      for (const tab of tabs) {
+        const at = (await tab.boundingBox())!;
+        expect(at.x + at.width).toBeLessThanOrEqual(width);
+        expect(at.width).toBeGreaterThanOrEqual(44);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
+  }
+
+  test("the areas keep order and season through a reload and Back", async ({ page }) => {
+    await page.goto("/app/areas");
+    const order = page.getByRole("combobox", { name: "Order" });
+    const season = page.getByRole("button", { name: "This season" });
+    await order.selectOption("name");
+    await season.tap();
+    await expect(page).toHaveURL(/\/app\/areas\?sort=name&season=this$/);
+    const kept = async () => {
+      await expect(season).toHaveAttribute("aria-pressed", "true");
+      await expect(order).toHaveValue("name");
+      await expect(page.getByRole("main")).toContainText("Fictive Peak");
+    };
+    await kept();
+    await page.reload();
+    await kept();
+    await nav(page).getByRole("link", { name: "More" }).tap();
+    await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeFocused();
+    await page.goBack();
+    await kept();
+    // The current app's page loads from other hosts: an empty one stands in for it
+    await page.route("**/activities/skiarea/*/", (route) => route.fulfill({ contentType: "text/html", body: "" }));
+    await page.getByRole("link", { name: /^Fictive Peak/ }).tap();
+    await expect(page).toHaveURL(/\/activities\/skiarea\/\d+\/$/);
+    await page.goBack();
+    await kept();
   });
 
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(7);
+    await expect(links).toHaveCount(6);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);

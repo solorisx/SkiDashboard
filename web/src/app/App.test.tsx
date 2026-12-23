@@ -42,6 +42,7 @@ function show(status: number, body: unknown, path = "/") {
     const { pathname } = new URL(request.url);
     if (pathname === "/api/v1/days") return Response.json({ items: [row], count: 1 });
     if (pathname === "/api/v1/days/7") return Response.json(day);
+    if (pathname === "/api/v1/areas") return Response.json([]);
     return Response.json(body, { status });
   });
   render(
@@ -109,4 +110,10 @@ test("stays on loading while signing in", async () => {
   show(401, {});
   await vi.waitFor(() => expect(assign).toHaveBeenCalled());
   expect(screen.getByText(t("app.loading"))).toBeDefined();
+});
+
+test("the address of the areas opens the list, and its tab is there", async () => {
+  show(200, { ...me, current_season: "2025-2026" }, "/areas");
+  expect(await screen.findByRole("heading", { level: 1, name: t("areas.title") })).toBeDefined();
+  expect(screen.getByRole("link", { name: t("nav.areas") }).getAttribute("aria-current")).toBe("page");
 });
