@@ -130,6 +130,24 @@ class MarkOnPagesTests(TestCase):
                 self.assertIn(self.ICON, footer)
                 self.assertNotIn("bi-snow", footer)
 
+    def brand_link(self, html, css_class):
+        return re.search(rf'<a [^>]*class="{css_class}">.*?</a>', html, re.S).group(0)
+
+    def test_side_and_top_bar_signed_in(self):
+        self.client.force_login(User.objects.create_user("bars", "bars@example.test", "pw-not-a-secret"))
+        html = self.page("/terms/")
+        for css_class, classes, size in (
+            ("sl-sidebar-brand", "rounded-3 flex-shrink-0", 36),
+            ("mobile-topbar-brand", "rounded-1 me-1", 16),
+        ):
+            with self.subTest(css_class=css_class):
+                link = self.brand_link(html, css_class)
+                self.assertEqual(
+                    re.findall(r"<img[^>]*>", link),
+                    [f'<img class="{classes}" src="/static/pwa/icon-192.png" alt="" width="{size}" height="{size}">'],
+                )
+                self.assertNotIn("bi-snow", link)
+
     def test_terms(self):
         html = self.page("/terms/")
         about = html[html.index(self.ICON) :]
