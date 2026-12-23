@@ -30,3 +30,4 @@
 /core/strava_adapter.py   @solorisx
 /core/premium.py          @solorisx
 /core/tasks.py            @solorisx
+/core/account_deletion.py @solorisx

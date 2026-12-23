@@ -270,7 +270,11 @@ class LogPrivacyTests(TestCase):
         self.make_token()
         self.client.force_login(self.user)
         user_id = self.user.id
-        with mock.patch("core.views.deauthorize_strava", side_effect=RuntimeError(f"{TYPED} {USERNAME}")):
+        error = RuntimeError(f"{TYPED} {USERNAME}")
+        with (
+            mock.patch("core.account_deletion.Client", side_effect=error),
+            mock.patch("core.views.clean_up_deleted_user"),
+        ):
             _, output = self.capture(
                 lambda: self.client.post(reverse("account_delete"), {"confirm": "DELETE"}),
             )
