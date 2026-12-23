@@ -934,3 +934,36 @@ test.describe("navigation", () => {
     }
   });
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the mark`, () => {
+    test.use({ theme });
+    // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+    test.beforeEach(({}, info) => test.skip(info.project.name !== "phone", "sets its own window size"));
+
+    test("is in the rail from 992 px, and below only at the foot of More", async ({ page }) => {
+      const src = theme === "dark" ? "/static/brand/mark-dark.svg" : "/static/brand/mark.svg";
+      const rail = nav(page).locator("img").filter({ visible: true });
+      const foot = page.locator("main img").filter({ visible: true });
+      await page.setViewportSize({ width: 992, height: 640 });
+      await page.goto("/app/more");
+      await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark)/);
+      await expect(rail).toHaveCount(1);
+      await expect(rail).toHaveAttribute("src", src);
+      await expect(rail).toHaveJSProperty("complete", true);
+      expect(await rail.evaluate((img: HTMLImageElement) => [img.naturalWidth > 0, img.width, img.height])).toEqual([true, 48, 48]);
+      await expect(nav(page).getByRole("img", { name: "Slopelog", exact: true })).toHaveCount(1);
+      const mark = (await rail.boundingBox())!;
+      expect(mark.y + mark.height).toBeLessThanOrEqual((await box(page, "nav ul")).y);
+      await expect(foot).toHaveCount(0);
+
+      await page.setViewportSize({ width: 991, height: 640 });
+      await expect(rail).toHaveCount(0);
+      expect((await box(page, "nav")).height).toBe(64);
+      await expect(foot).toHaveCount(1);
+      await expect(foot).toHaveAttribute("src", src);
+      await expect(foot).toHaveAttribute("alt", "");
+      await expect(page.locator("main > :last-child")).toHaveText("Slopelog");
+    });
+  });
+}

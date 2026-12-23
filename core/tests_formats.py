@@ -164,7 +164,7 @@ class FirstProfileVisitTests(TestCase):
 
         response = self.client.get(reverse("profile_management"))
 
-        self.assertContains(response, "Welcome to SlopeLog!")
+        self.assertContains(response, "Welcome to Slopelog!")
         self.assertContains(response, f'<a href="{reverse("home")}" class="btn btn-secondary">')
         self.assertContains(response, "Save Settings")
         self.assertNotContains(response, "Confirm &amp; Continue")

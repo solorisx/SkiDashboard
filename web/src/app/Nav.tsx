@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 
 import { t } from "../messages";
+import { Mark } from "./Mark";
 
 // A screen gets its place here in the change that builds it. `at`: the paths that belong to it
 const PLACES = [
@@ -33,6 +34,9 @@ export function Nav() {
       aria-label={t("nav.title")}
       className="fixed inset-x-0 bottom-0 z-10 h-[calc(4rem+env(safe-area-inset-bottom))] border-t border-border bg-bg-card pb-[env(safe-area-inset-bottom)] min-[992px]:top-0 min-[992px]:right-auto min-[992px]:h-auto min-[992px]:w-24 min-[992px]:border-t-0 min-[992px]:border-r min-[992px]:pt-4"
     >
+      <div className="hidden justify-center pb-3 min-[992px]:flex">
+        <Mark alt={t("app.name")} />
+      </div>
       <ul className="flex h-full min-[992px]:h-auto min-[992px]:flex-col">
         {PLACES.map(({ to, at, label, stroke, icon }) => (
           <li key={to} className="flex-1">

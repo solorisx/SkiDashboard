@@ -1,8 +1,8 @@
-// SlopeLog service worker. Deliberately minimal: it precaches only the offline
+// Slopelog service worker. Deliberately minimal: it precaches only the offline
 // page and icons. Navigations are network-only (offline.html on failure), so no
 // authenticated HTML or API response is ever stored. Everything else is left to
 // the browser.
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const CACHE_NAME = "slopelog-shell-" + CACHE_VERSION;
 const OFFLINE_URL = "/static/pwa/offline.html";
 const PRECACHE_URLS = [
