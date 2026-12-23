@@ -194,19 +194,31 @@ test.each(["constructor", "platter"])("a filter the area doesn't have (%s) is no
 });
 
 test.each([
-  ["?kind=gondola", t("area.nothingLeft")],
-  ["?kind=red&show=ridden", t("area.noneRidden")],
-  ["?kind=gondola&season=this&show=ridden", t("area.noneRiddenSeason")],
-])("an empty list on %s says why", async (search, text) => {
+  ["?kind=gondola", "Nothing left to ride under “Gondolas”."],
+  ["?kind=red&show=ridden", "Nothing ridden under “Red pistes” yet."],
+  ["?kind=gondola&season=this&show=ridden", "Nothing ridden under “Gondolas” this season."],
+])("an empty list on %s names the filter", async (search, text) => {
   show({}, `/areas/3${search}`);
   await loaded();
   expect(await screen.findByText(text)).toBeDefined();
   expect(listed()).toEqual([]);
 });
 
-test("a filtered list with nothing left this season says so", async () => {
-  show({ season: json(ridden({ 4: "2026-01-01" })) }, "/areas/3?season=this&kind=gondola");
-  expect(await screen.findByText(t("area.nothingLeftSeason"))).toBeDefined();
+test.each([
+  ["lifts", "Nothing left to ride under “Lifts” this season."],
+  ["gondola", "Nothing left to ride under “Gondolas” this season."],
+])("nothing left this season under %s", async (kind, text) => {
+  const all5 = ridden({ 1: "2026-01-01", 2: "2026-01-01", 3: "2026-01-01", 4: "2026-01-01", 5: "2026-01-01" });
+  show({ season: json(all5) }, `/areas/3?season=this&kind=${kind}`);
+  expect(await screen.findByText(text)).toBeDefined();
+});
+
+test.each([
+  ["", t("area.noneRidden")],
+  ["&season=this", t("area.noneRiddenSeason")],
+])("without a filter an empty list speaks of the area (%o)", async (season, text) => {
+  show({ all: json(ridden()), season: json(ridden()) }, `/areas/3?show=ridden${season}`);
+  expect(await screen.findByText(text)).toBeDefined();
 });
 
 test("with nothing ridden the list of it is empty", async () => {
@@ -287,6 +299,25 @@ test("a choice builds on the address shown, not on an earlier choice", async () 
   await vi.waitFor(() => expect(router.state.location.search).toBe("?kind=gondola&show=ridden"));
 });
 
+const announced = () => document.querySelector("[data-count]")?.textContent;
+
+test("another area starts without the choice made on the one before", async () => {
+  const { router } = show();
+  await loaded();
+  filter("lifts");
+  await vi.waitFor(() => expect(announced()).toBe("3 left to ride, all time"));
+  await act(() => router.navigate("/areas/4?kind=lifts"));
+  await loaded();
+  await settle();
+  expect(announced()).toBe("");
+});
+
+test("with all time on the plan there is no word about it", async () => {
+  show();
+  await loaded();
+  expect(screen.queryByText(t("area.planLimit"))).toBeNull();
+});
+
 test("the focus stays on the filter after a change", async () => {
   show();
   await loaded();
@@ -298,8 +329,8 @@ test("the focus stays on the filter after a change", async () => {
 
 test.each(["map", "all"] as const)("an area the app doesn't cover (404 of %s) leads to the current app", async (what) => {
   show({ [what]: () => error(404) });
-  const heading = await screen.findByRole("heading", { level: 1, name: t("area.notCovered") });
-  expect(heading).toBeDefined();
+  expect(await screen.findByRole("heading", { level: 1, name: t("area.title") })).toBeDefined();
+  expect(screen.getByText(t("area.notCovered"))).toBeDefined();
   expect(screen.getByRole("link", { name: t("area.oldPage") }).getAttribute("href")).toBe("/activities/skiarea/3/");
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -366,6 +397,7 @@ test.each(["/areas/3", "/areas/3?season=this"])("a plan without all time gets th
   await loaded();
   await vi.waitFor(() => expect(titles()[0]).toBe("1 of 5 lifts ridden this season"));
   expect(screen.queryByRole("button", { name: t("areas.thisSeason") })).toBeNull();
+  expect(screen.getByRole("heading", { level: 1 }).nextElementSibling?.textContent).toBe(t("area.planLimit"));
   press("Ridden 1");
   await vi.waitFor(() => expect(rows()).toEqual(["Chair 10"]));
 });

@@ -247,7 +247,7 @@ for (const theme of ["light", "dark"] as const) {
     test("area-large", async ({ page, checkScreen }) => {
       await mockLargeArea(page);
       await page.goto("/app/areas/1");
-      await expect(page.getByRole("button", { name: "Left 533" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Left 533", exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await checkScreen("area-large");
     });
@@ -270,13 +270,33 @@ test("a large area answers a filter at once, and its controls stay at the top", 
   console.log(`filter changes, ms: ${took.join(" ")}`);
   await page.evaluate(() => window.scrollTo(0, 3000));
   await expect(select).toBeInViewport();
-  await expect(page.getByRole("button", { name: "Ridden 267" })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Ridden 267", exact: true })).toBeInViewport();
   // From there another choice starts at its top, and the focus stays
   await select.focus();
   await select.selectOption("pistes");
   await expect(page.getByRole("heading", { level: 3 }).first()).toBeInViewport();
   await expect(select).toBeFocused();
 });
+
+// Three-digit counts with no filter, small ones with some
+for (const width of [320, 360, 390]) {
+  test(`at ${width} px the controls of the list keep their rows at any filter`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 640 });
+    await mockLargeArea(page);
+    await page.goto("/app/areas/1");
+    await expect(page.locator("[data-row]").first()).toBeVisible();
+    const select = page.getByRole("combobox", { name: "Show" });
+    const heights = new Set<number>();
+    for (const kind of await select.locator("option").evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value))) {
+      await select.selectOption(kind);
+      await expect(page).toHaveURL(kind ? new RegExp(`kind=${kind}$`) : /\/areas\/1$/);
+      heights.add((await box(page, "main div:has(> label > select)")).height);
+    }
+    expect([...heights]).toHaveLength(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
 
 test("the figures of each area equal its row in the list, for all time and this season", async ({ page }) => {
   for (const query of ["", "?season=this"]) {

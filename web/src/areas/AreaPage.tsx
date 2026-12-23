@@ -6,7 +6,7 @@ import { allRiddenQuery, areaMapQuery, seasonRiddenQuery } from "../api/areas";
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { Failed, Heading, link, Loading, message, Page } from "../app/ui";
+import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
@@ -172,6 +172,21 @@ function pick(lines: Line[], scheme: Scheme, show: Show, kind: string | null) {
   return { present, kinds, picked, left, ridden, allRidden, shown, rows: shown === "left" ? left : ridden };
 }
 
+/**
+ * "Left 12" or "Ridden 3" in the room of the largest count the area can show: a filter then changes no width, and the
+ * controls keep their rows. The room is a hidden pseudo-element, so no screen reader hears it.
+ */
+function Count({ show, count, most }: { show: Show; count: number; most: number }) {
+  return (
+    <span
+      data-widest={t(`area.${show}`, { count: most })}
+      className="inline-grid tabular-nums *:[grid-area:1/1] after:invisible after:content-[attr(data-widest)] after:[grid-area:1/1]"
+    >
+      <span>{t(`area.${show}`, { count })}</span>
+    </span>
+  );
+}
+
 /** What is left or ridden, by name. */
 function List({
   lines,
@@ -190,6 +205,13 @@ function List({
 }) {
   const { present, kinds, picked, left, ridden, allRidden, shown, rows } = pick(lines, scheme, show, kind);
   const empty = shown === "left" ? "area.nothingLeft" : "area.noneRidden";
+  const filter =
+    picked === "lifts" || picked === "pistes" ? t(`area.kind.${picked}`) : picked && t(`group.${picked as (typeof GROUPS)[number]}`);
+  // Under a filter the sentence is about what the filter shows, not about the area
+  const emptyText = () => {
+    const id = filter ? (`${empty}In` as const) : empty;
+    return t(thisSeason ? `${id}Season` : id, { filter });
+  };
   const options = (groups: readonly (typeof GROUPS)[number][]) =>
     groups
       .filter((group) => present.has(group))
@@ -212,14 +234,14 @@ function List({
       <div className="sticky top-0 z-[5] -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 bg-bg-page px-4 py-2">
         {allRidden ? (
           <h2 className="flex min-h-11 items-center gap-2 text-lg font-bold">
-            {t("area.ridden", { count: ridden.length })}
+            <Count show="ridden" count={ridden.length} most={lines.length} />
             <span className="rounded-sm bg-text-primary px-1.5 py-1 text-xs leading-none text-bg-card">{t("areas.allRidden")}</span>
           </h2>
         ) : (
           <div className="flex rounded-lg bg-bg-card ring-1 ring-border-strong">
             {(["left", "ridden"] as const).map((value) => (
               <button key={value} type="button" aria-pressed={value === shown} onClick={() => change("show", value)} className={choice}>
-                {t(`area.${value}`, { count: value === "left" ? left.length : ridden.length })}
+                <Count show={value} count={value === "left" ? left.length : ridden.length} most={lines.length} />
               </button>
             ))}
           </div>
@@ -239,7 +261,7 @@ function List({
           </select>
         </label>
       </div>
-      {!rows.length && <p className="pt-3 text-text-muted">{t(thisSeason ? `${empty}Season` : empty)}</p>}
+      {!rows.length && <p className="pt-3 text-text-muted">{emptyText()}</p>}
       {GROUPS.map((group) => {
         const of = rows.filter((line) => groupOf(line, scheme) === group);
         return of.length ? <Group key={group} title={t(`group.${group}`)} lines={of} scheme={scheme} thisSeason={thisSeason} /> : null;
@@ -259,12 +281,15 @@ function announcement(lines: Line[], scheme: Scheme, thisSeason: boolean, show: 
 function NotCovered({ id }: { id: number }) {
   return (
     <Page>
-      <Heading title={t("area.notCovered")} className={message}>
-        {t("area.notCovered")}
+      <Heading title={t("area.title")} className="text-2xl font-bold">
+        {t("area.title")}
       </Heading>
-      <a className={link} href={`/activities/skiarea/${id}/`}>
-        {t("area.oldPage")}
-      </a>
+      <div className="pt-4">
+        <p>{t("area.notCovered")}</p>
+        <a className={link} href={`/activities/skiarea/${id}/`}>
+          {t("area.oldPage")}
+        </a>
+      </div>
     </Page>
   );
 }
@@ -336,6 +361,8 @@ function AreaView({ id }: { id: number }) {
       <Heading title={map.data.name} className="text-2xl leading-tight font-extrabold tracking-tight">
         {map.data.name}
       </Heading>
+      {/* The Day page counts all time: without this the numbers here would seem wrong */}
+      {limited && <p className="pt-1 text-sm text-text-muted">{t("area.planLimit")}</p>}
       {!limited && (
         <div className="flex pt-3">
           <SeasonSwitch thisSeason={asked} onChange={(value) => choose("season", value ? "this" : "")} />
