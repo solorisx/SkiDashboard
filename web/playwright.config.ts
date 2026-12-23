@@ -17,7 +17,8 @@ export default defineConfig({
     timezoneId: "Europe/Zurich",
     serviceWorkers: "block",
     reducedMotion: "reduce",
-    launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] },
+    // No subpixel text: its coloured fringe beside a line of text is painted in some runs and not in others
+    launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost", "--disable-lcd-antialiasing"] },
     trace: "off",
   },
   projects: [
