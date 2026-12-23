@@ -562,6 +562,34 @@ class Next(AreasTestCase):
         self.assertEqual((found["on_pass"], self.listed()), (True, ["Now"]))
         self.assertEqual(found["upcoming"], {"name": "Later", "valid_from": "2026-01-11"})
 
+    def test_on_a_pass_day_only_the_areas_of_the_pass_are_listed(self):
+        ride(self.user, self.area("Visited"), [])
+        make_pass(self.user, skiarea=self.area("Owned"))
+        self.assertEqual(self.listed(), ["Owned"])
+
+    def test_a_pass_on_its_first_day_is_not_upcoming(self):
+        make_pass(self.user, DAY, skiarea=self.area())
+        self.assertIsNone(self.next()["upcoming"])
+
+    def test_a_pass_without_area_and_network(self):
+        make_pass(self.user)
+        make_pass(self.user, DAY + ONE)
+        self.assertEqual(self.next(), {"on_pass": False, "areas": [], "upcoming": None, "unmapped": 0})
+        make_pass(self.user, DAY + 2 * ONE, skiarea=self.area())
+        self.assertEqual(self.next()["upcoming"], {"name": "Alp", "valid_from": "2026-01-12"})
+
+    def test_no_days_in_a_membership_means_no_limit(self):
+        area = self.area()
+        make_pass(self.user, skiarea_network=self.network("Net", area, max_days=0))
+        self.assertEqual(self.next()["areas"][0]["passes"], [{"name": "Net", "max_days": None}])
+        # Joined with a limited pass of the same name, no limit still counts
+        SkiAreaNetworkMember.objects.filter(member=area).update(max_days=4)
+        make_pass(self.user, skiarea=area)
+        SkiArea.objects.filter(pk=area.pk).update(name="Net")
+        self.assertEqual(self.next()["areas"][0]["passes"], [{"name": "Net", "max_days": None}])
+        SkiAreaNetworkMember.objects.filter(member=area).update(max_days=0)
+        self.assertEqual(self.next()["areas"][0]["passes"], [{"name": "Net", "max_days": None}])
+
     def test_nothing_at_all(self):
         self.assertEqual(self.next(), {"on_pass": False, "areas": [], "upcoming": None, "unmapped": 0})
 

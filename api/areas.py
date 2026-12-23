@@ -323,11 +323,11 @@ def _pass_name(season_pass):
 
 
 def _limit(season_pass, area_id):
-    """The days the pass allows in the area, or None without a limit under a year."""
+    """The days the pass allows in the area, or None without a limit under a year. 0 means no limit."""
     if season_pass.skiarea_id is not None:
         return None
     days = next(m.max_days for m in season_pass.skiarea_network.members.all() if m.member_id == area_id)
-    return days if days < 365 else None
+    return days if 0 < days < 365 else None
 
 
 def _covered_on(passes, day):
@@ -360,6 +360,7 @@ def areas_next(request, date: datetime.date, season: str = ""):
     passes = list(
         request.scope.mine(SeasonPass)
         .filter(valid_until__gte=date)
+        .exclude(skiarea=None, skiarea_network=None)  # covers nothing
         .select_related("skiarea", "skiarea_network")
         .prefetch_related("skiarea_network__members")
     )
