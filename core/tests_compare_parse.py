@@ -579,7 +579,12 @@ class StravaCacheTests(CompareParseTestCase):
     def test_other_sports_are_skipped(self):
         self.write(kind="Run")
         row, _ = self.row()
-        self.assertEqual((row["status"], row["reason"]), ("skipped", "not_alpine_ski"))
+        self.assertEqual((row["status"], row["reason"]), ("skipped", "not_ski_or_snowboard"))
+
+    def test_a_snowboard_day_is_compared(self):
+        self.write(kind="Snowboard")
+        row, _ = self.row()
+        self.assertEqual((row["status"], row["reason"], row["track"]), ("ok", "", "strava_cache"))
 
     def test_manually_modified_stays_skipped(self):
         self.write()

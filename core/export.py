@@ -26,6 +26,7 @@ from activities.models import (
     Trip,
     UploadedFile,
 )
+from activities.sport_types import plain_type
 from cost.models import SeasonPass, TicketPrice
 
 from .models import UserProfile
@@ -108,7 +109,7 @@ def _activity(activity):
     return {
         "id": activity.pk,
         "name": activity.name,
-        "type": activity.type,
+        "type": plain_type(activity.type),
         "start_time": _time(activity.start_time),
         "timezone": activity.timezone,
         **_summary(activity),

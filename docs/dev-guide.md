@@ -320,7 +320,7 @@ python3 manage.py compare_parse <output> [--user ID] [--since YYYY-MM-DD] [--sou
 - The reference is what is stored now or, with `--baseline`, the new figures of an earlier run.
 - A day can be re-run from a stored file or, for a Strava day, from `DIR/<strava_id>.json` (`--strava-cache`), which
   goes through the Strava import path and wins over an attached file (`track` = `strava_cache`).
-  Cached days that are not alpine skiing are `skipped` / `not_alpine_ski`. A Strava day with neither is `skipped` /
+  Cached days that are neither ski nor snowboard are `skipped` / `not_ski_or_snowboard`. A Strava day with neither is `skipped` /
   `strava_no_local_track`. Manually modified days are skipped too.
 - `fetch_strava_tracks DIR --user ID [--after YYYY-MM-DD] [--wait]` writes that cache and is the only step that goes
   online (read requests only). It skips files it already has. At the rate limit it stops, or sleeps with `--wait`.

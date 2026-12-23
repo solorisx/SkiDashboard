@@ -152,6 +152,12 @@ class ExportContentTests(TestCase):
         self.assertEqual(data["format"], 1)
         self.assertEqual({a["id"] for a in data["activities"]}, {self.activity.pk, old.pk, no_track.pk})
 
+    def test_type_is_plain(self):
+        for stored, exported in (("root='Snowboard'", "Snowboard"), (None, None)):
+            with self.subTest(stored=stored):
+                Activity.objects.filter(pk=self.activity.pk).update(type=stored)
+                self.assertEqual(self.data()["activities"][0]["type"], exported)
+
     def test_keys_are_exact(self):
         data = self.data()
         activity = data["activities"][0]

@@ -251,6 +251,22 @@ class LiftRideTests(RecordingGapTestCase):
 
         self.assertEqual(self.rides(), [["Alpha Gondola"], ["Alpha Gondola"]])
 
+    def test_gap_beside_a_part_that_is_a_climb_is_not_matched_across(self):
+        away = move("alpha_bottom", "foxtrot_bottom")
+        back = move("foxtrot_bottom", "alpha_bottom", speed=WALK_SPEED)
+        cases = {
+            # The part before the gap is a climb
+            "climb before": (*ALPHA_DOWN, away, pause(), back, gap(600), *ALPHA_DOWN),
+            # The part after the gap is a climb
+            "climb after": (*ALPHA_DOWN, gap(600), move("alpha_top", "echo_top"), pause(), run("Echo Run")),
+        }
+        for name, legs in cases.items():
+            with self.subTest(name):
+                Activity.objects.all().delete()
+                self.parse(lift("Alpha Gondola"), *legs)
+
+                self.assertEqual(self.rides(), [["Alpha Gondola"], []])
+
     def test_parts_before_the_first_lap_do_not_take_the_nearest_lift(self):
         self.parse(
             move("foxtrot_bottom", "bravo_bottom"),

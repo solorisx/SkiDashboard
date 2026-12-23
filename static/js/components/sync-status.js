@@ -13,7 +13,7 @@
         not_connected: 'Strava is not connected',
         strava_error: 'Strava did not answer, please try again later',
     };
-    const SKIPPED = { not_ski: 'not ski activities', deleted: 'deleted by you', already_imported: 'already imported' };
+    const SKIPPED = { not_ski: 'not ski or snowboard', deleted: 'deleted by you', already_imported: 'already imported' };
 
     const line = root.querySelector('[data-sync-line]');
     const spinner = root.querySelector('[data-sync-spinner]');
