@@ -3,6 +3,8 @@ import { defineConfig } from "@playwright/test";
 import { E2E_NOW } from "./scripts/e2e-fixture";
 
 process.env.DEMO_PASSWORD ??= randomUUID();
+// Read by the browser: see the file
+process.env.FONTCONFIG_FILE = `${import.meta.dirname}/scripts/e2e-fonts.conf`;
 
 export default defineConfig({
   testDir: "e2e",
@@ -17,8 +19,7 @@ export default defineConfig({
     timezoneId: "Europe/Zurich",
     serviceWorkers: "block",
     reducedMotion: "reduce",
-    // No subpixel text: its coloured fringe beside a line of text is painted in some runs and not in others
-    launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost", "--disable-lcd-antialiasing"] },
+    launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] },
     trace: "off",
   },
   projects: [
