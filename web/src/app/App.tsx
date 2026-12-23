@@ -5,6 +5,7 @@ import { Outlet, ScrollRestoration } from "react-router";
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { t } from "../messages";
+import { Nav } from "./Nav";
 import { action, Heading, Loading, message } from "./ui";
 
 /** Loads the user once, applies the theme, then shows the screen. */
@@ -21,7 +22,11 @@ export function App() {
     return (
       <>
         <ScrollRestoration />
-        <Outlet />
+        <Nav />
+        {/* Room for the bar or the rail */}
+        <div className="pb-[calc(4rem+env(safe-area-inset-bottom))] min-[992px]:pb-0 min-[992px]:pl-24">
+          <Outlet />
+        </div>
       </>
     );
   }

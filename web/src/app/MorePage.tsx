@@ -1,0 +1,43 @@
+import { t } from "../messages";
+import { Heading, Page } from "./ui";
+
+// Screens the client doesn't have yet. A line goes when its screen is built
+const CURRENT_APP = [
+  { href: "/activities/ski-area-completeness/all/", label: t("more.areas") },
+  { href: "/cost/", label: t("more.passes") },
+  { href: "/trips/", label: t("more.trips") },
+  { href: "/activities/upload/", label: t("more.import") },
+  { href: "/accounts/profile/", label: t("more.settings") },
+  { href: "/home/", label: t("more.home") },
+];
+
+const row =
+  "flex min-h-14 items-center px-4 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
+
+export function MorePage() {
+  return (
+    <Page>
+      <Heading title={t("nav.more")} className="pb-3 text-2xl font-bold">
+        {t("nav.more")}
+      </Heading>
+      <h2 className="pt-3 font-semibold text-text-secondary">{t("more.currentApp")}</h2>
+      <p className="pb-2 text-sm text-text-muted">{t("more.currentAppText")}</p>
+      <ul className="rounded-xl border border-border bg-bg-card">
+        {CURRENT_APP.map(({ href, label }) => (
+          <li key={href} className="border-b border-border last:border-0">
+            <a className={row} href={href}>
+              {label}
+            </a>
+          </li>
+        ))}
+      </ul>
+      <ul className="mt-6 rounded-xl border border-border bg-bg-card">
+        <li>
+          <a className={row} href="/accounts/logout/">
+            {t("more.signOut")}
+          </a>
+        </li>
+      </ul>
+    </Page>
+  );
+}
