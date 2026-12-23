@@ -1,7 +1,7 @@
 """The days API over HTTP, on parsed synthetic ski days."""
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, MultiPolygon
@@ -19,6 +19,7 @@ from cost.models import SeasonPass
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
 
 from .support import make_activity, make_area, make_lap
+from .test_areas import make_covered_area, make_lift, make_piste, ride
 
 
 class DaysTestCase(TestCase):
@@ -449,3 +450,97 @@ class Queries(DaysTestCase):
             LiftRide.objects.create(lap=lift_ride.lap, aerialway=lifts[n % len(lifts)], timestamp=lift_ride.timestamp)
             PisteRide.objects.create(lap=lift_ride.lap, piste=pistes[n % len(pistes)], timestamp=lift_ride.timestamp)
         self.assertEqual([self.queries(url) for url in urls], few)
+
+
+class LineDays(DaysTestCase):
+    """``GET /days`` of one lift or piste."""
+
+    def setUp(self):
+        super().setUp()
+        self.area = make_covered_area("Lines")
+        self.other = User.objects.create_user("other")
+        self.days = 0
+
+    def day_on(self, *lines, start=None, user=None, **fields):
+        """A day with one ride per line, on a date of its own unless ``start`` says otherwise."""
+        self.days += 1
+        return ride(
+            user or self.user, self.area, lines, start or on(2026, 1, 1) + timedelta(days=self.days), **fields
+        ).pk
+
+    def way(self, name="Blue", difficulty="easy", kind="downhill", **fields):
+        piste = make_piste(self.area, kind)
+        Piste.objects.filter(pk=piste.pk).update(name=name, piste_difficulty=difficulty, **fields)
+        return piste
+
+    def ids(self, **params):
+        data = self.get("/days", **params)
+        self.assertEqual(data["count"], len(data["items"]))
+        return [row["id"] for row in data["items"]]
+
+    def test_a_lift(self):
+        lift, another = make_lift(self.area), make_lift(self.area)
+        thrice = self.day_on(lift, lift, lift)
+        self.day_on(another)
+        self.day_on(lift, user=self.other)
+        before = self.day_on(lift, start=on(2024, 2, 1))
+        elsewhere = self.day_on(lift)
+        Activity.objects.filter(pk=elsewhere).update(ski_area=make_area("Away"))
+
+        self.assertEqual(self.ids(lift_id=lift.pk), [elsewhere, thrice, before])
+        self.assertEqual(self.ids(lift_id=lift.pk, season="2025-2026"), [elsewhere, thrice])
+        self.assertEqual(self.ids(lift_id=lift.pk, area_id=self.area.pk), [thrice, before])
+        self.assertEqual(self.ids(lift_id=lift.pk, season="2025-2026", area_id=self.area.pk), [thrice])
+        pages = [self.get("/days", lift_id=lift.pk, page=page, page_size=2) for page in (1, 2)]
+        self.assertEqual([page["count"] for page in pages], [3, 3])
+        self.assertEqual([[row["id"] for row in page["items"]] for page in pages], [[elsewhere, thrice], [before]])
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_under_a_plan_limit_only_this_season(self):
+        lift = make_lift(self.area)
+        self.day_on(lift, start=on(2024, 2, 1))
+        now = self.day_on(lift, start=datetime.now(timezone.utc))
+        self.assertEqual(self.ids(lift_id=lift.pk), [now])
+
+    def test_a_piste_by_any_of_its_ways(self):
+        first, second = self.way(), self.way()
+        link = self.way(kind="connection")
+        red = self.way("Red", "intermediate")
+        on_first = self.day_on(first, first)
+        on_second = self.day_on(second)
+        self.day_on(link)
+        self.day_on(red)
+        self.day_on(first, user=self.other)
+        both = self.day_on(first, second, link)
+
+        for way in (first, second, link):
+            self.assertEqual(self.ids(piste_id=way.pk), [both, on_second, on_first])
+        self.assertEqual(self.ids(piste_id=first.pk, lift_id=make_lift(self.area).pk), [])
+
+    def test_only_counted_rides_on_a_piste(self):
+        counted = self.way()
+        day = self.day_on(counted)
+        for fields in ({"length": 100}, {"piste_grooming": "backcountry"}):
+            self.day_on(self.way(**fields))
+        self.assertEqual(self.ids(piste_id=counted.pk), [day])
+        freeride = self.way("Wild", "freeride")
+        self.day_on(freeride)
+        self.assertEqual(self.ids(piste_id=freeride.pk), [])
+
+    def test_unknown_ids(self):
+        self.day_on(make_lift(self.area), self.way())
+        for name in ("lift_id", "piste_id"):
+            for value in (0, -1, 10**9, 10**30):
+                with self.subTest(name=name, value=value):
+                    self.assertEqual(self.ids(**{name: value}), [])
+            self.get("/days", 422, **{name: "x"})
+
+    def test_queries_do_not_grow_with_the_days(self):
+        lift, piste = make_lift(self.area), self.way()
+        self.day_on(lift, piste)
+        urls = [f"/days?lift_id={lift.pk}", f"/days?piste_id={piste.pk}"]
+        one = [self.queries(url) for url in urls]
+        for _ in range(49):
+            self.day_on(lift, piste)
+        self.assertEqual(self.get("/days", piste_id=piste.pk)["count"], 50)
+        self.assertEqual([self.queries(url) for url in urls], one)

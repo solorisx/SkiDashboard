@@ -6,6 +6,7 @@ import { expect, test } from "../scripts/e2e-fixture";
 // `map`: the screen has a map; the picture waits until it is drawn
 // `day`: the row of the list to tap, by its date, as the ids differ between databases
 // `row`: the row of the list of areas to tap
+// `line`: then the ridden lift or piste to tap
 // `mock`: an answer of the API that the seeded account doesn't have
 // `totals`: the same for the totals above the list of areas
 type Screen = {
@@ -14,6 +15,7 @@ type Screen = {
   ready: string;
   day?: string;
   row?: RegExp;
+  line?: RegExp;
   map?: boolean;
   mock?: { url: string; status?: number; json: unknown };
   totals?: unknown;
@@ -215,6 +217,8 @@ const SCREENS: Screen[] = [
     totals: passTotals,
   },
   { name: "area", path: "/app/areas", row: /^Fictive Peak/, ready: "lifts ridden" },
+  { name: "line-lift", path: "/app/areas", row: /^Fictive Peak/, line: /^Alpha Gondola/, ready: "rides on 4 days" },
+  { name: "line-piste", path: "/app/areas", row: /^Fictive Peak/, line: /^Bravo Red/, ready: "First ridden" },
   { name: "area-all-ridden", path: "/app/areas", row: /^Fictive Far/, ready: "All ridden" },
   { name: "area-not-covered", path: "/app/areas/999999", ready: "Slopelog has no lifts and pistes of this area here." },
   {
@@ -261,7 +265,7 @@ const SCREENS: Screen[] = [
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
-    for (const { name, path, ready, day, row, map, mock, totals } of SCREENS) {
+    for (const { name, path, ready, day, row, line, map, mock, totals } of SCREENS) {
       if (!ready) throw new Error(`${name}: ready must not be empty`);
       test(name, async ({ page, checkScreen }) => {
         if (mock) await page.route(mock.url, (route) => route.fulfill({ status: mock.status ?? 200, json: mock.json }));
@@ -269,6 +273,11 @@ for (const theme of ["light", "dark"] as const) {
         await page.goto(path);
         if (day) await page.getByRole("link", { name: day }).click();
         if (row) await page.getByRole("link", { name: row }).click();
+        if (line) {
+          await page.getByRole("button", { name: /^Ridden/ }).click();
+          await page.getByRole("link", { name: line }).click();
+          await expect(page.locator("[data-figures]")).toBeVisible();
+        }
         await expect(page.getByRole("main")).toContainText(ready);
         if (map) await expect(page.locator("[data-ready]")).toBeVisible();
         await checkScreen(name);
@@ -312,6 +321,95 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+/** The days of one line: `count` in all, the first page of them. */
+const mockDays = async (page: Page, count: number) => {
+  const items = Array.from({ length: Math.min(count, 50) }, (_, i) => ({
+    ...deviceRows.items[0]!,
+    id: i + 1,
+    date: `2026-0${3 - Math.floor(i / 25)}-${String(25 - (i % 25)).padStart(2, "0")}`,
+    area: { id: 1, name: largeArea.name },
+  }));
+  await page.route("**/api/v1/days?*_id=*", (route) => route.fulfill({ json: { items, count } }));
+};
+
+const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+// Long names, an unnamed lift, never ridden, one day, 60 days; at 320 px and at the size of the project
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a line`, () => {
+    test.use({ theme });
+    for (const [name, path, step, days, figures] of [
+      ["line-long-60-days", "lifts/1", 1, 60, "2 rides on 60 days"],
+      ["line-unnamed-one-day", "lifts/5", 1, 1, "2 rides on 1 day"],
+      ["line-never-ridden", "lifts/14", 3, 0, "Not ridden yet"],
+      ["line-long-piste", "pistes/1", 1, 14, "on 14 days"],
+    ] as const) {
+      test(name, async ({ page, checkScreen }, info) => {
+        await mockLargeArea(page, step);
+        await mockDays(page, days);
+        await page.goto(`/app/areas/1/${path}`);
+        await expect(page.locator("[data-figures]")).toContainText(figures);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+        if (info.project.name === "phone") {
+          await page.setViewportSize({ width: 320, height: 640 });
+          expect(await overflow(page)).toBeLessThanOrEqual(0);
+          await checkScreen(`${name}-320`);
+        }
+      });
+    }
+  });
+}
+
+test("the page of each ridden line has the first day of its row, and as many days as its list", async ({ page }) => {
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+  await page.getByRole("button", { name: /^Ridden/ }).click();
+  const rows = page.locator("[data-row] a");
+  await expect(rows.first()).toContainText("First ridden");
+  const found = await rows.evaluateAll((all) => all.map((row) => ({ href: row.getAttribute("href")!, text: row.textContent! })));
+  expect(found.length).toBeGreaterThan(3);
+  for (const { href, text } of found) {
+    await page.goto(href);
+    const figures = page.locator("[data-figures]");
+    await expect(figures).toContainText(/First ridden \d+ \w+ \d{4}/);
+    await expect(figures).toContainText(text.match(/First ridden \d+ \w+ \d{4}/)![0]);
+    const days = page.locator('main li a[href^="/app/days/"]');
+    await expect(days.first()).toBeVisible();
+    const count = await days.count();
+    await expect(figures).toContainText(new RegExp(`on ${count} days?$`));
+  }
+});
+
+test("Back from a line returns to the list with its filters and place", async ({ page }) => {
+  await mockLargeArea(page);
+  await mockDays(page, 3);
+  await page.goto("/app/areas/1");
+  await page.getByRole("button", { name: /^Ridden/ }).click();
+  await page.getByRole("combobox", { name: "Show" }).selectOption("pistes");
+  await expect(page).toHaveURL(/kind=pistes/);
+  // The list follows the address
+  await expect(page.getByRole("heading", { level: 3 }).first()).toContainText("pistes");
+  const rows = page.locator("[data-row] a");
+  for (const row of await rows.all().then((all) => all.slice(0, 5))) {
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+  const row = rows.nth(40);
+  await row.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 100));
+  const before = await page.evaluate(() => window.scrollY);
+  const address = page.url();
+  await row.focus();
+  await row.press("Enter");
+  await expect(page.locator("[data-figures]")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.goBack();
+  await expect(page).toHaveURL(address);
+  await expect(page.getByRole("button", { name: /^Ridden/ })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+});
 
 test("a large area answers a filter at once, and its controls stay at the top", async ({ page }) => {
   await mockLargeArea(page);

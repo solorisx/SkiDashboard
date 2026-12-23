@@ -1,6 +1,7 @@
 """The name of the recording device as shown to the user. The stored value stays as it was imported."""
 
 import re
+import unicodedata
 
 NUMBER = r"\d+(?:\.\d+)*"
 # Software after "Garmin" that is no device
@@ -9,7 +10,11 @@ GARMIN_SOFTWARE = ("connect", "desktop", "basecamp", "international")
 
 def shown_device(name: str | None) -> str | None:
     """``name`` for display, or None when it names no device."""
-    name = " ".join((name or "").replace("_", " ").split())
+    # Control and format characters, such as the right-to-left marks, would reorder the text around the name
+    name = "".join(c for c in name or "" if c.isspace() or unicodedata.category(c) not in ("Cc", "Cf"))
+    # Other makers in FIT files come in lower case with a product number, as "suunto 34" or "wahoo_fitness 31"
+    maker = re.fullmatch(rf"([a-z][a-z0-9_]*)[ _]{NUMBER}", " ".join(name.split()))
+    name = " ".join(name.replace("_", " ").split())
     lower = name.lower()
     first, _, rest = name.partition(" ")
     if first.lower() == "garmin":
@@ -24,8 +29,9 @@ def shown_device(name: str | None) -> str | None:
         or re.fullmatch(rf"(?:strava|development)(?: {NUMBER})?", lower)
     ):
         return None
-    # Other makers in FIT files come in lower case with a product number, as "suunto 34"
-    if first.isalpha() and first.islower() and (not rest or re.fullmatch(NUMBER, rest)):
+    if maker:
+        return " ".join(maker[1].replace("_", " ").split()).capitalize()
+    if first.isalpha() and first.islower() and not rest:
         return first.capitalize()
     return name
 

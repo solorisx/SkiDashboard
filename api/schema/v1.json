@@ -182,6 +182,8 @@
               "/days/:id",
               "/areas",
               "/areas/:id",
+              "/areas/:id/lifts/:line",
+              "/areas/:id/pistes/:line",
               "/more",
               "*"
             ],
@@ -2092,7 +2094,7 @@
     },
     "/api/v1/days": {
       "get": {
-        "description": "Newest first. Without premium features only the current season is listed.",
+        "description": "Newest first. Without premium features only the current season is listed.\n\n``lift_id``: the days with a ride on the lift. ``piste_id``: the days with a counted ride on any way of the piste.",
         "operationId": "list_days",
         "parameters": [
           {
@@ -2119,6 +2121,38 @@
                 }
               ],
               "title": "Area Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lift_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lift Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "piste_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Piste Id"
             }
           },
           {

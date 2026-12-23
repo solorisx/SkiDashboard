@@ -1,6 +1,7 @@
 import type { RouteObject } from "react-router";
 
 import { AreaPage } from "../areas/AreaPage";
+import { LinePage } from "../areas/LinePage";
 import { AreasPage } from "../areas/AreasPage";
 import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
@@ -16,6 +17,8 @@ export const routes: RouteObject[] = [
       { path: "days/:id", element: <DayPage /> },
       { path: "areas", element: <AreasPage /> },
       { path: "areas/:id", element: <AreaPage /> },
+      { path: "areas/:id/lifts/:line", element: <LinePage kind="lift" /> },
+      { path: "areas/:id/pistes/:line", element: <LinePage kind="piste" /> },
       { path: "more", element: <MorePage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
