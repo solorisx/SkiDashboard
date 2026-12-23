@@ -3,7 +3,8 @@ from datetime import timezone as dt_timezone
 from unittest import mock
 
 from django.contrib.auth.models import User
-from django.test import TestCase, override_settings
+from django.core.cache import cache
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from activities.models import Activity, LiftRide
@@ -15,13 +16,18 @@ from activities.utils.seasons import (
     parse_season_string,
 )
 from core.models import UserProfile
-from core.premium import grant_premium
+from core.premium import grant_premium, is_valid_season_label
 from osm.models import Aerialway, SkiArea, Way
 
 TODAY = date(2026, 2, 15)  # season 2025-2026 (default 1 July start)
 CURRENT = "2025-2026"
 PAST = "2024-2025"
 AJAX = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
+ARABIC_INDIC = "\u0662\u0660\u0662\u0664-\u0662\u0660\u0662\u0665"  # 2024-2025 in Arabic-Indic digits
+# As they appear in a URL path (%0A is a trailing newline)
+BAD_LABELS = ("0000-0001", "0001-0002", "0999-1000", "2024-2025%0A", ARABIC_INDIC)
+MALFORMED_LABELS = ("abc", "2025", "2025-2027", "2026-2025", *BAD_LABELS)
+BOUNDARY_LABELS = ("1000-1001", "9998-9999")
 
 
 @override_settings(PREMIUM_ENABLED=True)
@@ -65,6 +71,21 @@ class SeasonAccessBase(TestCase):
             "piste_insights": ("/activities/piste-insights/", lambda s: f"/activities/piste-insights/{s}/"),
             "liftrides": ("/activities/liftrides", lambda s: f"/activities/liftrides/{s}"),
         }
+
+    def season_urls(self, season):
+        """Every page that takes a season label in its path (the share image is premium only and listed apart)."""
+        area = self.area.id
+        return [build(season) for _, build in self.routes().values()] + [
+            f"/activities/ski-area-completeness/all/{season}/",
+            f"/activities/ski-area-piste-completeness/all/{season}/",
+            f"/activities/ski-area-completeness/{area}/{season}/",
+            f"/activities/ski-area-piste-completeness/{area}/{season}/",
+            f"/activities/skiarea/{area}/{season}",
+        ]
+
+    def share_image(self, season):
+        cache.clear()  # the image is rate limited; a 429 would hide the result
+        return self.client.get(f"/activities/insights/{season}/share-image/")
 
 
 class FreeUserSeasonTests(SeasonAccessBase):
@@ -176,10 +197,17 @@ class FreeUserSeasonTests(SeasonAccessBase):
                 self.assertRedirects(resp, reverse("lift_ride_list"), fetch_redirect_response=False)
 
     def test_malformed_season_is_404(self):
-        for season in ("abc", "2025", "2025-2027", "2026-2025"):
-            for _, build in self.routes().values():
-                with self.subTest(season=season, url=build(season)):
-                    self.assertEqual(self.client.get(build(season)).status_code, 404)
+        for season in MALFORMED_LABELS:
+            for url in self.season_urls(season):
+                with self.subTest(url=url):
+                    self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_boundary_seasons_are_valid_but_outside_the_free_plan(self):
+        for season in BOUNDARY_LABELS:
+            for url in self.season_urls(season):
+                with self.subTest(url=url):
+                    resp = self.client.get(url)
+                    self.assertRedirects(resp, reverse("premium_info"), fetch_redirect_response=False)
 
     def test_season_stats_api(self):
         self.assertEqual(self.client.get("/api/season-stats/", **AJAX).status_code, 200)
@@ -260,10 +288,32 @@ class PremiumUserSeasonTests(SeasonAccessBase):
         self.assertEqual(self.client.get("/activities/liftrides/2025/").status_code, 200)
 
     def test_malformed_season_is_404(self):
-        for season in ("abc", "2025", "2025-2027", "2026-2025"):
-            for _, build in self.routes().values():
-                with self.subTest(season=season, url=build(season)):
-                    self.assertEqual(self.client.get(build(season)).status_code, 404)
+        for season in MALFORMED_LABELS:
+            for url in self.season_urls(season):
+                with self.subTest(url=url):
+                    self.assertEqual(self.client.get(url).status_code, 404)
+            with self.subTest(share_image=season):
+                self.assertEqual(self.share_image(season).status_code, 404)
+
+    def test_boundary_seasons_work(self):
+        for month, day in ((7, 1), (1, 1), (12, 31)):
+            for tz in ("Pacific/Kiritimati", "America/Los_Angeles"):
+                UserProfile.objects.filter(user=self.premium).update(
+                    season_start_month=month, season_start_day=day, timezone=tz
+                )
+                for season in BOUNDARY_LABELS:
+                    for url in self.season_urls(season):
+                        with self.subTest(start=(month, day), tz=tz, url=url):
+                            self.assertEqual(self.client.get(url).status_code, 200)
+                    with self.subTest(start=(month, day), tz=tz, share_image=season):
+                        self.assertEqual(self.share_image(season).status_code, 200)
+
+    def test_refresh_apis_reject_malformed_season(self):
+        for name in ("reload_ski_area_completeness", "reload_ski_area_piste_completeness"):
+            url = reverse(name, args=[self.area.id])
+            for season in ("0000-0001", "2024-2025\n", ARABIC_INDIC):
+                with self.subTest(name=name, season=season):
+                    self.assertEqual(self.client.get(url, {"season": season}, **AJAX).status_code, 400)
 
     def test_apis_allow_past_season(self):
         self.assertEqual(self.client.get("/api/season-stats/?season=previous", **AJAX).status_code, 200)
@@ -313,7 +363,7 @@ class ActivityListSeasonTests(SeasonAccessBase):
 
     def test_free_malformed_season_falls_back_to_current_season(self):
         self.login(self.free)
-        for bad in ("abc", "2025", "2026-2025", "2025-2027", "1-2-3"):
+        for bad in ("abc", "2025", "2026-2025", "2025-2027", "1-2-3", "0000-0001", "2024-2025\n", ARABIC_INDIC):
             with self.subTest(season=bad):
                 resp = self.client.get(self.url, {"season": bad})
                 self.assertEqual(resp.status_code, 200)
@@ -402,6 +452,31 @@ class ActivityListSeasonTests(SeasonAccessBase):
         self.login(self.premium)
         resp = self.client.get(self.url, {"group_by": "ski_area"})
         self.assertEqual(resp.context["total_activities"], 3)
+
+
+class SeasonLabelTests(SimpleTestCase):
+    def test_is_valid_season_label(self):
+        cases = {
+            "1000-1001": True,
+            "2024-2025": True,
+            "9998-9999": True,
+            "0000-0001": False,
+            "0001-0002": False,
+            "0999-1000": False,
+            "2024-2025\n": False,
+            "\n2024-2025": False,
+            "2024-2025 ": False,
+            ARABIC_INDIC: False,
+            "2023-2025": False,
+            "2025-2024": False,
+            "2024-2024": False,
+            "9999-10000": False,
+            "": False,
+            None: False,
+        }
+        for label, expected in cases.items():
+            with self.subTest(label=label):
+                self.assertIs(is_valid_season_label(label), expected)
 
 
 class SeasonStartClampTests(TestCase):
