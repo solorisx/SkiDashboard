@@ -5,7 +5,8 @@ from itertools import count
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, Point
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, TransactionTestCase
 
 from activities import days
 from activities.models import LiftRide, PisteRide
@@ -30,10 +31,10 @@ def make_lift(name="Chair", kind="chair_lift", points=((7.0, 46.0), (7.0, 46.01)
     return Aerialway.objects.create(way=way, aerialway=kind, name=name, aerialway_duration=5)
 
 
-def make_piste(name=None, ref=None, difficulty="easy", kind="downhill", length=500, grooming=None, north=0):
-    """A short piste, ``north`` degrees of latitude (about 111 km each) from the others."""
+def make_piste(name=None, ref=None, difficulty="easy", kind="downhill", length=500, grooming=None, north=0, line=None):
+    """A short piste, ``north`` degrees of latitude (about 111 km each) from the others; ``line`` replaces it."""
     way = Way.objects.create(osm_id=next(_ids))
-    geom = LineString((7.0, 46.0 + north), (7.001, 46.001 + north), srid=4326)
+    geom = LineString(*(line or ((7.0, 46.0 + north), (7.001, 46.001 + north))), srid=4326)
     piste = Piste.objects.create(
         way=way, geom=geom, name=name, ref=ref, piste_difficulty=difficulty, piste_type=kind, piste_grooming=grooming
     )
@@ -149,6 +150,64 @@ class NewRides(DayRidesTestCase):
         (item,) = self.day(activity)[1]
         self.assertEqual((item["name"], item["ref"]), (None, "7"))
 
+    def part(self, south, north, **fields):
+        """A part running north, from ``south`` to ``north`` metres."""
+        return make_piste(line=((7.0, 46.0 + south / 111_200), (7.0, 46.0 + north / 111_200)), **fields)
+
+    def test_a_ref_only_part_joins_a_named_one_within_50_metres(self):
+        for number, (gap, pistes) in enumerate(((40, 1), (60, 2))):
+            for bare_first in (False, True):
+                with self.subTest(gap=gap, bare_first=bare_first):
+                    ref = f"{number}{int(bare_first)}"
+                    south = 10_000 * number + 5_000 * bare_first
+                    named = self.part(south, south + 200, name=f"Run {ref}", ref=ref)
+                    bare = self.part(south + 200 + gap, south + 400, ref=ref)
+                    first, second = (bare, named) if bare_first else (named, bare)
+                    one = self.ride(at(2026, 1, 10), first)
+                    two = self.ride(at(2026, 1, 11), second)
+                    self.assertEqual(self.counts(one)["pistes"], 1)
+                    self.assertEqual(self.counts(two)["pistes"], pistes - 1)
+
+    def test_case_and_spaces_do_not_matter(self):
+        for spellings in (
+            [{"name": "Blue Run"}, {"name": "blue run"}, {"name": "BlueRun", "difficulty": "Easy"}],
+            [{"ref": "7a"}, {"ref": "7 A", "name": "  "}],
+        ):
+            with self.subTest(spellings=spellings):
+                parts = [make_piste(**fields) for fields in spellings]
+                activity = self.ride(at(2026, 1, 10), *parts)
+                (item,) = self.day(activity)[1]
+                self.assertEqual(item["piste_ids"], [part.pk for part in parts])
+
+    def test_a_name_of_only_spaces_is_no_name(self):
+        parts = [make_piste(" "), make_piste(" "), make_piste("  ", kind="connection")]
+        activity = self.ride(at(2026, 1, 10), *parts)
+        items = self.day(activity)[1]
+        # Two pistes of their own; the connection without a name is left out
+        self.assertEqual([(x["piste_ids"], x["name"]) for x in items], [([p.pk], None) for p in parts[:2]])
+
+    def test_different_names_with_one_ref_and_different_grades_stay_apart(self):
+        for fields in (
+            [{"name": "One", "ref": "1"}, {"name": "Two", "ref": "1"}],
+            [{"name": "Red", "ref": "2"}, {"ref": "2", "difficulty": "advanced"}],
+        ):
+            with self.subTest(fields=fields):
+                activity = self.ride(at(2026, 1, 10), *[make_piste(**x) for x in fields])
+                self.assertEqual(len(self.day(activity)[1]), 2)
+
+    def test_the_item_has_name_and_ref_of_its_parts(self):
+        for hour, bare_first in ((9, False), (10, True)):
+            with self.subTest(bare_first=bare_first):
+                parts = [make_piste(" ", ref=f"{hour}"), make_piste(f"Run {hour}", ref=f"{hour}")]
+                activity = self.ride(at(2026, 1, 10, hour), *(parts if bare_first else parts[::-1]))
+                (item,) = self.day(activity)[1]
+                self.assertEqual((item["name"], item["ref"]), (f"Run {hour}", f"{hour}"))
+
+    def test_the_ref_can_come_from_a_later_part(self):
+        parts = [make_piste("Run"), make_piste("Run", ref="4")]
+        (item,) = self.day(self.ride(at(2026, 1, 10), *parts))[1]
+        self.assertEqual((item["name"], item["ref"]), ("Run", "4"))
+
     def test_unnamed_pistes_stay_single_and_uncounted_ones_are_left_out(self):
         counted = [make_piste(), make_piste()]
         uncounted = [
@@ -178,6 +237,30 @@ class NewRides(DayRidesTestCase):
     def test_without_season_bounds_nothing_is_new_this_season(self):
         activity = self.ride(at(2026, 1, 10), make_lift())
         self.assertFalse(self.day(activity, season=False)[0][0]["is_new_season"])
+
+
+class WholePisteJit(TransactionTestCase):
+    """Without an outer test transaction, so the setting has to end with the lookup's own."""
+
+    def test_jit_is_off_for_the_lookup_only(self):
+        def jit():
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW jit")
+                return cursor.fetchone()[0]
+
+        piste = make_piste("Run")
+        during = []
+
+        def watch(execute, sql, params, many, context):
+            if sql == days.PARTS_SQL:
+                during.append(jit())
+            return execute(sql, params, many, context)
+
+        before = jit()
+        with connection.execute_wrapper(watch):
+            days._whole_pistes([piste.pk])
+
+        self.assertEqual((before, during, jit()), ("on", ["off"], "on"))
 
 
 class Recorded(DayRidesTestCase):

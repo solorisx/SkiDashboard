@@ -7,7 +7,7 @@ import math
 from collections import defaultdict
 
 from django.contrib.gis.geos import LineString
-from django.db import connection
+from django.db import connection, transaction
 
 from activities.models import Activity, LiftRide, PisteRide
 from activities.utils.seasons import get_season_bounds, local_date
@@ -16,34 +16,45 @@ from osm.models import LiftFilterConfig, WayNode
 
 MIN_COUNTED_PISTE_M = 100  # as in osm.area_map.PISTE_MEMBERS_SQL
 NEAR_LIFT_M = 75
-SAME_PISTE_M = 2000
 GAP_M = 500  # a longer step between two points is a gap in the recording, not a way
 METRES_PER_DEGREE = 111_200
 
-# (part, neighbour) for every part reachable from the given pistes: same name (else ref) and difficulty, at most
-# SAME_PISTE_M apart. The degree box only narrows the search through the spatial index; geography measures.
-# LATERAL with OFFSET 0 keeps the planner on the indexes: it would otherwise join all pistes by name.
-PARTS_SQL = """
+# (part, neighbour) for every part reachable from the given pistes, by the rule at area_map.SAME_PISTE_M. The degree
+# box only narrows the search through the spatial index; geography measures.
+# LATERAL with OFFSET 0 keeps the planner on the indexes: it would otherwise join all pistes by name. The inner one of
+# the neighbours does the cheap filters first, so that text is compared for few rows.
+PARTS_SQL = f"""
     WITH RECURSIVE link(a, b) AS (
         SELECT id, id FROM osm_piste WHERE id = ANY(%(ids)s)
       UNION
         SELECT part.id, near.id
         FROM link
         CROSS JOIN LATERAL (
-            SELECT * FROM osm_piste WHERE id = link.b AND piste_type IN ('downhill', 'connection') OFFSET 0
+            SELECT id, geom, {area_map.piste_keys_sql("osm_piste")} FROM osm_piste
+            WHERE id = link.b AND piste_type IN ('downhill', 'connection') OFFSET 0
         ) part
         CROSS JOIN LATERAL (
-            SELECT other.id FROM osm_piste other
-            WHERE other.geom && ST_Expand(
-                    part.geom,
-                    %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(part.geom)))), 0.1)),
-                    %(metres)s / 100000.0
+            SELECT other.id FROM (
+                SELECT id, geom, {area_map.piste_keys_sql("candidate")} FROM osm_piste candidate
+                WHERE candidate.geom && ST_Expand(
+                        part.geom,
+                        %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(part.geom)))), 0.1)),
+                        %(metres)s / 100000.0
+                    )
+                    AND candidate.piste_type IN ('downhill', 'connection')
+                    AND {area_map.grade_sql("candidate")} = part.grade
+                OFFSET 0
+            ) other
+            WHERE (
+                    COALESCE(other.name_key, other.ref_key) = COALESCE(part.name_key, part.ref_key)
+                    OR (other.ref_key = part.ref_key AND (other.name_key IS NULL) <> (part.name_key IS NULL))
                 )
-                AND COALESCE(NULLIF(other.name, ''), NULLIF(other.ref, ''))
-                    = COALESCE(NULLIF(part.name, ''), NULLIF(part.ref, ''))
-                AND COALESCE(other.piste_difficulty, '') = COALESCE(part.piste_difficulty, '')
-                AND other.piste_type IN ('downhill', 'connection')
-                AND ST_DWithin(part.geom::geography, other.geom::geography, %(metres)s)
+                AND ST_DWithin(
+                    part.geom::geography,
+                    other.geom::geography,
+                    CASE WHEN COALESCE(other.name_key, other.ref_key) = COALESCE(part.name_key, part.ref_key)
+                        THEN %(metres)s ELSE %(ref_metres)s END
+                )
             OFFSET 0
         ) near
     )
@@ -72,24 +83,22 @@ def _counted(ride):
 def _whole_pistes(piste_ids):
     """{part id: piste key} for the given pistes and all other OSM parts of them, in one query.
 
-    OSM cuts a piste into several ways. Parts are chained: one within reach of two others joins them into one piste.
+    Parts are chained: one within reach of two others joins them into one piste. The key is the lowest part id.
     """
     if not piste_ids:
         return {}
-    with connection.cursor() as cursor:
-        cursor.execute(PARTS_SQL, {"ids": list(piste_ids), "metres": SAME_PISTE_M})
+    params = {"ids": list(piste_ids), "metres": area_map.SAME_PISTE_M, "ref_metres": area_map.SAME_REF_M}
+    with transaction.atomic(), connection.cursor() as cursor:
+        # The estimated cost grows with the table, so Postgres would compile the query, which takes longer than it
+        cursor.execute("SET LOCAL jit = off")
+        cursor.execute(PARTS_SQL, params)
         links = cursor.fetchall()
-    parent = {}
+    return area_map.join_parts(links)
 
-    def root(part):
-        while parent.setdefault(part, part) != part:
-            parent[part] = parent[parent[part]]
-            part = parent[part]
-        return part
 
-    for a, b in links:
-        parent[root(a)] = root(b)
-    return {part: root(part) for part in list(parent)}
+def _text(value):
+    """A stored name or ref, None if it is empty or only spaces."""
+    return value if value and value.strip(" ") else None
 
 
 def _first_piste_rides(rides, pistes, bounds=None):
@@ -115,13 +124,13 @@ def _piste_items(rides, pistes, ever, season):
     """One item per whole piste of a lap."""
     groups = defaultdict(list)
     for ride in rides:
-        if ride["piste__name"] or ride["piste__ref"] or _counted(ride):
+        if _text(ride["piste__name"]) or _text(ride["piste__ref"]) or _counted(ride):
             groups[pistes[ride["piste_id"]]].append(ride)
     for parts in groups.values():
         yield {
             "piste_ids": sorted({ride["piste_id"] for ride in parts}),
-            "name": parts[0]["piste__name"] or None,
-            "ref": parts[0]["piste__ref"] or None,
+            "name": next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None),
+            "ref": next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None),
             "difficulty": parts[0]["piste__piste_difficulty"] or None,
             # The first ride on the whole piste is one of this item's
             "is_new_ever": any(ride["id"] in ever for ride in parts),
@@ -153,7 +162,7 @@ def day_rides(scope, user, activity_ids, bounds=None):
         )  # fmt: skip
     )
     lift_ids = {ride["aerialway_id"] for ride in lift_rides}
-    named = {ride["piste_id"] for ride in piste_rides if ride["piste__name"] or ride["piste__ref"]}
+    named = {ride["piste_id"] for ride in piste_rides if _text(ride["piste__name"]) or _text(ride["piste__ref"])}
     pistes = _whole_pistes(named)
     for ride in piste_rides:
         pistes.setdefault(ride["piste_id"], ride["piste_id"])  # an unnamed piste is its own
