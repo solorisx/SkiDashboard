@@ -135,14 +135,14 @@ def send_premium_expiry_reminders():
         premium_expiry_30d_notified=False,
         premium_expires_at__range=(now, now + timedelta(days=31)),
     ).select_related("user"):
-        subject = "Your SlopeLog Premium expires in 30 days"
+        subject = "Your Slopelog Premium expires in 30 days"
         body = (
             f"Hi {profile.user.get_full_name() or profile.user.username},\n\n"
-            f"Your SlopeLog Premium membership expires on "
+            f"Your Slopelog Premium membership expires on "
             f"{profile.premium_expires_at.strftime('%B %d, %Y')}.\n\n"
             "To keep full access to all seasons and unlimited sync history, "
             "consider supporting the project again at https://buymeacoffee.com/slopelog\n\n"
-            "Thanks for being a supporter!\nThe SlopeLog Team"
+            "Thanks for being a supporter!\nThe Slopelog Team"
         )
         send_email_async.delay(subject, body, from_email, [profile.user.email])
         profile.premium_expiry_30d_notified = True
@@ -155,13 +155,13 @@ def send_premium_expiry_reminders():
         premium_expiry_7d_notified=False,
         premium_expires_at__range=(now, now + timedelta(days=8)),
     ).select_related("user"):
-        subject = "Your SlopeLog Premium expires in 7 days"
+        subject = "Your Slopelog Premium expires in 7 days"
         body = (
             f"Hi {profile.user.get_full_name() or profile.user.username},\n\n"
-            f"Your SlopeLog Premium expires on "
+            f"Your Slopelog Premium expires on "
             f"{profile.premium_expires_at.strftime('%B %d, %Y')} — that's in about 7 days.\n\n"
             "Support the project to keep full access: https://buymeacoffee.com/slopelog\n\n"
-            "Thanks!\nThe SlopeLog Team"
+            "Thanks!\nThe Slopelog Team"
         )
         send_email_async.delay(subject, body, from_email, [profile.user.email])
         profile.premium_expiry_7d_notified = True
