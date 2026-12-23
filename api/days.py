@@ -165,8 +165,7 @@ class _Rows:
 
 def _piste_rides(scope, piste_id):
     """The user's counted rides on any way of the whole piste that the way ``piste_id`` is part of."""
-    # An id outside the column's range is none, and the raw query of the parts would fail on it
-    ways = days._whole_pistes([piste_id] if 0 < piste_id < 2**63 else [])
+    ways = days._whole_pistes([piste_id])
     return (
         scope.mine(PisteRide)
         .filter(piste__in=list(ways), piste__piste_type="downhill", piste__length__gt=days.MIN_COUNTED_PISTE_M)

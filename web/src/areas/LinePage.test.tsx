@@ -32,6 +32,8 @@ const ALL: Ridden = {
   lifts: [
     { id: 1, first_ridden: "2025-01-10", rides: 23 },
     { id: 2, first_ridden: "2025-02-01", rides: 1 },
+    // A lift with the number of a piste: ids of the two are not the same thing
+    { id: 11, first_ridden: "2024-01-01", rides: 7 },
   ],
   pistes: [
     { id: 11, first_ridden: "2025-03-05", rides: 4 },
