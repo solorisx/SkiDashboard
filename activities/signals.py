@@ -47,6 +47,15 @@ def _flush_trip_reclusters():
             logger.exception("Failed to re-cluster trips for user %s", user_id)
 
 
+def _deleting_account(origin):
+    """
+    Whether a ``post_delete`` comes from deleting users. ``origin`` is what ``delete()`` was called on,
+    also for cascaded rows; ``post_save`` has none.
+    """
+    User = get_user_model()
+    return isinstance(origin, User) or getattr(origin, "model", None) is User
+
+
 @receiver(post_save, sender=Activity)
 def invalidate_activity_cache_on_save(sender, instance, **kwargs):
     """
@@ -64,10 +73,13 @@ def invalidate_activity_cache_on_save(sender, instance, **kwargs):
 
 
 @receiver(post_delete, sender=Activity)
-def invalidate_activity_cache_on_delete(sender, instance, **kwargs):
+def invalidate_activity_cache_on_delete(sender, instance, origin=None, **kwargs):
     """
     Invalidate the user's completeness caches when an activity is deleted.
     """
+    # A deleted account leaves no results to refresh and no trips to cluster
+    if _deleting_account(origin):
+        return
     completeness_cache.bump(instance.user_id)
     _recluster_trips_for_user(instance.user)
 
@@ -76,8 +88,7 @@ def invalidate_activity_cache_on_delete(sender, instance, **kwargs):
 def refresh_badges_on_delete(sender, instance, origin=None, **kwargs):
     """Badges of other activities can depend on the deleted one."""
     # user_id, not user: a deleted account cascades here
-    User = get_user_model()
-    if isinstance(origin, User) or getattr(origin, "model", None) is User:
+    if _deleting_account(origin):
         schedule_account_deletion(instance.user_id)
         return
     schedule_badge_refresh(instance.user_id, instance.start_time, instance.timezone, [instance.ski_area_id])
@@ -87,10 +98,13 @@ def refresh_badges_on_delete(sender, instance, origin=None, **kwargs):
 @receiver(post_delete, sender=LiftRide)
 @receiver(post_save, sender=PisteRide)
 @receiver(post_delete, sender=PisteRide)
-def invalidate_completeness_cache_on_ride_change(sender, instance, **kwargs):
+def invalidate_completeness_cache_on_ride_change(sender, instance, origin=None, **kwargs):
     """
     Invalidate the user's completeness caches when a lift or piste ride is added, modified or deleted.
     """
+    # Finding the owner costs queries for every ride of a deleted account
+    if _deleting_account(origin):
+        return
     completeness_cache.bump(instance.lap.activity.user_id)
 
 
