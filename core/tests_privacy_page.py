@@ -70,7 +70,7 @@ class PrivacyPageTests(TestCase):
                 self.assertIn(HOST_NAMES[host], text)
 
     def test_date_is_fixed(self):
-        self.assertIn("Last changed: 22 December 2026", self.text())
+        self.assertIn("Last changed: 23 December 2026", self.text())
 
     def test_bulk_import_sentence_follows_the_setting(self):
         sentence = (
@@ -83,6 +83,13 @@ class PrivacyPageTests(TestCase):
             text = self.text()
         self.assertIn(f"only the file's details and the error are kept. {sentence}", text)
         self.assertIn("Last changed: 23 December 2026", text)
+
+    def test_usage_counting_is_stated(self):
+        self.assertIn(
+            "This data shows your ski days, helps improve lift detection and is used to count how many people use "
+            "SlopeLog. It is not sold.",
+            self.text(),
+        )
 
     def test_default_tiles_are_openstreetmap(self):
         self.assertIn(f'tiles from <a href="{OSM_POLICY}">OpenStreetMap</a>.', self.article())
