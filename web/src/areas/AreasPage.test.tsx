@@ -643,7 +643,9 @@ test("with a pass chosen, a season whose totals take long is announced once, whe
   await rowOf("Bravo");
   const texts = announced();
   fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
-  await vi.waitFor(() => expect(names()).toEqual(["Bravo", "Charlie"]), { timeout: 1500 });
+  // The season's rows are there; the pass stays chosen, by the areas it last had
+  await vi.waitFor(() => expect(document.querySelector("[data-totals][aria-busy]")).not.toBeNull(), { timeout: 1500 });
+  expect(names()).toEqual(["Bravo"]);
   await wait(20);
   expect(status()).toBe("");
   release(Response.json(totalsOf({ passes: [pass("Other Pass", [2])] })));
@@ -658,4 +660,66 @@ test("a switch before the first totals are there keeps the rows that were shown"
   fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
   await wait(20);
   expect(names()).toHaveLength(3);
+});
+
+/** What can be seen of an element: without what only keeps the room of a figure. */
+const seen = (element: Element) => {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll(".invisible").forEach((hidden) => hidden.remove());
+  return copy.textContent;
+};
+const seasonCards = totalsOf({
+  lifts: figures(1, 1),
+  passes: [pass("Fictive Pass", [1, 3], figures(1, 1), figures(0, 0)), pass("Other Pass", [2])],
+});
+const thisSeasonButton = () => screen.getByRole("button", { name: t("areas.thisSeason") });
+
+test("after a switch with slow totals the headline and the cards stay, without the figures of the other period", async () => {
+  const { promise, release } = held();
+  show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, (season) => (season ? promise : whole()));
+  await rowOf("Able");
+  expect(document.querySelector("[aria-busy]")).toBeNull();
+  fireEvent.click(thisSeasonButton());
+  await vi.waitFor(() => expect(document.querySelector("[data-totals][aria-busy]")).not.toBeNull(), { timeout: 1500 });
+  expect(seen(document.querySelector("[data-totals]")!)).toBe(t("app.loading"));
+  expect(cards()).toEqual(["Fictive Pass", "Other Pass"]);
+  expect(seen(card("Fictive Pass"))).toBe("Fictive Pass");
+  expect(card("Fictive Pass").querySelector("[data-bar]")).toBeNull();
+  expect(card("Fictive Pass").closest("ul")!.getAttribute("aria-busy")).toBe("true");
+  expect(card("Fictive Pass").getAttribute("aria-pressed")).toBe("true");
+  expect(names()).toEqual(["Able", "Charlie"]);
+  expect(status()).toBe("");
+  release(Response.json(seasonCards));
+  await vi.waitFor(() => expect(seen(card("Fictive Pass"))).toBe("Fictive PassAll ridden1 of 1 lift"));
+  expect(seen(document.querySelector("[data-totals]")!)).toBe("1 lift riddenof 1 lift this season");
+  expect(document.querySelector("[aria-busy]")).toBeNull();
+  await vi.waitFor(() => expect(status()).toBe("2 areas on Fictive Pass this season"));
+});
+
+test("after a switch with totals that fail, their room says so, and the cards stay", async () => {
+  let failing = true;
+  show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, (season) =>
+    season && failing ? Response.json({}, { status: 400 }) : season ? Response.json(seasonCards) : whole(),
+  );
+  await rowOf("Able");
+  fireEvent.click(thisSeasonButton());
+  expect((await screen.findByRole("alert")).textContent).toBe(t("totals.failed") + t("app.retry"));
+  expect(screen.getByRole("alert").closest("[data-totals]")).not.toBeNull();
+  expect(cards()).toEqual(["Fictive Pass", "Other Pass"]);
+  expect(seen(card("Fictive Pass"))).toBe("Fictive Pass");
+  expect(document.querySelector("[aria-busy]")).toBeNull();
+  // Which areas are on the pass this season isn't known: no count is said
+  expect(status()).toBe("");
+  failing = false;
+  fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
+  await vi.waitFor(() => expect(seen(card("Fictive Pass"))).toBe("Fictive PassAll ridden1 of 1 lift"));
+});
+
+test("the wait for one period's totals doesn't count for the other's", async () => {
+  show((season) => Response.json(season ? [area(1, "Season row")] : [area(1, "All row")]), "/areas", 0, () => held().promise);
+  await vi.waitFor(() => expect(names()).toEqual(["All row"]), { timeout: 1500 });
+  fireEvent.click(thisSeasonButton());
+  await wait(500);
+  expect(names()).toEqual(["All row"]);
+  await vi.waitFor(() => expect(names()).toEqual(["Season row"]), { timeout: 1500 });
 });

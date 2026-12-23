@@ -40,8 +40,9 @@ function Row({ area, unvisited, search }: { area: Area; unvisited: string; searc
         to={`/areas/${area.id}${search}`}
         className="block px-4 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
       >
-        <span className="flex items-start justify-between gap-3">
-          <span className="min-w-0">
+        {/* With large text the badge goes below the name instead of squeezing it */}
+        <span className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+          <span className="min-w-0 flex-1 basis-40">
             <span className="block text-lg leading-tight font-bold">{area.name}</span>
             {country && <span className="block text-xs text-text-muted">{country}</span>}
           </span>
@@ -170,8 +171,12 @@ export function AreasPage() {
   const shownSeason = borrow ? !thisSeason : thisSeason;
   const areas = borrow ? other.data : ready ? chosen.data : undefined;
   const totals = shownSeason ? seasonTotals : allTotals;
+  // While the totals of the shown period aren't there, the other period's keep their room: the headline and the cards
+  // of the passes stay where they are, with none of the figures. A chosen pass stays chosen
+  const room = totals.data ?? (shownSeason ? allTotals : seasonTotals).data ?? undefined;
+  const pending = !totals.data && room !== undefined;
   // A pass whose network has no covered area has nothing to show
-  const passes = totals.data?.passes.filter((found) => found.area_ids.length > 0) ?? [];
+  const passes = room?.passes.filter((found) => found.area_ids.length > 0) ?? [];
   // An unknown name, or one of another period, shows all
   const chosenPass = passes.some((found) => found.name === pass) ? pass : null;
   const onPass = new Set(passes.filter((found) => found.name === chosenPass).flatMap((found) => found.area_ids));
@@ -179,7 +184,7 @@ export function AreasPage() {
 
   let count = "";
   // With a pass chosen, only its totals say which areas to count
-  if (ready && shown && wanted === choiceKey(thisSeason, pass) && (pass === null || chosenTotals.isFetched)) {
+  if (ready && shown && wanted === choiceKey(thisSeason, pass) && (pass === null || (chosenTotals.isFetched && !pending))) {
     count =
       chosenPass === null
         ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", shown.length)
@@ -231,7 +236,8 @@ export function AreasPage() {
             areas.length ? (
               <>
                 <Totals
-                  totals={totals.data}
+                  totals={room}
+                  pending={pending}
                   passes={passes}
                   chosen={chosenPass}
                   thisSeason={shownSeason}
