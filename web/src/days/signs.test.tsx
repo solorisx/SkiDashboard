@@ -2,7 +2,8 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
 import type { Day } from "../api/days";
-import { gradeOf, type Lift, LiftRow, LiftSign, NewList, type Piste, PisteRow, PisteSign, signElement } from "./signs";
+import { gradeOf, type Lift, LiftSign, type Piste, PisteSign, signElement } from "../lines/signs";
+import { LiftRow, NewList, PisteRow } from "./signs";
 
 afterEach(cleanup);
 

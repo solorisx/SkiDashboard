@@ -6,7 +6,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import type { Day, DayMapData, MapConfig } from "../api/days";
 import { t } from "../messages";
 import { newLines } from "./newLines";
-import { gradeOf, type Lift, type Piste, signElement } from "./signs";
+import { gradeOf, type Lift, type Piste, signElement } from "../lines/signs";
 
 // The library's own address doesn't exist after bundling
 setWorkerUrl(workerUrl);
