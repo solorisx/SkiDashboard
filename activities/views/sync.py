@@ -13,7 +13,7 @@ from django.views.decorators.http import require_GET, require_POST
 from core.models import UserProfile
 from core.ratelimit import hit, refund, wait_text
 
-from .. import sync_status as sync_state
+from .. import history_import, sync_status as sync_state
 from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
 from ..models import Activity, ActivitySource, IgnoredSource
@@ -150,6 +150,7 @@ def sync_status(request):
     data = dict(sync_state.get(request.user.id))
     last_synced = UserProfile.objects.filter(user=request.user).values_list("last_strava_sync", flat=True).first()
     data["last_synced"] = last_synced.isoformat() if last_synced else None
+    data["history"] = history_import.status(request.user.id)
     response = JsonResponse(data)
     response["Cache-Control"] = "no-store"
     return response

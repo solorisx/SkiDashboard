@@ -20,6 +20,7 @@ from .core.skiarea_manager import init_networks
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods
 from django.contrib.admin.views.decorators import staff_member_required
+from activities import history_import
 from activities.views import home_stats, season_stats
 
 from activities.strava_interface import deauthorize_strava
@@ -390,6 +391,7 @@ def profile_management(request):
             "profile": profile,
             "is_first_time": is_first_time,
             "has_strava": has_strava,
+            "history_import": history_import.enabled(),
         },
     )
 
