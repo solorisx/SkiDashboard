@@ -22,6 +22,7 @@ from ..sport_types import is_imported_type
 from ..tasks import (
     delete_strava_activity_task,
     handle_strava_deauthorization_task,
+    queue_strava_check_task,
     remove_non_ski_activity_task,
     sync_strava_activity_task,
 )
@@ -223,6 +224,17 @@ def _enqueue_once(event, task, user, args=None, kwargs=None, countdown=None):
     return HttpResponse("OK")
 
 
+def _enqueue_check(event, task, user):
+    """Queue the delete or type check ``task`` for the event's activity.
+
+    Without an activity, an import may be running: look again later, and only then queue the check.
+    """
+    if find_strava_import(user, event["object_id"]) is not None:
+        return _enqueue_once(event, task, user)
+    args = (user.id, event["object_id"], task is delete_strava_activity_task)
+    return _enqueue_once(event, queue_strava_check_task, user, args=args, countdown=IMPORT_WAIT_SECONDS)
+
+
 def _handle_activity_create(user, event):
     """Handle creation of new activity."""
     if find_strava_import(user, event["object_id"]) is not None:
@@ -239,12 +251,9 @@ def _handle_activity_create(user, event):
 def _handle_activity_delete(user, event):
     """Handle deletion of activity.
 
-    The task only acts on the owner's activity and confirms with Strava that it is really gone. Without one, the
-    check waits for an import that may be running.
+    The task only acts on the owner's activity and confirms with Strava that it is really gone.
     """
-    exists = find_strava_import(user, event["object_id"]) is not None
-    countdown = None if exists else IMPORT_WAIT_SECONDS
-    response = _enqueue_once(event, delete_strava_activity_task, user, countdown=countdown)
+    response = _enqueue_check(event, delete_strava_activity_task, user)
     logger.info(f"Handled delete event for user {user.id}")
     return response
 
@@ -261,11 +270,11 @@ def _handle_activity_update(user, event):
     new_type = event.get("updates", {}).get("type")
     if not isinstance(new_type, str):
         return HttpResponse("OK")
-    exists = find_strava_import(user, event["object_id"]) is not None
     if not is_imported_type(new_type):
-        countdown = None if exists else IMPORT_WAIT_SECONDS
-        response = _enqueue_once(event, remove_non_ski_activity_task, user, countdown=countdown)
-    elif not exists and not is_ignored(user, ActivitySource.Provider.STRAVA, event["object_id"]):
+        response = _enqueue_check(event, remove_non_ski_activity_task, user)
+    elif find_strava_import(user, event["object_id"]) is None and not is_ignored(
+        user, ActivitySource.Provider.STRAVA, event["object_id"]
+    ):
         response = _enqueue_once(event, sync_strava_activity_task, user)
     else:
         return HttpResponse("OK")

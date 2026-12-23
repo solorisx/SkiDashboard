@@ -13,7 +13,12 @@ from activities.activity_parser import ActivityParser, sync_strava_activity
 from activities.ingest.track import track_to_streams
 from activities.models import Activity, IgnoredSource
 from activities.sources import delete_strava_import, ensure_source, find_strava_import, lock_user_imports
-from activities.tasks import delete_strava_activity_task, remove_non_ski_activity_task, sync_strava_activity_task
+from activities.tasks import (
+    delete_strava_activity_task,
+    queue_strava_check_task,
+    remove_non_ski_activity_task,
+    sync_strava_activity_task,
+)
 from core.models import UserProfile
 
 from .test_process_track import make_track
@@ -201,9 +206,9 @@ class EventDuringImportTests(StravaApiMixin, TestCase):
         self.detail = self.start_patch("activities.tasks.load_activity", return_value=strava_payload())
         self.fetch_streams = self.start_patch("activities.tasks.load_activity_streams")
 
-    def import_while_sending(self, task_name, **overrides):
-        """Import activity 42, sending the event during the fetch; return the check task the webhook queued."""
-        queued = self.start_patch(f"activities.views.webhook.{task_name}")
+    def import_while_sending(self, **overrides):
+        """Import activity 42, sending the event during the fetch; return the args of the delayed check."""
+        queued = self.start_patch("activities.views.webhook.queue_strava_check_task")
 
         def send_meanwhile(*args):
             body = json.dumps(event(object_id=42, **overrides))
@@ -216,31 +221,37 @@ class EventDuringImportTests(StravaApiMixin, TestCase):
         self.assertEqual(queued.apply_async.call_args.kwargs["countdown"], 900)
         return queued.apply_async.call_args.kwargs["args"]
 
+    def run_check(self, task, args):
+        """Run the delayed check, and ``task`` as soon as it queues it."""
+        with mock.patch.object(task, "delay", side_effect=task) as delay:
+            queue_strava_check_task(*args)
+        delay.assert_called_once()
+
     def test_a_delete_during_the_first_import_removes_the_activity(self):
-        args = self.import_while_sending("delete_strava_activity_task", aspect_type="delete")
+        args = self.import_while_sending(aspect_type="delete")
         self.assertTrue(Activity.objects.filter(strava_id=42).exists())
         self.detail.side_effect = ObjectNotFound("gone")
 
-        delete_strava_activity_task(*args)
+        self.run_check(delete_strava_activity_task, args)
 
         self.assertFalse(Activity.objects.exists())
 
     def test_a_sport_change_during_the_first_import_removes_the_activity(self):
-        args = self.import_while_sending("remove_non_ski_activity_task", aspect_type="update", updates={"type": "Run"})
+        args = self.import_while_sending(aspect_type="update", updates={"type": "Run"})
         self.assertTrue(Activity.objects.filter(strava_id=42).exists())
         self.detail.return_value = strava_payload(type="Run")
 
-        remove_non_ski_activity_task(*args)
+        self.run_check(remove_non_ski_activity_task, args)
 
         self.assertFalse(Activity.objects.exists())
 
     def test_a_sport_change_during_an_import_onto_a_file_day_keeps_the_day(self):
         day = make_upload(self.user)
-        args = self.import_while_sending("remove_non_ski_activity_task", aspect_type="update", updates={"type": "Run"})
+        args = self.import_while_sending(aspect_type="update", updates={"type": "Run"})
         self.assertEqual(find_strava_import(self.user, 42), day)
         self.detail.return_value = strava_payload(type="Run")
 
-        remove_non_ski_activity_task(*args)
+        self.run_check(remove_non_ski_activity_task, args)
 
         self.assertTrue(Activity.objects.filter(pk=day.pk).exists())
         self.assertIsNone(find_strava_import(self.user, 42))

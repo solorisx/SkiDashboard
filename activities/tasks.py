@@ -239,6 +239,18 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
 
 
+@shared_task(ignore_result=True)
+def queue_strava_check_task(user_id, activity_id, deleted):
+    """Queue the delete or type check of an id that had no activity when its event arrived, if it has one now.
+
+    Deliberately without a rate limit: waiting for one would hold up the worker's other tasks.
+    """
+    if find_strava_import(user_id, activity_id) is None:
+        return
+    check = delete_strava_activity_task if deleted else remove_non_ski_activity_task
+    check.delay(user_id, activity_id)
+
+
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
 def delete_strava_activity_task(self, user_id, activity_id, _deferrals=0):
     """Delete a user's activity after confirming with Strava that it no longer exists."""

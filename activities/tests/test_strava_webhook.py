@@ -13,7 +13,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from activities.models import Activity
-from activities.tasks import delete_strava_activity_task, remove_non_ski_activity_task
+from activities.tasks import delete_strava_activity_task, queue_strava_check_task, remove_non_ski_activity_task
 from core.logging_filters import RedactSecretsFilter
 
 User = get_user_model()
@@ -66,6 +66,9 @@ class WebhookBase(TestCase):
         patcher_delete = mock.patch("activities.views.webhook.delete_strava_activity_task")
         patcher_deauth = mock.patch("activities.views.webhook.handle_strava_deauthorization_task")
         patcher_remove = mock.patch("activities.views.webhook.remove_non_ski_activity_task")
+        patcher_check = mock.patch("activities.views.webhook.queue_strava_check_task")
+        self.check = patcher_check.start()
+        self.addCleanup(patcher_check.stop)
         self.sync = patcher_sync.start()
         self.delete = patcher_delete.start()
         self.deauth = patcher_deauth.start()
@@ -81,6 +84,15 @@ class WebhookBase(TestCase):
         self.sync.apply_async.assert_not_called()
         self.delete.apply_async.assert_not_called()
         self.deauth.apply_async.assert_not_called()
+        self.remove.apply_async.assert_not_called()
+        self.check.apply_async.assert_not_called()
+
+    def assert_only_delayed_check(self, deleted):
+        """Nothing rate-limited is queued for an unknown id, only the later look for the activity."""
+        self.check.apply_async.assert_called_once()
+        self.assertEqual(self.check.apply_async.call_args.kwargs["args"], (self.owner.id, 999, deleted))
+        self.assertEqual(self.check.apply_async.call_args.kwargs["countdown"], 900)
+        self.delete.apply_async.assert_not_called()
         self.remove.apply_async.assert_not_called()
 
     def post_rejected(self, payload, status, **extra):
@@ -117,16 +129,16 @@ class AcceptedEventTests(WebhookBase):
         self.delete.apply_async.assert_called_once()
         self.assertEqual(self.delete.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
         self.assertIsNone(self.delete.apply_async.call_args.kwargs["countdown"])
+        self.check.apply_async.assert_not_called()
 
     def test_delete_is_scoped_to_validated_owner(self):
         activity = self.make_activity(self.other, 999)
         self.assertEqual(self.post(event(aspect_type="delete", owner_id=111)).status_code, 200)
-        # The id is unknown for this owner: only a delayed check for the owner, which finds nothing
-        self.assertEqual(self.delete.apply_async.call_args.kwargs["args"], (self.owner.id, 999))
-        self.assertEqual(self.delete.apply_async.call_args.kwargs["countdown"], 900)
-        with mock.patch("activities.tasks.load_activity") as load:
-            delete_strava_activity_task(self.owner.id, 999)
-        load.assert_not_called()
+        # The id is unknown for this owner: only a later look for the owner, which finds nothing
+        self.assert_only_delayed_check(deleted=True)
+        with mock.patch.object(delete_strava_activity_task, "delay") as delay:
+            queue_strava_check_task(self.owner.id, 999, True)
+        delay.assert_not_called()
         self.assertTrue(Activity.objects.filter(pk=activity.pk).exists())
 
     def test_create_for_existing_activity_leaves_no_key(self):
@@ -230,6 +242,28 @@ class DeauthorizationEventTests(WebhookBase):
         self.assertTrue(self.other.socialaccount_set.filter(provider="strava").exists())
 
 
+class DelayedCheckTests(WebhookBase):
+    def test_a_second_delete_event_is_queued_once_and_leaves_the_real_check_alone(self):
+        ev = event(aspect_type="delete")
+        self.post(ev)
+        self.post(ev)
+        self.assert_only_delayed_check(deleted=True)
+
+        self.make_activity(self.owner, 999)
+        with mock.patch.object(delete_strava_activity_task, "delay") as delay:
+            queue_strava_check_task(*self.check.apply_async.call_args.kwargs["args"])
+        delay.assert_called_once_with(self.owner.id, 999)
+
+    def test_an_activity_that_exists_by_then_gets_its_type_check(self):
+        self.make_activity(self.owner, 999)
+        with mock.patch.object(remove_non_ski_activity_task, "delay") as delay:
+            queue_strava_check_task(self.owner.id, 999, False)
+        delay.assert_called_once_with(self.owner.id, 999)
+
+    def test_the_delayed_check_has_no_rate_limit(self):
+        self.assertIsNone(queue_strava_check_task.rate_limit)
+
+
 class ActivityUpdateEventTests(WebhookBase):
     def test_type_change_to_non_ski_queues_removal_for_existing_activity(self):
         self.make_activity(self.owner, 999)
@@ -241,11 +275,11 @@ class ActivityUpdateEventTests(WebhookBase):
 
     def test_type_change_to_non_ski_without_local_activity_only_queues_a_delayed_check(self):
         self.assertEqual(self.post(event(aspect_type="update", updates={"type": "Run"})).status_code, 200)
-        self.assertEqual(self.remove.apply_async.call_args.kwargs["countdown"], 900)
+        self.assert_only_delayed_check(deleted=False)
         self.sync.apply_async.assert_not_called()
-        with mock.patch("activities.tasks.load_activity") as load:
-            remove_non_ski_activity_task(self.owner.id, 999)
-        load.assert_not_called()
+        with mock.patch.object(remove_non_ski_activity_task, "delay") as delay:
+            queue_strava_check_task(self.owner.id, 999, False)
+        delay.assert_not_called()
 
     def test_type_change_to_ski_imports_missing_activity(self):
         self.assertEqual(self.post(event(aspect_type="update", updates={"type": "AlpineSki"})).status_code, 200)
