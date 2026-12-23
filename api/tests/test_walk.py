@@ -142,6 +142,7 @@ CASES = {
     ("GET", "/api/v1/map-config"): Case(make=plain_make),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
+    ("GET", "/api/v1/areas/next"): Case(make=on_new_area, plain={"query.date": "2026-01-10", "query.season": ""}),
     ("GET", "/api/v1/areas/{area_id}/ridden"): Case(
         make=on_covered_area,
         shared_setup=ridden_area_setup,
@@ -194,6 +195,16 @@ class RealApiWalk(TestCase):
         for case in variants:
             cases = {**CASES, ("GET", "/api/v1/areas"): case}
             with self.subTest(case.plain):
+                self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
+    def test_next_areas_off_a_pass_and_with_a_season(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        # A day before the passes start: the visited areas and the next pass
+        for day, season in (("2020-01-01", ""), ("2026-01-10", "2025-2026")):
+            case = Case(make=on_new_area, plain={"query.date": day, "query.season": season})
+            cases = {**CASES, ("GET", "/api/v1/areas/next"): case}
+            with self.subTest(day):
                 self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
     def test_area_totals_with_a_season(self):
