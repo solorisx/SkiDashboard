@@ -56,7 +56,7 @@ def reset():
     _claims.clear()
     _paused_until = 0.0
     _local.seen = _local.busy = False
-    _local.failed_task = _local.timed_out = _local.deadline = None
+    _local.timed_out = _local.deadline = None
 
 
 def _new_request(**kwargs):
@@ -66,9 +66,11 @@ def _new_request(**kwargs):
 request_started.connect(_new_request, dispatch_uid="core.error_reports")
 
 
-def _task_failed(sender=None, **kwargs):
-    # For a lost worker or a hard time limit the log record does not name the task. Only the name is kept
-    _local.failed_task = getattr(sender, "name", None)
+def _task_failed(sender=None, exception=None, **kwargs):
+    # For a lost worker or a hard time limit the log record does not name the task. The name goes on the exception,
+    # so only the record of this failure gets it: after a hard limit Celery sends the signal again, with no record
+    if exception is not None:
+        exception._error_report_task = getattr(sender, "name", None)
 
 
 task_failure.connect(_task_failed, weak=False, dispatch_uid="core.error_reports")
@@ -200,7 +202,9 @@ def _task_name(record):
         if _is_time_limit_note(record):
             # "Hard time limit (%ss) exceeded for %s[%s]": the limit, the task's name, its id
             return str(record.args[1])
-        failed, _local.failed_task = getattr(_local, "failed_task", None), None
+        # "Task handler raised error: %r", (the exception,)
+        args = record.args
+        failed = getattr(args[0], "_error_report_task", None) if isinstance(args, tuple) and args else None
         if failed:
             return failed
     # Celery's records carry the task's arguments too: the name is the only thing read

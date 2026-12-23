@@ -7,9 +7,10 @@ import logging.config
 import sys
 from unittest import mock
 
+import psycopg
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import ProtectedError, RestrictedError
 from django.test import SimpleTestCase, TestCase
 
@@ -157,6 +158,61 @@ class DatabaseErrorLogTests(TestCase):
         RedactSecretsFilter().filter(record)
         self.assertIs(record.exc_info, exc_info)
         self.assertNotIn(PROBE, record.exc_text)
+
+    def test_without_exc_info_no_traceback_is_added(self):
+        try:
+            insert_duplicate()
+        except IntegrityError as error:
+            self.logger.error("Failed: %s", error)
+        output = self.output()
+        self.assert_redacted(output)
+        for name, text in output.items():
+            with self.subTest(formatter=name):
+                self.assertNotIn("Traceback", text)
+
+    def test_an_error_that_is_only_the_cause(self):
+        try:
+            insert_duplicate()
+        except IntegrityError as error:
+            database_error = error
+        try:
+            # Raised after the except block: only __cause__ leads to the database error
+            raise RuntimeError(f"import failed: {database_error}") from database_error
+        except RuntimeError:
+            self.logger.exception("Failed")
+            self.logger.error("Failed: %s", sys.exc_info()[1])
+        self.assert_redacted(self.output())
+
+    def test_an_error_of_the_driver_itself(self):
+        try:
+            with transaction.atomic(), connection.connection.cursor() as cursor:
+                cursor.execute("SELECT %s::integer", [PROBE])
+        except psycopg.Error as error:
+            self.assertIn(PROBE, str(error))
+            self.logger.exception("Failed: %s", error)
+        self.assert_redacted(self.output())
+
+    def test_the_longer_text_is_replaced_first(self):
+        outer = IntegrityError("duplicate key")
+        outer.__cause__ = DatabaseError(f"duplicate key ({PROBE})")
+        self.logger.error("Failed: %s, because %s", outer, outer.__cause__, exc_info=outer)
+        self.assert_redacted(self.output())
+
+    def test_the_traceback_starts_with_the_innermost_error_and_keeps_the_logged_frames(self):
+        try:
+            try:
+                insert_duplicate()
+            except IntegrityError as error:
+                raise RuntimeError("import failed") from error
+        except RuntimeError:
+            exc_info = sys.exc_info()
+        # As for Celery's errors after a time limit: the traceback is in exc_info, no longer on the exception
+        exc_info[1].__traceback__ = None
+        self.logger.error("Failed", exc_info=exc_info)
+        text = self.output()["simple"]
+        self.assertLess(text.index(SUMMARY), text.index("RuntimeError"))
+        outer = text.split("which led to:")[-1]
+        self.assertIn("test_the_traceback_starts_with", outer)
 
     def test_exceptions_that_lead_back_to_each_other(self):
         first, second = IntegrityError(""), ValueError("kept")

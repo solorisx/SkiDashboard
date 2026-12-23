@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+import redis
 from celery import shared_task
 from celery.signals import task_failure
 from celery.worker.request import Request
@@ -452,12 +453,15 @@ class WorkerRecordTests(ReportTestCase):
         )
         logger.handle(record)
 
+    def time_limit_note(self, name):
+        """Celery's own record of the limit, after which it sends the signal once more."""
+        request = MagicMock()
+        request.name, request.id, request.task.name = name, "1", name
+        Request.on_timeout(request, False, 1)
+
     def time_limit(self, name):
         self.task_broke(name, TimeLimitExceeded(1))
-        request = MagicMock()
-        request.name, request.id = name, "1"
-        Request.on_timeout(request, False, 1)  # Celery's own record of the limit
-        task_failure.send(sender=type("Task", (), {"name": name})(), task_id="1", exception=None)
+        self.time_limit_note(name)
 
     def test_hard_time_limit_is_one_report_for_each_task(self):
         with self.queue() as queued:
@@ -466,6 +470,19 @@ class WorkerRecordTests(ReportTestCase):
         self.assertEqual([report["task"] for report in queued], ["core.tests.first", "core.tests.second"])
         self.assertEqual(len({report["key"] for report in queued}), 2)
         self.assertEqual({report["exception"].rsplit(".", 1)[1] for report in queued}, {"TimeLimitExceeded"})
+
+    def test_the_name_stays_with_the_failure_it_belongs_to(self):
+        with self.queue() as queued:
+            self.time_limit("core.tests.first")
+            # A lost worker whose task is requeued: an error with no signal of its own
+            logger = logging.getLogger("celery.worker.request")
+            logger.error("Task handler raised error: %r", WorkerLostError("signal 9"))
+        self.assertEqual([report["task"] for report in queued], ["core.tests.first", None])
+
+    def test_a_time_limit_note_without_the_task_error_is_reported(self):
+        with self.queue() as queued:
+            self.time_limit_note("core.tests.first")
+        self.assertEqual([report["task"] for report in queued], ["core.tests.first"])
 
     def test_lost_worker_names_the_task(self):
         with self.queue() as queued:
@@ -495,6 +512,34 @@ class WorkerRecordTests(ReportTestCase):
 
 
 class HandlerTests(ReportTestCase):
+    def test_the_logger_and_the_innermost_frame_each_keep_library_errors_apart(self):
+        def key(logger, filename, function):
+            record = logging.LogRecord(logger, logging.ERROR, filename, 1, "m", None, None, func=function)
+            return error_reports._payload(record, (None, None, None), None)["key"]
+
+        first = key("a", "/lib/site-packages/x.py", "f")
+        self.assertNotEqual(first, key("b", "/lib/site-packages/x.py", "f"))
+        self.assertNotEqual(first, key("a", "/lib/site-packages/y.py", "f"))
+        self.assertNotEqual(first, key("a", "/lib/site-packages/x.py", "g"))
+
+    def test_a_publish_that_was_slow_but_worked_pauses(self):
+        published = []
+
+        def slow(report):
+            published.append(report)
+            time.sleep(0.02)
+
+        def first():
+            logging.getLogger("core.first").error("x")
+
+        def second():  # a place of its own: it is not held back as the same error
+            logging.getLogger("core.second").error("x")
+
+        with patch.object(error_reports, "_publish", slow), patch.object(error_reports, "SLOW_PUBLISH", 0.01):
+            first()
+            second()
+        self.assertEqual([report["logger"] for report in published], ["core.first"])
+
     def test_a_new_request_forgets_the_earlier_error(self):
         with self.queue() as queued:
             logging.getLogger("core").error("before")
@@ -652,6 +697,21 @@ class BrokerTests(ReportTestCase):
             started = time.monotonic()
             logging.getLogger("core").error("slow")
             return time.monotonic() - started, broker.commands
+
+    def test_the_deadline_limits_plain_and_tls_connections(self):
+        channel = error_reports._deadline_transport().Channel
+        self.addCleanup(setattr, error_reports._local, "deadline", None)
+        error_reports._local.deadline = time.monotonic() - 1
+        # What an unlimited class would call: nothing may wait for a real server
+        for method in ("send_packed_command", "read_response"):
+            unlimited = patch.object(redis.connection.AbstractConnection, method)
+            unlimited.start()
+            self.addCleanup(unlimited.stop)
+        for connection_class in (channel.connection_class, channel.connection_class_ssl):
+            for method, args in (("send_packed_command", (b"PING",)), ("read_response", ())):
+                with self.subTest(connection_class.__mro__[1].__name__, method=method):
+                    with self.assertRaisesMessage(redis.TimeoutError, "took too long"):
+                        getattr(connection_class(), method)(*args)
 
     def test_quick_broker_takes_the_report(self):
         elapsed, commands = self.publish_to(0)
