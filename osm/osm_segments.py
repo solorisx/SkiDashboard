@@ -1,6 +1,7 @@
 import logging
 from itertools import islice
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from django.contrib.gis.geos import LineString
 from django.db import transaction
 
@@ -83,14 +84,17 @@ def update_piste_segments(osm_id=None, force=False):
         pistes = Piste.objects.filter(way__osm_id=osm_id)
     else:
         pistes = Piste.objects.all()
-    for piste in pistes:
-        try:
-            # Atomic inside try: a failure rolls back this piste's changes before it is logged.
-            with transaction.atomic():
-                piste_affected_ids = _update_one_piste(piste, force)
-            affected_ids |= piste_affected_ids
-        except Exception:
-            logger.exception(f"Segment update failed for piste {piste.id}")
-
-    topology.bump_map()  # piste lines may have changed
+    try:
+        for piste in pistes:
+            try:
+                # Atomic inside try: a failure rolls back this piste's changes before it is logged.
+                with transaction.atomic():
+                    piste_affected_ids = _update_one_piste(piste, force)
+                affected_ids |= piste_affected_ids
+            except SoftTimeLimitExceeded:
+                raise  # ends the run; it is not this piste's failure
+            except Exception:
+                logger.exception(f"Segment update failed for piste {piste.id}")
+    finally:
+        topology.bump_map()  # piste lines may have changed, also in a run that ends early
     return affected_ids

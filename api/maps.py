@@ -1,9 +1,10 @@
 """Map data, the same for every user."""
 
+import gzip
 from typing import Literal
 
 from django.http import Http404, HttpResponse
-from django.middleware.gzip import GZipMiddleware
+from django.middleware.gzip import re_accepts_gzip
 from django.utils.cache import get_conditional_response
 from ninja import Schema
 
@@ -13,8 +14,6 @@ from osm import area_map as area_maps
 from .base import ScopedRouter, shared_data
 
 router = ScopedRouter()
-
-_gzip = GZipMiddleware(lambda request: None)  # only process_response is used
 
 Position = list[float]  # longitude, latitude
 
@@ -90,11 +89,22 @@ def area_map(request, area_id: int):
     found = area_maps.document(area_id)
     if found is None:
         raise Http404
-    body, etag = found
-    response = HttpResponse(body, content_type="application/json", headers={"ETag": etag})
+    body, etag = found  # the body is stored gzipped
+    gzipped = bool(re_accepts_gzip.search(request.headers.get("accept-encoding", "")))
+    if gzipped:
+        etag = f"W/{etag}"  # weak: the bytes differ from the uncompressed answer (RFC 9110 §8.8.1)
+    response = HttpResponse(content_type="application/json", headers={"ETag": etag})
     response["Cache-Control"] = "private, no-cache"
-    response = _gzip.process_response(request, response)  # weakens the ETag if it compresses
-    return get_conditional_response(request, etag=response["ETag"], response=response)
+    response["Vary"] = "Accept-Encoding"
+    conditional = get_conditional_response(request, etag=etag, response=response)
+    if conditional is not response:
+        return conditional  # 304 or 412: no body needed
+    if gzipped:
+        response.content = body
+        response["Content-Encoding"] = "gzip"
+    else:
+        response.content = gzip.decompress(body)
+    return response
 
 
 @router.get("/map-config", response=MapConfigOut)

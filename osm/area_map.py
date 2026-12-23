@@ -10,7 +10,8 @@ import logging
 from typing import NamedTuple
 
 from django.core.cache import cache
-from django.db import connection
+from django.db import OperationalError, connection, transaction
+from psycopg.errors import LockNotAvailable
 
 from . import topology
 from .models import LiftFilterConfig, SkiArea
@@ -19,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 FORMAT = 2  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
+# First key of the advisory lock that lets one reader build a document; the second is the area id
+BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
+LOCK_TIMEOUT = "5s"  # after this a waiting reader builds without the lock
 ATTRIBUTION = "Map data © OpenStreetMap contributors, available under the Open Database License (ODbL)"
 MAX_BYTES = 1_000_000  # of JSON; a larger document is rebuilt once, more simplified
 # In degrees: about 5 m and 10 m
@@ -195,15 +199,27 @@ def _build(area_id, name, tolerance):
     return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def document(area_id):
-    """(JSON bytes, ETag) of a covered area's map document, or None for any other id."""
-    key = f"areamap:{area_id}"
-    # Read before building: a build that overlaps an edit stores the old version, so the next read rebuilds
+def _cached(key):
+    """(map version, (gzipped JSON, ETag) of the entry or None if it can't be served)."""
     version = topology.map_version()
-    cached = cache.get(key)
-    if cached and cached["format"] == FORMAT and cached["version"] == version:
-        return gzip.decompress(cached["body"]), cached["etag"]
+    entry = cache.get(key)
+    if (
+        isinstance(entry, dict)
+        and entry.get("format") == FORMAT
+        and entry.get("version") == version
+        and isinstance(entry.get("etag"), str)
+        and isinstance(entry.get("body"), bytes)
+    ):
+        return version, (entry["body"], entry["etag"])
+    return version, None
 
+
+def _store(key, area_id, version):
+    """Build and cache the document; None if the area isn't covered.
+
+    ``version`` must be read before this call: a build that overlaps an edit then stores the old version, so the
+    next read rebuilds.
+    """
     area = covered().filter(pk=area_id).values("id", "name").first()
     if area is None:
         return None
@@ -214,6 +230,28 @@ def document(area_id):
             logger.warning("Map document of ski area %s is %s bytes, over the limit", area["id"], len(body))
     # A hash of the content: an import that leaves the area unchanged keeps the ETag
     etag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
-    value = {"format": FORMAT, "version": version, "etag": etag, "body": gzip.compress(body)}
-    cache.set(key, value, CACHE_SECONDS)
-    return body, etag
+    packed = gzip.compress(body)
+    cache.set(key, {"format": FORMAT, "version": version, "etag": etag, "body": packed}, CACHE_SECONDS)
+    return packed, etag
+
+
+def document(area_id):
+    """(gzipped JSON, ETag) of a covered area's map document, or None for any other id."""
+    key = f"areamap:{area_id}"
+    _, found = _cached(key)
+    if found:
+        return found
+    if not covered().filter(pk=area_id).exists():
+        return None  # no lock for ids that have no document
+    try:
+        # One builder: Postgres frees the lock when the transaction or the connection ends
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+                cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [BUILD_LOCK_NAMESPACE, area_id])
+            version, found = _cached(key)  # the holder of the lock may have stored it meanwhile
+            return found or _store(key, area_id, version)
+    except OperationalError as error:
+        if not isinstance(error.__cause__, LockNotAvailable):
+            raise
+    return _store(key, area_id, topology.map_version())

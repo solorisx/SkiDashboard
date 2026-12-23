@@ -1,15 +1,19 @@
 """Membership, document and cache of the area maps, on the synthetic resort of the parser regression tests."""
 
+import gzip
 import json
 import math
+import threading
+import time
 from itertools import count
 from unittest.mock import patch
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, MultiPolygon, Polygon
 from django.core.cache import cache
-from django.db import connection
-from django.test import TestCase
+from django.db import OperationalError, connection, connections
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -19,7 +23,7 @@ from osm import area_map, topology
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
 from osm.osm_parser import parse_osm_file
 from osm.osm_segments import update_piste_segments
-from osm.tasks import update_piste_geometry_task
+from osm.tasks import update_piste_geometry_task, update_piste_segments_task
 
 PEAK_LIFTS = {"Alpha Gondola", "Bravo East", "Bravo West", "Charlie T-Bar", "Delta Platter"}
 _osm_ids = count(1)
@@ -60,7 +64,7 @@ class ResortTestCase(TestCase):
 
     def read(self, area=None):
         body, etag = area_map.document((area or self.area).pk)
-        return json.loads(body), etag
+        return json.loads(gzip.decompress(body)), etag
 
     def names(self, kind):
         return {feature["properties"]["name"] for feature in self.read()[0][kind]["features"]}
@@ -327,6 +331,45 @@ class Caching(ResortTestCase):
 
         self.assertTrue(self.rebuilds(age))
 
+    def test_broken_entries_are_rebuilt(self):
+        self.read()
+        key = f"areamap:{self.area.pk}"
+        good = cache.get(key)
+        without_body = {name: value for name, value in good.items() if name != "body"}
+        for entry in ("x", {}, without_body, {**good, "body": None}, {**good, "etag": None}):
+            with self.subTest(entry=str(entry)[:80]):
+                self.assertTrue(self.rebuilds(lambda: cache.set(key, entry)))
+
+    def test_no_lock_for_an_id_without_a_document(self):
+        uncovered = SkiArea.objects.create(osm_id=next(_osm_ids), name="No boundary")
+        for pk in (uncovered.pk, 0, 10**9, 10**30):
+            with CaptureQueriesContext(connection) as queries:
+                self.assertIsNone(area_map.document(pk), pk)
+            self.assertFalse([q for q in queries.captured_queries if "advisory" in q["sql"]], pk)
+
+    def test_the_segment_run_ends_at_the_soft_limit(self):
+        before = topology.map_version()
+        with patch("osm.osm_segments._update_one_piste", side_effect=SoftTimeLimitExceeded()) as one:
+            with self.assertRaises(SoftTimeLimitExceeded), self.assertNoLogs("core", "ERROR"):
+                update_piste_segments()
+        self.assertEqual(one.call_count, 1)
+        self.assertNotEqual(topology.map_version(), before)
+
+    def test_the_soft_limit_comes_before_the_hard_one(self):
+        task = update_piste_segments_task
+        self.assertEqual(task.soft_time_limit, task.time_limit - 300)
+
+    def test_a_geometry_run_that_raises_changes_the_map_version(self):
+        class Killed(BaseException):
+            """Past the per-piste handler."""
+
+        Piste.objects.update(geom=None)
+        before = topology.map_version()
+        with patch("osm.models.Piste.update_geometry", side_effect=Killed):
+            with self.assertRaises(Killed):
+                update_piste_geometry_task()
+        self.assertNotEqual(topology.map_version(), before)
+
     def test_etag_follows_the_content(self):
         _, etag = self.read()
         topology.bump_map()
@@ -436,6 +479,110 @@ class Caching(ResortTestCase):
         self.assertEqual(len(self.read()[0]["lifts"]["features"]), 20)
 
 
+class BuildLock(TransactionTestCase):
+    """One builder per area. Committed data and real connections: every thread has its own."""
+
+    def setUp(self):
+        cache.clear()
+        build_resort()
+        self.area = SkiArea.objects.get(name="Fictive Peak")
+        topology.map_version()
+
+    def other_connection(self):
+        """A second connection with an open transaction."""
+        other = connections.create_connection("default")
+        self.addCleanup(other.close)
+        other.set_autocommit(False)
+        return other
+
+    def take_lock(self, other):
+        """Whether ``other`` got the build lock of the area."""
+        with other.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [area_map.BUILD_LOCK_NAMESPACE, self.area.pk])
+            return cursor.fetchone()[0]
+
+    def reader(self, results):
+        def run():
+            try:
+                results.append(area_map.document(self.area.pk))
+            except Exception as error:
+                results.append(error)
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
+
+    def wait_for_a_waiter(self):
+        deadline = time.monotonic() + 10
+        with connection.cursor() as cursor:
+            while time.monotonic() < deadline:
+                cursor.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                if cursor.fetchone()[0]:
+                    return
+                time.sleep(0.02)
+        self.fail("No reader waits for the lock")
+
+    def test_a_reader_that_waited_does_not_build(self):
+        building, go_on = threading.Event(), threading.Event()
+        real_build, calls, results = area_map._build, [], []
+
+        def slow_build(*args):
+            calls.append(args)
+            building.set()
+            go_on.wait(10)
+            return real_build(*args)
+
+        with patch("osm.area_map._build", slow_build):
+            first = self.reader(results)
+            self.assertTrue(building.wait(10))
+            second = self.reader(results)
+            try:
+                self.wait_for_a_waiter()
+            finally:
+                go_on.set()
+                first.join(10)
+                second.join(10)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0], results[1])
+
+    def test_builds_without_the_lock_after_the_timeout(self):
+        holder = self.other_connection()
+        self.assertTrue(self.take_lock(holder))
+        results = []
+        with patch("osm.area_map.LOCK_TIMEOUT", "300ms"):
+            started = time.monotonic()
+            thread = self.reader(results)
+            thread.join(10)
+            waited = time.monotonic() - started
+            blocked = thread.is_alive()
+            holder.rollback()
+            thread.join(10)
+        self.assertFalse(blocked, "the reader waited for the holder")
+        self.assertGreaterEqual(waited, 0.3)
+        body, _ = results[0]
+        self.assertEqual(json.loads(gzip.decompress(body))["id"], self.area.pk)
+        self.assertEqual(cache.get(f"areamap:{self.area.pk}")["body"], body)
+
+    def test_the_lock_ends_with_a_failed_build(self):
+        with patch("osm.area_map._build", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                area_map.document(self.area.pk)
+        self.assertTrue(self.take_lock(self.other_connection()))
+
+    def test_the_lock_ends_with_a_stored_document(self):
+        area_map.document(self.area.pk)
+        self.assertTrue(self.take_lock(self.other_connection()))
+
+    def test_other_database_errors_are_not_retried(self):
+        with patch("osm.area_map._build", side_effect=OperationalError("gone")) as build:
+            with self.assertRaises(OperationalError):
+                area_map.document(self.area.pk)
+        self.assertEqual(build.call_count, 1)
+
+
 class Limit(ResortTestCase):
     def setUp(self):
         super().setUp()
@@ -447,9 +594,9 @@ class Limit(ResortTestCase):
 
     def test_rebuilt_coarser(self):
         with patch("osm.area_map.MAX_BYTES", self.coarse), self.assertNoLogs("osm.area_map", "WARNING"):
-            self.assertEqual(len(area_map.document(self.area.pk)[0]), self.coarse)
+            self.assertEqual(len(gzip.decompress(area_map.document(self.area.pk)[0])), self.coarse)
 
     def test_still_too_large_is_served_with_a_warning(self):
         with patch("osm.area_map.MAX_BYTES", 10), self.assertLogs("osm.area_map", "WARNING") as logs:
-            self.assertEqual(len(area_map.document(self.area.pk)[0]), self.coarse)
+            self.assertEqual(len(gzip.decompress(area_map.document(self.area.pk)[0])), self.coarse)
         self.assertIn(f"ski area {self.area.pk} ", logs.output[0])

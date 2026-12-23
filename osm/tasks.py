@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 
 # The admin lock must not outlive a task that never ran; a run is hard-limited to just under the lock lifetime.
 SEGMENT_UPDATE_LOCK_SECONDS = 2 * 3600
+SEGMENT_UPDATE_TIME_LIMIT = SEGMENT_UPDATE_LOCK_SECONDS - 300
+# Raised inside the task, so its ``finally`` blocks still run; the hard limit kills the worker without them
+SEGMENT_UPDATE_SOFT_TIME_LIMIT = SEGMENT_UPDATE_TIME_LIMIT - 300
 
 
 OSM_IMPORT_LOCK_KEY = "zz-lock:osm-import"
@@ -27,7 +30,7 @@ def segment_update_lock_key(osm_id=None):
     return f"zz-lock:update-segments:{osm_id or 'all'}"
 
 
-@shared_task(time_limit=SEGMENT_UPDATE_LOCK_SECONDS - 300)
+@shared_task(soft_time_limit=SEGMENT_UPDATE_SOFT_TIME_LIMIT, time_limit=SEGMENT_UPDATE_TIME_LIMIT)
 def update_piste_segments_task(osm_id=None):
     """Regenerate piste segments, then queue one recompute of the affected activities' segment links."""
     from activities.tasks import recompute_activity_segments_task
@@ -155,20 +158,21 @@ def update_piste_geometry_task(ski_area_id=None):
     failed_count = 0
     skipped_count = 0
 
-    for piste in pistes_to_update:
-        try:
-            geom = piste.update_geometry()
-            if geom:
-                updated_count += 1
-                logger.debug(f"Updated geometry for piste {piste.id} ({piste.name or 'unnamed'})")
-            else:
-                skipped_count += 1
-                logger.warning(f"Skipped piste {piste.id} - insufficient nodes")
-        except Exception as e:
-            failed_count += 1
-            logger.error(f"Failed to update geometry for piste {piste.id}: {e}")
-
-    topology.bump_map()
+    try:
+        for piste in pistes_to_update:
+            try:
+                geom = piste.update_geometry()
+                if geom:
+                    updated_count += 1
+                    logger.debug(f"Updated geometry for piste {piste.id} ({piste.name or 'unnamed'})")
+                else:
+                    skipped_count += 1
+                    logger.warning(f"Skipped piste {piste.id} - insufficient nodes")
+            except Exception as e:
+                failed_count += 1
+                logger.error(f"Failed to update geometry for piste {piste.id}: {e}")
+    finally:
+        topology.bump_map()
 
     summary = {"total": total_pistes, "updated": updated_count, "skipped": skipped_count, "failed": failed_count}
 

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, MultiLineString, Point
@@ -13,6 +14,7 @@ from django.urls import reverse
 from activities.models import Activity, Lap, PisteRide
 from activities.utils import completeness_cache
 from core.models import UserProfile
+from osm import topology
 from osm.geodesy import line_length_m, utm_srid
 from osm.models import Node, Piste, PisteSegment, Way, WayNode
 
@@ -137,6 +139,20 @@ class RecomputePisteLengthsTests(TestCase):
         self.assertNotEqual(completeness_cache.user_version(self.user.id), version)
         self.assertEqual(completeness_cache.user_version(self.idle.id), idle_version)
         self.assertIn("Pistes: 2 checked, 2 changed", output)
+
+    def test_the_map_version_changes_except_after_a_dry_run(self):
+        before = topology.map_version()
+        self.run_command("--dry-run")
+        self.assertEqual(topology.map_version(), before)
+        self.run_command()
+        self.assertNotEqual(topology.map_version(), before)
+
+    def test_the_map_version_changes_when_the_run_raises(self):
+        before = topology.map_version()
+        with patch("core.management.commands.recompute_piste_lengths.line_length_m", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.run_command()
+        self.assertNotEqual(topology.map_version(), before)
 
     def test_second_run_changes_nothing(self):
         self.run_command()
