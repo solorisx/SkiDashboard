@@ -147,7 +147,7 @@ class UpdatePisteSegmentsFailureIsolationTests(TestCase):
         pistes = [make_piste(osm_id=100 + i) for i in range(3)]
         expected = {pistes[0].id: {1}, pistes[2].id: {3}}
 
-        def fake_update(piste, force):
+        def fake_update(piste, *args):
             if piste.id == pistes[1].id:
                 raise RuntimeError("boom")
             return expected[piste.id]

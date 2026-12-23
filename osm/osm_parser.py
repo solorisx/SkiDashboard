@@ -8,7 +8,6 @@ import re
 import resource
 import tempfile
 import time
-from datetime import datetime
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.gis.geos import LineString
 from django.utils import timezone
@@ -427,7 +426,7 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict, verification_time):
         node_ids, points = zip(*way_nodes[piste.way_id])
         # As Piste.update_geometry() and Piste.save() do it: a closed way is an area and has no length
         piste.geom = LineString(points, srid=4326)
-        piste.geom_updated_on = datetime.now()
+        piste.geom_updated_on = timezone.now()
         piste.length = None if len(node_ids) > 2 and node_ids[0] == node_ids[-1] else line_length_m(piste.geom)
     Piste.objects.bulk_update(without_line, ["geom", "geom_updated_on", "length"])
 

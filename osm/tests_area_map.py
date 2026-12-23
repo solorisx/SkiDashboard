@@ -587,11 +587,11 @@ class StoppedSegmentRun(TestCase):
 
         real, done = osm_segments._update_one_piste, []
 
-        def stop_at_the_second(piste, force):
+        def stop_at_the_second(piste, *args):
             if done:
                 raise SoftTimeLimitExceeded()
             done.append(piste.pk)
-            return real(piste, force)
+            return real(piste, *args)
 
         with patch("osm.osm_segments._update_one_piste", stop_at_the_second):
             with self.assertLogs("core", "ERROR"):
