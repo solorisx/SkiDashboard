@@ -140,7 +140,13 @@
     {% if deleted_activities %}
     <hr class="my-4">
     <h2 class="h5 fw-bold">{% trans "Deleted activities" %}</h2>
-    <p class="small text-muted">{% trans "Sync does not import these again. Restore one to import it from Strava." %}</p>
+    <p class="small text-muted">
+      {% if strava_account %}
+        {% trans "Sync does not import these again. Restore one to import it from Strava." %}
+      {% else %}
+        {% trans "These are not imported again. Restore one, then import the archive or the file again to bring the day back." %}
+      {% endif %}
+    </p>
     <ul class="list-group">
       {% for ignored in deleted_activities %}
       <li class="list-group-item d-flex justify-content-between align-items-center">
@@ -148,12 +154,10 @@
           <a href="https://www.strava.com/activities/{{ ignored.external_id }}" target="_blank" rel="noopener">{% trans "View on Strava" %}</a>
           <div class="small text-muted">{% trans "Deleted on" %} {{ ignored.ignored_on|sl_date }}</div>
         </div>
-        {% if strava_account %}
         <form method="post" action="{% url 'restore_deleted_activity' ignored.pk %}">
           {% csrf_token %}
           <button class="btn btn-outline-primary btn-sm">{% trans "Restore" %}</button>
         </form>
-        {% endif %}
       </li>
       {% endfor %}
     </ul>

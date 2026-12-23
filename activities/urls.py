@@ -10,6 +10,7 @@ urlpatterns = [
     path("upload/file/", views.upload_file, name="upload_file"),
     path("upload/status/", views.upload_status, name="upload_status"),
     path("upload/cancel/", views.upload_cancel, name="upload_cancel"),
+    path("upload/<int:upload_id>/remove/", views.upload_remove, name="upload_remove"),
     path("<int:activity_id>/", views.activity_detail, name="activity_detail"),
     path("<int:activity_id>/map/", views.activity_map, name="activity_map_view"),
     path("<int:activity_id>/share-image/", views.generate_share_image, name="generate_share_image"),

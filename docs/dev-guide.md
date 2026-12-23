@@ -243,7 +243,7 @@ SkiDashboard/
 | `/activities/admin/profiling/`              | Profiling dashboard     |
 | `/activities/strava/webhook/<token>/`       | Strava webhook          |
 | `/activities/sync_strava/`                  | Manual sync             |
-| `/activities/upload/{known,file,status,cancel}/` | Bulk import requests |
+| `/activities/upload/{known,file,status,cancel}/`, `<id>/remove/` | Bulk import requests |
 
 ### Trips
 | URL Pattern               | View                                |
@@ -555,7 +555,7 @@ python3 manage.py shell
 - `SUPPORT_URL` — support link in sidebar (while premium is off), footer and home page; empty hides the links
 
 **Bulk file import** ([ADR-0013](adr/0013-bulk-file-import.md)):
-- `BULK_IMPORT_ENABLED` (default `false`) — `true` switches on the import requests (`/activities/upload/known/`, `file/`, `status/`, `cancel/`) and the processing of bulk files. While off, those URLs answer 404 and waiting files stay until it is on again; single uploads are not affected. Each service reads the setting itself: set it for web, worker and beat, and restart all three
+- `BULK_IMPORT_ENABLED` (default `false`) — `true` switches on the import requests (`/activities/upload/known/`, `file/`, `status/`, `cancel/`, `<id>/remove/`) and the processing of bulk files. While off, those URLs answer 404 and waiting files stay until it is on again; single uploads are not affected. Each service reads the setting itself: set it for web, worker and beat, and restart all three
 
 **Buy Me a Coffee webhook:**
 - `BUYMEACOFFEE_WEBHOOK_SECRET` — signing secret from the BMC webhook details page; with premium on, the endpoint fails closed (403) without it
@@ -590,7 +590,7 @@ python3 manage.py shell
 - **Bulk file imports** (`activities/ingest/bulk.py`, ADR-0013): pending `UploadedFile` rows with `bulk` set are imported one at a time across all users, users in turn. `import_bulk_file_task` imports one file and then queues itself again on the normal queue, so there is at most one bulk message and other tasks (webhooks, single uploads) wait for at most the current file. No extra queue or worker is needed
   - `store_upload(..., bulk=...)` starts the chain; the `scheduled_strava_sync` tick restarts it after a lost message, a killed worker or an unexpected error, within 20 minutes (lease of 15 minutes plus a tick). Without beat (local), an interrupted import waits for the next bulk upload
   - Nothing of this runs while `BULK_IMPORT_ENABLED` is off
-  - Requests (`activities/views/upload_bulk.py`, JSON, session login and CSRF token): `POST upload/known/` with `{"strava_ids": [...]}` (up to 2,000), `POST upload/file/` (multipart `file`, `strava_id`, `title`, `sport_type`), `GET upload/status/`, `POST upload/cancel/`. Limits are `file_import` and `file_import_request` in `USER_ACTION_RATE_LIMITS`
+  - Requests (`activities/views/upload_bulk.py`, JSON, session login and CSRF token): `POST upload/known/` with `{"strava_ids": [...]}` (up to 2,000), `POST upload/file/` (multipart `file`, `strava_id`, `title`, `sport_type`), `GET upload/status/`, `POST upload/cancel/`, `POST upload/<id>/remove/` (a waiting, failed or attached file; 409 for a file an activity was made from or one being imported). Limits are `file_import` and `file_import_request` in `USER_ACTION_RATE_LIMITS`
   - A file whose import does not finish twice is marked failed. The state is in two cache keys, `zz-bulk:lease` and `zz-bulk:attempt`
 
 **Command reference:**
