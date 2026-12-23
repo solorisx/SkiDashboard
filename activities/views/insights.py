@@ -10,6 +10,7 @@ from django.db.models.functions import Round
 from django.http import Http404, HttpResponse
 from django.shortcuts import render
 
+from ..devices import is_garmin
 from ..models import Activity, ActivityBadge
 from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string
@@ -279,9 +280,11 @@ def generate_season_share_image_view(request, season):
     local_activities = (
         Activity.objects.filter(filter_query, user=request.user)
         .select_related("ski_area", "user__userprofile")
-        .only("start_time", "timezone", "total_descent", "ski_area__name", "user__userprofile__timezone")
+        .only("start_time", "timezone", "total_descent", "device_name", "ski_area__name", "user__userprofile__timezone")
     )
+    from_garmin = False
     for activity in local_activities:
+        from_garmin = from_garmin or is_garmin(activity.device_name)
         day = local_date(activity)
         days.add(day)
         descent_by_month[(day.year, day.month)] += activity.total_descent or 0
@@ -318,6 +321,7 @@ def generate_season_share_image_view(request, season):
             badges_by_rarity=badges_by_rarity,
             total_badge_count=total_badge_count,
             monthly_stats=monthly_stats,
+            from_garmin=from_garmin,
         )
     except Exception as e:
         refund(limit)
