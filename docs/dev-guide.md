@@ -301,7 +301,7 @@ python3 manage.py makemigrations
 python3 manage.py migrate
 ```
 
-After a promotion, `migrate` itself recomputes stored lengths and queues the rebuild of drifted pistes (`osm` 0022, 0023); `recompute_piste_lengths` and `refresh_piste_geometry` stay for ad-hoc use. The queued rebuild takes no "update segments" lock: don't start a manual "update segments" for about 15 minutes after a deploy that applies 0023.
+After a promotion, `migrate` itself recomputes stored lengths and queues the rebuild of drifted pistes (`osm` 0022, 0023); `recompute_piste_lengths` and `refresh_piste_geometry` stay for ad-hoc use. The queued rebuild starts 10 minutes later and reads only the outdated pistes: finding them among 100,000 takes about 1 s, and each 10,000 rebuilt adds about 30–70 s. It takes no "update segments" lock: after a deploy that applies 0023, don't start a manual "update segments" until the worker log is quiet.
 
 ### Reprocess Activities
 
@@ -389,7 +389,7 @@ it, so deleting the clone later removes the data), with your usual dev stack sto
        python3 manage.py compare_parse "$@"; }
    compare /compare/A --strava-cache /compare/strava
    ```
-5. Import current OSM data. `refresh_piste_geometry` queues work for the worker: wait until its log is quiet.
+5. Import current OSM data. `refresh_piste_geometry` builds no missing segments (`update_segments` does) and may queue work for the worker: wait until its log is quiet.
    ```bash
    docker compose up -d worker
    docker compose run --rm web python3 manage.py download_osm

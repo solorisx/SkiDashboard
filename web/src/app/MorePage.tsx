@@ -1,4 +1,5 @@
 import { t } from "../messages";
+import { Mark } from "./Mark";
 import { Heading, Page } from "./ui";
 
 // Screens the client doesn't have yet. A line goes when its screen is built
@@ -37,6 +38,11 @@ export function MorePage() {
           </a>
         </li>
       </ul>
+      {/* From 992 px the mark is in the rail */}
+      <div className="flex items-center justify-center gap-2 pt-8 pb-2 min-[992px]:hidden">
+        <Mark alt="" />
+        <span className="text-lg font-bold">{t("app.name")}</span>
+      </div>
     </Page>
   );
 }

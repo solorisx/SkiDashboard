@@ -24,3 +24,10 @@ test("is named and takes the focus", async () => {
   await expect.poll(() => document.activeElement).toBe(heading);
   expect(document.title).toBe("More – Slopelog");
 });
+
+test("ends with the mark and the name, the picture silent", () => {
+  render(<MorePage />);
+  const end = screen.getByText(t("app.name")).parentElement!;
+  expect(end.nextElementSibling).toBeNull();
+  expect([...end.querySelectorAll("img")].map((mark) => mark.getAttribute("alt"))).toEqual(["", ""]);
+});

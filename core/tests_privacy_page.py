@@ -97,7 +97,7 @@ class PrivacyPageTests(TestCase):
     def test_usage_counting_is_stated(self):
         self.assertIn(
             "This data shows your ski days, helps improve lift detection and is used to count how many people use "
-            "SlopeLog. It is not sold.",
+            "Slopelog. It is not sold.",
             self.text(),
         )
 

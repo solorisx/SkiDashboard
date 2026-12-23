@@ -191,7 +191,7 @@ class PageTextTests(Base):
     @OFF
     def test_off_sidebar_footer_and_home_use_the_support_url(self):
         html = self.client.get("/home/").content.decode()
-        self.assertIn('data-label="Support SlopeLog"', html)
+        self.assertIn('data-label="Support Slopelog"', html)
         self.assertNotIn("Go Premium", html)
         self.assertNotIn(DEFAULT_SUPPORT, html)
         self.assertGreaterEqual(html.count(f'href="{SUPPORT}"'), 4)  # sidebar, footer twice, home
@@ -200,7 +200,7 @@ class PageTextTests(Base):
         for enabled in (False, True):
             with self.subTest(enabled=enabled), override_settings(PREMIUM_ENABLED=enabled, SUPPORT_URL=""):
                 html = self.client.get("/home/").content.decode()
-                for text in ("Support SlopeLog", "Buy Me a Coffee", DEFAULT_SUPPORT):
+                for text in ("Support Slopelog", "Buy Me a Coffee", DEFAULT_SUPPORT):
                     self.assertNotIn(text, html)
 
     @OFF
@@ -214,7 +214,7 @@ class PageTextTests(Base):
     def test_on_prompts(self):
         html = self.client.get("/home/").content.decode()
         self.assertIn("Go Premium", html)
-        self.assertNotIn('data-label="Support SlopeLog"', html)
+        self.assertNotIn('data-label="Support Slopelog"', html)
         self.assertGreaterEqual(html.count(f'href="{SUPPORT}"'), 3)  # footer twice, home
         self.assertContains(self.client.get("/accounts/profile/"), "Upgrade to Premium")
         self.client.force_login(self.paid)
