@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
@@ -31,8 +31,8 @@ class UsageFixture(TestCase):
         name = f"skier{UsageFixture.number}"
         user = User.objects.create_user(name, f"{name}@example.com", "pw", date_joined=joined, **fields)
         UserProfile.objects.create(user=user, profile_confirmed=True)
-        if verified:
-            EmailAddress.objects.create(user=user, email=user.email, verified=True)
+        # A real sign-up has the address row before it is confirmed
+        EmailAddress.objects.create(user=user, email=user.email, verified=verified)
         if strava:
             SocialAccount.objects.create(user=user, provider="strava", uid=name)
         return user
@@ -75,6 +75,14 @@ class UsageFigureTests(UsageFixture):
         self.assertEqual(len(weeks), 26)
         self.assertEqual((weeks[0]["year"], weeks[0]["week"]), (2027, 7))
         self.assertEqual((weeks[-1]["year"], weeks[-1]["week"]), (2026, 35))
+
+    def test_week_one_starting_in_december_has_the_iso_year(self):
+        # 2026-W01 starts on Monday 29 December 2025
+        self.user(at(2025, 12, 30))
+
+        row = self.row(2026, 1, now=at(2026, 1, 14))
+
+        self.assertEqual((row["monday"], row["signed_up"]), (date(2025, 12, 29), 1))
 
     def test_hand_counted_fixture(self):
         # Joined in W02: one activates on day 7 exactly, one a minute later, one never imports
@@ -154,6 +162,20 @@ class UsageFigureTests(UsageFixture):
 
         self.assertEqual(self.row(2027, 7)["gone_quiet"], 1)
         self.assertEqual(self.row(2027, 6)["gone_quiet"], 0)
+
+    def test_gone_quiet_window_ends(self):
+        # Seen from W07 (15 February): the earlier window is 4 to 7 weeks back, the recent one 0 to 3
+        joined = at(2026, 11, 1)
+        # 7 weeks back: still in the earlier window
+        self.day(self.user(joined), at(2026, 12, 28))
+        # 8 weeks back: before it
+        self.day(self.user(joined), at(2026, 12, 27))
+        # 4 weeks back and again this week: not quiet
+        returned = self.user(joined)
+        self.day(returned, at(2027, 1, 18))
+        self.day(returned, at(2027, 2, 15))
+
+        self.assertEqual(self.row(2027, 7)["gone_quiet"], 1)
 
     def test_gone_quiet_only_december_to_april(self):
         weeks = usage_stats(at(2027, 5, 12))["weeks"]
