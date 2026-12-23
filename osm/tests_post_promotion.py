@@ -156,4 +156,4 @@ class DriftedPisteMigrationTests(TestCase):
 
 class CompletenessFormatTests(SimpleTestCase):
     def test_format_orphans_results_cached_with_old_lengths(self):
-        self.assertEqual(completeness_cache.FORMAT, 4)
+        self.assertEqual(completeness_cache.FORMAT, 5)

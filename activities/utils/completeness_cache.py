@@ -9,7 +9,7 @@ from uuid import uuid4
 from django.core.cache import cache
 
 # Raise on any change to completeness logic, so results cached by the previous code are not served.
-FORMAT = 4
+FORMAT = 5
 
 TIMEOUT = 7 * 24 * 60 * 60
 
