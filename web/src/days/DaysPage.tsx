@@ -1,0 +1,99 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { Fragment } from "react";
+import { Link } from "react-router";
+
+import { type DayRow, daysQuery } from "../api/days";
+import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { formatDate } from "../format";
+import { t } from "../messages";
+import { newText } from "./newText";
+
+function Row({ day }: { day: DayRow }) {
+  const isNew = newText(day.new);
+  // A row has no start point: the API calls a day uncovered when it is analysed and has neither area nor lift ride
+  const uncovered = day.processed && !day.area && !day.lift_rides;
+  return (
+    <li className="border-b border-border last:border-0">
+      <Link
+        to={`/days/${day.id}`}
+        className="flex min-h-16 items-center justify-between gap-3 px-4 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+      >
+        <span className="min-w-0">
+          <span className="block truncate font-semibold">{day.area?.name ?? t(uncovered ? "day.uncoveredShort" : "days.noArea")}</span>
+          <span className="block text-sm text-text-muted">{formatDate(day.date, "UTC")}</span>
+        </span>
+        <span className={`shrink-0 text-right text-sm ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>
+          {!day.processed ? (
+            t("days.processing")
+          ) : isNew ? (
+            <NewLines day={day} />
+          ) : day.lift_rides ? (
+            t("days.nothingNew")
+          ) : uncovered ? (
+            ""
+          ) : (
+            t("days.noLiftRides")
+          )}
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+function NewLines({ day }: { day: DayRow }) {
+  return (
+    <>
+      <span className="block">{newText({ pistes: day.new.pistes, lifts: 0 })}</span>
+      <span className="block">{newText({ pistes: 0, lifts: day.new.lifts })}</span>
+    </>
+  );
+}
+
+export function DaysPage() {
+  const query = useInfiniteQuery(daysQuery);
+  if (query.isPending) return <Loading />;
+  // An import while the list is open shifts rows between pages: keep each day once
+  const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const days = [...new Map(rows.map((day) => [day.id, day])).values()];
+  const seasons = [...new Set(days.map((day) => day.season))];
+  if (query.isError && !query.data) {
+    return (
+      <Page>
+        <Failed page error={query.error} retry={() => void query.refetch()} />
+      </Page>
+    );
+  }
+  return (
+    <Page>
+      <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
+        {t("days.title")}
+      </Heading>
+      {query.data && !days.length && (
+        <>
+          <p>{t("days.empty")}</p>
+          <a className={link} href="/activities/">
+            {t("days.import")}
+          </a>
+        </>
+      )}
+      {seasons.map((season) => (
+        <Fragment key={season}>
+          <h2 className="pt-3 pb-2 font-semibold text-text-secondary">{t("days.season", { season: season.replace("-", "/") })}</h2>
+          <ul className="rounded-xl border border-border bg-bg-card">
+            {days
+              .filter((day) => day.season === season)
+              .map((day) => (
+                <Row key={day.id} day={day} />
+              ))}
+          </ul>
+        </Fragment>
+      ))}
+      {query.isError && <Failed error={query.error} retry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}
+      {query.hasNextPage && !query.isError && (
+        <button type="button" className={`${action} mt-4`} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          {query.isFetchingNextPage ? t("app.loading") : t("days.more")}
+        </button>
+      )}
+    </Page>
+  );
+}
