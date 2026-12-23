@@ -70,8 +70,11 @@ def _store(request, file):
 
 
 def _recent_uploads(user, dup):
-    """The user's latest uploads; the one named by ``dup`` comes first, if it is theirs."""
-    queryset = UploadedFile.objects.filter(user=user).defer("data").select_related("source__activity")
+    """The user's latest uploads; the one named by ``dup`` comes first, if it is theirs.
+
+    Rows without a file (``size_bytes`` 0) are notes that keep a Strava id, not uploads.
+    """
+    queryset = UploadedFile.objects.filter(user=user, size_bytes__gt=0).defer("data").select_related("source__activity")
     uploads = list(queryset.order_by("-created_on", "-pk")[:RECENT_UPLOADS])
     try:
         dup_id = int(dup)

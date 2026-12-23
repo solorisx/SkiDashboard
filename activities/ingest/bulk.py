@@ -19,14 +19,19 @@ from typing import Optional
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db import OperationalError, connection, transaction
+from django.db import OperationalError, transaction
 from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 
 from activities.models import ActivitySource, UploadedFile
-from activities.sources import USER_IMPORT_LOCK_NAMESPACE, find_strava_imports, ignored_external_ids
+from activities.sources import (
+    delete_failed_uploads,
+    find_strava_imports,
+    ignored_external_ids,
+    try_lock_user_imports,
+)
 
-from .uploads import MAX_STRAVA_ID, MSG_STALE, import_upload
+from .uploads import MAX_STRAVA_ID, MSG_BUSY, MSG_STALE, import_upload
 
 logger = logging.getLogger(__name__)
 
@@ -187,12 +192,13 @@ def progress(user) -> dict:
 
 @transaction.atomic
 def cancel_waiting(user) -> int:
-    """Delete the user's waiting bulk files and return their number.
+    """Delete the user's waiting bulk files, with their busy notes, and return the number of files.
 
     Never waits: the row an import is writing is locked and stays, so that file ends up complete.
     """
-    waiting = list(_pending().filter(user=user).select_for_update(skip_locked=True).values_list("pk", flat=True))
+    waiting = dict(_pending().filter(user=user).select_for_update(skip_locked=True).values_list("pk", "sha256"))
     UploadedFile.objects.filter(pk__in=waiting).delete()
+    delete_failed_uploads(user=user, sha256__in=waiting.values(), error=MSG_BUSY)
     return len(waiting)
 
 
@@ -223,10 +229,8 @@ def _remove_upload(user, upload_id: int) -> Optional[str]:
         return REMOVED
 
     # Tried, not waited for: a delete or an import of this user holds it, and may be waiting for our row
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user.pk])
-        if not cursor.fetchone()[0]:
-            return BUSY
+    if not try_lock_user_imports(user.pk):
+        return BUSY
     source = ActivitySource.objects.select_for_update(nowait=True).get(pk=upload.source_id)
     if source.canonical:
         return IS_DAY

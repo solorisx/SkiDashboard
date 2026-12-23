@@ -116,8 +116,9 @@ def delete_strava_import(user, strava_id) -> int:
     """Remove Strava activity ``strava_id`` from the user's data and return the number of rows deleted.
 
     An activity imported from Strava is deleted. An activity the Strava data is only attached to stays and loses
-    just that source; the id is kept on one of its uploaded files, for a later ``ignore_strava_ids``. Takes the
-    user's import lock, so it cannot run beside an import of the same id.
+    just that source; the id is kept for a later ``ignore_strava_ids``, on one of its uploaded files or, when none
+    is free, on an id note: a failed ``UploadedFile`` without data or ``processed_on``. Takes the user's import lock,
+    so it cannot run beside an import of the same id.
     """
     lock_user_imports(user.id)
     sources = ActivitySource.objects.filter(
@@ -129,15 +130,45 @@ def delete_strava_import(user, strava_id) -> int:
         upload = upload.order_by("pk").values_list("pk", flat=True).first()
         if upload is not None:
             UploadedFile.objects.filter(pk=upload).update(strava_id=strava_id)
+        else:
+            _keep_id_note(user, source.activity_id, strava_id)
     attached, _ = sources.delete()
     deleted, _ = Activity.objects.filter(user=user, strava_id=strava_id).delete()
     return attached + deleted
 
 
+def _keep_id_note(user, activity_id: int, strava_id) -> None:
+    """Keep ``strava_id`` with a file of the activity, if it has one and no row has both already."""
+    files = ActivitySource.objects.filter(activity_id=activity_id, provider=ActivitySource.Provider.FILE)
+    sha256 = files.order_by("pk").values_list("external_id", flat=True).first()
+    if sha256 is None or UploadedFile.objects.filter(user=user, sha256=sha256, strava_id=strava_id).exists():
+        return
+    UploadedFile.objects.create(
+        user=user,
+        sha256=sha256,
+        data=b"",
+        size_bytes=0,
+        compressed_bytes=0,
+        status=UploadedFile.Status.FAILED,
+        bulk=True,
+        strava_id=strava_id,
+    )
+
+
+def delete_failed_uploads(**filters) -> None:
+    """Delete the failed ``UploadedFile`` rows that match. Call inside ``transaction.atomic()``.
+
+    A locked row is left and never waited for: an account deletion holds it and may be waiting for a lock of ours.
+    """
+    rows = UploadedFile.objects.select_for_update(skip_locked=True).filter(status=UploadedFile.Status.FAILED, **filters)
+    UploadedFile.objects.filter(pk__in=list(rows.values_list("pk", flat=True))).delete()
+
+
 def ignore_strava_ids(activity: Activity) -> None:
     """Record every Strava id ``activity`` holds, canonical or attached, so no sync imports it again (ADR-0009).
 
-    Also records the ids its uploaded files came with or were kept with, unless another activity holds them.
+    Also records the ids its uploaded files came with or were kept with, unless another activity holds them, and then
+    deletes the notes of those files (failed rows without data).
     Call it before deleting the activity, in the same transaction and under ``lock_user_imports``.
     """
     ids = set(activity.sources.filter(provider=ActivitySource.Provider.STRAVA).values_list("external_id", flat=True))
@@ -159,6 +190,7 @@ def ignore_strava_ids(activity: Activity) -> None:
         ],
         ignore_conflicts=True,
     )
+    delete_failed_uploads(user_id=activity.user_id, sha256__in=checksums, size_bytes=0)
 
 
 def is_ignored(user, provider: str, external_id) -> bool:
@@ -171,10 +203,18 @@ def ignored_external_ids(user, provider: str) -> set[str]:
     return set(IgnoredSource.objects.filter(user=user, provider=provider).values_list("external_id", flat=True))
 
 
+class ImportsRunning(Exception):
+    """The user's import lock is taken."""
+
+
 @transaction.atomic
 def restore_ignored(user, pk: int) -> Optional[IgnoredSource]:
-    """Remove the user's ignore row ``pk`` and return it; ``None`` when the user has no such row."""
-    lock_user_imports(user.id)
+    """Remove the user's ignore row ``pk`` and return it; ``None`` when the user has no such row.
+
+    Never waits: raises ``ImportsRunning`` while the user's import lock is taken.
+    """
+    if not try_lock_user_imports(user.id):
+        raise ImportsRunning
     ignored = IgnoredSource.objects.filter(user=user, pk=pk).first()
     if ignored is not None:
         IgnoredSource.objects.filter(pk=ignored.pk).delete()
@@ -192,6 +232,13 @@ def lock_user_imports(user_id: int) -> None:
     """Serialize imports of one user until the current transaction ends. Call inside ``transaction.atomic()``."""
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user_id])
+
+
+def try_lock_user_imports(user_id: int) -> bool:
+    """``lock_user_imports`` without waiting: False when another transaction holds the lock."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user_id])
+        return cursor.fetchone()[0]
 
 
 def find_overlapping_activity(user, start: datetime, end: datetime, provider: str) -> Optional[Activity]:

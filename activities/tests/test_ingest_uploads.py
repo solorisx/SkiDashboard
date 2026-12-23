@@ -177,13 +177,17 @@ class StoreUploadTests(UploadTestCase):
     def test_stale_pending_is_failed_and_can_be_uploaded_again(self):
         stale = self.store().upload
         self.age(stale)
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", stale.compressed_bytes):
-            result = self.store()  # fits only if the stale row no longer counts
+        other = make_gpx(name="Another")
+        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", len(gzip.compress(other))):
+            result = self.store(other)  # fits only if the stale row no longer counts
 
         self.assertEqual(result.status, "queued")
         stale.refresh_from_db()
         self.assertEqual((stale.status, stale.error, bytes(stale.data)), ("failed", uploads.MSG_STALE, b""))
         self.assertIsNotNone(stale.processed_on)
+
+        self.assertEqual(self.store().status, "queued")
+        self.assertFalse(UploadedFile.objects.filter(pk=stale.pk).exists())  # replaced by the new row
 
     def test_recent_and_other_users_pending_rows_are_kept(self):
         recent = self.store().upload
