@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
@@ -14,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from activities.models import Activity
+from activities.tasks import recalculate_completeness_task
 from core.models import UserProfile
 from osm.models import SkiArea
 
@@ -209,3 +211,41 @@ class SeasonShareImageTests(TestCase):
             with self.subTest(season=season):
                 response = self.client.get(reverse("generate_season_share_image", args=[season]))
                 self.assertEqual(response.status_code, 404)
+
+
+class CompletenessRecalculationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="areas", email="areas@example.com", password="x")
+        self.areas = [SkiArea.objects.create(name=f"Area {n}", osm_id=n) for n in (1, 2, 3)]
+        for area in self.areas:
+            Activity.objects.filter(pk=make_activity(self.user).pk).update(ski_area=area)
+
+    def recalculate(self, side_effect=None):
+        with patch(
+            "activities.utils.completeness.calculate_ski_area_completeness", return_value={}, side_effect=side_effect
+        ) as calculate:
+            recalculate_completeness_task(user_id=self.user.id)
+        return {call.args[1] for call in calculate.call_args_list}
+
+    def test_a_day_without_an_area_is_left_out(self):
+        make_activity(self.user)
+        with self.assertNoLogs("activities.tasks", "ERROR"):
+            self.assertEqual(self.recalculate(), set(self.areas))
+
+    def test_one_failing_area_does_not_stop_the_others(self):
+        def fail_first(user, area, **kwargs):
+            if area == self.areas[0]:
+                raise ValueError("private detail")
+            return {}
+
+        with self.assertLogs("activities.tasks", "ERROR") as logs:
+            self.assertEqual(self.recalculate(fail_first), set(self.areas))
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(
+            f"ski area {self.areas[0].id} and user {self.user.id} not recalculated: ValueError", logs.output[0]
+        )
+        self.assertNotIn("private detail", logs.output[0])
+
+    def test_the_soft_time_limit_stops_the_task(self):
+        with self.assertRaises(SoftTimeLimitExceeded):
+            self.recalculate(SoftTimeLimitExceeded())

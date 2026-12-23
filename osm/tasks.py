@@ -144,7 +144,7 @@ def update_piste_geometry_task(ski_area_id=None):
 
     if ski_area_id:
         # Filter by ski area if provided
-        pistes_query = pistes_query.filter(way__skiarea__id=ski_area_id)
+        pistes_query = pistes_query.filter(way__ski_areas=ski_area_id)
 
     pistes_to_update = list(pistes_query.select_related("way"))
     total_pistes = len(pistes_to_update)

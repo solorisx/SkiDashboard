@@ -1,22 +1,30 @@
 """The import task calls Strava before it takes the user's import lock."""
 
+import json
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
-from stravalib.exc import RateLimitExceeded
+from stravalib.exc import ObjectNotFound, RateLimitExceeded
 
 from activities.activity_parser import ActivityParser, sync_strava_activity
 from activities.ingest.track import track_to_streams
 from activities.models import Activity, IgnoredSource
-from activities.sources import delete_strava_import, ensure_source, lock_user_imports
-from activities.tasks import sync_strava_activity_task
+from activities.sources import delete_strava_import, ensure_source, find_strava_import, lock_user_imports
+from activities.tasks import (
+    delete_strava_activity_task,
+    queue_strava_check_task,
+    remove_non_ski_activity_task,
+    sync_strava_activity_task,
+)
 from core.models import UserProfile
 
 from .test_process_track import make_track
-from .test_strava_attach import CACHES, StravaApiMixin, make_activity, strava_payload
+from .test_strava_attach import CACHES, StravaApiMixin, make_activity, make_upload, strava_payload
 from .test_strava_quota import worker_request
+from .test_strava_webhook import SUB_ID, TOKEN, URL, event
 
 User = get_user_model()
 
@@ -177,3 +185,89 @@ class ImportPrefetchTests(StravaApiMixin, TestCase):
 
         sync_strava_activity_task(self.user.id, 42, True, force=True)
         self.detail.assert_called_once()
+
+
+@override_settings(
+    CACHES=CACHES,
+    STRAVA_WEBHOOK_PATH_TOKEN=TOKEN,
+    STRAVA_WEBHOOK_SUBSCRIPTION_ID=SUB_ID,
+    STRAVA_WEBHOOK_SIGNING_SECRET="",
+    STRAVA_WEBHOOK_REQUIRE_SIGNATURE=False,
+)
+class EventDuringImportTests(StravaApiMixin, TestCase):
+    """A Strava delete or sport change that arrives while the first import is still fetching."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user("a", "a@example.com")
+        UserProfile.objects.get_or_create(user=self.user)
+        self.user.socialaccount_set.create(provider="strava", uid="111")
+        self.patch_strava()
+        self.detail = self.start_patch("activities.tasks.load_activity", return_value=strava_payload())
+        self.fetch_streams = self.start_patch("activities.tasks.load_activity_streams")
+
+    def import_while_sending(self, **overrides):
+        """Import activity 42, sending the event during the fetch; return the args of the delayed check."""
+        queued = self.start_patch("activities.views.webhook.queue_strava_check_task")
+
+        def send_meanwhile(*args):
+            body = json.dumps(event(object_id=42, **overrides))
+            self.assertEqual(self.client.post(URL, body, content_type="application/json").status_code, 200)
+            return track_to_streams(make_track())
+
+        self.fetch_streams.side_effect = send_meanwhile
+        sync_strava_activity_task(self.user.id, 42)
+        queued.apply_async.assert_called_once()
+        self.assertEqual(queued.apply_async.call_args.kwargs["countdown"], 900)
+        return queued.apply_async.call_args.kwargs["args"]
+
+    def run_check(self, task, args):
+        """Run the delayed check, and ``task`` as soon as it queues it."""
+        with mock.patch.object(task, "delay", side_effect=task) as delay:
+            queue_strava_check_task(*args)
+        delay.assert_called_once()
+
+    def test_a_delete_during_the_first_import_removes_the_activity(self):
+        args = self.import_while_sending(aspect_type="delete")
+        self.assertTrue(Activity.objects.filter(strava_id=42).exists())
+        self.detail.side_effect = ObjectNotFound("gone")
+
+        self.run_check(delete_strava_activity_task, args)
+
+        self.assertFalse(Activity.objects.exists())
+
+    def test_a_sport_change_during_the_first_import_removes_the_activity(self):
+        args = self.import_while_sending(aspect_type="update", updates={"type": "Run"})
+        self.assertTrue(Activity.objects.filter(strava_id=42).exists())
+        self.detail.return_value = strava_payload(type="Run")
+
+        self.run_check(remove_non_ski_activity_task, args)
+
+        self.assertFalse(Activity.objects.exists())
+
+    def test_a_sport_change_during_an_import_onto_a_file_day_keeps_the_day(self):
+        day = make_upload(self.user)
+        args = self.import_while_sending(aspect_type="update", updates={"type": "Run"})
+        self.assertEqual(find_strava_import(self.user, 42), day)
+        self.detail.return_value = strava_payload(type="Run")
+
+        self.run_check(remove_non_ski_activity_task, args)
+
+        self.assertTrue(Activity.objects.filter(pk=day.pk).exists())
+        self.assertIsNone(find_strava_import(self.user, 42))
+
+    def test_a_check_for_an_unknown_id_calls_nothing(self):
+        other = User.objects.create_user("b", "b@example.com")
+        theirs = make_activity(other, strava_id=42)
+        for task in (delete_strava_activity_task, remove_non_ski_activity_task):
+            with self.subTest(task=task.name):
+                with (
+                    mock.patch("activities.tasks.strava_quota.worker_defer_seconds", return_value=600) as usage,
+                    mock.patch.object(task, "retry") as retry,
+                    worker_request(task),
+                ):
+                    task.run(self.user.id, 42)
+                usage.assert_not_called()
+                retry.assert_not_called()
+        self.detail.assert_not_called()
+        self.assertTrue(Activity.objects.filter(pk=theirs.pk).exists())

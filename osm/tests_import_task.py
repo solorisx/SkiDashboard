@@ -17,7 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from osm import import_status, osm_downloader, osm_parser, tasks
-from osm.models import Way
+from osm.models import Node, Piste, SkiArea, Way, WayNode
 from osm.tests_streaming import ALL, COUNTS, FIXTURE
 
 SCOPE = [True, True, False, False]
@@ -396,3 +396,51 @@ class StaffPageTests(TestCase):
 
         delay.assert_not_called()
         self.assertEqual(messages, ["An OSM import is already running."])
+
+
+class PisteGeometryUpdateTests(TestCase):
+    """The staff page's geometry update, for one ski area or all of them."""
+
+    def setUp(self):
+        cache.clear()
+        self.area, self.piste = self.make_area(1)
+        self.other_area, self.other_piste = self.make_area(2)
+        self.client.force_login(get_user_model().objects.create_superuser("admin", "admin@example.test", "pw"))
+
+    def make_area(self, number):
+        """A ski area holding the way of one piste without geometry."""
+        way = Way.objects.create(osm_id=number)
+        for sequence in range(2):
+            node = Node.objects.create(osm_id=number * 10 + sequence, geom=f"SRID=4326;POINT(7.{number} 46.{sequence})")
+            WayNode.objects.create(way=way, node=node, sequence=sequence)
+        boundary = Way.objects.create(osm_id=number + 100)
+        area = SkiArea.objects.create(osm_id=number, name=f"Area {number}", way=boundary)
+        area.ways.add(way)
+        return area, Piste.objects.create(way=way)
+
+    def update(self, data):
+        """Post the form, then run the queued task here."""
+        with mock.patch.object(tasks.update_piste_geometry_task, "delay") as delay:
+            response = self.client.post(reverse("update_piste_geometry"), data, follow=True)
+        summary = tasks.update_piste_geometry_task(*delay.call_args.args)
+        self.piste.refresh_from_db()
+        self.other_piste.refresh_from_db()
+        return [str(message) for message in response.context["messages"]], summary
+
+    def test_one_area(self):
+        messages, summary = self.update({"ski_area": self.area.pk})
+
+        self.assertEqual(len(messages), 1)
+        self.assertIn("for 1 pistes in Area 1.", messages[0])
+        self.assertEqual(summary["updated"], 1)
+        self.assertIsNotNone(self.piste.geom)
+        self.assertIsNone(self.other_piste.geom)
+
+    def test_all_areas(self):
+        messages, summary = self.update({})
+
+        self.assertEqual(len(messages), 1)
+        self.assertIn("for 2 pistes across all ski areas.", messages[0])
+        self.assertEqual(summary["updated"], 2)
+        self.assertIsNotNone(self.piste.geom)
+        self.assertIsNotNone(self.other_piste.geom)
