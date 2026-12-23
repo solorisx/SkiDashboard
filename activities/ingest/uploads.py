@@ -99,6 +99,7 @@ def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkD
     """Store a file for ``user``; without ``bulk``, queue its import once the transaction commits.
 
     A gzipped file is unpacked first. With ``bulk``, the row waits for its turn (see ``ingest/bulk.py``).
+    A ``BUSY`` answer keeps a note of the Strava id (see ``_update_busy_note``).
     """
     error = MSG_TOO_LARGE if len(data) > MAX_FILE_BYTES else None
     if error is None and data.startswith(GZIP_MAGIC):
@@ -119,47 +120,85 @@ def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkD
 
         if error:
             return UploadResult(REJECTED, error)
+        result = _store_new(user, filename, data, sha256, compressed, bulk)
+        if bulk is not None and bulk.strava_id is not None:
+            _update_busy_note(user, filename, sha256, bulk, result.status)
+        return result
+
+
+def _store_new(
+    user: User, filename: str, data: bytes, sha256: str, compressed: Optional[bytes], bulk: Optional[BulkDetails]
+) -> UploadResult:
+    """The part of ``store_upload`` for a readable file. Call under the user row lock."""
+    known = _check_known(user, sha256, bulk)
+    if known:
+        return known
+    if compressed is None:
+        compressed = gzip.compress(data)
+
+    used = (
+        UploadedFile.objects.filter(user=user)
+        .exclude(status=UploadedFile.Status.FAILED)
+        .aggregate(total=Sum("compressed_bytes"))["total"]
+        or 0
+    )
+    if used + len(compressed) > USER_STORAGE_CAP_BYTES:
+        return UploadResult(REJECTED, MSG_STORAGE_FULL)
+
+    details = {}
+    if bulk is not None:
+        details = _detail_fields(bulk)
+    try:
+        with transaction.atomic():
+            upload = UploadedFile.objects.create(
+                user=user,
+                sha256=sha256,
+                original_name=_clean_name(filename),
+                data=compressed,
+                size_bytes=len(data),
+                compressed_bytes=len(compressed),
+                **details,
+            )
+    except IntegrityError:
         known = _check_known(user, sha256, bulk)
-        if known:
-            return known
-        if compressed is None:
-            compressed = gzip.compress(data)
+        if not known:
+            raise
+        return known
 
-        used = (
-            UploadedFile.objects.filter(user=user)
-            .exclude(status=UploadedFile.Status.FAILED)
-            .aggregate(total=Sum("compressed_bytes"))["total"]
-            or 0
+    if bulk is None:
+        upload_id = upload.pk
+        transaction.on_commit(lambda: _queue_import(upload_id), robust=True)
+    else:
+        transaction.on_commit(_kick_bulk_import, robust=True)
+    return UploadResult(QUEUED, MSG_QUEUED, upload=upload)
+
+
+def _detail_fields(bulk: BulkDetails) -> dict:
+    return {"bulk": True, "strava_id": bulk.strava_id, "title": bulk.title, "sport_type": bulk.sport_type}
+
+
+def _update_busy_note(user: User, filename: str, sha256: str, bulk: BulkDetails, status: str) -> None:
+    """Remember a Strava id that was answered with ``BUSY``, so that deleting the day still blocks it.
+
+    The note is a failed row without data, which uses no storage. Any other answer for the same file and id
+    removes it. Call under the user row lock.
+    """
+    rows = UploadedFile.objects.filter(user=user, sha256=sha256, strava_id=bulk.strava_id)
+    if status != BUSY:
+        rows.filter(status=UploadedFile.Status.FAILED, error=MSG_BUSY).delete()
+    elif not rows.exists():
+        UploadedFile.objects.create(
+            user=user,
+            sha256=sha256,
+            original_name=_clean_name(filename),
+            data=b"",
+            size_bytes=0,
+            compressed_bytes=0,
+            status=UploadedFile.Status.FAILED,
+            error=MSG_BUSY,
+            processed_on=timezone.now(),
+            **_detail_fields(bulk),
         )
-        if used + len(compressed) > USER_STORAGE_CAP_BYTES:
-            return UploadResult(REJECTED, MSG_STORAGE_FULL)
-
-        details = {}
-        if bulk is not None:
-            details = {"bulk": True, "strava_id": bulk.strava_id, "title": bulk.title, "sport_type": bulk.sport_type}
-        try:
-            with transaction.atomic():
-                upload = UploadedFile.objects.create(
-                    user=user,
-                    sha256=sha256,
-                    original_name=_clean_name(filename),
-                    data=compressed,
-                    size_bytes=len(data),
-                    compressed_bytes=len(compressed),
-                    **details,
-                )
-        except IntegrityError:
-            known = _check_known(user, sha256, bulk)
-            if not known:
-                raise
-            return known
-
-        if bulk is None:
-            upload_id = upload.pk
-            transaction.on_commit(lambda: _queue_import(upload_id), robust=True)
-        else:
-            transaction.on_commit(_kick_bulk_import, robust=True)
-        return UploadResult(QUEUED, MSG_QUEUED, upload=upload)
 
 
 def _gunzip(data: bytes) -> Optional[bytes]:

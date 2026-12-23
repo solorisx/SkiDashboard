@@ -184,7 +184,11 @@ def restore_deleted_activity(request, pk):
             logger.error(f"Failed to queue a restore for user {request.user.id}: {type(e).__name__}")
             messages.error(request, "Could not restore the activity. Please try again later.")
             return
-        messages.success(request, "Restoring the activity. It will appear in a few minutes.")
+        messages.success(
+            request,
+            "Restoring the activity. It will appear in a few minutes. "
+            "If it is no longer on Strava, import the archive or the file again.",
+        )
 
     with transaction.atomic():
         ignored = restore_ignored(request.user, pk)

@@ -10,19 +10,22 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.cache import cache
 from django.db import connection, connections, transaction
+from django.db.models import Sum
 from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 
 from activities.activity_parser import ProfileManager
 from activities.ingest import uploads
+from activities.ingest.bulk import REMOVED, progress, remove_upload
 from activities.ingest.uploads import BulkDetails, import_upload, store_upload
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
-from activities.sources import ensure_source, lock_user_imports
+from activities.sources import delete_strava_import, ensure_source, lock_user_imports
 from activities.tasks import import_bulk_file_task, send_activity_summary_email_task
 from core.models import UserProfile
 
-from .test_ignored_sources import listed
+from .test_ignored_sources import ignored_ids, listed
 from .test_ingest_uploads import START, UploadTestCase, make_activity, make_gpx
 from .test_process_track import admin_email_on
 from .test_strava_attach import CACHES
@@ -30,6 +33,14 @@ from .test_strava_attach import CACHES
 User = get_user_model()
 
 DETAILS = BulkDetails(strava_id=42, title="Powder day", sport_type="Snowboard")
+
+
+def notes():
+    return UploadedFile.objects.filter(status="failed", error=uploads.MSG_BUSY)
+
+
+def note_ids():
+    return list(notes().values_list("strava_id", flat=True).order_by("strava_id"))
 
 
 def strava_ids(activity):
@@ -230,10 +241,12 @@ class BulkImportTests(BulkTestCase):
         self.assertEqual(self.store_bulk(bulk=second).status, "busy")
         upload.refresh_from_db()
         self.assertEqual((upload.strava_id, upload.title), (42, "Powder day"))
+        self.assertEqual(note_ids(), [43])
 
         import_upload(upload.pk)
         activity = Activity.objects.get()
         self.assertEqual(self.store_bulk(bulk=second).status, "duplicate")
+        self.assertEqual(note_ids(), [])
         self.assertEqual(strava_ids(activity), [("42", False), ("43", False)])
 
         self.delete_day(activity)
@@ -286,6 +299,159 @@ class BulkImportTests(BulkTestCase):
         self.assertEqual(Activity.objects.count(), 0)
 
 
+class KeptDeletedTests(BulkTestCase):
+    """Strava ids the day lost or never got, before its owner deleted it."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        patcher = patch("activities.tasks.refresh_badges_task.delay")  # no broker here
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client.force_login(self.user)
+
+    import_day = BulkImportTests.import_day
+    delete_day = BulkImportTests.delete_day
+
+    def detach_and_delete(self, activity):
+        delete_strava_import(self.user, 42)
+        # A delete from Strava alone records nothing, and the day stays
+        self.assertEqual((ignored_ids(self.user), strava_ids(activity)), ([], []))
+        self.assertTrue(Activity.objects.filter(pk=activity.pk).exists())
+        self.delete_day(activity)
+        self.assertEqual(ignored_ids(self.user), [("strava", "42")])
+        self.assertEqual(self.store_bulk().status, "deleted")
+        self.assertFalse(Activity.objects.exists())
+
+    def test_day_from_an_export(self):
+        self.import_day()
+        self.detach_and_delete(Activity.objects.get())
+
+    def test_export_file_attached_to_a_day(self):
+        activity = make_activity(self.user)
+        self.assertEqual(self.import_day().status, "attached")
+        self.detach_and_delete(activity)
+
+    def test_id_linked_after_a_file_without_one(self):
+        upload = self.import_day(bulk=BulkDetails())
+        self.assertEqual(self.store_bulk().status, "duplicate")
+
+        activity = Activity.objects.get()
+        delete_strava_import(self.user, 42)
+
+        upload.refresh_from_db()
+        self.assertEqual(upload.strava_id, 42)
+        self.delete_day(activity)
+        self.assertEqual(self.store_bulk().status, "deleted")
+
+    def test_the_detached_id_goes_to_the_first_file_without_one(self):
+        activity = make_activity(self.user)
+        first = self.import_day(bulk=BulkDetails(strava_id=41))
+        second = self.import_day(data=make_gpx(name="Second"), bulk=BulkDetails())
+        third = self.import_day(data=make_gpx(name="Third"), bulk=BulkDetails())
+        ensure_source(activity, "strava", "43")
+
+        delete_strava_import(self.user, 43)
+
+        ids = [UploadedFile.objects.get(pk=upload.pk).strava_id for upload in (first, second, third)]
+        self.assertEqual(ids, [41, 43, None])
+
+    def test_an_id_another_activity_holds_is_not_recorded(self):
+        upload = self.import_day(bulk=BulkDetails())
+        activity = Activity.objects.get()
+        UploadedFile.objects.filter(pk=upload.pk).update(strava_id=43)
+        other = make_activity(self.user, start=START - timedelta(days=30))
+        ensure_source(other, "strava", "43")
+
+        self.delete_day(activity)
+
+        self.assertEqual(ignored_ids(self.user), [])
+
+    def test_another_users_file_is_not_read(self):
+        upload = self.import_day(bulk=BulkDetails())
+        other = User.objects.create_user("b", "b@example.com")
+        UploadedFile.objects.create(
+            user=other, sha256=upload.sha256, data=b"", size_bytes=0, compressed_bytes=0, strava_id=44
+        )
+
+        self.delete_day(Activity.objects.get())
+
+        self.assertEqual(ignored_ids(self.user), [])
+
+    def test_busy_id_stays_deleted(self):
+        upload = self.store_bulk().upload
+        second = BulkDetails(strava_id=43)
+        self.assertEqual(self.store_bulk(bulk=second).status, "busy")
+        import_upload(upload.pk)
+
+        self.delete_day(Activity.objects.get())
+
+        self.assertEqual(ignored_ids(self.user), [("strava", "42"), ("strava", "43")])
+        self.assertEqual(self.store_bulk(bulk=second).status, "deleted")
+        self.assertEqual(note_ids(), [])
+        self.assertFalse(Activity.objects.exists())
+
+    def test_one_note_per_id_and_it_uses_no_storage(self):
+        upload = self.store_bulk().upload
+        second = BulkDetails(strava_id=43, title="Other", sport_type="AlpineSki")
+        used = upload.compressed_bytes
+
+        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", used):
+            answers = [self.store_bulk(bulk=second, filename="copy.gpx").status for _ in range(2)]
+
+        self.assertEqual(answers, ["busy", "busy"])
+        note = notes().get()
+        self.assertEqual(
+            (note.bulk, note.strava_id, note.title, note.sport_type, note.original_name, note.sha256),
+            (True, 43, "Other", "AlpineSki", "copy.gpx", upload.sha256),
+        )
+        self.assertEqual((bytes(note.data), note.size_bytes, note.compressed_bytes), (b"", 0, 0))
+        self.assertIsNotNone(note.processed_on)
+        self.assertEqual(UploadedFile.objects.aggregate(total=Sum("compressed_bytes"))["total"], used)
+        listed_files = progress(self.user)["files"]
+        self.assertEqual([(f["id"], f["message"]) for f in listed_files], [(note.pk, uploads.MSG_BUSY)])
+        self.assertEqual(remove_upload(self.user, note.pk), REMOVED)
+
+    def test_a_stored_file_removes_the_note_of_its_id_only(self):
+        first = self.store_bulk().upload
+        for strava_id in (43, 44):
+            self.store_bulk(bulk=BulkDetails(strava_id=strava_id))
+        first.delete()
+
+        self.assertEqual(self.store_bulk(bulk=BulkDetails(strava_id=43)).status, "queued")
+
+        self.assertEqual(note_ids(), [44])
+
+    def test_other_failed_rows_are_kept(self):
+        failed = self.store_bulk().upload
+        UploadedFile.objects.filter(pk=failed.pk).update(status="failed", error=uploads.MSG_STALE, data=b"")
+
+        self.assertEqual(self.store_bulk().status, "queued")
+
+        self.assertTrue(UploadedFile.objects.filter(pk=failed.pk).exists())
+
+    def restored_day_is_imported_again(self):
+        self.import_day()
+        activity = Activity.objects.get()
+        delete_strava_import(self.user, 42)
+        self.delete_day(activity)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("restore_deleted_activity", args=[IgnoredSource.objects.get().pk]))
+        self.assertEqual(ignored_ids(self.user), [])
+
+        self.assertEqual(self.import_day().status, "done")
+        self.assertEqual(Activity.objects.count(), 1)
+
+    def test_restore_without_a_strava_link(self):
+        self.restored_day_is_imported_again()
+
+    def test_restore_with_a_strava_link(self):
+        self.user.socialaccount_set.create(provider="strava", uid="111")
+        with patch("activities.views.sync.sync_strava_activity_task") as task:
+            self.restored_day_is_imported_again()
+        task.delay.assert_called_once_with(self.user.id, 42)
+
+
 class BusyTests(TransactionTestCase):
     """A known file with a new id while another connection holds what linking it needs."""
 
@@ -326,6 +492,7 @@ class BusyTests(TransactionTestCase):
             self.assertLess(time.monotonic() - started, 1)
         self.assertEqual((result.status, result.message), ("busy", uploads.MSG_BUSY))
         self.assertFalse(ActivitySource.objects.filter(provider="strava").exists())
+        self.assertEqual(note_ids(), [DETAILS.strava_id])
 
     def finish_import(self):
         activity = make_activity(self.user)
@@ -335,7 +502,7 @@ class BusyTests(TransactionTestCase):
 
     def test_pending_row_locked(self):
         self.assert_busy(lambda: UploadedFile.objects.select_for_update().get(pk=self.upload.pk))
-        self.assertIsNone(UploadedFile.objects.get().strava_id)
+        self.assertIsNone(UploadedFile.objects.get(pk=self.upload.pk).strava_id)
 
     def test_import_lock_held(self):
         self.finish_import()
@@ -344,3 +511,59 @@ class BusyTests(TransactionTestCase):
     def test_activity_row_locked(self):
         activity = self.finish_import()
         self.assert_busy(lambda: Activity.objects.select_for_update().get(pk=activity.pk))
+
+    def test_no_note_when_a_row_has_the_id(self):
+        UploadedFile.objects.filter(pk=self.upload.pk).update(strava_id=DETAILS.strava_id)
+        with self.held(lambda: UploadedFile.objects.select_for_update().get(pk=self.upload.pk)):
+            result = store_upload(self.user, "day.gpx", self.data, bulk=DETAILS)
+
+        self.assertEqual(result.status, "busy")
+        self.assertEqual(UploadedFile.objects.count(), 1)
+
+    def test_detach_does_not_wait_for_a_file_being_imported(self):
+        activity = self.finish_import()
+        ensure_source(activity, "strava", "42")
+        # The attached file has an id already: only a file without a source would be left to write to
+        UploadedFile.objects.filter(pk=self.upload.pk).update(strava_id=41)
+        waiting = store_upload(self.user, "other.gpx", make_gpx(name="Other")).upload
+
+        with self.held(lambda: UploadedFile.objects.select_for_update().get(pk=waiting.pk)):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL statement_timeout = '2s'")
+                delete_strava_import(self.user, 42)
+
+        self.assertFalse(ActivitySource.objects.filter(provider="strava").exists())
+        self.assertIsNone(UploadedFile.objects.get(pk=waiting.pk).strava_id)
+
+    def test_two_busy_answers_at_once_leave_one_note(self):
+        UploadedFile.objects.filter(pk=self.upload.pk).update(strava_id=41)  # so that 42 is answered with busy
+        writing, release = threading.Event(), threading.Event()
+        clean_name = uploads._clean_name
+
+        def pause_the_first(filename):
+            if not writing.is_set():
+                writing.set()
+                release.wait(10)
+            return clean_name(filename)
+
+        def store():
+            try:
+                store_upload(self.user, "day.gpx", self.data, bulk=DETAILS)
+            finally:
+                connections.close_all()
+
+        first, second = threading.Thread(target=store), threading.Thread(target=store)
+        with patch.object(uploads, "_clean_name", side_effect=pause_the_first):
+            first.start()
+            try:
+                self.assertTrue(writing.wait(10))
+                second.start()
+                second.join(1)
+                self.assertTrue(second.is_alive())  # it waits for the user row
+            finally:
+                release.set()
+                first.join()
+            second.join()
+
+        self.assertEqual(note_ids(), [42])
