@@ -70,6 +70,32 @@ class TotalsOut(Schema):
     passes: list[PassOut]
 
 
+class NextPass(Schema):
+    name: str
+    max_days: int | None
+
+
+class NextArea(Schema):
+    id: int
+    name: str
+    lifts: Completeness
+    pistes: Completeness
+    last_visit: datetime.date | None
+    passes: list[NextPass]
+
+
+class UpcomingPass(Schema):
+    name: str
+    valid_from: datetime.date
+
+
+class NextOut(Schema):
+    on_pass: bool
+    areas: list[NextArea]
+    upcoming: UpcomingPass | None
+    unmapped: int
+
+
 def _search_text(value):
     """Empty means no search."""
     if value and not (SEARCH_MIN <= len(value) <= SEARCH_MAX and "\x00" not in value):
@@ -289,3 +315,80 @@ def area_totals(request, season: str = ""):
         area_ids = sorted(areas.intersection(found))
         per_pass.append({"name": name, "area_ids": area_ids, **lines.completeness(area_ids)})
     return {**lines.completeness(found), "passes": per_pass}
+
+
+def _pass_name(season_pass):
+    covered = season_pass.skiarea or season_pass.skiarea_network
+    return (covered and covered.name) or ""
+
+
+def _limit(season_pass, area_id):
+    """The days the pass allows in the area, or None without a limit under a year."""
+    if season_pass.skiarea_id is not None:
+        return None
+    days = next(m.max_days for m in season_pass.skiarea_network.members.all() if m.member_id == area_id)
+    return days if days < 365 else None
+
+
+def _covered_on(passes, day):
+    """{area id: {pass name: max_days}} of the areas that one of the passes covers on the day."""
+    found = {}
+    for season_pass in passes:
+        if season_pass.skiarea_id is not None:
+            area_ids = [season_pass.skiarea_id]
+        else:
+            area_ids = [member.member_id for member in season_pass.skiarea_network.members.all()]
+        name = _pass_name(season_pass)
+        for area_id in area_ids:
+            if season_pass.covers_day(area_id, day):
+                names, limit = found.setdefault(area_id, {}), _limit(season_pass, area_id)
+                # An area and a network can share a name: then the looser limit counts
+                if name in names and (names[name] is None or limit is None):
+                    limit = None
+                names[name] = max(limit, names.get(name) or 0) if limit is not None else None
+    return found
+
+
+@router.get("/areas/next", response=NextOut)
+def areas_next(request, date: datetime.date, season: str = ""):
+    """The areas that a pass covers on the day; without such a pass, the areas visited. By name.
+
+    ``season`` limits what counts as ridden and visited, never which passes count. Areas the app doesn't cover
+    and areas without a lift for this user are only counted, in ``unmapped``.
+    """
+    period = _period(request, season)
+    passes = list(
+        request.scope.mine(SeasonPass)
+        .filter(valid_until__gte=date)
+        .select_related("skiarea", "skiarea_network")
+        .prefetch_related("skiarea_network__members")
+    )
+    covering = _covered_on(passes, date)
+    later = [p for p in passes if p.valid_from > date]
+    upcoming = min(later, key=lambda p: (p.valid_from, _pass_name(p).casefold(), p.pk), default=None)
+    visits = _last_visits(request, period)
+    wanted = set(covering or visits)
+
+    found = list(area_maps.covered().filter(pk__in=wanted).values_list("pk", "name")) if wanted else []
+    listed = []
+    if found:
+        lines = _area_lines(request, [pk for pk, _ in found], period)
+        listed = sorted(((pk, name) for pk, name in found if lines.lifts[pk]), key=lambda a: (a[1].casefold(), a[0]))
+    return {
+        "on_pass": bool(covering),
+        "areas": [
+            {
+                "id": pk,
+                "name": name,
+                **lines.completeness([pk]),
+                "last_visit": visits.get(pk),
+                "passes": [
+                    {"name": title, "max_days": days}
+                    for title, days in sorted(covering.get(pk, {}).items(), key=lambda p: (p[0].casefold(), p[0]))
+                ],
+            }
+            for pk, name in listed
+        ],
+        "upcoming": upcoming and {"name": _pass_name(upcoming), "valid_from": upcoming.valid_from},
+        "unmapped": len(wanted) - len(listed),
+    }

@@ -467,6 +467,160 @@ class Totals(AreasTestCase):
         self.assertEqual(self.totals(), {**expected, "passes": [{"name": "Mine", "area_ids": [mine.pk], **expected}]})
 
 
+DAY = date(2026, 1, 10)
+ONE = timedelta(days=1)
+
+
+class Next(AreasTestCase):
+    def next(self, day=DAY, **params):
+        return self.get("/api/v1/areas/next", date=day.isoformat(), **params)
+
+    def listed(self, day=DAY, **params):
+        return [area["name"] for area in self.next(day, **params)["areas"]]
+
+    def area(self, name="Alp"):
+        area = make_covered_area(name)
+        make_lift(area)
+        return area
+
+    def network(self, name, *areas, **fields):
+        network = SkiAreaNetwork.objects.create(name=name)
+        for area in areas:
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area, **fields)
+        return network
+
+    def test_first_and_last_day_of_a_pass(self):
+        make_pass(self.user, date(2025, 12, 1), date(2026, 3, 31), skiarea=self.area())
+        for day, covered in (
+            (date(2025, 11, 30), False),
+            (date(2025, 12, 1), True),
+            (date(2026, 3, 31), True),
+            (date(2026, 4, 1), False),
+        ):
+            with self.subTest(day):
+                found = self.next(day)
+                self.assertEqual((found["on_pass"], len(found["areas"])), (covered, int(covered)))
+
+    def test_first_and_last_day_of_a_membership(self):
+        first, last = date(2026, 1, 5), date(2026, 1, 20)
+        network = self.network("Net", self.area(), valid_from=first, valid_to=last)
+        make_pass(self.user, date(2025, 11, 1), date(2026, 4, 30), skiarea_network=network)
+        for day, covered in ((first - ONE, False), (first, True), (last, True), (last + ONE, False)):
+            with self.subTest(day):
+                self.assertEqual(self.next(day)["on_pass"], covered)
+
+    def test_a_member_that_left(self):
+        network = self.network("Net", self.area("Former"), valid_to=DAY - ONE)
+        SkiAreaNetworkMember.objects.create(ski_area_network=network, member=self.area("Member"))
+        make_pass(self.user, date(2025, 11, 1), date(2026, 4, 30), skiarea_network=network)
+        self.assertEqual(self.listed(), ["Member"])
+        self.assertIn("Former", self.names(season="2025-2026"))
+
+    def test_passes_of_an_area(self):
+        shared, limited = self.area("alpha"), self.area("Limited")
+        network = self.network("Net", shared)
+        SkiAreaNetworkMember.objects.create(ski_area_network=network, member=limited, max_days=4)
+        make_pass(self.user, skiarea_network=network)
+        make_pass(self.user, date(2025, 12, 1), skiarea_network=network)
+        make_pass(self.user, skiarea=shared)
+        found = self.next()
+        self.assertEqual(
+            [(a["name"], a["passes"]) for a in found["areas"]],
+            [
+                ("alpha", [{"name": "alpha", "max_days": None}, {"name": "Net", "max_days": None}]),
+                ("Limited", [{"name": "Net", "max_days": 4}]),
+            ],
+        )
+
+    def test_a_network_named_like_an_area(self):
+        area = self.area()
+        make_pass(self.user, skiarea=area)
+        make_pass(self.user, skiarea_network=self.network("Alp", area, max_days=4))
+        self.assertEqual(self.next()["areas"][0]["passes"], [{"name": "Alp", "max_days": None}])
+
+    def test_without_a_pass_on_the_day(self):
+        visited, owned = self.area("Visited"), self.area("Owned")
+        ride(self.user, visited, [])
+
+        def check(upcoming):
+            found = self.next()
+            self.assertEqual((found["on_pass"], found["upcoming"]), (False, upcoming))
+            self.assertEqual([(a["name"], a["passes"]) for a in found["areas"]], [("Visited", [])])
+
+        check(None)
+        make_pass(self.user, date(2024, 11, 1), DAY - ONE, skiarea=owned)
+        check(None)
+        make_pass(self.user, DAY + 30 * ONE, skiarea=owned)
+        make_pass(self.user, DAY + ONE, skiarea_network=self.network("Soon", owned))
+        make_pass(self.other, DAY + ONE, skiarea=visited)
+        check({"name": "Soon", "valid_from": "2026-01-11"})
+
+    def test_upcoming_while_another_pass_runs(self):
+        make_pass(self.user, skiarea=self.area("Now"))
+        make_pass(self.user, DAY + ONE, skiarea=self.area("Later"))
+        found = self.next()
+        self.assertEqual((found["on_pass"], self.listed()), (True, ["Now"]))
+        self.assertEqual(found["upcoming"], {"name": "Later", "valid_from": "2026-01-11"})
+
+    def test_nothing_at_all(self):
+        self.assertEqual(self.next(), {"on_pass": False, "areas": [], "upcoming": None, "unmapped": 0})
+
+    def test_unmapped(self):
+        uncovered = self.area("Unnamed area")  # not covered, although it has a lift
+        carpet_only = make_covered_area("Carpet")
+        make_lift(carpet_only, "magic_carpet")
+        pistes_only = make_covered_area("Pistes")
+        make_piste(pistes_only)
+        areas = [self.area(), uncovered, carpet_only, pistes_only]
+        make_pass(self.user, skiarea_network=self.network("Net", *areas))
+        self.exclude("magic_carpet")
+        found = self.next()
+        self.assertEqual((self.listed(), found["unmapped"]), (["Alp"], 3))
+        self.assertTrue(found["on_pass"])
+        # The same areas as visited ones, without a pass on the day
+        for area in areas:
+            ride(self.user, area, [])
+        found = self.next(date(2020, 1, 1))
+        self.assertEqual(([a["name"] for a in found["areas"]], found["unmapped"]), (["Alp"], 3))
+        self.exclude()
+        self.assertEqual((self.listed(), self.next()["unmapped"]), (["Alp", "Carpet"], 2))
+
+    def test_figures_match_the_areas_list(self):
+        area, other = self.area(), self.area("Beta")
+        lines = [make_lift(area), make_piste(area), make_piste(area), make_lift(other)]
+        ride(self.user, area, lines[:2], at(2025, 1, 10))
+        ride(self.user, other, lines[3:], at(2026, 1, 3))
+        # Passes from 2024 on, so that the areas list holds both areas in either season
+        make_pass(self.user, date(2024, 11, 1), skiarea=area)
+        make_pass(self.user, date(2024, 11, 1), skiarea=other)
+        for season in ("", "2024-2025", "2025-2026"):
+            with self.subTest(season):
+                rows = {r["id"]: r for r in self.areas(season=season)}
+                found = self.next(season=season)
+                # A season limits what was ridden, not which passes count
+                self.assertEqual([a["id"] for a in found["areas"]], [area.pk, other.pk])
+                for row in found["areas"]:
+                    for key in ("lifts", "pistes", "last_visit"):
+                        self.assertEqual(row[key], rows[row["id"]][key])
+
+    def test_invalid_date(self):
+        for params in ({}, {"date": ""}, {"date": "2026-13-01"}, {"date": "tomorrow"}):
+            with self.subTest(params):
+                error = self.get("/api/v1/areas/next", 422, **params)["error"]
+                self.assertEqual(error["code"], "validation_error")
+        self.next(season="2025-2026")
+        self.get("/api/v1/areas/next", 404, date=DAY.isoformat(), season="x")
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_plan_limit(self):
+        for season in ("", "2024-2025"):
+            error = self.get("/api/v1/areas/next", 403, date=DAY.isoformat(), season=season)["error"]
+            self.assertEqual(error["code"], "plan_limit")
+        today = date.today()
+        start = today.year if today.month >= 7 else today.year - 1
+        self.next(season=f"{start}-{start + 1}")
+
+
 class QueryCounts(AreasTestCase):
     def queries(self, url, **params):
         with CaptureQueriesContext(connection) as captured:
@@ -492,6 +646,8 @@ class QueryCounts(AreasTestCase):
             self.queries(f"/api/v1/areas/{area.pk}/ridden"),
             self.queries("/api/v1/areas/totals"),
             self.queries("/api/v1/areas/totals", season="2025-2026"),
+            self.queries("/api/v1/areas/next", date="2026-01-10"),
+            self.queries("/api/v1/areas/next", date="2020-01-01"),
         ]
 
     def test_independent_of_the_number_of_areas_and_rides(self):
