@@ -15,14 +15,16 @@ from django.urls import reverse
 from django.utils import timezone
 from stravalib.exc import Fault
 
+from activities import activity_parser
 from activities import reprocess_campaign as campaign
 from activities import tasks
 from activities.models import Activity, Lap, StravaSyncSettings
-from activities.sources import ensure_source
+from activities.sources import ensure_source, lock_user_imports
 from core.models import UserProfile
 
 from .test_process_track import admin_email_on
 from .test_reprocess_upload import ReprocessTestCase
+from .test_strava_attach import strava_payload
 from .regression.resort import build_resort
 from .regression.test_parser_regression import _strava_import
 from .regression.tracks import day
@@ -301,6 +303,8 @@ class StravaTaskTests(CampaignTestCase):
         super().setUp()
         self.sync = self.start_patch("activities.activity_parser.ActivityParser.sync_strava_activity")
         self.start_patch("activities.activity_parser.ActivityParser.log_performance_summary")
+        self.detail = self.start_patch("activities.tasks.load_activity", return_value=strava_payload())
+        self.streams = self.start_patch("activities.tasks.load_activity_streams")
         self.task = tasks.reprocess_strava_activity_task
 
     def run_task(self, activity_id, **kwargs):
@@ -319,7 +323,14 @@ class StravaTaskTests(CampaignTestCase):
         activity = self.activity(1, "strava", processed_on=self.marker - timedelta(seconds=1))
 
         self.assertIsNone(self.run_task(activity.pk))
-        self.sync.assert_called_once_with(self.user, 1, update=True, force=False, write_back=False)
+        self.sync.assert_called_once_with(
+            self.user,
+            1,
+            update=True,
+            force=False,
+            write_back=False,
+            prefetched=(self.detail.return_value, self.streams.return_value),
+        )
 
     def test_skips_what_changed_after_queueing(self):
         manual = self.activity(1, "strava")
@@ -332,6 +343,7 @@ class StravaTaskTests(CampaignTestCase):
         for activity_id in (manual.pk, processed.pk, deleted_id, self.activity(None, "file").pk):
             self.run_task(activity_id)
         self.sync.assert_not_called()
+        self.detail.assert_not_called()
 
     def test_defers_while_usage_is_high(self):
         activity = self.activity(1, "strava")
@@ -347,10 +359,65 @@ class StravaTaskTests(CampaignTestCase):
 
     def test_a_429_defers(self):
         activity = self.activity(1, "strava")
-        self.sync.side_effect = Fault("429", response=SimpleNamespace(status_code=429))
+        self.detail.side_effect = Fault("429", response=SimpleNamespace(status_code=429))
 
         retry = self.run_task(activity.pk)
         self.assertEqual(retry["kwargs"], {"activity_id": activity.pk, "_deferrals": 1})
+        self.sync.assert_not_called()
+
+    def test_strava_is_called_before_the_lock_and_outside_a_transaction(self):
+        activity = self.activity(1, "strava")
+        calls = []
+        depth = len(connection.atomic_blocks)  # the test's own transactions
+
+        def record(name, result):
+            def side_effect(*args):
+                calls.append((name, len(connection.atomic_blocks) - depth))
+                return result
+
+            return side_effect
+
+        self.detail.side_effect = record("detail", strava_payload())
+        self.streams.side_effect = record("streams", None)
+
+        def locked(user_id):
+            calls.append(("lock", None))
+            lock_user_imports(user_id)
+
+        with patch.object(tasks, "lock_user_imports", side_effect=locked):
+            self.run_task(activity.pk)
+
+        self.assertEqual(calls, [("detail", 0), ("streams", 0), ("lock", None)])
+        self.sync.assert_called_once()
+
+    def test_a_non_ski_activity_needs_no_streams(self):
+        activity = self.activity(1, "strava")
+        self.detail.return_value = strava_payload(type="Run")
+
+        self.run_task(activity.pk)
+
+        self.streams.assert_not_called()
+        self.assertEqual(self.sync.call_args.kwargs["prefetched"], (self.detail.return_value, None))
+
+    def test_a_day_changed_during_the_fetch_is_left_alone(self):
+        changes = {
+            "deleted": lambda pk: Activity.objects.filter(pk=pk).delete(),
+            "corrected": lambda pk: Activity.objects.filter(pk=pk).update(manually_modified=True),
+            "processed": lambda pk: Activity.objects.filter(pk=pk).update(processed_on=self.marker),
+            "another id": lambda pk: Activity.objects.filter(pk=pk).update(strava_id=1000 + pk),
+        }
+        for number, (name, change) in enumerate(changes.items(), start=1):
+            with self.subTest(name):
+                activity = self.activity(number, "strava")
+
+                def fetch(*args, pk=activity.pk, change=change):
+                    change(pk)
+
+                self.streams.side_effect = fetch
+                self.run_task(activity.pk)
+
+                self.streams.assert_called()
+                self.sync.assert_not_called()
 
     def test_a_failure_is_logged_and_not_retried(self):
         activity = self.activity(1, "strava")
@@ -396,12 +463,22 @@ class StravaReprocessTests(CampaignTestCase):
 
         campaign.step()
         self.assertEqual(self.queued()[0], [activity.pk])
+        detail = self.start_patch("activities.tasks.load_activity")
+        streams = self.start_patch("activities.tasks.load_activity_streams")
+
+        def reprocess(user, strava_id):
+            # What _strava_import has patched into the parser's loaders, now handed to the task's
+            detail.return_value = activity_parser.load_activity(user, strava_id)
+            streams.return_value = activity_parser.load_activity_streams(user, strava_id)
+            tasks.reprocess_strava_activity_task(activity.pk)
+
         with (
             patch("activities.tests.regression.test_parser_regression.sync_strava_activity") as run,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            run.side_effect = lambda user, strava_id: tasks.reprocess_strava_activity_task(activity.pk)
+            run.side_effect = reprocess
             _strava_import(self.user, track)  # with Strava's answers patched in
+        detail.assert_called_once()
 
         activity.refresh_from_db()
         self.assertEqual((activity.laps.count(), activity.version), (2, 2))

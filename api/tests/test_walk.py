@@ -1,5 +1,8 @@
 """The cross-user walk: run over the real API, and checked against endpoints that leak on purpose."""
 
+import tempfile
+from pathlib import Path
+
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.cache import cache
@@ -128,6 +131,8 @@ def own_day(owner, shared):
     return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
 
 
+ASSET = "walk.js"
+
 # Every operation of the real API needs a case here
 CASES = {
     ("GET", "/api/v1/me"): Case(),
@@ -150,6 +155,10 @@ CASES = {
     ),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
+    ("POST", "/api/v1/client-errors"): Case(
+        make=plain_make,
+        plain={"body.name": "TypeError", "body.route": "/", "body.asset": ASSET, "body.line": 1, "body.column": 1},
+    ),
 }
 # Pinned: operations that are the same for every user, and reads that show no rows of an owned model
 SHARED_OPERATIONS = frozenset({("GET", "/api/v1/areas/{area_id}/map"), ("GET", "/api/v1/map-config")})
@@ -157,6 +166,17 @@ NO_USER_DATA = frozenset({("GET", "/api/v1/me")})
 
 
 class RealApiWalk(TestCase):
+    def setUp(self):
+        # A client build with the one asset that the error report names
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        assets = Path(folder.name) / "static" / "app" / "assets"
+        assets.mkdir(parents=True)
+        (assets / ASSET).touch()
+        base = override_settings(BASE_DIR=Path(folder.name))
+        base.enable()
+        self.addCleanup(base.disable)
+
     def test_no_cross_user_problems(self):
         a = User.objects.create_user("a", first_name="Ann")
         b = User.objects.create_user("b")

@@ -140,6 +140,64 @@
         "title": "BadgeOut",
         "type": "object"
       },
+      "ClientErrorIn": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9_.-]+\\.m?js$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "column": {
+            "maximum": 10000000,
+            "minimum": 1,
+            "title": "Column",
+            "type": "integer"
+          },
+          "line": {
+            "maximum": 1000000,
+            "minimum": 1,
+            "title": "Line",
+            "type": "integer"
+          },
+          "name": {
+            "enum": [
+              "AggregateError",
+              "Error",
+              "EvalError",
+              "RangeError",
+              "ReferenceError",
+              "SyntaxError",
+              "TypeError",
+              "URIError",
+              "Other"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "route": {
+            "enum": [
+              "/",
+              "/days/:id",
+              "/areas",
+              "/more",
+              "*"
+            ],
+            "title": "Route",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "route",
+          "asset",
+          "line",
+          "column"
+        ],
+        "title": "ClientErrorIn",
+        "type": "object"
+      },
       "Completeness": {
         "properties": {
           "ridden": {
@@ -1505,6 +1563,103 @@
           }
         ],
         "summary": "Area Ridden"
+      }
+    },
+    "/api/v1/client-errors": {
+      "post": {
+        "operationId": "report_client_error",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientErrorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Report Client Error"
       }
     },
     "/api/v1/days": {

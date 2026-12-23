@@ -178,9 +178,16 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             return True
         return False
 
+    def held_by_another(user):
+        """Whether another user's activity holds the id: it is never imported, so Strava is not asked for it."""
+        if not Activity.objects.filter(strava_id=activity_id).exclude(user=user).exists():
+            return False
+        logger.warning(f"Strava activity {activity_id} belongs to another user: not imported.")
+        return True
+
     def left_unchanged(user):
         """Whether the parser would return without changing anything, and so needs no Strava data."""
-        # strava_id is unique across users, so this looks at every user's activities, as the parser does
+        # strava_id is unique across users; ids held by another user are skipped before this
         modified = Activity.objects.filter(strava_id=activity_id).values_list("manually_modified", flat=True).first()
         if modified is not None and (not update or (modified and not force)):
             return True
@@ -190,8 +197,13 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
         return attached.exists()
 
     def import_activity(user):
+        """Returns False if the activity can't be imported for this user."""
         was_imported = update and find_strava_import(user, activity_id) is not None
-        if skipped(user) or left_unchanged(user):  # only saves the Strava calls
+        if skipped(user):  # only saves the Strava calls
+            return
+        if held_by_another(user):
+            return False
+        if left_unchanged(user):  # only saves the Strava calls
             return
         # Strava is called before the lock, so the user's other imports and deletes don't wait for it
         detail = load_activity(user, activity_id)
@@ -206,6 +218,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             lock_user_imports(user.id)
             if skipped(user):
                 return
+            if held_by_another(user):
+                return False
             if was_imported and find_strava_import(user, activity_id) is None:
                 logger.info(f"Strava activity {activity_id} was removed during the update of user {user_id}.")
                 return
@@ -213,7 +227,7 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
 
     def body():
         try:
-            import_activity(User.objects.get(id=user_id))
+            imported = import_activity(User.objects.get(id=user_id))
         except Exception as e:
             if not strava_quota.is_rate_limited(e):
                 if isinstance(e, DatabaseError):
@@ -226,7 +240,11 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
                 raise without_database_message(e) from None
             raise
         if track:
-            sync_status.advance(user_id, ok=1)
+            # A refused import counts as failed, so the sync still reaches its total
+            if imported is False:
+                sync_status.advance(user_id, failed=1)
+            else:
+                sync_status.advance(user_id, ok=1)
 
     kwargs = {"user_id": user_id, "activity_id": activity_id, "update": update}
     if force:
@@ -725,26 +743,41 @@ def reprocess_strava_activity_task(self, activity_id, _deferrals=0):
     return _run_with_usage_backstop(self, _deferrals, {"activity_id": activity_id}, body, label)
 
 
+def _needs_campaign_reprocess(activity):
+    """Whether the campaign still has to redo ``activity`` (which may be None) from Strava."""
+    before = reprocess_campaign.marker()
+    return not (
+        activity is None
+        or not activity.strava_id
+        or activity.manually_modified
+        or before is None
+        or (activity.processed_on and activity.processed_on >= before)
+    )
+
+
 def _reprocess_from_strava(activity_id):
     from .activity_parser import ActivityParser
 
-    user_id = Activity.objects.filter(pk=activity_id).values_list("user_id", flat=True).first()
-    if user_id is None:
+    not_needed = f"Reprocess of activity {activity_id}: not needed any more"
+    activity = Activity.objects.select_related("user").filter(pk=activity_id).first()
+    if not _needs_campaign_reprocess(activity):
+        logger.info(not_needed)
         return
+    user, strava_id = activity.user, activity.strava_id
+    # As in an import, Strava is called before the lock and outside its transaction
+    detail = load_activity(user, strava_id)
+    streams = None
+    if detail and is_imported_type(detail.type):  # without a detail the parser raises
+        streams = load_activity_streams(user, strava_id)
     with transaction.atomic():
         # The same order as an import: first the user's lock, then the row
-        lock_user_imports(user_id)
+        lock_user_imports(user.id)
         activity = Activity.objects.select_for_update().filter(pk=activity_id).first()
-        before = reprocess_campaign.marker()
-        if (
-            activity is None
-            or not activity.strava_id
-            or activity.manually_modified
-            or before is None
-            or (activity.processed_on and activity.processed_on >= before)
-        ):
-            logger.info(f"Reprocess of activity {activity_id}: not needed any more")
+        if not _needs_campaign_reprocess(activity) or activity.strava_id != strava_id:
+            logger.info(not_needed)
             return
         parser = ActivityParser()
-        parser.sync_strava_activity(activity.user, activity.strava_id, update=True, force=False, write_back=False)
+        parser.sync_strava_activity(
+            user, strava_id, update=True, force=False, write_back=False, prefetched=(detail, streams)
+        )
         parser.log_performance_summary(notify_admin=False)
