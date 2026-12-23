@@ -78,7 +78,13 @@ class StravaSignInTests(TestCase):
         token = _response(200, {"access_token": "new-access", "refresh_token": "r", "expires_in": 3600})
         user = User.objects.create_user(username="invented", password="x")
         for signed_in in (False, True):
-            for status, payload in ((401, {"message": PROBE}), (429, {"message": PROBE}), (200, {"name": PROBE})):
+            for status, payload in (
+                (401, {"message": PROBE}),
+                (429, {"message": PROBE}),
+                (200, {"name": PROBE}),
+                (401, {"id": 7, "firstname": PROBE}),  # refused, although it names an athlete
+                (429, {"id": 7, "firstname": PROBE}),
+            ):
                 with self.subTest(signed_in=signed_in, status=status):
                     if signed_in:
                         self.client.force_login(user)
