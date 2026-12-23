@@ -262,6 +262,31 @@ test("each choice replaces the address and keeps the others", async () => {
   expect(asked.toSorted()).toEqual(["2025-2026", "all", "map"]);
 });
 
+test("choices made before the address has followed are all kept", async () => {
+  const { router } = show({ season: () => new Promise<Response>(() => {}) });
+  await loaded();
+  // In one go: nothing is drawn between them
+  await act(async () => {
+    screen.getByRole("button", { name: t("areas.thisSeason") }).click();
+    screen.getByRole("button", { name: /^Ridden/ }).click();
+    filter("lifts");
+  });
+  await settle();
+  expect(router.state.location.search).toBe("?season=this&show=ridden&kind=lifts");
+  // The mark of the switch too: the figures of all time stay while the season loads
+  expect(titles()[0]).toBe("2 of 5 lifts ridden");
+});
+
+test("a choice builds on the address shown, not on an earlier choice", async () => {
+  const { router } = show();
+  await loaded();
+  filter("lifts");
+  await vi.waitFor(() => expect(router.state.location.search).toBe("?kind=lifts"));
+  await act(() => router.navigate("/areas/3?kind=gondola"));
+  press(/^Ridden/);
+  await vi.waitFor(() => expect(router.state.location.search).toBe("?kind=gondola&show=ridden"));
+});
+
 test("the focus stays on the filter after a change", async () => {
   show();
   await loaded();

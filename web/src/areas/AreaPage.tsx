@@ -299,19 +299,22 @@ function AreaView({ id }: { id: number }) {
   const scheme = useMemo(() => map.data && schemeAt(...middle(map.data.boundary)), [map.data]);
   const lines = useMemo(() => map.data && ridden && joinLines(map.data, ridden), [map.data, ridden]);
 
+  // The address follows a choice a moment later: a second choice builds on the first, not on the address still shown
+  const pending = useRef<{ from: string; search: string; state: unknown }>(undefined);
+
   const key = (asSeason: boolean, asShow: Show, asKind: string | null) => `${asSeason}|${asShow}|${asKind ?? ""}`;
   /** The choice goes into the address. Replaced, so that Back leaves the page instead of undoing each choice. */
   const choose = (name: "season" | "show" | "kind", value: string) => {
-    const next = new URLSearchParams(params);
+    const waiting = pending.current?.from === location.key ? pending.current : undefined;
+    const from = waiting ?? { search: params.toString(), state: replaced ? location.state : null };
+    const next = new URLSearchParams(from.search);
     if (value && value !== "left") next.set(name, value);
     else next.delete(name);
+    // Another choice keeps the mark of the switch before it, unless the entry was left and come back to
+    const state = name === "season" ? { switched: true } : from.state;
+    pending.current = { from: location.key, search: next.toString(), state };
     setWanted(key(next.get("season") === "this" || limited, next.get("show") === "ridden" ? "ridden" : "left", next.get("kind")));
-    setParams(next, {
-      replace: true,
-      preventScrollReset: true,
-      // Another choice keeps the mark of the switch before it, unless the entry was left and come back to
-      state: name === "season" ? { switched: true } : replaced ? location.state : null,
-    });
+    setParams(next, { replace: true, preventScrollReset: true, state });
   };
 
   if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered id={id} />;
