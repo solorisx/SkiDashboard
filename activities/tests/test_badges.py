@@ -7,6 +7,7 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import OperationalError, connection
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -247,6 +248,117 @@ class RemovalTests(BadgeTestCase):
 
         self.assertEqual(self._keys(activity, "DAILY_"), set())
         self.assertEqual(self._keys(activity, "LIFT_VARIETY_"), set())
+
+
+class KeptBadgeTests(BadgeTestCase):
+    """Badges from before the migration stay when the area's lift total grows."""
+
+    def setUp(self):
+        super().setUp()
+        self.mapped = self.lifts[:2]
+        patcher = mock.patch.object(
+            completeness,
+            "get_available_lifts_in_ski_area",
+            side_effect=lambda *args, **kwargs: Aerialway.objects.filter(pk__in=[lift.pk for lift in self.mapped]),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # a: 50% on its own and crosses 25 and 50. b: crosses 75 and 100
+        self.a = self._activity(WHEN, self.lifts[:1])
+        self.b = self._activity(WHEN + 7 * DAY, self.lifts[1:2])
+        reassign_all_badges(self.user)
+
+    def _make_old(self):
+        applied = MigrationRecorder(connection).migration_qs.get(app="activities", name=badges.KEEP_BADGES_MIGRATION)
+        ActivityBadge.objects.update(created_on=applied.applied - DAY)
+
+    def _grow(self):
+        self.mapped = list(self.lifts)
+
+    def _completeness(self, activity):
+        return self._keys(activity, "COMPLETENESS_") | self._keys(activity, "DAILY_")
+
+    def _assert_kept(self):
+        self.assertEqual(self._completeness(self.a), {"COMPLETENESS_25", "COMPLETENESS_50", "DAILY_COMPLETENESS_50"})
+        self.assertEqual(self._completeness(self.b), {"COMPLETENESS_75", "COMPLETENESS_100", "DAILY_COMPLETENESS_50"})
+
+    def test_old_badges_survive_every_way_of_judging_them_again(self):
+        self._assert_kept()
+        self._make_old()
+        rows = set(ActivityBadge.objects.values_list("pk", flat=True))
+        self._grow()
+
+        for activity in (self.a, self.b):
+            assign_badges(activity)
+        self._assert_kept()
+        badges.refresh_badges(self.user.id, [[WHEN.isoformat(), None, [self.area.pk]]])
+        self._assert_kept()
+        reassign_all_badges(self.user)
+        reassign_all_badges(self.user)
+        self._assert_kept()
+
+        # A reprocess replaces the laps and rides, then assigns
+        self.a.laps.all().delete()
+        make_lift_ride(self.a, self.lifts[0], self.a.start_time)
+        assign_badges(self.a)
+        self._assert_kept()
+        kept = ActivityBadge.objects.filter(badge__natural_key__contains="COMPLETENESS")
+        self.assertLessEqual(set(kept.values_list("pk", flat=True)), rows)
+
+    def test_new_badges_are_revoked_when_the_total_grows(self):
+        self._grow()
+
+        reassign_all_badges(self.user)
+
+        self.assertEqual(self._completeness(self.a), {"COMPLETENESS_25", "DAILY_COMPLETENESS_25"})
+        self.assertEqual(self._completeness(self.b), {"COMPLETENESS_50", "DAILY_COMPLETENESS_25"})
+
+    def test_old_badges_go_when_the_activity_leaves_the_area(self):
+        self._make_old()
+        self.b.ski_area = None
+        self.b.save()
+
+        assign_badges(self.b)
+
+        self.assertEqual(self._completeness(self.b), set())
+
+    def test_old_badges_go_when_the_activity_loses_its_rides(self):
+        self._make_old()
+        self.b.laps.all().delete()
+
+        assign_badges(self.b)
+
+        self.assertEqual(self._completeness(self.b), set())
+
+    def test_a_deleted_or_higher_threshold_is_earned_at_the_real_crossing(self):
+        self._make_old()
+        self._grow()
+        self.b.laps.all().delete()
+        assign_badges(self.b)
+        c = self._activity(WHEN + 14 * DAY, self.lifts[1:4])
+
+        assign_badges(c)
+
+        self.assertEqual(self._keys(self.a, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
+        self.assertEqual(self._keys(c, "COMPLETENESS_"), {"COMPLETENESS_75", "COMPLETENESS_100"})
+
+    def test_an_earlier_activity_crossing_the_threshold_takes_the_badge(self):
+        self._make_old()
+        earlier = self._activity(WHEN - 7 * DAY, self.lifts[:2])
+
+        assign_badges(earlier)
+
+        self.assertEqual(self._keys(earlier, "COMPLETENESS_"), set(badges.COMPLETENESS_KEYS))
+        self.assertEqual(self._keys(self.a, "COMPLETENESS_"), set())
+        self.assertEqual(self._keys(self.b, "COMPLETENESS_"), set())
+
+    def test_a_higher_daily_tier_replaces_the_old_badge(self):
+        self._make_old()
+        make_lift_ride(self.a, self.lifts[1], self.a.start_time)
+
+        assign_badges(self.a)
+
+        self.assertEqual(self._keys(self.a, "DAILY_"), {"DAILY_COMPLETENESS_100"})
 
 
 class RefreshTestCase(BadgeTestCase):
