@@ -31,6 +31,16 @@ test("has a link to each place, inside a named navigation", () => {
   ]);
 });
 
+test("starts with the mark, named, outside the links", () => {
+  show("/");
+  const marks = screen.getAllByRole("img", { name: t("app.name") });
+  // One picture per theme; the style sheet hides the other
+  expect(marks.map((mark) => mark.getAttribute("src"))).toEqual(["/static/brand/mark.svg", "/static/brand/mark-dark.svg"]);
+  expect(marks.some((mark) => mark.closest("a, button, [tabindex]"))).toBe(false);
+  const firstTab = screen.getByRole("link", { name: t("nav.days") });
+  expect(marks.at(-1)!.compareDocumentPosition(firstTab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test.each([
   ["/", ["Days"]],
   ["/days/7", ["Days"]],

@@ -7,6 +7,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw
@@ -20,6 +21,13 @@ BRAND = ROOT / "static" / "brand"
 PWA = ROOT / "static" / "pwa"
 THEME_COLOUR = "#0f172a"
 TILE = (0xB5, 0xE0, 0xDE)
+OFFLINE_PAGES = {"v3": "376d552ede2b9b16f77534bcdf59e508e61434a179099cbe89f3982a53cd1ef3"}
+PNG_CHECKSUMS = {
+    "apple-touch-icon.png": "d1dbe167e5ccaf2d98298fc2456b1f919f0e525f43f2097735f0c223d130c784",
+    "icon-192.png": "0dbea0588c0087230fa17b89aa294dee4149845f916a1e6e2f974d3320223156",
+    "icon-512.png": "6e92b9278d4a3501dcacc9dc7fdaa78baf907e2e63b6b7472b7f14c7bff463c3",
+    "icon-maskable-512.png": "b0436e1eee619efa5c2951151f2225eeafca691350177bd21b5f61a94e7db631",
+}
 TAB_ICONS = [
     'rel="icon" href="/static/brand/tab-48.png" sizes="48x48"',
     'rel="icon" href="/static/brand/tab.svg" type="image/svg+xml" sizes="any"',
@@ -64,6 +72,74 @@ class MarkFileTests(SimpleTestCase):
         centre, radius = icon.width / 2, icon.width * 0.4
         ImageDraw.Draw(difference).ellipse((centre - radius, centre - radius, centre + radius, centre + radius), fill=0)
         self.assertIsNone(difference.getbbox())
+
+    def test_png_checksums(self):
+        digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in PWA.glob("*.png")}
+        self.assertEqual(digests, PNG_CHECKSUMS)
+
+    def test_offline_page_and_cache_version_change_together(self):
+        # The page is cached: a changed page reaches an installed app only under a new version.
+        # Change both lines: CACHE_VERSION in sw.js and OFFLINE_PAGES here.
+        worker = (ROOT / "core" / "templates" / "pwa" / "sw.js").read_text()
+        version = re.search(r'CACHE_VERSION = "(\w+)"', worker).group(1)
+        digest = hashlib.sha256((PWA / "offline.html").read_bytes()).hexdigest()
+        self.assertEqual({version: digest}, OFFLINE_PAGES)
+
+    def test_offline_button_has_the_apps_blue(self):
+        tokens = (ROOT / "static" / "css" / "design-tokens.css").read_text()
+        blue = re.search(r"--sl-btn-primary-bg:\s*(#\w+)", tokens).group(1)
+        self.assertIn(f"button {{ background: {blue};", (PWA / "offline.html").read_text())
+
+
+class NameSpellingTests(SimpleTestCase):
+    def test_no_template_writes_the_old_spelling(self):
+        templates = [path for path in ROOT.glob("*/templates/**/*") if path.is_file()]
+        self.assertGreater(len(templates), 50)
+        self.assertEqual([str(p.relative_to(ROOT)) for p in templates if "SlopeLog" in p.read_text()], [])
+
+
+class MarkOnPagesTests(TestCase):
+    ICON = '<img class="rounded-3 me-3" src="/static/pwa/icon-192.png" alt="" width="48" height="48">'
+
+    def page(self, url):
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def part(self, html, tag):
+        return re.search(rf"<{tag}\b.*?</{tag}>", html, re.S).group(0)
+
+    def test_public_header(self):
+        for url in ("/", "/accounts/login/", "/accounts/signup/"):
+            with self.subTest(url=url):
+                header = self.part(self.page(url), "header")
+                self.assertEqual(
+                    re.findall(r"<img[^>]*>", header),
+                    ['<img class="me-2" src="/static/brand/mark.svg" alt="" width="48" height="48">'],
+                )
+                self.assertIn(">Slopelog</div>", header)
+                self.assertNotIn("bi-snow", header)
+
+    def test_footer_signed_out_and_in(self):
+        user = User.objects.create_user("footer", "footer@example.test", "pw-not-a-secret")
+        for signed_in in (False, True):
+            with self.subTest(signed_in=signed_in):
+                if signed_in:
+                    self.client.force_login(user)
+                footer = self.part(self.page("/terms/"), "footer")
+                self.assertIn(self.ICON, footer)
+                self.assertNotIn("bi-snow", footer)
+
+    def test_terms(self):
+        html = self.page("/terms/")
+        about = html[html.index(self.ICON) :]
+        self.assertTrue(about.split(">", 1)[1].lstrip().startswith('<h2 class="fw-bold mb-0">About Slopelog</h2>'))
+        self.assertNotIn("bi-snow", html)
+
+    def test_summary_mail_has_the_name_and_no_image(self):
+        html = render_to_string("emails/activity_summary.html", {"activity": {"name": "A day", "timezone": "UTC"}})
+        self.assertLess(html.index(">Slopelog</p>"), html.index(">A day</h1>"))
+        self.assertNotIn("<img", html)
 
 
 class MarkUsageTests(TestCase):

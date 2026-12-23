@@ -51,11 +51,11 @@ class BaseLayoutHeadTests(TestCase):
     def test_default_title(self):
         for html in self.render("{% extends 'base/base.html' %}"):
             self.assertSingleHead(html)
-            self.assertIn("<title>SlopeLog</title>", html)
+            self.assertIn("<title>Slopelog</title>", html)
 
     def test_landing_title(self):
         response = self.client.get(reverse("landing"))
-        self.assertContains(response, "<title>SlopeLog - Track Your Adventures</title>", html=False)
+        self.assertContains(response, "<title>Slopelog - Track Your Adventures</title>", html=False)
 
 
 @override_settings(PREMIUM_ENABLED=True)

@@ -1,14 +1,13 @@
+{% load static %}
 <footer class="bg-light border-top py-5 mt-auto">
     <div class="container-fluid px-4">
         <div class="row g-4">
             <!-- Brand Section -->
             <div class="col-lg-4">
                 <div class="d-flex align-items-center mb-3">
-                    <div class="brand-icon bg-primary bg-opacity-10 rounded-3 p-2 me-3">
-                        <i class="bi bi-snow text-primary fs-4"></i>
-                    </div>
+                    <img class="rounded-3 me-3" src="{% static 'pwa/icon-192.png' %}" alt="" width="48" height="48">
                     <div>
-                        <div class="fw-bold text-dark fs-5">SlopeLog</div>
+                        <div class="fw-bold text-dark fs-5">Slopelog</div>
                         <small class="text-muted">Track Your Adventures</small>
                     </div>
                 </div>
@@ -85,7 +84,7 @@
                 {% if support_url %}
                 <div class="d-flex align-items-center text-muted mb-2">
                     <i class="bi bi-cup-hot me-2"></i>
-                    <small><a href="{{ support_url }}" target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none">Support SlopeLog</a></small>
+                    <small><a href="{{ support_url }}" target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none">Support Slopelog</a></small>
                 </div>
                 {% endif %}
                 <div class="d-flex align-items-center text-muted">
@@ -101,7 +100,7 @@
             <div class="col-md-6">
                 <div class="d-flex align-items-center text-muted">
                     <i class="bi bi-c-circle me-2"></i>
-                    <small>{{ "now"|date:"Y" }} SlopeLog. All rights reserved.</small>
+                    <small>{{ "now"|date:"Y" }} Slopelog. All rights reserved.</small>
                 </div>
             </div>
             <div class="col-md-6 text-md-end">

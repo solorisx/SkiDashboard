@@ -1,6 +1,6 @@
 Hi {% if user.first_name %}{{ user.first_name }}{% elif user.username and "@" not in user.username %}{{ user.username }}{% else %}there{% endif %}!
 
-Welcome to SlopeLog! 🎿
+Welcome to Slopelog! 🎿
 
 Your email has been verified and your account is now fully active. You're all set to start tracking your skiing adventures!
 
@@ -17,7 +17,7 @@ http{% if request.is_secure %}s{% endif %}://{{ current_site.domain }}/
 If you have any questions or need help, feel free to reach out.
 
 Happy skiing!
-SlopeLog
+Slopelog
 
 ---
 {{ current_site.domain }}

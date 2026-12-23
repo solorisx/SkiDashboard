@@ -1,6 +1,6 @@
 {% extends "base/base.html" %}
 
-{% block title %}SlopeLog — Privacy{% endblock %}
+{% block title %}Slopelog — Privacy{% endblock %}
 
 {% block content %}
 <div class="container px-3 px-md-4 py-4">
@@ -9,7 +9,7 @@
     <h1 class="h3 mb-2">Privacy</h1>
     <p class="text-muted">Last changed: 23 December 2026</p>
 
-    <p>SlopeLog is a ski tracking service run from Switzerland and hosted on <a href="https://railway.com/">Railway</a>.</p>
+    <p>Slopelog is a ski tracking service run from Switzerland and hosted on <a href="https://railway.com/">Railway</a>.</p>
 
     <h2 class="h5 mt-4">What is stored</h2>
     <ul>
@@ -18,10 +18,10 @@
         <li>Uploads: the original file, until you delete the activity or your account. If an import fails, only the file's details and the error are kept.{% if bulk_import %} From a Strava export, only files counted as ski or snowboard days are sent, with their name, type and Strava number. This includes private activities. Without the export's activity list, all chosen GPX and FIT files are sent.{% endif %}</li>
         <li>Lifts, pistes, trips and badges, your corrections, season passes and ticket prices.</li>
     </ul>
-    <p>This data shows your ski days, helps improve lift detection and is used to count how many people use SlopeLog. It is not sold. There are no ads or analytics tools.</p>
+    <p>This data shows your ski days, helps improve lift detection and is used to count how many people use Slopelog. It is not sold. There are no ads or analytics tools.</p>
 
     <h2 class="h5 mt-4">Strava</h2>
-    <p>SlopeLog reads your activity list and imports only alpine skiing and snowboarding. It does not request access to activities only you can see. Activities made private later stay until you delete them. With write access on, SlopeLog can add your lifts to a Strava description.</p>
+    <p>Slopelog reads your activity list and imports only alpine skiing and snowboarding. It does not request access to activities only you can see. Activities made private later stay until you delete them. With write access on, Slopelog can add your lifts to a Strava description.</p>
 
     <h2 class="h5 mt-4">Other services</h2>
     <p>An email service receives your address and the messages sent to you.{% if error_reports %} It also sends the operator error reports: type, code location, page or job.{% endif %}</p>
@@ -30,7 +30,7 @@
     <p>Sign-up uses Cloudflare Turnstile, which receives your IP address and browser details.</p>
     {% endif %}
     {% if premium_enabled %}
-    <p>Buy Me a Coffee sends SlopeLog your email address and payment details. Only the membership, its dates and the payment source are stored.</p>
+    <p>Buy Me a Coffee sends Slopelog your email address and payment details. Only the membership, its dates and the payment source are stored.</p>
     {% endif %}
 
     <h2 class="h5 mt-4">Cookies and logs</h2>
