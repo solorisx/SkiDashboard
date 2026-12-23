@@ -18,8 +18,19 @@ _UNSUBSCRIBE_TOKEN = re.compile(r"""(/email/unsubscribe/+)(?:[^/\r\n]+(?=/)|[^/\
 
 def describe_database_error(exc):
     """Type, SQL state and frames of a database error. Its message can quote the failing row, so it is left out."""
-    sqlstate = getattr(exc.__cause__, "sqlstate", None)
-    return f"{type(exc).__name__} (SQL state {sqlstate})\n{''.join(traceback.format_tb(exc.__traceback__))}"
+    frames = "".join(traceback.format_tb(exc.__traceback__))
+    return f"{type(exc).__name__} (SQL state {_sqlstate(exc)})\n{frames}"
+
+
+def _sqlstate(exc):
+    return getattr(exc, "sqlstate", None) or getattr(exc.__cause__, "sqlstate", None)
+
+
+def without_database_message(exc):
+    """The same error without its message, for whoever logs it next (Celery, Django). Raise it ``from None``."""
+    redacted = type(exc)(f"SQL state {_sqlstate(exc)}, message left out")
+    redacted.sqlstate = _sqlstate(exc)
+    return redacted.with_traceback(exc.__traceback__)
 
 
 class RedactSecretsFilter(logging.Filter):

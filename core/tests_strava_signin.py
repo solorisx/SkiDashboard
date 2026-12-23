@@ -74,6 +74,21 @@ class StravaSignInTests(TestCase):
         self.assertNotContains(response, PROBE, status_code=401)
         self.assert_logged(output, "unknown", "OAuth2Error")
 
+    def test_refused_profile_request(self):
+        token = _response(200, {"access_token": "new-access", "refresh_token": "r", "expires_in": 3600})
+        user = User.objects.create_user(username="invented", password="x")
+        for signed_in in (False, True):
+            for status, payload in ((401, {"message": PROBE}), (429, {"message": PROBE}), (200, {"name": PROBE})):
+                with self.subTest(signed_in=signed_in, status=status):
+                    if signed_in:
+                        self.client.force_login(user)
+                    state = self.start(process="connect" if signed_in else "login")["state"]
+                    with mock.patch("requests.Session.request", side_effect=[token, _response(status, payload)]):
+                        response, output = self.callback(code="x", state=state)
+                    self.assertContains(response, "Sign-in failed", status_code=401)
+                    self.assert_logged(output, "unknown", "OAuth2Error")
+                    self.assertFalse(SocialAccount.objects.exists())
+
     def test_successful_sign_in(self):
         user = User.objects.create_user(username="invented", email="invented@example.com", password="x")
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)

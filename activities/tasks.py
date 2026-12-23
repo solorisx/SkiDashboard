@@ -25,7 +25,7 @@ from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount
 from stravalib.exc import AccessUnauthorized, Fault
 
-from core.logging_filters import describe_database_error
+from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from . import reprocess_campaign, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity, load_activity_streams
@@ -222,6 +222,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
                     logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
                 if track:
                     sync_status.advance(user_id, failed=1)
+            if isinstance(e, DatabaseError):
+                raise without_database_message(e) from None
             raise
         if track:
             sync_status.advance(user_id, ok=1)

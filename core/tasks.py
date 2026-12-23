@@ -1,5 +1,5 @@
 from celery import shared_task
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import BadHeaderError, EmailMultiAlternatives
 from datetime import timedelta
 import logging
 import re
@@ -37,6 +37,8 @@ def _describe_email_error(exc):
             }
         )
         return f"{type(exc).__name__} replies={replies}"
+    if isinstance(exc, BadHeaderError):
+        return type(exc).__name__  # its text quotes the header, e.g. the subject
     return f"{type(exc).__name__}: {_redact_addresses(str(exc))}"
 
 

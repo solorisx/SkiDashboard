@@ -28,7 +28,7 @@ from osm.models import (
 )
 from osm.geodesy import line_length_m, metric_buffer, utm_srid
 from osm import topology
-from core.logging_filters import describe_database_error
+from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -1307,7 +1307,7 @@ class ActivityParser:
 
         except DatabaseError as e:
             logger.error(f"Error parsing Strava activity {activity_id}: {describe_database_error(e)}")
-            raise
+            raise without_database_message(e) from None
         except Exception as e:
             logger.error(f"Error parsing Strava activity {activity_id}: {str(e)}", exc_info=True, stack_info=True)
             raise

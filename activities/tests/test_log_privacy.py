@@ -4,6 +4,7 @@ import ast
 import contextlib
 import logging
 import smtplib
+import traceback
 from pathlib import Path
 from unittest import mock
 
@@ -173,6 +174,7 @@ class LogSourceGuardTests(SimpleTestCase):
             'logger.info("%s %s", activity.id, profile.pk)',
             'logger.info("%s", area.name)',
             'logger.info("%s", response.data)',
+            'logger.info("%s", activity.start_date)',
             'logger.info("fields %s %s", sorted(form.errors), sorted(request.GET))',
         ):
             with self.subTest(snippet=snippet):
@@ -409,7 +411,10 @@ class LogPrivacyTests(TestCase):
             return raised.exception
 
         error, output = self.capture(failing)
-        self.assertIn(ACTIVITY_NAME, str(error))  # otherwise the test proves nothing
+        # The raised error is what Celery and Django log
+        self.assertNotIn(ACTIVITY_NAME, "".join(traceback.format_exception(error)))
+        # Otherwise the test proves nothing: the database's own message quotes the row
+        self.assertIn(ACTIVITY_NAME, str(error.__context__))
         self.assertIn("IntegrityError (SQL state 23502)", output)
         self.assertIn('File "', output)
         return output
@@ -429,6 +434,21 @@ class LogPrivacyTests(TestCase):
                     lambda: sync_strava_activity_task(self.user.id, 42),
                 )
         self.assertIn("Failed to sync Strava activity in task: IntegrityError", output)
+
+    def test_database_error_in_celery_line(self):
+        with mock.patch("activities.tasks.load_activity", return_value=mock.Mock(type="AlpineSki")):
+            with mock.patch("activities.tasks.load_activity_streams"):
+                activity = make_activity(self.user, timezone.now(), 41)
+                Activity.objects.filter(pk=activity.pk).update(name=ACTIVITY_NAME)
+                violate = lambda *args: Activity.objects.filter(pk=activity.pk).update(start_time=None)
+                with mock.patch("activities.activity_parser.lock_user_imports", side_effect=violate):
+                    with self.assertLogs("celery", "DEBUG") as logs:
+                        result = sync_strava_activity_task.apply(args=(self.user.id, 42))
+        self.assertIsInstance(result.result, IntegrityError)
+        formatter = logging.Formatter()
+        output = "\n".join(f"{formatter.format(record)} {record.__dict__}" for record in logs.records)
+        self.assertIn("IntegrityError('SQL state 23502, message left out')", output)
+        self.assertNotIn(ACTIVITY_NAME, output + result.traceback)
 
     def test_badge_task(self):
         for user_id, expected in ((self.user.id, f"for user {self.user.id}"), (None, "for all users")):
