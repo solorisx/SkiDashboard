@@ -359,6 +359,12 @@ class Figures(DaysTestCase):
         # An old day keeps its own count, next to today's total
         self.assertEqual(self.area_lifts(first), self.area_lifts(third) | {"new": 1})
 
+    def test_new_area_lifts_are_new_ever_not_only_in_the_season(self):
+        self.ride(on(2025, 1, 10), "gondola_and_chair")
+        again = self.ride(on(2026, 1, 10), "gondola_and_chair")
+        self.assertEqual(self.day(again)["new_in_season"]["lifts"], 2)
+        self.assertEqual(self.new_lifts(again), 0)
+
     def test_new_area_lifts_leave_out_other_areas(self):
         activity = self.ride(on(2026, 1, 15), "two_areas")
         area = SkiArea.objects.get(pk=activity.ski_area_id)

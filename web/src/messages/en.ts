@@ -84,7 +84,7 @@ export const en = {
   "day.unnamedPiste": "Unnamed piste",
   "day.pisteNumber": "Piste {ref}",
   "day.moreNew": "and {count} more",
-  "area.soFar": "The area so far",
+  "area.soFar": "{area} so far",
   "area.progress.one": "{ridden} of {count} lift ridden",
   "area.progress.other": "{ridden} of {count} lifts ridden",
   "area.progressNew.one": "{ridden} of {count} lift ridden, {fresh} new on this day",

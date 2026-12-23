@@ -27,7 +27,7 @@ export function AreaProgress({ day }: { day: Day }) {
   return (
     <section aria-labelledby="area" className="pt-7">
       <h2 id="area" className="text-xl font-bold">
-        {t("area.soFar")}
+        {t("area.soFar", { area: day.area.name })}
       </h2>
       <p className="pt-0.5 pb-3 text-text-secondary">{tn(fresh ? "area.progressNew" : "area.progress", total, { ridden, fresh })}</p>
       {total <= MOST_BOXES ? (

@@ -36,7 +36,10 @@ test.each([
   ["Canada/Pacific", "green"],
   ["Australia/Sydney", "green"],
   ["Pacific/Auckland", "green"],
-  ["Asia/Shanghai", "blue"],
+  ["Asia/Seoul", "green"],
+  ["Asia/Shanghai", "green"],
+  ["Asia/Urumqi", "green"],
+  ["Asia/Kolkata", "blue"],
   ["UTC", "blue"],
 ])("easy in %s is %s", (zone, colour) => {
   expect(gradeOf("easy", zone).text).toBe(colour);
@@ -69,16 +72,40 @@ test.each([
   expect(found.getAttribute("aria-hidden")).toBe("true");
 });
 
+test.each(["Asia/Seoul", "Asia/Shanghai"])("in %s only easy differs from Europe", (zone) => {
+  expect(gradeOf("intermediate", zone).text).toBe("red");
+});
+
 test.each([
-  ["12", "12"],
-  ["12ab", "12ab"],
-  ["12abc", ""],
-  [null, ""],
-])("a piste with the number %s shows '%s'", (ref, shown) => {
-  const found = sign({ ref });
-  expect(found.textContent).toBe(shown);
-  // Without a number to show there is a drawn ski track
-  expect(found.querySelector("svg") !== null).toBe(shown === "");
+  ["7", "7", "text-xs", "text-sm"],
+  ["12", "12", "text-xs", "text-sm"],
+  ["10A", "10A", "text-[0.625rem]", "text-xs"],
+  ["1234", "", "text-xs", "text-sm"],
+  ["A-12", "", "text-xs", "text-sm"],
+  [null, "", "text-xs", "text-sm"],
+])("a piste with the number %s shows '%s' on its sign", (ref, shown, small, large) => {
+  for (const [size, text] of [
+    ["sm", small],
+    ["md", large],
+  ] as const) {
+    const { container } = render(<PisteSign piste={piste({ ref })} timeZone={EUROPE} size={size} />);
+    const found = container.firstElementChild!;
+    expect(found.textContent).toBe(shown);
+    // Without a number on it there is a drawn ski track
+    expect(found.querySelector("svg") !== null).toBe(shown === "");
+    expect(found.classList.contains("whitespace-nowrap")).toBe(true);
+    expect(found.classList.contains(text)).toBe(true);
+    cleanup();
+  }
+});
+
+test.each([
+  ["Run", "A-12", "Run blue · Piste A-12 "],
+  ["Run", "10A", "10ARun blue "],
+  [null, "1234", "Piste 1234 blue "],
+])("a row of the piste %s with number %s keeps the number readable", (name, ref, shown) => {
+  const { container } = render(<PisteRow piste={piste({ name, ref, difficulty: "easy" })} timeZone={EUROPE} />);
+  expect(container.textContent).toBe(shown);
 });
 
 test("a row says the colour in words and names a piste by its number", () => {

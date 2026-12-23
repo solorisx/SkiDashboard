@@ -68,7 +68,7 @@ const lifts = TYPES.map((type, i) => ({
 const pistes = GRADES.map((difficulty, i) => ({
   piste_ids: [i + 1],
   name: i === 1 ? null : `${LONG} ${i + 1}`,
-  ref: ["12", "7a", "12345", null][i % 4],
+  ref: ["7", "10A", "1234", "A-12", null][i % 5],
   difficulty,
   is_new_ever: i < 6,
   is_new_season: true,

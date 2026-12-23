@@ -29,7 +29,9 @@ const EUROPE: Record<string, Colour> = {
   freeride: "freeride",
 };
 const NORTH_AMERICA = { ...EUROPE, easy: "green", intermediate: "blue" } as const;
-const JAPAN = { ...EUROPE, easy: "green" } as const;
+// Japan, Korea and China: only "easy" differs
+const EAST_ASIA = { ...EUROPE, easy: "green" } as const;
+const EAST_ASIAN_ZONE = /^Asia\/(Tokyo|Seoul|Shanghai|Urumqi|Chongqing|Chungking|Harbin|Kashgar)$/;
 
 // "America/" without the zones of Argentina and Chile, plus the older names a profile can still hold
 const NORTH_AMERICAN_ZONE =
@@ -40,22 +42,23 @@ const own = <T,>(table: Record<string, T>, key: string | null) => (key !== null 
 
 /** OSM stores a grade, not a colour. The day's time zone tells where it was: areas have no country yet. */
 export function gradeOf(difficulty: string | null, timeZone: string) {
-  const scheme =
-    timeZone === "Asia/Tokyo"
-      ? JAPAN
-      : NORTH_AMERICAN_ZONE.test(timeZone)
-        ? NORTH_AMERICA
-        : EUROPE;
-  // Free text from OSM: "constructor" must not find the object's own
+  const scheme = EAST_ASIAN_ZONE.test(timeZone) ? EAST_ASIA : NORTH_AMERICAN_ZONE.test(timeZone) ? NORTH_AMERICA : EUROPE;
   return COLOURS[own<Colour>(scheme, difficulty) ?? "unknown"];
 }
 
-const SIZES = { sm: "size-6 text-xs", md: "size-8 text-sm" };
+// `long`: three characters need smaller text to stay inside the disc
+const SIZES = {
+  sm: { box: "size-6", text: "text-xs", long: "text-[0.625rem]" },
+  md: { box: "size-8", text: "text-sm", long: "text-xs" },
+};
 type Look = { size?: keyof typeof SIZES; fresh?: boolean };
 
 /** Most pistes in OSM have no number: a ski track stands in for it. */
 const TRACK = "M15.5 2.5C6 6 17.5 9.5 11.5 13S7 18 10 21.5";
-const numberOf = ({ ref }: Piste) => (ref && ref.length <= 4 ? ref : "");
+const numberOf = ({ ref }: Piste) => (ref && ref.length <= 3 ? ref : "");
+/** The number of a named piste that is too long for its sign. An unnamed piste has it as its name. */
+const numberBeside = (piste: Piste) => (piste.name && piste.ref && !numberOf(piste) ? t("day.pisteNumber", { ref: piste.ref }) : "");
+const beside = (colour: string, piste: Piste) => [colour, numberBeside(piste)].filter(Boolean).join(" · ");
 
 function Drawing({ path, className }: { path: string; className: string }) {
   return (
@@ -68,12 +71,14 @@ function Drawing({ path, className }: { path: string; className: string }) {
 /** A disc in the colour of the piste with its number, as on the slope. The text beside it says the colour. */
 export function PisteSign({ piste, timeZone, size = "sm", fresh = false }: { piste: Piste; timeZone: string } & Look) {
   const ring = fresh ? "ring-new" : "ring-on-primary dark:ring-text-muted";
+  const number = numberOf(piste);
+  const { box, text, long } = SIZES[size];
   return (
     <span
       aria-hidden="true"
-      className={`inline-grid shrink-0 place-items-center rounded-full leading-none font-bold text-on-primary tabular-nums ring-2 ${ring} ${gradeOf(piste.difficulty, timeZone).sign} ${SIZES[size]}`}
+      className={`inline-grid shrink-0 place-items-center rounded-full leading-none font-bold whitespace-nowrap text-on-primary tabular-nums ring-2 ${ring} ${gradeOf(piste.difficulty, timeZone).sign} ${box} ${number.length > 2 ? long : text}`}
     >
-      {numberOf(piste) || <Drawing path={TRACK} className={size === "sm" ? "size-4" : "size-6"} />}
+      {number || <Drawing path={TRACK} className={size === "sm" ? "size-4" : "size-6"} />}
     </span>
   );
 }
@@ -123,7 +128,7 @@ export function NewList({ day }: { day: Day }) {
     ...day.runs.flatMap((run) => run.pistes.filter((ride) => ride[flag])).map((ride) => ({
       sign: <PisteSign piste={ride} timeZone={day.time_zone} size="md" fresh={ever} />,
       name: pisteName(ride),
-      kind: gradeOf(ride.difficulty, day.time_zone).text,
+      kind: beside(gradeOf(ride.difficulty, day.time_zone).text, ride),
     })),
     ...day.runs.flatMap((run) => run.lifts.filter((ride) => ride[flag])).map((ride) => ({
       sign: <LiftSign lift={ride} size="md" fresh={ever} />,
@@ -171,7 +176,7 @@ export function LiftRow({ lift }: { lift: Lift }) {
 }
 
 export function PisteRow({ piste, timeZone }: { piste: Piste; timeZone: string }) {
-  const { text } = gradeOf(piste.difficulty, timeZone);
+  const text = beside(gradeOf(piste.difficulty, timeZone).text, piste);
   return (
     <li className={row}>
       <PisteSign piste={piste} timeZone={timeZone} />

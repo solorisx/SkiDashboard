@@ -189,6 +189,14 @@ test.each([
   expect((await heading()).textContent).toBe(expected);
 });
 
+test("colours follow the day's time zone, in the new names and in the runs", async () => {
+  const runs = [run([], [piste("Green Run", { difficulty: "easy", is_new_ever: true })])];
+  show(day({ time_zone: "America/Denver", new: { lifts: 0, pistes: 1 }, runs }));
+  await heading();
+  expect(newNames()).toEqual(["Green Rungreen"]);
+  expect(document.querySelector("time")?.closest("li")?.textContent).toContain("Green Run green");
+});
+
 test("says neither that nothing is new nor that a ride is inferred", async () => {
   show(day({ runs: [run([lift("Sunny Chair", { recorded: false })])] }));
   await heading();
@@ -252,6 +260,14 @@ test("a day without lifts or pistes says so", async () => {
   expect((await heading()).textContent).toBe(t("day.noRides"));
   expect(screen.getByTestId("map")).toBeDefined();
   expect(screen.queryByRole("heading", { name: t("day.runs") })).toBeNull();
+});
+
+test("a day being analysed again keeps its runs, without new names and boxes", async () => {
+  show(day({ processed: false, new: { lifts: 1, pistes: 0 }, runs: [run([lift("A", { is_new_ever: true })])] }));
+  expect((await heading()).textContent).toBe(t("day.processing"));
+  expect(screen.getByRole("heading", { name: t("day.runs") })).toBeDefined();
+  expect(newNames()).toEqual([]);
+  expect(document.querySelector("#area")).toBeNull();
 });
 
 test("a day still being analysed says so", async () => {
