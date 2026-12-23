@@ -4,6 +4,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
+from allauth.socialaccount.models import SocialApp
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
 from django.core.cache import cache
@@ -233,13 +234,29 @@ class RestoreTests(TestCase):
         response = self.client.get(reverse("restore_deleted_activity", args=[self.ignored.pk]))
         self.assertEqual(response.status_code, 405)
 
-    def test_the_row_stays_when_strava_is_not_connected(self):
+    def test_without_strava_the_block_is_removed_and_nothing_is_queued(self):
         self.user.socialaccount_set.all().delete()
 
-        self.restore()
+        with mock.patch("activities.views.sync.hit") as hit:
+            response = self.restore()
 
-        self.assertTrue(IgnoredSource.objects.filter(pk=self.ignored.pk).exists())
+        self.assertRedirects(response, reverse("strava-connection"), fetch_redirect_response=False)
+        self.assertEqual(IgnoredSource.objects.count(), 0)
         self.task.delay.assert_not_called()
+        hit.assert_not_called()
+        self.assertEqual(
+            [str(m) for m in get_messages(response.wsgi_request)],
+            ["Import the archive or the file again to bring the day back."],
+        )
+
+    def test_the_strava_page_offers_restore_without_a_link(self):
+        SocialApp.objects.create(provider="strava", name="strava", client_id="1", secret="s")
+        self.user.socialaccount_set.all().delete()
+
+        response = self.client.get(reverse("strava-connection"))
+
+        self.assertContains(response, reverse("restore_deleted_activity", args=[self.ignored.pk]))
+        self.assertContains(response, "import the archive or the file again")
 
     def test_the_row_comes_back_when_the_import_cannot_be_queued(self):
         self.task.delay.side_effect = OSError("broker down")

@@ -156,10 +156,15 @@ def sync_status(request):
 @login_required
 @require_POST
 def restore_deleted_activity(request, pk):
-    """Let one of the user's deleted Strava activities be imported again, and queue that import."""
+    """Let one of the user's deleted activities be imported again.
+
+    With a Strava link the import is queued. Without one the block is only removed: the user imports the file again.
+    """
     get_object_or_404(IgnoredSource, pk=pk, user=request.user)
     if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
-        messages.error(request, "Connect your Strava account first.")
+        if restore_ignored(request.user, pk) is None:
+            raise Http404("No such deleted activity")
+        messages.success(request, "Import the archive or the file again to bring the day back.")
         return redirect("strava-connection")
     limit = hit("strava_sync", request.user)
     if not limit.allowed:

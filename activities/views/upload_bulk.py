@@ -1,4 +1,4 @@
-"""Requests of the import page: known days, one file with its details, progress and cancel (ADR-0013).
+"""Requests of the import page: known days, one file with its details, progress, cancel and remove (ADR-0013).
 
 All answer JSON with ``Cache-Control: no-store`` and fixed messages, and are 404 while ``BULK_IMPORT_ENABLED`` is off.
 The logic is in ``activities/ingest/bulk.py`` and ``activities/ingest/uploads.py``.
@@ -23,6 +23,8 @@ MSG_BAD_REQUEST = "The request is not valid."
 MSG_BAD_FILE = "Only .gpx and .fit files can be imported, also gzipped."
 MSG_TOO_MANY_IDS = f"Send at most {bulk.MAX_KNOWN_IDS} ids."
 MSG_FAILED = "The upload failed. Please try again."
+MSG_IN_USE = "This file is being processed, try again shortly."
+MSG_IS_DAY = "An activity was made from this file. Delete the activity instead."
 
 
 def _import_view(view):
@@ -126,3 +128,15 @@ def upload_status(request):
 def upload_cancel(request):
     """Drop the user's files that still wait for their import."""
     return JsonResponse({"cancelled": bulk.cancel_waiting(request.user)})
+
+
+@_import_view
+@require_POST
+def upload_remove(request, upload_id):
+    """Remove one waiting, failed or attached file, from a bulk or a single upload."""
+    result = bulk.remove_upload(request.user, upload_id)
+    if result is None:
+        raise Http404
+    if result == bulk.REMOVED:
+        return JsonResponse({"removed": True})
+    return JsonResponse({"message": MSG_IN_USE if result == bulk.BUSY else MSG_IS_DAY}, status=409)

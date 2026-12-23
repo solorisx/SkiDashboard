@@ -88,9 +88,8 @@ class SoftTimeLimitTests(TestCase):
         self.assert_propagates(completeness.get_available_lifts_in_ski_area, area)
         self.assert_propagates(completeness.get_available_pistes_in_ski_area, area)
 
-        boundary = MagicMock()
-        type(boundary).envelope = property(lambda self: (_ for _ in ()).throw(SoftTimeLimitExceeded()))
-        self.assert_propagates(completeness._find_lifts_by_constructed_geometry, area, boundary)
+        self.patch(completeness.connection, "cursor", side_effect=SoftTimeLimitExceeded())
+        self.assert_propagates(completeness._find_lifts_by_constructed_geometry, area, MagicMock())
 
     def test_from_badge_lift_lookup(self):
         self.patch(completeness, "get_available_lifts_in_ski_area", side_effect=SoftTimeLimitExceeded())

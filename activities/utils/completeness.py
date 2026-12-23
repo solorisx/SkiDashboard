@@ -1,6 +1,7 @@
 import logging
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.db.models import Count, Min
 
 from activities.models import LiftRide, PisteRide
@@ -10,60 +11,47 @@ from osm.models import Aerialway, SkiArea, LiftFilterConfig, Piste
 logger = logging.getLogger(__name__)
 
 
+# A lift counts when the line through its way nodes meets the boundary. The materialized CTEs keep the planner on the
+# node index: a nested IN fell back to sequential scans. Lifts without a type are never excluded. Overlapping parts of an invalid
+# boundary would count as outside, so each part is repaired and then joined.
+LIFTS_IN_BOUNDARY_SQL = """
+    WITH boundary AS MATERIALIZED (SELECT ST_GeomFromEWKB(%s) AS geom),
+    area AS MATERIALIZED (
+        SELECT CASE WHEN ST_IsValid(geom) THEN geom
+            ELSE (SELECT ST_Union(ST_MakeValid(part.geom)) FROM ST_Dump(boundary.geom) part) END AS geom
+        FROM boundary),
+    near AS MATERIALIZED (SELECT n.id FROM osm_node n, area WHERE n.geom && area.geom),
+    candidate AS MATERIALIZED (
+        SELECT DISTINCT a.id, a.way_id FROM near
+        JOIN osm_waynode wn ON wn.node_id = near.id
+        JOIN osm_aerialway a ON a.way_id = wn.way_id
+        WHERE a.aerialway = '' OR NOT a.aerialway = ANY(%s))
+    SELECT candidate.id FROM candidate, area
+    WHERE ST_Intersects(area.geom, (
+        SELECT CASE WHEN COUNT(*) >= 2 THEN ST_MakeLine(n.geom ORDER BY wn.sequence) END
+        FROM osm_waynode wn JOIN osm_node n ON n.id = wn.node_id WHERE wn.way_id = candidate.way_id))
+"""
+
+
 def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None, raise_errors=False):
     """Helper function to find lifts using constructed geometry intersection."""
     try:
-        # First try to get a reasonable subset of aerialways near this ski area
-        # Use a bounding box to limit the search space
-        bbox = boundary_geom.envelope
+        # A geometry constructed from way nodes carries no SRID
+        boundary = boundary_geom if boundary_geom.srid else boundary_geom.clone()
+        boundary.srid = boundary.srid or 4326
+        excluded = [kind for kind in LiftFilterConfig.get_excluded_lift_types(user) if kind is not None]
 
-        # Find lifts whose constructed geometry intersects with the boundary
-        lift_ids = []
+        with transaction.atomic(), connection.cursor() as cursor:
+            # The estimated cost grows with the tables, so Postgres would compile every call, which takes longer than the
+            # query. Inside an outer transaction the setting lasts until that one ends, which is harmless.
+            cursor.execute("SET LOCAL jit = off")
+            cursor.execute(LIFTS_IN_BOUNDARY_SQL, [bytes(boundary.ewkb), excluded])
+            lift_ids = [row[0] for row in cursor.fetchall()]
 
-        # Query aerialways that might be in the area (using way node coordinates as proxy)
-        from django.db import connection
-
-        with connection.cursor() as cursor:
-            # Get aerialways whose ways have nodes within the bounding box
-            cursor.execute(
-                """
-                SELECT DISTINCT a.id, a.name
-                FROM osm_aerialway a
-                JOIN osm_way w ON a.way_id = w.id
-                JOIN osm_waynode wn ON w.id = wn.way_id
-                JOIN osm_node n ON wn.node_id = n.id
-                WHERE ST_Within(n.geom, ST_GeomFromText(%s, 4326))
-                LIMIT 100
-            """,
-                [bbox.wkt],
-            )
-
-            candidate_aerialways = cursor.fetchall()
-
-        logger.info(
-            f"Checking {len(candidate_aerialways)} candidate aerialways for intersection with ski area {ski_area.id}"
-        )
-
-        for aerialway_id, aerialway_name in candidate_aerialways:
-            try:
-                aerialway = Aerialway.objects.get(id=aerialway_id)
-                # Apply lift type filtering with user preferences
-                if not LiftFilterConfig.should_include_lift(aerialway.aerialway, user=user):
-                    continue
-                if aerialway.way and aerialway.way.constructed_geom:
-                    if boundary_geom.intersects(aerialway.way.constructed_geom):
-                        lift_ids.append(aerialway.id)
-            except Aerialway.DoesNotExist:
-                continue
-
-        if lift_ids:
-            lifts = Aerialway.objects.filter(id__in=lift_ids)
-            logger.info(
-                f"Found {len(lift_ids)} lifts using constructed geometry intersection for ski area {ski_area.id} (after filtering)"
-            )
-            return lifts
-        else:
+        if not lift_ids:
             return Aerialway.objects.none()
+        logger.info(f"Found {len(lift_ids)} lifts using constructed geometry intersection for ski area {ski_area.id}")
+        return Aerialway.objects.filter(id__in=lift_ids)
 
     except SoftTimeLimitExceeded:
         raise
