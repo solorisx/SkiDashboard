@@ -5,8 +5,8 @@ logger, URL pattern, task name, service, commit) and queues ``core.tasks.send_er
 Log messages, arguments, variables, real paths and users are never read. Nothing happens without
 ``ERROR_REPORT_EMAIL``.
 
-This module is imported while logging is configured, before the apps are ready: Celery, the tasks and anything that
-touches models are imported inside functions.
+This module is imported while logging is configured, before the apps are ready: the Celery app, the tasks and
+anything that touches models are imported inside functions.
 """
 
 import hashlib
@@ -16,7 +16,9 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from functools import cache
 
+from celery.signals import task_failure
 from django.apps import apps
 from django.conf import settings
 from django.core.signals import request_started
@@ -26,7 +28,10 @@ logger = logging.getLogger(__name__)
 TASK_NAME = "core.tasks.send_error_report"
 MAX_FRAMES = 30
 QUEUE_AGAIN_AFTER = 3600  # seconds, per process and kind of error
-PAUSE_AFTER_FAILURE = 60
+PAUSE_AFTER_FAILURE = 60  # seconds, also after a publish that was slow
+SLOW_PUBLISH = 1.0
+# No further command is sent to the broker, and no further reply awaited, once a publish has taken this long
+PUBLISH_DEADLINE = 1.5
 MAILS_PER_DAY = 20
 DAY = 86400
 # For the publish of a report only: the request that hit the error must not wait long for the broker
@@ -51,6 +56,7 @@ def reset():
     _claims.clear()
     _paused_until = 0.0
     _local.seen = _local.busy = False
+    _local.failed_task = _local.timed_out = _local.deadline = None
 
 
 def _new_request(**kwargs):
@@ -58,6 +64,14 @@ def _new_request(**kwargs):
 
 
 request_started.connect(_new_request, dispatch_uid="core.error_reports")
+
+
+def _task_failed(sender=None, **kwargs):
+    # For a lost worker or a hard time limit the log record does not name the task. Only the name is kept
+    _local.failed_task = getattr(sender, "name", None)
+
+
+task_failure.connect(_task_failed, weak=False, dispatch_uid="core.error_reports")
 
 
 @contextmanager
@@ -102,6 +116,14 @@ def _queue(record, seen):
     task = _task_name(record)
     if task == TASK_NAME:
         return
+    # A hard time limit is logged twice by the worker: as the task's error, then as a note with the task's name
+    if record.name == "celery.worker.request":
+        if _is_time_limit_note(record):
+            if task and task == getattr(_local, "timed_out", None):
+                _local.timed_out = None
+                return
+        elif exc_class is not None and exc_class.__name__ == "TimeLimitExceeded":
+            _local.timed_out = task
 
     now = time.monotonic()
     if now < _paused_until:
@@ -116,6 +138,8 @@ def _queue(record, seen):
         _paused_until = time.monotonic() + PAUSE_AFTER_FAILURE
         raise
     _queued[key] = now
+    if time.monotonic() - now > SLOW_PUBLISH:
+        _paused_until = time.monotonic() + PAUSE_AFTER_FAILURE
 
 
 def _publish(payload):
@@ -124,10 +148,61 @@ def _publish(payload):
 
     # A connection of its own: these options must not apply to the publishes of other tasks
     with app.connection_for_write(transport_options=PUBLISH_OPTIONS) as connection:
-        send_error_report.apply_async(args=[payload], connection=connection, retry=False, ignore_result=True)
+        if connection.transport_cls in ("redis", "rediss"):
+            connection.transport_cls = _deadline_transport()
+        _local.deadline = time.monotonic() + PUBLISH_DEADLINE
+        try:
+            send_error_report.apply_async(args=[payload], connection=connection, retry=False, ignore_result=True)
+        finally:
+            _local.deadline = None
+
+
+@cache
+def _deadline_transport():
+    """Kombu's Redis transport, giving up once the publish deadline has passed.
+
+    The socket timeout only limits each reply, and one publish waits for several: a slow broker would hold the
+    request for all of them. Checking the time before each command and reply limits the total.
+    """
+    import redis
+    from kombu.transport import redis as kombu_redis
+
+    def check():
+        deadline = getattr(_local, "deadline", None)
+        if deadline is not None and time.monotonic() > deadline:
+            raise redis.TimeoutError("Error report publish took too long")
+
+    def limited(base):
+        class Limited(base):
+            def send_packed_command(self, *args, **kwargs):
+                check()
+                return super().send_packed_command(*args, **kwargs)
+
+            def read_response(self, *args, **kwargs):
+                check()
+                return super().read_response(*args, **kwargs)
+
+        return Limited
+
+    class Channel(kombu_redis.Channel):
+        connection_class = limited(kombu_redis.Channel.connection_class)
+        connection_class_ssl = limited(kombu_redis.Channel.connection_class_ssl)
+
+    return type("Transport", (kombu_redis.Transport,), {"Channel": Channel})
+
+
+def _is_time_limit_note(record):
+    return str(record.msg).startswith("Hard time limit")
 
 
 def _task_name(record):
+    if record.name == "celery.worker.request":
+        if _is_time_limit_note(record):
+            # "Hard time limit (%ss) exceeded for %s[%s]": the limit, the task's name, its id
+            return str(record.args[1])
+        failed, _local.failed_task = getattr(_local, "failed_task", None), None
+        if failed:
+            return failed
     # Celery's records carry the task's arguments too: the name is the only thing read
     if record.name.startswith("celery."):
         data = getattr(record, "data", None)
@@ -172,18 +247,23 @@ def _payload(record, exc_info, task):
     if exc_class is not None:
         exception = f"{exc_class.__module__}.{exc_class.__qualname__}".removeprefix("builtins.")
     frames = []
-    innermost_own = None
+    innermost = innermost_own = None
     for filename, line, function in _frames(record, exc_info[2]):
         path, own = _location(filename)
         frames.append({"path": path, "line": line, "function": function})
+        innermost = (path, function)
         if own:
             innermost_own = (path, function)
     url_pattern = _url_pattern(record)
 
     # No line number: an edit elsewhere in the file must not make an old error new
-    parts = [exception, *(innermost_own or (None, None))]
-    if innermost_own is None or innermost_own[0].endswith("middleware.py"):
-        parts.append(url_pattern or task)
+    if innermost_own is None:
+        # Nothing of this repository says where: the logger and the library's place keep errors apart
+        parts = [exception, record.name, *innermost, url_pattern or task]
+    else:
+        parts = [exception, *innermost_own]
+        if innermost_own[0].endswith("middleware.py"):
+            parts.append(url_pattern or task)
     return {
         "key": hashlib.sha256("|".join(str(part) for part in parts).encode()).hexdigest()[:32],
         "exception": exception,

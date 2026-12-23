@@ -654,11 +654,12 @@ docker compose logs beat
 With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of level `ERROR`) is mailed to that address (`core/error_reports.py`).
 
 - A report holds the exception class, up to 30 code locations, the logger, the URL pattern, the task name, the Railway service and the commit. Messages, arguments, variables, real paths and users are left out: look them up in the server logs
-- Errors are the same if the exception class and the innermost function of this repository match. Each is mailed once a day, and at most 20 mails go out a day (UTC); the 20th says so
-- The mail is sent by the worker (`core.tasks.send_error_report`). The publish waits at most about 2 s for the broker, then pauses reporting for 60 s
+- Errors are the same if the exception class and the innermost function of this repository match (without one: the logger, the innermost function and the page or task). Each is mailed once a day, and at most 20 mails go out a day (UTC); the 20th says so
+- The mail is sent by the worker (`core.tasks.send_error_report`). The request or task that hit the error waits for the publish: under 0.1 s if the broker refuses the connection, about 2 s if it never answers, and at most about 2.5 s if it answers slowly (no command is sent and no reply awaited after 1.5 s; one reply may take 1 s). DNS resolution is not covered by these limits
+- After a publish that failed or took over 1 s, the process reports nothing for 60 s; those errors are only in the logs. One publish waits for about 18 replies, so a broker that answers in more than about 80 ms each gets no reports
 - A new logger in `LOGGING` with `propagate: False` needs the `error_reports` handler, listed before `console`
 - Not covered: gunicorn timeouts, start-up and migration failures, a dead worker or broker, `django.security.*` and unreadable request bodies
-- Test it on web: `python manage.py shell -c "import logging; logging.getLogger('core').error('test')"`; a mail arrives
+- Test it on web: `python manage.py shell -c "import logging; logging.getLogger('core').error('test')"`; a mail arrives. The same command sends no second mail within 24 h: to test again, use another logger, such as `'cost'` or `'osm'`
 
 ## Performance Optimization
 

@@ -3,11 +3,16 @@ import logging
 import os
 import smtplib
 import socket
+import threading
 import time
 from contextlib import contextmanager
-from unittest.mock import patch
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
 from celery import shared_task
+from celery.signals import task_failure
+from celery.worker.request import Request
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
@@ -15,6 +20,8 @@ from django.db import DatabaseError, OperationalError, connection, connections, 
 from django.http import HttpResponse, UnreadablePostError
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import include, path
+from django.utils import timezone
+from billiard.exceptions import TimeLimitExceeded, WorkerLostError
 from kombu import Connection
 
 from activities.celery import app
@@ -58,8 +65,13 @@ def database_view(request, token):
         cursor.execute("SELECT * FROM missing_table WHERE email = %s", [EMAIL])
 
 
+def status_view(request, token):
+    return HttpResponse("unavailable", status=500)
+
+
 urlpatterns = [
     path("boom/<str:token>/", broken_view),
+    path("status/<str:token>/", status_view),
     path("logged/<str:token>/", logging_view),
     path("database/<str:token>/", database_view),
     path("", include("core.urls")),
@@ -335,8 +347,6 @@ class CapTests(ReportTestCase):
         self.assertEqual(len(mail.outbox), 1)
 
     def slot(self, number):
-        from django.utils import timezone
-
         return cache.get(f"zz-error-report-slot:{timezone.now():%Y-%m-%d}:{number}")
 
     def test_task_never_raises_or_retries(self):
@@ -423,6 +433,174 @@ class SharedCacheTests(TransactionTestCase):
         self.assertEqual(self.in_new_process(range(30)), 0)
 
 
+class WorkerRecordTests(ReportTestCase):
+    """The records of Celery's main worker process, which carry no task data."""
+
+    def task_broke(self, name, exception):
+        """What the worker does for a lost child or a hard time limit: the signal, then the log record."""
+        task_failure.send(sender=type("Task", (), {"name": name})(), task_id="1", exception=exception)
+        logger = logging.getLogger("celery.worker.request")
+        record = logger.makeRecord(
+            logger.name,
+            logging.ERROR,
+            "/lib/site-packages/celery/worker/request.py",  # the worker's code, not the task's
+            1,
+            "Task handler raised error: %r",
+            (exception,),
+            (type(exception), exception, None),
+            func="on_failure",
+        )
+        logger.handle(record)
+
+    def time_limit(self, name):
+        self.task_broke(name, TimeLimitExceeded(1))
+        request = MagicMock()
+        request.name, request.id = name, "1"
+        Request.on_timeout(request, False, 1)  # Celery's own record of the limit
+        task_failure.send(sender=type("Task", (), {"name": name})(), task_id="1", exception=None)
+
+    def test_hard_time_limit_is_one_report_for_each_task(self):
+        with self.queue() as queued:
+            self.time_limit("core.tests.first")
+            self.time_limit("core.tests.second")
+        self.assertEqual([report["task"] for report in queued], ["core.tests.first", "core.tests.second"])
+        self.assertEqual(len({report["key"] for report in queued}), 2)
+        self.assertEqual({report["exception"].rsplit(".", 1)[1] for report in queued}, {"TimeLimitExceeded"})
+
+    def test_lost_worker_names_the_task(self):
+        with self.queue() as queued:
+            self.task_broke("core.tests.first", WorkerLostError(f"signal 9 {EMAIL}"))
+            self.task_broke("core.tests.second", WorkerLostError("signal 9"))
+        self.assertEqual([report["task"] for report in queued], ["core.tests.first", "core.tests.second"])
+        self.assertEqual(len({report["key"] for report in queued}), 2)
+        self.assertNothingPersonal(json.dumps(queued))
+
+    def test_time_limit_of_the_report_task_is_not_reported(self):
+        with self.queue() as queued:
+            self.time_limit(error_reports.TASK_NAME)
+        self.assertEqual(queued, [])
+
+    def test_records_without_a_place_of_their_own_are_told_apart(self):
+        def log(name, filename, function):
+            logger = logging.getLogger(name)
+            logger.handle(logger.makeRecord(name, logging.ERROR, filename, 1, "x", None, None, func=function))
+
+        with self.queue() as queued:
+            log("celery.worker.request", "/lib/site-packages/celery/worker/request.py", "on_failure")
+            log("celery.worker.consumer.consumer", "/lib/site-packages/celery/worker/consumer/consumer.py", "receive")
+            log("celery.beat", "/lib/site-packages/celery/beat.py", "apply_entry")
+            log("core", "<string>", "<module>")  # the owner's test in the shell
+        self.assertEqual(len(queued), 4)
+        self.assertEqual(len({report["key"] for report in queued}), 4)
+
+
+class HandlerTests(ReportTestCase):
+    def test_a_new_request_forgets_the_earlier_error(self):
+        with self.queue() as queued:
+            logging.getLogger("core").error("before")
+            self.client.get(f"/status/{TOKEN}/")
+        self.assertEqual([report["logger"] for report in queued], ["core", "django.request"])
+
+    def test_paths_say_nothing_about_the_machine(self):
+        from django.conf import settings
+
+        for filename, expected in (
+            (f"{settings.BASE_DIR}/core/views.py", ("core/views.py", True)),
+            (f"{settings.BASE_DIR}/venv/lib/site-packages/django/http/x.py", ("django/http/x.py", False)),
+            ("/home/someone/python3.11/json/decoder.py", ("json/decoder.py", False)),
+        ):
+            self.assertEqual(error_reports._location(filename), expected)
+
+    def test_the_innermost_frames_are_kept(self):
+        def bottom():
+            raise Boom
+
+        def recurse(depth):
+            recurse(depth - 1) if depth else bottom()
+
+        with self.queue() as queued:
+            try:
+                recurse(50)
+            except Boom:
+                logging.getLogger("core").exception("deep")
+        frames = queued[0]["frames"]
+        self.assertEqual((len(frames), frames[-1]["function"]), (30, "bottom"))
+
+    def test_the_line_number_does_not_make_an_error_new(self):
+        def key(line):
+            view = os.path.abspath("core/views.py")
+            record = logging.LogRecord("core", logging.ERROR, view, line, "m", None, None, func="a")
+            return error_reports._payload(record, (None, None, None), None)["key"]
+
+        self.assertEqual(key(1), key(2))
+
+    def test_the_slots_are_free_again_the_next_day(self):
+        for number in range(20):
+            send_error_report(payload(number))
+        tomorrow = timezone.now() + timedelta(days=1)
+        with patch.object(timezone, "now", return_value=tomorrow):
+            send_error_report(payload(20))
+        self.assertEqual(len(mail.outbox), 21)
+
+    def test_nothing_is_queued_before_the_apps_are_ready(self):
+        with self.queue() as queued, patch.object(apps, "ready", False):
+            logging.getLogger("core").error("starting")
+        self.assertEqual(queued, [])
+
+
+class SlowBroker:
+    """Enough of Redis to take a publish, answering each command after ``delay`` seconds."""
+
+    REPLIES = {
+        "PING": b"+PONG\r\n",
+        "LLEN": b":0\r\n",
+        "SMEMBERS": b"*0\r\n",
+        "LPUSH": b":1\r\n",
+        "SADD": b":1\r\n",
+    }
+
+    def __init__(self, delay):
+        self.delay, self.commands = delay, []
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.url = f"redis://127.0.0.1:{self.server.getsockname()[1]}/0"
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+
+    def _serve(self, client):
+        queued = None  # replies held back by MULTI
+        with client, client.makefile("rb") as stream:
+            try:
+                while header := stream.readline():
+                    words = []
+                    for _ in range(int(header[1:])):
+                        length = int(stream.readline()[1:])
+                        words.append(stream.read(length + 2)[:-2])
+                    command = words[0].decode().upper()
+                    self.commands.append(command)
+                    time.sleep(self.delay)
+                    reply = self.REPLIES.get(command, b"+OK\r\n")
+                    if command == "MULTI":
+                        queued = []
+                    elif command == "EXEC":
+                        reply, queued = b"*%d\r\n" % len(queued) + b"".join(queued), None
+                    elif queued is not None:
+                        queued.append(reply)
+                        reply = b"+QUEUED\r\n"
+                    client.sendall(reply)
+            except OSError:
+                pass
+
+    def close(self):
+        self.server.close()
+
+
 class BrokerTests(ReportTestCase):
     @contextmanager
     def broker(self, url):
@@ -464,6 +642,29 @@ class BrokerTests(ReportTestCase):
             silent.listen(8)  # connects, never answers
             elapsed = self.check_broker_down(silent.getsockname()[1])
         self.assertGreaterEqual(elapsed, 1)
+
+    def publish_to(self, delay):
+        """Seconds that one error costs, and what the broker was asked to do."""
+        error_reports.reset()
+        broker = SlowBroker(delay)
+        self.addCleanup(broker.close)
+        with self.broker(broker.url):
+            started = time.monotonic()
+            logging.getLogger("core").error("slow")
+            return time.monotonic() - started, broker.commands
+
+    def test_quick_broker_takes_the_report(self):
+        elapsed, commands = self.publish_to(0)
+        self.assertIn("LPUSH", commands)
+        self.assertLess(elapsed, 1)
+        self.assertEqual(error_reports._paused_until, 0)
+
+    def test_slow_broker_is_limited_in_total_and_pauses(self):
+        for delay in (0.3, 0.6, 0.9):
+            with self.subTest(delay=delay):
+                elapsed, _commands = self.publish_to(delay)
+                self.assertLess(elapsed, 3)
+                self.assertGreater(error_reports._paused_until, time.monotonic() + 50)
 
     def test_nothing_personal_in_the_queued_message(self):
         with Connection("memory://") as broker:
