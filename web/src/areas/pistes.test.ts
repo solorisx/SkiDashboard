@@ -5,27 +5,27 @@ import { joinLines, middle } from "./pistes";
 
 const pistes = (...args: Parameters<typeof joinLines>) => joinLines(...args).filter((line) => "piste" in line);
 
-test("ways of one piste are one line, first ridden on the earliest day of a way", () => {
+test("ways of one piste are one line, with the figures the server gives for it", () => {
   const map = areaMap([], [
     [11, 11, "Long", "easy"],
     [12, 11, "Long", "easy", { ref: "7" }],
     [13, 11, "Long", "easy"],
     [14, 14, "Other", "easy"],
   ]);
-  expect(pistes(map, ridden({}, { 12: "2026-02-01", 13: "2026-01-05" }))).toEqual([
-    { id: 11, name: "Long", firstRidden: "2026-01-05", piste: { name: "Long", ref: "7", difficulty: "easy" } },
+  expect(pistes(map, ridden({}, { 11: "2026-01-05" }))).toEqual([
+    { id: 11, name: "Long", firstRidden: "2026-01-05", started: "2026-01-05", share: 100, piste: { name: "Long", ref: "7", difficulty: "easy" } },
     { id: 14, name: "Other", firstRidden: null, piste: { name: "Other", ref: null, difficulty: "easy" } },
   ]);
 });
 
-test("a connection way is neither listed nor counted, and riding it doesn't ride the piste", () => {
+test("a started piste is not ridden, and a piste without a counted way is not listed", () => {
   const map = areaMap([], [
     [21, 21, "Link", null, { counted: false }],
     [22, 22, "Run", "easy"],
     [23, 22, "Run", "easy", { counted: false }],
   ]);
-  const found = pistes(map, ridden({}, { 21: "2026-01-01", 23: "2026-01-01" }));
-  expect(found.map(({ name, firstRidden }) => [name, firstRidden])).toEqual([["Run", null]]);
+  const found = pistes(map, ridden({}, { 21: "2026-01-01", 22: { share: 40, started: "2026-01-01" } }));
+  expect(found.map(({ name, firstRidden, share }) => [name, firstRidden, share])).toEqual([["Run", null, 40]]);
 });
 
 test("a part with only the number takes the name of its piste, whichever comes first", () => {

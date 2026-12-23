@@ -1,11 +1,16 @@
 import type { AreaMap, Ridden } from "../api/areas";
 import { gradeOf, liftKind, schemeAt } from "../lines/signs";
 
-/** A lift or a whole piste of an area, ridden in the period if it has a date. */
+/**
+ * A lift or a whole piste of an area, ridden in the period if it has a date. A piste of which something was ridden
+ * has `started`, the day of the first part, and `share`, the percentage of its length ridden.
+ */
 export type Line = {
   id: number;
   name: string | null;
   firstRidden: string | null;
+  started?: string;
+  share?: number;
 } & ({ lift: { type: string } } | { piste: { name: string | null; ref: string | null; difficulty: string | null } });
 
 /** What the list groups by and the filter offers: a lift type or a grade's colour. */
@@ -21,31 +26,29 @@ export function middle({ coordinates }: AreaMap["boundary"]): [number, number] {
   return [(west + east) / 2, (south + north) / 2];
 }
 
-/** When each line was first ridden. */
-const firstOf = (lines: Ridden["lifts"]) => new Map(lines.map(({ id, first_ridden }) => [id, first_ridden]));
-
 /**
  * The area's lines as the list and the figures count them, by the rules of `GET /areas`: lifts without the types the
- * user leaves out; ways with the same `piste` are one piste, which counts if a way is `counted` and is ridden if a
- * counted way is, first on the earliest such day.
+ * user leaves out; ways with the same `piste` are one piste, which counts if a way is `counted`. Whether a piste is
+ * ridden, and since when, is the server's answer.
  */
 export function joinLines(map: AreaMap, ridden: Ridden): Line[] {
   const excluded = new Set(ridden.excluded_lift_types);
-  const lifts = firstOf(ridden.lifts);
-  const ways = firstOf(ridden.pistes);
+  const lifts = new Map(ridden.lifts.map(({ id, first_ridden }) => [id, first_ridden]));
+  const progress = new Map(ridden.pistes.map((piste) => [piste.id, piste]));
   const pistes = new Map<number, Extract<Line, { piste: object }>>();
   const listed = new Set<number>();
-  for (const { id, properties } of map.pistes.features) {
+  for (const { properties } of map.pistes.features) {
     const { piste, name, ref, difficulty, counted } = properties;
     const found = pistes.get(piste) ?? { id: piste, name: null, firstRidden: null, piste: { name: null, ref: null, difficulty } };
     pistes.set(piste, found);
     // A part may carry only the number: the name is the piste's. An empty name or number is none
     found.name = found.piste.name ||= name || null;
     found.piste.ref ||= ref || null;
-    if (!counted) continue;
-    listed.add(piste);
-    const first = ways.get(id);
-    if (first && (!found.firstRidden || first < found.firstRidden)) found.firstRidden = first;
+    if (counted) listed.add(piste);
+  }
+  for (const [id, { share, started, first_ridden }] of progress) {
+    const found = pistes.get(id);
+    if (found) Object.assign(found, { share, started, firstRidden: first_ridden });
   }
   return [
     ...map.lifts.features

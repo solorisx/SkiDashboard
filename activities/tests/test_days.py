@@ -99,26 +99,26 @@ class NewRides(DayRidesTestCase):
         self.assertEqual(self.counts(first)["pistes"], 1)
 
     def test_recut_piste_is_not_new(self):
-        old = make_piste("Run")
+        old = make_piste("Run", length=600)
         self.ride(at(2026, 1, 10), old)
         cut = make_piste("Run")
         later = self.ride(at(2026, 1, 11), old, cut)
         self.assertFalse(self.day(later)[1][0]["is_new_ever"])
         self.assertEqual(self.counts(later), {"lifts": 0, "pistes": 0})
 
-    def test_part_ridden_on_an_earlier_day(self):
-        upper, lower = make_piste("Run"), make_piste("Run", north=0.005)
+    def test_more_than_half_ridden_on_an_earlier_day(self):
+        upper, lower = make_piste("Run", length=600), make_piste("Run", north=0.005)
         self.ride(at(2026, 1, 10), upper)
         later = self.ride(at(2026, 1, 11), lower)
         self.assertEqual(self.counts(later), {"lifts": 0, "pistes": 0})
         self.assertEqual(self.counts(later, "is_new_season"), {"lifts": 0, "pistes": 0})
 
-    def test_parts_in_two_runs_are_new_only_in_the_first(self):
+    def test_two_halves_in_two_runs_are_new_in_the_second(self):
         upper, lower = make_piste("Run"), make_piste("Run", north=0.005)
         activity = self.ride(at(2026, 1, 10), upper)
         PisteRide.objects.create(lap=make_lap(activity, 2), piste=lower, timestamp=at(2026, 1, 10, 10))
         laps = days.day_rides(self.scope, self.user, [activity.pk])[activity.pk].values()
-        self.assertEqual([item["is_new_ever"] for lap in laps for item in lap["pistes"]], [True, False])
+        self.assertEqual([item["is_new_ever"] for lap in laps for item in lap["pistes"]], [False, True])
         self.assertEqual(days.new_counts(laps)["pistes"], 1)
 
     def test_same_ref_far_apart_is_two_pistes(self):
@@ -128,17 +128,17 @@ class NewRides(DayRidesTestCase):
 
     def test_parts_are_chained_also_by_a_part_nobody_rode(self):
         # 3.3 km apart: only the part between them, which no day has, makes them one piste
-        low, high = make_piste("Long"), make_piste("Long", north=0.03)
+        low, high = make_piste("Long", length=1000), make_piste("Long", north=0.03)
         self.ride(at(2026, 1, 10), low)
         later = self.ride(at(2026, 1, 11), high)
         self.assertEqual(self.counts(later)["pistes"], 1)
-        make_piste("Long", north=0.015)
+        make_piste("Long", north=0.015, length=400)
         self.assertEqual(self.counts(later)["pistes"], 0)
 
     def test_another_users_ride_does_not_decide(self):
-        upper, lower = make_piste("Run"), make_piste("Run", north=0.005)
+        upper, _ = make_piste("Run", length=600), make_piste("Run", north=0.005)
         self.ride(at(2025, 1, 10), upper, user=User.objects.create_user("other"))
-        self.assertEqual(self.counts(self.ride(at(2026, 1, 10), lower))["pistes"], 1)
+        self.assertEqual(self.counts(self.ride(at(2026, 1, 10), upper))["pistes"], 1)
 
     def test_same_name_another_difficulty_is_another_piste(self):
         activity = self.ride(at(2026, 1, 10), make_piste("Run"), make_piste("Run", difficulty="advanced"))
@@ -165,8 +165,9 @@ class NewRides(DayRidesTestCase):
                     first, second = (bare, named) if bare_first else (named, bare)
                     one = self.ride(at(2026, 1, 10), first)
                     two = self.ride(at(2026, 1, 11), second)
-                    self.assertEqual(self.counts(one)["pistes"], 1)
-                    self.assertEqual(self.counts(two)["pistes"], pistes - 1)
+                    # One piste of two equal halves is ridden with the second, two pistes with each
+                    self.assertEqual(self.counts(one)["pistes"], pistes - 1)
+                    self.assertEqual(self.counts(two)["pistes"], 1)
 
     def test_case_and_spaces_do_not_matter(self):
         for spellings in (
@@ -237,6 +238,64 @@ class NewRides(DayRidesTestCase):
     def test_without_season_bounds_nothing_is_new_this_season(self):
         activity = self.ride(at(2026, 1, 10), make_lift())
         self.assertFalse(self.day(activity, season=False)[0][0]["is_new_season"])
+
+
+class HalfOfThePiste(DayRidesTestCase):
+    """A whole piste is ridden once more than half of the length of its counted ways was."""
+
+    def new(self, activity):
+        return self.counts(activity)["pistes"]
+
+    def progress(self):
+        (found,) = days.piste_progress(self.scope.mine(PisteRide)).values()
+        return found
+
+    def test_more_than_half_of_the_length(self):
+        for long, short, alone in ((600, 400, (1, 0)), (500, 500, (0, 0))):
+            with self.subTest(long=long, short=short):
+                ways = [make_piste(f"Run {long}", length=long), make_piste(f"Run {long}", length=short)]
+                found = []
+                for way in ways:
+                    PisteRide.objects.all().delete()
+                    found.append(self.new(self.ride(at(2026, 1, 10), way)))
+                self.assertEqual(tuple(found), alone)
+                PisteRide.objects.all().delete()
+                self.assertEqual(self.new(self.ride(at(2026, 1, 10), *ways)), 1)
+
+    def test_halves_on_two_days(self):
+        # The way with the higher id is ridden first
+        upper, lower = make_piste("Run"), make_piste("Run")
+        first, second = self.ride(at(2026, 1, 10), lower), self.ride(at(2026, 1, 11), upper)
+        self.assertEqual((self.new(first), self.new(second)), (0, 1))
+        self.assertEqual(self.progress().started, first.pk)
+        again = self.ride(at(2026, 1, 12), upper, lower)
+        self.assertEqual((self.new(second), self.new(again), self.progress().share), (1, 0, 1.0))
+        # An older day, imported later: it has the first half, so the piste is ridden a day earlier
+        older = self.ride(at(2025, 12, 1), upper)
+        self.assertEqual([self.new(x) for x in (older, first, second)], [0, 1, 0])
+
+    def test_halves_in_two_seasons(self):
+        upper, lower = make_piste("Run"), make_piste("Run")
+        first, second = self.ride(at(2025, 1, 10), upper), self.ride(at(2026, 1, 10), lower)
+        self.assertEqual((self.new(first), self.new(second)), (0, 1))
+        for activity in (first, second):
+            self.assertEqual(self.counts(activity, "is_new_season")["pistes"], 0)
+
+    def test_short_links_do_not_weigh(self):
+        long = make_piste("Run", length=1000)
+        links = [make_piste("Run", length=90) for _ in range(30)]
+        self.assertEqual(self.new(self.ride(at(2026, 1, 10), *links)), 0)
+        self.assertEqual(days.piste_progress(self.scope.mine(PisteRide)), {})
+        self.assertEqual(self.new(self.ride(at(2026, 1, 11), long)), 1)
+        self.assertEqual((self.progress().share, self.progress().ways), (1.0, frozenset({long.pk})))
+
+    def test_ways_that_do_not_count_do_not_weigh(self):
+        ridden = make_piste("Run")
+        make_piste("Run", length=400)
+        for fields in ({"kind": "connection"}, {"grooming": "backcountry"}):
+            make_piste("Run", length=5000, **fields)
+        self.ride(at(2026, 1, 10), ridden)
+        self.assertEqual(self.progress().share, 500 / 900)
 
 
 class WholePisteJit(TransactionTestCase):

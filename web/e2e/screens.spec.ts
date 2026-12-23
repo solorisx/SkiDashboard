@@ -192,13 +192,16 @@ const largeArea = {
 };
 const riddenOf = (step: number) => ({
   lifts: Array.from({ length: Math.ceil(200 / step) }, (_, i) => ({ id: i * step + 1, first_ridden: "2026-01-10", rides: 2 })),
-  pistes: Array.from({ length: Math.ceil(600 / step) }, (_, i) => ({ id: i * step + 1, first_ridden: "2025-12-27", rides: 1 })),
+  pistes: Array.from({ length: Math.ceil(600 / step) }, (_, i) => ({ id: i * step + 1, share: 100, started: "2025-12-27", first_ridden: "2025-12-27" })),
   excluded_lift_types: [],
 });
 
 const mockLargeArea = async (page: Page, step = 3) => {
   await page.route("**/api/v1/areas/1/map", (route) => route.fulfill({ json: largeArea }));
-  await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json: riddenOf(step) }));
+  const json = riddenOf(step);
+  // Between the ridden ones, a few of which only a part was
+  if (step > 1) json.pistes.push(...[2, 5, 8].map((id) => ({ id, share: 30, started: "2025-12-27", first_ridden: null as unknown as string })));
+  await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json }));
 };
 
 // One line covers a state the seed has
@@ -378,9 +381,56 @@ test("the page of each ridden line has the first day of its row, and as many day
     const days = page.locator('main li a[href^="/app/days/"]');
     await expect(days.first()).toBeVisible();
     const count = await days.count();
-    await expect(figures).toContainText(new RegExp(`on ${count} days?$`));
+    await expect(figures).toContainText(new RegExp(`on ${count} days?( · first part on .+)?$`));
   }
 });
+
+// Pistes of which 30 %, 50 % and more than half was ridden, and one not at all
+const startedMap = {
+  ...largeArea,
+  name: "Fictive Peak",
+  lifts: { type: "FeatureCollection", features: largeArea.lifts.features.slice(0, 3) },
+  pistes: {
+    type: "FeatureCollection",
+    features: ["Alpha Blue", "Bravo Red", "Charlie Black", "Delta Red"].map((name, i) => ({
+      ...largeArea.pistes.features[0]!,
+      id: i + 1,
+      properties: { name, ref: null, difficulty: ["easy", "intermediate", "advanced", "intermediate"][i], counted: true, piste: i + 1 },
+    })),
+  },
+};
+const started = {
+  lifts: [],
+  pistes: [
+    { id: 1, share: 30, started: "2026-01-03", first_ridden: null },
+    { id: 2, share: 50, started: "2026-01-03", first_ridden: null },
+    { id: 3, share: 80, started: "2026-01-03", first_ridden: "2026-02-07" },
+  ],
+  excluded_lift_types: [],
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, started pistes`, () => {
+    test.use({ theme });
+    for (const [name, path, text] of [
+      ["area-started-left", "", "30 % ridden"],
+      ["area-started-ridden", "?show=ridden", "First ridden 7 Feb 2026"],
+      ["line-piste-30", "/pistes/1", "30 % ridden · on 2 days"],
+      ["line-piste-50", "/pistes/2", "50 % ridden · on 2 days"],
+      ["line-piste-over", "/pistes/3", "First ridden 7 Feb 2026 · on 2 days · first part on 3 Jan 2026"],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        await page.route("**/api/v1/areas/1/map", (route) => route.fulfill({ json: startedMap }));
+        await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json: started }));
+        await mockDays(page, 2);
+        await page.goto(`/app/areas/1${path}`);
+        await expect(page.getByRole("main")).toContainText(text);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+      });
+    }
+  });
+}
 
 test("Back from a line returns to the list with its filters and place", async ({ page }) => {
   await mockLargeArea(page);

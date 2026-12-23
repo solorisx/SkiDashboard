@@ -34,7 +34,7 @@ const MAP = areaMap(
   ],
 );
 // All time: 2 lifts and 2 pistes. This season: 1 lift
-const ALL = ridden({ 1: "2024-12-01", 4: "2025-01-02" }, { 12: "2025-02-03", 14: "2024-12-01" });
+const ALL = ridden({ 1: "2024-12-01", 4: "2025-01-02" }, { 11: "2025-02-03", 14: "2024-12-01" });
 const SEASON = ridden({ 1: "2026-01-10" });
 
 /** A response that arrives when the test says so. */
@@ -136,6 +136,18 @@ test("lists what is ridden with its first day, a piste of two ways once", async 
     "Blue pistes 1Blue RunFirst ridden 3 Feb 2025",
     "Black pistes 14Piste 4First ridden 1 Dec 2024",
   ]);
+});
+
+test("a started piste stays in what is left, with how much of it was ridden, and isn't counted", async () => {
+  const all = ridden({}, { 11: { share: 30, started: "2025-02-03" }, 13: { share: 50, started: "2025-02-03" } });
+  const { container } = show({ all: json(all) });
+  await loaded();
+  expect(titles()).toEqual(["0 of 5 lifts ridden", "0 of 6 pistes ridden"]);
+  expect(pressed()).toContain("Left 11");
+  expect(listed()).toContain("Blue pistes 2Blue Run30 % riddenand 1 without a name");
+  expect(listed()).toContain("Red pistes 1Red RunPiste A-12 · 50 % ridden");
+  const bars = [...container.querySelectorAll<HTMLElement>("[data-share] > span")];
+  expect(bars.map((bar) => bar.style.width)).toEqual(["30%", "50%"]);
 });
 
 test("under this season the figures, the list and the dates speak of the season", async () => {

@@ -163,13 +163,13 @@ class ParsedDays(DaysTestCase):
         )
         copy.station_nodes.set(old.station_nodes.all())
         upper = Piste.objects.get(name="Alpha Upper")
-        for osm_id, (first, last) in enumerate(((0, 2), (1, 3)), start=2):
-            Piste.objects.create(
-                way=Way.objects.create(osm_id=osm_id),
-                name=upper.name,
-                piste_type="downhill",
-                geom=LineString(upper.geom.coords[first:last], srid=4326),
-            )
+        # A second way over part of it: what was ridden before stays more than half of the piste
+        Piste.objects.create(
+            way=Way.objects.create(osm_id=2),
+            name=upper.name,
+            piste_type="downhill",
+            geom=LineString(upper.geom.coords[:2], srid=4326),
+        )
         later = self.ride(on(2026, 1, 25), "same_lift_twice")
         self.assertGreater(PisteRide.objects.filter(lap__activity=later, piste__name=upper.name).count(), 2)
         self.assertEqual(self.day(later)["new"], {"lifts": 0, "pistes": 0})

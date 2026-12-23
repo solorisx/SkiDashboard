@@ -106,18 +106,25 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
     if (!ridden) void chosen.refetch();
     if (!first) void days.refetch();
   };
+  // Of a piste up to half ridden, how much was
+  const part = ready?.count && !line.firstRidden ? line.share : undefined;
   const sentence = ({ ridden: known, first: page, count }: NonNullable<typeof ready>) => {
     if (!count) return t(limited ? "line.noneSeason" : "line.none");
     const onDays = tn("line.days", count);
-    // The list's own date. A line the list has none for (a lift type that is left out) has the oldest day, if all
+    if (part) return t("line.sharePiste", { share: t("area.share", { share: part }), days: onDays });
+    // The list's own date. A lift the list has none for (of a type that is left out) has the oldest day, if all
     // days are here
-    const date = line.firstRidden ?? (page.items.length === page.count ? page.items.at(-1)?.date : undefined);
+    const oldest = kind === "lift" && page.items.length === page.count ? page.items.at(-1)?.date : undefined;
+    const date = line.firstRidden ?? oldest;
     if (!date) return t("line.riddenOnDays", { days: onDays });
     const since = t(limited ? "area.firstSeason" : "area.first", { date: formatDate(date, "UTC") });
     const rides = known.lifts.find((lift) => kind === "lift" && lift.id === line.id)?.rides;
-    return rides === undefined
-      ? t("line.firstPiste", { first: since, days: onDays })
-      : t("line.firstLift", { first: since, rides: tn("line.rides", rides), days: onDays });
+    if (rides !== undefined) return t("line.firstLift", { first: since, rides: tn("line.rides", rides), days: onDays });
+    const text = t("line.firstPiste", { first: since, days: onDays });
+    // Half a piste or less on an earlier day
+    return line.started && line.started < date
+      ? `${text} · ${t("line.firstPart", { date: formatDate(line.started, "UTC") })}`
+      : text;
   };
   return (
     <Page>
@@ -139,12 +146,16 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
         <div className="flex min-h-18 items-center gap-3 border-t border-border p-4">
           {ready ? (
             <>
-              {/* Filled or empty, as the boxes of the area */}
+              {/* Filled or empty, as the boxes of the area; a started piste is filled as far as it was ridden */}
               <span
                 aria-hidden="true"
-                data-box={ready.count ? "ridden" : "left"}
-                className={`size-7 shrink-0 rounded-sm ${ready.count ? "bg-text-primary" : "border border-text-faint"}`}
-              />
+                data-box={part ? "part" : ready.count ? "ridden" : "left"}
+                className={`flex size-7 shrink-0 flex-col justify-end overflow-hidden rounded-sm ${
+                  ready.count && !part ? "bg-text-primary" : "border border-text-faint"
+                }`}
+              >
+                {part && <span className="min-h-1 bg-text-primary" style={{ height: `${part}%` }} />}
+              </span>
               <p data-figures className="leading-snug font-semibold tabular-nums sm:text-lg">
                 <Parts text={sentence(ready)} />
               </p>
