@@ -19,14 +19,14 @@ class Command(BaseCommand):
         user = User.objects.get(pk=options["user_id"])
 
         if options["segments"]:
-            logger.info(f"Reprocessing segments for user {user.username}")
+            logger.info(f"Reprocessing segments for user {user.id}")
             activities = Activity.objects.filter(user=user)
             for activity in activities:
                 calc_ridden_segments(activity)
                 logger.info(
-                    f"Reprocessed segments for activity {activity.id} - {activity.strava_id} for user {user.username}"
+                    f"Reprocessed segments for activity {activity.id} - {activity.strava_id} for user {user.id}"
                 )
         else:
-            logger.info(f"Reprocessing activities for user {user.username}")
+            logger.info(f"Reprocessing activities for user {user.id}")
             parse_strava_activities(user=user, all=True, update=True)
-            logger.info(f"Reprocessed activities for user {user.username}")
+            logger.info(f"Reprocessed activities for user {user.id}")

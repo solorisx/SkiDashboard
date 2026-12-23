@@ -113,7 +113,7 @@ class UserProfile(models.Model):
 
         if lift_types_changed:
             logger.info(
-                f"User {self.user.username} changed excluded_lift_types from {orig.excluded_lift_types} to {self.excluded_lift_types}"
+                f"User {self.user_id} changed excluded_lift_types from {orig.excluded_lift_types} to {self.excluded_lift_types}"
             )
             from activities.tasks import recalculate_completeness_task, reassign_badges_task
 
