@@ -1936,8 +1936,9 @@ class ActivityParser:
         # Remove any existing SlopeLog content from the description using regex
         import re
 
-        pattern = r"🎿.*?- tracked by SlopeLog.com 🎿"
-        cleaned_description = re.sub(pattern, "", existing_description, flags=re.DOTALL).strip()
+        # No other ski emoji inside the block, so that a user's own line above it is not taken for its start
+        pattern = r"🎿[^🎿]*- tracked by SlopeLog\.com 🎿"
+        cleaned_description = re.sub(pattern, "", existing_description).strip()
 
         # Combine: user content + our content
         if cleaned_description:

@@ -20,6 +20,7 @@ from django.utils import timezone
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
 from activities import strava_interface
+from activities.activity_parser import ActivityParser
 from activities.models import Activity, Lap, LiftRide
 from activities.tasks import (
     drain_strava_sync_task,
@@ -347,6 +348,35 @@ class RepeatTests(DescriptionBase):
         self.assertIn("T-bar", self.strava.description)
         self.assertTrue(self.strava.description.endswith("My day"))
         self.assert_one_block()
+
+
+class BlockTests(DescriptionBase):
+    BLOCK = "🎿 1x Gondola - tracked by SlopeLog.com 🎿"
+
+    def generate(self, existing):
+        return ActivityParser().generate_strava_description(self.activity, existing)
+
+    def test_only_our_own_block_is_replaced(self):
+        old = "🎿 9x Old - tracked by SlopeLog.com 🎿"
+        cases = {
+            "no block": ("Great day", "Great day"),
+            "no block, emoji": ("🎿 powder 🎿", "🎿 powder 🎿"),
+            "emoji above": (f"🎿 powder\n\n{old}", "🎿 powder"),
+            "emoji below": (f"{old}\n\nmore 🎿", "more 🎿"),
+            "emoji on both sides": (f"🎿 first\n{old}\n🎿 last", "🎿 first\n\n🎿 last"),
+            "doubled emoji next to it": (f"🎿🎿{old}🎿", "🎿🎿🎿"),
+            "two blocks": (f"{old}\n\n{old}\n\nGreat day", "Great day"),
+            "line break and dash in a name": ("🎿 2x Alp-Express\nII - tracked by SlopeLog.com 🎿\n\nOK", "OK"),
+        }
+        for name, (existing, kept) in cases.items():
+            with self.subTest(name):
+                result = self.generate(existing)
+                self.assertEqual(result, f"{self.BLOCK}\n\n{kept}")
+                self.assertEqual(self.generate(result), result)
+
+    def test_alone(self):
+        self.assertEqual(self.generate(""), self.BLOCK)
+        self.assertEqual(self.generate(self.BLOCK), self.BLOCK)
 
 
 class TimeoutTests(DescriptionBase):
