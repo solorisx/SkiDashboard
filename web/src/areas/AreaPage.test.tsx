@@ -6,8 +6,13 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { AreaMap, Ridden } from "../api/areas";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
+import { AreaMap as TheMap } from "./AreaMap";
 import { AreaPage } from "./AreaPage";
 import { areaMap, ridden } from "./fixtures";
+
+// The map has its own tests; here: what the page gives it and does with its answer
+vi.mock("./AreaMap", () => ({ AreaMap: vi.fn<(props: Parameters<typeof TheMap>[0]) => null>(() => null) }));
+const given = () => vi.mocked(TheMap).mock.lastCall![0];
 
 const me = { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", flags: {} };
 const error = (status: number, code = "x") => Response.json({ error: { code, message: "", fields: [] } }, { status });
@@ -515,4 +520,50 @@ test("each row is one link to the page of its lift or piste, a piste of two ways
   expect(links).toEqual([["/areas/3/lifts/4"], ["/areas/3/lifts/1"], ["/areas/3/pistes/11"], ["/areas/3/pistes/14"]]);
   // The link's name is what the row says
   expect(screen.getByRole("link", { name: /^Cabin\s*First ridden 2 Jan 2025$/ })).toBeDefined();
+});
+
+const matching = () => [...given().data!.matching].toSorted();
+
+test("the map gets every line, with those of the filter told apart, and the chosen period", async () => {
+  const { router } = show();
+  await screen.findByRole("heading", { level: 1 });
+  await settle();
+  expect(matching()).toHaveLength(given().data!.lines.length);
+  expect(given().thisSeason).toBe(false);
+  await act(() => router.navigate("/areas/3?kind=gondola&show=ridden"));
+  // Left or ridden is a choice of the list only
+  expect(matching()).toEqual(["lift-4"]);
+  await act(() => router.navigate("/areas/3?season=this&kind=lifts"));
+  await settle();
+  expect(matching()).toEqual(["lift-1", "lift-2", "lift-3", "lift-4", "lift-5"]);
+  expect(given().thisSeason).toBe(true);
+});
+
+test("a legend stands under the map, and without a map one sentence stands there instead", async () => {
+  show();
+  await screen.findByRole("heading", { level: 1 });
+  await settle();
+  expect(screen.getByText(t("map.ridden"))).toBeDefined();
+  expect(screen.getByText(t("map.left"))).toBeDefined();
+  expect(screen.queryByText(t("map.failed"))).toBeNull();
+  await act(async () => given().onFail(true));
+  expect(screen.getByText(t("map.failed"))).toBeDefined();
+  expect(screen.queryByText(t("map.left"))).toBeNull();
+  // The page is all there
+  expect(titles().length).toBeGreaterThan(0);
+});
+
+test("an area with nothing mapped has no legend", async () => {
+  show({ map: json(areaMap([], [])), all: json(ridden()) });
+  await screen.findByText(t("areas.nothingMapped"));
+  expect(screen.queryByText(t("map.left"))).toBeNull();
+});
+
+test("only a row that isn't ridden shows how far it got", async () => {
+  const all = ridden({}, { 11: { share: 80, started: "2025-02-03", first: "2025-02-07" } });
+  const { container } = show({ all: json(all) }, "/areas/3?show=ridden");
+  await screen.findByRole("heading", { level: 1 });
+  await settle();
+  expect(rows()).toEqual(["Blue Run"]);
+  expect(container.querySelector("[data-share]")).toBeNull();
 });

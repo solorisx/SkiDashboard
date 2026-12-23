@@ -13,6 +13,9 @@ export type Line = {
   share?: number;
 } & ({ lift: { type: string } } | { piste: { name: string | null; ref: string | null; difficulty: string | null } });
 
+/** One name for a lift or a whole piste: their ids can be the same. */
+export const keyOf = (line: Line) => `${"lift" in line ? "lift" : "piste"}-${line.id}`;
+
 /** What the list groups by and the filter offers: a lift type or a grade's colour. */
 export const groupOf = (line: Line, scheme: ReturnType<typeof schemeAt>) =>
   "lift" in line ? liftKind(line.lift) : gradeOf(line.piste.difficulty, scheme).key;

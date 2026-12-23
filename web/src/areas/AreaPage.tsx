@@ -11,7 +11,8 @@ import { formatDate } from "../format";
 import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
-import { groupOf, joinLines, type Line, middle } from "./pistes";
+import { AreaMap } from "./AreaMap";
+import { groupOf, joinLines, keyOf, type Line, middle } from "./pistes";
 import { SeasonSwitch } from "./SeasonSwitch";
 
 type Scheme = ReturnType<typeof schemeAt>;
@@ -301,6 +302,22 @@ function announcement(lines: Line[], scheme: Scheme, thisSeason: boolean, show: 
   return t(thisSeason ? `${id}Season` : id, { count: rows.length });
 }
 
+/** Filled is ridden, empty is left, as on the map and in the boxes. */
+function Legend() {
+  return (
+    <ul className="flex gap-4 text-sm text-text-muted">
+      <li className="flex items-center gap-2">
+        <span aria-hidden="true" className="h-2 w-6 rounded-full bg-text-primary" />
+        {t("map.ridden")}
+      </li>
+      <li className="flex items-center gap-2">
+        <span aria-hidden="true" className="h-2 w-6 rounded-full border border-text-faint" />
+        {t("map.left")}
+      </li>
+    </ul>
+  );
+}
+
 /** Not an area of the app: the current app may still have it. */
 export function NotCovered({ id }: { id: number }) {
   return (
@@ -347,6 +364,13 @@ function AreaView({ id }: { id: number }) {
   const shownSeason = chosen.data ? thisSeason : !thisSeason;
   const scheme = useMemo(() => map.data && schemeAt(...middle(map.data.boundary)), [map.data]);
   const lines = useMemo(() => map.data && ridden && joinLines(map.data, ridden), [map.data, ridden]);
+  const drawn = useMemo(() => {
+    if (!map.data || !lines || !scheme) return undefined;
+    // What the filter shows, left or ridden
+    const { left, ridden: done } = pick(lines, scheme, "left", kind);
+    return { geometry: map.data, lines, matching: new Set([...left, ...done].map(keyOf)), scheme };
+  }, [map.data, lines, scheme, kind]);
+  const [noMap, setNoMap] = useState(false);
 
   // The address follows a choice a moment later: a second choice builds on the first, not on the address still shown
   const pending = useRef<{ from: string; search: string; state: unknown }>(undefined);
@@ -380,39 +404,47 @@ function AreaView({ id }: { id: number }) {
       </Page>
     );
   }
+  // As on the list: nothing to draw is no map, and no failure
+  const mapped = !noMap && lines?.length !== 0;
   return (
-    <Page>
-      <Heading title={map.data.name} className="text-2xl leading-tight font-extrabold tracking-tight">
-        {map.data.name}
-      </Heading>
-      {/* The Day page counts all time: without this the numbers here would seem wrong */}
-      {limited && <p className="pt-1 text-sm text-text-muted">{t("area.planLimit")}</p>}
-      {!limited && (
-        <div className="flex pt-3">
-          <SeasonSwitch thisSeason={asked} onChange={(value) => choose("season", value ? "this" : "")} />
-        </div>
-      )}
-      {/* Says what a choice brought, to screen readers only */}
-      <output data-count className="sr-only">
-        {chosen.data && lines && wanted === key(thisSeason, show, kind) ? announcement(lines, scheme, thisSeason, show, kind) : ""}
-      </output>
-      {/* A failed refetch leaves what is there */}
-      {lines ? (
-        lines.length ? (
-          <>
-            <Figures lines={lines} scheme={scheme} thisSeason={shownSeason} />
-            <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />
-          </>
+    <main className="mx-auto max-w-2xl wrap-anywhere">
+      <AreaMap data={drawn} queries={[map, chosen]} thisSeason={shownSeason} onFail={setNoMap} />
+      {/* A sheet over the foot of the map */}
+      <div className={`relative rounded-t-2xl bg-bg-page px-4 pb-12 ${mapped ? "pt-3" : "pt-4"}`}>
+        {mapped && lines && <Legend />}
+        {noMap && <p className="pb-1 text-sm text-text-muted">{t("map.failed")}</p>}
+        <Heading title={map.data.name} className="pt-1 text-2xl leading-tight font-extrabold tracking-tight">
+          {map.data.name}
+        </Heading>
+        {/* The Day page counts all time: without this the numbers here would seem wrong */}
+        {limited && <p className="pt-1 text-sm text-text-muted">{t("area.planLimit")}</p>}
+        {!limited && (
+          <div className="flex pt-3">
+            <SeasonSwitch thisSeason={asked} onChange={(value) => choose("season", value ? "this" : "")} />
+          </div>
+        )}
+        {/* Says what a choice brought, to screen readers only */}
+        <output data-count className="sr-only">
+          {chosen.data && lines && wanted === key(thisSeason, show, kind) ? announcement(lines, scheme, thisSeason, show, kind) : ""}
+        </output>
+        {/* A failed refetch leaves what is there */}
+        {lines ? (
+          lines.length ? (
+            <>
+              <Figures lines={lines} scheme={scheme} thisSeason={shownSeason} />
+              <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />
+            </>
+          ) : (
+            <p className="pt-4">{t("areas.nothingMapped")}</p>
+          )
+        ) : chosen.isError ? (
+          <Failed error={chosen.error} texts={{ plan: t("area.planLimit") }} retry={retry} />
         ) : (
-          <p className="pt-4">{t("areas.nothingMapped")}</p>
-        )
-      ) : chosen.isError ? (
-        <Failed error={chosen.error} texts={{ plan: t("area.planLimit") }} retry={retry} />
-      ) : (
-        <Loading />
-      )}
-      <p className="mt-8 border-t border-border pt-4 text-sm text-text-muted">{t("day.osm")}</p>
-    </Page>
+          <Loading />
+        )}
+        <p className="mt-8 border-t border-border pt-4 text-sm text-text-muted">{t("day.osm")}</p>
+      </div>
+    </main>
   );
 }
 

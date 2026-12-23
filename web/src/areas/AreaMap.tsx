@@ -1,0 +1,131 @@
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+
+import type { MapConfig } from "../api/days";
+import { formatDate } from "../format";
+import { LiftSign, pisteName, PisteSign } from "../lines/signs";
+import { MapBox } from "../map/MapBox";
+import { t } from "../messages";
+import type { AreaData, drawArea } from "./drawArea";
+import { keyOf, type Line } from "./pistes";
+
+// Loaded on an area page only: with the map's library it is by far the largest part
+const load = () => import("./drawArea");
+
+type Handle = ReturnType<typeof drawArea>;
+type Query = Pick<UseQueryResult, "data" | "errorUpdateCount">;
+
+/** What the card says of a line: since when it is ridden, how far it got, or that it is left. */
+function status(line: Line, thisSeason: boolean) {
+  if (line.firstRidden) {
+    return t(thisSeason ? "area.firstSeason" : "area.first", { date: formatDate(line.firstRidden, "UTC") });
+  }
+  if (line.share) return t("area.share", { share: line.share });
+  return t(thisSeason ? "line.noneSeason" : "line.none");
+}
+
+const focusRing = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
+
+/** The tapped line, at the foot of the map. */
+function Card({ line, scheme, thisSeason, close }: { line: Line; scheme: AreaData["scheme"]; thisSeason: boolean; close: () => void }) {
+  const isLift = "lift" in line;
+  const name = isLift ? line.name || t("day.unnamedLift") : pisteName({ name: line.name, ref: line.piste.ref });
+  return (
+    <div className="pointer-events-auto flex items-stretch rounded-xl border border-border bg-bg-card shadow-lg">
+      <Link to={`${isLift ? "lifts" : "pistes"}/${line.id}`} className={`flex min-w-0 flex-1 items-center gap-3 rounded-l-xl py-2 pl-3 ${focusRing}`}>
+        {isLift ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 leading-snug font-semibold">{name}</span>
+          <span className="block text-xs text-text-muted">{status(line, thisSeason)}</span>
+        </span>
+        {/* Says that the card opens a page */}
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m9 5 7 7-7 7" />
+        </svg>
+      </Link>
+      <button type="button" aria-label={t("map.close")} onClick={close} className={`grid min-h-11 w-11 shrink-0 place-items-center rounded-r-xl text-text-muted ${focusRing}`}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The area as a piste map at the top of the page: what is ridden is filled, what is left is empty. The list below
+ * holds the same as text. `data` is missing until the rides are known; `onFail` tells the page that there is no map.
+ */
+export function AreaMap({
+  data,
+  queries,
+  thisSeason,
+  onFail,
+}: {
+  data: AreaData | undefined;
+  queries: [Query, ...Query[]];
+  thisSeason: boolean;
+  onFail: (failed: boolean) => void;
+}) {
+  // While the other period loads the map stays as it is: a new one would jump
+  const [kept, setKept] = useState(data);
+  if (data && data !== kept) setKept(data);
+  const [selected, setSelected] = useState<string | null>(null);
+  const handle = useRef<Handle>(undefined);
+  const latest = useRef(kept);
+  const lit = useRef(selected);
+  const card = useRef<HTMLOutputElement>(null);
+  const title = kept && t("map.areaTitle", { area: kept.geometry.name });
+
+  useEffect(() => {
+    latest.current = kept;
+    if (kept) handle.current?.update(kept);
+  }, [kept]);
+  useEffect(() => {
+    lit.current = selected;
+    handle.current?.light(selected);
+  }, [selected]);
+
+  const draw = useCallback(
+    ({ drawArea }: Awaited<ReturnType<typeof load>>, container: HTMLElement, config: MapConfig, dark: boolean, fail: () => void, drawn: () => void) => {
+      const made = drawArea(container, { title: title!, data: latest.current!, config, dark, onTap: setSelected }, fail, drawn);
+      made.light(lit.current);
+      handle.current = made;
+      return () => {
+        handle.current = undefined;
+        made.remove();
+      };
+    },
+    [title],
+  );
+
+  const line = selected ? kept?.lines.find((one) => keyOf(one) === selected) : undefined;
+  /** The focus does not stay on a card that goes. */
+  const close = useCallback(() => {
+    if (card.current?.contains(document.activeElement)) card.current.parentElement?.querySelector("canvas")?.focus();
+    setSelected(null);
+  }, []);
+  useEffect(() => {
+    if (!line) return;
+    const escape = (event: KeyboardEvent) => event.key === "Escape" && close();
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [line, close]);
+
+  return (
+    <MapBox
+      load={load}
+      queries={queries}
+      ready={Boolean(kept)}
+      empty={kept?.lines.length === 0}
+      draw={draw}
+      onFail={onFail}
+    >
+      {/* Above the 20 px the sheet covers, and beside the button of the credits */}
+      <output ref={card} className="pointer-events-none absolute right-14 bottom-7 left-2 z-[1] max-w-sm">
+        {line && kept && <Card line={line} scheme={kept.scheme} thisSeason={thisSeason} close={close} />}
+      </output>
+    </MapBox>
+  );
+}

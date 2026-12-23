@@ -62,7 +62,7 @@ export function drawMap(
   // Without lifts and pistes the track is all there is to see
   const bare = !lines.lifts.length && !lines.pistes.length;
   // The signs are placed once the map exists, and again after a refit
-  let place = () => {};
+  let place: (() => void) | undefined;
   const { map, remove } = createMap(container, {
     config,
     dark,
@@ -81,7 +81,7 @@ export function drawMap(
     ],
     fail,
     drawn,
-    refit: () => place(),
+    refit: () => place?.(),
   });
   // Signs only on what was new: the map answers "where was that?"
   const signs: { marker: Marker; spots: [number, number][] }[] = [];
