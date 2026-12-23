@@ -13,6 +13,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
+from django.db import IntegrityError
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -28,6 +29,7 @@ from activities.tasks import (
     parse_strava_activities_task,
     recalculate_completeness_task,
     reassign_badges_task,
+    sync_strava_activity_task,
 )
 from activities.tests.helpers import make_activity
 from activities.trips import cluster_activities_into_trips
@@ -43,10 +45,27 @@ NEW_ACTIVITY_NAME = "privacy_probe_renamed"
 TYPED = "privacy_probe_typed"
 
 LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
-PRIVATE_ATTRIBUTES = {"username", "email", "first_name", "last_name", "get_full_name", "cleaned_data", "POST", "body"}
-USER_NAMES = {"user", "user_obj"}
+PRIVATE_ATTRIBUTES = {
+    "username",
+    "get_username",
+    "email",
+    "first_name",
+    "last_name",
+    "get_full_name",
+    "cleaned_data",
+    "POST",
+    "body",
+}
+# Private only on these objects: ``area.name`` or ``response.data`` are fine
+PRIVATE_MEMBERS = {("activity", "name"), ("form", "errors"), ("form", "data"), ("request", "GET")}
+PRIVATE_VALUES = {"username", "new_username", "email"}
+# Logging the object itself prints private data; one of its attributes may not
+PRIVATE_OBJECTS = {"user", "user_obj", "profile", "activity"}
+PRIVATE_OBJECT_ATTRIBUTES = {"user", "profile"}
 # Sorting one of these dicts yields its field names only
-FIELD_NAME_SOURCES = {"POST", "cleaned_data"}
+FIELD_NAME_SOURCES = {"POST", "GET", "cleaned_data", "data", "errors"}
+# Calls whose result holds nothing of the argument
+HARMLESS_CALLS = {"bool", "len"}
 GUARDED_PACKAGES = ("activities", "api", "core", "cost", "osm")
 
 
@@ -63,15 +82,24 @@ def _is_logger_call(node):
 def _holds_private_data(node, followed_by_attribute=False):
     if isinstance(node, ast.IfExp):  # the condition is not logged
         return _holds_private_data(node.body) or _holds_private_data(node.orelse)
-    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "sorted" and len(node.args) == 1:
-        if getattr(node.args[0], "attr", "") in FIELD_NAME_SOURCES:
+    if isinstance(node, ast.Compare) and all(isinstance(op, (ast.Is, ast.IsNot)) for op in node.ops):
+        return False
+    if isinstance(node, ast.Call):
+        function = getattr(node.func, "id", "")
+        if function in HARMLESS_CALLS:
             return False
+        if function == "sorted" and len(node.args) == 1:
+            if getattr(node.args[0], "attr", "") in FIELD_NAME_SOURCES:
+                return False
     if isinstance(node, ast.Attribute):
-        if node.attr in PRIVATE_ATTRIBUTES or (node.attr == "user" and not followed_by_attribute):
+        owner = getattr(node.value, "attr", getattr(node.value, "id", ""))
+        if node.attr in PRIVATE_ATTRIBUTES or (owner, node.attr) in PRIVATE_MEMBERS:
+            return True
+        if node.attr in PRIVATE_OBJECT_ATTRIBUTES and not followed_by_attribute:
             return True
         return _holds_private_data(node.value, followed_by_attribute=True)
     if isinstance(node, ast.Name):
-        return node.id in USER_NAMES and not followed_by_attribute
+        return node.id in PRIVATE_VALUES or (node.id in PRIVATE_OBJECTS and not followed_by_attribute)
     return any(_holds_private_data(child) for child in ast.iter_child_nodes(node))
 
 
@@ -111,6 +139,20 @@ class LogSourceGuardTests(SimpleTestCase):
             'logger.info("x", extra={"who": user_obj})',
             'logger.log(10, "%s", form.cleaned_data)',
             'logger.info("%s", user.username if user else "nobody")',
+            'logger.info("%s", username)',
+            'logger.info("%s", new_username)',
+            'logger.info(f"to {email}")',
+            'logger.info("%s", profile)',
+            'logger.info("%s", activity)',
+            'logger.info("%s", self.profile)',
+            'logger.info("%s", user.profile)',
+            'logger.info("%s", activity.name)',
+            'logger.info("%s", lap.activity.name)',
+            'logger.info("%s", user.get_username())',
+            'logger.info("%s", form.errors)',
+            'logger.info("%s", form.errors.as_json())',
+            'logger.info("%s", self.form.data)',
+            'logger.info("%s", request.GET)',
         ):
             with self.subTest(snippet=snippet):
                 self.assertEqual(private_log_lines(snippet), [1])
@@ -124,6 +166,14 @@ class LogSourceGuardTests(SimpleTestCase):
             'logger.info("fields %s", sorted(self.cleaned_data))',
             'logger.info("%s", "one user" if user else "all users")',
             'messages.info(request, f"Hello {user.username}")',
+            'logger.info("%s", user is None)',
+            'logger.info("%s", activity is not None)',
+            'logger.info("%s", bool(user))',
+            'logger.info("%s", len(request.body))',
+            'logger.info("%s %s", activity.id, profile.pk)',
+            'logger.info("%s", area.name)',
+            'logger.info("%s", response.data)',
+            'logger.info("fields %s %s", sorted(form.errors), sorted(request.GET))',
         ):
             with self.subTest(snippet=snippet):
                 self.assertEqual(private_log_lines(snippet), [])
@@ -344,6 +394,41 @@ class LogPrivacyTests(TestCase):
             self.assertTrue(ActivityParser().send_activity_summary_email(activity))
         self.assertEqual(mail.outbox[0].to, [EMAIL])
         self.assert_id_only(logs)
+
+    def assert_database_error_is_described(self, lock, run):
+        """Make ``run`` hit a real constraint error, whose message quotes the row, where ``lock`` is called."""
+        activity = make_activity(self.user, timezone.now(), 41)
+        Activity.objects.filter(pk=activity.pk).update(name=ACTIVITY_NAME)
+
+        def violate(*args):
+            Activity.objects.filter(pk=activity.pk).update(start_time=None)
+
+        def failing():
+            with mock.patch(lock, side_effect=violate), self.assertRaises(IntegrityError) as raised:
+                run()
+            return raised.exception
+
+        error, output = self.capture(failing)
+        self.assertIn(ACTIVITY_NAME, str(error))  # otherwise the test proves nothing
+        self.assertIn("IntegrityError (SQL state 23502)", output)
+        self.assertIn('File "', output)
+        return output
+
+    def test_database_error_in_parser(self):
+        output = self.assert_database_error_is_described(
+            "activities.activity_parser.lock_user_imports",
+            lambda: ActivityParser().sync_strava_activity(self.user, 42),
+        )
+        self.assertIn("Error parsing Strava activity 42: IntegrityError", output)
+
+    def test_database_error_in_sync_task(self):
+        with mock.patch("activities.tasks.load_activity", return_value=mock.Mock(type="AlpineSki")):
+            with mock.patch("activities.tasks.load_activity_streams"):
+                output = self.assert_database_error_is_described(
+                    "activities.tasks.lock_user_imports",
+                    lambda: sync_strava_activity_task(self.user.id, 42),
+                )
+        self.assertIn("Failed to sync Strava activity in task: IntegrityError", output)
 
     def test_badge_task(self):
         for user_id, expected in ((self.user.id, f"for user {self.user.id}"), (None, "for all users")):

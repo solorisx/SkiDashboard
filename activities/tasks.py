@@ -19,12 +19,13 @@ from .sources import (
 import functools
 import logging
 from datetime import timedelta, datetime
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import F
 from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount
 from stravalib.exc import AccessUnauthorized, Fault
 
+from core.logging_filters import describe_database_error
 from core.models import UserProfile
 from . import reprocess_campaign, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity, load_activity_streams
@@ -215,7 +216,10 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             import_activity(User.objects.get(id=user_id))
         except Exception as e:
             if not strava_quota.is_rate_limited(e):
-                logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
+                if isinstance(e, DatabaseError):
+                    logger.error(f"Failed to sync Strava activity in task: {describe_database_error(e)}")
+                else:
+                    logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
                 if track:
                     sync_status.advance(user_id, failed=1)
             raise

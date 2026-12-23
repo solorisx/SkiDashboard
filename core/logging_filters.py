@@ -1,5 +1,6 @@
 import logging
 import re
+import traceback
 
 from django.conf import settings
 
@@ -13,6 +14,12 @@ _SECRET_SETTINGS = (
 # The token segment of the summary email unsubscribe link. With a "/" after it, everything up to that "/" is the
 # token (a mangled link may hold spaces or quotes); without one, it ends at whitespace or a quote.
 _UNSUBSCRIBE_TOKEN = re.compile(r"""(/email/unsubscribe/+)(?:[^/\r\n]+(?=/)|[^/\s'"]+)""", re.IGNORECASE)
+
+
+def describe_database_error(exc):
+    """Type, SQL state and frames of a database error. Its message can quote the failing row, so it is left out."""
+    sqlstate = getattr(exc.__cause__, "sqlstate", None)
+    return f"{type(exc).__name__} (SQL state {sqlstate})\n{''.join(traceback.format_tb(exc.__traceback__))}"
 
 
 class RedactSecretsFilter(logging.Filter):
