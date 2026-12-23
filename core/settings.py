@@ -283,6 +283,7 @@ USER_ACTION_RATE_LIMITS = {
     "strava_description": [(10, 3600), (30, 86400)],
     "completeness_reload": [(6, 600)],
     "file_upload": [(20, 3600), (60, 86400)],
+    "client_error": [(2, 86400)],
     # Bulk import: files that were queued, and every request of the two POSTs that do work for one
     "file_import": [(400, 3600), (800, 86400)],
     "file_import_request": [(1200, 3600), (3000, 86400)],

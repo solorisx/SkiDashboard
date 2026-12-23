@@ -492,6 +492,16 @@ class WorkerRecordTests(ReportTestCase):
         self.assertEqual(len({report["key"] for report in queued}), 2)
         self.assertNothingPersonal(json.dumps(queued))
 
+    def test_an_exception_that_refuses_attributes_is_no_second_error(self):
+        class Sealed(Exception):
+            def __setattr__(self, name, value):
+                raise TypeError("sealed")
+
+        with self.queue() as queued:
+            task_failure.send(sender=type("Task", (), {"name": "core.tests.first"})(), task_id="1", exception=Sealed())
+        # Celery logs what a receiver raises, which would be a mail
+        self.assertEqual(queued, [])
+
     def test_time_limit_of_the_report_task_is_not_reported(self):
         with self.queue() as queued:
             self.time_limit(error_reports.TASK_NAME)

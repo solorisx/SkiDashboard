@@ -1,0 +1,83 @@
+/** Sends errors of this client to the server, which mails them. Nothing of an error but its name and place leaves. */
+import type { RootOptions } from "react-dom/client";
+import { matchRoutes } from "react-router";
+
+import { ApiError, csrfToken } from "../api/client";
+import type { components } from "../generated/api";
+import { routes } from "./routes";
+
+type Report = components["schemas"]["ClientErrorIn"];
+
+const NAMES = new Set([
+  "AggregateError",
+  "Error",
+  "EvalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+]);
+// What the browsers say when a request or an import() fails: offline, or an old page after a deploy
+const UNREACHABLE =
+  /^(failed to fetch|networkerror when|load failed|cancelled$|the network connection was lost|the internet connection appears|error loading dynamically imported module|importing a module script failed|unable to preload css)/i;
+// A frame of a stack: "    at name (url:line:column)" in Chrome, "name@url:line:column" in Firefox and Safari
+const FRAME = /^(?:\s+at (?:async )?(?:.*\()?|[^@\n]*@)(\S+):(\d+):(\d+)\)?$/;
+const PER_PAGE = 2;
+
+const sent = new Set<string>();
+
+/** The first frame in a built asset of this site; none for errors of extensions and other hosts. */
+function position(stack: string): Pick<Report, "asset" | "line" | "column"> | undefined {
+  const assets = `${window.location.origin}/static/app/assets/`;
+  for (const text of stack.split("\n")) {
+    const [, url, line, column] = FRAME.exec(text) ?? [];
+    if (!url?.startsWith(assets)) continue;
+    return { asset: url.slice(assets.length), line: Number(line), column: Number(column) };
+  }
+  return undefined;
+}
+
+function route(): Report["route"] {
+  const match = matchRoutes(routes, window.location, "/app")?.at(-1)?.route;
+  if (match?.index) return "/";
+  return match?.path === "days/:id" ? "/days/:id" : match?.path === "more" ? "/more" : "*";
+}
+
+export function reportError(error: unknown): void {
+  try {
+    if (!(error instanceof Error) || error instanceof ApiError || error.name === "AbortError") return;
+    if (UNREACHABLE.test(error.message)) return;
+    const place = position(error.stack ?? "");
+    if (!place) return;
+    const key = `${place.asset}:${place.line}:${place.column}`;
+    if (sent.has(key) || sent.size >= PER_PAGE) return;
+    sent.add(key);
+    const name = (NAMES.has(error.name) ? error.name : "Other") as Report["name"];
+    const report: Report = { name, route: route(), ...place };
+    // Not `api`: that one goes to sign-in on a 401 and throws
+    fetch("/api/v1/client-errors", {
+      method: "POST",
+      keepalive: true,
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+      body: JSON.stringify(report),
+    }).catch(() => {});
+  } catch {
+    // Reporting must never be an error of its own
+  }
+}
+
+/** Starts reporting, in a production build; the options for `createRoot`. */
+export function errorReporting(): RootOptions {
+  if (!import.meta.env.PROD) return {};
+  window.addEventListener("error", (event) => reportError(event.error));
+  window.addEventListener("unhandledrejection", (event) => reportError(event.reason));
+  return {
+    // Render errors, which the router catches. Uncaught ones reach `window` by themselves.
+    onCaughtError(error) {
+      console.error(error);
+      reportError(error);
+    },
+  };
+}
