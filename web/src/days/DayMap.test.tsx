@@ -6,10 +6,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Day, DayMapData } from "../api/days";
 import { dayMapQuery, mapConfigQuery } from "../api/days";
 import { meQuery } from "../api/me";
+import { reportError } from "../app/errorReport";
 import { createQueryClient } from "../app/queryClient";
 import { DayMap, WAIT_MS } from "./DayMap";
 import { drawMap } from "./drawMap";
 
+vi.mock("../app/errorReport", () => ({ reportError: vi.fn<typeof reportError>() }));
 vi.mock("./drawMap", () => ({ drawMap: vi.fn<typeof drawMap>() }));
 
 const day = { id: 7, processed: true, time_zone: "Europe/Zurich", runs: [] } as unknown as Day;
@@ -54,6 +56,7 @@ const webgl = (context: unknown) =>
 beforeEach(() => {
   webgl({ getExtension: () => null });
   vi.mocked(drawMap).mockReset().mockReturnValue(remove);
+  vi.mocked(reportError).mockClear();
   remove.mockReset();
   onFail.mockReset();
 });
@@ -85,20 +88,22 @@ test("draws nothing for an effect that was left before the script arrived", asyn
   expect(drawMap).toHaveBeenCalledTimes(1);
 });
 
-test.each([
-  ["a worker that fails", () => vi.mocked(drawMap).mockImplementation((...[, , , , , , fail]) => (queueMicrotask(fail), remove))],
-  [
-    "a map that can't be made",
-    () =>
-      vi.mocked(drawMap).mockImplementation(() => {
-        throw new Error("no map");
-      }),
-  ],
-])("%s leaves no box and tells the page", async (_, breaks) => {
-  breaks();
+test("a worker that fails leaves no box and tells the page", async () => {
+  vi.mocked(drawMap).mockImplementation((...[, , , , , , fail]) => (queueMicrotask(fail), remove));
   show();
   await vi.waitFor(() => expect(told()).toBe(true));
   expect(box()).toBeNull();
+});
+
+test("an error thrown while drawing is reported and leaves no map", async () => {
+  const error = new Error("no map");
+  vi.mocked(drawMap).mockImplementation(() => {
+    throw error;
+  });
+  show();
+  await vi.waitFor(() => expect(told()).toBe(true));
+  expect(box()).toBeNull();
+  expect(reportError).toHaveBeenCalledExactlyOnceWith(error);
 });
 
 test.each([

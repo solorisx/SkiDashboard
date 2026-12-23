@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { type Day, dayMapQuery, type DayMapData, mapConfigQuery } from "../api/days";
 import { meQuery } from "../api/me";
+import { reportError } from "../app/errorReport";
 
 // Loaded on a day page only, and not after the data: the script is by far the largest part
 const load = () => import("./drawMap");
@@ -82,7 +83,11 @@ export function DayMap({ day, onFail }: { day: Day; onFail: (failed: boolean) =>
         );
       })
       // The script didn't load, or the map couldn't be made
-      .catch(() => left || setFailed(true));
+      .catch((error: unknown) => {
+        if (left) return;
+        reportError(error);
+        setFailed(true);
+      });
     return () => {
       left = true;
       remove?.();

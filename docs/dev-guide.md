@@ -88,6 +88,14 @@ npm run build   # writes static/app/; then http://localhost:8000/app/ serves wha
 
 With Docker Compose, put the two settings in `.env`, run `npm ci && npm run build` in `web/` on the host (the mounted checkout hides the image's own build), then `docker compose up -d --build`. After a later build: `docker compose restart web`.
 
+#### Troubleshooting the Day map
+
+If the page says “The map can't be shown,” check WebGL2 in the browser console with `!!document.createElement('canvas').getContext('webgl2')`. If it returns `false`, try another browser or check that graphics acceleration is enabled. A private window can help rule out extensions.
+
+After a client build, a local server with `DJANGO_DEBUG=False` needs `python3 manage.py collectstatic --noinput` from the project root and a server restart. With Docker Compose, `docker compose restart web` runs `collectstatic` during startup. Reload the page after the restart. A stale collection can leave the map worker missing even when the rest of the Day page loads.
+
+In the browser's Network tab, check that `drawMap-*.js`, `drawMap-*.css`, and `maplibre-gl-worker-*.mjs` return 200. The `.js` and `.mjs` responses need a JavaScript content type. Check `/api/v1/days/<id>/map` and `/api/v1/map-config` next. If the track draws and only the background is missing, check the raster tile requests for network or CORS errors.
+
 #### Browser tests (screenshots)
 
 Playwright (`web/playwright.config.ts`) signs in as the demo account, takes every screen of `web/e2e/screens.spec.ts` at phone and desktop size, light and dark, into `web/e2e-results/screens/`, and fails on a serious or critical accessibility violation (axe, WCAG 2.2 A/AA) or a request to another host. A new screen is one line in `screens.spec.ts`, with a text that only it shows. That covers the states the seeded account has; empty and error states are mocked with `page.route` in the spec.
