@@ -1,9 +1,9 @@
 from celery.exceptions import SoftTimeLimitExceeded
+from django.utils import timezone
 from django.contrib.gis.geos import LineString, Polygon
 from django.contrib.gis.db import models
 from djmoney.models.fields import MoneyField
 from django_countries.fields import CountryField
-from datetime import datetime
 import logging
 from .geodesy import line_length_m
 from .osm_interface import get_country_code
@@ -320,7 +320,7 @@ class Piste(models.Model):
         nodes = self.way.nodes.all().order_by("waynode__sequence")
         if len(nodes) > 1:
             self.geom = LineString(*[node.geom for node in nodes])
-            self.geom_updated_on = datetime.now()
+            self.geom_updated_on = timezone.now()
             self.save()
             return self.geom
         return None

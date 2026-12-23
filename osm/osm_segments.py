@@ -1,4 +1,5 @@
 import logging
+from contextlib import closing
 from itertools import islice
 
 from billiard.exceptions import SoftTimeLimitExceeded
@@ -41,7 +42,7 @@ def mark_outdated_pistes(pistes):
     return Piste.objects.filter(id__in=outdated_ids, geom_updated_on__isnull=False).update(geom_updated_on=None)
 
 
-def _update_one_piste(piste, force):
+def _update_one_piste(piste, force, build_missing):
     """Update one piste; return the ids of activities whose segment links are stale."""
     affected_ids = set()
     if piste.piste_type != "downhill":
@@ -50,9 +51,10 @@ def _update_one_piste(piste, force):
     if not piste.segments.all():
         logger.debug(f"No segments for piste {piste.id}")
         if piste.is_geom_outdated():
-            piste.update_geometry()  # otherwise the segments are cut from the old line
-        piste.generate_segments(regenerate=True)
-        logger.debug(f"Generated segments for piste {piste.id} - {piste.way.osm_id} - {piste.name}")
+            piste.update_geometry()  # the map shows this line, and segments are cut from it
+        if build_missing:
+            piste.generate_segments(regenerate=True)
+            logger.debug(f"Generated segments for piste {piste.id} - {piste.way.osm_id} - {piste.name}")
     else:
         if force or piste.is_geom_outdated():
             logger.debug(f"Geom for piste {piste.id} is outdated")
@@ -74,8 +76,10 @@ def _update_one_piste(piste, force):
     return affected_ids
 
 
-def update_piste_segments(osm_id=None, force=False):
+def update_piste_segments(osm_id=None, force=False, build_missing=True):
     """Regenerate piste segments; return the set of activity ids whose segment links are now stale.
+
+    Without build_missing, a piste that has no segments only gets its line refreshed.
 
     Callers recompute those links from stored geometry (calc_ridden_segments); nothing is reprocessed here.
     """
@@ -83,18 +87,20 @@ def update_piste_segments(osm_id=None, force=False):
     if osm_id:
         pistes = Piste.objects.filter(way__osm_id=osm_id)
     else:
-        pistes = Piste.objects.all()
+        pistes = Piste.objects.filter(piste_type="downhill")
     try:
-        for piste in pistes:
-            try:
-                # Atomic inside try: a failure rolls back this piste's changes before it is logged.
-                with transaction.atomic():
-                    piste_affected_ids = _update_one_piste(piste, force)
-                affected_ids |= piste_affected_ids
-            except SoftTimeLimitExceeded:
-                raise  # ends the run; it is not this piste's failure
-            except Exception:
-                logger.exception(f"Segment update failed for piste {piste.id}")
+        # Closed here, also when the run ends early, so the cursor does not stay open until garbage collection
+        with closing(pistes.iterator(chunk_size=1000)) as rows:
+            for piste in rows:
+                try:
+                    # Atomic inside try: a failure rolls back this piste's changes before it is logged.
+                    with transaction.atomic():
+                        piste_affected_ids = _update_one_piste(piste, force, build_missing)
+                    affected_ids |= piste_affected_ids
+                except SoftTimeLimitExceeded:
+                    raise  # ends the run; it is not this piste's failure
+                except Exception:
+                    logger.exception(f"Segment update failed for piste {piste.id}")
     except SoftTimeLimitExceeded:
         # The pistes done so far are up to date and won't report these activities again, so the caller must get them
         logger.error(f"Time limit reached in the segment update, {len(affected_ids)} affected activities found so far")

@@ -479,6 +479,8 @@ In the app, staff start the import on `/osm/admin/`; it runs as `osm.tasks.parse
 python3 manage.py update_segments
 ```
 
+The command builds the segments of every downhill piste, which takes hours on the whole world. Only the debug maps read them, so `osm.tasks.update_piste_segments_task` for all pistes (queued after an import, and from `/osm/admin/` without an id) only refreshes outdated piste lines and the segments that already exist. With a way id on that page it also builds that piste's missing segments.
+
 ### Run Performance Benchmarks
 
 ```bash
