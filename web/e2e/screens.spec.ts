@@ -342,15 +342,15 @@ test.describe("navigation", () => {
 
   test("on a wide screen the rail's room is there before and after the user is known", async ({ page }) => {
     await page.setViewportSize({ width: 992, height: 640 });
-    let answer = () => {};
-    const held = new Promise<void>((resolve) => (answer = resolve));
+    let answer: (value?: unknown) => void;
+    const held = new Promise((resolve) => (answer = resolve));
     await page.route("**/api/v1/me", async (route) => {
       await held;
       await route.fallback();
     });
     await page.goto("/app/nope");
     const before = (await box(page, "output")).x;
-    answer();
+    answer!();
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect((await box(page, "main")).x).toBeGreaterThanOrEqual(96);
     expect(before).toBeGreaterThanOrEqual(96);
