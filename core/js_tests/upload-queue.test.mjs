@@ -45,6 +45,10 @@ function fakeSignal(initial) {
       value = next;
       listeners.forEach((listener) => listener());
     },
+    /** Changes without telling: a request can fail before the event arrives. */
+    setQuietly(next) {
+      value = next;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -72,7 +76,7 @@ const files = (count, extra = () => ({})) =>
  * A queue against a fake server. `respond(request)` answers a `file/` request (a Response, or a thrown error);
  * `known` answers `known/`.
  */
-function setup(list, { respond = () => answer('queued'), known, ...options } = {}) {
+function setup(list, { respond = () => answer('queued'), known, react, ...options } = {}) {
   const clock = fakeClock();
   const hidden = fakeSignal(false);
   const online = fakeSignal(true);
@@ -95,7 +99,14 @@ function setup(list, { respond = () => answer('queued'), known, ...options } = {
       request.name = init.body.get('file').name;
       request.form = init.body;
       sent.push(request);
-      return await respond(request);
+      // As `fetch` does, an abort rejects a request that has no answer.
+      const aborted = new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => {
+          request.abortedAt = clock.now();
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      });
+      return await Promise.race([respond(request), aborted]);
     } finally {
       open -= 1;
     }
@@ -116,7 +127,10 @@ function setup(list, { respond = () => answer('queued'), known, ...options } = {
         return lock;
       },
     },
-    onChange: (snapshot) => states.push(snapshot),
+    onChange: (snapshot) => {
+      states.push(snapshot);
+      react?.(snapshot, queue);
+    },
     ...options,
   });
   const last = () => states.at(-1);
@@ -235,7 +249,9 @@ test('each status is counted, with the reason of a rejection', async () => {
   const env = setup(files(4), { respond: () => answer(replies.shift()) });
   const end = await env.run();
   assertCounts(end, { queued: 1, duplicate: 1, deleted: 1, rejected: 1 });
-  assert.deepEqual(end.failures, [{ name: 'activities/1.gpx', reason: 'rejected message' }]);
+  assert.deepEqual(end.failures, [
+    { name: 'activities/1.gpx', result: 'rejected', code: null, message: 'rejected message' },
+  ]);
 });
 
 test('a full storage stops', async () => {
@@ -253,7 +269,7 @@ test('busy files come again at the end, three times, 30 seconds apart', async ()
   assert.deepEqual(requests.map((request) => request.name), ['3.gpx', '2.gpx', '1.gpx', '3.gpx', '3.gpx', '3.gpx']);
   for (const index of [3, 4, 5]) assert.ok(requests[index].at - requests[index === 3 ? 0 : index - 1].at >= 30_000);
   assertCounts(end, { queued: 2, notSent: 1 });
-  assert.deepEqual(end.failures, [{ name: 'activities/3.gpx', reason: 'busy' }]);
+  assert.deepEqual(end.failures, [{ name: 'activities/3.gpx', result: 'notSent', code: 'busy', message: '' }]);
 });
 
 test('400 and other client errors give up on that file only', async () => {
@@ -261,7 +277,14 @@ test('400 and other client errors give up on that file only', async () => {
   const env = setup(files(4), { respond: () => replies.shift() ?? answer('queued') });
   const end = await env.run();
   assertCounts(end, { queued: 1, notSent: 3 });
-  assert.deepEqual(end.failures.map((failure) => failure.reason), ['The request is not valid.', 'http-400', 'http-413']);
+  assert.deepEqual(
+    end.failures.map(({ result, code, message }) => [result, code, message]),
+    [
+      ['notSent', 'http-400', 'The request is not valid.'],
+      ['notSent', 'http-400', ''],
+      ['notSent', 'http-413', ''],
+    ],
+  );
   assert.equal(env.fileRequests().length, 4);
 });
 
@@ -276,7 +299,9 @@ test('5xx, no answer and a page instead of JSON get three tries', async () => {
   const end = await env.run();
   assert.equal(env.fileRequests().length, 10);
   assertCounts(end, { queued: 1, notSent: 3 });
-  assert.deepEqual(end.failures.map((failure) => failure.reason), ['http-502', 'no-answer', 'http-200']);
+  assert.deepEqual(end.failures.map((failure) => failure.code), ['http-502', 'no-answer', 'http-200']);
+  const [first, second, third] = env.fileRequests().map((request) => request.at);
+  assert.deepEqual([second - first, third - second], [5_000, 5_000]);
 });
 
 test('a redirect, 403 and 404 stop', async () => {
@@ -373,7 +398,9 @@ test('a file that cannot be read is not sent, with the reason', async () => {
   const env = setup(files(2, (index) => (index === 0 ? { read: fail } : {})));
   const end = await env.run();
   assertCounts(end, { queued: 1, notSent: 1 });
-  assert.deepEqual(end.failures, [{ name: 'activities/2.gpx', reason: 'file-too-large' }]);
+  assert.deepEqual(end.failures, [
+    { name: 'activities/2.gpx', result: 'notSent', code: 'file-too-large', message: '' },
+  ]);
 });
 
 test('stop ends after the current file', async () => {
@@ -421,4 +448,210 @@ test('works without a wake lock and when it is refused', async () => {
     const env = setup(files(2), { wakeLock });
     assertCounts(await env.run(), { queued: 2 });
   }
+});
+
+const never = () => new Promise(() => {});
+const readFailed = () => Promise.reject(Object.assign(new Error('read-failed'), { code: 'read-failed' }));
+
+test('a request without an answer is given up, later for a large file', async () => {
+  const large = async () => new Uint8Array(25 * 1024 * 1024);
+  for (const [read, limit] of [[undefined, 121_000], [large, 645_000]]) {
+    const env = setup(files(1, () => (read ? { read } : {})), { respond: never });
+    const end = await env.run();
+    const requests = env.fileRequests();
+    assert.equal(requests.length, 3);
+    for (const request of requests) assert.equal(request.abortedAt - request.at, limit);
+    assert.deepEqual([end.state, end.failures[0].code], ['done', 'no-answer']);
+  }
+});
+
+test('a body that stalls is given up too', async () => {
+  let signal;
+  const env = setup(files(1), {
+    respond: ({ init }) => {
+      signal = init.signal;
+      const stalled = () =>
+        new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+      return { status: 200, headers: new Headers(), json: stalled };
+    },
+  });
+  const end = await env.run();
+  assert.deepEqual([end.state, end.notSent], ['done', 1]);
+});
+
+test('going offline aborts the request shortly after, without using up a try', async () => {
+  let attempts = 0;
+  const env = setup(files(1), {
+    respond: () => {
+      if ((attempts += 1) > 3) return answer('queued');
+      env.online.set(false);
+      return never();
+    },
+  });
+  env.queue.start();
+  for (let round = 1; round <= 3; round += 1) {
+    await env.drive(() => env.fileRequests().length === round && env.last()?.state === 'paused');
+    const request = env.fileRequests().at(-1);
+    assert.equal(request.abortedAt - request.at, 5_000);
+    env.online.set(true);
+  }
+  assertCounts(await env.drive(), { queued: 1 });
+});
+
+test('a short drop of the connection does not abort', async () => {
+  const env = setup(files(1), {
+    respond: () => {
+      env.online.set(false);
+      env.online.set(true);
+      return new Promise((resolve) => env.clock.setTimeout(() => resolve(answer('queued')), 30_000));
+    },
+  });
+  assertCounts(await env.run(), { queued: 1 });
+  assert.equal(env.fileRequests()[0].abortedAt, undefined);
+});
+
+test('stop gives the request in flight a few seconds and leaves the file unsent, also on its last try', async () => {
+  for (const failuresFirst of [0, 2]) {
+    let attempts = 0;
+    const env = setup(files(2), {
+      respond: () => {
+        if ((attempts += 1) <= failuresFirst) return html(500);
+        env.queue.stop();
+        return never();
+      },
+    });
+    const end = await env.run();
+    const request = env.fileRequests().at(-1);
+    assert.equal(request.abortedAt - request.at, 5_000);
+    assert.equal(env.fileRequests().length, failuresFirst + 1);
+    assert.deepEqual([end.state, end.reason, end.done], ['stopped', 'user', 0]);
+  }
+});
+
+test('stop() and replaceFiles() from inside onChange take effect at once', async () => {
+  for (const [state, options, list] of [
+    ['waiting', { respond: () => limited(3000) }, files(2)],
+    ['paused', {}, files(2)],
+    ['needs-file', {}, files(2, () => ({ read: readFailed }))],
+  ]) {
+    const env = setup(list, { ...options, react: (snapshot, queue) => snapshot.state === state && queue.stop() });
+    if (state === 'paused') env.hidden.set(true);
+    const end = await env.run();
+    assert.deepEqual([end.state, end.reason], ['stopped', 'user'], state);
+    assert.ok(env.clock.now() < 1_000, state);
+  }
+
+  const env = setup(files(2, () => ({ read: readFailed })), {
+    react: (snapshot, queue) => snapshot.state === 'needs-file' && queue.replaceFiles(files(2)),
+  });
+  assertCounts(await env.run(), { queued: 2 });
+});
+
+test('a file that still cannot be read after choosing again is not sent', async () => {
+  const list = () => files(3, (index) => (index === 0 ? { read: readFailed } : {}));
+  const env = setup(list());
+  env.queue.start();
+  await env.drive();
+  assert.equal(env.last().state, 'needs-file');
+  env.queue.replaceFiles(list());
+  const end = await env.drive();
+  assert.equal(end.state, 'done');
+  assertCounts(end, { queued: 2, notSent: 1 });
+  assert.deepEqual(end.failures, [{ name: 'activities/3.gpx', result: 'notSent', code: 'read-failed', message: '' }]);
+});
+
+test('a file that was read since can lose access again and pauses', async () => {
+  let reads = 0;
+  const flaky = async () => {
+    if ((reads += 1) !== 2) return readFailed();
+    return new Uint8Array([1]);
+  };
+  const replies = [limited(60)];
+  const env = setup(files(1), { respond: () => replies.shift() ?? answer('queued') });
+  env.queue.start();
+  env.queue.replaceFiles(files(1, () => ({ read: flaky })));
+  await env.drive();
+  assert.equal(env.last().state, 'needs-file');
+  env.queue.replaceFiles(files(1, () => ({ read: flaky })));
+  await env.drive();
+  assert.equal(env.last().state, 'needs-file');
+  assert.equal(env.last().notSent, 0);
+});
+
+for (const [label, signal, away] of [
+  ['hidden and visible again', 'hidden', true],
+  ['offline and online again', 'online', false],
+]) {
+  test(`failures of requests cut off by being ${label} are not tries`, async () => {
+    let attempts = 0;
+    const env = setup(files(1), {
+      respond: () => {
+        if ((attempts += 1) > 3) return answer('queued');
+        env[signal].set(away);
+        env[signal].set(!away);
+        throw new TypeError('network');
+      },
+    });
+    assertCounts(await env.run(), { queued: 1 });
+  });
+}
+
+test('a failure while offline is not a try, even before the event arrives', async () => {
+  let attempts = 0;
+  const env = setup(files(1), {
+    respond: () => {
+      if ((attempts += 1) > 3) return answer('queued');
+      env.online.setQuietly(false);
+      throw new TypeError('network');
+    },
+  });
+  env.queue.start();
+  for (let round = 1; round <= 3; round += 1) {
+    await env.drive(() => env.fileRequests().length === round && env.last()?.state === 'paused');
+    env.online.set(true);
+  }
+  assertCounts(await env.drive(), { queued: 1 });
+});
+
+test('nothing is sent if the page is hidden or stopped while the file is read', async () => {
+  for (const leave of [(env) => env.hidden.set(true), (env) => env.queue.stop()]) {
+    const env = setup(
+      files(1, () => ({
+        read: async () => {
+          leave(env);
+          return new Uint8Array([1]);
+        },
+      })),
+    );
+    await env.run();
+    assert.equal(env.fileRequests().length, 0);
+  }
+});
+
+test('starting twice sends once', async () => {
+  const env = setup(files(2));
+  const first = env.queue.start();
+  assert.equal(env.queue.start(), first);
+  await env.drive();
+  assert.equal(env.fileRequests().length, 2);
+});
+
+test('a wake lock that arrives after the end is released', async () => {
+  let grant;
+  let released = false;
+  const env = setup(files(1), { wakeLock: { request: () => new Promise((resolve) => (grant = resolve)) } });
+  await env.run();
+  grant({ release: async () => (released = true) });
+  await tick();
+  assert.equal(released, true);
+});
+
+test('a listener that throws does not end the sending', async () => {
+  const env = setup(files(2), {
+    react: () => {
+      throw new Error('broken');
+    },
+  });
+  const end = await env.run();
+  assert.deepEqual([end.state, end.queued], ['done', 2]);
 });
