@@ -17,7 +17,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 1  # raise when the document changes
+FORMAT = 2  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 ATTRIBUTION = "Map data © OpenStreetMap contributors, available under the Open Database License (ODbL)"
 MAX_BYTES = 1_000_000  # of JSON; a larger document is rebuilt once, more simplified
@@ -26,6 +26,8 @@ LINE_TOLERANCE = 0.00005
 COARSE_LINE_TOLERANCE = 0.0001
 BOUNDARY_TOLERANCE = 0.0001
 DECIMALS = 5
+NO_NAME = "Unnamed aerialway "  # the importer's placeholder
+SAME_PISTE_M = 2000  # as in activities.days
 
 # A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty
 LIFT_MEMBERS_SQL = """
@@ -37,14 +39,39 @@ LIFT_MEMBERS_SQL = """
     JOIN osm_aerialway lift ON lift.id = link.aerialway_id
     WHERE area.id = ANY(%s) AND NOT lift.aerialway = ANY(%s)
 """
+# The pistes of the maps; "piste" is the alias of osm_piste
+MAP_PISTES = """
+    piste.piste_type IN ('downhill', 'connection')
+    AND piste.piste_difficulty IS DISTINCT FROM 'freeride'
+    AND piste.piste_grooming IS DISTINCT FROM 'backcountry'
+"""
 # "counted" is the rule of completeness.get_available_pistes_in_ski_area
-PISTE_MEMBERS_SQL = """
+PISTE_MEMBERS_SQL = f"""
     SELECT area.id, piste.id, COALESCE(piste.piste_type = 'downhill' AND piste.length > 100, false)
     FROM osm_skiarea area
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
-    WHERE area.id = ANY(%s) AND piste.piste_type IN ('downhill', 'connection')
-        AND piste.piste_difficulty IS DISTINCT FROM 'freeride'
-        AND piste.piste_grooming IS DISTINCT FROM 'backcountry'
+    WHERE area.id = ANY(%s) AND {MAP_PISTES}
+"""
+# OSM cuts a piste into several ways. The ways of an area with the same name (else ref) and grade are one piste if
+# at most SAME_PISTE_M apart, chained (minpoints 1); a way with neither is its own. The members are filtered before
+# the window functions. Mercator metres times the cosine of the area's latitude are about true metres.
+WHOLE_PISTES_SQL = f"""
+    WITH area AS MATERIALIZED (
+        SELECT id, geom, cos(radians(ST_Y(ST_Centroid(geom)))) AS k FROM osm_skiarea WHERE id = ANY(%s)
+    ), part AS MATERIALIZED (
+        SELECT area.id AS area_id, piste.id, COALESCE(NULLIF(piste.name, ''), NULLIF(piste.ref, '')) AS label,
+            COALESCE(piste.piste_difficulty, '') AS grade,
+            ST_Scale(ST_Transform(piste.geom, 3857), area.k, area.k) AS line
+        FROM area JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
+        WHERE {MAP_PISTES}
+    ), chained AS (
+        SELECT area_id, id, label, grade,
+            ST_ClusterDBSCAN(line, %s, 1) OVER (PARTITION BY area_id, label, grade) AS chain
+        FROM part WHERE label IS NOT NULL
+    )
+    SELECT area_id, id, min(id) OVER (PARTITION BY area_id, label, grade, chain) FROM chained
+    UNION ALL
+    SELECT area_id, id, id FROM part WHERE label IS NULL
 """
 # A line with fewer than two points has no geometry to draw and is left out
 LIFT_LINES_SQL = """
@@ -94,6 +121,20 @@ def members(area_ids):
     return found
 
 
+def whole_pistes(area_ids):
+    """{area id: {way id: piste id}} of the map pistes of the areas, in one query.
+
+    The piste id is the lowest way id of the piste within that area. The same rule as on the Day page.
+    """
+    area_ids = list(area_ids)
+    found = {area_id: {} for area_id in area_ids}
+    with connection.cursor() as cursor:
+        cursor.execute(WHOLE_PISTES_SQL, [area_ids, SAME_PISTE_M])
+        for area_id, way_id, piste_id in cursor.fetchall():
+            found[area_id][way_id] = piste_id
+    return found
+
+
 def lines(lift_ids, piste_ids):
     """([{id, coordinates}] of the lifts, the same of the pistes), simplified as in the documents."""
     with connection.cursor() as cursor:
@@ -116,17 +157,31 @@ def _build(area_id, name, tolerance):
     """The document as JSON bytes."""
     found = members([area_id])
     lift_types, counted = found.lifts[area_id], found.pistes[area_id]
+    piste_of = whole_pistes([area_id])[area_id]
     with connection.cursor() as cursor:
         cursor.execute(BOUNDARY_SQL, [BOUNDARY_TOLERANCE, DECIMALS, area_id])
         boundary = json.loads(cursor.fetchone()[0])
         cursor.execute(LIFT_LINES_SQL, [tolerance, DECIMALS, list(lift_types)])
         lifts = [
-            _feature(lift_id, line, name=lift_name, type=lift_types[lift_id])
+            _feature(
+                lift_id,
+                line,
+                name=None if not lift_name or lift_name.startswith(NO_NAME) else lift_name,
+                type=lift_types[lift_id],
+            )
             for lift_id, lift_name, line in cursor.fetchall()
         ]
         cursor.execute(PISTE_LINES_SQL, [tolerance, DECIMALS, list(counted)])
         pistes = [
-            _feature(piste_id, line, name=piste_name, ref=ref, difficulty=difficulty, counted=counted[piste_id])
+            _feature(
+                piste_id,
+                line,
+                name=piste_name,
+                ref=ref,
+                difficulty=difficulty,
+                counted=counted[piste_id],
+                piste=piste_of.get(piste_id, piste_id),  # .get: an import may run between the two queries
+            )
             for piste_id, piste_name, ref, difficulty, line in cursor.fetchall()
         ]
     document = {

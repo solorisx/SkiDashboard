@@ -755,6 +755,10 @@
       },
       "MeOut": {
         "properties": {
+          "current_season": {
+            "title": "Current Season",
+            "type": "string"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -784,6 +788,7 @@
           "display_name",
           "theme",
           "time_zone",
+          "current_season",
           "flags"
         ],
         "title": "MeOut",
@@ -954,6 +959,10 @@
             ],
             "title": "Name"
           },
+          "piste": {
+            "title": "Piste",
+            "type": "integer"
+          },
           "ref": {
             "anyOf": [
               {
@@ -970,7 +979,8 @@
           "name",
           "ref",
           "difficulty",
-          "counted"
+          "counted",
+          "piste"
         ],
         "title": "PisteProperties",
         "type": "object"
@@ -1159,7 +1169,7 @@
   "paths": {
     "/api/v1/areas": {
       "get": {
-        "description": "Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.",
+        "description": "Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.\n\n``pistes`` counts whole pistes: in the total with at least one counted way, ridden with a counted way ridden.",
         "operationId": "areas",
         "parameters": [
           {
@@ -1384,6 +1394,7 @@
     },
     "/api/v1/areas/{area_id}/ridden": {
       "get": {
+        "description": "Pistes are listed by way, not by whole piste: join them on ``piste`` of the map document.",
         "operationId": "area_ridden",
         "parameters": [
           {

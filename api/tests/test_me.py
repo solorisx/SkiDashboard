@@ -1,3 +1,6 @@
+from datetime import date
+from unittest.mock import patch
+
 from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client, TestCase, override_settings
@@ -27,6 +30,7 @@ class Me(TestCase):
             "theme": "dark",
             "time_zone": "Europe/Zurich",
             "flags": {"beta_tester": True},
+            "current_season": "2025-2026",
         }
         expected_b = {
             "id": b.pk,
@@ -34,9 +38,19 @@ class Me(TestCase):
             "theme": "light",
             "time_zone": "UTC",
             "flags": {"beta_tester": False},
+            "current_season": "2025-2026",
         }
-        self.assertEqual(self.get(a).json(), expected_a)
-        self.assertEqual(self.get(b).json(), expected_b)
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 1, 10)):
+            self.assertEqual(self.get(a).json(), expected_a)
+            self.assertEqual(self.get(b).json(), expected_b)
+
+    def test_current_season_follows_the_season_start(self):
+        default = User.objects.create_user("f")
+        november = User.objects.create_user("g")
+        UserProfile.objects.create(user=november, season_start_month=11, season_start_day=1)
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 10, 31)):
+            self.assertEqual(self.get(default).json()["current_season"], "2026-2027")
+            self.assertEqual(self.get(november).json()["current_season"], "2025-2026")
 
     def test_email_like_username_is_not_shown(self):
         user = User.objects.create_user("c@example.com", "c@example.com")

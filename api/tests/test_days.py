@@ -347,6 +347,13 @@ class Figures(DaysTestCase):
     def new_lifts(self, activity):
         return self.area_lifts(activity)["new"]
 
+    def test_area_lifts_are_the_lifts_of_the_areas_list(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        self.ride(on(2026, 1, 16), "tbar_laps")
+        day = self.day(activity)
+        listed = next(a for a in self.get("/areas") if a["id"] == day["area"]["id"])
+        self.assertEqual({k: day["area_lifts"][k] for k in ("ridden", "total")}, listed["lifts"])
+
     def test_new_area_lifts_are_those_first_ridden_on_the_day(self):
         first = self.ride(on(2026, 1, 10), "tbar_laps")
         self.assertEqual(self.new_lifts(first), self.day(first)["new"]["lifts"])

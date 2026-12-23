@@ -1,6 +1,7 @@
 """Membership, document and cache of the area maps, on the synthetic resort of the parser regression tests."""
 
 import json
+import math
 from itertools import count
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from activities.days import _whole_pistes
 from activities.tests.regression.resort import build_resort, lonlat
 from osm import area_map, topology
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
@@ -102,9 +104,26 @@ class Membership(ResortTestCase):
         features = {f["properties"]["name"]: f["properties"] for f in self.read()[0]["pistes"]["features"]}
         self.assertLessEqual({"link", "short", "crossing"}, set(features))
         self.assertFalse({"freeride", "backcountry", "nordic", "outside"} & set(features))
-        self.assertEqual(features["link"], {"name": "link", "ref": "7", "difficulty": "easy", "counted": False})
+        link = Piste.objects.get(name="link").pk
+        self.assertEqual(
+            features["link"], {"name": "link", "ref": "7", "difficulty": "easy", "counted": False, "piste": link}
+        )
         self.assertFalse(features["short"]["counted"])
         self.assertTrue(features["crossing"]["counted"])
+
+    def test_every_piste_has_its_whole_piste(self):
+        upper = make_piste("cut", [(100, 100), (100, 500)])
+        lower = make_piste("cut", [(100, 500), (100, 900)])
+        document = self.read()[0]
+        pistes = {f["id"]: f["properties"]["piste"] for f in document["pistes"]["features"]}
+        self.assertEqual((pistes[upper.pk], pistes[lower.pk]), (upper.pk, upper.pk))
+        self.assertEqual(len(pistes), len(document["pistes"]["features"]))
+
+    def test_placeholder_lift_name_is_null(self):
+        make_lift("Unnamed aerialway 123", [(100, 100), (100, 300)])
+        make_lift("", [(200, 100), (200, 300)])
+        self.assertEqual(self.names("lifts"), PEAK_LIFTS | {None})
+        self.assertEqual(sum(f["properties"]["name"] is None for f in self.read()[0]["lifts"]["features"]), 2)
 
     def test_members_of_many_areas_in_two_queries(self):
         far = SkiArea.objects.get(name="Fictive Far")
@@ -151,6 +170,138 @@ class Membership(ResortTestCase):
             self.assertIsNone(area_map.document(pk), pk)
 
 
+class WholePistes(TestCase):
+    """Invented areas of their own; ``north`` and ``east`` are metres from the area's south-west corner."""
+
+    def make_area(self, latitude=46.0, longitude=7.0):
+        square = MultiPolygon(Polygon.from_bbox((longitude, latitude, longitude + 0.2, latitude + 0.2)), srid=4326)
+        area = SkiArea.objects.create(osm_id=next(_osm_ids), name="Alp", geom=square)
+        area.corner = (longitude + 0.01, latitude + 0.01)
+        return area
+
+    def piste(self, area, south, north, name="Run", east=0, **fields):
+        """A way running north from ``south`` to ``north`` metres."""
+        lon, lat = area.corner
+        lon += east / (111_320 * math.cos(math.radians(lat)))
+        line = LineString((lon, lat + south / 111_200), (lon, lat + north / 111_200), srid=4326)
+        way = Way.objects.create(osm_id=next(_osm_ids))
+        fields = {"piste_type": "downhill", "piste_difficulty": "easy", "length": north - south, **fields}
+        return Piste.objects.create(way=way, name=name, geom=line, **fields)
+
+    def groups(self, area):
+        """The pistes of the area as sets of way ids."""
+        found = area_map.whole_pistes([area.pk])[area.pk]
+        groups = {}
+        for way, piste in found.items():
+            groups.setdefault(piste, set()).add(way)
+        for piste, ways in groups.items():
+            self.assertEqual(piste, min(ways))
+        return sorted(groups.values(), key=min)
+
+    def test_gap_of_two_kilometres_at_any_latitude(self):
+        for latitude in (0.0, 46.0, 69.0):
+            with self.subTest(latitude=latitude):
+                area = self.make_area(latitude, longitude=7.0 + latitude / 100)
+                a, b = self.piste(area, 0, 200), self.piste(area, 2100, 2300)  # 1.9 km apart
+                c, d = self.piste(area, 0, 200, "Far"), self.piste(area, 2300, 2500, "Far")  # 2.1 km
+                self.assertEqual(self.groups(area), [{a.pk, b.pk}, {c.pk}, {d.pk}])
+
+    def test_gap_eastwards_at_high_latitude(self):
+        area = self.make_area(69.0)
+        a, b = self.piste(area, 0, 200), self.piste(area, 0, 200, east=1900)
+        c, d = self.piste(area, 0, 200, "Far"), self.piste(area, 0, 200, "Far", east=2100)
+        self.assertEqual(self.groups(area), [{a.pk, b.pk}, {c.pk}, {d.pk}])
+
+    def test_chain(self):
+        area = self.make_area()
+        ends = [self.piste(area, 0, 100), self.piste(area, 3600, 3700)]
+        middle = self.piste(area, 1800, 1900)
+        self.assertEqual(self.groups(area), [{p.pk for p in [*ends, middle]}])
+
+    def test_what_stays_apart(self):
+        area = self.make_area()
+        ways = [
+            self.piste(area, 0, 200),
+            self.piste(area, 200, 400, piste_difficulty="advanced"),
+            self.piste(area, 400, 600, "Other"),
+            self.piste(area, 600, 800, None),
+            self.piste(area, 800, 1000, None),
+            self.piste(area, 1000, 1200, ""),
+        ]
+        self.assertEqual(self.groups(area), [{way.pk} for way in ways])
+
+    def test_another_grade_does_not_bridge(self):
+        area = self.make_area()
+        a, b = self.piste(area, 0, 100), self.piste(area, 3600, 3700)
+        middle = self.piste(area, 1800, 1900, piste_difficulty="advanced")
+        self.assertEqual(self.groups(area), [{a.pk}, {b.pk}, {middle.pk}])
+
+    def test_ref_stands_in_for_the_name_and_no_grade_is_one_grade(self):
+        area = self.make_area()
+        a = self.piste(area, 0, 200, None, ref="7", piste_difficulty=None)
+        b = self.piste(area, 200, 400, "", ref="7", piste_difficulty="")
+        self.assertEqual(self.groups(area), [{a.pk, b.pk}])
+
+    def test_only_map_pistes_of_the_area_are_chained(self):
+        area = self.make_area()
+        a, b = self.piste(area, 0, 100), self.piste(area, 3600, 3700)
+        # Bridges that are not on the map
+        self.piste(area, 1800, 1900, piste_grooming="backcountry")
+        self.piste(area, 1800, 1900, piste_type="nordic")
+        self.piste(area, 1800, 1900, east=-1500)  # outside the boundary
+        self.assertEqual(self.groups(area), [{a.pk}, {b.pk}])
+
+    def test_a_piste_in_two_areas(self):
+        west, east = self.make_area(longitude=7.0), self.make_area(longitude=7.2)
+        first = self.piste(west, 1100, 1300, east=13_700)  # just west of the border
+        shared = self.piste(west, 0, 200)
+        shared.geom = LineString((7.19, 46.02), (7.21, 46.02), srid=4326)
+        shared.save()
+        other = self.piste(east, 1100, 1300)
+        with self.assertNumQueries(1):
+            found = area_map.whole_pistes([west.pk, east.pk, 0])
+        self.assertEqual(found[0], {})
+        self.assertEqual(found[west.pk], {first.pk: first.pk, shared.pk: first.pk})
+        self.assertEqual(found[east.pk], {shared.pk: shared.pk, other.pk: shared.pk})
+
+    def test_unusable_geometry(self):
+        area = self.make_area()
+        kept = self.piste(area, 0, 200)
+        without = self.piste(area, 0, 200)
+        empty = self.piste(area, 0, 200)
+        Piste.objects.filter(pk=without.pk).update(geom=None)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE osm_piste SET geom = ST_GeomFromText('LINESTRING EMPTY', 4326) WHERE id = %s", [empty.pk]
+            )
+        point = self.piste(area, 200, 400)
+        Piste.objects.filter(pk=point.pk).update(geom=LineString(area.corner, area.corner, srid=4326))
+        no_boundary = SkiArea.objects.create(osm_id=next(_osm_ids), name="Plain")
+        found = area_map.whole_pistes([area.pk, no_boundary.pk])
+        self.assertEqual(found, {area.pk: {kept.pk: kept.pk, point.pk: kept.pk}, no_boundary.pk: {}})
+
+    def test_same_groups_as_the_day_page(self):
+        area = self.make_area()
+        for south, north, name, fields in (
+            (0, 200, "Run", {}),
+            (2100, 2300, "Run", {}),
+            (4200, 4400, "Run", {}),  # chained over the middle one
+            (6500, 6700, "Run", {}),  # too far
+            (0, 200, "Run", {"piste_difficulty": "advanced"}),
+            (0, 200, "Far", {}),
+            (2300, 2500, "Far", {}),
+            (0, 200, None, {"ref": "3"}),
+            (300, 500, None, {"ref": "3", "piste_type": "connection"}),
+        ):
+            self.piste(area, south, north, name, **fields)
+        ids = set(Piste.objects.values_list("pk", flat=True))
+        days = {}
+        for way, piste in _whole_pistes(ids).items():
+            days.setdefault(piste, set()).add(way)
+        self.assertEqual(self.groups(area), sorted(days.values(), key=min))
+        self.assertEqual(len(days), 6)
+
+
 class Caching(ResortTestCase):
     def rebuilds(self, change):
         """Whether the area's document is built again after ``change``."""
@@ -168,6 +319,13 @@ class Caching(ResortTestCase):
             with patch("osm.area_map._build", wraps=area_map._build) as build:
                 self.read()
         self.assertTrue(build.called)
+
+    def test_entries_from_before_the_whole_pistes_are_rebuilt(self):
+        def age():
+            key = f"areamap:{self.area.pk}"
+            cache.set(key, {**cache.get(key), "format": 1})
+
+        self.assertTrue(self.rebuilds(age))
 
     def test_etag_follows_the_content(self):
         _, etag = self.read()

@@ -12,6 +12,7 @@ from activities.models import LiftRide, PisteRide
 from api.base import Scope
 from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
+from osm import area_map
 from osm.models import Aerialway, Node, Piste, Way, WayNode
 
 _ids = count(7_000_000_001)
@@ -171,7 +172,7 @@ class NewRides(DayRidesTestCase):
         self.assertEqual((lift["name"], lift["is_new_ever"], lift["is_new_season"]), ("Chair", False, False))
 
     def test_placeholder_name(self):
-        activity = self.ride(at(2026, 1, 10), make_lift(f"{days.NO_NAME}12"))
+        activity = self.ride(at(2026, 1, 10), make_lift(f"{area_map.NO_NAME}12"))
         self.assertIsNone(self.day(activity)[0][0]["name"])
 
     def test_without_season_bounds_nothing_is_new_this_season(self):

@@ -14,7 +14,6 @@ from activities.utils.seasons import get_season_bounds, local_date
 from osm import area_map
 from osm.models import LiftFilterConfig, WayNode
 
-NO_NAME = "Unnamed aerialway "  # the importer's placeholder
 MIN_COUNTED_PISTE_M = 100  # as in osm.area_map.PISTE_MEMBERS_SQL
 NEAR_LIFT_M = 75
 SAME_PISTE_M = 2000
@@ -171,7 +170,7 @@ def day_rides(scope, user, activity_ids, bounds=None):
         days[ride["lap__activity_id"]][ride["lap_id"]]["lifts"].append(
             {
                 "lift_id": ride["aerialway_id"],
-                "name": None if not name or name.startswith(NO_NAME) else name,
+                "name": None if not name or name.startswith(area_map.NO_NAME) else name,
                 "type": ride["aerialway__aerialway"],
                 "started_at": ride["timestamp"],
                 "is_new_ever": counts and ride["id"] in lifts_ever,
