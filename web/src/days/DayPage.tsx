@@ -98,7 +98,7 @@ function DayView({ id }: { id: number }) {
     <main className="mx-auto max-w-2xl wrap-anywhere">
       {day.processed && <DayMap day={day} onFail={setNoMap} />}
       {/* A sheet over the foot of the map */}
-      <div className="relative rounded-t-2xl bg-bg-page px-4 pt-5 pb-12">
+      <div className="relative rounded-t-2xl bg-bg-page px-4 pt-3 pb-12">
         <p className="text-sm text-text-muted">
           {areas.length > 0 && <span className="block font-semibold">{areas.join(" · ")}</span>}
           {[date, times].join(" · ")}
