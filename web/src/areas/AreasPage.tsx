@@ -124,7 +124,8 @@ export function AreasPage() {
   const limited = all.data === null;
   const thisSeason = asked || limited;
   const season = useQuery({ ...seasonAreasQuery(current ?? ""), enabled: thisSeason && current !== undefined });
-  const [switched, setSwitched] = useState(false);
+  // The period a switch asked for. The address follows a render later: until then nothing is announced
+  const [switchedTo, setSwitchedTo] = useState<boolean>();
 
   /** The choice goes into the address. Replaced, so that Back leaves the list instead of undoing each choice. */
   const choose = (name: string, value: string) =>
@@ -139,8 +140,8 @@ export function AreasPage() {
     );
 
   const chosen = thisSeason ? season : all;
-  // The other period's rows stay while the chosen one loads
-  const areas = chosen.data ?? (chosen.isPending ? (thisSeason ? all : season).data : undefined);
+  // The other period's rows stay while the chosen one loads for the first time, not while it is tried again
+  const areas = chosen.data ?? (chosen.isFetched ? undefined : (thisSeason ? all : season).data);
   return (
     <Page>
       <Heading title={t("areas.title")} className="text-2xl font-bold">
@@ -149,7 +150,7 @@ export function AreasPage() {
       <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
       {/* Says what a switch of the season brought, to screen readers only */}
       <output data-count className="sr-only">
-        {switched && chosen.data ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", chosen.data.length) : ""}
+        {switchedTo === thisSeason && chosen.data ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", chosen.data.length) : ""}
       </output>
       {/* Nothing until the plan is known: the switch would come and go */}
       {!all.isFetched ? (
@@ -161,7 +162,7 @@ export function AreasPage() {
               <SeasonSwitch
                 thisSeason={asked}
                 onChange={(value) => {
-                  setSwitched(true);
+                  setSwitchedTo(value);
                   choose("season", value ? "this" : "");
                 }}
               />

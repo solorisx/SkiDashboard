@@ -209,15 +209,42 @@ test("a failed refetch keeps the list", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("trying all time again never puts the season's rows under it", async () => {
+  const { promise, release } = held();
+  let tries = 0;
+  show((season) => {
+    if (season) return Response.json([area(1, "Season row")]);
+    return ++tries === 1 ? Response.json({}, { status: 400 }) : promise;
+  });
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  await rowOf("Season row");
+  fireEvent.click(screen.getByRole("button", { name: t("areas.allTime") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("app.retry") }));
+  expect(await screen.findByText(t("app.loading"))).toBeDefined();
+  expect(screen.queryByText("Season row")).toBeNull();
+  release(Response.json([area(2, "All time row")]));
+  expect(await rowOf("All time row")).toBeDefined();
+});
+
 test("each switch of the season is announced once, with the number of areas", async () => {
   show((season) => Response.json(season ? [area(1, "One")] : [area(1, "One"), area(2, "Two")]));
   await rowOf("Two");
   const status = document.querySelector("[data-count]") as HTMLOutputElement;
   expect(status.textContent).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  // Every text the element had: a screen reader may read each one
+  const texts: string[] = [];
+  const observer = new MutationObserver(() => texts.push(status.textContent ?? ""));
+  // Without act, which would draw both changes of a switch at once; a browser draws them one by one
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  observer.observe(status, { childList: true, characterData: true, subtree: true });
+  screen.getByRole("button", { name: t("areas.thisSeason") }).click();
   await vi.waitFor(() => expect(status.textContent).toBe("1 area this season"));
-  fireEvent.click(screen.getByRole("button", { name: t("areas.allTime") }));
+  screen.getByRole("button", { name: t("areas.allTime") }).click();
   await vi.waitFor(() => expect(status.textContent).toBe("2 areas, all time"));
+  observer.disconnect();
+  vi.unstubAllGlobals();
+  expect(texts.filter(Boolean)).toEqual(["1 area this season", "2 areas, all time"]);
 });
 
 test.each([
