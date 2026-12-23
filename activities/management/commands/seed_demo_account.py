@@ -16,9 +16,20 @@ from core.management.commands.compare_parse import _isolated
 from core.models import UserProfile
 from cost.models import SeasonPass
 from cost.tasks import recompute_activity_costs
-from osm.models import SkiArea
+from osm.models import Piste, SkiArea
 
 EMAIL = "demo@slopelog.invalid"  # reserved domain: mail to it goes nowhere
+
+# piste: number, grade. As in OSM, some have no number, others neither
+SIGNS = {
+    "Alpha Upper": ("12", "intermediate"),
+    "Alpha Valley": ("3", "easy"),
+    "Bravo Red": ("21", "intermediate"),
+    "Bravo Blue": ("22", "easy"),
+    "Charlie Side": ("", "advanced"),
+    "Delta Nursery": ("", "novice"),
+    "Foxtrot Run": ("1", "advanced"),
+}
 
 
 def _far(points):
@@ -73,6 +84,8 @@ class Command(BaseCommand):
         from activities.tests.regression.tracks import START, day
 
         build_resort()
+        for name, (ref, difficulty) in SIGNS.items():
+            Piste.objects.filter(name=name).update(ref=ref, piste_difficulty=difficulty)
         user = get_user_model().objects.create_user("demo", EMAIL, first_name="Demo", last_name="Skier")
         UserProfile.objects.create(user=user, timezone="Europe/Zurich", profile_confirmed=True)
         EmailAddress.objects.create(user=user, email=EMAIL, verified=True, primary=True)

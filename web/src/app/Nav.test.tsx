@@ -39,6 +39,7 @@ test.each([
   ["/nope", []],
   ["/days", []],
   ["/days/abc", []],
+  ["/days/1234567890123456", []],
   ["/more/nope", []],
 ])("on %s the active place is %o", (path, expected) => {
   show(path);
@@ -50,5 +51,13 @@ test("tapping the tab of the shown screen moves the focus to its heading", () =>
   const days = screen.getByRole("link", { name: t("nav.days") });
   days.focus();
   fireEvent.click(days);
+  expect(document.activeElement).toBe(screen.getByRole("heading"));
+});
+
+test.each(["/more", "/more/"])("tapping More on %s moves the focus to the heading", (path) => {
+  show(path);
+  const more = screen.getByRole("link", { name: t("nav.more") });
+  more.focus();
+  fireEvent.click(more);
   expect(document.activeElement).toBe(screen.getByRole("heading"));
 });

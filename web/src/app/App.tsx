@@ -31,7 +31,14 @@ export function App() {
     );
   }
   const status = me.error instanceof ApiError ? me.error.status : 0;
-  if (me.isPending || status === 401) return <Loading />;
+  // With the room of the rail already, so that the text doesn't move when the navigation arrives
+  if (me.isPending || status === 401) {
+    return (
+      <div className="min-[992px]:pl-24">
+        <Loading />
+      </div>
+    );
+  }
   if (status === 404) {
     return (
       <main className="p-4">

@@ -41,6 +41,66 @@ const analysing = {
   uncovered_start: null,
 };
 
+const LONG = "Panoramaabfahrt Unterer Gletscherweg zur Mittelstation";
+const TYPES = [
+  "gondola",
+  "cable_car",
+  "mixed_lift",
+  "chair_lift",
+  "t-bar",
+  "j-bar",
+  "platter",
+  "drag_lift",
+  "rope_tow",
+  "magic_carpet",
+  "funicular",
+];
+const GRADES = ["novice", "easy", "intermediate", "advanced", "expert", "extreme", "freeride", null];
+const lifts = TYPES.map((type, i) => ({
+  lift_id: i + 1,
+  name: `${LONG} ${type}`,
+  type,
+  recorded: true,
+  is_new_ever: true,
+  is_new_season: true,
+}));
+// 17 new names: 11 lifts and 6 pistes, one of each grade but two
+const pistes = GRADES.map((difficulty, i) => ({
+  piste_ids: [i + 1],
+  name: i === 1 ? null : `${LONG} ${i + 1}`,
+  ref: ["12", "7a", "12345", null][i % 4],
+  difficulty,
+  is_new_ever: i < 6,
+  is_new_season: true,
+}));
+
+/** A day with everything: long names, every grade, lift type and rarity; an area with `total` lifts */
+const busy = (total: number, fresh = 11) => ({
+  ...analysing,
+  area: { id: 1, name: "Fictive Peak and the Far Side Glacier Arena" },
+  other_areas: [{ id: 2, name: "Fictive Far" }],
+  processed: true,
+  lift_rides: 24,
+  new: { lifts: fresh, pistes: fresh && 6 },
+  new_in_season: { lifts: 11, pistes: 8 },
+  descent: 12_480,
+  distance: 86_400,
+  longest_run: 7350,
+  season_day: 23,
+  area_lifts: { ridden: Math.ceil(total * 0.7), total, new: Math.min(fresh, Math.ceil(total * 0.7)) },
+  runs: [
+    { started_at: "2026-03-20T08:05:00Z", lifts: lifts.map((lift) => ({ ...lift, is_new_ever: fresh > 0 })), pistes: [] },
+    { started_at: "2026-03-20T09:05:00Z", lifts: [], pistes: pistes.map((p) => ({ ...p, is_new_ever: fresh > 0 && p.is_new_ever })) },
+  ],
+  badges: ["bronze", "silver", "gold", "platinum", "legendary"].map((rarity) => ({ name: `Fictive ${rarity} badge`, rarity })),
+  season_pass: "Fictive Pass",
+});
+
+const mockDay = async (page: Page, json: unknown) => {
+  await page.route("**/api/v1/days/1", (route) => route.fulfill({ json }));
+  await page.route("**/api/v1/days/1/map", (route) => route.fulfill({ json: { track: [], lifts: [], pistes: [], attribution: "" } }));
+};
+
 // One line covers a state the seed has
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
@@ -78,6 +138,27 @@ for (const theme of ["light", "dark"] as const) {
         if (day) await page.getByRole("link", { name: day }).click();
         await expect(page.getByRole("main")).toContainText(ready);
         if (map) await expect(page.locator("[data-ready]")).toBeVisible();
+        await checkScreen(name);
+      });
+    }
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day with everything`, () => {
+    test.use({ theme });
+    for (const [name, total, fresh] of [
+      ["day-16-lifts", 16, 11],
+      ["day-134-lifts", 134, 11],
+      ["day-201-lifts", 201, 11],
+      ["day-season-firsts", 16, 0],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockDay(page, busy(total, fresh));
+        await page.goto("/app/days/1");
+        await expect(page.getByRole("main")).toContainText(`of ${total} lifts ridden`);
+        await expect(page.getByText("There is no track to show")).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
         await checkScreen(name);
       });
     }
@@ -172,6 +253,8 @@ test.describe("navigation", () => {
     await expect(more).toHaveAttribute("aria-current", "page");
     await page.goBack();
     await expect(page).toHaveURL(/\/app\/?$/);
+    // The screen takes the focus when it shows: a key pressed before that goes elsewhere
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     await more.press("Enter");
     await expect(page).toHaveURL(/\/app\/more$/);
     await days.press("Enter");
@@ -233,14 +316,44 @@ test.describe("navigation", () => {
     expect(reached).toBeGreaterThan(3);
   });
 
-  test("on a small phone the map of each seeded day starts above the bar", async ({ page }) => {
+  test("on a small phone the headline, new names and boxes are above the bar", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
-    for (const date of ["10 Jan 2026", "11 Jan 2026", "7 Mar 2026", "14 Mar 2026"]) {
+    const check = async (label: string) => {
+      const top = (await box(page, "nav")).y;
+      for (const part of ["main h1", "main h1 ~ ul", "[data-box]"]) {
+        const found = await page.locator(part).last().boundingBox();
+        expect(found!.y + found!.height, `${label}: ${part}`).toBeLessThanOrEqual(top);
+      }
+    };
+    for (const date of ["10 Jan 2026", "11 Jan 2026", "7 Mar 2026"]) {
       await page.goto("/app/");
       await page.getByRole("link", { name: date }).click();
       await expect(page.locator("[data-ready]")).toBeVisible();
-      expect((await box(page, "[data-ready]")).y, date).toBeLessThan((await box(page, "nav")).y);
+      await check(date);
     }
+    // 17 long names; 134 lifts take the most rows
+    for (const total of [16, 134]) {
+      await mockDay(page, busy(total));
+      await page.goto("/app/days/1");
+      await expect(page.locator("[data-box]").first()).toBeVisible();
+      await check(`${total} lifts`);
+    }
+  });
+
+  test("on a wide screen the rail's room is there before and after the user is known", async ({ page }) => {
+    await page.setViewportSize({ width: 992, height: 640 });
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/api/v1/me", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto("/app/nope");
+    const before = (await box(page, "output")).x;
+    answer();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect((await box(page, "main")).x).toBeGreaterThanOrEqual(96);
+    expect(before).toBeGreaterThanOrEqual(96);
   });
 
   test("targets are at least 44 px", async ({ page }) => {

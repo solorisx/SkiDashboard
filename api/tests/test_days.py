@@ -316,15 +316,18 @@ class Figures(DaysTestCase):
         night = make_activity(self.user, start_time=on(2025, 12, 1, 23, 30))
         morning = make_activity(self.user, start_time=on(2025, 12, 2))
         later = make_activity(self.user, start_time=on(2026, 3, 1))
+        # Two recordings of an earlier day, 00:30 and 09:00 on 15 November in Zurich: two UTC dates, one ski day
+        make_activity(self.user, start_time=on(2025, 11, 14, 23, 30))
+        make_activity(self.user, start_time=on(2025, 11, 15, 8))
         make_activity(User.objects.create_user("o"), start_time=on(2025, 11, 1))
         found = [self.day(a)["season_day"] for a in (previous, first, night, morning, later)]
-        self.assertEqual(found, [1, 1, 2, 2, 3])
+        self.assertEqual(found, [1, 2, 3, 3, 4])
 
     def area_lifts(self, activity):
         """The day's figure, checked against the area's row of GET /areas."""
         found = self.day(activity)["area_lifts"]
         rows = {row["id"]: row["lifts"] for row in self.get("/areas")}
-        self.assertEqual(found, rows[activity.ski_area_id])
+        self.assertEqual({key: found[key] for key in ("ridden", "total")}, rows[activity.ski_area_id])
         return found
 
     def test_area_lifts_are_those_ridden_by_now(self):
@@ -340,6 +343,35 @@ class Figures(DaysTestCase):
         excluded = self.area_lifts(activity)
         self.assertLess(excluded["total"], after["total"])
         self.assertLess(excluded["ridden"], after["ridden"])
+
+    def new_lifts(self, activity):
+        return self.area_lifts(activity)["new"]
+
+    def test_new_area_lifts_are_those_first_ridden_on_the_day(self):
+        first = self.ride(on(2026, 1, 10), "tbar_laps")
+        self.assertEqual(self.new_lifts(first), self.day(first)["new"]["lifts"])
+        self.assertEqual(self.new_lifts(first), 1)
+        second = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        self.assertEqual(self.new_lifts(second), 2)
+        # Ridden before
+        third = self.ride(on(2026, 1, 20), "gondola_and_chair")
+        self.assertEqual(self.new_lifts(third), 0)
+        # An old day keeps its own count, next to today's total
+        self.assertEqual(self.area_lifts(first), self.area_lifts(third) | {"new": 1})
+
+    def test_new_area_lifts_leave_out_other_areas(self):
+        activity = self.ride(on(2026, 1, 15), "two_areas")
+        area = SkiArea.objects.get(pk=activity.ski_area_id)
+        ridden = LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True)
+        outside = set(ridden) - set(Aerialway.objects.filter(way__in=area.ways.all()).values_list("pk", flat=True))
+        self.assertTrue(outside)
+        self.assertEqual(self.new_lifts(activity), self.day(activity)["new"]["lifts"] - len(outside))
+
+    def test_new_area_lifts_leave_out_excluded_types(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        self.assertEqual(self.new_lifts(activity), 2)
+        UserProfile.objects.filter(user=self.user).update(excluded_lift_types=["chair_lift"])
+        self.assertEqual(self.new_lifts(activity), 1)
 
     def test_no_area_lifts_without_area_lifts_or_full_plan(self):
         activity = self.ride(on(2026, 1, 15), "gondola_and_chair")

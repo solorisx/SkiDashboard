@@ -49,7 +49,7 @@ const day = (change: Partial<Day> = {}): Day => ({
   distance: 23_460,
   longest_run: 2140,
   season_day: 4,
-  area_lifts: { ridden: 3, total: 5 },
+  area_lifts: { ridden: 3, total: 5, new: 0 },
   runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [lift("Sunny Chair")], pistes: [piste("Old Run")] }],
   badges: [],
   season_pass: null,
@@ -71,6 +71,9 @@ function show(body: unknown, status = 200, path = "/days/7") {
 const heading = () => screen.findByRole("heading", { level: 1 });
 const text = () => document.body.textContent ?? "";
 const linkTo = (name: string) => screen.queryByRole("link", { name })?.getAttribute("href");
+/** The cells of what was new, above the boxes: "name" and colour or lift type */
+const newNames = () =>
+  [...(document.querySelector("h1")?.parentElement?.querySelector(":scope > ul")?.children ?? [])].map((cell) => cell.textContent);
 
 afterEach(() => {
   cleanup();
@@ -102,16 +105,38 @@ const busy = day({
     },
   ],
   badges: [{ name: "First Gondola", rarity: "gold" }],
+  area_lifts: { ridden: 4, total: 5, new: 2 },
   season_pass: "Fictive Pass",
   corrected: true,
 });
 
-test("the headline counts what was new and names one per count", async () => {
+test("the headline counts what was new, and the names stand below with colour or lift type", async () => {
   show(busy);
   expect((await heading()).textContent).toBe("3 new pistes, 2 new lifts");
-  expect(screen.getByText("Pistes: Panorama, Panorama, 12")).toBeDefined();
-  expect(screen.getByText(`Lifts: ${t("day.unnamedLift")}, Ridge Gondola`)).toBeDefined();
-  expect(screen.getByText("10 Jan 2026 · 09:00–15:30 · Fictive Peak · Fictive Far")).toBeDefined();
+  expect((await heading()).querySelector("mark")?.classList.contains("bg-new")).toBe(true);
+  expect(newNames()).toEqual(["Panoramablue", "Panoramared", "12Piste 12black", t("day.unnamedLift") + "chairlift", "Ridge Gondolachairlift"]);
+  expect(screen.getByText("4 of 5 lifts ridden, 2 new on this day")).toBeDefined();
+  expect(screen.getByText("10 Jan 2026 · 09:00–15:30")).toBeDefined();
+  expect(screen.getByText("Fictive Peak · Fictive Far")).toBeDefined();
+});
+
+/** The page in its order: what each part starts with */
+test("comes in the order of the design", async () => {
+  show(busy);
+  await heading();
+  const main = document.querySelector("main")!;
+  const at = (node: Element | null) => [...main.querySelectorAll("*")].indexOf(node!);
+  const order = [
+    at(main.querySelector("h1")),
+    at(main.querySelector("h1 ~ ul")),
+    at(main.querySelector("#area")),
+    at(main.querySelector(`[aria-label="${t("stat.title")}"]`)),
+    at(screen.getByTestId("map")),
+    at(main.querySelector("#badges")),
+    at(main.querySelector("#runs")),
+  ];
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+  expect(order).not.toContain(-1);
 });
 
 test("lists the runs in order with all markers, the badges and the pass", async () => {
@@ -119,12 +144,12 @@ test("lists the runs in order with all markers, the badges and the pass", async 
   await heading();
   const [first, second] = [...document.querySelectorAll("time")].map((time) => time.closest("li"));
   expect(first?.textContent).toBe(
-    `09:05${t("day.unnamedLift")}${t("day.new")}Panoramablue${t("day.new")}Panoramared${t("day.new")}`,
+    `09:05${t("day.unnamedLift")} ${t("day.new")}Panorama blue ${t("day.new")}Panorama red ${t("day.new")}`,
   );
   expect(second?.textContent).toBe(
-    `10:40Ridge Gondola${t("day.new")}12black${t("day.new")}Valleygreen${t("day.newSeason")}${t("day.unnamedPiste")}`,
+    `10:40Ridge Gondola ${t("day.new")}12Piste 12 black ${t("day.new")}Valley green ${t("day.newSeason")}${t("day.unnamedPiste")} freeride `,
   );
-  expect(screen.getByText("First Gondola").textContent).toBe("First Gondola Gold");
+  expect(screen.getByText("First Gondola").closest("li")?.textContent).toBe("First GondolaGold");
   expect(screen.getByText(t("day.pass", { name: "Fictive Pass" }))).toBeDefined();
   expect(screen.getByText(t("day.corrected"))).toBeDefined();
   expect(screen.getByText(t("day.osm"))).toBeDefined();
@@ -133,14 +158,16 @@ test("lists the runs in order with all markers, the badges and the pass", async 
 
 const run = (lifts: Run["lifts"], pistes: Run["pistes"] = []) => ({ started_at: "2026-01-10T08:05:00Z", lifts, pistes });
 
-test("nothing new: what was first this season, its names and what's left", async () => {
+test("nothing new: what was first this season, its names without yellow, and the boxes", async () => {
   const fresh = { is_new_season: true };
   const runs = [run([lift("Sunny Chair", fresh)], [piste("Old Run", fresh), piste("Valley", fresh)])];
   show(day({ runs, new_in_season: { lifts: 1, pistes: 2 } }));
   expect((await heading()).textContent).toBe("First this season: 2 pistes, 1 lift");
-  expect(screen.getByText("Pistes: Old Run, Valley")).toBeDefined();
-  expect(screen.getByText("Lifts: Sunny Chair")).toBeDefined();
-  expect(linkTo(t("day.whatsLeft", { area: "Fictive Peak" }))).toBe("/activities/skiarea/3/");
+  expect((await heading()).querySelector("mark")).toBeNull();
+  expect(newNames()).toEqual(["Old Run", "Valley", "Sunny Chairchairlift"]);
+  expect(document.querySelector("h1 ~ ul")?.innerHTML).not.toContain("ring-new");
+  expect(screen.getByText("3 of 5 lifts ridden")).toBeDefined();
+  expect(linkTo("See the 2 you have left")).toBe("/activities/skiarea/3/");
 });
 
 test.each([
@@ -150,8 +177,8 @@ test.each([
 ])("with nothing first the headline counts %s", async (_, runs, expected) => {
   show(day({ runs }));
   expect((await heading()).textContent).toBe(expected);
-  expect(screen.queryByText(/^(Pistes|Lifts):/)).toBeNull();
-  expect(linkTo(t("day.whatsLeft", { area: "Fictive Peak" }))).toBe("/activities/skiarea/3/");
+  expect(newNames()).toEqual([]);
+  expect(linkTo("See the 2 you have left")).toBe("/activities/skiarea/3/");
 });
 
 test.each([
@@ -168,30 +195,46 @@ test("says neither that nothing is new nor that a ride is inferred", async () =>
   expect(text()).not.toMatch(/nothing new|inferred|no gps/i);
 });
 
-/** [value, label] of each figure */
-const figures = () =>
-  [...(screen.queryByRole("region", { name: t("stat.title") })?.querySelectorAll("dl > div") ?? [])].map((figure) => [
-    figure.querySelector("dd")?.textContent,
-    figure.querySelector("dt")?.textContent,
-  ]);
+/** [value, label] of each figure: the large one first */
+const figures = () => {
+  const region = screen.queryByRole("region", { name: t("stat.title") });
+  const large = region?.querySelector("p");
+  return [
+    ...(large ? [[large.querySelector("strong")?.textContent, large.querySelector("span")?.textContent]] : []),
+    ...[...(region?.querySelectorAll("dl > div") ?? [])].map((figure) => [
+      figure.querySelector("dd")?.textContent,
+      figure.querySelector("dt")?.textContent,
+    ]),
+  ];
+};
 
-test("shows six figures", async () => {
+test("shows the descent large and four figures beside it", async () => {
   show(day());
   await heading();
   expect(figures()).toEqual([
-    ["4\u202f520 m", "Descent"],
+    ["4\u202f520", "metres down"],
     ["23.5 km", "Distance skied"],
     ["2.1 km", "Longest run"],
     ["2", "Lift rides"],
-    ["Day 4", "of the season"],
-    ["3 of 5", "Area lifts so far"],
+    ["4", "Day of the season"],
   ]);
 });
 
-test.each([null, 0])("leaves out figures that are %s", async (value) => {
+// The last: what rounds to zero
+test.each([null, 0, 0.4, 49])("leaves out figures that are %s", async (value) => {
   show(day({ descent: value, distance: value, longest_run: value, lift_rides: 0, area_lifts: null }));
   await heading();
-  expect(figures()).toEqual([["Day 4", "of the season"]]);
+  const rounded = value && value >= 0.5 ? [["49", "metres down"]] : [];
+  expect(figures()).toEqual([...rounded, ["4", "Day of the season"]]);
+});
+
+test("50 metres are a tenth of a kilometre", async () => {
+  show(day({ distance: 50, longest_run: 50 }));
+  await heading();
+  expect(figures().slice(1, 3)).toEqual([
+    ["0.1 km", "Distance skied"],
+    ["0.1 km", "Longest run"],
+  ]);
 });
 
 test("an uncovered day offers a mail with the date and the rounded start point only", async () => {
@@ -250,36 +293,29 @@ test("has no Strava link otherwise, and no speed, heart rate or calories", async
   expect(text()).not.toMatch(/km\/h|bpm|kcal|speed|heart|calorie/i);
 });
 
-test("shows the first few of many names", async () => {
-  const pistes = Array.from({ length: 26 }, (_, index) => piste(`Run ${index + 1}`, { is_new_ever: true }));
-  show(day({ new: { lifts: 0, pistes: 26 }, runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [], pistes }] }));
-  expect(await screen.findByText("Pistes: Run 1, Run 2, Run 3, Run 4, Run 5 and 21 more")).toBeDefined();
-  expect(screen.queryByText(/^Lifts:/)).toBeNull();
-});
+const newPistes = (count: number) =>
+  day({
+    new: { lifts: 0, pistes: count },
+    runs: [run([], Array.from({ length: count }, (_, index) => piste(`Run ${index + 1}`, { is_new_ever: true })))],
+  });
 
 test.each([
-  [6, "Pistes: Run 1, Run 2, Run 3, Run 4, Run 5, Run 6"],
-  [7, "Pistes: Run 1, Run 2, Run 3, Run 4, Run 5 and 2 more"],
-])("%i names around the limit", async (count, expected) => {
-  const pistes = Array.from({ length: count }, (_, index) => piste(`Run ${index + 1}`, { is_new_ever: true }));
-  show(day({ new: { lifts: 0, pistes: count }, runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [], pistes }] }));
-  expect(await screen.findByText(expected)).toBeDefined();
-});
-
-test.each([
-  ["novice", "bg-diff-easy", false],
-  ["easy", "bg-diff-intermediate", false],
-  ["intermediate", "bg-diff-advanced", false],
-  ["advanced", "bg-diff-expert", true],
-  ["expert", "bg-diff-expert", true],
-  ["freeride", "bg-border-strong", false],
-  [null, "bg-border-strong", false],
-])("a %s piste has a %s dot", async (difficulty, colour, onSign) => {
-  show(day({ runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [], pistes: [piste("Run", { difficulty })] }] }));
+  [6, ["Run 1", "Run 2", "Run 3", "Run 4", "Run 5", "Run 6"]],
+  [7, ["Run 1", "Run 2", "Run 3", "Run 4", "Run 5", "and 2 more"]],
+  [26, ["Run 1", "Run 2", "Run 3", "Run 4", "Run 5", "and 21 more"]],
+])("%i new names fill at most six cells", async (count, cells) => {
+  show(newPistes(count));
   await heading();
-  const sign = screen.getByText("Run").closest("li")?.querySelector("[aria-hidden]");
-  expect(sign?.firstElementChild?.classList.contains(colour)).toBe(true);
-  expect(sign?.classList.contains("dark:bg-text-primary")).toBe(onSign);
+  expect(newNames()).toEqual(cells);
+});
+
+test.each(["bronze", "silver", "gold", "platinum", "legendary"] as const)("a %s badge is a medal with the rarity in words", async (rarity) => {
+  show(day({ badges: [{ name: "Fictive Badge", rarity }] }));
+  await heading();
+  const item = screen.getByText("Fictive Badge").closest("li")!;
+  expect(item.textContent).toBe(`Fictive Badge${t(`rarity.${rarity}`)}`);
+  expect(item.querySelector("svg circle")?.classList.contains(`fill-rarity-${rarity}`)).toBe(true);
+  expect(item.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
 });
 
 test("the heading takes the focus and the document is named after the day", async () => {
