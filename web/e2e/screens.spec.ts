@@ -220,8 +220,10 @@ test("the map's credits are above the sheet and can be clicked", async ({ page }
   await expect(page.locator("[data-ready]")).toBeVisible();
   const credits = page.locator(".hero .maplibregl-ctrl-attrib");
   await expect(credits).toHaveClass(/maplibregl-compact-show/);
-  // Fails if the sheet lies over the button
-  await page.getByLabel("Toggle map credits").click({ timeout: 5000 });
+  // Near its lower edge: fails if the sheet lies over any of the button
+  const button = page.getByLabel("Toggle map credits");
+  const size = await button.boundingBox();
+  await button.click({ position: { x: size!.width / 2, y: size!.height - 2 }, timeout: 5000 });
   await expect(credits).not.toHaveClass(/maplibregl-compact-show/);
 });
 

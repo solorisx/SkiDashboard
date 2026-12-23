@@ -168,6 +168,8 @@ test.each(["/map", "/map-config"])("a failed %s request stays failed while it is
   onFail.mockReset();
   await refocus();
   await vi.waitFor(() => expect(answers).toHaveLength(1));
+  // The pending state reaches the screen a tick later
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(box()).toBeNull();
   expect(onFail).not.toHaveBeenCalledWith(false);
   await act(async () => answers[0]!(Response.json(answer)));
