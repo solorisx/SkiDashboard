@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 
 import { allAreasQuery, allTotalsQuery, type Area, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
@@ -64,7 +64,7 @@ function Row({ area, unvisited, search }: { area: Area; unvisited: string; searc
 function Group({ title, areas, search, unvisited = "" }: { title: string; areas: Area[]; search: string; unvisited?: string }) {
   return (
     <>
-      {title && <h2 className="pt-5 pb-2 font-semibold text-text-secondary">{title}</h2>}
+      {title && <h2 className="pt-5 pb-2 max-sm:pt-4 font-semibold text-text-secondary">{title}</h2>}
       <ul className={`rounded-xl border border-border bg-bg-card ${title ? "" : "mt-4"}`}>
         {areas.map((area) => (
           <Row key={area.id} area={area} unvisited={unvisited} search={search} />
@@ -101,6 +101,20 @@ function List({ areas, order, thisSeason, alone }: { areas: Area[]; order: Order
       )}
     </>
   );
+}
+
+/** How long the list waits for its totals before it shows without them. */
+const TOTALS_WAIT_MS = 1000;
+
+/** True once a wait for the same thing has lasted that long. */
+function useOverdue(what: string, waiting: boolean) {
+  const [overdue, setOverdue] = useState<string>();
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setOverdue(what), TOTALS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [what, waiting]);
+  return waiting && overdue === what;
 }
 
 /** The choice of season and pass an announcement belongs to. */
@@ -141,14 +155,18 @@ export function AreasPage() {
       { replace: true, preventScrollReset: true, state: name === "season" ? { switched: true } : replaced ? location.state : null },
     );
 
-  // The rows and totals of a period come as one: neither moves the other, and both are of the same period
+  // The rows and totals of a period come as one: neither moves the other, and both are of the same period. Totals
+  // that fail or take long don't hold the rows back
   const chosen = thisSeason ? season : all;
   const chosenTotals = thisSeason ? seasonTotals : allTotals;
-  const ready = Boolean(chosen.data) && chosenTotals.isFetched;
+  const unanswered = !chosenTotals.isFetched && chosenTotals.failureCount === 0;
+  const late = useOverdue(String(thisSeason), Boolean(chosen.data) && unanswered);
+  const waiting = unanswered && !late;
+  const ready = Boolean(chosen.data) && !waiting;
   // The other period's stand in only right after a switch, while the chosen one loads for the first time
-  const loading = !chosen.isFetched || (Boolean(chosen.data) && !chosenTotals.isFetched);
+  const loading = !chosen.isFetched || (Boolean(chosen.data) && waiting);
   const other = thisSeason ? all : season;
-  const borrow = !ready && justSwitched && loading && Boolean(other.data) && (thisSeason ? allTotals : seasonTotals).isFetched;
+  const borrow = !ready && justSwitched && loading && Boolean(other.data);
   const shownSeason = borrow ? !thisSeason : thisSeason;
   const areas = borrow ? other.data : ready ? chosen.data : undefined;
   const totals = shownSeason ? seasonTotals : allTotals;
@@ -160,7 +178,8 @@ export function AreasPage() {
   const shown = chosenPass === null ? areas : areas?.filter((area) => onPass.has(area.id));
 
   let count = "";
-  if (ready && shown && wanted === choiceKey(thisSeason, pass)) {
+  // With a pass chosen, only its totals say which areas to count
+  if (ready && shown && wanted === choiceKey(thisSeason, pass) && (pass === null || chosenTotals.isFetched)) {
     count =
       chosenPass === null
         ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", shown.length)
@@ -181,7 +200,8 @@ export function AreasPage() {
         <Loading />
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* On a phone in one row, where they fit: the list should start high up */}
+          <div className="flex flex-wrap items-center justify-between gap-3 max-sm:gap-2">
             {!limited && (
               <SeasonSwitch
                 thisSeason={asked}
@@ -191,12 +211,12 @@ export function AreasPage() {
                 }}
               />
             )}
-            <label className="flex max-w-full flex-wrap items-center gap-2 text-sm text-text-muted">
-              {t("areas.order")}
+            <label className="flex max-w-full items-center justify-end gap-2 text-sm text-text-muted max-sm:flex-1">
+              <span className="max-sm:sr-only">{t("areas.order")}</span>
               <select
                 value={order}
                 onChange={(event) => choose("sort", event.target.value === "recent" ? "" : event.target.value)}
-                className="min-h-11 rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                className="min-h-11 rounded-lg border border-border-strong bg-bg-card px-2 max-sm:w-full max-sm:min-w-[min(8.5rem,100%)] font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
               >
                 {Object.entries(ORDERS).map(([value, { label }]) => (
                   <option key={value} value={value}>

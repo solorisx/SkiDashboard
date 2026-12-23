@@ -122,7 +122,7 @@ const passTotals = {
   pistes: { ridden: 312, total: 1630 },
   passes: [
     {
-      name: "Fictive Glacier and Far Side Panorama Season Pass",
+      name: "Fictive Glacier and Far Side Panorama Winter Card",
       area_ids: manyAreas.filter((area) => area.id % 3 === 0).map((area) => area.id),
       lifts: { ridden: 61, total: 214 },
       pistes: { ridden: 140, total: 610 },
@@ -201,7 +201,7 @@ const SCREENS: Screen[] = [
   {
     name: "areas-pass",
     path: "/app/areas?pass=Fictive+Peak",
-    ready: "Show all areas",
+    ready: "Areas on this pass",
     mock: { url: "**/api/v1/areas*", json: manyAreas },
     totals: passTotals,
   },
@@ -690,6 +690,54 @@ test.describe("navigation", () => {
     await page.goto("/app/areas?pass=Nobody");
     await expect(rows).toHaveCount(all);
     await expect(card).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("on a small phone, three passes leave the first area in view, and a tap changes the list there", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const three = [...passTotals.passes, { name: "Fictive Far", area_ids: [2], lifts: { ridden: 6, total: 9 }, pistes: { ridden: 12, total: 30 } }];
+    await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+    await page.route(TOTALS, (route) => route.fulfill({ json: { ...passTotals, passes: three } }));
+    await page.goto("/app/areas");
+    await expect(page.getByRole("button", { name: /^Fictive Far/ })).toBeVisible();
+    const first = page.locator("main li a").first();
+    const inView = async () => {
+      // The first row down to its bar is above the navigation, without a scroll
+      const bar = await box(page, "main li a [data-bar]");
+      expect(bar.y + bar.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+    };
+    await inView();
+    const before = await first.textContent();
+    await page.getByRole("button", { name: /^Fictive Far/ }).tap();
+    await expect(page.locator("main li a")).toHaveCount(1);
+    expect(await first.textContent()).not.toBe(before);
+    await inView();
+    // Each sentence of the totals and each name of a pass takes one line
+    for (const selector of ["main [data-totals] h2", "main [data-totals] h2 + div", "main [data-name] >> nth=0", "main [data-name] >> nth=1"]) {
+      const lines = await page
+        .locator(selector)
+        .first()
+        .evaluate((at) => at.getBoundingClientRect().height / parseFloat(getComputedStyle(at).lineHeight));
+      expect(Math.round(lines), selector).toBe(1);
+    }
+  });
+
+  test("totals that can't be refreshed move nothing", async ({ page }) => {
+    let failing = false;
+    await page.route(TOTALS, (route) => (failing ? route.fulfill({ status: 400, json: {} }) : route.fallback()));
+    for (const width of [320, 360]) {
+      failing = false;
+      await page.setViewportSize({ width, height: 640 });
+      await page.goto("/app/areas");
+      await expect(page.locator("main li a").first()).toBeVisible();
+      const places = async () => [await box(page, "main [data-totals]"), await box(page, "main li a")];
+      const before = await places();
+      failing = true;
+      // As on coming back to the tab
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByText("Couldn't update.")).toBeVisible();
+      expect(await places()).toEqual(before);
+      expect((await page.getByRole("button", { name: "Try again" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
   });
 
   test("the season switch is as high as the order select", async ({ page }) => {

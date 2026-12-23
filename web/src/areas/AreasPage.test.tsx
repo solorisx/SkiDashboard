@@ -403,15 +403,17 @@ const TOTALS = totalsOf({ lifts: figures(2, 9), pistes: figures(3, 1210), passes
 const whole = () => Response.json(TOTALS);
 const sentence = () => document.querySelector("[data-totals]")?.textContent;
 const card = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) }) as HTMLButtonElement;
-const cards = () => [...document.querySelectorAll("button[aria-pressed]")].slice(2).map((e) => e.querySelector("span span")!.textContent);
+const cards = () => [...document.querySelectorAll("button[aria-pressed] [data-name]")].map((e) => e.textContent);
 const status = () => document.querySelector("[data-count]")!.textContent;
 
 test("above the list: what is ridden altogether, and a card per pass with a covered area", async () => {
   show(list(...ROWS), "/areas", 0, whole);
   await rowOf("Able");
-  expect(sentence()).toBe("2 lifts and 3 pistes riddenAll time · of 9 lifts and 1210 pistes in your areas");
+  expect(sentence()).toBe("2 lifts and 3 pistes riddenof 9 lifts and 1210 pistes");
   expect(cards()).toEqual(["Fictive Pass", "Other Pass"]);
-  expect(card("Fictive Pass").textContent).toBe("Fictive Pass1 of 4 lifts · 2 of 8 pistesShow its areas only");
+  // The mark of a chosen card is drawn only then, and not read
+  expect(card("Fictive Pass").textContent).toBe("Fictive Pass1 of 4 lifts · 2 of 8 pistes");
+  expect(card("Fictive Pass").title).toBe("Fictive Pass");
   expect(parseFloat(card("Fictive Pass").querySelector<HTMLElement>("[data-bar] > span")!.style.width)).toBeCloseTo(25, 2);
   expect(pressed()).toEqual([t("areas.allTime")]);
 });
@@ -423,7 +425,7 @@ test.each([
 ])("the totals of %o lifts and %o pistes", async (lifts, pistes, said, of) => {
   show(list(...ROWS), "/areas", 0, () => Response.json(totalsOf({ lifts, pistes })));
   await rowOf("Able");
-  expect(sentence()).toBe(`${said}All time · ${of} in your areas`);
+  expect(sentence()).toBe(`${said}${of}`);
 });
 
 test("with nothing mapped there are no totals, and without a pass no cards", async () => {
@@ -502,7 +504,7 @@ test("under this season the totals, the cards and the announcement are of the se
   // Only the shown period is asked for
   expect(askedTotals).toEqual([""]);
   fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
-  await vi.waitFor(() => expect(sentence()).toBe("1 lift riddenThis season · of 4 lifts in your areas"));
+  await vi.waitFor(() => expect(sentence()).toBe("1 lift riddenof 4 lifts this season"));
   expect(askedTotals).toEqual(["", "2025-2026"]);
   // The season has no such pass: all are shown, and said so
   expect(names()).toHaveLength(3);
@@ -520,15 +522,15 @@ test("the rows of a period come only with its totals", async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   // The season's rows are there, its totals aren't: all time stays, under its own name
   expect(names()).toEqual(["All row"]);
-  expect(sentence()).toContain("All time ·");
+  expect(sentence()).not.toContain("this season");
   expect(status()).toBe("");
   release(byPeriod("2025-2026"));
   await rowOf("Season row");
-  expect(sentence()).toContain("This season ·");
+  expect(sentence()).toContain("this season");
   expect(status()).toBe("1 area this season");
 });
 
-test("on a load the list waits for the totals", async () => {
+test("on a load the list waits a moment for the totals", async () => {
   const { promise, release } = held();
   const { asked } = show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, () => promise);
   await vi.waitFor(() => expect(asked).toEqual([""]));
@@ -568,6 +570,9 @@ test("totals that can't be refreshed say so under the old ones", async () => {
   failing = true;
   await act(() => client.refetchQueries());
   expect(await screen.findByText(t("totals.stale"))).toBeDefined();
+  // In the room of the second line, which stays there unseen: nothing moves
+  expect(screen.getByText("of 9 lifts and 1210 pistes").className).toBe("invisible");
+  expect(screen.getByText(t("totals.stale")).parentElement).toBe(screen.getByText("of 9 lifts and 1210 pistes").parentElement);
   expect(sentence()).toContain("2 lifts and 3 pistes ridden");
   expect(cards()).toHaveLength(2);
   failing = false;
@@ -590,7 +595,7 @@ test("a plan without all time gets the totals of the season", async () => {
     (season) => (season ? Response.json(seasonTotals) : planLimit()),
   );
   await rowOf("Able");
-  expect(sentence()).toContain("This season ·");
+  expect(sentence()).toContain("this season");
   expect(askedTotals).toContain("2025-2026");
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -601,4 +606,56 @@ test("under the cards one group of rows has a heading, so that it isn't taken fo
   expect(headings()).toEqual([t("areas.yours")]);
   fireEvent.click(card("Fictive Pass"));
   await vi.waitFor(() => expect(headings()).toEqual([t("areas.onThisPass")]));
+});
+
+/** Every text the announcement had. */
+const announced = () => {
+  const texts: string[] = [];
+  const element = document.querySelector("[data-count]")!;
+  new MutationObserver(() => texts.push(element.textContent ?? "")).observe(element, { childList: true, characterData: true, subtree: true });
+  return texts;
+};
+const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+test("totals that take long don't hold the list back: it shows after a second, the wait above it", async () => {
+  const { promise, release } = held();
+  show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, () => promise);
+  await wait(500);
+  expect(names()).toEqual([]);
+  await vi.waitFor(() => expect(names()).toHaveLength(3), { timeout: 1500 });
+  expect(screen.getByText(t("app.loading"))).toBeDefined();
+  release(whole());
+  await vi.waitFor(() => expect(names()).toEqual(["Able", "Charlie"]));
+  expect(screen.queryByText(t("app.loading"))).toBeNull();
+});
+
+test("after the first failed attempt the list shows, while the totals are tried again", async () => {
+  const { askedTotals } = show(list(...ROWS), "/areas", 0, () => Response.json({}, { status: 500 }));
+  // Well before the second that a slow answer is waited for
+  await vi.waitFor(() => expect(names()).toHaveLength(3), { timeout: 700 });
+  expect(askedTotals).toHaveLength(1);
+  expect(screen.getByText(t("app.loading"))).toBeDefined();
+});
+
+test("with a pass chosen, a season whose totals take long is announced once, when they are there", async () => {
+  const { promise, release } = held();
+  show((season) => Response.json(season ? ROWS.slice(1) : ROWS), "/areas?pass=Other+Pass", 0, (season) => (season ? promise : whole()));
+  await rowOf("Bravo");
+  const texts = announced();
+  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  await vi.waitFor(() => expect(names()).toEqual(["Bravo", "Charlie"]), { timeout: 1500 });
+  await wait(20);
+  expect(status()).toBe("");
+  release(Response.json(totalsOf({ passes: [pass("Other Pass", [2])] })));
+  await vi.waitFor(() => expect(status()).toBe("1 area on Other Pass this season"));
+  expect(texts.filter(Boolean)).toEqual(["1 area on Other Pass this season"]);
+});
+
+test("a switch before the first totals are there keeps the rows that were shown", async () => {
+  const { promise } = held();
+  show((season) => (season ? held().promise : Response.json(ROWS)), "/areas", 0, () => promise);
+  await vi.waitFor(() => expect(names()).toHaveLength(3), { timeout: 1500 });
+  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  await wait(20);
+  expect(names()).toHaveLength(3);
 });
