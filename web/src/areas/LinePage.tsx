@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import { Link, useParams } from "react-router";
 
 import { allRiddenQuery, type AreaMap, areaMapQuery, type Ridden, seasonRiddenQuery } from "../api/areas";
@@ -31,8 +31,9 @@ function findLine(map: AreaMap, ridden: Ridden, kind: Kind, id: number) {
 /** The sign of the list, large. */
 function Sign({ line, scheme }: { line: Line; scheme: ReturnType<typeof schemeAt> }) {
   return (
-    <span className="grid size-16 shrink-0 place-items-center">
-      <span className="flex scale-200">
+    // Smaller on a narrow phone: beside it, a long word of a name needs the room
+    <span className="grid size-12 shrink-0 place-items-center sm:size-16">
+      <span className="flex scale-150 sm:scale-200">
         {"lift" in line ? <LiftSign lift={line.lift} size="md" /> : <PisteSign piste={line.piste} scheme={scheme} size="md" />}
       </span>
     </span>
@@ -44,6 +45,17 @@ function subtitle(line: Line, scheme: ReturnType<typeof schemeAt>) {
   if ("lift" in line) return liftType(line.lift).text;
   const { text } = gradeOf(line.piste.difficulty, scheme);
   return beside(text ? t("line.grade", { grade: text }) : t("area.noGrade"), line.piste);
+}
+
+/** The sentence, which wraps after its "·" rather than inside a part. */
+function Parts({ text }: { text: string }) {
+  const parts = text.split(" · ");
+  return parts.map((part, i) => (
+    <Fragment key={part}>
+      {i > 0 && " "}
+      <span className="inline-block">{i < parts.length - 1 ? `${part} ·` : part}</span>
+    </Fragment>
+  ));
 }
 
 function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number }) {
@@ -112,10 +124,10 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
       {/* The Day page counts all time: without this the numbers here would seem wrong */}
       {limited && <p className="pb-3 text-sm text-text-muted">{t("area.planLimit")}</p>}
       <div className="rounded-xl border border-border bg-bg-card">
-        <div className="flex items-center gap-4 p-4">
+        <div className="flex items-center gap-3 p-4 sm:gap-4">
           <Sign line={line} scheme={scheme} />
           <div className="min-w-0">
-            <Heading title={name} className="text-2xl leading-tight font-extrabold tracking-tight">
+            <Heading title={name} className="text-xl leading-tight font-extrabold tracking-tight hyphens-auto sm:text-2xl">
               {name}
             </Heading>
             <p className="text-text-muted first-letter:uppercase">{subtitle(line, scheme)}</p>
@@ -133,8 +145,8 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
                 data-box={ready.count ? "ridden" : "left"}
                 className={`size-7 shrink-0 rounded-sm ${ready.count ? "bg-text-primary" : "border border-text-faint"}`}
               />
-              <p data-figures className="text-lg leading-snug font-semibold tabular-nums">
-                {sentence(ready)}
+              <p data-figures className="leading-snug font-semibold tabular-nums sm:text-lg">
+                <Parts text={sentence(ready)} />
               </p>
             </>
           ) : error ? (
@@ -146,7 +158,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
       </div>
       {ready && ready.count > 0 && <DayList query={days} />}
       {ready && !ready.count && (
-        <Link className={`${action} mt-4`} to={areaPath}>
+        <Link className={`${action} mt-4 py-2`} to={areaPath}>
           {t("day.whatsLeft", { area })}
         </Link>
       )}
