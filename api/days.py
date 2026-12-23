@@ -163,10 +163,27 @@ class _Rows:
         return [_row(activity, rides[activity.pk].values()) for activity in activities]
 
 
+def _piste_rides(scope, piste_id):
+    """The user's counted rides on any way of the whole piste that the way ``piste_id`` is part of."""
+    # An id outside the column's range is none, and the raw query of the parts would fail on it
+    ways = days._whole_pistes([piste_id] if 0 < piste_id < 2**63 else [])
+    return (
+        scope.mine(PisteRide)
+        .filter(piste__in=list(ways), piste__piste_type="downhill", piste__length__gt=days.MIN_COUNTED_PISTE_M)
+        .exclude(piste__piste_difficulty="freeride")
+        .exclude(piste__piste_grooming="backcountry")
+    )
+
+
 @router.get("/days", response=list[DayRow])
 @paged
-def list_days(request, season: str = "", area_id: int | None = None):
-    """Newest first. Without premium features only the current season is listed."""
+def list_days(
+    request, season: str = "", area_id: int | None = None, lift_id: int | None = None, piste_id: int | None = None
+):
+    """Newest first. Without premium features only the current season is listed.
+
+    ``lift_id``: the days with a ride on the lift. ``piste_id``: the days with a counted ride on any way of the piste.
+    """
     activities = _activities(request).only(*LIST_FIELDS).order_by("-start_time", "-id")
     if not season and not is_premium_user(request.user):
         season = get_current_season_label(request.user)
@@ -174,6 +191,12 @@ def list_days(request, season: str = "", area_id: int | None = None):
         activities = activities.filter(start_time__range=request.scope.season(season))
     if area_id is not None:
         activities = activities.filter(ski_area=area_id)
+    # Subqueries, not joins: a day with several rides is one row
+    if lift_id is not None:
+        rides = request.scope.mine(LiftRide).filter(aerialway=lift_id)
+        activities = activities.filter(pk__in=rides.values("lap__activity"))
+    if piste_id is not None:
+        activities = activities.filter(pk__in=_piste_rides(request.scope, piste_id).values("lap__activity"))
     return _Rows(request, activities)
 
 

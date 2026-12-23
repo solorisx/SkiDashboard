@@ -25,7 +25,14 @@ const UNREACHABLE =
 const FRAME = /^(?:\s+at (?:async )?(?:.*\()?|[^@\n]*@)(\S+):(\d+):(\d+)\)?$/;
 const PER_PAGE = 2;
 // The paths of routes.tsx that the API knows; a new route goes into api/client_errors.py too
-const PATTERNS: Record<string, Report["route"]> = { "days/:id": "/days/:id", areas: "/areas", "areas/:id": "/areas/:id", more: "/more" };
+const PATTERNS: Record<string, Report["route"]> = {
+  "days/:id": "/days/:id",
+  areas: "/areas",
+  "areas/:id": "/areas/:id",
+  "areas/:id/lifts/:line": "/areas/:id/lifts/:line",
+  "areas/:id/pistes/:line": "/areas/:id/pistes/:line",
+  more: "/more",
+};
 
 const sent = new Set<string>();
 
