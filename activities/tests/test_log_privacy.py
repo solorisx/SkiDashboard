@@ -347,6 +347,7 @@ class LogPrivacyTests(TestCase):
             self.assertNotIn(USERNAME, str(raised.exception))
 
     def test_delete_task_success(self):
+        make_activity(self.user, timezone.now(), 42)
         with mock.patch("activities.tasks.load_activity", side_effect=ObjectNotFound("gone")):
             with self.assertLogs("activities.tasks", "DEBUG") as logs:
                 delete_strava_activity_task.apply(args=(self.user.id, 42), throw=True)

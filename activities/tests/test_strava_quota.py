@@ -17,6 +17,7 @@ from stravalib.exc import Fault
 
 from activities import strava_quota
 from activities.models import StravaSyncSettings
+from activities.tests.helpers import make_activity
 from activities.strava_quota import USAGE_CACHE_KEY, RecordingRateLimiter
 from core.models import UserProfile
 from activities.tasks import (
@@ -272,9 +273,11 @@ class StravaClientTests(TestCase):
         self.assertIsInstance(strava_interface._client().protocol.rate_limiter, RecordingRateLimiter)
 
 
+BACKSTOP_USER_ID = 1_000_001  # the delete check only runs for a user who holds the activity
+
 COVERED = [
     (sync_strava_activity_task, (1, 2), {"user_id": 1, "activity_id": 2, "update": False}),
-    (delete_strava_activity_task, (1, 2), {"user_id": 1, "activity_id": 2}),
+    (delete_strava_activity_task, (BACKSTOP_USER_ID, 3), {"user_id": BACKSTOP_USER_ID, "activity_id": 3}),
     (parse_strava_activities_task, (1,), {"user_id": 1, "all": False, "update": False}),
     (drain_strava_sync_task, (1, [5, 6]), {"user_id": 1, "activity_ids": [5, 6], "update": False}),
     (update_strava_description_task, (7,), {"activity_id": 7}),
@@ -304,6 +307,8 @@ class TaskBackstopTests(QuotaTestMixin, TestCase):
         for patch in patches.values():
             self.addCleanup(patch.stop)
         self.api["load_activity"].return_value = SimpleNamespace(type="AlpineSki")
+        self.holder = User.objects.create_user(id=BACKSTOP_USER_ID, username="holder", password="x")
+        make_activity(self.holder, timezone.now(), 3)
 
     def assert_no_strava_calls(self):
         for name, mocked in self.api.items():
@@ -346,11 +351,11 @@ class TaskBackstopTests(QuotaTestMixin, TestCase):
         self.api["sync"].side_effect = fault
         self.api["load_activity"].side_effect = fault
         self.api["load_activities"].side_effect = fault
-        user = User.objects.create_user(username="skier", email="s@example.com", password="x")
+        user = self.holder
         UserProfile.objects.get_or_create(user=user)
         for task, args in (
             (sync_strava_activity_task, (user.id, 2)),
-            (delete_strava_activity_task, (user.id, 2)),
+            (delete_strava_activity_task, (user.id, 3)),
             (parse_strava_activities_task, (user.id,)),
         ):
             with self.subTest(task=task.name):
