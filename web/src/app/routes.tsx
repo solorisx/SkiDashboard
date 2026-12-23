@@ -5,6 +5,7 @@ import { LinePage } from "../areas/LinePage";
 import { AreasPage } from "../areas/AreasPage";
 import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
+import { NextPage } from "../next/NextPage";
 import { App } from "./App";
 import { MorePage } from "./MorePage";
 import { NotFoundPage } from "./NotFoundPage";
@@ -19,6 +20,7 @@ export const routes: RouteObject[] = [
       { path: "areas/:id", element: <AreaPage /> },
       { path: "areas/:id/lifts/:line", element: <LinePage kind="lift" /> },
       { path: "areas/:id/pistes/:line", element: <LinePage kind="piste" /> },
+      { path: "next", element: <NextPage /> },
       { path: "more", element: <MorePage /> },
       { path: "*", element: <NotFoundPage /> },
     ],

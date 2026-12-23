@@ -37,7 +37,15 @@ class ClientErrorIn(Schema):
     ]
     # The patterns of web/src/app/routes.tsx
     route: Literal[
-        "/", "/days/:id", "/areas", "/areas/:id", "/areas/:id/lifts/:line", "/areas/:id/pistes/:line", "/more", "*"
+        "/",
+        "/days/:id",
+        "/areas",
+        "/areas/:id",
+        "/areas/:id/lifts/:line",
+        "/areas/:id/pistes/:line",
+        "/next",
+        "/more",
+        "*",
     ]
     # No "/": the name cannot leave the asset folder
     asset: str = Field(max_length=100, pattern=r"^[A-Za-z0-9_.-]+\.m?js$")

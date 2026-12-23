@@ -184,6 +184,7 @@
               "/areas/:id",
               "/areas/:id/lifts/:line",
               "/areas/:id/pistes/:line",
+              "/next",
               "/more",
               "*"
             ],
