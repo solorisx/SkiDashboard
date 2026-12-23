@@ -46,6 +46,10 @@ const day = (change: Partial<Day> = {}): Day => ({
   other_areas: [],
   new_in_season: { lifts: 0, pistes: 0 },
   descent: 4520,
+  distance: 23_460,
+  longest_run: 2140,
+  season_day: 4,
+  area_lifts: { ridden: 3, total: 5 },
   runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [lift("Sunny Chair")], pistes: [piste("Old Run")] }],
   badges: [],
   season_pass: null,
@@ -107,8 +111,7 @@ test("the headline counts what was new and names one per count", async () => {
   expect((await heading()).textContent).toBe("3 new pistes, 2 new lifts");
   expect(screen.getByText("Pistes: Panorama, Panorama, 12")).toBeDefined();
   expect(screen.getByText(`Lifts: ${t("day.unnamedLift")}, Ridge Gondola`)).toBeDefined();
-  expect(screen.getByText("10 Jan 2026 · Fictive Peak · Fictive Far")).toBeDefined();
-  expect(screen.getByText("09:00–15:30 · 2 lift rides · 4 520 m down")).toBeDefined();
+  expect(screen.getByText("10 Jan 2026 · 09:00–15:30 · Fictive Peak · Fictive Far")).toBeDefined();
 });
 
 test("lists the runs in order with all markers, the badges and the pass", async () => {
@@ -116,7 +119,7 @@ test("lists the runs in order with all markers, the badges and the pass", async 
   await heading();
   const [first, second] = [...document.querySelectorAll("time")].map((time) => time.closest("li"));
   expect(first?.textContent).toBe(
-    `09:05${t("day.unnamedLift")}${t("day.new")}${t("day.notRecorded")}Panoramablue${t("day.new")}Panoramared${t("day.new")}`,
+    `09:05${t("day.unnamedLift")}${t("day.new")}Panoramablue${t("day.new")}Panoramared${t("day.new")}`,
   );
   expect(second?.textContent).toBe(
     `10:40Ridge Gondola${t("day.new")}12black${t("day.new")}Valleygreen${t("day.newSeason")}${t("day.unnamedPiste")}`,
@@ -128,13 +131,67 @@ test("lists the runs in order with all markers, the badges and the pass", async 
   expect(linkTo(t("day.correct"))).toBe("/activities/7/");
 });
 
-test("nothing new: what was first this season and what's left", async () => {
-  const runs = [{ started_at: "2026-01-10T08:05:00Z", lifts: [lift("Sunny Chair", { is_new_season: true })], pistes: [] }];
-  show(day({ runs, new_in_season: { lifts: 1, pistes: 0 } }));
-  expect((await heading()).textContent).toBe(t("day.nothingNew"));
-  expect(screen.getByText(t("day.seasonFirsts"))).toBeDefined();
+const run = (lifts: Run["lifts"], pistes: Run["pistes"] = []) => ({ started_at: "2026-01-10T08:05:00Z", lifts, pistes });
+
+test("nothing new: what was first this season, its names and what's left", async () => {
+  const fresh = { is_new_season: true };
+  const runs = [run([lift("Sunny Chair", fresh)], [piste("Old Run", fresh), piste("Valley", fresh)])];
+  show(day({ runs, new_in_season: { lifts: 1, pistes: 2 } }));
+  expect((await heading()).textContent).toBe("First this season: 2 pistes, 1 lift");
+  expect(screen.getByText("Pistes: Old Run, Valley")).toBeDefined();
   expect(screen.getByText("Lifts: Sunny Chair")).toBeDefined();
   expect(linkTo(t("day.whatsLeft", { area: "Fictive Peak" }))).toBe("/activities/skiarea/3/");
+});
+
+test.each([
+  ["runs and lifts", [run([lift("A")]), run([lift("B", { lift_id: 2 })]), run([lift("A")])], "3 runs, 2 lifts"],
+  ["one of each", [run([lift("A")])], "1 run, 1 lift"],
+  ["runs without lifts", [run([], [piste("P")]), run([], [piste("P")])], "2 runs"],
+])("with nothing first the headline counts %s", async (_, runs, expected) => {
+  show(day({ runs }));
+  expect((await heading()).textContent).toBe(expected);
+  expect(screen.queryByText(/^(Pistes|Lifts):/)).toBeNull();
+  expect(linkTo(t("day.whatsLeft", { area: "Fictive Peak" }))).toBe("/activities/skiarea/3/");
+});
+
+test.each([
+  [{ lifts: 0, pistes: 1 }, "First this season: 1 piste"],
+  [{ lifts: 2, pistes: 0 }, "First this season: 2 lifts"],
+])("%o was first this season", async (new_in_season, expected) => {
+  show(day({ new_in_season }));
+  expect((await heading()).textContent).toBe(expected);
+});
+
+test("says neither that nothing is new nor that a ride is inferred", async () => {
+  show(day({ runs: [run([lift("Sunny Chair", { recorded: false })])] }));
+  await heading();
+  expect(text()).not.toMatch(/nothing new|inferred|no gps/i);
+});
+
+/** [value, label] of each figure */
+const figures = () =>
+  [...(screen.queryByRole("region", { name: t("stat.title") })?.querySelectorAll("dl > div") ?? [])].map((figure) => [
+    figure.querySelector("dd")?.textContent,
+    figure.querySelector("dt")?.textContent,
+  ]);
+
+test("shows six figures", async () => {
+  show(day());
+  await heading();
+  expect(figures()).toEqual([
+    ["4\u202f520 m", "Descent"],
+    ["23.5 km", "Distance skied"],
+    ["2.1 km", "Longest run"],
+    ["2", "Lift rides"],
+    ["Day 4", "of the season"],
+    ["3 of 5", "Area lifts so far"],
+  ]);
+});
+
+test.each([null, 0])("leaves out figures that are %s", async (value) => {
+  show(day({ descent: value, distance: value, longest_run: value, lift_rides: 0, area_lifts: null }));
+  await heading();
+  expect(figures()).toEqual([["Day 4", "of the season"]]);
 });
 
 test("an uncovered day offers a mail with the date and the rounded start point only", async () => {
@@ -158,6 +215,7 @@ test("a day still being analysed says so", async () => {
   show(day({ processed: false, lift_rides: 0, runs: [], descent: null }));
   expect((await heading()).textContent).toBe(t("day.processing"));
   expect(screen.queryByTestId("map")).toBeNull();
+  expect(figures()).toEqual([]);
 });
 
 test.each([
@@ -269,7 +327,7 @@ test("asks again while a visible day is being analysed, and stops when it is don
   expect(fetch).toHaveBeenCalledTimes(1);
   focusManager.setFocused(true);
   await wait(3 * POLL_MS);
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(t("day.nothingNew"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("1 run, 1 lift");
   const calls = fetch.mock.calls.length;
   await wait(3 * POLL_MS);
   expect(fetch).toHaveBeenCalledTimes(calls);

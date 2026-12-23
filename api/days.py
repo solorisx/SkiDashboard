@@ -16,13 +16,23 @@ from cost.models import SeasonPass
 from osm import area_map as area_maps
 from osm.models import SkiArea
 
+from .areas import Completeness
 from .base import ScopedRouter
 from .schemas import Instant, Metres, paged
 
 router = ScopedRouter()
 
 # What a row of the list reads
-LIST_FIELDS = ("id", "user_id", "start_time", "timezone", "ski_area__id", "ski_area__name", "processed_on")
+LIST_FIELDS = (
+    "id",
+    "user_id",
+    "start_time",
+    "timezone",
+    "ski_area__id",
+    "ski_area__name",
+    "processed_on",
+    "total_descent",
+)
 
 
 class NamedArea(Schema):
@@ -42,6 +52,7 @@ class DayRow(Schema):
     area: NamedArea | None
     processed: bool
     lift_rides: int
+    descent: Metres | None
     new: NewCounts
 
 
@@ -85,7 +96,10 @@ class DayOut(DayRow):
     ended_at: Instant
     other_areas: list[NamedArea]
     new_in_season: NewCounts
-    descent: Metres | None
+    distance: Metres | None
+    longest_run: Metres | None
+    season_day: int
+    area_lifts: Completeness | None
     runs: list[RunOut]
     badges: list[BadgeOut]
     season_pass: str | None
@@ -114,6 +128,7 @@ def _row(activity, laps):
         "area": {"id": area.pk, "name": area.name} if area else None,
         "processed": activity.processed_on is not None,
         "lift_rides": sum(len(lap["lifts"]) for lap in laps),
+        "descent": activity.total_descent,
         "new": days.new_counts(laps),
     }
 
@@ -175,14 +190,8 @@ def _other_areas(scope, activity):
     return list(scope.shared(SkiArea).filter(pk__in=[pk for pk in found if pk]).order_by("name").values("id", "name"))
 
 
-def _runs(scope, activity, rides):
+def _runs(activity, laps, rides):
     """The laps with rides, in order."""
-    laps = list(
-        scope.mine(Lap)
-        .filter(activity=activity)
-        .order_by("lap_index")
-        .values("id", "start_time", "start_index_stream", "end_index_stream")
-    )
     lift_ids = {lap_id: [lift["lift_id"] for lift in lap["lifts"]] for lap_id, lap in rides.items()}
     unrecorded = days.unrecorded_lifts(activity, laps, lift_ids)
     runs = []
@@ -209,7 +218,16 @@ def _season_pass_name(scope, activity):
 def get_day(request, day_id: int):
     activity = _day(request, day_id)
     scope = request.scope
-    rides = days.day_rides(scope, request.user, [activity.pk], days.season_of(activity)[1])[activity.pk]
+    bounds = days.season_of(activity)[1]
+    rides = days.day_rides(scope, request.user, [activity.pk], bounds)[activity.pk]
+    laps = list(
+        scope.mine(Lap)
+        .filter(activity=activity)
+        .order_by("lap_index")
+        .values("id", "start_time", "start_index_stream", "end_index_stream", "total_distance")
+    )
+    # Areas show all time, which a limited plan doesn't include
+    area = activity.ski_area_id if is_premium_user(request.user) else None
     badges = sorted(
         (row.badge for row in scope.mine(ActivityBadge).filter(activity=activity).select_related("badge")),
         key=lambda badge: (-badge.rarity_order, badge.name),
@@ -224,8 +242,12 @@ def get_day(request, day_id: int):
         "ended_at": activity.start_time + activity.total_elapsed_time,
         "other_areas": _other_areas(scope, activity),
         "new_in_season": days.new_counts(rides.values(), "is_new_season"),
-        "descent": activity.total_descent,
-        "runs": _runs(scope, activity, rides),
+        # Activity.total_distance of days imported before 2.0 includes the lifts
+        "distance": sum(lap["total_distance"] for lap in laps) if laps else None,
+        "longest_run": max((lap["total_distance"] for lap in laps if lap["id"] in rides), default=None),
+        "season_day": days.season_day(scope, activity, bounds),
+        "area_lifts": days.area_lifts(scope, request.user, area) if area else None,
+        "runs": _runs(activity, laps, rides),
         "badges": badges,
         "season_pass": _season_pass_name(scope, activity),
         "corrected": activity.manually_modified,

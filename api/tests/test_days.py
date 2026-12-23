@@ -11,14 +11,14 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from activities.activity_parser import process_track
-from activities.models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
+from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide
 from activities.tests.regression import resort, tracks
 from core.models import UserProfile
 from core.premium import get_current_season_label, grant_premium
 from cost.models import SeasonPass
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
 
-from .support import make_activity, make_lap
+from .support import make_activity, make_area, make_lap
 
 
 class DaysTestCase(TestCase):
@@ -112,7 +112,7 @@ class ParsedDays(DaysTestCase):
 
         row = self.get("/days")["items"][0]
         self.assertEqual(row, {key: data[key] for key in row})
-        self.assertEqual(set(row), {"id", "date", "season", "area", "processed", "lift_rides", "new"})
+        self.assertEqual(set(row), {"id", "date", "season", "area", "processed", "lift_rides", "descent", "new"})
 
         lines = self.get(f"/days/{activity.pk}/map")
         self.assertEqual(len(lines["track"]), 1)
@@ -290,7 +290,80 @@ class SeasonLimit(DaysTestCase):
         return f"{year}-{year + 1}"
 
 
+class Figures(DaysTestCase):
+    def test_distance_and_longest_run_come_from_the_laps(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        ridden = list(activity.laps.values_list("total_distance", flat=True))
+        # A lap without rides is skied distance, but no run
+        make_lap(activity, index=99)
+        Lap.objects.filter(activity=activity, lap_index=99).update(total_distance=50_000)
+        # Days imported before 2.0 have the lifts in the stored total
+        Activity.objects.filter(pk=activity.pk).update(total_distance=999_999)
+        data = self.day(activity)
+        self.assertAlmostEqual(data["distance"], sum(ridden) + 50_000, places=0)
+        self.assertAlmostEqual(data["longest_run"], max(ridden), places=0)
+        self.assertEqual((data["season_day"], data["descent"]), (1, self.get("/days")["items"][0]["descent"]))
+        self.assertGreater(data["descent"], 0)
+
+    def test_without_laps(self):
+        data = self.day(make_activity(self.user, processed_on=on(2026, 1, 1)))
+        self.assertEqual((data["distance"], data["longest_run"], data["area_lifts"]), (None, None, None))
+
+    def test_season_day(self):
+        previous = make_activity(self.user, start_time=on(2025, 6, 1))
+        first = make_activity(self.user, start_time=on(2025, 12, 1))
+        # 00:30 and 09:00 in Zurich on 2 December: two recordings, one ski day
+        night = make_activity(self.user, start_time=on(2025, 12, 1, 23, 30))
+        morning = make_activity(self.user, start_time=on(2025, 12, 2))
+        later = make_activity(self.user, start_time=on(2026, 3, 1))
+        make_activity(User.objects.create_user("o"), start_time=on(2025, 11, 1))
+        found = [self.day(a)["season_day"] for a in (previous, first, night, morning, later)]
+        self.assertEqual(found, [1, 1, 2, 2, 3])
+
+    def area_lifts(self, activity):
+        """The day's figure, checked against the area's row of GET /areas."""
+        found = self.day(activity)["area_lifts"]
+        rows = {row["id"]: row["lifts"] for row in self.get("/areas")}
+        self.assertEqual(found, rows[activity.ski_area_id])
+        return found
+
+    def test_area_lifts_are_those_ridden_by_now(self):
+        activity = self.ride(on(2026, 1, 15), "tbar_laps")
+        before = self.area_lifts(activity)
+        self.assertLess(before["ridden"], before["total"])
+        # Ridden on a later day
+        self.ride(on(2026, 1, 20), "gondola_and_chair")
+        after = self.area_lifts(activity)
+        self.assertEqual((after["total"], after["ridden"]), (before["total"], before["ridden"] + 2))
+
+        UserProfile.objects.filter(user=self.user).update(excluded_lift_types=["chair_lift"])
+        excluded = self.area_lifts(activity)
+        self.assertLess(excluded["total"], after["total"])
+        self.assertLess(excluded["ridden"], after["ridden"])
+
+    def test_no_area_lifts_without_area_lifts_or_full_plan(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        with override_settings(PREMIUM_ENABLED=True):
+            year = int(get_current_season_label(self.user)[:4])
+            current = self.ride(on(year, 9, 1), "gondola_and_chair")
+            self.assertIsNone(self.day(current)["area_lifts"])
+        self.assertIsNotNone(self.day(activity)["area_lifts"])
+
+        for change in ({"ski_area": None}, {"ski_area": make_area()}):
+            with self.subTest(change=change):
+                Activity.objects.filter(pk=activity.pk).update(**change)
+                self.assertIsNone(self.day(activity)["area_lifts"])
+
+
 class Queries(DaysTestCase):
+    def test_a_day_is_the_same_for_one_and_ten_days_in_the_season(self):
+        activity = self.ride(on(2026, 1, 20), "gondola_and_chair")
+        one = self.queries(f"/days/{activity.pk}")
+        for day in range(1, 10):
+            self.ride(on(2026, 1, day), "gondola_and_chair")
+        self.assertEqual(self.day(activity)["season_day"], 10)
+        self.assertEqual(self.queries(f"/days/{activity.pk}"), one)
+
     def test_same_for_one_and_ten_days(self):
         self.ride(on(2026, 1, 1), "gondola_and_chair")
         one = self.queries("/days")

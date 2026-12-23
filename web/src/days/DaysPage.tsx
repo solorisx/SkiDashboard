@@ -4,8 +4,8 @@ import { Link } from "react-router";
 
 import { type DayRow, daysQuery } from "../api/days";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
-import { formatDate } from "../format";
-import { t } from "../messages";
+import { formatDate, formatNumber } from "../format";
+import { t, tn } from "../messages";
 import { newText } from "./newText";
 
 function Row({ day }: { day: DayRow }) {
@@ -20,7 +20,10 @@ function Row({ day }: { day: DayRow }) {
       >
         <span className="min-w-0">
           <span className="block truncate font-semibold">{day.area?.name ?? t(uncovered ? "day.uncoveredShort" : "days.noArea")}</span>
-          <span className="block text-sm text-text-muted">{formatDate(day.date, "UTC")}</span>
+          <span className="block text-sm text-text-muted">
+            {formatDate(day.date, "UTC")}
+            {day.processed && !!day.descent && ` · ${t("day.descent", { metres: formatNumber(day.descent) })}`}
+          </span>
         </span>
         <span className={`shrink-0 text-right text-sm ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>
           {!day.processed ? (
@@ -28,7 +31,7 @@ function Row({ day }: { day: DayRow }) {
           ) : isNew ? (
             <NewLines day={day} />
           ) : day.lift_rides ? (
-            t("days.nothingNew")
+            tn("day.liftRides", day.lift_rides)
           ) : uncovered ? (
             ""
           ) : (
