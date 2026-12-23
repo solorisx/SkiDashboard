@@ -99,6 +99,7 @@ def _ridden_lines(request, model, line, line_ids, period):
 
 @router.get("/areas/{area_id}/ridden", response=RiddenOut)
 def area_ridden(request, area_id: int, season: str = ""):
+    """Pistes are listed by way, not by whole piste: join them on ``piste`` of the map document."""
     period = _period(request, season)
     if not area_maps.covered().filter(pk=area_id).exists():
         raise Http404
@@ -129,13 +130,17 @@ def _last_visits(request, period):
 
 
 def _pass_areas(request, period):
-    """Ids of the areas on a pass of the user: current and future ones, or those that overlap the season."""
+    """Ids of the areas on a pass of the user: current and future ones, or those that overlap the season.
+
+    Without a season, a network member that left before today is no longer on a pass.
+    """
+    today = timezone.localdate()
     passes = request.scope.mine(SeasonPass)
     if period:
         start, end = period
         passes = passes.filter(valid_from__lte=end.date(), valid_until__gte=start.date())
     else:
-        passes = passes.filter(valid_until__gte=timezone.localdate())
+        passes = passes.filter(valid_until__gte=today)
     member = "skiarea_network__members__"
     rows = passes.values_list(
         "skiarea_id", "valid_from", "valid_until", f"{member}member_id", f"{member}valid_from", f"{member}valid_to"
@@ -144,9 +149,9 @@ def _pass_areas(request, period):
     for area_id, valid_from, valid_until, member_id, joined, left in rows:
         if area_id is not None:
             found.add(area_id)
-        elif (
-            member_id is not None and (joined is None or joined <= valid_until) and (left is None or left >= valid_from)
-        ):
+            continue
+        since = valid_from if period else max(valid_from, today)
+        if member_id is not None and (joined is None or joined <= valid_until) and (left is None or left >= since):
             found.add(member_id)
     return found
 
@@ -158,9 +163,20 @@ def _ridden_ids(request, model, line, line_ids, period):
     return set(rides.values_list(line, flat=True).distinct())
 
 
+def _completeness(lines, ridden, group_of=None):
+    """How many of the lines are ridden; with ``group_of`` ({line id: group id}), how many of their groups."""
+    ridden = lines & ridden
+    if group_of is not None:
+        lines, ridden = ({group_of.get(pk, pk) for pk in ids} for ids in (lines, ridden))
+    return {"ridden": len(ridden), "total": len(lines)}
+
+
 @router.get("/areas", response=list[AreaOut])
 def areas(request, q: Search = "", season: str = ""):
-    """Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name."""
+    """Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.
+
+    ``pistes`` counts whole pistes: in the total with at least one counted way, ridden with a counted way ridden.
+    """
     period = _period(request, season)
     visits = _last_visits(request, period)
     on_pass = _pass_areas(request, period)
@@ -182,13 +198,14 @@ def areas(request, q: Search = "", season: str = ""):
     pistes = {a: {pk for pk, counted in lines.items() if counted} for a, lines in members.pistes.items()}
     ridden_lifts = _ridden_ids(request, LiftRide, "aerialway_id", set().union(*lifts.values()), period)
     ridden_pistes = _ridden_ids(request, PisteRide, "piste_id", set().union(*pistes.values()), period)
+    piste_of = area_maps.whole_pistes(pistes)
     return [
         {
             "id": area["id"],
             "name": area["name"],
             "country": str(area["country"]) if area["country"] else None,
-            "lifts": {"ridden": len(lifts[area["id"]] & ridden_lifts), "total": len(lifts[area["id"]])},
-            "pistes": {"ridden": len(pistes[area["id"]] & ridden_pistes), "total": len(pistes[area["id"]])},
+            "lifts": _completeness(lifts[area["id"]], ridden_lifts),
+            "pistes": _completeness(pistes[area["id"]], ridden_pistes, piste_of[area["id"]]),
             "last_visit": visits.get(area["id"]),
             "on_pass": area["id"] in on_pass,
         }

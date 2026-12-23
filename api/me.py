@@ -6,6 +6,7 @@ from django.middleware.csrf import get_token
 from ninja import Schema
 
 from core.models import UserProfile
+from core.premium import get_current_season_label
 
 from .base import ScopedRouter
 
@@ -21,6 +22,7 @@ class MeOut(Schema):
     display_name: str
     theme: Literal["light", "dark"]
     time_zone: str
+    current_season: str  # YYYY-YYYY, by the profile's season start
     flags: Flags
 
 
@@ -40,5 +42,6 @@ def me(request):
         "display_name": _display_name(user),
         "theme": "dark" if profile.dark_mode else "light",
         "time_zone": profile.timezone,
+        "current_season": get_current_season_label(user),
         "flags": {"beta_tester": profile.beta_tester},
     }

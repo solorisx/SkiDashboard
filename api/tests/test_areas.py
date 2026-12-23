@@ -219,7 +219,7 @@ class Areas(AreasTestCase):
         make_pass(self.other, skiarea=former)
         make_pass(self.user, date(2024, 11, 1), date(2025, 4, 30), skiarea=expired)
         network = SkiAreaNetwork.objects.create(name="Net")
-        for area, left in ((member, None), (former, date(2025, 10, 1)), (dated, date(2026, 1, 1))):
+        for area, left in ((member, None), (former, date(2025, 10, 1)), (dated, date(2100, 1, 1))):
             SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area, valid_to=left)
         make_pass(self.user, skiarea_network=network)
 
@@ -240,6 +240,47 @@ class Areas(AreasTestCase):
         self.assertEqual((found[1]["last_visit"], found[1]["on_pass"], found[1]["country"]), (None, True, None))
         # A season takes the passes that overlap it
         self.assertEqual(self.names(season="2024-2025"), ["Old pass"])
+
+    def test_pass_without_a_season_follows_today(self):
+        today = date.today()
+        network = SkiAreaNetwork.objects.create(name="Net")
+        day = timedelta(days=1)
+        for name, joined, left in (
+            ("Left yesterday", None, today - day),
+            ("Leaves today", None, today),
+            ("Leaves tomorrow", None, today + day),
+            ("Joins next month", today + 30 * day, None),
+            ("Joins after the pass", today + 400 * day, None),
+        ):
+            SkiAreaNetworkMember.objects.create(
+                ski_area_network=network, member=make_covered_area(name), valid_from=joined, valid_to=left
+            )
+        make_pass(self.user, today - 60 * day, today + 90 * day, skiarea_network=network)
+        self.assertEqual(self.names(), ["Joins next month", "Leaves today", "Leaves tomorrow"])
+        # A season asks what the pass covered during it, not what it covers now
+        year = today.year if today.month >= 7 else today.year - 1
+        self.assertIn("Left yesterday", self.names(season=f"{year}-{year + 1}"))
+
+    def test_whole_pistes(self):
+        area = make_covered_area()
+        first, second, third = [make_piste(area) for _ in range(3)]  # over one another, each counted
+        Piste.objects.filter(pk__in=[first.pk, second.pk, third.pk]).update(name="Run")
+        ride(self.user, area, [second], at(2026, 1, 10))
+        ride(self.other, area, [first, third], at(2026, 1, 10))
+        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
+        self.assertEqual([x["id"] for x in self.ridden(area)["pistes"]], [second.pk])
+        self.assertEqual(self.areas(season="2025-2026")[0]["pistes"], {"ridden": 1, "total": 1})
+        # A ride in another area doesn't count in this one
+        neighbour = make_covered_area("Next")
+        ride(self.user, neighbour, [make_piste(neighbour)], at(2026, 1, 9))
+        self.assertEqual([a["pistes"] for a in self.areas()], [{"ridden": 1, "total": 1}] * 2)
+
+    def test_a_connection_way_alone_does_not_ride_a_piste(self):
+        area = make_covered_area()
+        way, link = make_piste(area), make_piste(area, "connection")
+        Piste.objects.filter(pk__in=[way.pk, link.pk]).update(name="Run")
+        ride(self.user, area, [link])
+        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 0, "total": 1})
 
     def test_newest_visit_first(self):
         for name, day in (("B", 3), ("A", 3), ("C", 5)):

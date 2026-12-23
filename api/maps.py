@@ -51,6 +51,7 @@ class PisteProperties(Schema):
     ref: str | None
     difficulty: str | None
     counted: bool
+    piste: int  # the same for all ways of one piste: the lowest way id among them
 
 
 class PisteFeature(Schema):
