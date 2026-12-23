@@ -22,7 +22,7 @@ function Row({ day }: { day: DayRow }) {
           <span className="block truncate font-semibold">{day.area?.name ?? t(uncovered ? "day.uncoveredShort" : "days.noArea")}</span>
           <span className="block text-sm text-text-muted">
             {formatDate(day.date, "UTC")}
-            {day.processed && !!day.descent && ` · ${t("day.descent", { metres: formatNumber(day.descent) })}`}
+            {day.processed && Math.round(day.descent ?? 0) > 0 && ` · ${t("day.descent", { metres: formatNumber(day.descent) })}`}
           </span>
         </span>
         <span className={`shrink-0 text-right text-sm ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>

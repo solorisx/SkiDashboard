@@ -19,7 +19,7 @@ from activities.models import Activity, LiftRide, Trip
 from activities.utils.completeness import calculate_ski_area_completeness
 from activities.utils.seasons import local_date
 from cost.models import SeasonPass
-from osm.models import SkiArea
+from osm.models import Piste, SkiArea
 
 COMMAND = "activities.management.commands.seed_demo_account"
 
@@ -88,6 +88,12 @@ class SeedDemoAccountTest(TestCase):
         activities = Activity.objects.filter(user=self.user)
         outside = [a for a in activities if a.ski_area_id is None]
         self.assertEqual([local_date(a) for a in outside], [date(2026, 3, 14)])
+
+    def test_piste_signs(self):
+        signs = set(Piste.objects.values_list("ref", "piste_difficulty"))
+        self.assertLessEqual({("12", "intermediate"), ("3", "easy"), ("", "novice")}, signs)
+        # Some pistes have neither, as in OpenStreetMap
+        self.assertTrue(Piste.objects.filter(piste_difficulty__isnull=True).exists())
 
     def test_completeness(self):
         for name, ridden, total in (("Fictive Far", 1, 1), ("Fictive Peak", 4, 6)):

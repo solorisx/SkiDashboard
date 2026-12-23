@@ -101,6 +101,16 @@
     --sl-diff-expert:       #1e293b;  /* dark */
     --sl-diff-freeride:     #f97316;  /* orange */
 
+    /* Piste signs in the client: white figures on them >= 4.5:1 */
+    --sl-sign-green: #15803d;
+    --sl-sign-blue:  #1d4ed8;
+    --sl-sign-red:   #cc1a1a;
+    --sl-sign-black: #0b1220;
+
+    /* New on this day, the yellow of a marker pen; the dark text on it has 12:1 */
+    --sl-new:    #ffd02e;
+    --sl-on-new: #0f172a;
+
     /* Rarity colours */
     --sl-rarity-bronze:    #cd7f32;
     --sl-rarity-silver:    #a8a9ad;

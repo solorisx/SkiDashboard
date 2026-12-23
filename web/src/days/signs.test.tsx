@@ -1,0 +1,142 @@
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+
+import { gradeOf, type Lift, LiftRow, LiftSign, type Piste, PisteRow, PisteSign } from "./signs";
+
+afterEach(cleanup);
+
+const EUROPE = "Europe/Zurich";
+const NORTH_AMERICA = "America/Denver";
+const JAPAN = "Asia/Tokyo";
+
+test.each([
+  ["novice", "green", "green", "green"],
+  ["easy", "blue", "green", "green"],
+  ["intermediate", "red", "blue", "red"],
+  ["advanced", "black", "black", "black"],
+  ["expert", "black", "black", "black"],
+  ["extreme", "black", "black", "black"],
+  ["freeride", "freeride", "freeride", "freeride"],
+  [null, "", "", ""],
+  ["connection", "", "", ""],
+  ["toString", "", "", ""],
+])("%s is %s in Europe, %s in North America, %s in Japan", (grade, ...colours) => {
+  expect([EUROPE, NORTH_AMERICA, JAPAN].map((zone) => gradeOf(grade, zone).text)).toEqual(colours);
+});
+
+test.each([
+  ["Europe/Zurich", "blue"],
+  ["America/Vancouver", "green"],
+  ["America/Argentina/Salta", "blue"],
+  ["America/Buenos_Aires", "blue"],
+  ["America/Santiago", "blue"],
+  ["America/Punta_Arenas", "blue"],
+  ["America/Coyhaique", "blue"],
+  ["US/Mountain", "green"],
+  ["Canada/Pacific", "green"],
+  ["Australia/Sydney", "green"],
+  ["Pacific/Auckland", "green"],
+  ["Asia/Seoul", "green"],
+  ["Asia/Shanghai", "green"],
+  ["Asia/Urumqi", "green"],
+  ["Asia/Kolkata", "blue"],
+  ["UTC", "blue"],
+])("easy in %s is %s", (zone, colour) => {
+  expect(gradeOf("easy", zone).text).toBe(colour);
+});
+
+const piste = (change: Partial<Piste> = {}): Piste => ({
+  piste_ids: [1],
+  name: "Run",
+  ref: null,
+  difficulty: null,
+  is_new_ever: false,
+  is_new_season: false,
+  ...change,
+});
+
+const sign = (change: Partial<Piste>, zone = EUROPE) =>
+  render(<PisteSign piste={piste(change)} timeZone={zone} />).container.firstElementChild!;
+
+test.each([
+  ["novice", EUROPE, "bg-sign-green"],
+  ["easy", EUROPE, "bg-sign-blue"],
+  ["intermediate", EUROPE, "bg-sign-red"],
+  ["advanced", EUROPE, "bg-sign-black"],
+  ["intermediate", NORTH_AMERICA, "bg-sign-blue"],
+  ["freeride", EUROPE, "bg-neutral-bg"],
+  [null, EUROPE, "bg-neutral-bg"],
+])("the sign of a %s piste in %s is %s", (difficulty, zone, colour) => {
+  const found = sign({ difficulty }, zone);
+  expect(found.classList.contains(colour)).toBe(true);
+  expect(found.getAttribute("aria-hidden")).toBe("true");
+});
+
+test.each(["Asia/Seoul", "Asia/Shanghai"])("in %s only easy differs from Europe", (zone) => {
+  expect(gradeOf("intermediate", zone).text).toBe("red");
+});
+
+test.each([
+  ["7", "7", "text-xs", "text-sm"],
+  ["12", "12", "text-xs", "text-sm"],
+  ["10A", "10A", "text-[0.625rem]", "text-xs"],
+  ["1234", "", "text-xs", "text-sm"],
+  ["A-12", "", "text-xs", "text-sm"],
+  [null, "", "text-xs", "text-sm"],
+])("a piste with the number %s shows '%s' on its sign", (ref, shown, small, large) => {
+  for (const [size, text] of [
+    ["sm", small],
+    ["md", large],
+  ] as const) {
+    const { container } = render(<PisteSign piste={piste({ ref })} timeZone={EUROPE} size={size} />);
+    const found = container.firstElementChild!;
+    expect(found.textContent).toBe(shown);
+    // Without a number on it there is a drawn ski track
+    expect(found.querySelector("svg") !== null).toBe(shown === "");
+    expect(found.classList.contains("whitespace-nowrap")).toBe(true);
+    expect(found.classList.contains(text)).toBe(true);
+    cleanup();
+  }
+});
+
+test.each([
+  ["Run", "A-12", "Run blue · Piste A-12 "],
+  ["Run", "10A", "10ARun blue "],
+  [null, "1234", "Piste 1234 blue "],
+])("a row of the piste %s with number %s keeps the number readable", (name, ref, shown) => {
+  const { container } = render(<PisteRow piste={piste({ name, ref, difficulty: "easy" })} timeZone={EUROPE} />);
+  expect(container.textContent).toBe(shown);
+});
+
+test("a row says the colour in words and names a piste by its number", () => {
+  const { container } = render(<PisteRow piste={piste({ name: null, ref: "12abc", difficulty: "easy" })} timeZone={EUROPE} />);
+  expect(container.textContent).toBe("Piste 12abc blue ");
+});
+
+const lift = (type: string | null): Lift => ({ lift_id: 1, name: "Lift", type, recorded: true, is_new_ever: false, is_new_season: false });
+const drawing = (type: string | null) =>
+  render(<LiftSign lift={lift(type)} />).container.querySelector("path")!.getAttribute("d");
+
+test("every lift type has a drawing, and types of a kind share it", () => {
+  const groups = [
+    ["gondola", "cable_car", "mixed_lift"],
+    ["chair_lift"],
+    ["t-bar", "j-bar", "drag_lift"],
+    ["platter"],
+    ["rope_tow"],
+    ["magic_carpet"],
+    ["funicular", null, "toString"],
+  ];
+  const drawings = groups.map((types) => {
+    const found = new Set(types.map(drawing));
+    expect({ types, drawings: found.size }).toEqual({ types, drawings: 1 });
+    return [...found][0];
+  });
+  expect(new Set(drawings).size).toBe(groups.length);
+});
+
+test("a lift row has the sign and the name", () => {
+  const { container } = render(<LiftRow lift={lift("chair_lift")} />);
+  expect(container.querySelector("[aria-hidden] svg")).not.toBeNull();
+  expect(container.textContent).toBe("Lift ");
+});

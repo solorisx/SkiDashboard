@@ -31,6 +31,11 @@ FILL_PAIRS = [
     ("--sl-on-warning", "--sl-warning-bg"),
     ("--sl-on-primary", "--sl-neutral-bg"),
     ("--sl-on-primary", "--sl-accent-bg"),
+    ("--sl-on-primary", "--sl-sign-green"),
+    ("--sl-on-primary", "--sl-sign-blue"),
+    ("--sl-on-primary", "--sl-sign-red"),
+    ("--sl-on-primary", "--sl-sign-black"),
+    ("--sl-on-new", "--sl-new"),
 ]
 PAIRS = [(t, s) for t in TEXT_TOKENS for s in SURFACES] + FILL_PAIRS
 

@@ -69,6 +69,7 @@ test("says what was new on each day", async () => {
       row(5, { area: null, processed: false, lift_rides: 0 }),
       row(6, { lift_rides: 0 }),
       row(7, { lift_rides: 1, descent: 0 }),
+      row(8, { lift_rides: 1, descent: 0.4 }),
     ]),
   );
   const fresh = await rowOf("Area 1");
@@ -81,6 +82,7 @@ test("says what was new on each day", async () => {
   expect(within(await rowOf(t("days.noArea"))).getByText(t("days.processing"))).toBeDefined();
   expect((await rowOf("Area 6")).textContent).toBe(`Area 610 Jan 2026 · 4\u202f520 m down${t("days.noLiftRides")}`);
   expect((await rowOf("Area 7")).textContent).toBe("Area 710 Jan 20261 lift ride");
+  expect((await rowOf("Area 8")).textContent).toBe("Area 810 Jan 20261 lift ride");
   expect(document.body.textContent).not.toMatch(/nothing new|inferred/i);
 });
 

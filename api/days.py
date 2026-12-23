@@ -90,6 +90,10 @@ class StartPoint(Schema):
     lon: float
 
 
+class AreaLifts(Completeness):
+    new: int
+
+
 class DayOut(DayRow):
     time_zone: str
     started_at: Instant
@@ -99,7 +103,7 @@ class DayOut(DayRow):
     distance: Metres | None
     longest_run: Metres | None
     season_day: int
-    area_lifts: Completeness | None
+    area_lifts: AreaLifts | None
     runs: list[RunOut]
     badges: list[BadgeOut]
     season_pass: str | None
@@ -246,7 +250,7 @@ def get_day(request, day_id: int):
         "distance": sum(lap["total_distance"] for lap in laps) if laps else None,
         "longest_run": max((lap["total_distance"] for lap in laps if lap["id"] in rides), default=None),
         "season_day": days.season_day(scope, activity, bounds),
-        "area_lifts": days.area_lifts(scope, request.user, area) if area else None,
+        "area_lifts": days.area_lifts(scope, request.user, area, rides.values()) if area else None,
         "runs": _runs(activity, laps, rides),
         "badges": badges,
         "season_pass": _season_pass_name(scope, activity),

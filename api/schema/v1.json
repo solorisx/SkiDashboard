@@ -1,6 +1,29 @@
 {
   "components": {
     "schemas": {
+      "AreaLifts": {
+        "properties": {
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "ridden": {
+            "title": "Ridden",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ridden",
+          "total",
+          "new"
+        ],
+        "title": "AreaLifts",
+        "type": "object"
+      },
       "AreaMapOut": {
         "properties": {
           "attribution": {
@@ -188,7 +211,7 @@
           "area_lifts": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Completeness"
+                "$ref": "#/components/schemas/AreaLifts"
               },
               {
                 "type": "null"
