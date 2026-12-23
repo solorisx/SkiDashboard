@@ -41,6 +41,7 @@ const analysing = {
   corrected: false,
   strava_url: null,
   uncovered_start: null,
+  device: "Garmin fēnix 6X",
 };
 
 const LONG = "Panoramaabfahrt Unterer Gletscherweg zur Mittelstation";
@@ -97,6 +98,22 @@ const busy = (total: number, fresh = 11) => ({
   badges: ["bronze", "silver", "gold", "platinum", "legendary"].map((rarity) => ({ name: `Fictive ${rarity} badge`, rarity })),
   season_pass: "Fictive Pass",
 });
+
+/** Rows with a device, with a long one and without */
+const deviceRows = {
+  items: ["Garmin fēnix 6X", "Apple Watch Series 9 with a very long name that does not fit into one row of the list", null].map((device, i) => ({
+    id: i + 1,
+    date: `2026-03-${20 - i}`,
+    season: "2025-2026",
+    area: { id: 1, name: "Fictive Peak and the Far Side Glacier Arena" },
+    processed: true,
+    lift_rides: 24,
+    descent: 12_480,
+    new: { lifts: i ? 0 : 11, pistes: i ? 0 : 6 },
+    device,
+  })),
+  count: 3,
+};
 
 const mockDay = async (page: Page, json: unknown) => {
   await page.route("**/api/v1/days/1", (route) => route.fulfill({ json }));
@@ -190,6 +207,7 @@ const SCREENS: Screen[] = [
     ready: "No ski days yet.",
     mock: { url: "**/api/v1/days?*", json: { items: [], count: 0 } },
   },
+  { name: "days-devices", path: "/app/", ready: "Garmin fēnix 6X", mock: { url: "**/api/v1/days?*", json: deviceRows } },
   // 400 is not retried, so the message shows at once
   { name: "days-error", path: "/app/", ready: "Something went wrong.", mock: { url: "**/api/v1/days?*", status: 400, json: {} } },
   {
@@ -562,8 +580,22 @@ test.describe("navigation", () => {
       );
       await page.goto("/app/days/1");
       await expect(page.locator("[data-ready]")).toBeVisible();
-      await check(`${total} lifts`, ["main h1", rows]);
+      await check(`${total} lifts`, ["main p:has-text('Garmin fēnix 6X')", "main h1", rows]);
     }
+  });
+
+  test("at 320 px a device name without a space doesn't scroll sideways", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const device = "x".repeat(255);
+    const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.route("**/api/v1/days?*", (route) => route.fulfill({ json: { items: [{ ...deviceRows.items[0], device }], count: 1 } }));
+    await page.goto("/app/");
+    await expect(page.getByText(device)).toHaveCSS("text-overflow", "ellipsis");
+    await fits();
+    await mockDay(page, { ...busy(16), device });
+    await page.goto("/app/days/1");
+    await expect(page.getByText(device)).toBeVisible();
+    await fits();
   });
 
   test("on a wide screen the rail's room is there before and after the user is known", async ({ page }) => {

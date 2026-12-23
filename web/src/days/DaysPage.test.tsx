@@ -17,6 +17,7 @@ const row = (id: number, change: Partial<DayRow> = {}): DayRow => ({
   lift_rides: 4,
   descent: 4520,
   new: { lifts: 0, pistes: 0 },
+  device: null,
   ...change,
 });
 
@@ -84,6 +85,18 @@ test("says what was new on each day", async () => {
   expect((await rowOf("Area 7")).textContent).toBe("Area 710 Jan 20261 lift ride");
   expect((await rowOf("Area 8")).textContent).toBe("Area 810 Jan 20261 lift ride");
   expect(document.body.textContent).not.toMatch(/nothing new|inferred/i);
+});
+
+/** The lines of the left column of a row */
+const lines = async (name: string) => [...(await rowOf(name)).firstElementChild!.children].map((line) => line.textContent);
+
+test("names the device on a third line, in the rows that have one", async () => {
+  show(list([row(1, { device: "Garmin fēnix 6X" }), row(2), row(3, { device: "Suunto", processed: false, descent: null })]));
+  expect(await lines("Area 1")).toEqual(["Area 1", "10 Jan 2026 · 4\u202f520 m down", "Garmin fēnix 6X"]);
+  expect(await lines("Area 2")).toEqual(["Area 2", "10 Jan 2026 · 4\u202f520 m down"]);
+  expect(await lines("Area 3")).toEqual(["Area 3", "10 Jan 2026", "Suunto"]);
+  // Part of the link's name, for screen readers
+  expect(screen.getByRole("link", { name: /Area 1.*Garmin fēnix 6X/ })).toBeDefined();
 });
 
 test("an empty list links to the current app", async () => {

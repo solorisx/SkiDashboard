@@ -24,6 +24,7 @@ function Row({ day }: { day: DayRow }) {
             {formatDate(day.date, "UTC")}
             {day.processed && Math.round(day.descent ?? 0) > 0 && ` · ${t("day.descent", { metres: formatNumber(day.descent) })}`}
           </span>
+          {day.device && <span className="block truncate text-sm text-text-muted">{day.device}</span>}
         </span>
         <span className={`shrink-0 text-right text-sm ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>
           {!day.processed ? (
