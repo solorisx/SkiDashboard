@@ -219,6 +219,13 @@ class RestoreTests(TestCase):
         self.assertRedirects(response, reverse("strava-connection"), fetch_redirect_response=False)
         self.assertEqual(IgnoredSource.objects.count(), 0)
         self.task.delay.assert_called_once_with(self.user.id, 42)
+        self.assertEqual(
+            [str(m) for m in get_messages(response.wsgi_request)],
+            [
+                "Restoring the activity. It will appear in a few minutes. "
+                "If it is no longer on Strava, import the archive or the file again."
+            ],
+        )
 
     def test_another_users_row_is_not_found(self):
         other = User.objects.create_user("b", "b@example.com")
