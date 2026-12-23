@@ -1,0 +1,65 @@
+{# Filled and shown by static/js/pages/bulk-upload.js; it stays hidden without JavaScript. #}
+<div class="card border-0 shadow-sm mb-4" id="bulk-import" hidden
+     data-known-url="{% url 'upload_known' %}"
+     data-file-url="{% url 'upload_file' %}"
+     data-status-url="{% url 'upload_status' %}"
+     data-cancel-url="{% url 'upload_cancel' %}"
+     data-remove-url="{% url 'upload_remove' 0 %}"
+     data-activity-url="{% url 'activity_detail' 0 %}">
+  <div class="card-body p-4">
+    {% csrf_token %}
+    <h2 class="h5 fw-bold text-dark mb-2">Import many days</h2>
+    <p class="text-muted">Choose a Strava export (the ZIP) or several GPX and FIT files. Nothing is sent before "Start import".</p>
+
+    <div id="bulk-pick">
+      <label for="bulk-files" class="form-label fw-medium">ZIP or files</label>
+      <input type="file" class="form-control" id="bulk-files" multiple accept=".zip,.gpx,.fit,.gz">
+      <button type="button" class="btn btn-outline-secondary mt-2" id="bulk-folder-button">
+        <i class="bi bi-folder2-open me-1" aria-hidden="true"></i>Choose a folder
+      </button>
+      <input type="file" id="bulk-folder" webkitdirectory multiple hidden>
+      <div class="small text-muted text-break mt-2" id="bulk-chosen"></div>
+    </div>
+
+    <div id="bulk-preview" class="mt-3" hidden>
+      <p class="fw-medium mb-1" id="bulk-found"></p>
+      <p class="small text-muted mb-2" id="bulk-skipped"></p>
+      <details id="bulk-types" class="mb-3" hidden>
+        <summary>Count other types as skiing or snowboarding</summary>
+        <div id="bulk-type-list" class="mt-2"></div>
+      </details>
+      <div class="alert alert-warning" id="bulk-warning" role="alert" hidden></div>
+      <button type="button" class="btn btn-primary" id="bulk-start">Start import</button>
+    </div>
+
+    <div id="bulk-run" class="mt-3" hidden>
+      <p class="fw-medium mb-2" id="bulk-run-text"></p>
+      <div class="progress mb-2" aria-hidden="true"><div class="progress-bar" id="bulk-bar" style="width: 0"></div></div>
+      <p class="small mb-2" id="bulk-run-note"></p>
+      <button type="button" class="btn btn-outline-secondary" id="bulk-stop">Stop</button>
+    </div>
+
+    <div id="bulk-problem" class="alert alert-warning mt-3 mb-0" role="alert" hidden>
+      <div id="bulk-problem-text"></div>
+      <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="bulk-problem-folder" hidden>Choose the export folder</button>
+    </div>
+
+    <div id="bulk-result" class="mt-3" hidden>
+      <h3 class="h6 fw-bold text-dark" id="bulk-result-title" tabindex="-1"></h3>
+      <p class="mb-2" id="bulk-result-counts"></p>
+      <ul class="list-unstyled small text-break" id="bulk-failures"></ul>
+      <p class="small mb-2" id="bulk-result-note"></p>
+      <button type="button" class="btn btn-outline-primary" id="bulk-again" hidden>Send the rest</button>
+    </div>
+
+    <div id="bulk-server" class="mt-4" hidden>
+      <h3 class="h6 fw-bold text-dark" id="bulk-server-title" tabindex="-1">Imports of the last 48 hours</h3>
+      <p class="mb-2" id="bulk-server-counts"></p>
+      <p class="small text-muted" id="bulk-attached-note" hidden>"Added to an activity you already have" means the statistics did not change. If the file is more complete, delete the day and upload the file on its own above. For a day from Strava, deleting it loses your own changes. The day then comes from this file; Strava sync will not import it again.</p>
+      <ul class="list-group list-group-flush mb-2" id="bulk-server-files"></ul>
+      <button type="button" class="btn btn-sm btn-outline-danger" id="bulk-cancel" hidden>Cancel waiting files</button>
+    </div>
+
+    <div class="visually-hidden" role="status" id="bulk-live"></div>
+  </div>
+</div>
