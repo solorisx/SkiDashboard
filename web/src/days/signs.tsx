@@ -118,6 +118,33 @@ export function LiftSign({ lift, size = "sm", fresh = false }: { lift: Lift } & 
   );
 }
 
+/** The same signs for the map, whose markers are plain elements. Hidden from screen readers: the lists say it. */
+export function signElement(ride: Lift | Piste, timeZone: string): HTMLElement {
+  const element = document.createElement("span");
+  const isLift = "lift_id" in ride;
+  const shape = isLift ? "rounded-md bg-bg-card text-text-primary" : `rounded-full text-on-primary ${gradeOf(ride.difficulty, timeZone).sign}`;
+  element.className = `pointer-events-none grid size-7 place-items-center text-xs font-bold ring-2 ring-new ${shape}`;
+  element.ariaHidden = "true";
+  const number = isLift ? "" : numberOf(ride);
+  if (number) element.textContent = number;
+  else element.append(drawing(isLift ? LIFTS[liftType(ride).icon] : TRACK));
+  return element;
+}
+
+/** `Drawing` without React. */
+function drawing(path: string) {
+  const namespace = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(namespace, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "size-5 fill-none stroke-current stroke-2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  const line = document.createElementNS(namespace, "path");
+  line.setAttribute("d", path);
+  svg.append(line);
+  return svg;
+}
+
 const SHOWN = 6;
 
 /** What was new, with its signs. A long name is cut after two lines: the run list has it in full. */
@@ -139,7 +166,7 @@ export function NewList({ day }: { day: Day }) {
   const shown = items.length > SHOWN ? items.slice(0, SHOWN - 1) : items;
   if (!items.length) return null;
   return (
-    <ul className="grid grid-cols-2 gap-x-4 gap-y-3 pt-5">
+    <ul className="grid grid-cols-2 gap-x-4 gap-y-3 pt-4">
       {shown.map(({ sign, name, kind }, index) => (
         <li key={index} className="flex min-w-0 items-center gap-2.5 leading-tight">
           {sign}

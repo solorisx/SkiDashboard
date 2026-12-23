@@ -9,7 +9,16 @@ import { t } from "../messages";
 import { DayPage } from "./DayPage";
 
 // The map has its own tests
-vi.mock("./DayMap", () => ({ DayMap: () => <div data-testid="map" /> }));
+const map = vi.hoisted(() => ({ fails: false }));
+vi.mock("./DayMap", async () => {
+  const { useEffect } = await import("react");
+  return {
+    DayMap: ({ onFail }: { onFail: (failed: boolean) => void }) => {
+      useEffect(() => onFail(map.fails), [onFail]);
+      return map.fails ? null : <div data-testid="map" />;
+    },
+  };
+});
 
 type Run = Day["runs"][number];
 
@@ -78,6 +87,7 @@ const newNames = () =>
 afterEach(() => {
   cleanup();
   focusManager.setFocused(undefined);
+  map.fails = false;
   onlineManager.setOnline(true);
   vi.useRealTimers();
 });
@@ -127,16 +137,38 @@ test("comes in the order of the design", async () => {
   const main = document.querySelector("main")!;
   const at = (node: Element | null) => [...main.querySelectorAll("*")].indexOf(node!);
   const order = [
+    at(screen.getByTestId("map")),
     at(main.querySelector("h1")),
     at(main.querySelector("h1 ~ ul")),
     at(main.querySelector("#area")),
     at(main.querySelector(`[aria-label="${t("stat.title")}"]`)),
-    at(screen.getByTestId("map")),
     at(main.querySelector("#badges")),
     at(main.querySelector("#runs")),
   ];
   expect(order).toEqual(order.toSorted((a, b) => a - b));
   expect(order).not.toContain(-1);
+});
+
+test("a map that fails is said under the runs heading", async () => {
+  map.fails = true;
+  show(busy);
+  await heading();
+  const sentence = screen.getByText(t("map.failed"));
+  expect(sentence.previousElementSibling?.id).toBe("runs");
+  expect(screen.getAllByText(t("map.failed"))).toHaveLength(1);
+});
+
+test("a map that fails on a day without runs is said under the figures", async () => {
+  map.fails = true;
+  show(day({ lift_rides: 0, runs: [] }));
+  await heading();
+  expect(screen.getByText(t("map.failed")).previousElementSibling?.getAttribute("aria-label")).toBe(t("stat.title"));
+});
+
+test("a map that works has no sentence", async () => {
+  show(day());
+  await heading();
+  expect(screen.queryByText(t("map.failed"))).toBeNull();
 });
 
 test("lists the runs in order with all markers, the badges and the pass", async () => {

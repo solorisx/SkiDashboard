@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { MapConfig } from "../api/days";
+import type { Day, DayMapData, MapConfig } from "../api/days";
 import { drawMap } from "./drawMap";
 
 type Handler = (event: unknown) => void;
@@ -11,6 +11,9 @@ type Options = {
 
 const made = vi.hoisted(() => ({
   maps: [] as { options: unknown; handlers: Record<string, (event: unknown) => void>; fitBounds: () => void }[],
+  markers: [] as { element: HTMLElement; at: number[] }[],
+  /** Pixels per degree: a refit changes it */
+  scale: 10_000,
 }));
 
 // The library needs WebGL2; this keeps what it is given
@@ -37,14 +40,34 @@ vi.mock("maplibre-gl", () => ({
       this.handlers[type] = handler;
     }
     addControl() {}
+    project([lon, lat]: number[]) {
+      return { x: lon! * made.scale, y: lat! * made.scale };
+    }
     resize() {}
     remove() {}
+  },
+  Marker: class {
+    element: HTMLElement;
+    at: number[] = [];
+    constructor({ element }: { element: HTMLElement }) {
+      this.element = element;
+    }
+    setLngLat(at: number[]) {
+      this.at = at;
+      return this;
+    }
+    addTo() {
+      made.markers.push(this);
+      return this;
+    }
   },
 }));
 
 let resized: (width: number) => void;
 beforeEach(() => {
   made.maps.length = 0;
+  made.markers.length = 0;
+  made.scale = 10_000;
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -67,12 +90,16 @@ const config: MapConfig = {
   referrer_policy: "origin",
 };
 
-function draw(change: Partial<MapConfig> = {}, fail = vi.fn<() => void>()) {
+const nothing: DayMapData = { track: [], lifts: [], pistes: [] };
+
+function draw(change: Partial<MapConfig> = {}, runs: Day["runs"] = [], lines = nothing, dark = false) {
   const container = document.createElement("div");
-  drawMap(container, [], { track: [], lifts: [], pistes: [] }, { ...config, ...change }, false, fail);
+  const fail = vi.fn<() => void>();
+  const drawn = vi.fn<() => void>();
+  drawMap(container, runs, "Europe/Zurich", lines, { ...config, ...change }, dark, fail, drawn);
   const map = made.maps.at(-1);
   if (!map) throw new Error("no map");
-  return { map, fail, container, options: map.options as Options };
+  return { map, fail, drawn, container, options: map.options as Options };
 }
 
 const tiles = (change: Partial<MapConfig> = {}) => draw(change).options.style.sources.tiles.tiles;
@@ -118,4 +145,109 @@ test("a worker error after the map was drawn leaves the map", () => {
   expect(container.dataset.ready).toBe("");
   map.handlers.error?.({ error: new Error("Worker failed to load. Check that the worker URL is correct.") });
   expect(fail).not.toHaveBeenCalled();
+});
+
+test("tells when the lines are there, whatever the tiles do", () => {
+  const { map, drawn } = draw();
+  map.handlers.sourcedata?.({ sourceId: "tiles", isSourceLoaded: true });
+  map.handlers.sourcedata?.({ sourceId: "day", isSourceLoaded: false });
+  expect(drawn).not.toHaveBeenCalled();
+  map.handlers.sourcedata?.({ sourceId: "day", isSourceLoaded: true });
+  expect(drawn).toHaveBeenCalledOnce();
+});
+
+const straight = (lat: number) => [
+  [8, lat],
+  [8.01, lat],
+];
+const piste = (piste_ids: number[], difficulty: string | null, is_new_ever: boolean) => ({
+  piste_ids,
+  name: "P",
+  ref: null,
+  difficulty,
+  is_new_ever,
+  is_new_season: is_new_ever,
+});
+const lift = (lift_id: number, is_new_ever: boolean) => ({ lift_id, name: "L", type: "chair_lift", recorded: true, is_new_ever, is_new_season: is_new_ever });
+// A new piste of two parts, one without grade, an old one, and the first again on a later run
+const runs: Day["runs"] = [
+  { started_at: "", lifts: [lift(1, true), lift(2, false)], pistes: [piste([10, 11], "easy", true), piste([12], null, true)] },
+  { started_at: "", lifts: [lift(1, false)], pistes: [piste([13], "advanced", false), piste([11], "easy", false)] },
+];
+const day: DayMapData = {
+  track: [straight(47)],
+  lifts: [1, 2].map((id) => ({ id, coordinates: straight(47 + id / 1000) })),
+  pistes: [10, 11, 12, 13].map((id) => ({ id, coordinates: straight(47.1 + id / 1000) })),
+};
+
+type Style = {
+  layers: { id: string; paint: Record<string, unknown> }[];
+  sources: { day: { data: { features: { properties: { kind: string; new: boolean; colour: string } }[] } } };
+};
+const style = (options: unknown) => (options as { style: Style }).style;
+const paint = (options: unknown, id: string) => style(options).layers.find((layer) => layer.id === id)!.paint;
+
+test("lines in piste colours, over the yellow marker, the track faint below", () => {
+  const tokens = ["sign-blue", "sign-black", "neutral-bg", "new", "chart-6"];
+  for (const name of tokens) document.documentElement.style.setProperty(`--sl-${name}`, name);
+  const { options } = draw({}, runs, day);
+  const features = style(options).sources.day.data.features.map(({ properties }) => properties);
+  expect(features.filter((f) => f.kind === "piste").map((f) => [f.colour, f.new])).toEqual([
+    ["sign-blue", true],
+    ["sign-blue", true],
+    ["neutral-bg", true],
+    ["sign-black", false],
+  ]);
+  expect(features.filter((f) => f.kind === "lift").map((f) => f.new)).toEqual([true, false]);
+  expect(style(options).layers.map((layer) => layer.id)).toEqual(
+    ["background", "tiles", "new", "track", "lift-edge", "lift", "piste-edge", "piste"],
+  );
+  expect(paint(options, "new")).toEqual({ "line-color": "new", "line-width": 17 });
+  expect(paint(options, "track")).toEqual({ "line-color": "chart-6", "line-width": 1.5, "line-opacity": 0.55 });
+  expect(paint(options, "lift")).toEqual({ "line-color": "sign-black", "line-width": 2 });
+  document.documentElement.removeAttribute("style");
+});
+
+test("a day with a track only shows it in full", () => {
+  const { options } = draw({}, [], { ...nothing, track: [straight(47)] });
+  expect(paint(options, "track")).toMatchObject({ "line-width": 4 });
+  expect(paint(options, "track")).not.toHaveProperty("line-opacity");
+});
+
+test("dark tiles are dimmed", () => {
+  expect(paint(draw({}, [], nothing, true).options, "tiles")).toMatchObject({ "raster-brightness-max": 0.3 });
+});
+
+test("one sign per new piste, however many parts, and per new lift", () => {
+  draw({}, runs, day);
+  expect(made.markers.map(({ element }) => element.className.match(/bg-[\w-]+/)?.[0])).toEqual(["bg-sign-blue", "bg-neutral-bg", "bg-bg-card"]);
+});
+
+test("signs keep apart, and are placed again after a refit unless the user moved the map", () => {
+  // Three new pistes on one line
+  const same = [1, 2, 3].map((id) => piste([id], "easy", true));
+  const lines = { ...nothing, pistes: [1, 2, 3].map((id) => ({ id, coordinates: straight(47) })) };
+  const { map } = draw({}, [{ started_at: "", lifts: [], pistes: same }], lines);
+  const spots = () => made.markers.map(({ at }) => at[0]!);
+  const apart = (scale: number) => Math.min(...spots().flatMap((a, i) => spots().slice(i + 1).map((b) => Math.abs(a - b) * scale)));
+  expect(spots()[0]).toBeCloseTo(8.005);
+  expect(apart(10_000)).toBeGreaterThanOrEqual(30);
+  const before = spots();
+  made.scale = 100_000;
+  resized(700);
+  expect(spots()).not.toEqual(before);
+  expect(apart(100_000)).toBeGreaterThanOrEqual(40);
+  const after = spots();
+  made.scale = 10_000;
+  map.handlers.movestart?.({ originalEvent: new Event("touchstart") });
+  resized(360);
+  expect(spots()).toEqual(after);
+});
+
+test("fits the day above the sheet, also after a refit", () => {
+  const { map, options } = draw();
+  const above = { padding: expect.objectContaining({ bottom: 56 }) };
+  expect((options as unknown as { fitBoundsOptions: unknown }).fitBoundsOptions).toEqual(expect.objectContaining(above));
+  resized(360);
+  expect(map.fitBounds).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(above));
 });

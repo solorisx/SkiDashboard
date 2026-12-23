@@ -157,7 +157,9 @@ for (const theme of ["light", "dark"] as const) {
         await mockDay(page, busy(total, fresh));
         await page.goto("/app/days/1");
         await expect(page.getByRole("main")).toContainText(`of ${total} lifts ridden`);
-        await expect(page.getByText("There is no track to show")).toBeVisible();
+        // Nothing to draw: no box, and nothing has failed
+        await expect(page.locator(".hero")).toHaveCount(0);
+        await expect(page.getByText("The map can't be shown.")).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
         await checkScreen(name);
       });
@@ -170,21 +172,26 @@ const openDay = async (page: Page) => {
   await page.getByRole("link", { name: "10 Jan 2026" }).click();
 };
 
-for (const [part, pattern] of [
-  ["script", "**/static/app/assets/drawMap-*.js"],
-  ["worker", "**/static/app/assets/maplibre-gl-worker-*"],
-  ["data", "**/api/v1/days/*/map"],
-  ["WebGL2", undefined],
-  ["running worker", "**/static/app/assets/maplibre-gl-worker-*"],
+// A worker that downloads but doesn't run, one that never answers, or a request that fails
+const script = (body: string) => ({ contentType: "text/javascript", body });
+for (const [part, pattern, answer] of [
+  ["script", "**/static/app/assets/drawMap-*.js", undefined],
+  ["worker", "**/static/app/assets/maplibre-gl-worker-*", undefined],
+  ["data", "**/api/v1/days/*/map", undefined],
+  ["WebGL2", undefined, undefined],
+  ["running worker", "**/static/app/assets/maplibre-gl-worker-*", script("throw new Error('broken')")],
+  ["answering worker", "**/static/app/assets/maplibre-gl-worker-*", script("")],
 ] as const) {
-  test(`without the map's ${part} the page says so and lists the runs`, async ({ page }) => {
-    // A worker that downloads but doesn't run, or a request that fails
-    const broken = { contentType: "text/javascript", body: "throw new Error('broken')" };
-    if (pattern) await page.route(pattern, (route) => (part === "running worker" ? route.fulfill(broken) : route.abort()));
+  test(`without the map's ${part} there is no box, and the page says so`, async ({ page }) => {
+    if (pattern) await page.route(pattern, (route) => (answer ? route.fulfill(answer) : route.abort()));
     else await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
     await openDay(page);
-    await expect(page.getByText("The map can't be shown.")).toBeVisible({ timeout: 10_000 });
+    // The worker that never answers is given up after 15 s
+    await expect(page.getByText("The map can't be shown.")).toBeVisible({ timeout: 25_000 });
+    await expect(page.locator(".hero")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Lifts and pistes" })).toBeVisible();
+    // The page starts with the headline
+    expect((await box(page, "main h1")).y).toBeLessThan(150);
   });
 }
 
@@ -208,6 +215,18 @@ test("the list loads nothing of the map, and the map zooms by button and keyboar
   await expect.poll(deepest).toBeGreaterThan(second);
 });
 
+test("the map's credits are above the sheet and can be clicked", async ({ page }) => {
+  await openDay(page);
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  const credits = page.locator(".hero .maplibregl-ctrl-attrib");
+  await expect(credits).toHaveClass(/maplibregl-compact-show/);
+  // Near its lower edge: fails if the sheet lies over any of the button
+  const button = page.getByLabel("Toggle map credits");
+  const size = await button.boundingBox();
+  await button.click({ position: { x: size!.width / 2, y: size!.height - 2 }, timeout: 5000 });
+  await expect(credits).not.toHaveClass(/maplibregl-compact-show/);
+});
+
 test("one finger on the map scrolls the page", async ({ page, context }, info) => {
   test.skip(info.project.name !== "phone", "touch only");
   await openDay(page);
@@ -227,6 +246,41 @@ test("tiles that fail leave the lines and no sentence", async ({ page }) => {
   await openDay(page);
   await expect(page.locator("[data-ready]")).toBeVisible();
   await expect(page.getByText("The map can't be shown.")).toHaveCount(0);
+});
+
+test("tiles that never answer leave the map and its signs", async ({ page }) => {
+  await page.route("http://tiles.invalid/**", () => {});
+  await openDay(page);
+  await expect(page.locator(".maplibregl-marker")).toHaveCount(4);
+  // Longer than the map is waited for: the lines were there, so it stays
+  await page.waitForTimeout(17_000);
+  await expect(page.locator(".hero canvas")).toBeVisible();
+  await expect(page.getByText("The map can't be shown.")).toHaveCount(0);
+});
+
+test("turning the phone keeps the day and its signs in view", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "sets its own window size");
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openDay(page);
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  const signs = page.locator(".maplibregl-marker");
+  await expect(signs).toHaveCount(4);
+  const outside = async () => {
+    const frame = await box(page, ".hero");
+    const found = await Promise.all((await signs.all()).map((sign) => sign.boundingBox()));
+    return found.filter(
+      (at) => !at || at.x < frame.x || at.y < frame.y || at.x + at.width > frame.x + frame.width || at.y + at.height > frame.y + frame.height,
+    ).length;
+  };
+  for (const [width, height, map] of [
+    [360, 640, 280],
+    [640, 360, 208],
+    [390, 844, 388],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await box(page, ".hero")).height).toBeCloseTo(map, 0);
+    await expect.poll(outside, `${width}x${height}`).toBe(0);
+  }
 });
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
@@ -316,27 +370,36 @@ test.describe("navigation", () => {
     expect(reached).toBeGreaterThan(3);
   });
 
-  test("on a small phone the headline, new names and boxes are above the bar", async ({ page }) => {
+  test("on a small phone the headline and the first new names are above the bar", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
-    const check = async (label: string) => {
+    const check = async (label: string, parts: string[]) => {
       const top = (await box(page, "nav")).y;
-      for (const part of ["main h1", "main h1 ~ ul", "[data-box]"]) {
+      for (const part of parts) {
         const found = await page.locator(part).last().boundingBox();
         expect(found!.y + found!.height, `${label}: ${part}`).toBeLessThanOrEqual(top);
       }
     };
-    for (const date of ["10 Jan 2026", "11 Jan 2026", "7 Mar 2026"]) {
+    // The first two rows of new names; on a day with nothing new, the boxes too
+    const rows = "main h1 ~ ul > li:nth-child(-n + 4)";
+    for (const [date, parts] of [
+      ["10 Jan 2026", ["main h1", rows]],
+      ["11 Jan 2026", ["main h1", "main h1 ~ ul", "[data-box]"]],
+      ["7 Mar 2026", ["main h1", rows]],
+    ] as const) {
       await page.goto("/app/");
       await page.getByRole("link", { name: date }).click();
       await expect(page.locator("[data-ready]")).toBeVisible();
-      await check(date);
+      await check(date, [...parts]);
     }
-    // 17 long names; 134 lifts take the most rows
+    // 17 long names with a map; 134 lifts take the most rows
     for (const total of [16, 134]) {
       await mockDay(page, busy(total));
+      await page.route("**/api/v1/days/1/map", (route) =>
+        route.fulfill({ json: { track: [[[8, 47], [8.01, 47.01]]], lifts: [], pistes: [], attribution: "" } }),
+      );
       await page.goto("/app/days/1");
-      await expect(page.locator("[data-box]").first()).toBeVisible();
-      await check(`${total} lifts`);
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await check(`${total} lifts`, ["main h1", rows]);
     }
   });
 
