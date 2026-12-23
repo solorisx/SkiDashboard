@@ -79,7 +79,7 @@ class ManifestTests(TestCase):
         self.assertEqual(manifest["start_url"], "/home/")
         self.assertEqual(manifest["scope"], "/")
         self.assertEqual(manifest["display"], "standalone")
-        self.assertEqual(manifest["theme_color"], "#0ea5e9")
+        self.assertEqual(manifest["theme_color"], "#0f172a")
         sizes = {(i["sizes"], i["purpose"]) for i in manifest["icons"]}
         self.assertIn(("192x192", "any"), sizes)
         self.assertIn(("512x512", "any"), sizes)
@@ -126,7 +126,7 @@ class HeadMarkupTests(TestCase):
     def assert_pwa_markup(self, html):
         self.assertIn('rel="manifest" href="/manifest.webmanifest"', html)
         self.assertIn('rel="apple-touch-icon" href="/static/pwa/apple-touch-icon.png"', html)
-        self.assertIn('name="theme-color" content="#0ea5e9"', html)
+        self.assertIn('name="theme-color" content="#0f172a"', html)
         self.assertIn('name="apple-mobile-web-app-capable"', html)
         self.assertIn("'serviceWorker' in navigator", html)
         self.assertIn("register(\"/sw.js\", { scope: '/' })", html)

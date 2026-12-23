@@ -42,7 +42,7 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
                         self.domain = self._get_default_domain()
                 else:
                     self.domain = self._get_default_domain()
-                self.name = "SlopeLog"
+                self.name = "Slopelog"
 
             def _get_default_domain(self):
                 allowed_hosts = getattr(settings, "ALLOWED_HOSTS", [])

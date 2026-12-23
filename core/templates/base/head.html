@@ -7,12 +7,14 @@
 
     <!-- PWA -->
     <link rel="manifest" href="{% url 'web_manifest' %}">
-    <meta name="theme-color" content="#0ea5e9">
+    <meta name="theme-color" content="#0f172a">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="SlopeLog">
+    <meta name="apple-mobile-web-app-title" content="Slopelog">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <link rel="apple-touch-icon" href="{% static 'pwa/apple-touch-icon.png' %}">
+    <link rel="icon" href="{% static 'brand/tab-48.png' %}" sizes="48x48">
+    <link rel="icon" href="{% static 'brand/tab.svg' %}" type="image/svg+xml" sizes="any">
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', function () {
