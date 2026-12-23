@@ -5,9 +5,10 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 
 from activities.tests.regression.resort import build_resort
+from api.base import accepts_gzip
 from api.maps import AreaMapOut
 from core import map_tiles
 from osm.models import SkiArea
@@ -21,6 +22,15 @@ class MapTestCase(TestCase):
         enabled = override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({self.user.pk}))
         enabled.enable()
         self.addCleanup(enabled.disable)
+
+
+class AcceptsGzip(SimpleTestCase):
+    def test_accept_encoding(self):
+        cases = ((None, False), ("", False), ("gzip", True), ("br, gzip", True))
+        for header, expected in cases:
+            with self.subTest(header=header):
+                headers = {} if header is None else {"accept-encoding": header}
+                self.assertEqual(accepts_gzip(RequestFactory().get("/", headers=headers)), expected)
 
 
 class AreaMap(MapTestCase):
@@ -58,6 +68,33 @@ class AreaMap(MapTestCase):
         self.assertEqual(
             self.client.get(self.url, headers={**gzipped, "if-none-match": plain["ETag"]}).status_code, 304
         )
+
+    def test_the_stored_bytes_are_served_without_recompressing(self):
+        gzipped = {"accept-encoding": "gzip"}
+        self.client.get(self.url)  # builds the entry
+        stored = cache.get(f"areamap:{SkiArea.objects.get(name='Fictive Peak').pk}")
+        broken = AssertionError("compressed or decompressed")
+        with patch("gzip.compress", side_effect=broken), patch("gzip.decompress", side_effect=broken):
+            full = self.client.get(self.url, headers=gzipped)
+            fresh = self.client.get(self.url, headers={**gzipped, "if-none-match": full["ETag"]})
+            plain_tag = self.client.get(self.url, headers={"if-none-match": stored["etag"]})
+        self.assertEqual((full.status_code, full.content), (200, stored["body"]))
+        self.assertEqual((full["ETag"], full["Content-Length"]), (f"W/{stored['etag']}", str(len(stored["body"]))))
+        self.assertEqual((fresh.status_code, plain_tag.status_code), (304, 304))
+
+    def test_headers_with_and_without_gzip(self):
+        plain = self.client.get(self.url)
+        full = self.client.get(self.url, headers={"accept-encoding": "br, gzip"})
+        self.assertEqual(gzip.decompress(full.content), plain.content)
+        self.assertEqual(full["ETag"], f"W/{plain['ETag']}")
+        self.assertEqual(plain["Content-Length"], str(len(plain.content)))
+        self.assertFalse(plain.has_header("Content-Encoding"))
+        for response, encoding in ((plain, {}), (full, {"accept-encoding": "gzip"})):
+            fresh = self.client.get(self.url, headers={**encoding, "if-none-match": response["ETag"]})
+            for name in ("ETag", "Cache-Control", "Vary"):
+                self.assertEqual(fresh[name], response[name], name)
+            self.assertFalse(fresh.has_header("Content-Encoding"))
+            self.assertIn("Accept-Encoding", response["Vary"])
 
     def test_not_covered(self):
         no_boundary = SkiArea.objects.create(osm_id=1, name="No boundary")

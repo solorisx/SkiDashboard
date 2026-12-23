@@ -8,6 +8,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.db.models.sql import Query
 from django.http import Http404, HttpResponseBase
+from django.middleware.gzip import re_accepts_gzip
 from django.urls import re_path
 from ninja import NinjaAPI, Router
 from ninja.constants import NOT_SET
@@ -37,6 +38,12 @@ OWNERS = {
 }
 SHARED_MODELS = frozenset({SkiArea, Aerialway, Piste, PisteSegment})
 DOCUMENTED_ERRORS = (400, 401, 403, 404, 422, 429, 500)
+
+
+def accepts_gzip(request):
+    """Whether to send a stored body compressed, as Django's GZipMiddleware decides. It only picks the encoding,
+    never the data."""
+    return bool(re_accepts_gzip.search(request.headers.get("accept-encoding", "")))
 
 
 def _user_chains(model, seen=frozenset()):
