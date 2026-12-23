@@ -3,6 +3,7 @@
 import random
 from datetime import datetime, timedelta, timezone
 from itertools import count
+from math import cos, radians, sin
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
@@ -11,7 +12,7 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from pyproj import Geod
 
-from activities.activity_parser import ActivityParser, calc_ridden_segments
+from activities.activity_parser import ActivityParser, _lap_line, calc_ridden_segments
 from activities.models import ActivityPisteSegment, Lap, PisteRide
 from activities.tasks import recompute_activity_segments_task
 from osm.geodesy import metric_buffer
@@ -141,6 +142,124 @@ class PisteMatchingTests(TestCase):
         ActivityPisteSegment.objects.create(activity=self.activity, piste_segment=PisteSegment.objects.get())
         self.match()
         self.assertEqual(self.linked(), [])
+
+    def clear(self):
+        """Removes laps, rides and pistes, for the next subtest."""
+        Lap.objects.all().delete()
+        ActivityPisteSegment.objects.all().delete()
+        Piste.objects.all().delete()
+        PisteSegment.objects.all().delete()
+        self.samples = []
+
+    def crossing(self, length, angle=90.0, at=0.5, reach=300):
+        """A run that crosses a way of ``length`` m from (0, 0) to the north, ``at`` this share of it."""
+        y, angle = length * at, radians(angle)
+        dx, dy = sin(angle) * reach, cos(angle) * reach
+        return self.lap(along((-dx, y + dy), (dx, y - dy)))
+
+    def test_crossing_a_short_way_is_no_ride(self):
+        for length in (60, 110, 125):
+            for at in (0.1, 0.5, 0.9):
+                with self.subTest(length=length, at=at):
+                    self.piste("Crossed", (0, length), (0, 0))
+                    self.crossing(length, at=at)
+                    self.match()
+                    self.assertEqual(self.ridden(), [])
+                    self.clear()
+
+    def test_short_way_skied_from_end_to_end_is_a_ride(self):
+        rng = random.Random(371)
+        for length in (60, 110, 125):
+            line = along((0, length + 100), (0, -100), step=10)
+            tracks = {
+                "clean": line,
+                "noisy": [(x + rng.uniform(-15, 15), y + rng.uniform(-15, 15)) for x, y in line],
+                "sparse": along((0, length + 100), (0, -100), step=60),
+                "against the way's direction": line[::-1],
+            }
+            for name, points in tracks.items():
+                with self.subTest(length=length, track=name):
+                    self.piste("Skied", (0, length), (0, 0))
+                    self.lap(points)
+                    self.match()
+                    self.assertEqual(self.ridden(), ["Skied"])
+                    self.clear()
+
+    def test_way_joined_and_left_30_m_from_its_ends_is_a_ride(self):
+        self.piste("Joined", (0, 125), (0, 0))
+        # in from the west, along the middle of the way, out to the east
+        self.lap(along((-300, 95), (0, 95)) + along((0, 95), (0, 30)) + along((0, 30), (300, 30)))
+        self.match()
+        self.assertEqual(self.ridden(), ["Joined"])
+
+    def test_points_far_apart_on_both_sides_of_the_way_are_followed(self):
+        # No recorded point is within 50 m: only the line between them runs along the way
+        self.piste("Gap", (0, 125), (0, 0))
+        self.lap([(0, 300), (0, -200)])
+        self.match()
+        self.assertEqual(self.ridden(), ["Gap"])
+
+    def test_long_curve_is_a_ride_in_both_directions(self):
+        arc = [(500 * sin(radians(a)), 500 * cos(radians(a))) for a in range(0, 181, 15)]
+        self.piste("Curve", *arc)
+        points = [p for a, b in zip(arc, arc[1:]) for p in along(a, b)]
+        for name, track in (("with", points), ("against", points[::-1])):
+            with self.subTest(direction=name):
+                self.lap(track)
+                self.match()
+                self.assertEqual(self.ridden(), ["Curve"])
+                Lap.objects.all().delete()
+
+    def test_crossed_in_one_run_and_skied_in_another_is_one_ride(self):
+        self.piste("Way", (0, 125), (0, 0))
+        self.crossing(125)
+        second = self.lap(along((0, 300), (0, -200)))
+        self.match()
+        self.assertEqual([ride.lap for ride in PisteRide.objects.all()], [second])
+
+    def test_crossed_and_later_skied_in_the_same_run_is_one_ride(self):
+        self.piste("Way", (0, 125), (0, 0))
+        self.lap(
+            along((-300, 60), (300, 60))
+            + along((300, 60), (300, 300))
+            + along((300, 300), (0, 300))
+            + along((0, 300), (0, -200))
+        )
+        self.match()
+        self.assertEqual(self.ridden(), ["Way"])
+
+    def test_hairpin_is_a_ride(self):
+        # The arms are 40 m apart, closer than the buffer, so a point can be projected onto either
+        corners = [(0, 0), (200, 0), (200, 40), (0, 40)]
+        self.piste("Hairpin", *corners)
+        rng = random.Random(372)
+        points = [p for a, b in zip(corners, corners[1:]) for p in along(a, b, step=10)]
+        self.lap([(x + rng.uniform(-15, 15), y + rng.uniform(-15, 15)) for x, y in points])
+        self.match()
+        self.assertEqual(self.ridden(), ["Hairpin"])
+
+    def test_noisy_sparse_run_and_recording_gap_on_the_way_are_rides(self):
+        rng = random.Random(373)
+        tracks = {
+            "noisy and sparse": [(x + rng.uniform(-15, 15), y) for x, y in along((0, 400), (0, -100), step=60)],
+            "recording gap": along((0, 400), (0, 150)) + along((0, 20), (0, -100)),
+        }
+        for name, points in tracks.items():
+            with self.subTest(track=name):
+                self.piste("Skied", (0, 200), (0, 0))
+                self.lap(points)
+                self.match()
+                self.assertEqual(self.ridden(), ["Skied"])
+                self.clear()
+
+    def test_short_way_at_the_end_of_a_run_is_a_ride(self):
+        # The stored lap line stops short of the run's last samples, which are on this way
+        self.piste("Last", (0, 60), (0, 0))
+        lap = self.lap(along((0, 400), (0, 0), step=10))
+        lap.geom = _lap_line(self.streams(), lap.start_index_stream, lap.end_index_stream)
+        lap.save()
+        self.match(self.streams())
+        self.assertEqual(self.ridden(), ["Last"])
 
     def test_timestamps_follow_riding_order(self):
         # Created bottom first, so database order is the reverse of riding order
