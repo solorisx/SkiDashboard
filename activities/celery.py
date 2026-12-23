@@ -14,6 +14,7 @@ def config_loggers(*args, **kwargs):
     from logging.config import dictConfig
     from django.conf import settings
     import logging
+    from core.logging_filters import RedactSecretsFilter
 
     # Apply Django logging config
     dictConfig(settings.LOGGING)
@@ -39,6 +40,7 @@ def config_loggers(*args, **kwargs):
 
         formatter = JSONFormatter()
         handler.setFormatter(formatter)
+        handler.addFilter(RedactSecretsFilter())
         logger.addHandler(handler)
         logger.setLevel(settings.LOG_LEVEL)
 

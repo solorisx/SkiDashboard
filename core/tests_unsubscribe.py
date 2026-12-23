@@ -77,7 +77,7 @@ class UnsubscribeViewTests(TestCase):
 
     def assertRedacted(self, logs, tokens):
         """The records, as the console handler writes them, show the placeholder and none of the tokens."""
-        handler = logging.getLogger("django").handlers[0]
+        handler = next(h for h in logging.getLogger("django").handlers if type(h) is logging.StreamHandler)
         for record in logs.records:
             handler.filter(record)
             output = handler.format(record)

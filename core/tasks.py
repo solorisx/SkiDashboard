@@ -196,3 +196,15 @@ def purge_unverified_users():
     deleted, _ = User.objects.filter(pk__in=list(stale.values_list("pk", flat=True))).delete()
     logger.info(f"Purged unverified users older than {settings.UNVERIFIED_USER_RETENTION_DAYS} days ({deleted} rows)")
     return deleted
+
+
+@shared_task(name="core.tasks.send_error_report", ignore_result=True)
+def send_error_report(payload):
+    """Mail an error report (core/error_reports.py). Never fails and never retries: that could loop."""
+    from core import error_reports
+
+    with error_reports.reporting():
+        try:
+            error_reports.deliver(payload)
+        except Exception as exc:
+            logger.warning("Error report not sent: %s", type(exc).__name__)
