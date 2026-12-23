@@ -23,6 +23,11 @@ def move(*points, speed=RUN_SPEED):
     return ("move", list(points), speed)
 
 
+def stop(place):
+    """A short stop at a named place."""
+    return [move(place, place), pause(20)]
+
+
 class RecordingGapTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -188,8 +193,49 @@ class LiftRideTests(RecordingGapTestCase):
         times = LiftRide.objects.order_by("timestamp").values_list("timestamp", flat=True)
         self.assertEqual(list(times), [self.start, self.start + timedelta(seconds=self.seconds[resumed])])
 
-    def test_gap_followed_by_a_walk_gives_no_lift(self):
-        # The gondola ride was not recorded
+    def assert_gondola_in_gap(self, index=0):
+        """The second ride is the gondola, starting where the gap ``index`` does."""
+        self.assertEqual([name for names in self.rides() for name in names], ["Alpha Gondola", "Alpha Gondola"])
+        before_gap = self.seconds[self.after_gap[index] - 1]
+        ride = LiftRide.objects.order_by("timestamp").last()
+        self.assertEqual(ride.timestamp, self.start + timedelta(seconds=before_gap))
+
+    def test_lift_ridden_inside_a_gap_is_found(self):
+        self.parse(pause(), lift("Alpha Gondola"), *ALPHA_DOWN, gap(600), *ALPHA_DOWN)
+
+        self.assert_gondola_in_gap()
+
+    def test_lift_ridden_inside_one_of_two_gaps_is_found(self):
+        # The stop between them is at the bottom station, so only the second gap holds a climb
+        self.parse(pause(), lift("Alpha Gondola"), *ALPHA_DOWN, gap(600), *stop("alpha_bottom"), gap(600), *ALPHA_DOWN)
+
+        self.assertEqual(len(self.after_gap), 2)
+        self.assert_gondola_in_gap(1)
+
+    def test_lift_continued_inside_a_second_gap_gives_one_ride(self):
+        to_mid = lift("Alpha Gondola", leave="alpha_mid")
+        self.parse(pause(), to_mid, gap(600), *stop("alpha_mid"), gap(600), *ALPHA_DOWN)
+
+        self.assertEqual(self.rides(), [["Alpha Gondola"]])
+        self.assertEqual(LiftRide.objects.get().timestamp, self.start)
+
+    def test_gap_across_no_lift_does_not_split_a_ride(self):
+        to_mid = lift("Alpha Gondola", leave="alpha_mid")
+        from_mid = lift("Alpha Gondola", board="alpha_mid")
+        off_the_lifts = stop((4000, 3000))
+        self.parse(
+            pause(), to_mid, gap(600), *stop("alpha_mid"), gap(600), *off_the_lifts, gap(600), from_mid, *ALPHA_DOWN
+        )
+
+        self.assertEqual(self.rides(), [["Alpha Gondola"]])
+
+    def test_gap_up_to_a_place_no_lift_reaches_gives_no_lift(self):
+        off_the_lifts = move((4000, 3000), (5500, 3000))  # up there by some other means, then down
+        self.parse(pause(), lift("Alpha Gondola"), *ALPHA_DOWN, gap(600), off_the_lifts, pause())
+
+        self.assertEqual(self.rides(), [["Alpha Gondola"], []])
+
+    def test_lift_ridden_inside_a_gap_before_a_walk_is_found(self):
         self.parse(
             pause(),
             lift("Alpha Gondola"),
@@ -203,7 +249,7 @@ class LiftRideTests(RecordingGapTestCase):
             pause(),
         )
 
-        self.assertEqual(self.rides(), [["Alpha Gondola"], []])
+        self.assertEqual(self.rides(), [["Alpha Gondola"], ["Alpha Gondola"]])
 
     def test_parts_before_the_first_lap_do_not_take_the_nearest_lift(self):
         self.parse(
