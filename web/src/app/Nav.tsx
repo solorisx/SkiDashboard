@@ -1,0 +1,49 @@
+import type { ReactNode } from "react";
+import { Link, useLocation } from "react-router";
+
+import { t } from "../messages";
+
+// A screen gets its place here in the change that builds it. `at`: the paths that belong to it
+const PLACES = [
+  { to: "/", at: /^\/(days\/\d+\/?)?$/, label: t("nav.days"), stroke: "stroke-2", icon: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /> },
+  // Three dots, as thick as they are wide
+  { to: "/more", at: /^\/more\/?$/, label: t("nav.more"), stroke: "stroke-[3.5]", icon: <path d="M5 12h.01M12 12h.01M19 12h.01" /> },
+];
+
+function Icon({ stroke, children }: { stroke: string; children: ReactNode }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className={`size-6 fill-none stroke-current ${stroke}`} strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </svg>
+  );
+}
+
+/** The link stays where it is when its own screen is tapped, so the focus is moved as on any other tap. */
+const focusHeading = () => document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
+
+/** A bar at the bottom of the window; a rail at its left from 992 px. */
+export function Nav() {
+  const { pathname } = useLocation();
+  return (
+    <nav
+      aria-label={t("nav.title")}
+      className="fixed inset-x-0 bottom-0 z-10 h-[calc(4rem+env(safe-area-inset-bottom))] border-t border-border bg-bg-card pb-[env(safe-area-inset-bottom)] min-[992px]:top-0 min-[992px]:right-auto min-[992px]:h-auto min-[992px]:w-24 min-[992px]:border-t-0 min-[992px]:border-r min-[992px]:pt-4"
+    >
+      <ul className="flex h-full min-[992px]:h-auto min-[992px]:flex-col">
+        {PLACES.map(({ to, at, label, stroke, icon }) => (
+          <li key={to} className="flex-1">
+            <Link
+              to={to}
+              aria-current={at.test(pathname) ? "page" : undefined}
+              onClick={() => pathname === to && focusHeading()}
+              className="flex h-full flex-col items-center justify-center gap-1 text-xs text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:font-bold aria-[current=page]:text-link min-[992px]:h-16"
+            >
+              <Icon stroke={stroke}>{icon}</Icon>
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}

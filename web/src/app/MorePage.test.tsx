@@ -1,0 +1,27 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+
+import { t } from "../messages";
+import { MorePage } from "./MorePage";
+
+afterEach(cleanup);
+
+test("leads to the screens of the current app, and to signing out", () => {
+  render(<MorePage />);
+  expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    [t("more.areas"), "/activities/ski-area-completeness/all/"],
+    [t("more.passes"), "/cost/"],
+    [t("more.trips"), "/trips/"],
+    [t("more.import"), "/activities/upload/"],
+    [t("more.settings"), "/accounts/profile/"],
+    [t("more.home"), "/home/"],
+    [t("more.signOut"), "/accounts/logout/"],
+  ]);
+});
+
+test("is named and takes the focus", async () => {
+  render(<MorePage />);
+  const heading = screen.getByRole("heading", { level: 1, name: t("nav.more") });
+  await expect.poll(() => document.activeElement).toBe(heading);
+  expect(document.title).toBe("More – Slopelog");
+});

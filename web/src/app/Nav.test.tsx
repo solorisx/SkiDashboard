@@ -1,0 +1,54 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, expect, test } from "vitest";
+
+import { t } from "../messages";
+import { Nav } from "./Nav";
+
+function show(path: string) {
+  const element = (
+    <>
+      <Nav />
+      <main>
+        <h1 tabIndex={-1}>{t("nav.more")}</h1>
+      </main>
+    </>
+  );
+  render(<RouterProvider router={createMemoryRouter([{ path: "*", element }], { initialEntries: [path] })} />);
+}
+
+afterEach(cleanup);
+
+const current = () => screen.queryAllByRole("link", { current: "page" }).map((link) => link.textContent);
+
+test("has a link to each place, inside a named navigation", () => {
+  show("/");
+  const links = [...screen.getByRole("navigation", { name: t("nav.title") }).querySelectorAll("a")];
+  expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    [t("nav.days"), "/"],
+    [t("nav.more"), "/more"],
+  ]);
+});
+
+test.each([
+  ["/", ["Days"]],
+  ["/days/7", ["Days"]],
+  ["/days/7/", ["Days"]],
+  ["/more", ["More"]],
+  ["/more/", ["More"]],
+  ["/nope", []],
+  ["/days", []],
+  ["/days/abc", []],
+  ["/more/nope", []],
+])("on %s the active place is %o", (path, expected) => {
+  show(path);
+  expect(current()).toEqual(expected);
+});
+
+test("tapping the tab of the shown screen moves the focus to its heading", () => {
+  show("/");
+  const days = screen.getByRole("link", { name: t("nav.days") });
+  days.focus();
+  fireEvent.click(days);
+  expect(document.activeElement).toBe(screen.getByRole("heading"));
+});

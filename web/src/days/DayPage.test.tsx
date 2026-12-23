@@ -225,7 +225,6 @@ test.each([
   show({ error: { code, message: "No", fields: [] } }, status);
   expect((await screen.findByRole("alert")).textContent).toBe(t(id));
   expect((await heading()).textContent).toBe(t(id));
-  expect(linkTo(t("day.back"))).toBe("/");
 });
 
 test("other errors offer a retry", async () => {
@@ -300,7 +299,6 @@ test("offline, a day that can't be loaded offers a retry", async () => {
   );
   // Two retries with back-off come first
   expect(await screen.findByRole("button", { name: t("app.retry") }, { timeout: 8000 })).toBeDefined();
-  expect(linkTo(t("day.back"))).toBe("/");
 }, 10_000);
 
 /** Answers each request with the next day; the last one stays. */

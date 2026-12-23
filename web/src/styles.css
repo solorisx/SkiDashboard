@@ -12,6 +12,14 @@
     color-scheme: light;
     background: var(--sl-bg-page);
     color: var(--sl-text-primary);
+    /* The bar must not cover what has the focus */
+    scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+  }
+  /* From here the navigation is a rail at the side */
+  @media (width >= 992px) {
+    html {
+      scroll-padding-bottom: 0;
+    }
   }
   html.dark {
     color-scheme: dark;
