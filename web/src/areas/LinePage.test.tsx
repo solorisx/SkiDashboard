@@ -35,10 +35,7 @@ const ALL: Ridden = {
     // A lift with the number of a piste: ids of the two are not the same thing
     { id: 11, first_ridden: "2024-01-01", rides: 7 },
   ],
-  pistes: [
-    { id: 11, first_ridden: "2025-03-05", rides: 4 },
-    { id: 12, first_ridden: "2025-02-03", rides: 9 },
-  ],
+  pistes: [{ id: 11, share: 100, started: "2025-02-03", first_ridden: "2025-02-03" }],
   excluded_lift_types: ["magic_carpet"],
 };
 
@@ -71,6 +68,8 @@ type Answers = {
 };
 
 const total = (items: DayRow[], count = items.length) => () => Response.json({ items, count });
+
+const replies = (body: Ridden) => () => Response.json(body);
 
 function show(path: string, answers: Answers = {}) {
   const { map = () => Response.json(MAP), all = () => Response.json(ALL), season = () => Response.json(ridden()), days = total(listOf(14)) } =
@@ -154,6 +153,21 @@ test("a piste with only a number is named by it, a long number stands beside the
   show("/areas/3/pistes/14", { days: total([]) });
   await title("Red Run");
   expect(screen.getByText("red piste · Piste A-12")).toBeDefined();
+});
+
+test("a piste up to half ridden says how much, with its days and a box filled that far", async () => {
+  show("/areas/3/pistes/12", { all: replies(ridden({}, { 11: { share: 30, started: "2025-02-03" } })), days: total(listOf(2)) });
+  expect(await sentence()).toBe("30 % ridden · on 2 days");
+  expect(dayLinks()).toHaveLength(2);
+  const box = document.querySelector<HTMLElement>("[data-box]")!;
+  expect(box.getAttribute("data-box")).toBe("part");
+  expect((box.firstElementChild as HTMLElement).style.height).toBe("30%");
+});
+
+test("a piste ridden after its first part names both days, the day it passed half first", async () => {
+  show("/areas/3/pistes/11", { all: replies(ridden({}, { 11: { share: 100, started: "2026-01-03", first: "2026-02-07" } })), days: total(listOf(2)) });
+  expect(await sentence()).toBe("First ridden 7 Feb 2026 · on 2 days · first part on 3 Jan 2026");
+  expect(document.querySelector("[data-box]")?.getAttribute("data-box")).toBe("ridden");
 });
 
 test("not ridden: it says so, offers what is left and lists nothing", async () => {

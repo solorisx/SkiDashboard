@@ -167,6 +167,23 @@ class PisteMatchingTests(TestCase):
                     self.assertEqual(self.ridden(), [])
                     self.clear()
 
+    def test_crossing_at_an_angle_is_no_ride(self):
+        # The run stays near less than half of the way, though near more than a third of it
+        self.piste("Crossed", (0, 125), (0, 0))
+        self.crossing(125, angle=60.0)
+        self.match()
+        self.assertEqual(self.ridden(), [])
+
+    def test_passing_a_crossed_way_far_off_in_the_same_run_is_no_ride(self):
+        self.piste("Crossed", (0, 110), (0, 0))
+        self.lap(
+            along((-300, 55), (300, 55))
+            + along((300, 55), (200, -100))
+            + along((200, -100), (200, 200))  # along the whole way, 200 m off
+        )
+        self.match()
+        self.assertEqual(self.ridden(), [])
+
     def test_short_way_skied_from_end_to_end_is_a_ride(self):
         rng = random.Random(371)
         for length in (60, 110, 125):

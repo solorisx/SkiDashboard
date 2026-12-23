@@ -109,13 +109,26 @@ function Figures({ lines, scheme, thisSeason }: { lines: Line[]; scheme: Scheme;
   );
 }
 
+/** How far a started piste got, as a short bar like those of the grades. The text beside it says the figure. */
+function Share({ share }: { share: number }) {
+  return (
+    <span aria-hidden="true" data-share className="mt-1 block h-1.5 max-w-24 overflow-hidden rounded-full border border-text-faint">
+      <span className="block h-full min-w-1 bg-text-primary" style={{ width: `${share}%` }} />
+    </span>
+  );
+}
+
 function Row({ line, scheme, thisSeason }: { line: Line; scheme: Scheme; thisSeason: boolean }) {
   // The group's heading says the type or the colour; a number too long for the sign stands beside the name
   const number =
     "piste" in line && line.name && line.piste.ref && line.piste.ref.length > 3 ? t("day.pisteNumber", { ref: line.piste.ref }) : "";
+  // A started piste that isn't ridden says how far it got
+  const part = line.firstRidden ? undefined : line.share;
   const date = line.firstRidden
     ? t(thisSeason ? "area.firstSeason" : "area.first", { date: formatDate(line.firstRidden, "UTC") })
-    : "";
+    : part
+      ? t("area.share", { share: part })
+      : "";
   return (
     // The outline of the first and last row follows the card's corners
     <li data-row className="first:*:rounded-t-xl last:*:rounded-b-xl">
@@ -127,6 +140,7 @@ function Row({ line, scheme, thisSeason }: { line: Line; scheme: Scheme; thisSea
         <span className="min-w-0 flex-1">
           <span className="block font-semibold">{nameOf(line)}</span>
           {(number || date) && <span className="block text-xs text-text-muted">{[number, date].filter(Boolean).join(" · ")}</span>}
+          {part && <Share share={part} />}
         </span>
         {/* Says that the row opens a page */}
         <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted" strokeLinecap="round" strokeLinejoin="round">

@@ -63,6 +63,11 @@ def ride(user, area, lines, start=NOON, **fields):
     return activity
 
 
+def whole(piste, first, started=None, share=100):
+    """A line of ``pistes`` of ``/ridden``."""
+    return {"id": piste.pk, "share": share, "started": started or first, "first_ridden": first}
+
+
 def make_pass(user, valid_from=date(2025, 11, 1), valid_until=date(2100, 4, 30), **covered):
     return SeasonPass.objects.create(user=user, valid_from=valid_from, valid_until=valid_until, price=100, **covered)
 
@@ -109,10 +114,9 @@ class Ridden(AreasTestCase):
         # An older day, imported later, and assigned to the neighbouring area
         ride(self.user, neighbour, [lift, piste], at(2026, 1, 5))
         ride(self.other, area, [lift, piste], at(2025, 12, 1))
-        expected = {"first_ridden": "2026-01-05", "rides": 2}
         found = self.ridden(area)
-        self.assertEqual(found["lifts"], [{"id": lift.pk, **expected}])
-        self.assertEqual(found["pistes"], [{"id": piste.pk, **expected}])
+        self.assertEqual(found["lifts"], [{"id": lift.pk, "first_ridden": "2026-01-05", "rides": 2}])
+        self.assertEqual(found["pistes"], [whole(piste, "2026-01-05")])
         row = self.areas()
         self.assertEqual([r["name"] for r in row], ["Alp", "Next"])
         self.assertEqual(row[0]["lifts"], {"ridden": 1, "total": 1})
@@ -145,7 +149,7 @@ class Ridden(AreasTestCase):
         area = make_covered_area()
         link = make_piste(area, "connection")
         ride(self.user, area, [link])
-        self.assertEqual([x["id"] for x in self.ridden(area)["pistes"]], [link.pk])
+        self.assertEqual(self.ridden(area)["pistes"], [])
         self.assertEqual(self.areas()[0]["pistes"], {"ridden": 0, "total": 0})
 
     def test_lift_without_stations_is_not_part_of_the_area(self):
@@ -265,10 +269,10 @@ class Areas(AreasTestCase):
         area = make_covered_area()
         first, second, third = [make_piste(area) for _ in range(3)]  # over one another, each counted
         Piste.objects.filter(pk__in=[first.pk, second.pk, third.pk]).update(name="Run")
-        ride(self.user, area, [second], at(2026, 1, 10))
+        ride(self.user, area, [second, third], at(2026, 1, 10))
         ride(self.other, area, [first, third], at(2026, 1, 10))
         self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
-        self.assertEqual([x["id"] for x in self.ridden(area)["pistes"]], [second.pk])
+        self.assertEqual([(x["id"], x["share"]) for x in self.ridden(area)["pistes"]], [(first.pk, 66)])
         self.assertEqual(self.areas(season="2025-2026")[0]["pistes"], {"ridden": 1, "total": 1})
         # A ride in another area doesn't count in this one
         neighbour = make_covered_area("Next")
@@ -356,6 +360,7 @@ class Totals(AreasTestCase):
             piste.geom = LineString(*ends, srid=4326)
             piste.save()
         Piste.objects.filter(pk__in=[outside.pk, inside.pk]).update(name="Run")
+        Piste.objects.filter(pk=inside.pk).update(length=2 * outside.length)
         # The same name far away is another piste
         other = make_covered_area("Other")
         Piste.objects.filter(pk=make_piste(other).pk).update(name="Run")
@@ -465,6 +470,103 @@ class Totals(AreasTestCase):
         ride(self.other, mine, lifts)
         expected = {"lifts": of(0, 1), "pistes": of(0, 0)}
         self.assertEqual(self.totals(), {**expected, "passes": [{"name": "Mine", "area_ids": [mine.pk], **expected}]})
+
+
+class HalfOfThePiste(AreasTestCase):
+    def two_ways(self, area, first=500, second=500, name="Run"):
+        ways = [make_piste(area), make_piste(area)]
+        for way, metres in zip(ways, (first, second)):
+            Piste.objects.filter(pk=way.pk).update(name=name, length=metres)
+        return ways
+
+    def figures(self, area, **params):
+        """Ridden pistes by the areas list, the totals and the next areas, which have to agree."""
+        rows = {row["id"]: row["pistes"] for row in self.areas(**params)}
+        totals = self.get("/api/v1/areas/totals", **params)["pistes"]
+        found = self.get("/api/v1/areas/next", date=DAY.isoformat(), **params)["areas"]
+        self.assertEqual({row["id"]: row["pistes"] for row in found}, rows)
+        self.assertEqual(totals, rows[area.pk])
+        return rows[area.pk]["ridden"]
+
+    def area(self):
+        area = make_covered_area()
+        make_lift(area)  # without a lift /areas/next leaves the area out
+        make_pass(self.user, date(2024, 11, 1), skiarea=area)
+        return area
+
+    def lines(self, area, **params):
+        return self.ridden(area, **params)["pistes"]
+
+    def assert_consistent(self, area, **params):
+        dated = sum(line["first_ridden"] is not None for line in self.lines(area, **params))
+        self.assertEqual(dated, self.figures(area, **params))
+        return dated
+
+    def test_up_to_half_and_over(self):
+        area = self.area()
+        first, second = self.two_ways(area, 300, 700)
+        ride(self.user, area, [first], at(2026, 1, 3))
+        self.assertEqual(self.lines(area), [whole(first, None, "2026-01-03", 30)])
+        self.assertEqual(self.assert_consistent(area), 0)
+        ride(self.user, area, [second], at(2026, 1, 5))
+        self.assertEqual(self.lines(area), [whole(first, "2026-01-05", "2026-01-03")])
+        self.assertEqual(self.assert_consistent(area), 1)
+
+    def test_share_is_rounded_down_and_at_least_one(self):
+        area = self.area()
+        for metres, share in ((29, 29), (50, 50), (0.5, 1)):
+            with self.subTest(metres=metres):
+                PisteRide.objects.all().delete()
+                Piste.objects.all().delete()
+                # Lengths above 100 m, so that both ways count
+                first, _ = self.two_ways(area, 1000 * metres, 1000 * (100 - metres))
+                ride(self.user, area, [first])
+                self.assertEqual([x["share"] for x in self.lines(area)], [share])
+
+    def test_halves_in_two_seasons(self):
+        area = self.area()
+        first, second = self.two_ways(area)
+        ride(self.user, area, [first], at(2025, 1, 10))
+        ride(self.user, area, [second], at(2026, 1, 10))
+        self.assertEqual(self.lines(area), [whole(first, "2026-01-10", "2025-01-10")])
+        self.assertEqual(self.assert_consistent(area), 1)
+        for season, day in (("2024-2025", "2025-01-10"), ("2025-2026", "2026-01-10")):
+            with self.subTest(season):
+                self.assertEqual(self.lines(area, season=season), [whole(first, None, day, 50)])
+                self.assertEqual(self.assert_consistent(area, season=season), 0)
+
+    def test_each_users_own_half(self):
+        area = self.area()
+        first, second = self.two_ways(area)
+        ride(self.user, area, [first])
+        ride(self.other, area, [second])
+        self.assertEqual([(x["share"], x["first_ridden"]) for x in self.lines(area)], [(50, None)])
+        self.assertEqual(self.assert_consistent(area), 0)
+
+    def test_a_part_outside_the_area(self):
+        area = self.area()
+        x, y = _corner(area)
+        inside, outside = self.two_ways(area, 400, 600)
+        for piste, ends in ((inside, (0.08, 0.099)), (outside, (0.101, 0.12))):
+            Piste.objects.filter(pk=piste.pk).update(geom=LineString(*((x + d, y + 0.02) for d in ends), srid=4326))
+        activity = ride(self.user, area, [outside])
+        self.assertEqual(self.lines(area), [whole(inside, "2026-01-10", share=60)])
+        self.assertEqual(self.assert_consistent(area), 1)
+        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
+        self.assertEqual(self.get(f"/api/v1/days/{activity.pk}")["new"]["pistes"], 1)
+
+    def test_new_pistes_of_all_days_are_the_ridden_ones(self):
+        area = self.area()
+        runs = [self.two_ways(area, name=f"Run {number}") for number in range(3)]
+        days = [
+            ride(self.user, area, [runs[0][0], runs[1][0], runs[1][1]], at(2026, 1, 3)),
+            ride(self.user, area, [runs[0][1], runs[2][0]], at(2026, 1, 4)),
+            ride(self.user, area, [*runs[0], *runs[1]], at(2026, 1, 5)),
+        ]
+        new = [self.get(f"/api/v1/days/{day.pk}")["new"]["pistes"] for day in days]
+        self.assertEqual(new, [1, 1, 0])
+        self.assertEqual((self.figures(area), sum(new)), (2, 2))
+        self.assertEqual(self.assert_consistent(area), 2)
 
 
 DAY = date(2026, 1, 10)
@@ -658,6 +760,7 @@ class QueryCounts(AreasTestCase):
     def add_area(self, rides):
         area = make_covered_area()
         lines = [make_lift(area), make_piste(area)]
+        Piste.objects.filter(pk=lines[1].pk).update(name=f"Run {area.pk}")
         make_pass(self.user, skiarea=area)
         network = SkiAreaNetwork.objects.create(name=f"Net {area.pk}")
         SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
@@ -676,6 +779,7 @@ class QueryCounts(AreasTestCase):
             self.queries("/api/v1/areas/totals", season="2025-2026"),
             self.queries("/api/v1/areas/next", date="2026-01-10"),
             self.queries("/api/v1/areas/next", date="2020-01-01"),
+            self.queries("/api/v1/days"),
         ]
 
     def test_independent_of_the_number_of_areas_and_rides(self):

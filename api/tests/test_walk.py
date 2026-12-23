@@ -198,6 +198,29 @@ class RealApiWalk(TestCase):
             with self.subTest(param):
                 self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
+    def test_a_piste_of_which_each_user_skied_one_half(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        made = {}
+
+        def setup():
+            area = make_covered_area()
+            ways = [make_piste(area), make_piste(area)]
+            Piste.objects.filter(pk__in=[way.pk for way in ways]).update(name="Run", length=500)
+            ride(b, area, ways[1:])
+            make_pass(b, skiarea=area)
+            made.update(area=area, first=ways[0])
+            return {"path.area_id": area.pk}
+
+        def make(owner, shared):
+            ride(owner, made["area"], [made["first"]])
+            make_pass(owner, skiarea=made["area"])
+            return {}
+
+        key = ("GET", "/api/v1/areas/{area_id}/ridden")
+        case = Case(make=make, shared_setup=setup, shared=frozenset({"path.area_id"}), plain={"query.season": ""})
+        self.assertEqual(cross_user_problems(v1, {**CASES, key: case}, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
     def test_areas_with_a_search_and_with_a_season(self):
         a = User.objects.create_user("a", first_name="Ann")
         b = User.objects.create_user("b")

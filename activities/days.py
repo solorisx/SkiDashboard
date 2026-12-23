@@ -5,14 +5,16 @@ Every function that reads rides takes the user's ``api.base.Scope``, so all of t
 
 import math
 from collections import defaultdict
+from typing import NamedTuple
 
 from django.contrib.gis.geos import LineString
 from django.db import connection, transaction
+from django.db.models import Q
 
 from activities.models import Activity, LiftRide, PisteRide
 from activities.utils.seasons import get_season_bounds, local_date
 from osm import area_map
-from osm.models import LiftFilterConfig, WayNode
+from osm.models import LiftFilterConfig, Piste, WayNode
 
 MIN_COUNTED_PISTE_M = 100  # as in osm.area_map.PISTE_MEMBERS_SQL
 NEAR_LIFT_M = 75
@@ -101,23 +103,62 @@ def _text(value):
     return value if value and value.strip(" ") else None
 
 
+def _counted_q(prefix=""):
+    """The ways that count, by the rule of ``osm.area_map.PISTE_MEMBERS_SQL``."""
+    return (
+        Q(**{f"{prefix}piste_type": "downhill", f"{prefix}length__gt": MIN_COUNTED_PISTE_M})
+        & ~Q(**{f"{prefix}piste_difficulty": "freeride"})
+        & ~Q(**{f"{prefix}piste_grooming": "backcountry"})
+    )
+
+
+class PisteProgress(NamedTuple):
+    share: float  # of the length of the piste's counted ways
+    started: int  # activity of the first ride
+    ridden: int | None  # activity on which the share passed half
+    ride: int | None  # the ride that did it
+    ways: frozenset  # all counted ways of the piste, ridden or not
+
+
+def piste_progress(rides, pistes=None):
+    """{piste key: PisteProgress} of the whole pistes with a counted ride.
+
+    A piste is ridden once more than half of the length of its counted ways was, over all the given rides. Without
+    ``pistes`` ({way id: piste key}, with all parts), they are those of the ridden ways.
+    """
+    rides = rides.filter(_counted_q("piste__"))
+    if pistes is not None:
+        rides = rides.filter(piste__in=list(pistes))
+    # The first ride on each way, by start of the day, never by import order
+    order = ("lap__activity__start_time", "lap__activity_id", "timestamp", "id")
+    fields = ("piste", "piste__length", *order, "piste__name", "piste__ref")
+    first = list(rides.order_by("piste", *order).distinct("piste").values_list(*fields))
+    if pistes is None:
+        pistes = _whole_pistes([row[0] for row in first if _text(row[-2]) or _text(row[-1])])
+        for row in first:
+            pistes.setdefault(row[0], row[0])  # an unnamed piste is its own
+    length, ways = defaultdict(float), defaultdict(set)
+    for way, metres in Piste.objects.filter(_counted_q(), pk__in=list(pistes)).values_list("pk", "length"):
+        length[pistes[way]] += metres
+        ways[pistes[way]].add(way)
+    done, started, passed = defaultdict(float), {}, {}
+    for way, metres, _, activity, _, ride, *_ in sorted(first, key=lambda row: row[2:6]):
+        key = pistes[way]
+        started.setdefault(key, activity)
+        done[key] += metres
+        if key not in passed and done[key] > length[key] / 2:
+            passed[key] = (activity, ride)
+    return {
+        key: PisteProgress(done[key] / length[key], activity, *passed.get(key, (None, None)), frozenset(ways[key]))
+        for key, activity in started.items()
+    }
+
+
 def _first_piste_rides(rides, pistes, bounds=None):
-    """Ids of the user's first counted ride on each whole piste, in the order of ``_first_rides``."""
+    """Ids of the rides with which the user's share of a whole piste passed half."""
     if bounds:
         rides = rides.filter(lap__activity__start_time__range=bounds)
-    rows = (
-        rides.filter(piste__in=list(pistes), piste__piste_type="downhill", piste__length__gt=MIN_COUNTED_PISTE_M)
-        .exclude(piste__piste_difficulty="freeride")
-        .exclude(piste__piste_grooming="backcountry")
-        .order_by("piste", "lap__activity__start_time", "lap__activity_id", "timestamp", "id")
-        .distinct("piste")
-        .values_list("piste", "lap__activity__start_time", "lap__activity_id", "timestamp", "id")
-    )
-    first = {}
-    for piste_id, *order in rows:
-        key = pistes[piste_id]
-        first[key] = min(first.get(key, order), order)
-    return {order[-1] for order in first.values()}
+    return {progress.ride for progress in piste_progress(rides, pistes).values()} - {None}
 
 
 def _piste_items(rides, pistes, ever, season):
@@ -132,7 +173,7 @@ def _piste_items(rides, pistes, ever, season):
             "name": next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None),
             "ref": next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None),
             "difficulty": parts[0]["piste__piste_difficulty"] or None,
-            # The first ride on the whole piste is one of this item's
+            # The ride with which the whole piste was ridden is one of this item's
             "is_new_ever": any(ride["id"] in ever for ride in parts),
             "is_new_season": any(ride["id"] in season for ride in parts),
         }

@@ -14,6 +14,7 @@ from ninja import Schema
 from pydantic import AfterValidator
 from pydantic_core import PydanticCustomError
 
+from activities import days
 from activities.models import Activity, LiftRide, PisteRide
 from activities.utils.seasons import local_dates
 from core.premium import is_premium_user
@@ -36,9 +37,16 @@ class RiddenLine(Schema):
     rides: int
 
 
+class PisteLine(Schema):
+    id: int
+    share: int
+    started: datetime.date
+    first_ridden: datetime.date | None
+
+
 class RiddenOut(Schema):
     lifts: list[RiddenLine]
-    pistes: list[RiddenLine]
+    pistes: list[PisteLine]
     excluded_lift_types: list[str]
 
 
@@ -120,25 +128,53 @@ def _rides(request, model, period):
     return rides.filter(lap__activity__start_time__range=period) if period else rides
 
 
-def _ridden_lines(request, model, line, line_ids, period):
-    """[{id, first_ridden, rides}] of the user's rides on the given lines, by line id."""
+def _ridden_lifts(request, lift_ids, period):
+    """[{id, first_ridden, rides}] of the user's rides on the given lifts, by lift id."""
     rows = (
-        _rides(request, model, period)
-        .filter(**{f"{line}__in": list(line_ids)})
+        _rides(request, LiftRide, period)
+        .filter(aerialway_id__in=lift_ids)
         .order_by("lap__activity__start_time", "lap__activity_id")
-        .values_list(line, "lap__activity_id")
+        .values_list("aerialway_id", "lap__activity_id")
     )
     first, count = {}, {}
-    for line_id, activity_id in rows:
-        first.setdefault(line_id, activity_id)
-        count[line_id] = count.get(line_id, 0) + 1
-    days = local_dates(set(first.values()))
-    return [{"id": pk, "first_ridden": days[first[pk]], "rides": count[pk]} for pk in sorted(first)]
+    for lift_id, activity_id in rows:
+        first.setdefault(lift_id, activity_id)
+        count[lift_id] = count.get(lift_id, 0) + 1
+    dates = local_dates(set(first.values()))
+    return [{"id": pk, "first_ridden": dates[first[pk]], "rides": count[pk]} for pk in sorted(first)]
+
+
+def _started_pistes(request, area_id, ways, period):
+    """[{id, share, started, first_ridden}] of the area's pistes with a ride, by piste id.
+
+    ``ways`` is {way id: counted} of the area. ``id`` is the ``piste`` of the map document.
+    """
+    counted = {pk for pk, counts in ways.items() if counts}
+    piste_of = area_maps.whole_pistes([area_id])[area_id]
+    # With all parts of the area's pistes, so that a ride outside the area counts too
+    found = days.piste_progress(_rides(request, PisteRide, period), days._whole_pistes(counted)).values()
+    dates = local_dates({pk for piste in found for pk in (piste.started, piste.ridden) if pk})
+    lines = {}
+    for piste in found:
+        line = {
+            # Rounded down; the inner round() keeps 28.999999999 at 29
+            "share": max(1, int(round(100 * piste.share, 6))),
+            "started": dates[piste.started],
+            "first_ridden": dates.get(piste.ridden),
+        }
+        # One piste can be two in an area, joined only by a part outside it
+        for pk in {piste_of.get(way, way) for way in piste.ways & counted}:
+            lines[pk] = {"id": pk, **line}
+    return [lines[pk] for pk in sorted(lines)]
 
 
 @router.get("/areas/{area_id}/ridden", response=RiddenOut)
 def area_ridden(request, area_id: int, season: str = ""):
-    """Pistes are listed by way, not by whole piste: join them on ``piste`` of the map document."""
+    """Lifts by id. Pistes by the ``piste`` of the map document, also those of which only a part was ridden.
+
+    A piste's ``share`` is the percentage of its length that was ridden, rounded down and at least 1; ``started`` is
+    the day of the first ride and ``first_ridden`` the day the share passed half, null up to half.
+    """
     period = _period(request, season)
     if not area_maps.covered().filter(pk=area_id).exists():
         raise Http404
@@ -146,8 +182,8 @@ def area_ridden(request, area_id: int, season: str = ""):
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     lifts = [pk for pk, kind in found.lifts[area_id].items() if kind not in excluded]
     return {
-        "lifts": _ridden_lines(request, LiftRide, "aerialway_id", lifts, period),
-        "pistes": _ridden_lines(request, PisteRide, "piste_id", found.pistes[area_id], period),
+        "lifts": _ridden_lifts(request, lifts, period),
+        "pistes": _started_pistes(request, area_id, found.pistes[area_id], period),
         "excluded_lift_types": sorted(excluded - LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES),
     }
 
@@ -213,11 +249,17 @@ def _on_a_pass(passes):
     return set().union(*(areas for _, areas in passes.values()))
 
 
-def _ridden_ids(request, model, line, line_ids, period):
-    if not line_ids:
+def _ridden_lift_ids(request, lift_ids, period):
+    if not lift_ids:
         return set()
-    rides = _rides(request, model, period).filter(**{f"{line}__in": list(line_ids)})
-    return set(rides.values_list(line, flat=True).distinct())
+    rides = _rides(request, LiftRide, period).filter(aerialway_id__in=list(lift_ids))
+    return set(rides.values_list("aerialway_id", flat=True).distinct())
+
+
+def _ridden_ways(request, period):
+    """All counted ways of the whole pistes that the user has ridden."""
+    found = days.piste_progress(_rides(request, PisteRide, period)).values()
+    return set().union(*(piste.ways for piste in found if piste.ridden))
 
 
 def _completeness(lines, ridden, group_of=None):
@@ -229,13 +271,13 @@ def _completeness(lines, ridden, group_of=None):
 
 
 class _AreaLines(NamedTuple):
-    """The lifts and counted piste ways of some areas, and which of them the user has ridden."""
+    """The lifts and counted piste ways of some areas, and which of them are ridden."""
 
     lifts: dict  # {area id: lift ids}, without the user's excluded types
     pistes: dict  # {area id: counted way ids}
     piste_of: dict  # {area id: {way id: piste id}}
     ridden_lifts: set
-    ridden_pistes: set
+    ridden_pistes: set  # all counted ways of the ridden pistes, also ways outside the areas
 
     def completeness(self, area_ids):
         """{lifts, pistes} over the areas, each line once. Pistes of two areas that share a way are one."""
@@ -257,8 +299,8 @@ def _area_lines(request, area_ids, period):
         lifts,
         pistes,
         area_maps.whole_pistes(pistes),
-        _ridden_ids(request, LiftRide, "aerialway_id", set().union(*lifts.values()), period),
-        _ridden_ids(request, PisteRide, "piste_id", set().union(*pistes.values()), period),
+        _ridden_lift_ids(request, set().union(*lifts.values()), period),
+        _ridden_ways(request, period),
     )
 
 
@@ -266,7 +308,8 @@ def _area_lines(request, area_ids, period):
 def areas(request, q: Search = "", season: str = ""):
     """Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.
 
-    ``pistes`` counts whole pistes: in the total with at least one counted way, ridden with a counted way ridden.
+    ``pistes`` counts whole pistes: in the total with at least one counted way, ridden once more than half of the
+    length of its counted ways was.
     """
     period = _period(request, season)
     visits = _last_visits(request, period)

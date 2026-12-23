@@ -26,10 +26,18 @@ export const areaMap = (lifts: Lift[], ways: Way[], [lon, lat] = [8, 47]): AreaM
   },
 });
 
-const rows = (of: Record<number, string>) =>
-  Object.entries(of).map(([id, first_ridden]) => ({ id: Number(id), first_ridden, rides: 1 }));
+/** The day a piste was ridden, or how far it got: the share, the first day and, once over half, the day it was. */
+type Piste = string | { share: number; started: string; first?: string };
 
-/** Ids with the day each was first ridden. */
-export const ridden = (lifts: Record<number, string> = {}, pistes: Record<number, string> = {}, excluded: string[] = []): Ridden => {
-  return { lifts: rows(lifts), pistes: rows(pistes), excluded_lift_types: excluded };
+/** Lift ids with the day each was first ridden, and piste ids. */
+export const ridden = (lifts: Record<number, string> = {}, pistes: Record<number, Piste> = {}, excluded: string[] = []): Ridden => {
+  return {
+    lifts: Object.entries(lifts).map(([id, first_ridden]) => ({ id: Number(id), first_ridden, rides: 1 })),
+    pistes: Object.entries(pistes).map(([id, piste]) =>
+      typeof piste === "string"
+        ? { id: Number(id), share: 100, started: piste, first_ridden: piste }
+        : { id: Number(id), share: piste.share, started: piste.started, first_ridden: piste.first ?? null },
+    ),
+    excluded_lift_types: excluded,
+  };
 };
