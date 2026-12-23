@@ -7,11 +7,18 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase, override_settings
 
-from activities.activity_parser import ActivityParserConfig, ProfileManager, process_track, sync_strava_activity
+from activities.activity_parser import (
+    ActivityParser,
+    ActivityParserConfig,
+    ProfileManager,
+    process_track,
+    sync_strava_activity,
+)
 from activities.ingest.track import Track, TrackPoint, track_to_streams
 from activities.models import Activity, ActivitySource, Lap
 from activities.tasks import send_activity_summary_email_task
 from core.models import UserProfile
+from osm.models import SkiArea
 
 User = get_user_model()
 
@@ -235,12 +242,22 @@ class NoSkiAreaTests(TestCase):
         self.assertIsNone(activity.ski_area)
         self.assertEqual([m.to for m in mail.outbox], [["a@example.com"]])
         message = mail.outbox[0]
-        self.assertIn("Your ski activity on 10 January 2026", message.body)
+        self.assertIn("Your day on 10 January 2026", message.body)
         html = message.alternatives[0][0]
         for text in (message.body, html):
             self.assertNotIn("📍", text)
             self.assertNotIn("Covered by Season Pass", text)
             self.assertNotIn("lifts used", text)
+
+    def test_summary_email_names_the_ski_area(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            activity = process_track(self.user, make_track())
+        activity.ski_area = SkiArea.objects.create(osm_id=1, name="Test Area")
+        mail.outbox.clear()
+
+        ActivityParser().send_activity_summary_email(activity)
+
+        self.assertIn("Your day at Test Area on 10 January 2026", mail.outbox[0].body)
 
     def test_strava_import(self):
         streams = track_to_streams(make_track())

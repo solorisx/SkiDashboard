@@ -126,6 +126,13 @@ class FetchTests(FetchTestCase):
         self.assertIn("fetched 2", output)
         self.assertNotIn("zebra", output)
 
+    def test_writes_a_file_for_a_snowboard_day(self):
+        self.strava.activities = [{"id": 4, "type": "Snowboard"}]
+
+        self.fetch()
+
+        self.assertEqual(self.files(), ["4.json"])
+
     def test_an_existing_directory_keeps_its_permissions(self):
         self.directory.mkdir()
         self.directory.chmod(0o755)

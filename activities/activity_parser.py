@@ -46,7 +46,7 @@ from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
 from .utils.track_stats import altitude_data, day_figures, day_vertical, lap_figures, vertical
 from .sources import ensure_source, find_overlapping_activity, lock_user_imports
-from .sport_types import is_imported_type, type_from_file
+from .sport_types import SNOWBOARD, is_imported_type, plain_type, type_from_file
 from .ingest.track import Track, track_to_streams
 from cost.costing import compute_activity_cost
 from cost.models import user_season_passes
@@ -1360,7 +1360,8 @@ class ActivityParser:
         fields = self._activity_fields_from_track(user, track, streams, activity)
         if created:
             local_start = fields["start_time"].astimezone(self._resolve_timezone(fields["timezone"]) or pytz.UTC)
-            name = track.name or f"Ski day {local_start.date().isoformat()}"
+            sport = "Snowboard" if fields["type"] == SNOWBOARD else "Ski"
+            name = track.name or f"{sport} day {local_start.date().isoformat()}"
             activity = Activity.objects.create(
                 user=user, name=name[: Activity._meta.get_field("name").max_length], **fields
             )
@@ -1420,7 +1421,7 @@ class ActivityParser:
         device_name = track.device.get("creator")
 
         return {
-            "type": activity.type if activity else type_from_file(track.sport_type),
+            "type": plain_type(activity.type) if activity else type_from_file(track.sport_type),
             "start_time": start_time,
             "timestamp": start_time,
             "timezone": timezone_name,
@@ -1464,7 +1465,7 @@ class ActivityParser:
 
         activity_data = {
             "name": activity.name,
-            "type": activity.type,
+            "type": plain_type(activity.type),
             "start_time": self._make_timezone_aware(activity.start_date_local, activity.timezone),
             "timestamp": self._make_timezone_aware(activity.start_date_local, activity.timezone),
             "timezone": str(self.timezone) if self.timezone else None,
@@ -2112,7 +2113,7 @@ class ActivityParser:
             plain_message = f"""
 {activity_instance.name}
 
-Your ski activity{location} on {local_date(activity_instance).strftime('%d %B %Y')}
+Your day{location} on {local_date(activity_instance).strftime('%d %B %Y')}
 
 Key Stats:
 - Descent: {context['total_descent']}m

@@ -12,7 +12,7 @@ from activities.activity_parser import process_track, sync_strava_activity
 from activities.ingest.files import parse_activity_file
 from activities.models import Activity
 from activities.sources import ignore_strava_ids
-from activities.sport_types import is_imported_type, type_from_file
+from activities.sport_types import is_imported_type, plain_type, type_from_file
 from activities.tasks import (
     parse_strava_activities_task,
     remove_non_ski_activity_task,
@@ -47,6 +47,22 @@ class SportTypeTests(SimpleTestCase):
                 self.assertEqual(is_imported_type(name), imported)
                 self.assertEqual(is_imported_type(strava_type(name)), imported)
         self.assertFalse(is_imported_type(None))
+
+    def test_plain_type(self):
+        for value, plain in (
+            (None, None),
+            ("Snowboard", "Snowboard"),
+            ("root='Snowboard'", "Snowboard"),
+            (strava_type("AlpineSki"), "AlpineSki"),
+            ("", ""),
+            ("Ski Touring", "Ski Touring"),
+            ("root='Snowboard' x", "root='Snowboard' x"),
+            ("root=''", "root=''"),
+        ):
+            with self.subTest(value=value):
+                result = plain_type(value)
+                self.assertEqual(result, plain)
+                self.assertIs(type(result), type(plain))
 
     def test_type_from_file(self):
         for sport in ("Snowboard", "snowboarding", "SNOW_BOARDING"):
@@ -111,6 +127,18 @@ class StravaImportTests(StravaApiMixin, TestCase):
         self.load.return_value = payload("Snowboard")
 
         self.assertIsNotNone(sync_strava_activity(self.user, 2))
+
+    def test_an_import_and_an_update_store_the_plain_type(self):
+        for first, second in (("AlpineSki", "Snowboard"), ("Snowboard", "AlpineSki")):
+            with self.subTest(first=first):
+                Activity.objects.all().delete()
+                self.load.return_value = payload(first)
+                sync_strava_activity(self.user, 2)
+                self.assertEqual(Activity.objects.get().type, first)
+
+                self.load.return_value = payload(second)
+                sync_strava_activity(self.user, 2, update=True)
+                self.assertEqual(Activity.objects.get().type, second)
 
     def test_a_deleted_snowboard_day_is_not_imported_again(self):
         self.load.return_value = payload("Snowboard")
@@ -184,3 +212,19 @@ class FileImportTests(TestCase):
         later = [replace(p, time=p.time + timedelta(days=1)) for p in track.points]
 
         self.assertEqual(process_track(self.user, replace(track, points=later)).type, "AlpineSki")
+
+    def test_reprocessing_a_row_with_the_old_text_stores_the_plain_type(self):
+        track = make_track()
+        activity = process_track(self.user, track)
+        Activity.objects.filter(pk=activity.pk).update(type="root='Snowboard'")
+        activity.refresh_from_db()
+
+        process_track(self.user, track, activity=activity)
+
+        activity.refresh_from_db()
+        self.assertEqual(activity.type, "Snowboard")
+
+    def test_an_unnamed_snowboard_file_is_a_snowboard_day(self):
+        activity = process_track(self.user, make_track(sport_type="snowboarding"))
+
+        self.assertEqual(activity.name, "Snowboard day 2026-01-10")

@@ -12,6 +12,19 @@ def is_imported_type(value) -> bool:
     return value in IMPORTED_TYPES  # a tuple compares by equality; a set or dict would hash
 
 
+def plain_type(value) -> str | None:
+    """The plain form of a type: None, a string, stravalib's activity type or the text ``root='X'``.
+
+    Rows written before migration 0035, or by a worker still running older code, can hold ``root='X'``. A query
+    that filters on ``type`` must first run that migration's update again in a migration of its own.
+    """
+    value = getattr(value, "root", value)
+    if value is None:
+        return None
+    match = re.fullmatch(r"root='([A-Za-z]+)'", value)
+    return match[1] if match else value
+
+
 def type_from_file(sport: str | None) -> str:
     """The activity type for the sport a file names: snowboard, or else alpine ski."""
     letters = re.sub(r"[^a-z]", "", (sport or "").lower())

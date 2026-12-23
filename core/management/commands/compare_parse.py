@@ -138,7 +138,7 @@ def choose_track(activity, result, strava_cache=None, force=False):
             result.update(status="error", reason="strava_cache_mismatch")
             return None
         if not is_imported_type(detail.type):
-            result["reason"] = "not_alpine_ski"
+            result["reason"] = "not_ski_or_snowboard"
             return None
         return partial(_reparse_strava, activity, detail, streams)
     attached = provider == ActivitySource.Provider.STRAVA
