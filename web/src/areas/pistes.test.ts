@@ -28,6 +28,14 @@ test("a connection way is neither listed nor counted, and riding it doesn't ride
   expect(found.map(({ name, firstRidden }) => [name, firstRidden])).toEqual([["Run", null]]);
 });
 
+test("a part with only the number takes the name of its piste, whichever comes first", () => {
+  const map = areaMap([], [
+    [1, 1, null, "easy", { ref: "5" }],
+    [2, 1, "Named", "easy", { ref: "5", counted: false }],
+  ]);
+  expect(pistes(map, ridden())).toEqual([{ id: 1, name: "Named", firstRidden: null, piste: { name: "Named", ref: "5", difficulty: "easy" } }]);
+});
+
 test("an empty name or number is none", () => {
   const map = areaMap([], [[1, 1, "", "easy", { ref: "" }]]);
   expect(pistes(map, ridden())[0]).toMatchObject({ name: null, piste: { name: null, ref: null } });

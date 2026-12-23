@@ -34,15 +34,18 @@ export function joinLines(map: AreaMap, ridden: Ridden): Line[] {
   const lifts = firstOf(ridden.lifts);
   const ways = firstOf(ridden.pistes);
   const pistes = new Map<number, Extract<Line, { piste: object }>>();
+  const listed = new Set<number>();
   for (const { id, properties } of map.pistes.features) {
-    if (!properties.counted) continue;
-    const { piste, name, ref, difficulty } = properties;
-    // An empty name or number is none
-    const found = pistes.get(piste) ?? { id: piste, name: name || null, firstRidden: null, piste: { name: name || null, ref: ref || null, difficulty } };
+    const { piste, name, ref, difficulty, counted } = properties;
+    const found = pistes.get(piste) ?? { id: piste, name: null, firstRidden: null, piste: { name: null, ref: null, difficulty } };
+    pistes.set(piste, found);
+    // A part may carry only the number: the name is the piste's. An empty name or number is none
+    found.name = found.piste.name ||= name || null;
     found.piste.ref ||= ref || null;
+    if (!counted) continue;
+    listed.add(piste);
     const first = ways.get(id);
     if (first && (!found.firstRidden || first < found.firstRidden)) found.firstRidden = first;
-    pistes.set(piste, found);
   }
   return [
     ...map.lifts.features
@@ -53,6 +56,6 @@ export function joinLines(map: AreaMap, ridden: Ridden): Line[] {
         firstRidden: lifts.get(id) ?? null,
         lift: { type: properties.type },
       })),
-    ...pistes.values(),
+    ...[...pistes.values()].filter((piste) => listed.has(piste.id)),
   ];
 }
