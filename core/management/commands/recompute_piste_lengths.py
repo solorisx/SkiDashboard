@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand
 
 from activities.models import Activity
 from activities.utils import completeness_cache
+from osm import topology
 from osm.geodesy import line_length_m
 from osm.models import Piste, PisteSegment
 
@@ -39,8 +40,12 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
-        self.recompute("Pistes", Piste.objects.select_related("way"), piste_length, dry_run)
-        self.recompute("Segments", PisteSegment.objects.all(), segment_length, dry_run)
+        try:
+            self.recompute("Pistes", Piste.objects.select_related("way"), piste_length, dry_run)
+            self.recompute("Segments", PisteSegment.objects.all(), segment_length, dry_run)
+        finally:
+            if not dry_run:
+                topology.bump_map()  # the length decides whether a piste is counted
 
         if not dry_run:
             user_ids = Activity.objects.order_by().values_list("user_id", flat=True).distinct()
