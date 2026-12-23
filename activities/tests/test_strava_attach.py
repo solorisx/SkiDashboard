@@ -9,7 +9,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
 from django.core import mail
-from django.db import connection, connections
+from django.db import IntegrityError, connection, connections
 from django.test import TestCase, TransactionTestCase, override_settings
 from stravalib.exc import ObjectNotFound
 
@@ -190,6 +190,50 @@ class AttachTests(StravaApiMixin, TestCase):
 
         self.assertIsNone(find_strava_import(self.user, "42"))
         self.assertNotEqual(self.sync(self.user, "42").pk, theirs.pk)
+
+    def test_another_users_strava_id_is_left_alone(self):
+        other = User.objects.create_user("b", "b@example.com")
+        theirs = self.sync(other, "42")
+
+        def state():
+            return (
+                Activity.objects.filter(pk=theirs.pk).values().get(),
+                list(theirs.sources.values().order_by("pk")),
+                list(theirs.laps.values_list("pk", flat=True).order_by("pk")),
+            )
+
+        before = state()
+        self.load.reset_mock()
+        for update in (False, True):
+            for force in (False, True):
+                with self.subTest(update=update, force=force):
+                    with self.assertLogs("core", level="WARNING") as logs:
+                        result = sync_strava_activity(self.user, "42", update=update, force=force)
+
+                    self.assertIsNone(result)
+                    self.assertIn("42", logs.output[-1])
+                    self.assertEqual(state(), before)
+        self.assertEqual(Activity.objects.count(), 1)
+        self.load.assert_not_called()
+
+    def test_another_users_row_created_during_the_import_is_not_moved(self):
+        other = User.objects.create_user("b", "b@example.com")
+
+        for update in (False, True):
+            with self.subTest(update=update):
+                Activity.objects.all().delete()
+
+                def load(*args):
+                    make_activity(other, strava_id=42)
+                    return strava_payload()
+
+                self.load.side_effect = load
+                with mock.patch.object(ActivityParser, "_finalize_activity_processing") as finalize:
+                    with self.assertRaises(IntegrityError):
+                        sync_strava_activity(self.user, "42", update=update)
+
+                finalize.assert_not_called()
+                self.assertFalse(Activity.objects.filter(user=self.user).exists())
 
     def test_resync_of_an_attached_id_makes_no_strava_call(self):
         upload = make_upload(self.user)

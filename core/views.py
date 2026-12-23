@@ -44,6 +44,7 @@ from .map_tiles import get_map_tile_config
 from .models import UserProfile
 from .ratelimit import hit, refund, wait_text
 from .unsubscribe import read_token
+from .usage_stats import usage_stats
 
 logger = logging.getLogger(__name__)
 
@@ -658,3 +659,11 @@ def membership_admin(request):
         "premium_config": PremiumConfig.get_config(),
     }
     return render(request, "admin/membership.html", context)
+
+
+@staff_member_required
+def usage_admin(request):
+    """Staff page: weekly usage figures."""
+    from django.utils import timezone
+
+    return render(request, "admin/usage.html", usage_stats(timezone.now()))

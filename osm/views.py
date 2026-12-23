@@ -285,7 +285,7 @@ def update_piste_geometry(request):
             # Get count of pistes to update
             pistes_query = Piste.objects.filter(geom__isnull=True)
             if ski_area_id:
-                pistes_query = pistes_query.filter(way__skiarea__id=ski_area_id)
+                pistes_query = pistes_query.filter(way__ski_areas=ski_area_id)
             piste_count = pistes_query.count()
 
             # Launch async task

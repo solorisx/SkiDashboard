@@ -1239,6 +1239,11 @@ class ActivityParser:
             # Held to the end of the transaction, so the checks below see every earlier import of this user
             lock_user_imports(user.id)
 
+            # A Strava id belongs to one activity: never read or change another user's
+            if Activity.objects.filter(strava_id=activity_id).exclude(user=user).exists():
+                logger.warning(f"Strava activity {activity_id} belongs to another user: not imported.")
+                return None
+
             exists = Activity.objects.filter(strava_id=activity_id).exists()
             logger.debug(f"Activity {activity_id} exists: {exists}")
 
@@ -1482,6 +1487,8 @@ class ActivityParser:
         # Create or update activity; an update keeps the stored name, which the user may have changed
         activity_instance, created = Activity.objects.update_or_create(
             strava_id=activity_id,
+            # A row another user created since the check above fails the insert instead of moving
+            user=user,
             defaults={field: value for field, value in activity_data.items() if field != "name"},
             create_defaults=activity_data,
         )
@@ -1602,7 +1609,8 @@ class ActivityParser:
         """
         Match each part of the way to a lap on its own, as recording gaps separate them.
 
-        A lift that goes on after a gap is one ride. False if every part is a climb but none matches a lift: the gaps
+        A lift that goes on after a gap is one ride. Where the parts on both sides of a gap are no climb, the way across
+        it is matched too: the lift may have been ridden while nothing was recorded. False if every part is a climb but none matches a lift: the gaps
         may be between the stations of one, so the parts have to be matched as a whole.
         """
         times, altitude = activity_streams["time"].data, activity_streams["altitude"].data
@@ -1612,8 +1620,18 @@ class ActivityParser:
         if not any(rides_by_part) and None not in rides_by_part:
             return False
 
+        spans, span_rides = [parts[0]], [rides_by_part[0]]
+        for before, after, rides_before, rides_after in zip(parts, parts[1:], rides_by_part, rides_by_part[1:]):
+            if rides_before is None and rides_after is None:
+                across = before[1], after[0]
+                spans.append(across)
+                # Without a lift the gap is like a stop, so it does not end a ride
+                span_rides.append(self._match_ride_part(activity_instance, activity_streams, *across) or None)
+            spans.append(after)
+            span_rides.append(rides_after)
+
         previous_rides, previous_last = None, None
-        for (first, last), rides in zip(parts, rides_by_part):
+        for (first, last), rides in zip(spans, span_rides):
             resumed = False
             if previous_rides and rides and previous_rides[-1] == rides[0]:
                 climb = altitude[first] - altitude[previous_last]
@@ -2255,9 +2273,10 @@ def sync_strava_activity(
     user: User, activity_id: str, update: bool = False, force: bool = False, prefetched: Optional[tuple] = None
 ) -> Optional[Activity]:
     """Sync a single Strava activity - compatibility function for existing application code."""
-    if Activity.objects.filter(strava_id=activity_id).exists() and not update:
+    own = Activity.objects.filter(strava_id=activity_id, user=user)
+    if own.exists() and not update:
         logger.info(f"Strava activity {activity_id} already exists in the database.")
-        return Activity.objects.get(strava_id=activity_id)
+        return own.get()
     parser = ActivityParser()
     result = parser.sync_strava_activity(user, activity_id, update, force=force, prefetched=prefetched)
     # Log performance summary for the main operation

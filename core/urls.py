@@ -50,6 +50,7 @@ urlpatterns = [
     path("premium/", views.premium_info, name="premium_info"),
     path("webhooks/buymeacoffee/", views.buymeacoffee_webhook, name="buymeacoffee_webhook"),
     path("manage/membership/", views.membership_admin, name="membership_admin"),
+    path("manage/usage/", views.usage_admin, name="usage_admin"),
     path("api/season-stats/", views.season_stats_api, name="season_stats_api"),
     path("api/toggle-dark-mode/", views.toggle_dark_mode, name="toggle_dark_mode"),
     path("api/profile-timezone/", views.detect_timezone, name="detect_timezone"),

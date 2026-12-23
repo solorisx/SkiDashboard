@@ -75,7 +75,8 @@ test("a map whose worker doesn't run is removed, and the page says so", async ()
   });
   show();
   expect(await screen.findByText(t("map.failed"))).toBeDefined();
-  expect(remove).toHaveBeenCalledTimes(vi.mocked(drawMap).mock.calls.length);
+  // The sentence shows before the effect's clean-up has run
+  await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(vi.mocked(drawMap).mock.calls.length));
 });
 
 // With the data there on mount, strict mode leaves the first effect before the script has arrived
