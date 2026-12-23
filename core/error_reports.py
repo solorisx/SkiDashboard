@@ -33,6 +33,7 @@ SLOW_PUBLISH = 1.0
 # No further command is sent to the broker, and no further reply awaited, once a publish has taken this long
 PUBLISH_DEADLINE = 1.5
 MAILS_PER_DAY = 20
+CLIENT_MAILS_PER_DAY = 5  # of those, for errors the browser reported (api/client_errors.py)
 DAY = 86400
 # For the publish of a report only: the request that hit the error must not wait long for the broker
 PUBLISH_OPTIONS = {
@@ -69,8 +70,13 @@ request_started.connect(_new_request, dispatch_uid="core.error_reports")
 def _task_failed(sender=None, exception=None, **kwargs):
     # For a lost worker or a hard time limit the log record does not name the task. The name goes on the exception,
     # so only the record of this failure gets it: after a hard limit Celery sends the signal again, with no record
-    if exception is not None:
+    if exception is None:
+        return
+    try:
         exception._error_report_task = getattr(sender, "name", None)
+    except Exception:
+        # A class that refuses attributes: Celery would log the receiver's error, which is a mail of its own
+        pass
 
 
 task_failure.connect(_task_failed, weak=False, dispatch_uid="core.error_reports")
@@ -101,8 +107,6 @@ class ErrorReportHandler(logging.Handler):
 
 
 def _queue(record, seen):
-    global _paused_until
-
     if record.name.startswith("django.security."):
         return
     # django.request logs the 500 response of an error that was logged already
@@ -127,10 +131,16 @@ def _queue(record, seen):
         elif exc_class is not None and exc_class.__name__ == "TimeLimitExceeded":
             _local.timed_out = task
 
+    enqueue(_payload(record, exc_info, task))
+
+
+def enqueue(payload):
+    """Publish a report, unless publishing is paused or this process queued its kind within the hour."""
+    global _paused_until
+
     now = time.monotonic()
     if now < _paused_until:
         return
-    payload = _payload(record, exc_info, task)
     key = payload["key"]
     if now - _queued.get(key, -QUEUE_AGAIN_AFTER) < QUEUE_AGAIN_AFTER:
         return
@@ -280,6 +290,22 @@ def _payload(record, exc_info, task):
     }
 
 
+def client_payload(name, route, asset, line, column):
+    """A report of an error in the browser, from values that ``api.client_errors`` has checked."""
+    parts = ["client", name, asset, line, column]
+    return {
+        "key": hashlib.sha256("|".join(str(part) for part in parts).encode()).hexdigest()[:32],
+        "client": True,
+        "exception": name,
+        "frames": [{"path": f"static/app/assets/{asset}", "line": line, "column": column, "function": None}],
+        "logger": None,
+        "url_pattern": route,
+        "task": None,
+        "service": os.getenv("RAILWAY_SERVICE_NAME"),
+        "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA"),
+    }
+
+
 def _claim(key):
     """Take ``key`` for a day; False if it is taken. Falls back to this process's memory without a cache."""
     from django.core.cache import cache
@@ -309,8 +335,20 @@ def _release(key):
         pass
 
 
+def _claim_slot(prefix, limit):
+    """(key, number) of the first of ``limit`` slots that was free, else (None, None)."""
+    for number in range(1, limit + 1):
+        key = f"{prefix}:{number}"
+        if _claim(key):
+            return key, number
+    return None, None
+
+
 def deliver(payload):
-    """Mail one report: once a day for each kind of error, and at most ``MAILS_PER_DAY`` a day."""
+    """Mail one report: once a day for each kind of error, and at most ``MAILS_PER_DAY`` a day.
+
+    Reports from the browser take at most ``CLIENT_MAILS_PER_DAY`` of them, the rest stays for the server.
+    """
     from django.core.mail import send_mail
     from django.utils import timezone
 
@@ -321,23 +359,30 @@ def deliver(payload):
     if not _claim(error_key):
         return
     today = timezone.now().strftime("%Y-%m-%d")
-    for slot in range(1, MAILS_PER_DAY + 1):
-        slot_key = f"zz-error-report-slot:{today}:{slot}"
-        if _claim(slot_key):
-            break
-    else:
-        _release(error_key)
+    claimed = [error_key]
+    client_number = None
+    if payload.get("client"):
+        client_key, client_number = _claim_slot(f"zz-error-report-client-slot:{today}", CLIENT_MAILS_PER_DAY)
+        if client_key is None:
+            _release(error_key)
+            return
+        claimed.append(client_key)
+    slot_key, slot = _claim_slot(f"zz-error-report-slot:{today}", MAILS_PER_DAY)
+    if slot_key is None:
+        for key in claimed:
+            _release(key)
         return
+    claimed.append(slot_key)
     try:
-        subject, body = _mail(payload, last=slot == MAILS_PER_DAY)
+        subject, body = _mail(payload, last=slot == MAILS_PER_DAY, last_client=client_number == CLIENT_MAILS_PER_DAY)
         send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [settings.ERROR_REPORT_EMAIL])
     except Exception:
-        _release(slot_key)
-        _release(error_key)
+        for key in claimed:
+            _release(key)
         raise
 
 
-def _mail(payload, last):
+def _mail(payload, last, last_client):
     innermost = payload["frames"][-1]
     subject = f"[SlopeLog] {payload['exception'] or 'Error'} in {innermost['path']}"
     lines = [
@@ -353,8 +398,20 @@ def _mail(payload, last):
         if payload[field]
     ]
     lines += ["", "Code location, innermost last:"]
-    lines += [f"  {frame['path']}:{frame['line']} in {frame['function']}" for frame in payload["frames"]]
-    lines += ["", "The messages and data of the error are only in the server logs."]
+    client = payload.get("client")
+    if client:
+        lines += [f"  {frame['path']}:{frame['line']}:{frame['column']}" for frame in payload["frames"]]
+        lines += [
+            "",
+            "Reported by the browser, without the message of the error. The position is in the built file:",
+            "build this commit with source maps to find the line.",
+        ]
+    else:
+        lines += [f"  {frame['path']}:{frame['line']} in {frame['function']}" for frame in payload["frames"]]
+        lines += ["", "The messages and data of the error are only in the server logs."]
+    if last_client:
+        count = f"{CLIENT_MAILS_PER_DAY} of {CLIENT_MAILS_PER_DAY}"
+        lines += ["", f"This is client report {count}: the last client report today (UTC)."]
     if last:
         lines += ["", f"This is report {MAILS_PER_DAY} of {MAILS_PER_DAY}: the last one today (UTC)."]
     return subject, "\n".join(lines)
