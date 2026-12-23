@@ -38,3 +38,17 @@
   outline: 2px solid var(--sl-link);
   outline-offset: -2px;
 }
+/* The sheet of the Day page covers the last 20 px of its map */
+.hero .maplibregl-ctrl-bottom-right {
+  bottom: 20px;
+}
+html.dark .maplibregl-map :is(.maplibregl-ctrl-group, .maplibregl-ctrl-attrib) {
+  background: var(--sl-bg-card);
+  color: var(--sl-text-primary);
+}
+html.dark .maplibregl-map .maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+html.dark .maplibregl-map :is(.maplibregl-ctrl-icon, .maplibregl-ctrl-attrib-button) {
+  filter: invert(1);
+}

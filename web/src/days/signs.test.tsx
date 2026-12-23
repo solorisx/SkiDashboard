@@ -1,7 +1,8 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
-import { gradeOf, type Lift, LiftRow, LiftSign, type Piste, PisteRow, PisteSign } from "./signs";
+import type { Day } from "../api/days";
+import { gradeOf, type Lift, LiftRow, LiftSign, NewList, type Piste, PisteRow, PisteSign, signElement } from "./signs";
 
 afterEach(cleanup);
 
@@ -139,4 +140,24 @@ test("a lift row has the sign and the name", () => {
   const { container } = render(<LiftRow lift={lift("chair_lift")} />);
   expect(container.querySelector("[aria-hidden] svg")).not.toBeNull();
   expect(container.textContent).toBe("Lift ");
+});
+
+test("the signs of the new list are in the colours of the day's zone", () => {
+  const ride = piste({ difficulty: "easy", is_new_ever: true });
+  const day = { time_zone: NORTH_AMERICA, new: { lifts: 0, pistes: 1 }, runs: [{ started_at: "", lifts: [], pistes: [ride] }] };
+  const { container } = render(<NewList day={day as unknown as Day} />);
+  expect(container.querySelector("li [aria-hidden]")?.classList.contains("bg-sign-green")).toBe(true);
+});
+
+test.each([
+  ["a numbered piste", piste({ ref: "7", difficulty: "easy" }), "bg-sign-green", "7", 0],
+  ["a piste without number or grade", piste(), "bg-neutral-bg", "", 1],
+  ["a lift", lift("chair_lift"), "bg-bg-card", "", 1],
+])("the sign of %s on the map", (_, ride, colour, text, drawings) => {
+  const element = signElement(ride, NORTH_AMERICA);
+  expect(element.getAttribute("aria-hidden")).toBe("true");
+  expect(element.classList.contains("pointer-events-none")).toBe(true);
+  expect(element.classList.contains(colour)).toBe(true);
+  expect(element.textContent).toBe(text);
+  expect(element.querySelectorAll("svg path[d]")).toHaveLength(drawings);
 });

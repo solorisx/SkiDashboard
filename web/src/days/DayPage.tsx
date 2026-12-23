@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { useParams } from "react-router";
 
 import { type Day, dayQuery } from "../api/days";
@@ -78,6 +79,7 @@ export function DayPage() {
 
 function DayView({ id }: { id: number }) {
   const query = useQuery(dayQuery(id));
+  const [noMap, setNoMap] = useState(false);
   if (query.isPending) return <Loading />;
   if (!query.data) {
     return (
@@ -91,52 +93,54 @@ function DayView({ id }: { id: number }) {
   const date = formatDate(day.date, "UTC");
   const title = [date, ...(day.uncovered_start ? [t("day.uncoveredShort")] : areas)].join(" · ");
   const times = `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`;
+  const mapFailed = day.processed && noMap && <p className="py-1 text-sm text-text-muted">{t("map.failed")}</p>;
   return (
-    <Page>
-      <p className="text-sm text-text-muted">
-        {areas.length > 0 && <span className="block font-semibold">{areas.join(" · ")}</span>}
-        {[date, times].join(" · ")}
-      </p>
-      <Headline day={day} title={title} />
-      {/* Names, boxes, figures and lines of a day that is still being analysed are not final */}
-      {day.processed && day.runs.length > 0 && (
-        <>
-          <NewList day={day} />
-          <AreaProgress day={day} />
-        </>
-      )}
-      {day.processed && <Stats day={day} />}
-      {day.processed && (
-        <div className="pt-5">
-          <DayMap day={day} />
-        </div>
-      )}
-      <Medals badges={day.badges} />
-      {day.runs.length > 0 && (
-        <section aria-labelledby="runs">
-          <h2 id="runs" className="pt-8 pb-1 text-xl font-bold">
-            {t("day.runs")}
-          </h2>
-          <ol>
-            {day.runs.map((run, index) => (
-              <RunItem key={index} run={run} timeZone={day.time_zone} />
-            ))}
-          </ol>
-        </section>
-      )}
-      <footer className="mt-8 border-t border-border pt-4 text-sm text-text-muted">
-        {day.season_pass && <p className="text-base text-text-primary">{t("day.pass", { name: day.season_pass })}</p>}
-        {day.corrected && <p>{t("day.corrected")}</p>}
-        <a className={`${link} mr-4`} href={`/activities/${day.id}/`}>
-          {t("day.correct")}
-        </a>
-        {day.strava_url && (
-          <a className={`${link} font-bold`} href={day.strava_url} target="_blank" rel="noopener noreferrer">
-            {t("day.strava")}
-          </a>
+    <main className="mx-auto max-w-2xl wrap-anywhere">
+      {day.processed && <DayMap day={day} onFail={setNoMap} />}
+      {/* A sheet over the foot of the map */}
+      <div className="relative rounded-t-2xl bg-bg-page px-4 pt-5 pb-12">
+        <p className="text-sm text-text-muted">
+          {areas.length > 0 && <span className="block font-semibold">{areas.join(" · ")}</span>}
+          {[date, times].join(" · ")}
+        </p>
+        <Headline day={day} title={title} />
+        {/* Names, boxes, figures and lines of a day that is still being analysed are not final */}
+        {day.processed && day.runs.length > 0 && (
+          <>
+            <NewList day={day} />
+            <AreaProgress day={day} />
+          </>
         )}
-        <p>{t("day.osm")}</p>
-      </footer>
-    </Page>
+        {day.processed && <Stats day={day} />}
+        {!day.runs.length && mapFailed}
+        <Medals badges={day.badges} />
+        {day.runs.length > 0 && (
+          <section aria-labelledby="runs">
+            <h2 id="runs" className="pt-8 pb-1 text-xl font-bold">
+              {t("day.runs")}
+            </h2>
+            {mapFailed}
+            <ol>
+              {day.runs.map((run, index) => (
+                <RunItem key={index} run={run} timeZone={day.time_zone} />
+              ))}
+            </ol>
+          </section>
+        )}
+        <footer className="mt-8 border-t border-border pt-4 text-sm text-text-muted">
+          {day.season_pass && <p className="text-base text-text-primary">{t("day.pass", { name: day.season_pass })}</p>}
+          {day.corrected && <p>{t("day.corrected")}</p>}
+          <a className={`${link} mr-4`} href={`/activities/${day.id}/`}>
+            {t("day.correct")}
+          </a>
+          {day.strava_url && (
+            <a className={`${link} font-bold`} href={day.strava_url} target="_blank" rel="noopener noreferrer">
+              {t("day.strava")}
+            </a>
+          )}
+          <p>{t("day.osm")}</p>
+        </footer>
+      </div>
+    </main>
   );
 }
