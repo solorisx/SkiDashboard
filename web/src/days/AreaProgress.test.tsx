@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, expect, test } from "vitest";
 
 import type { Day } from "../api/days";
@@ -8,7 +9,7 @@ import { AreaProgress } from "./AreaProgress";
 afterEach(cleanup);
 
 function show(area_lifts: Day["area_lifts"], area: Day["area"] = { id: 3, name: "Fictive Peak" }) {
-  return render(<AreaProgress day={{ area, area_lifts } as Day} />).container;
+  return render(<AreaProgress day={{ area, area_lifts } as Day} />, { wrapper: MemoryRouter }).container;
 }
 
 const boxes = (container: HTMLElement) => {
@@ -45,7 +46,7 @@ test("boxes of lifts ridden before, new on this day and left", () => {
   expect(found[0]?.parentElement?.getAttribute("aria-hidden")).toBe("true");
   expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Fictive Peak so far");
   expect(screen.getByText("9 of 15 lifts ridden, 2 new on this day")).toBeDefined();
-  expect(screen.getByRole("link", { name: "See the 6 you have left" }).getAttribute("href")).toBe("/activities/skiarea/3/");
+  expect(screen.getByRole("link", { name: "See the 6 you have left" }).getAttribute("href")).toBe("/areas/3");
 });
 
 test("nothing new: the sentence says only what was ridden", () => {
@@ -81,7 +82,7 @@ test("201 lifts are a bar", () => {
 test("without the area's lifts there is only the link", () => {
   const container = show(null);
   expect(container.textContent).toBe(t("day.whatsLeft", { area: "Fictive Peak" }));
-  expect(screen.getByRole("link").getAttribute("href")).toBe("/activities/skiarea/3/");
+  expect(screen.getByRole("link").getAttribute("href")).toBe("/areas/3");
 });
 
 test("without an area there is nothing", () => {
