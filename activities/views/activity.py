@@ -557,13 +557,10 @@ class ActivityAPI(LoginRequiredMixin, View):
                         {"success": False, "error": "Activity name cannot exceed 100 characters"}, status=400
                     )
 
-                old_name = activity.name
                 activity.name = new_name
                 activity.save(update_fields=["name"])
 
-                logging.getLogger(__name__).info(
-                    f"Activity name updated from '{old_name}' to '{new_name}' (ID: {activity_id}) by user {request.user}"
-                )
+                logging.getLogger(__name__).info(f"Activity name updated (ID: {activity_id}) by user {request.user.id}")
 
                 return JsonResponse(
                     {"success": True, "name": activity.name, "message": "Activity name updated successfully"}
@@ -583,16 +580,13 @@ class ActivityAPI(LoginRequiredMixin, View):
             # Under the import lock, so an import cannot slip in between recording the ids and deleting
             lock_user_imports(request.user.id)
             activity = get_object_or_404(Activity, id=activity_id, user=request.user)
-            activity_name = activity.name
             skiarea_id = activity.ski_area.id if activity.ski_area else None
             ignore_strava_ids(activity)
             activity.delete()
         from activities.tasks import recalculate_completeness_task
 
         recalculate_completeness_task.delay(user_id=request.user.id, skiarea_id=skiarea_id)
-        logging.getLogger(__name__).info(
-            f"Activity '{activity_name}' (ID: {activity_id}) deleted by user {request.user}"
-        )
+        logging.getLogger(__name__).info(f"Activity deleted (ID: {activity_id}) by user {request.user.id}")
         return HttpResponse(status=204)
 
 
@@ -628,7 +622,7 @@ def generate_share_image(request, activity_id):
         response = HttpResponse(img_bytes.read(), content_type="image/png")
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
 
-        logger.info(f"Generated share image for activity {activity_id} by user {request.user}")
+        logger.info(f"Generated share image for activity {activity_id} by user {request.user.id}")
         return response
 
     except Exception as e:

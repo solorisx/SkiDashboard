@@ -12,8 +12,8 @@ logger = logging.getLogger(__name__)
 
 
 # A lift counts when the line through its way nodes meets the boundary. The materialized CTEs keep the planner on the
-# node index: a nested IN fell back to sequential scans. Lifts without a type are never excluded. Overlapping parts of an invalid
-# boundary would count as outside, so each part is repaired and then joined.
+# node index: a nested IN fell back to sequential scans. Lifts without a type are never excluded.
+# Overlapping parts of an invalid boundary would count as outside, so each part is repaired and then joined.
 LIFTS_IN_BOUNDARY_SQL = """
     WITH boundary AS MATERIALIZED (SELECT ST_GeomFromEWKB(%s) AS geom),
     area AS MATERIALIZED (
@@ -42,8 +42,8 @@ def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None, rais
         excluded = [kind for kind in LiftFilterConfig.get_excluded_lift_types(user) if kind is not None]
 
         with transaction.atomic(), connection.cursor() as cursor:
-            # The estimated cost grows with the tables, so Postgres would compile every call, which takes longer than the
-            # query. Inside an outer transaction the setting lasts until that one ends, which is harmless.
+            # The estimated cost grows with the tables, so Postgres would compile every call, which takes longer than
+            # the query. Inside an outer transaction the setting lasts until that one ends, which is harmless.
             cursor.execute("SET LOCAL jit = off")
             cursor.execute(LIFTS_IN_BOUNDARY_SQL, [bytes(boundary.ewkb), excluded])
             lift_ids = [row[0] for row in cursor.fetchall()]

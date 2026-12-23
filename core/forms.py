@@ -142,7 +142,7 @@ class UserProfileForm(forms.ModelForm):
         return opt_in_strava_write
 
     def save(self, commit=True):
-        logger.debug("Saving UserProfileForm with cleaned_data: %s", self.cleaned_data)
+        logger.debug("Saving UserProfileForm with fields: %s", sorted(self.cleaned_data))
         instance = super().save(commit=False)
 
         # Update username on User model if changed
@@ -150,7 +150,7 @@ class UserProfileForm(forms.ModelForm):
         if new_username and instance.user.username != new_username:
             instance.user.username = new_username
             instance.user.save()
-            logger.info(f"Updated username to: {new_username}")
+            logger.info(f"Updated username of user {instance.user.id}")
 
         # Convert excluded_lift_types to list for JSONField
         instance.excluded_lift_types = self.cleaned_data.get("excluded_lift_types", [])
