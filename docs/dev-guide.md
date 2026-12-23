@@ -90,7 +90,7 @@ With Docker Compose, put the two settings in `.env`, run `npm ci && npm run buil
 
 #### Troubleshooting the Day map
 
-If the page says “The map can't be shown,” check WebGL2 in the browser console with `!!document.createElement('canvas').getContext('webgl2')`. If it returns `false`, try another browser or check that graphics acceleration is enabled. A private window can help rule out extensions.
+If the page says “The map can't be shown,” check WebGL2 in the browser console with `!!document.createElement('canvas').getContext('webgl2')`. If it returns `false`, check that graphics acceleration is enabled. In Chrome, `chrome://gpu` shows WebGL2 under Graphics Feature Status. If WebGL2 is unavailable there, try a browser with WebGL2 support on that machine, such as Firefox. A private window can help rule out extensions.
 
 After a client build, a local server with `DJANGO_DEBUG=False` needs `python3 manage.py collectstatic --noinput` from the project root and a server restart. With Docker Compose, `docker compose restart web` runs `collectstatic` during startup. Reload the page after the restart. A stale collection can leave the map worker missing even when the rest of the Day page loads.
 
@@ -277,8 +277,8 @@ SkiDashboard/
 - `GET /api/v1/areas?q=&season=` — covered areas the user visited or holds a pass for, newest visit first, with ridden and total lifts and whole pistes (in the total with at least one counted way, ridden with a counted way ridden); without `season`, `on_pass` leaves out network members that left before today; with `q` (2–100 characters), the first 25 covered areas by name
 - `GET /api/v1/areas/<id>/ridden?season=` — the lifts and piste ways of the area's map (not whole pistes: join on `piste`) that the user has ridden, with first date and ride count, and the user's excluded lift types
 - `season` is `YYYY-YYYY`; missing or empty means all time, which needs premium features (403 `plan_limit`)
-- `GET /api/v1/days?season=&area_id=&page=` — the user's ski days (one per activity), newest first, with area, device, lift rides and how many lifts and named pistes were new; without premium features only the current season, also when `season` is missing
-- `GET /api/v1/days/<id>` — one day: runs in order with lifts and pistes, new ever and new this season, other areas, device, badges and season pass; `recorded: false` marks a lift without a track point near it
+- `GET /api/v1/days?season=&area_id=&page=` — the user's ski days (one per activity), newest first, with area, lift rides and how many lifts and named pistes were new; without premium features only the current season, also when `season` is missing
+- `GET /api/v1/days/<id>` — one day: runs in order with lifts and pistes, new ever and new this season, other areas, badges and season pass; `recorded: false` marks a lift without a track point near it
 - `GET /api/v1/days/<id>/map` — the simplified track, cut at recording gaps, and the lines ridden
 - A lift or piste is new on the day of the user's first ride on it, by the day's start time (not the import order), computed on each request. OSM piste parts with the same name (or ref) and difficulty within 2 km of each other are one piste, chained: a part close to two others joins them. The areas list and map follow the same rule, but only with the map pistes inside the area. A day's season is the one whose bounds (profile time zone) contain its start. Without premium features, another season's day is 403 `plan_limit`; the flags still use the whole history
 
