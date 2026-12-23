@@ -12,6 +12,7 @@ from django.db.models import Count, F, Sum
 from django.db.models.functions import Round
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
+from django.utils.log import log_response
 from django.views.decorators.http import require_http_methods
 
 from core.premium import is_premium_user
@@ -459,11 +460,12 @@ def update_strava_description_api(request, activity_id):
             if is_rate_limited(e):
                 logger.warning(what)
                 return JsonResponse({"error": "Strava is busy, please try again later"}, status=429)
-            if isinstance(e, requests.RequestException):
-                logger.warning(what)
-            else:
-                logger.error(what, exc_info=True)
-            return JsonResponse({"error": failed}, status=500)
+            response = JsonResponse({"error": failed}, status=500)
+            # Instead of Django's own ERROR line for a 500, which mails the owner also when Strava is down.
+            # No traceback: its last line quotes the message, and a rejected model holds the user's Strava text.
+            level = "warning" if isinstance(e, requests.RequestException) else "error"
+            log_response(what, response=response, request=request, logger=logger, level=level)
+            return response
 
         if success:
             activity.strava_description_updated = True

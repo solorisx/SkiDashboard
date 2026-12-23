@@ -680,7 +680,8 @@ def update_strava_description_task(self, activity_id, _deferrals=0, _errors=0):
         try:
             _update_strava_description(activity_id)
         # Only errors of the calls to Strava: not those of the broker, which retry() raises as Reject
-        except (requests.ConnectionError, requests.Timeout, Fault) as exc:
+        # ChunkedEncodingError: the connection was lost in the middle of an answer
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError, Fault) as exc:
             if strava_quota.is_rate_limited(exc):
                 raise
             status = getattr(getattr(exc, "response", None), "status_code", None)

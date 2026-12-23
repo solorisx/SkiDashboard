@@ -194,6 +194,7 @@ class OutageTests(DescriptionBase):
         ("read timeout", lambda: requests.ReadTimeout(SECRET)),
         ("connect timeout", lambda: requests.ConnectTimeout(SECRET)),
         ("no connection", lambda: requests.ConnectionError(SECRET)),
+        ("answer cut off", lambda: requests.exceptions.ChunkedEncodingError(SECRET)),
     ]
 
     def test_three_retries_then_one_warning(self):
@@ -378,36 +379,54 @@ class ButtonTests(DescriptionBase):
     def post(self):
         return self.client.post(reverse("update_strava_description_api", args=[self.activity.id]))
 
+    FAILED = {"error": "Failed to update Strava description. Check logs for details."}
+
+    def post_logged(self):
+        """The response, and every record of our logger and of Django's request logger."""
+        records = []
+        handler = logging.Handler()
+        handler.emit = records.append
+        for name in ("activities", "django.request"):
+            logging.getLogger(name).addHandler(handler)
+            self.addCleanup(logging.getLogger(name).removeHandler, handler)
+        try:
+            response = self.post()
+        finally:
+            for name in ("activities", "django.request"):
+                logging.getLogger(name).removeHandler(handler)
+        formatter = logging.Formatter()
+        self.assertNotIn(SECRET, "\n".join(formatter.format(record) for record in records))
+        return response, [(record.name.split(".")[0], record.levelname) for record in records]
+
     def test_429_says_strava_is_busy(self):
         for call in ("get", "put", "refresh"):
             with self.subTest(call=call):
                 if call == "refresh":
                     SocialToken.objects.filter(pk=self.token.pk).update(expires_at=NOW())
                 self.strava.fail[call] = [fault(429)]
-                response = self.post()
+                if call == "refresh":  # a failed refresh logs an ERROR with Strava's text (#353)
+                    response = self.post()
+                else:
+                    response, logged = self.post_logged()
+                    self.assertEqual(logged, [("activities", "WARNING"), ("django", "WARNING")])
                 self.assertEqual(response.status_code, 429)
                 self.assertEqual(response.json(), {"error": "Strava is busy, please try again later"})
 
-    def test_other_strava_errors_answer_a_fixed_text(self):
+    def test_other_strava_errors_log_one_warning(self):
         for error in (fault(503), fault(404, ObjectNotFound), requests.ReadTimeout(SECRET)):
             with self.subTest(error=type(error).__name__):
                 self.strava.fail["put"] = [error]
-                with self.assertLogs("activities", "INFO") as logs:
-                    response = self.post()
+                response, logged = self.post_logged()
                 self.assertEqual(response.status_code, 500)
-                self.assertEqual(
-                    response.json(), {"error": "Failed to update Strava description. Check logs for details."}
-                )
-                self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
-                self.assert_nothing_quoted(logs)
+                self.assertEqual(response.json(), self.FAILED)
+                self.assertEqual(logged, [("activities", "WARNING")])
 
-    def test_unexpected_error_is_logged_once(self):
-        self.strava.fail["put"] = [RuntimeError("boom")]
-        with self.assertLogs("activities", "INFO") as logs:
-            response = self.post()
+    def test_unexpected_error_is_one_error_without_its_message(self):
+        self.strava.fail["put"] = [ValueError(SECRET)]
+        response, logged = self.post_logged()
         self.assertEqual(response.status_code, 500)
-        self.assertEqual(response.json(), {"error": "Failed to update Strava description. Check logs for details."})
-        self.assertEqual([record.levelname for record in logs.records], ["ERROR"])
+        self.assertEqual(response.json(), self.FAILED)
+        self.assertEqual(logged, [("activities", "ERROR")])
 
     def test_unchanged_text_reports_success(self):
         self.assertEqual(self.post().status_code, 200)
