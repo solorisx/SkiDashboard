@@ -41,7 +41,9 @@ class _Page(HTMLParser):
             self.headings.append(int(tag[1]))
 
 
-@override_settings(PREMIUM_ENABLED=False, BULK_IMPORT_ENABLED=False, **DEFAULT_TILES, **NO_TURNSTILE)
+@override_settings(
+    PREMIUM_ENABLED=False, BULK_IMPORT_ENABLED=False, ERROR_REPORT_EMAIL="", **DEFAULT_TILES, **NO_TURNSTILE
+)
 class PrivacyPageTests(TestCase):
     def get(self):
         response = self.client.get(reverse("privacy_policy"))
@@ -84,6 +86,14 @@ class PrivacyPageTests(TestCase):
         self.assertIn(f"only the file's details and the error are kept. {sentence}", text)
         self.assertIn("Last changed: 23 December 2026", text)
 
+    def test_error_report_sentence_and_date_follow_the_setting(self):
+        sentence = "It also sends the operator error reports: type, code location, page or job."
+        self.assertNotIn(sentence, self.text())
+        with override_settings(ERROR_REPORT_EMAIL="owner@example.com"):
+            text = self.text()
+        self.assertIn(f"the messages sent to you. {sentence}", text)
+        self.assertIn("Last changed: 23 December 2026", text)
+
     def test_default_tiles_are_openstreetmap(self):
         self.assertIn(f'tiles from <a href="{OSM_POLICY}">OpenStreetMap</a>.', self.article())
 
@@ -124,7 +134,9 @@ class PrivacyPageTests(TestCase):
     def test_retention_days(self):
         self.assertIn("are deleted after 12 days.", self.text())
 
-    @override_settings(PREMIUM_ENABLED=True, BULK_IMPORT_ENABLED=True, **TURNSTILE)
+    @override_settings(
+        PREMIUM_ENABLED=True, BULK_IMPORT_ENABLED=True, ERROR_REPORT_EMAIL="owner@example.com", **TURNSTILE
+    )
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))

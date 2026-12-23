@@ -271,6 +271,7 @@ def privacy_policy(request):
         "tiles_are_osm": tile_host == "openstreetmap.org" or tile_host.endswith(".openstreetmap.org"),
         "turnstile_on": turnstile_enabled(),
         "bulk_import": settings.BULK_IMPORT_ENABLED,
+        "error_reports": bool(settings.ERROR_REPORT_EMAIL),
         "retention_days": settings.UNVERIFIED_USER_RETENTION_DAYS,
     }
     return render(request, "base/privacy.html", context)

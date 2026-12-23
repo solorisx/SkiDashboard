@@ -545,6 +545,9 @@ python3 manage.py shell
 **Email (SMTP fallback):**
 - `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`
 
+**Error reports** (see "Error reports by e-mail" under Logging):
+- `ERROR_REPORT_EMAIL` (default empty: off) — set it for web, worker and beat, and restart all three
+
 **Strava webhook** (see "Strava webhook setup" in this guide):
 - `STRAVA_WEBHOOK_PATH_TOKEN` — secret path segment, at least 32 characters
 - `STRAVA_VERIFY_TOKEN`, `STRAVA_WEBHOOK_CALLBACK_URL`, `STRAVA_WEBHOOK_SUBSCRIPTION_ID`
@@ -645,6 +648,17 @@ docker compose logs web
 docker compose logs worker
 docker compose logs beat
 ```
+
+### Error reports by e-mail
+
+With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of level `ERROR`) is mailed to that address (`core/error_reports.py`).
+
+- A report holds the exception class, up to 30 code locations, the logger, the URL pattern, the task name, the Railway service and the commit. Messages, arguments, variables, real paths and users are left out: look them up in the server logs
+- Errors are the same if the exception class and the innermost function of this repository match. Each is mailed once a day, and at most 20 mails go out a day (UTC); the 20th says so
+- The mail is sent by the worker (`core.tasks.send_error_report`). The publish waits at most about 2 s for the broker, then pauses reporting for 60 s
+- A new logger in `LOGGING` with `propagate: False` needs the `error_reports` handler, listed before `console`
+- Not covered: gunicorn timeouts, start-up and migration failures, a dead worker or broker, `django.security.*` and unreadable request bodies
+- Test it on web: `python manage.py shell -c "import logging; logging.getLogger('core').error('test')"`; a mail arrives
 
 ## Performance Optimization
 

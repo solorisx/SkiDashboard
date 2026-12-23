@@ -364,6 +364,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Logging
 
+# Address that gets an e-mail about new errors (core/error_reports.py). Empty: no reports
+ERROR_REPORT_EMAIL = os.getenv("ERROR_REPORT_EMAIL", "").strip()
+
 print("Initializing LOGGING in settings.py - if you see this more than once use 'runserver --noreload'")
 
 # LOG_FORMATTER is the documented name; FORMATTER is kept for existing deployments
@@ -392,6 +395,8 @@ LOGGING = {
         "redact_secrets": {"()": "core.logging_filters.RedactSecretsFilter"},
     },
     "handlers": {
+        # Listed before "console", whose filter changes the shared record
+        "error_reports": {"level": "ERROR", "class": "core.error_reports.ErrorReportHandler"},
         "console": {
             "level": LOG_LEVEL,
             "class": "logging.StreamHandler",
@@ -400,53 +405,53 @@ LOGGING = {
         },
     },
     "root": {  # <--- root logger catches everything not caught by other loggers
-        "handlers": ["console"],
+        "handlers": ["error_reports", "console"],
         "level": "WARNING",  # LOG_LEVEL,
     },
     "loggers": {
         "django": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": "WARNING",  # LOG_LEVEL,
             "propagate": False,
         },
         "core": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": LOG_LEVEL,
             # Child loggers (core.*) still inherit this handler; propagating to root as well printed every line twice
             "propagate": False,
         },
         "activities": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": LOG_LEVEL,
             "propagate": False,
         },
         "osm": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": LOG_LEVEL,
             "propagate": False,
         },
         "cost": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": LOG_LEVEL,
             "propagate": False,
         },
         "celery": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": LOG_LEVEL,
             "propagate": False,
         },
         "anymail": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": "DEBUG",
             "propagate": False,
         },
         "requests": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": "DEBUG",  # See HTTP requests made by anymail
             "propagate": False,
         },
         "urllib3": {
-            "handlers": ["console"],
+            "handlers": ["error_reports", "console"],
             "level": "DEBUG",  # See low-level HTTP details
             "propagate": False,
         },
