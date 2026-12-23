@@ -100,7 +100,7 @@ class SeasonPassAPI(LoginRequiredMixin, View):
         data = self._read_payload(request)
         if data is None:
             return JsonResponse({"errors": {"__all__": ["The request is not valid JSON."]}}, status=400)
-        logger.debug("Received season pass data: %s", data)
+        logger.debug("Received season pass fields: %s", sorted(data))
         form = SeasonPassAPIForm(data, instance=season_pass)
         if not form.is_valid():
             return JsonResponse({"errors": form.errors}, status=400)

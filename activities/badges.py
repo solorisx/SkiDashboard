@@ -654,7 +654,7 @@ def reassign_all_badges(user=None):
         # Get all activities for this user, ordered by start_time to ensure proper badge assignment
         activities = Activity.objects.filter(user=user_obj).order_by("start_time")
 
-        logger.info(f"Processing {activities.count()} activities for user {user_obj.username}")
+        logger.info(f"Processing {activities.count()} activities for user {user_obj.id}")
 
         days = _user_days(user_obj)
         for activity in activities:
