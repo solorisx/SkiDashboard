@@ -1,19 +1,23 @@
 """Emails and the Strava write-back of an import run after its commit, as tasks."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from activities.activity_parser import ActivityParser, process_track, sync_strava_activity
 from activities.ingest.track import track_to_streams
-from activities.models import Activity, Lap
+from activities.models import Activity, Lap, LiftRide
 from activities.strava_interface import StravaWritePermissionError
 from activities.tasks import send_activity_summary_email_task, update_strava_description_task
 from activities.tests.test_process_track import START, make_track
 from core.models import UserProfile
+from osm.models import Aerialway
 
 User = get_user_model()
 
@@ -25,6 +29,9 @@ class ImportSideEffectTests(TestCase):
         UserProfile.objects.update_or_create(
             user=self.user, defaults={"opt_in_summary_email": True, "opt_in_strava_write": True}
         )
+        account = SocialAccount.objects.create(user=self.user, provider="strava", uid="1")
+        app = SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
+        SocialToken.objects.create(app=app, account=account, token="t", expires_at=timezone.now() + timedelta(days=1))
         strava_activity = SimpleNamespace(
             type="AlpineSki",
             name="Strava day",
@@ -55,6 +62,11 @@ class ImportSideEffectTests(TestCase):
         patcher = patch(target, **kwargs)
         self.addCleanup(patcher.stop)
         return patcher.start()
+
+    def add_lift_ride(self, activity):
+        """Without one the description would not change, and nothing is written."""
+        lift = Aerialway.objects.create(aerialway="gondola", name="Gondola")
+        LiftRide.objects.create(lap=activity.laps.first(), aerialway=lift, uphill=True, timestamp=activity.start_time)
 
     def assert_nothing_queued(self):
         self.write_back.assert_not_called()
@@ -119,6 +131,7 @@ class ImportSideEffectTests(TestCase):
     def test_tasks_write_and_send(self):
         with self.captureOnCommitCallbacks(execute=True):
             activity = sync_strava_activity(self.user, "42")
+        self.add_lift_ride(activity)
 
         update_strava_description_task(activity.id)
         send_activity_summary_email_task(activity.id)
@@ -130,6 +143,7 @@ class ImportSideEffectTests(TestCase):
         self.put.side_effect = StravaWritePermissionError("missing")
         with self.captureOnCommitCallbacks(execute=True):
             activity = sync_strava_activity(self.user, "42")
+        self.add_lift_ride(activity)
 
         update_strava_description_task(activity.id)
 

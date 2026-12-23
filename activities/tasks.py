@@ -18,11 +18,12 @@ from .sources import (
 )
 import functools
 import logging
+import requests
 from datetime import timedelta, datetime
 from django.db import DatabaseError, transaction
 from django.db.models import F
 from django.utils import timezone
-from allauth.socialaccount.models import SocialAccount
+from allauth.socialaccount.models import SocialAccount, SocialToken
 from stravalib.exc import AccessUnauthorized, Fault
 
 from core.logging_filters import describe_database_error, without_database_message
@@ -96,6 +97,14 @@ def _run_with_usage_backstop(task, deferrals, retry_kwargs, body, label, on_defe
             raise
     finally:
         strava_quota.flush_pending()
+
+
+def _user_is_gone(user_id, label):
+    """Whether the account was deleted since the task was queued; such a task does and queues nothing."""
+    if User.objects.filter(id=user_id).exists():
+        return False
+    logger.info(f"{label}: user {user_id} no longer exists.")
+    return True
 
 
 def _scheduled_sync_due(settings_row, now):
@@ -254,6 +263,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
         kwargs["track"] = True
         on_defer = functools.partial(sync_status.waiting, user_id)
     label = f"Strava import of activity {activity_id}"
+    if _user_is_gone(user_id, label):
+        return
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
 
 
@@ -330,7 +341,6 @@ def handle_strava_deauthorization_task(self, user_id, owner_id, _deferrals=0, _e
     Activities, trips and the profile stay. Only the account ``owner_id`` and the token row that was checked are
     removed, so a reconnect that happened while the task was waiting survives.
     """
-    from allauth.socialaccount.models import SocialToken
     from stravalib.exc import AccessUnauthorized, Fault
 
     from .strava_interface import _client, get_access_token
@@ -399,7 +409,10 @@ def parse_strava_activities_task(self, user_id, all=False, update=False, schedul
     body = functools.partial(_list_and_queue_strava_activities, user_id, all, update, scheduled)
     # A deferred sweep must not leave "waiting" behind: its retry would take that for a running sync
     on_defer = None if scheduled else functools.partial(sync_status.waiting, user_id)
-    return _run_with_usage_backstop(self, _deferrals, kwargs, body, f"Strava listing for user {user_id}", on_defer)
+    label = f"Strava listing for user {user_id}"
+    if _user_is_gone(user_id, label):
+        return
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
 
 
 def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
@@ -524,6 +537,8 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True
     kwargs = {"user_id": user_id, "activity_ids": list(activity_ids), "update": update, **flags}
     on_defer = functools.partial(sync_status.waiting, user_id) if track else None
     label = f"Strava import queue for user {user_id}"
+    if _user_is_gone(user_id, label):
+        return
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
 
 
@@ -646,16 +661,50 @@ def recompute_activity_segments_task(activity_ids, _failures=0):
     logger.info(f"Recomputed segments: done={done} missing={missing} failed={failed} remaining={len(remaining)}")
 
 
+# Waits after a 5xx, a timeout or a lost connection; together a little over an hour
+DESCRIPTION_RETRY_SECONDS = (300, 900, 2700)
+
+
 @shared_task(bind=True, max_retries=None)
-def update_strava_description_task(self, activity_id, _deferrals=0):
-    """Update the Strava description of one activity (queued with a stagger by the admin action)."""
-    return _run_with_usage_backstop(
-        self,
-        _deferrals,
-        {"activity_id": activity_id},
-        functools.partial(_update_strava_description, activity_id),
-        f"Strava description update of activity {activity_id}",
-    )
+def update_strava_description_task(self, activity_id, _deferrals=0, _errors=0):
+    """Update the Strava description of one activity (queued with a stagger by the admin action).
+
+    A 429 defers the task and an outage of Strava retries it; every run reads the activity and Strava's text again.
+    """
+    label = f"Strava description update of activity {activity_id}"
+    kwargs = {"activity_id": activity_id}
+    if _errors:
+        kwargs["_errors"] = _errors
+
+    def body():
+        try:
+            _update_strava_description(activity_id)
+        # Only errors of the calls to Strava: not those of the broker, which retry() raises as Reject
+        # ChunkedEncodingError: the connection was lost in the middle of an answer
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError, Fault) as exc:
+            if strava_quota.is_rate_limited(exc):
+                raise
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            # Strava's message is left out: it can quote the request
+            what = f"{label}: {type(exc).__name__}, status {status}"
+            if isinstance(exc, Fault):
+                if status is not None and 400 <= status < 500:
+                    logger.warning(f"{what}; giving up")
+                    return
+                if status is None or status < 500:
+                    raise
+            if _errors >= len(DESCRIPTION_RETRY_SECONDS):
+                logger.warning(f"{what}; giving up after {_errors} retries")
+                return
+            wait = DESCRIPTION_RETRY_SECONDS[_errors]
+            logger.info(f"{what}; retrying in {wait}s")
+            self.retry(
+                args=(),
+                kwargs={"activity_id": activity_id, "_deferrals": _deferrals, "_errors": _errors + 1},
+                countdown=wait,
+            )
+
+    return _run_with_usage_backstop(self, _deferrals, kwargs, body, label)
 
 
 def _update_strava_description(activity_id):
@@ -666,15 +715,21 @@ def _update_strava_description(activity_id):
     if activity is None:
         logger.info(f"Strava description update: activity {activity_id} not found")
         return
+    if not SocialToken.objects.filter(account__user_id=activity.user_id, account__provider="strava").exists():
+        logger.info(f"Strava description update of activity {activity_id}: no Strava link")
+        return
+    if not activity.strava_id:
+        logger.info(f"Strava description update of activity {activity_id}: not a Strava activity")
+        return
     try:
         updated = ActivityParser().update_strava_description(activity)
-    except StravaWritePermissionError as e:
-        logger.warning(f"Strava description update for activity {activity_id}: missing write permission ({e})")
+    except StravaWritePermissionError:
+        logger.warning(f"Strava description update for activity {activity_id}: missing write permission")
         return
     if updated:
         logger.info(f"Strava description updated for activity {activity_id}")
     else:
-        logger.info(f"Strava description update skipped or failed for activity {activity_id}")
+        logger.info(f"Strava description update skipped for activity {activity_id}")
 
 
 @shared_task(ignore_result=True)
