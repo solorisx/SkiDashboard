@@ -1,5 +1,5 @@
 import type { Day } from "../api/days";
-import { beside, gradeOf, type Lift, liftName, LiftSign, liftType, type Piste, pisteName, PisteSign } from "../lines/signs";
+import { beside, gradeOf, type Lift, liftName, LiftSign, liftType, type Piste, pisteName, PisteSign, schemeOf } from "../lines/signs";
 import { t } from "../messages";
 
 export type Run = Day["runs"][number];
@@ -12,9 +12,9 @@ export function NewList({ day }: { day: Day }) {
   const flag = ever ? "is_new_ever" : "is_new_season";
   const items = [
     ...day.runs.flatMap((run) => run.pistes.filter((ride) => ride[flag])).map((ride) => ({
-      sign: <PisteSign piste={ride} timeZone={day.time_zone} size="md" fresh={ever} />,
+      sign: <PisteSign piste={ride} scheme={schemeOf(day.time_zone)} size="md" fresh={ever} />,
       name: pisteName(ride),
-      kind: beside(gradeOf(ride.difficulty, day.time_zone).text, ride),
+      kind: beside(gradeOf(ride.difficulty, schemeOf(day.time_zone)).text, ride),
     })),
     ...day.runs.flatMap((run) => run.lifts.filter((ride) => ride[flag])).map((ride) => ({
       sign: <LiftSign lift={ride} size="md" fresh={ever} />,
@@ -62,10 +62,10 @@ export function LiftRow({ lift }: { lift: Lift }) {
 }
 
 export function PisteRow({ piste, timeZone }: { piste: Piste; timeZone: string }) {
-  const text = beside(gradeOf(piste.difficulty, timeZone).text, piste);
+  const text = beside(gradeOf(piste.difficulty, schemeOf(timeZone)).text, piste);
   return (
     <li className={row}>
-      <PisteSign piste={piste} timeZone={timeZone} />
+      <PisteSign piste={piste} scheme={schemeOf(timeZone)} />
       <span className={words}>
         <span className="font-semibold">{pisteName(piste)}</span> {text && <span className="text-xs text-text-muted">{text}</span>} <Tag ride={piste} />
       </span>

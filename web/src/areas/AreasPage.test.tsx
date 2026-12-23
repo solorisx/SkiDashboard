@@ -65,10 +65,10 @@ const pressed = () => screen.queryAllByRole("button", { pressed: true }).map((bu
 
 afterEach(cleanup);
 
-test("a row says what is ridden, and opens the area in the current app", async () => {
+test("a row says what is ridden, and opens the area's page", async () => {
   show(list(area(3, "Fictive Peak", { country: "CH", lifts: { ridden: 9, total: 15 }, pistes: { ridden: 12, total: 40 } })));
   const row = await rowOf("Fictive Peak");
-  expect(row.getAttribute("href")).toBe("/activities/skiarea/3/");
+  expect(row.getAttribute("href")).toBe("/areas/3");
   expect(row.textContent).toBe("Fictive PeakSwitzerland9 of 15 lifts · 12 of 40 pistesLast visit 10 Jan 2026");
   expect(parseFloat(row.querySelector<HTMLElement>("[data-bar] > span")!.style.width)).toBeCloseTo((21 / 55) * 100, 2);
   expect(row.querySelector("[data-bar]")?.getAttribute("aria-hidden")).toBe("true");
@@ -124,11 +124,19 @@ test("one group has no heading, and unvisited rows say so", async () => {
   expect(headings()).toEqual([]);
 });
 
+test.each([
+  ["/areas", "/areas/1"],
+  ["/areas?season=this", "/areas/1?season=this"],
+])("a row on %s opens the area in the same period", async (path, href) => {
+  show(list(area(1, "Fictive Peak")), path);
+  expect((await rowOf("Fictive Peak")).getAttribute("href")).toBe(href);
+});
+
 test.each(["", "?sort=name", "?sort=complete"])("areas with the same name and %o go by id", async (search) => {
   show(list(area(2, "Twin"), area(1, "Twin")), `/areas${search}`);
   await screen.findAllByText("Twin");
   const links = [...document.querySelectorAll("li a")].map((e) => e.getAttribute("href"));
-  expect(links).toEqual(["/activities/skiarea/1/", "/activities/skiarea/2/"]);
+  expect(links).toEqual(["/areas/1", "/areas/2"]);
 });
 
 const some = (ridden: number, total: number) => ({ lifts: { ridden, total }, pistes: { ridden: 0, total: 0 } });

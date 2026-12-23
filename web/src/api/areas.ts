@@ -4,6 +4,8 @@ import type { components } from "../generated/api";
 import { api, ApiError } from "./client";
 
 export type Area = components["schemas"]["AreaOut"];
+export type AreaMap = components["schemas"]["AreaMapOut"];
+export type Ridden = components["schemas"]["RiddenOut"];
 
 /** The areas of one season, or of all time when `season` is empty. */
 async function fetchAreas(season: string, signal: AbortSignal) {
@@ -31,5 +33,46 @@ export const seasonAreasQuery = (season: string) =>
   queryOptions({
     queryKey: ["areas", "season", season],
     queryFn: ({ signal }) => fetchAreas(season, signal),
+    refetchOnWindowFocus: "always",
+  });
+
+/** The area's lifts and pistes: names, types and grades. The same for every user. */
+export const areaMapQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["areas", id, "map"],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/areas/{area_id}/map", { params: { path: { area_id: id } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    refetchOnWindowFocus: "always",
+  });
+
+async function fetchRidden(id: number, season: string, signal: AbortSignal) {
+  const query = season ? { season } : {};
+  const { data } = await api.GET("/api/v1/areas/{area_id}/ridden", { params: { path: { area_id: id }, query }, signal });
+  if (!data) throw new Error("Empty response");
+  return data;
+}
+
+/** As `allAreasQuery`: `null` when the plan has no all time. */
+export const allRiddenQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["areas", id, "ridden", "all"],
+    queryFn: async ({ signal }) => {
+      try {
+        return await fetchRidden(id, "", signal);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "plan_limit") return null;
+        throw error;
+      }
+    },
+    refetchOnWindowFocus: "always",
+  });
+
+export const seasonRiddenQuery = (id: number, season: string) =>
+  queryOptions({
+    queryKey: ["areas", id, "ridden", "season", season],
+    queryFn: ({ signal }) => fetchRidden(id, season, signal),
     refetchOnWindowFocus: "always",
   });

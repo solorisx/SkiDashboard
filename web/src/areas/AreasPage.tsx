@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useLocation, useNavigationType, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 
 import { allAreasQuery, type Area, seasonAreasQuery } from "../api/areas";
 import { meQuery } from "../api/me";
@@ -39,7 +39,7 @@ function Bar({ area }: { area: Area }) {
   );
 }
 
-function Row({ area, unvisited }: { area: Area; unvisited: string }) {
+function Row({ area, unvisited, search }: { area: Area; unvisited: string; search: string }) {
   const country = countryName(area.country);
   const lines = [
     area.lifts.total ? tn("areas.lifts", area.lifts.total, { ridden: area.lifts.ridden }) : "",
@@ -48,9 +48,8 @@ function Row({ area, unvisited }: { area: Area; unvisited: string }) {
   const visit = area.last_visit ? t("areas.lastVisit", { date: formatDate(area.last_visit, "UTC") }) : unvisited;
   return (
     <li className="border-b border-border last:border-0">
-      {/* Until the area has its page here */}
-      <a
-        href={`/activities/skiarea/${area.id}/`}
+      <Link
+        to={`/areas/${area.id}${search}`}
         className="block px-4 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
       >
         <span className="flex items-start justify-between gap-3">
@@ -73,18 +72,18 @@ function Row({ area, unvisited }: { area: Area; unvisited: string }) {
           <span className="block pt-2 text-sm text-text-muted">{t("areas.nothingMapped")}</span>
         )}
         {visit && <span className="block pt-2 text-xs text-text-muted">{visit}</span>}
-      </a>
+      </Link>
     </li>
   );
 }
 
-function Group({ title, areas, unvisited = "" }: { title: string; areas: Area[]; unvisited?: string }) {
+function Group({ title, areas, search, unvisited = "" }: { title: string; areas: Area[]; search: string; unvisited?: string }) {
   return (
     <>
       {title && <h2 className="pt-5 pb-2 font-semibold text-text-secondary">{title}</h2>}
       <ul className={`rounded-xl border border-border bg-bg-card ${title ? "" : "mt-4"}`}>
         {areas.map((area) => (
-          <Row key={area.id} area={area} unvisited={unvisited} />
+          <Row key={area.id} area={area} unvisited={unvisited} search={search} />
         ))}
       </ul>
     </>
@@ -100,13 +99,16 @@ function List({ areas, order, thisSeason }: { areas: Area[]; order: Order; thisS
   const visited = sorted.filter(isVisited);
   const rest = sorted.filter((area) => !isVisited(area));
   const both = visited.length > 0 && rest.length > 0;
+  // The area's page shows the period of the row
+  const search = thisSeason ? "?season=this" : "";
   return (
     <>
-      {visited.length > 0 && <Group title={both ? t("areas.visited") : ""} areas={visited} />}
+      {visited.length > 0 && <Group title={both ? t("areas.visited") : ""} areas={visited} search={search} />}
       {rest.length > 0 && (
         <Group
           title={both ? t(thisSeason ? "areas.onPassSeason" : "areas.onPass") : ""}
           areas={rest}
+          search={search}
           unvisited={both ? "" : t(thisSeason ? "areas.notVisitedSeason" : "areas.notVisited")}
         />
       )}

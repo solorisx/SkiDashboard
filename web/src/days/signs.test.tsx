@@ -2,7 +2,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
 import type { Day } from "../api/days";
-import { gradeOf, type Lift, LiftSign, type Piste, PisteSign, signElement } from "../lines/signs";
+import { gradeOf, type Lift, LiftSign, type Piste, PisteSign, schemeAt, schemeOf, signElement } from "../lines/signs";
 import { LiftRow, NewList, PisteRow } from "./signs";
 
 afterEach(cleanup);
@@ -23,7 +23,7 @@ test.each([
   ["connection", "", "", ""],
   ["toString", "", "", ""],
 ])("%s is %s in Europe, %s in North America, %s in Japan", (grade, ...colours) => {
-  expect([EUROPE, NORTH_AMERICA, JAPAN].map((zone) => gradeOf(grade, zone).text)).toEqual(colours);
+  expect([EUROPE, NORTH_AMERICA, JAPAN].map((zone) => gradeOf(grade, schemeOf(zone)).text)).toEqual(colours);
 });
 
 test.each([
@@ -44,7 +44,30 @@ test.each([
   ["Asia/Kolkata", "blue"],
   ["UTC", "blue"],
 ])("easy in %s is %s", (zone, colour) => {
-  expect(gradeOf("easy", zone).text).toBe(colour);
+  expect(gradeOf("easy", schemeOf(zone)).text).toBe(colour);
+});
+
+test.each([
+  ["Europe/Zurich", 8.5, 47.4],
+  ["Europe/Oslo", 10.7, 59.9],
+  ["America/Denver", -105, 39.7],
+  ["America/Santiago", -70.3, -33.3],
+  ["Asia/Tokyo", 141.35, 43.06], // Sapporo
+  ["Pacific/Auckland", 168.7, -45], // Queenstown
+  ["Asia/Almaty", 77, 43.2],
+])("a place in %s has the grades of the zone", (zone, lon, lat) => {
+  expect(schemeAt(lon, lat)).toBe(schemeOf(zone));
+});
+
+test.each([
+  [138, 36.7, "eastAsia"], // Japan
+  [128.7, 37.6, "eastAsia"], // Korea
+  [87.1, 43.9, "eastAsia"], // Urumqi
+  [86.9, 28, "europe"], // Himalaya
+  [149, -36.4, "northAmerica"], // Australia
+  [-71.3, 46.9, "northAmerica"], // Quebec
+])("grades at %f %f are %s", (lon, lat, scheme) => {
+  expect(schemeAt(lon, lat)).toBe(scheme);
 });
 
 const piste = (change: Partial<Piste> = {}): Piste => ({
@@ -58,7 +81,7 @@ const piste = (change: Partial<Piste> = {}): Piste => ({
 });
 
 const sign = (change: Partial<Piste>, zone = EUROPE) =>
-  render(<PisteSign piste={piste(change)} timeZone={zone} />).container.firstElementChild!;
+  render(<PisteSign piste={piste(change)} scheme={schemeOf(zone)} />).container.firstElementChild!;
 
 test.each([
   ["novice", EUROPE, "bg-sign-green"],
@@ -75,7 +98,7 @@ test.each([
 });
 
 test.each(["Asia/Seoul", "Asia/Shanghai"])("in %s only easy differs from Europe", (zone) => {
-  expect(gradeOf("intermediate", zone).text).toBe("red");
+  expect(gradeOf("intermediate", schemeOf(zone)).text).toBe("red");
 });
 
 test.each([
@@ -90,7 +113,7 @@ test.each([
     ["sm", small],
     ["md", large],
   ] as const) {
-    const { container } = render(<PisteSign piste={piste({ ref })} timeZone={EUROPE} size={size} />);
+    const { container } = render(<PisteSign piste={piste({ ref })} scheme={schemeOf(EUROPE)} size={size} />);
     const found = container.firstElementChild!;
     expect(found.textContent).toBe(shown);
     // Without a number on it there is a drawn ski track

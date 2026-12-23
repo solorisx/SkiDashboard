@@ -6,7 +6,7 @@ export type Lift = Run["lifts"][number];
 export type Piste = Run["pistes"][number];
 
 export const liftName = (lift: Lift) => lift.name ?? t("day.unnamedLift");
-export const pisteName = ({ name, ref }: Piste) => name ?? (ref ? t("day.pisteNumber", { ref }) : t("day.unnamedPiste"));
+export const pisteName = ({ name, ref }: Pick<Piste, "name" | "ref">) => name ?? (ref ? t("day.pisteNumber", { ref }) : t("day.unnamedPiste"));
 
 /** The colours on the slope. The classes are written out: Tailwind reads them from this file. */
 const COLOURS = {
@@ -40,10 +40,25 @@ const NORTH_AMERICAN_ZONE =
 /** Grades and types are free text from OSM: "constructor" must not find the object's own. */
 const own = <T,>(table: Record<string, T>, key: string | null) => (key !== null && Object.hasOwn(table, key) ? table[key] : undefined);
 
-/** OSM stores a grade, not a colour. The day's time zone tells where it was: areas have no country yet. */
-export function gradeOf(difficulty: string | null, timeZone: string) {
-  const scheme = EAST_ASIAN_ZONE.test(timeZone) ? EAST_ASIA : NORTH_AMERICAN_ZONE.test(timeZone) ? NORTH_AMERICA : EUROPE;
-  return COLOURS[own<Colour>(scheme, difficulty) ?? "unknown"];
+type Scheme = "europe" | "northAmerica" | "eastAsia";
+const SCHEMES: Record<Scheme, Record<string, Colour>> = { europe: EUROPE, northAmerica: NORTH_AMERICA, eastAsia: EAST_ASIA };
+
+/** By a time zone, which a day has. */
+export const schemeOf = (timeZone: string): Scheme =>
+  EAST_ASIAN_ZONE.test(timeZone) ? "eastAsia" : NORTH_AMERICAN_ZONE.test(timeZone) ? "northAmerica" : "europe";
+
+/** By a place, which is all an area has. Boxes that agree with `schemeOf` where ski areas are. */
+export function schemeAt(lon: number, lat: number): Scheme {
+  if ((lon < -50 && lat > 14) || (lon > 110 && lat < -10)) return "northAmerica";
+  // The box without the Himalaya
+  if (lon >= 80 && lon <= 146 && lat >= 18 && lat <= 46 && !(lon < 88 && lat < 36)) return "eastAsia";
+  return "europe";
+}
+
+/** OSM stores a grade, not a colour. Where it is tells which: areas have no country yet. */
+export function gradeOf(difficulty: string | null, scheme: Scheme) {
+  const key = own<Colour>(SCHEMES[scheme], difficulty) ?? "unknown";
+  return { key, ...COLOURS[key] };
 }
 
 // `long`: three characters need smaller text to stay inside the disc
@@ -55,10 +70,10 @@ type Look = { size?: keyof typeof SIZES; fresh?: boolean };
 
 /** Most pistes in OSM have no number: a ski track stands in for it. */
 const TRACK = "M15.5 2.5C6 6 17.5 9.5 11.5 13S7 18 10 21.5";
-const numberOf = ({ ref }: Piste) => (ref && ref.length <= 3 ? ref : "");
+const numberOf = ({ ref }: Pick<Piste, "ref">) => (ref && ref.length <= 3 ? ref : "");
 /** The number of a named piste that is too long for its sign. An unnamed piste has it as its name. */
-const numberBeside = (piste: Piste) => (piste.name && piste.ref && !numberOf(piste) ? t("day.pisteNumber", { ref: piste.ref }) : "");
-export const beside = (colour: string, piste: Piste) => [colour, numberBeside(piste)].filter(Boolean).join(" · ");
+const numberBeside = (piste: Pick<Piste, "name" | "ref">) => (piste.name && piste.ref && !numberOf(piste) ? t("day.pisteNumber", { ref: piste.ref }) : "");
+export const beside = (colour: string, piste: Pick<Piste, "name" | "ref">) => [colour, numberBeside(piste)].filter(Boolean).join(" · ");
 
 function Drawing({ path, className }: { path: string; className: string }) {
   return (
@@ -69,14 +84,14 @@ function Drawing({ path, className }: { path: string; className: string }) {
 }
 
 /** A disc in the colour of the piste with its number, as on the slope. The text beside it says the colour. */
-export function PisteSign({ piste, timeZone, size = "sm", fresh = false }: { piste: Piste; timeZone: string } & Look) {
+export function PisteSign({ piste, scheme, size = "sm", fresh = false }: { piste: Pick<Piste, "ref" | "difficulty">; scheme: Scheme } & Look) {
   const ring = fresh ? "ring-new" : "ring-on-primary dark:ring-text-muted";
   const number = numberOf(piste);
   const { box, text, long } = SIZES[size];
   return (
     <span
       aria-hidden="true"
-      className={`inline-grid shrink-0 place-items-center rounded-full leading-none font-bold whitespace-nowrap text-on-primary tabular-nums ring-2 ${ring} ${gradeOf(piste.difficulty, timeZone).sign} ${box} ${number.length > 2 ? long : text}`}
+      className={`inline-grid shrink-0 place-items-center rounded-full leading-none font-bold whitespace-nowrap text-on-primary tabular-nums ring-2 ${ring} ${gradeOf(piste.difficulty, scheme).sign} ${box} ${number.length > 2 ? long : text}`}
     >
       {number || <Drawing path={TRACK} className={size === "sm" ? "size-4" : "size-6"} />}
     </span>
@@ -105,9 +120,11 @@ const LIFT_TYPES: Record<string, { icon: keyof typeof LIFTS; text: string }> = {
   rope_tow: { icon: "rope", text: t("lift.rope") },
   magic_carpet: { icon: "carpet", text: t("lift.carpet") },
 };
-export const liftType = (lift: Lift) => own(LIFT_TYPES, lift.type) ?? ({ icon: "other", text: "" } as const);
+/** The type as a list groups it: every type without its own sign is one. */
+export const liftKind = ({ type }: Pick<Lift, "type">) => (own(LIFT_TYPES, type) ? (type as string) : "other");
+export const liftType = (lift: Pick<Lift, "type">) => own(LIFT_TYPES, lift.type) ?? ({ icon: "other", text: "" } as const);
 
-export function LiftSign({ lift, size = "sm", fresh = false }: { lift: Lift } & Look) {
+export function LiftSign({ lift, size = "sm", fresh = false }: { lift: Pick<Lift, "type"> } & Look) {
   return (
     <span
       aria-hidden="true"
@@ -122,7 +139,7 @@ export function LiftSign({ lift, size = "sm", fresh = false }: { lift: Lift } & 
 export function signElement(ride: Lift | Piste, timeZone: string): HTMLElement {
   const element = document.createElement("span");
   const isLift = "lift_id" in ride;
-  const shape = isLift ? "rounded-md bg-bg-card text-text-primary" : `rounded-full text-on-primary ${gradeOf(ride.difficulty, timeZone).sign}`;
+  const shape = isLift ? "rounded-md bg-bg-card text-text-primary" : `rounded-full text-on-primary ${gradeOf(ride.difficulty, schemeOf(timeZone)).sign}`;
   element.className = `pointer-events-none grid size-7 place-items-center text-xs font-bold ring-2 ring-new ${shape}`;
   element.ariaHidden = "true";
   const number = isLift ? "" : numberOf(ride);
