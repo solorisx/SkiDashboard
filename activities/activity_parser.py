@@ -28,6 +28,7 @@ from osm.models import (
 )
 from osm.geodesy import line_length_m, metric_buffer, utm_srid
 from osm import topology
+from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -37,7 +38,7 @@ from django.db.models import Count, Prefetch, QuerySet, prefetch_related_objects
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Subquery
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 import numpy as np
 from pyproj import Geod
 from .utils import get_turning_points, completeness, completeness_cache
@@ -1304,6 +1305,9 @@ class ActivityParser:
             logger.info(f"Finished parsing Strava activity: {activity_id} in {time.time() - start_time:.4f} seconds")
             return activity_instance
 
+        except DatabaseError as e:
+            logger.error(f"Error parsing Strava activity {activity_id}: {describe_database_error(e)}")
+            raise without_database_message(e) from None
         except Exception as e:
             logger.error(f"Error parsing Strava activity {activity_id}: {str(e)}", exc_info=True, stack_info=True)
             raise

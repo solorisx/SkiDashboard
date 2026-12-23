@@ -1,7 +1,8 @@
 """Custom Strava provider adapter with dynamic scope support."""
 
 import logging
-from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+from allauth.socialaccount.adapter import DefaultSocialAccountAdapter, get_adapter
+from allauth.socialaccount.providers.oauth2.client import OAuth2Error
 from allauth.socialaccount.providers.strava.provider import StravaProvider
 from allauth.socialaccount.providers.strava.views import StravaOAuth2Adapter
 
@@ -47,6 +48,20 @@ class CustomStravaOAuth2Adapter(StravaOAuth2Adapter):
         # Return our custom provider with the same request and app
         return CustomStravaProvider(self.request, app=provider.app)
 
+    def complete_login(self, request, app, token, **kwargs):
+        """
+        As in allauth, but a refused profile request (401, 429) ends on the error page: allauth would read the
+        athlete id from the refusal and fail with a KeyError.
+        """
+        with get_adapter().get_requests_session() as session:
+            response = session.get(self.profile_url, headers={"Authorization": f"Bearer {token.token}"})
+        if response.status_code != 200:
+            raise OAuth2Error(f"Strava profile request answered {response.status_code}")
+        athlete = response.json()  # not JSON: a RequestException, which allauth handles
+        if not isinstance(athlete, dict) or not athlete.get("id"):
+            raise OAuth2Error("Strava profile has no athlete id")
+        return self.get_provider().sociallogin_from_response(request, athlete)
+
     def get_scope_delimiter(self):
         """Override to use comma instead of space for Strava."""
         logger.debug("CustomStravaOAuth2Adapter.get_scope_delimiter called - returning comma")
@@ -82,14 +97,15 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     Custom adapter that modifies Strava scopes based on user preferences.
     """
 
-    def authentication_error(self, request, provider_id, error=None, exception=None, extra_context=None):
+    def on_authentication_error(self, request, provider, error=None, exception=None, extra_context=None):
         """
-        Handle authentication errors.
+        Log a cancelled or failed sign-in; allauth then shows its own page.
+
+        Types and codes only: the exception text can quote Strava's response.
         """
         logger.error(
-            f"Strava authentication error: provider={provider_id}, error={error}, exception={exception}, extra={extra_context}"
+            f"Strava authentication error: provider={provider.id}, error={error}, exception={type(exception).__name__}"
         )
-        return super().authentication_error(request, provider_id, error, exception, extra_context)
 
     def pre_social_login(self, request, sociallogin):
         """
@@ -124,11 +140,11 @@ def get_dynamic_strava_scope(request):
             profile = UserProfile.objects.get(user=request.user)
             if profile.opt_in_strava_write:
                 scopes.append("activity:write")
-                logger.info(f"Adding activity:write scope for user {request.user.username}")
+                logger.info(f"Adding activity:write scope for user {request.user.id}")
         except UserProfile.DoesNotExist:
             logger.debug("No profile found for user")
         except Exception as e:
-            logger.warning(f"Could not check user profile for Strava scopes: {e}")
+            logger.warning(f"Could not check user profile for Strava scopes: {type(e).__name__}")
 
     # Also check session for reauth scenario
     if request and hasattr(request, "session"):

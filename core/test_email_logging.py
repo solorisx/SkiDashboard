@@ -42,13 +42,24 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
         cm = self._run()
         self.assertNoAddress(cm)
         messages = self._messages(cm)
-        self.assertIn("Sending email to 1 recipient(s) with subject: Subj", messages)
-        self.assertIn("Email sent successfully to 1 recipient(s) with subject: Subj", messages)
+        self.assertTrue(any(m.startswith("Sending email to 1 recipient(s), task ") for m in messages))
+        self.assertTrue(any(m.startswith("Email sent successfully to 1 recipient(s), task ") for m in messages))
+        self.assertFalse(any("Subj" in m for m in messages))
 
     def test_permanent_failure_with_address_in_text(self):
         cm = self._run(smtplib.SMTPDataError(554, f"5.7.1 {ADDR} is rbl blacklisted".encode()))
         self.assertNoAddress(cm)
-        self.assertTrue(any("SMTPDataError" in m and "Subj" in m for m in self._messages(cm)))
+        self.assertTrue(any("SMTPDataError" in m and "1 recipient(s), task " in m for m in self._messages(cm)))
+        self.assertFalse(any("Subj" in m for m in self._messages(cm)))
+
+    def test_header_error_logs_the_type_only(self):
+        with mock.patch("core.tasks.send_email_async.retry", side_effect=RuntimeError("retry")) as retry:
+            with self.assertLogs("core", level="DEBUG") as cm:
+                send_email_async.apply(args=("Secret\nsubject", "b", "from@example.com", [ADDR]))
+        self.assertNoAddress(cm)
+        self.assertFalse(any("Secret" in line for line in cm.output))
+        self.assertTrue(any("BadHeaderError" in line for line in cm.output))
+        self.assertEqual(str(retry.call_args.kwargs["exc"]), "BadHeaderError")
 
     def test_permanent_failure_recipients_refused(self):
         cm = self._run(smtplib.SMTPRecipientsRefused({ADDR: (550, b"5.1.1 mailbox unavailable")}))

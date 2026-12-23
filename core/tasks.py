@@ -1,5 +1,5 @@
 from celery import shared_task
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import BadHeaderError, EmailMultiAlternatives
 from datetime import timedelta
 import logging
 import re
@@ -37,6 +37,8 @@ def _describe_email_error(exc):
             }
         )
         return f"{type(exc).__name__} replies={replies}"
+    if isinstance(exc, BadHeaderError):
+        return type(exc).__name__  # its text quotes the header, e.g. the subject
     return f"{type(exc).__name__}: {_redact_addresses(str(exc))}"
 
 
@@ -62,7 +64,7 @@ def send_email_async(self, subject, body, from_email, to_emails, html_body=None)
         html_body: Optional HTML version of the email body
     """
     try:
-        logger.info(f"Sending email to {len(to_emails)} recipient(s) with subject: {subject}")
+        logger.info(f"Sending email to {len(to_emails)} recipient(s), task {self.request.id}")
 
         msg = EmailMultiAlternatives(subject=subject, body=body, from_email=from_email, to=to_emails)
 
@@ -71,20 +73,21 @@ def send_email_async(self, subject, body, from_email, to_emails, html_body=None)
 
         msg.send()
 
-        logger.info(f"Email sent successfully to {len(to_emails)} recipient(s) with subject: {subject}")
+        logger.info(f"Email sent successfully to {len(to_emails)} recipient(s), task {self.request.id}")
         return True
 
     except Exception as exc:
         if _is_permanent_email_failure(exc):
             # e.g. "554 5.7.1 ... is rbl blacklisted": retrying only repeats the rejection and hurts sender reputation
             logger.warning(
-                f"Permanent failure sending email with subject: {subject}, not retrying: {_describe_email_error(exc)}"
+                f"Permanent failure sending email to {len(to_emails)} recipient(s), task {self.request.id}, "
+                f"not retrying: {_describe_email_error(exc)}"
             )
             return False
         # No exc_info: the traceback ends with the unredacted exception text. Frames carry no address,
         # so keep them for non-mail errors (backend misconfiguration, code bugs).
         message = (
-            f"Failed to send email with subject: {subject} "
+            f"Failed to send email to {len(to_emails)} recipient(s), task {self.request.id} "
             f"(attempt {self.request.retries + 1} of {self.max_retries + 1}): {_describe_email_error(exc)}"
         )
         if not _is_mail_error(exc):

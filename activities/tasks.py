@@ -19,12 +19,13 @@ from .sources import (
 import functools
 import logging
 from datetime import timedelta, datetime
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import F
 from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount
 from stravalib.exc import AccessUnauthorized, Fault
 
+from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from . import reprocess_campaign, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity, load_activity_streams
@@ -215,9 +216,14 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             import_activity(User.objects.get(id=user_id))
         except Exception as e:
             if not strava_quota.is_rate_limited(e):
-                logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
+                if isinstance(e, DatabaseError):
+                    logger.error(f"Failed to sync Strava activity in task: {describe_database_error(e)}")
+                else:
+                    logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
                 if track:
                     sync_status.advance(user_id, failed=1)
+            if isinstance(e, DatabaseError):
+                raise without_database_message(e) from None
             raise
         if track:
             sync_status.advance(user_id, ok=1)
@@ -509,7 +515,7 @@ def reassign_badges_task(user_id):
         # Deleted since the task was queued; None would reassign everyone
         return
     result = reassign_all_badges(user)
-    logger.info(f"Reassigned badges for {'user ' + str(user) if user else 'all users'}. Result: {result}")
+    logger.info(f"Reassigned badges for {f'user {user.id}' if user else 'all users'}. Result: {result}")
 
 
 @shared_task(ignore_result=True)
@@ -531,13 +537,14 @@ def recalculate_completeness_task(user_id=None, skiarea_id=None):
         if not skiarea_id
         else [skiarea_id]
     )
+    who = f"user {user.id}" if user else "all users"
     for skiarea in skiareas:
         skiarea = SkiArea.objects.get(id=skiarea)
-        logger.info(f"Recalculating completeness for ski area {skiarea} and user {user}")
+        logger.info(f"Recalculating completeness for ski area {skiarea} and {who}")
         result = calculate_ski_area_completeness(user, skiarea, force_calc=True)
         for season in get_seasons(user=user):
             result = calculate_ski_area_completeness(user, skiarea, season=season, force_calc=True)
-        logger.info(f"Recalculated completeness for {'user ' + str(user) if user else 'all users'}. Result: {result}")
+        logger.info(f"Recalculated completeness for {who}. Result: {result}")
 
 
 RECOMPUTE_SEGMENTS_CHUNK = 50
