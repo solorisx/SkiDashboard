@@ -116,14 +116,24 @@ def ridden_day(owner, area, lines):
     return activity
 
 
-def on_listed_day(owner, shared):
-    area = SkiArea.objects.get(pk=shared["query.area_id"])
-    ridden_day(owner, area, [*Aerialway.objects.all(), *Piste.objects.all()])
-    return {}
+DAY_IDS = ("query.area_id", "query.lift_id", "query.piste_id")
 
 
-def listed_day_setup():
-    return {"query.area_id": ridden_area_setup()["path.area_id"]}
+def days_case(param):
+    """``/days`` with one of its id filters, on a line that both users rode; an empty list leaves the others out."""
+    made = {}
+
+    def setup():
+        area = make_covered_area()
+        made.update(area=area, lines=[make_lift(area), make_piste(area)])
+        ids = dict(zip(DAY_IDS, (area.pk, *(line.pk for line in made["lines"]))))
+        return {**dict.fromkeys(DAY_IDS, []), param: ids[param]}
+
+    def make(owner, shared):
+        ridden_day(owner, made["area"], made["lines"])
+        return {}
+
+    return Case(make=make, shared_setup=setup, shared=frozenset(DAY_IDS), plain={"query.season": ""})
 
 
 def own_day(owner, shared):
@@ -142,18 +152,14 @@ CASES = {
     ("GET", "/api/v1/map-config"): Case(make=plain_make),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
+    ("GET", "/api/v1/areas/next"): Case(make=on_new_area, plain={"query.date": "2026-01-10", "query.season": ""}),
     ("GET", "/api/v1/areas/{area_id}/ridden"): Case(
         make=on_covered_area,
         shared_setup=ridden_area_setup,
         shared=frozenset({"path.area_id"}),
         plain={"query.season": ""},
     ),
-    ("GET", "/api/v1/days"): Case(
-        make=on_listed_day,
-        shared_setup=listed_day_setup,
-        shared=frozenset({"query.area_id"}),
-        plain={"query.season": ""},
-    ),
+    ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("POST", "/api/v1/client-errors"): Case(
@@ -184,6 +190,14 @@ class RealApiWalk(TestCase):
         problems = cross_user_problems(v1, CASES, a, b, SHARED_OPERATIONS, NO_USER_DATA)
         self.assertEqual(problems, [])
 
+    def test_days_of_a_lift_and_of_a_piste(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        for param in DAY_IDS[1:]:
+            cases = {**CASES, ("GET", "/api/v1/days"): days_case(param)}
+            with self.subTest(param):
+                self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
     def test_areas_with_a_search_and_with_a_season(self):
         a = User.objects.create_user("a", first_name="Ann")
         b = User.objects.create_user("b")
@@ -194,6 +208,16 @@ class RealApiWalk(TestCase):
         for case in variants:
             cases = {**CASES, ("GET", "/api/v1/areas"): case}
             with self.subTest(case.plain):
+                self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
+    def test_next_areas_off_a_pass_and_with_a_season(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        # A day before the passes start: the visited areas and the next pass
+        for day, season in (("2020-01-01", ""), ("2026-01-10", "2025-2026")):
+            case = Case(make=on_new_area, plain={"query.date": day, "query.season": season})
+            cases = {**CASES, ("GET", "/api/v1/areas/next"): case}
+            with self.subTest(day):
                 self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
     def test_area_totals_with_a_season(self):

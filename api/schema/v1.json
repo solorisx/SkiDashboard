@@ -182,6 +182,8 @@
               "/days/:id",
               "/areas",
               "/areas/:id",
+              "/areas/:id/lifts/:line",
+              "/areas/:id/pistes/:line",
               "/more",
               "*"
             ],
@@ -944,6 +946,115 @@
         "title": "NewCounts",
         "type": "object"
       },
+      "NextArea": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_visit": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Visit"
+          },
+          "lifts": {
+            "$ref": "#/components/schemas/Completeness"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passes": {
+            "items": {
+              "$ref": "#/components/schemas/NextPass"
+            },
+            "title": "Passes",
+            "type": "array"
+          },
+          "pistes": {
+            "$ref": "#/components/schemas/Completeness"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "lifts",
+          "pistes",
+          "last_visit",
+          "passes"
+        ],
+        "title": "NextArea",
+        "type": "object"
+      },
+      "NextOut": {
+        "properties": {
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/NextArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "on_pass": {
+            "title": "On Pass",
+            "type": "boolean"
+          },
+          "unmapped": {
+            "title": "Unmapped",
+            "type": "integer"
+          },
+          "upcoming": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpcomingPass"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "on_pass",
+          "areas",
+          "upcoming",
+          "unmapped"
+        ],
+        "title": "NextOut",
+        "type": "object"
+      },
+      "NextPass": {
+        "properties": {
+          "max_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Days"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "max_days"
+        ],
+        "title": "NextPass",
+        "type": "object"
+      },
       "PagedDayRow": {
         "properties": {
           "count": {
@@ -1286,6 +1397,25 @@
         ],
         "title": "TotalsOut",
         "type": "object"
+      },
+      "UpcomingPass": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "valid_from": {
+            "format": "date",
+            "title": "Valid From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "valid_from"
+        ],
+        "title": "UpcomingPass",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -1421,6 +1551,122 @@
           }
         ],
         "summary": "Areas"
+      }
+    },
+    "/api/v1/areas/next": {
+      "get": {
+        "description": "The areas that a pass covers on the day; without such a pass, the areas visited. By name.\n\n``season`` limits what counts as ridden and visited, never which passes count. Areas the app doesn't cover\nand areas without a lift for this user are only counted, in ``unmapped``.",
+        "operationId": "areas_next",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Areas Next"
       }
     },
     "/api/v1/areas/totals": {
@@ -1848,7 +2094,7 @@
     },
     "/api/v1/days": {
       "get": {
-        "description": "Newest first. Without premium features only the current season is listed.",
+        "description": "Newest first. Without premium features only the current season is listed.\n\n``lift_id``: the days with a ride on the lift. ``piste_id``: the days with a counted ride on any way of the piste.",
         "operationId": "list_days",
         "parameters": [
           {
@@ -1875,6 +2121,38 @@
                 }
               ],
               "title": "Area Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lift_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lift Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "piste_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Piste Id"
             }
           },
           {

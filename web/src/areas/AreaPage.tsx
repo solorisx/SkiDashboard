@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { useLocation, useNavigationType, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigationType, useParams, useSearchParams } from "react-router";
 
 import { allRiddenQuery, areaMapQuery, seasonRiddenQuery } from "../api/areas";
 import { ApiError } from "../api/client";
@@ -117,12 +117,22 @@ function Row({ line, scheme, thisSeason }: { line: Line; scheme: Scheme; thisSea
     ? t(thisSeason ? "area.firstSeason" : "area.first", { date: formatDate(line.firstRidden, "UTC") })
     : "";
   return (
-    <li data-row className="flex items-center gap-3 px-4 py-2.5">
-      {"lift" in line ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}
-      <span className="min-w-0">
-        <span className="block font-semibold">{nameOf(line)}</span>
-        {(number || date) && <span className="block text-xs text-text-muted">{[number, date].filter(Boolean).join(" · ")}</span>}
-      </span>
+    // The outline of the first and last row follows the card's corners
+    <li data-row className="first:*:rounded-t-xl last:*:rounded-b-xl">
+      <Link
+        to={`${isLift(line) ? "lifts" : "pistes"}/${line.id}`}
+        className="flex min-h-11 items-center gap-3 px-4 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+      >
+        {"lift" in line ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">{nameOf(line)}</span>
+          {(number || date) && <span className="block text-xs text-text-muted">{[number, date].filter(Boolean).join(" · ")}</span>}
+        </span>
+        {/* Says that the row opens a page */}
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m9 5 7 7-7 7" />
+        </svg>
+      </Link>
     </li>
   );
 }
@@ -278,7 +288,7 @@ function announcement(lines: Line[], scheme: Scheme, thisSeason: boolean, show: 
 }
 
 /** Not an area of the app: the current app may still have it. */
-function NotCovered({ id }: { id: number }) {
+export function NotCovered({ id }: { id: number }) {
   return (
     <Page>
       <Heading title={t("area.title")} className="text-2xl font-bold">
@@ -294,7 +304,7 @@ function NotCovered({ id }: { id: number }) {
   );
 }
 
-const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
+export const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 function AreaView({ id }: { id: number }) {
   const [params, setParams] = useSearchParams();

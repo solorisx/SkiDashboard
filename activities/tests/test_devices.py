@@ -66,6 +66,29 @@ class ShownDevice(SimpleTestCase):
     def test_a_maker_in_lower_case(self):
         self.check({"suunto 34": "Suunto", "suunto": "Suunto", "polar 1.5": "Polar", "coros_12": "Coros"})
 
+    def test_a_maker_with_an_underscore_or_a_digit(self):
+        self.check(
+            {
+                "wahoo_fitness 31": "Wahoo fitness",
+                "polar_electro 22": "Polar electro",
+                "l1m2 7": "L1m2",
+                " wahoo_fitness\t31 ": "Wahoo fitness",
+                "Wahoo ELEMNT 2": "Wahoo ELEMNT 2",
+            }
+        )
+
+    def test_no_control_or_right_to_left_characters(self):
+        self.check(
+            {
+                "Suunto\x009": "Suunto9",
+                "\u202eSuunto 9\u202c": "Suunto 9",
+                "Suu\u200fnto\u2066 9\u2069\u061c": "Suunto 9",
+                "garmin\x1b fr745\x07": "Garmin fr745",
+                "wahoo\u200e_fitness 31": "Wahoo fitness",
+                "\u202e\u200f": None,
+            }
+        )
+
     def test_anything_else_as_stored(self):
         self.check(
             {

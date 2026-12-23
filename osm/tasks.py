@@ -32,13 +32,17 @@ def segment_update_lock_key(osm_id=None):
 
 @shared_task(soft_time_limit=SEGMENT_UPDATE_SOFT_TIME_LIMIT, time_limit=SEGMENT_UPDATE_TIME_LIMIT)
 def update_piste_segments_task(osm_id=None):
-    """Regenerate piste segments, then queue one recompute of the affected activities' segment links."""
+    """Regenerate piste segments, then queue one recompute of the affected activities' segment links.
+
+    A run for all pistes builds no missing segments: only the debug maps read them, and building them all takes
+    longer than the time limit.
+    """
     from activities.tasks import recompute_activity_segments_task
     from .osm_segments import update_piste_segments
 
     started = monotonic()
     try:
-        affected_ids = update_piste_segments(osm_id)
+        affected_ids = update_piste_segments(osm_id, build_missing=osm_id is not None)
         if affected_ids:
             recompute_activity_segments_task.delay(sorted(affected_ids))
         logger.info(
