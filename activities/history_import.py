@@ -25,7 +25,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
@@ -51,6 +51,8 @@ MAX_TRIES = 2  # an activity whose import failed or did not finish this often is
 LIMIT = "limit"  # 429
 NO_ACCESS = "no_access"  # the link is missing or rejected
 STRAVA = "strava"  # any other failure to get an answer
+DATABASE = "database"
+GONE = "gone"  # 404
 OTHER = "other"
 
 
@@ -187,6 +189,9 @@ def _new_state(after: datetime) -> dict:
         "oldest": None,  # start of the oldest activity listed so far
         "ids": [],  # listed and not yet imported, newest first
         "tries": 0,  # of ids[0]
+        "late": [],  # given up on for Strava or database trouble, to be tried once more when the walk ends
+        "retrying": False,  # the walk has ended and ids are the late ones
+        "lost": 0,  # late ones that failed again
         "done": False,
         "aside_until": None,
     }
@@ -212,7 +217,10 @@ def _load(user) -> dict:
         lock_user_imports(user.pk)
         state = cache.get(user_key(user.pk))
         if state is None:
-            state = _new_state(normal_sync_after(UserProfile.objects.filter(user=user).first()))
+            profile = UserProfile.objects.filter(user=user).first()
+            # Never synced: from now, as a first sync that comes later would leave a gap behind the walk
+            synced = profile and profile.last_strava_sync
+            state = _new_state(normal_sync_after(profile) if synced else timezone.now())
             cache.set(user_key(user.pk), state, None)
     return state
 
@@ -227,8 +235,15 @@ def _save(token: str, user_id: int, state: dict, **changes) -> bool:
         if not stored or stored["pass"] != state["pass"] or not User.objects.filter(pk=user_id).exists():
             return False
         stored.update(changes)
-        stored["done"] = not stored["ids"] and stored["before"] is None
+        walked = not stored["ids"] and stored["before"] is None
+        if walked and stored["late"]:
+            stored.update(ids=stored["late"], late=[], tries=0, retrying=True)
+            walked = False
+        stored["done"] = walked
         cache.set(user_key(user_id), stored, None)
+    # Nothing is written for a user who is done, so this is said once
+    if walked and stored["lost"]:
+        logger.error("History import: %s activities of user %s could not be imported", stored["lost"], user_id)
     state.update(stored)
     return True
 
@@ -249,7 +264,9 @@ def _kind(exc: Exception) -> str:
     if strava_quota.is_rate_limited(exc):
         return LIMIT
     if isinstance(exc, ObjectNotFound):
-        return OTHER
+        return GONE
+    if isinstance(exc, DatabaseError):
+        return DATABASE
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
     if isinstance(exc, AccessUnauthorized) or (isinstance(exc, Fault) and status_code == 401):
         return NO_ACCESS
@@ -279,7 +296,7 @@ def _work(token: str, user_id: int) -> bool:
         return _import(token, user, state)
     if state["before"] is not None:
         return _list(token, user, state)
-    _save(token, user_id, state)  # marks the walk done
+    _save(token, user_id, state)  # marks the walk done, or brings in the late ones
     return False
 
 
@@ -292,13 +309,19 @@ def _list(token: str, user, state: dict) -> bool:
         if page:
             oldest = int(min(activity.start_date for activity in page).timestamp())
             newest_first = sorted(page, key=lambda activity: activity.start_date, reverse=True)
-            changes["ids"] = [activity.id for activity in newest_first if is_imported_type(activity.type)]
+            changes["ids"] = [
+                activity.id
+                for activity in newest_first
+                # A late one that the next page lists again waits for the end of the walk
+                if is_imported_type(activity.type) and activity.id not in state["late"]
+            ]
             changes["oldest"] = oldest
             # The next page ends a second after the oldest, so that one that started in the same second is not missed
             if state["oldest"] is None or oldest < state["oldest"]:
                 changes["before"] = oldest + 1
     except SoftTimeLimitExceeded:
         logger.warning("History import: the listing for user %s took too long", user.pk)
+        _set_aside(token, user.pk, state)
         return False
     except Exception as exc:
         kind = _kind(exc)
@@ -312,15 +335,29 @@ def _list(token: str, user, state: dict) -> bool:
     return False
 
 
+def _given_up(state: dict, kind: str) -> dict:
+    """The changes that take ids[0] off the list without having imported it."""
+    activity_id = state["ids"][0]
+    changes = {"ids": state["ids"][1:], "tries": 0}
+    if kind == GONE:
+        return changes
+    if state["retrying"]:
+        changes["lost"] = state["lost"] + 1
+    elif kind in (STRAVA, DATABASE):
+        changes["late"] = state["late"] + [activity_id]
+    return changes
+
+
 def _import(token: str, user, state: dict) -> bool:
     """Import the newest of the listed activities."""
     from .tasks import sync_strava_activity_task
 
     activity_id, tries = state["ids"][0], state["tries"]
-    rest = {"ids": state["ids"][1:], "tries": 0}
-    if tries >= MAX_TRIES:
-        logger.warning("History import: activity %s of user %s did not finish, skipped", activity_id, user.pk)
-        _save(token, user.pk, state, **rest)
+    max_tries = 1 if state["retrying"] else MAX_TRIES
+    if tries >= max_tries:
+        # A killed worker: as likely Strava or the database as anything, so it is kept for later
+        logger.warning("History import: activity %s of user %s did not finish", activity_id, user.pk)
+        _save(token, user.pk, state, **_given_up(state, STRAVA))
         return False
 
     try:
@@ -342,8 +379,8 @@ def _import(token: str, user, state: dict) -> bool:
     try:
         sync_strava_activity_task(user.pk, activity_id, quiet=True)
     except SoftTimeLimitExceeded:
-        if tries + 1 >= MAX_TRIES:
-            _save(token, user.pk, state, **rest)
+        if tries + 1 >= max_tries:
+            _save(token, user.pk, state, **_given_up(state, STRAVA))
         return False
     except Exception as exc:
         kind = _kind(exc)
@@ -361,13 +398,14 @@ def _import(token: str, user, state: dict) -> bool:
             if not _lease_lost(token):
                 _count(day, -1)
             return kind == LIMIT
-        dropped = rest if kind == OTHER or tries + 1 >= MAX_TRIES else {}
+        final = kind in (GONE, OTHER) or tries + 1 >= max_tries
+        changes = _given_up(state, kind) if final else {}
         if kind == STRAVA:
-            _set_aside(token, user.pk, state, **dropped)
+            _set_aside(token, user.pk, state, **changes)
         else:
-            _save(token, user.pk, state, **dropped)
+            _save(token, user.pk, state, **changes)
         return False
-    _save(token, user.pk, state, **rest)
+    _save(token, user.pk, state, ids=state["ids"][1:], tries=0)
     return False
 
 

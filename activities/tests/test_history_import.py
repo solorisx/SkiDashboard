@@ -11,6 +11,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError, OperationalError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
@@ -190,12 +191,12 @@ class ImportTests(HistoryBase):
         self.run_chain()
         self.assertEqual(self.listings[0][1], NOW - timedelta(days=3))
 
-    def test_a_user_who_never_synced_starts_90_days_back(self):
-        user = self.add_user("a")
+    def test_a_user_who_never_synced_starts_from_now(self):
+        user = self.add_user("a", days_ago=[1, 80])
         UserProfile.objects.filter(user=user).update(last_strava_sync=None)
         self.run_chain()
-        expected = datetime.now(dt_timezone.utc) - timedelta(days=90)
-        self.assertAlmostEqual(self.listings[0][1].timestamp(), expected.timestamp(), delta=86400)
+        self.assertEqual(self.listings[0][1], NOW)
+        self.assertEqual(self.ids(), [1, 2])
 
     def test_pages_overlap_by_a_second_and_end(self):
         user = self.add_user("a", days_ago=[100, 200, 200, 300, 400])
@@ -368,8 +369,12 @@ class FailureTests(HistoryBase):
             self.step()
         self.assertEqual((self.listings, [countdown for _, countdown in self.queue]), ([], [900]))
 
-    def test_another_strava_error_sets_the_user_aside_and_drops_the_day_the_second_time(self):
-        for error in (fault(500), requests.ConnectionError("secret-text"), fault(403)):
+    def next_day(self):
+        self.now += timedelta(days=1)
+        self.run_chain()
+
+    def test_another_strava_error_sets_the_user_aside_and_the_day_is_tried_again_at_the_end(self):
+        for error in (fault(503), requests.ConnectionError("secret-text"), fault(403)):
             with self.subTest(error=type(error).__name__):
                 Activity.objects.all().delete()
                 User.objects.all().delete()
@@ -382,13 +387,96 @@ class FailureTests(HistoryBase):
                     self.run_chain()
                 self.assertEqual((self.state(a)["ids"], self.state(a)["tries"], self.day()["count"]), ([1, 2], 1, 1))
                 self.assertIsNone(history_import.status(a.id))
-                self.now += timedelta(days=1)
                 with self.assertLogs("activities.tasks", "ERROR"):
-                    self.run_chain()
-                self.assertEqual(self.state(a)["ids"], [2])
+                    self.next_day()
+                self.assertEqual((self.state(a)["ids"], self.state(a)["late"]), ([2], [1]))
+                self.assertFalse(self.state(a)["done"])
+                with self.assertNoLogs("activities.history_import", "ERROR"):
+                    self.next_day()
+                self.assertEqual(self.ids(), [2, 1])
+                self.assertTrue(self.state(a)["done"])
+
+    def test_a_database_error_counts_as_a_try_and_drops_nothing_at_once(self):
+        a = self.add_user("a", days_ago=[100, 200])
+        self.import_errors = {1: [OperationalError("secret-text")]}
+        with self.assertLogs("activities.tasks", "ERROR"):
+            self.run_chain()
+        self.assertEqual(self.ids(), [1, 2])
+        self.assertEqual(self.day()["count"], 3)
+        self.assertIsNone(self.state(a)["aside_until"])
+
+    def test_a_day_that_fails_again_at_the_end_is_reported_once(self):
+        a = self.add_user("a", days_ago=[100, 200, 300])
+        self.import_errors = {1: [DatabaseError("secret-text")] * 3, 2: [DatabaseError("secret-text")] * 3}
+        with (
+            self.assertLogs("activities.tasks", "ERROR"),
+            self.assertLogs("activities.history_import", "ERROR") as logs,
+        ):
+            self.run_chain()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(f"2 activities of user {a.id}", logs.output[0])
+        self.assertNotIn("secret-text", logs.output[0])
+        self.assertEqual(self.ids(), [3])
+        self.assertEqual(self.day()["count"], 7)  # two tries in the walk and one more at the end, for each
+        self.assertEqual((self.state(a)["ids"], self.state(a)["late"], self.state(a)["done"]), ([], [], True))
+
+    def test_a_killed_or_hung_day_is_tried_again_at_the_end(self):
+        a = self.add_user("a", days_ago=[100, 200])
+        self.import_errors[1] = [SoftTimeLimitExceeded(), SoftTimeLimitExceeded()]
+        with self.assertLogs("activities.tasks", "ERROR"):
+            self.run_chain()
+        self.assertEqual(self.ids(), [2, 1])
+        self.assertTrue(self.state(a)["done"])
+
+    def test_a_404_in_the_last_round_is_dropped_without_a_report(self):
+        a = self.add_user("a", days_ago=[100])
+        self.import_errors[1] = [DatabaseError("x"), DatabaseError("x"), ObjectNotFound("gone")]
+        with self.assertLogs("activities.tasks", "ERROR"), self.assertNoLogs("activities.history_import", "ERROR"):
+            self.run_chain()
+        self.assertEqual((self.ids(), self.state(a)["done"]), ([], True))
+
+    def test_late_days_count_against_the_allowance(self):
+        self.add_user("a", days_ago=[100])
+        self.import_errors[1] = [DatabaseError("x"), DatabaseError("x")]
+        with override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=2), self.assertLogs("activities.tasks", "ERROR"):
+            self.run_chain()
+            self.assertEqual(self.ids(), [])
+            self.next_day()
+        self.assertEqual(self.ids(), [1])
+
+    def test_a_reset_clears_the_late_days(self):
+        a = self.add_user("a", days_ago=[100])
+        history_import.reset(a.id, NOW)
+        cache.set(history_import.user_key(a.id), {**self.state(a), "late": [5], "lost": 1, "retrying": True})
+        history_import.reset(a.id, NOW)
+        state = self.state(a)
+        self.assertEqual((state["late"], state["lost"], state["retrying"]), ([], 0, False))
+
+    def test_every_day_arrives_exactly_once_over_several_days_of_failures(self):
+        a = self.add_user("a", days_ago=[100, 150, 200, 250, 300, 350, 400, 450])
+        b = self.add_user("b", days_ago=[100, 200, 300], first_id=11)
+        self.import_errors = {
+            1: [fault(503), fault(503)],
+            3: [DatabaseError("x"), DatabaseError("x")],
+            4: [SoftTimeLimitExceeded()],
+            6: [fault(429)],
+            8: [fault(401)],
+            12: [OperationalError("x")],
+        }
+        with (
+            override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=4),
+            mock.patch.object(history_import, "PAGE_SIZE", 3),
+            self.assertLogs("activities.tasks", "ERROR"),
+        ):
+            for _ in range(10):
+                history_import.kick()
+                while self.queue:
+                    self.step()
+                    cache.delete(strava_quota.USAGE_CACHE_KEY)  # the window after a 429 has passed
                 self.now += timedelta(days=1)
-                self.run_chain()
-                self.assertEqual(self.ids(), [2])
+        self.assertEqual(sorted(self.ids(a)), list(range(1, 9)))
+        self.assertEqual(sorted(self.ids(b)), [11, 12, 13])
+        self.assertTrue(self.state(a)["done"] and self.state(b)["done"])
 
     def test_a_failed_listing_sets_the_user_aside(self):
         a = self.add_user("a", days_ago=[100])
@@ -420,7 +508,14 @@ class FailureTests(HistoryBase):
         self.assertIsNone(self.state(a)["aside_until"])
         with self.assertLogs("activities.tasks", "ERROR"):
             self.step()
-        self.assertEqual(self.state(a)["ids"], [])
+        self.assertEqual((self.state(a)["ids"], self.state(a)["late"]), ([], [1]))
+
+    def test_a_listing_that_hangs_puts_the_user_aside(self):
+        a = self.add_user("a", days_ago=[100])
+        self.list_errors[a.id] = SoftTimeLimitExceeded()
+        self.run_chain()
+        self.assertEqual(len(self.listings), 1)
+        self.assertEqual(self.state(a)["aside_until"], NOW.replace(day=11, hour=0).timestamp())
 
 
 class ChainTests(HistoryBase):
@@ -453,7 +548,7 @@ class ChainTests(HistoryBase):
         history_import.kick()
         self.assertEqual(len(self.queue), 1)
 
-    def test_a_killed_worker_is_resumed_and_tried_twice_only(self):
+    def test_a_killed_worker_is_resumed_and_its_day_waits_for_the_end(self):
         a = self.add_user("a", days_ago=[100, 200])
         history_import.kick()
         self.step()
@@ -469,7 +564,7 @@ class ChainTests(HistoryBase):
         self.on_import = None
         while self.queue:
             self.step()
-        self.assertEqual(self.ids(), [2])
+        self.assertEqual(self.ids(), [2, 1])
 
     def test_a_worker_killed_after_the_import_leaves_no_duplicate(self):
         self.add_user("a", days_ago=[100, 200])
