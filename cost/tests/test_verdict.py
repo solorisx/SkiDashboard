@@ -25,6 +25,11 @@ def day(number):
     return date(2026, 1, 1) + timedelta(days=number - 1)
 
 
+def number(on):
+    """The inverse of ``day``."""
+    return (on - day(1)).days + 1
+
+
 def judge(price, tickets, today=TODAY):
     """``tickets``: one per day; None is missing, a string is CHF."""
     dated = [(day(n), chf(t) if isinstance(t, str) else t) for n, t in enumerate(tickets, 1)]
@@ -133,8 +138,8 @@ class Assignment(TestCase):
     def assign(self, *visits):
         counted, elsewhere = assign(user_season_passes(self.user), [(day(n), area.pk) for n, area in visits])
         return (
-            {pk: {d.day: areas for d, areas in days.items()} for pk, days in counted.items()},
-            {pk: {d.day for d in days} for pk, days in elsewhere.items()},
+            {pk: {number(d): areas for d, areas in days.items()} for pk, days in counted.items()},
+            {pk: {number(d) for d in days} for pk, days in elsewhere.items()},
         )
 
     def test_the_prototype_case(self):
@@ -175,6 +180,12 @@ class Assignment(TestCase):
         counted, _ = self.assign(*((n, area) for n in (1, 2) for area in (self.a, self.b, self.x)))
         a, b, x = self.a.pk, self.b.pk, self.x.pk
         self.assertEqual(counted[network.pk], {1: {a, b, x}, 2: {b, x}})
+
+    def test_365_days_are_no_limit_also_on_a_longer_pass(self):
+        network = self.network((self.a, {"max_days": 365}))
+        SeasonPass.objects.filter(pk=network.pk).update(valid_until=day(400))
+        counted, _ = self.assign(*((n, self.a) for n in range(1, 368)))
+        self.assertEqual(len(counted[network.pk]), 367)
 
     def test_two_visits_of_an_area_on_a_day_use_one_day(self):
         network = self.network((self.a, {"max_days": 2}))

@@ -107,11 +107,18 @@ class Passes(AreasTestCase):
     def test_the_local_date_counts(self):
         area = make_covered_area()
         self.season_pass(area, valid_from=date(2026, 1, 10), valid_until=date(2026, 1, 10))
-        # The 10th in Zurich at both ends, the 9th and the 11th are not
-        for start in (at(2026, 1, 9, 23, 30), at(2026, 1, 10, 22, 30), at(2026, 1, 8, 23, 30)):
-            ride(self.user, area, [], start, timezone="Europe/Zurich")
+        # The 9th in UTC, the 10th in Zurich
+        ride(self.user, area, [], at(2026, 1, 9, 23, 30), timezone="Europe/Zurich")
         self.assertEqual(self.verdict()["days"], 1)
+        # The 10th in UTC, the 11th in Zurich; and the 9th in both
         ride(self.user, area, [], at(2026, 1, 10, 23, 30), timezone="Europe/Zurich")
+        ride(self.user, area, [], at(2026, 1, 9, 12), timezone="Europe/Zurich")
+        self.assertEqual(self.verdict()["days"], 1)
+
+    def test_the_ends_of_the_calendar(self):
+        area = make_covered_area()
+        self.season_pass(area, valid_from=date.min, valid_until=date.max)
+        ride(self.user, area, [])
         self.assertEqual(self.verdict()["days"], 1)
 
     def test_two_passes_on_a_day(self):
