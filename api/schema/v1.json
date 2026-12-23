@@ -185,6 +185,16 @@
               }
             ]
           },
+          "area_lifts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Completeness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "badges": {
             "items": {
               "$ref": "#/components/schemas/BadgeOut"
@@ -212,6 +222,17 @@
             ],
             "title": "Descent"
           },
+          "distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance"
+          },
           "ended_at": {
             "format": "date-time",
             "title": "Ended At",
@@ -224,6 +245,17 @@
           "lift_rides": {
             "title": "Lift Rides",
             "type": "integer"
+          },
+          "longest_run": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longest Run"
           },
           "new": {
             "$ref": "#/components/schemas/NewCounts"
@@ -252,6 +284,10 @@
           "season": {
             "title": "Season",
             "type": "string"
+          },
+          "season_day": {
+            "title": "Season Day",
+            "type": "integer"
           },
           "season_pass": {
             "anyOf": [
@@ -302,13 +338,17 @@
           "area",
           "processed",
           "lift_rides",
+          "descent",
           "new",
           "time_zone",
           "started_at",
           "ended_at",
           "other_areas",
           "new_in_season",
-          "descent",
+          "distance",
+          "longest_run",
+          "season_day",
+          "area_lifts",
           "runs",
           "badges",
           "season_pass",
@@ -335,6 +375,17 @@
             "format": "date",
             "title": "Date",
             "type": "string"
+          },
+          "descent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descent"
           },
           "id": {
             "title": "Id",
@@ -363,6 +414,7 @@
           "area",
           "processed",
           "lift_rides",
+          "descent",
           "new"
         ],
         "title": "DayRow",

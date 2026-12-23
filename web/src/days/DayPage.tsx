@@ -4,10 +4,11 @@ import { Link, useParams } from "react-router";
 import { type Day, dayQuery } from "../api/days";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
-import { formatDate, formatNumber, formatTime } from "../format";
-import { t, tn } from "../messages";
+import { formatDate, formatTime } from "../format";
+import { t } from "../messages";
 import { DayMap } from "./DayMap";
-import { newText } from "./newText";
+import { newText, plainText } from "./newText";
+import { Stats } from "./Stats";
 
 type Run = Day["runs"][number];
 type Lift = Run["lifts"][number];
@@ -81,7 +82,6 @@ function RunItem({ run, timeZone }: { run: Run; timeZone: string }) {
           <li key={index} className="flex flex-wrap items-center gap-x-2 font-semibold">
             <span>{liftName(lift)}</span>
             <Marker ride={lift} />
-            {!lift.recorded && <span className="text-xs font-normal text-text-muted">{t("day.notRecorded")}</span>}
           </li>
         ))}
         {run.pistes.map((piste, index) => (
@@ -131,16 +131,12 @@ function Headline({ day, title }: { day: Day; title: string }) {
       </>
     );
   }
-  const { lifts, pistes } = day.new_in_season;
   return (
     <>
-      {heading("text-2xl", t("day.nothingNew"))}
-      {lifts + pistes > 0 && (
-        <>
-          <p className="pt-1 font-semibold">{t("day.seasonFirsts")}</p>
-          <Names day={day} flag="is_new_season" />
-        </>
-      )}
+      {heading("text-2xl", plainText(day))}
+      <div className="text-text-secondary">
+        <Names day={day} flag="is_new_season" />
+      </div>
       {day.area && (
         <a className={link} href={`/activities/skiarea/${day.area.id}/`}>
           {t("day.whatsLeft", { area: day.area.name })}
@@ -175,20 +171,16 @@ function DayView({ id }: { id: number }) {
   const areas = [...(day.area ? [day.area] : []), ...day.other_areas].map((area) => area.name);
   const date = formatDate(day.date, "UTC");
   const title = [date, ...(day.uncovered_start ? [t("day.uncoveredShort")] : areas)].join(" · ");
-  const facts = [
-    `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`,
-    ...(day.lift_rides ? [tn("day.liftRides", day.lift_rides)] : []),
-    ...(day.descent ? [t("day.descent", { metres: formatNumber(day.descent) })] : []),
-  ];
+  const times = `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`;
   return (
     <Page>
       {back}
       <p className="pb-1 text-text-muted">
-        {[date, ...areas].join(" · ")}
+        {[date, times, ...areas].join(" · ")}
       </p>
       <Headline day={day} title={title} />
-      <p className="pt-2 pb-3 text-sm text-text-muted">{facts.join(" · ")}</p>
-      {/* Lines of a day that is still being analysed are not final */}
+      {/* Figures and lines of a day that is still being analysed are not final */}
+      {day.processed && <Stats day={day} />}
       {day.processed && <DayMap day={day} />}
       {day.runs.length > 0 && (
         <section aria-labelledby="runs">

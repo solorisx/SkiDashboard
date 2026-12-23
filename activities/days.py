@@ -9,8 +9,9 @@ from collections import defaultdict
 from django.contrib.gis.geos import LineString
 from django.db import connection
 
-from activities.models import LiftRide, PisteRide
-from activities.utils.seasons import get_season_bounds
+from activities.models import Activity, LiftRide, PisteRide
+from activities.utils.seasons import get_season_bounds, local_date
+from osm import area_map
 from osm.models import LiftFilterConfig, WayNode
 
 NO_NAME = "Unnamed aerialway "  # the importer's placeholder
@@ -202,6 +203,31 @@ def season_of(activity):
         year -= 1
         bounds = get_season_bounds(year, activity.user)
     return f"{year}-{year + 1}", bounds
+
+
+def season_day(scope, activity, bounds):
+    """The day's number in its season: 1 for the first. Two recordings on one date are one ski day."""
+    activities = (
+        scope.mine(Activity)
+        .filter(start_time__range=bounds)
+        .select_related("user__userprofile")
+        .only("start_time", "timezone", "user", "user__userprofile__timezone")
+    )
+    today = local_date(activity)
+    return len({day for day in map(local_date, activities) if day <= today})
+
+
+def area_lifts(scope, user, area_id):
+    """How many of the area's lifts the user has ridden by now, whenever the day was.
+
+    The rule of ``GET /areas``. None for an area without lifts.
+    """
+    excluded = LiftFilterConfig.get_excluded_lift_types(user)
+    lifts = {pk for pk, kind in area_map.members([area_id]).lifts[area_id].items() if kind not in excluded}
+    if not lifts:
+        return None
+    ridden = scope.mine(LiftRide).filter(aerialway__in=lifts).order_by().values("aerialway").distinct().count()
+    return {"ridden": ridden, "total": len(lifts)}
 
 
 def _marks(line):
