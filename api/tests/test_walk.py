@@ -141,6 +141,7 @@ CASES = {
     ),
     ("GET", "/api/v1/map-config"): Case(make=plain_make),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
+    ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
     ("GET", "/api/v1/areas/{area_id}/ridden"): Case(
         make=on_covered_area,
         shared_setup=ridden_area_setup,
@@ -194,6 +195,12 @@ class RealApiWalk(TestCase):
             cases = {**CASES, ("GET", "/api/v1/areas"): case}
             with self.subTest(case.plain):
                 self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
+    def test_area_totals_with_a_season(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        cases = {**CASES, ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": "2025-2026"})}
+        self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
 
 @override_settings(ROOT_URLCONF="api.tests.support")

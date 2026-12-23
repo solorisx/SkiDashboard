@@ -7,6 +7,7 @@ import { expect, test } from "../scripts/e2e-fixture";
 // `day`: the row of the list to tap, by its date, as the ids differ between databases
 // `row`: the row of the list of areas to tap
 // `mock`: an answer of the API that the seeded account doesn't have
+// `totals`: the same for the totals above the list of areas
 type Screen = {
   name: string;
   path: string;
@@ -15,6 +16,7 @@ type Screen = {
   row?: RegExp;
   map?: boolean;
   mock?: { url: string; status?: number; json: unknown };
+  totals?: unknown;
 };
 
 const analysing = {
@@ -131,6 +133,30 @@ const manyAreas = Array.from({ length: 60 }, (_, i) => ({
   on_pass: i >= 45,
 }));
 
+// Two passes on the areas above, one with a long name
+const passTotals = {
+  lifts: { ridden: 148, total: 610 },
+  pistes: { ridden: 312, total: 1630 },
+  passes: [
+    {
+      name: "Fictive Glacier and Far Side Panorama Winter Card",
+      area_ids: manyAreas.filter((area) => area.id % 3 === 0).map((area) => area.id),
+      lifts: { ridden: 61, total: 214 },
+      pistes: { ridden: 140, total: 610 },
+    },
+    { name: "Fictive Peak", area_ids: [1], lifts: { ridden: 15, total: 15 }, pistes: { ridden: 40, total: 40 } },
+  ],
+};
+const TOTALS = "**/api/v1/areas/totals*";
+const shortPasses = {
+  ...passTotals,
+  passes: [
+    { ...passTotals.passes[0]!, name: "Fictive Glacier" },
+    passTotals.passes[1]!,
+    { name: "Fictive Far", area_ids: [2], lifts: { ridden: 6, total: 9 }, pistes: { ridden: 12, total: 30 } },
+  ],
+};
+
 // An area of 200 lifts and 600 pistes: every group, long and unnamed ones, a third ridden
 const largeArea = {
   id: 1,
@@ -186,6 +212,7 @@ const SCREENS: Screen[] = [
     path: "/app/areas",
     ready: "On your pass, not visited yet",
     mock: { url: "**/api/v1/areas*", json: manyAreas },
+    totals: passTotals,
   },
   { name: "area", path: "/app/areas", row: /^Fictive Peak/, ready: "lifts ridden" },
   { name: "area-all-ridden", path: "/app/areas", row: /^Fictive Far/, ready: "All ridden" },
@@ -196,8 +223,21 @@ const SCREENS: Screen[] = [
     ready: "Something went wrong.",
     mock: { url: "**/api/v1/areas/1/map", status: 400, json: {} },
   },
+  {
+    name: "areas-pass",
+    path: "/app/areas?pass=Fictive+Peak",
+    ready: "Areas on this pass",
+    mock: { url: "**/api/v1/areas*", json: manyAreas },
+    totals: passTotals,
+  },
   { name: "areas-empty", path: "/app/areas", ready: "No ski areas yet.", mock: { url: "**/api/v1/areas*", json: [] } },
   { name: "areas-error", path: "/app/areas", ready: "Something went wrong.", mock: { url: "**/api/v1/areas*", status: 400, json: {} } },
+  {
+    name: "areas-totals-error",
+    path: "/app/areas",
+    ready: "The totals can't be shown.",
+    mock: { url: "**/api/v1/areas/totals*", status: 400, json: {} },
+  },
   { name: "more", path: "/app/more", ready: "In the current app" },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
@@ -221,10 +261,11 @@ const SCREENS: Screen[] = [
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
-    for (const { name, path, ready, day, row, map, mock } of SCREENS) {
+    for (const { name, path, ready, day, row, map, mock, totals } of SCREENS) {
       if (!ready) throw new Error(`${name}: ready must not be empty`);
       test(name, async ({ page, checkScreen }) => {
         if (mock) await page.route(mock.url, (route) => route.fulfill({ status: mock.status ?? 200, json: mock.json }));
+        if (totals) await page.route(TOTALS, (route) => route.fulfill({ json: totals }));
         await page.goto(path);
         if (day) await page.getByRole("link", { name: day }).click();
         if (row) await page.getByRole("link", { name: row }).click();
@@ -462,6 +503,13 @@ test("turning the phone keeps the day and its signs in view", async ({ page }, i
   }
 });
 
+/** A promise that the test resolves when it wants. */
+function gate() {
+  const waiting: (() => void)[] = [];
+  const held = new Promise<void>((resolve) => waiting.push(resolve));
+  return { held, release: () => waiting.forEach((resolve) => resolve()) };
+}
+
 const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
 const box = async (page: Page, selector: string) => {
   const found = await page.locator(selector).first().boundingBox();
@@ -634,6 +682,7 @@ test.describe("navigation", () => {
     test(`at ${width} px the three tabs fit, and the areas don't scroll sideways`, async ({ page }) => {
       await page.setViewportSize({ width, height: 640 });
       await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+      await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
       await page.goto("/app/areas");
       await expect(page.getByRole("main")).toContainText("Fictive Area 2");
       const tabs = await nav(page).getByRole("link").all();
@@ -646,6 +695,163 @@ test.describe("navigation", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
   }
+
+  for (const width of [320, 360]) {
+    test(`at ${width} px and twice the text size, the area pages don't scroll sideways`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+      await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
+      await mockLargeArea(page);
+      const doubled = async (path: string, ready: string) => {
+        await page.goto(path);
+        await expect(page.getByRole("main")).toContainText(ready);
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(width);
+      };
+      await doubled("/app/areas", "Your passes");
+      await doubled("/app/areas/1", "lifts ridden");
+    });
+  }
+
+  test("the areas of a pass stay chosen through a reload and Back, and an unknown pass shows all", async ({ page }) => {
+    await page.goto("/app/areas");
+    const rows = page.locator("main li a");
+    const card = page.getByRole("button", { name: /^Fictive Peak/ });
+    await expect(card).toHaveAttribute("aria-pressed", "false");
+    const all = await rows.count();
+    await card.tap();
+    await expect(page).toHaveURL(/\/app\/areas\?pass=Fictive\+Peak$/);
+    const kept = async () => {
+      await expect(card).toHaveAttribute("aria-pressed", "true");
+      await expect(rows).toHaveCount(1);
+    };
+    await kept();
+    await page.reload();
+    await kept();
+    await rows.first().tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Fictive Peak" })).toBeFocused();
+    await page.goBack();
+    await kept();
+    await card.tap();
+    await expect(rows).toHaveCount(all);
+    await page.goto("/app/areas?pass=Nobody");
+    await expect(rows).toHaveCount(all);
+    await expect(card).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("on a small phone, three passes leave the first area in view, and a tap changes the list there", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+    await page.route(TOTALS, (route) => route.fulfill({ json: shortPasses }));
+    await page.goto("/app/areas");
+    await expect(page.getByRole("button", { name: /^Fictive Far/ })).toBeVisible();
+    const first = page.locator("main li a").first();
+    const inView = async () => {
+      // The first row down to its bar is above the navigation, without a scroll
+      const bar = await box(page, "main li a [data-bar]");
+      expect(bar.y + bar.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+    };
+    await inView();
+    const before = await first.textContent();
+    await page.getByRole("button", { name: /^Fictive Far/ }).tap();
+    await expect(page.locator("main li a")).toHaveCount(1);
+    expect(await first.textContent()).not.toBe(before);
+    await inView();
+    // Each sentence of the totals and each name of a pass takes one line
+    for (const selector of ["main [data-totals] h2", "main [data-totals] h2 + div", "main [data-name] >> nth=0", "main [data-name] >> nth=1"]) {
+      const lines = await page
+        .locator(selector)
+        .first()
+        .evaluate((at) => at.getBoundingClientRect().height / parseFloat(getComputedStyle(at).lineHeight));
+      expect(Math.round(lines), selector).toBe(1);
+    }
+  });
+
+  for (const width of [320, 360]) {
+    test(`at ${width} px a switch with slow totals keeps the first row where it is`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+      const { held, release } = gate();
+      await page.route(TOTALS, async (route) => {
+        if (route.request().url().includes("season=")) await held;
+        await route.fulfill({ json: shortPasses });
+      });
+      await page.goto("/app/areas?pass=Fictive+Peak");
+      const mark = (name: RegExp) => page.getByRole("button", { name }).locator("svg");
+      await expect(mark(/^Fictive Peak/)).toBeVisible();
+      await expect(mark(/^Fictive Far/)).toBeHidden();
+      const place = () => box(page, "main li a");
+      const before = await place();
+      await page.getByRole("button", { name: "This season" }).tap();
+      await expect(page.locator("[data-totals][aria-busy]")).toBeVisible();
+      expect(await place()).toEqual(before);
+      release();
+      await expect(page.getByRole("main")).toContainText("this season");
+      await expect(page.locator("[aria-busy]")).toHaveCount(0);
+      expect(await place()).toEqual(before);
+    });
+  }
+
+  test("a long name of a pass takes two lines, and large text cuts none of it", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+    await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
+    await page.goto("/app/areas");
+    const name = page.locator("main [data-name]").first();
+    const measure = () =>
+      name.evaluate((at) => ({
+        lines: Math.round(at.getBoundingClientRect().height / parseFloat(getComputedStyle(at).lineHeight)),
+        cut: at.scrollHeight > at.clientHeight + 1,
+      }));
+    await expect(name).toBeVisible();
+    expect(await measure()).toEqual({ lines: 2, cut: false });
+    // At the usual size the badge of a row stays beside a long name
+    const beside = page.locator("main li a").filter({ hasText: /Panorama World 29.*All ridden/ }).locator("span > span");
+    const row29 = page.locator("main li a").filter({ hasText: "Panorama World 29" });
+    const tops = [(await beside.first().boundingBox())!.y, (await row29.getByText("All ridden").boundingBox())!.y];
+    expect(tops[1]).toBeCloseTo(tops[0]!, 0);
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    const large = await measure();
+    expect(large.cut).toBe(false);
+    expect(large.lines).toBeGreaterThan(2);
+    // The name of an area has the width of its row: the badge is below it
+    const row = page.locator("main li a").filter({ hasText: "All ridden" }).first();
+    const widths = await row.evaluate((at) => [at.querySelector("span > span")!.getBoundingClientRect().width, at.clientWidth]);
+    expect(widths[0]).toBeGreaterThan(widths[1]! * 0.75);
+  });
+
+  test("the loading of the totals and their failure take the same room", async ({ page }) => {
+    await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+    await page.route(TOTALS, (route) => route.fulfill({ status: 500, json: {} }));
+    for (const width of [320, 360, 1280]) {
+      await page.setViewportSize({ width, height: 740 });
+      await page.goto("/app/areas");
+      await expect(page.getByText("Loading…")).toBeVisible();
+      const loading = await box(page, "main li a");
+      // After two more attempts
+      await expect(page.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+      expect(await box(page, "main li a")).toEqual(loading);
+    }
+  });
+
+  test("totals that can't be refreshed move nothing", async ({ page }) => {
+    let failing = false;
+    await page.route(TOTALS, (route) => (failing ? route.fulfill({ status: 400, json: {} }) : route.fallback()));
+    for (const width of [320, 360]) {
+      failing = false;
+      await page.setViewportSize({ width, height: 640 });
+      await page.goto("/app/areas");
+      await expect(page.locator("main li a").first()).toBeVisible();
+      const places = async () => [await box(page, "main [data-totals]"), await box(page, "main li a")];
+      const before = await places();
+      failing = true;
+      // As on coming back to the tab
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByText("Couldn't update.")).toBeVisible();
+      expect(await places()).toEqual(before);
+      expect((await page.getByRole("button", { name: "Try again" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+  });
 
   test("the season switch is as high as the order select", async ({ page }) => {
     await page.goto("/app/areas");

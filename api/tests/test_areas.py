@@ -306,6 +306,167 @@ class Areas(AreasTestCase):
         self.assertEqual(self.names(q="peak"), [f"Peak {number:02}" for number in range(25)])
 
 
+def of(ridden, total):
+    return {"ridden": ridden, "total": total}
+
+
+class Totals(AreasTestCase):
+    def totals(self, **params):
+        return self.get("/api/v1/areas/totals", **params)
+
+    def passes(self, **params):
+        return {found["name"]: found for found in self.totals(**params)["passes"]}
+
+    def network(self, name, *areas, **fields):
+        network = SkiAreaNetwork.objects.create(name=name)
+        for area in areas:
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area, **fields)
+        return network
+
+    def twin(self, area, name, east=0.0, north=0.0):
+        """Another area over the same ground, and some degrees further east and north."""
+        x1, y1, x2, y2 = area.geom.extent
+        geom = MultiPolygon(Polygon.from_bbox((x1, y1, x2 + east, y2 + north)), srid=4326)
+        return SkiArea.objects.create(osm_id=next(_ids), name=name, geom=geom)
+
+    def test_a_line_in_two_areas_counts_once(self):
+        area = make_covered_area()
+        twin = self.twin(area, "Twin")
+        lift, _ = make_lift(area), make_lift(area)
+        piste, _ = make_piste(area), make_piste(area)
+        ride(self.user, area, [lift, piste])
+        make_pass(self.user, skiarea_network=self.network("Net", area, twin))
+        self.assertEqual([row["lifts"] for row in self.areas()], [of(1, 2)] * 2)
+        found = self.totals()
+        self.assertEqual((found["lifts"], found["pistes"]), (of(1, 2), of(1, 2)))
+        [only] = found["passes"]
+        self.assertEqual((only["lifts"], only["pistes"]), (of(1, 2), of(1, 2)))
+        self.assertEqual(only["area_ids"], [area.pk, twin.pk])
+
+    def test_piste_groups_of_two_areas_that_share_a_way_are_one(self):
+        wide = make_covered_area("Wide")
+        narrow = self.twin(wide, "Narrow", east=-0.05)
+        x, y = _corner(wide)
+        # The lowest way of the piste lies only in the wide area, so its two groups have different ids
+        outside, inside = make_piste(wide), make_piste(wide)
+        for piste, ends in (
+            (outside, ((x + 0.07, y + 0.02), (x + 0.055, y + 0.025))),
+            (inside, ((x + 0.055, y + 0.025), (x + 0.04, y + 0.03))),
+        ):
+            piste.geom = LineString(*ends, srid=4326)
+            piste.save()
+        Piste.objects.filter(pk__in=[outside.pk, inside.pk]).update(name="Run")
+        # The same name far away is another piste
+        other = make_covered_area("Other")
+        Piste.objects.filter(pk=make_piste(other).pk).update(name="Run")
+        ride(self.user, wide, [inside])
+        for covered in (wide, narrow, other):
+            make_pass(self.user, skiarea=covered)
+        rows = {row["name"]: row["pistes"] for row in self.areas()}
+        self.assertEqual(rows, {"Wide": of(1, 1), "Narrow": of(1, 1), "Other": of(0, 1)})
+        self.assertEqual(self.totals()["pistes"], of(1, 2))
+
+    def test_the_join_of_a_pass_uses_only_its_areas(self):
+        area = make_covered_area()
+        wide = self.twin(area, "Wide", north=0.05)
+        x, y = _corner(area)
+        first, second, bridge = make_piste(area), make_piste(area), make_piste(area)
+        # Two ways further apart than one piste may be cut, and one north of the narrow area that reaches both
+        for piste, line in (
+            (first, ((x + 0.01, y + 0.09), (x + 0.02, y + 0.099))),
+            (second, ((x + 0.08, y + 0.099), (x + 0.09, y + 0.09))),
+            (bridge, ((x + 0.02, y + 0.101), (x + 0.08, y + 0.101))),
+        ):
+            piste.geom = LineString(*line, srid=4326)
+            piste.save()
+        Piste.objects.filter(pk__in=[first.pk, second.pk, bridge.pk]).update(name="Run")
+        make_pass(self.user, skiarea=area)
+        make_pass(self.user, skiarea=wide)
+        self.assertEqual(self.passes()["Alp"]["pistes"], of(0, 2))  # as in its row
+        self.assertEqual(self.passes()["Wide"]["pistes"], of(0, 1))
+        self.assertEqual(self.totals()["pistes"], of(0, 1))
+
+    def test_one_area_on_one_pass_matches_its_row(self):
+        area = make_covered_area()
+        lines = [make_lift(area), make_lift(area), make_piste(area), make_piste(area)]
+        ride(self.user, area, lines[1:3])
+        make_pass(self.user, skiarea=area)
+        [row], found = self.areas(), self.totals()
+        figures = {"lifts": row["lifts"], "pistes": row["pistes"]}
+        self.assertEqual(figures, {"lifts": of(1, 2), "pistes": of(1, 2)})
+        self.assertEqual(found, {**figures, "passes": [{"name": "Alp", "area_ids": [area.pk], **figures}]})
+
+    def test_passes(self):
+        shared, first, second, former = [make_covered_area(name) for name in ("Shared", "A", "B", "Former")]
+        for area in (shared, first, second, former):
+            make_lift(area)
+        one = self.network("one", shared, first)
+        SkiAreaNetworkMember.objects.create(ski_area_network=one, member=former, valid_to=date(2025, 10, 1))
+        two = self.network("Two", shared, second)
+        make_pass(self.user, skiarea_network=two)
+        make_pass(self.user, skiarea_network=one)
+        make_pass(self.user, date(2025, 12, 1), date(2099, 4, 30), skiarea_network=one)
+        make_pass(self.user, date(2024, 11, 1), date(2025, 4, 30), skiarea=former)
+        uncovered = SkiArea.objects.create(osm_id=4, name="No boundary")
+        make_pass(self.user, skiarea_network=self.network("Zed", uncovered))
+        make_pass(self.user, skiarea_network=self.network("All left", former, valid_to=date(2025, 1, 1)))
+        found = self.totals()
+        self.assertEqual(
+            [(p["name"], p["area_ids"], p["lifts"]) for p in found["passes"]],
+            [
+                ("All left", [], of(0, 0)),
+                ("one", [shared.pk, first.pk], of(0, 2)),
+                ("Two", [shared.pk, second.pk], of(0, 2)),
+                ("Zed", [], of(0, 0)),
+            ],
+        )
+        self.assertEqual(found["lifts"], of(0, 3))
+
+    def test_no_pass(self):
+        area = make_covered_area()
+        lift = make_lift(area)
+        ride(self.user, area, [lift])
+        self.assertEqual(self.totals(), {"lifts": of(1, 1), "pistes": of(0, 0), "passes": []})
+
+    def test_nothing_at_all(self):
+        self.assertEqual(self.totals(), {"lifts": of(0, 0), "pistes": of(0, 0), "passes": []})
+
+    def test_season_and_excluded_lift_types(self):
+        area = make_covered_area()
+        chair, carpet = make_lift(area), make_lift(area, "magic_carpet")
+        ride(self.user, area, [chair], at(2025, 1, 10))
+        ride(self.user, area, [carpet], at(2026, 1, 10))
+        make_pass(self.user, date(2024, 11, 1), date(2025, 4, 30), skiarea=area)
+        self.exclude()
+        self.assertEqual(self.totals()["lifts"], of(2, 2))
+        self.assertEqual(self.totals()["passes"], [])  # expired
+        season = self.totals(season="2024-2025")
+        self.assertEqual((season["lifts"], season["passes"][0]["lifts"]), (of(1, 2), of(1, 2)))
+        self.assertEqual(self.totals(season="2020-2021"), {"lifts": of(0, 0), "pistes": of(0, 0), "passes": []})
+        self.exclude("magic_carpet")
+        self.assertEqual(self.totals()["lifts"], of(1, 1))
+        for bad in ("2025", "x"):
+            self.get("/api/v1/areas/totals", 404, season=bad)
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_plan_limit(self):
+        for season in ("", "2024-2025"):
+            self.assertEqual(self.get("/api/v1/areas/totals", 403, season=season)["error"]["code"], "plan_limit")
+        today = date.today()
+        start = today.year if today.month >= 7 else today.year - 1
+        self.totals(season=f"{start}-{start + 1}")
+
+    def test_the_other_user_never_shows(self):
+        mine, theirs = make_covered_area("Mine"), make_covered_area("Theirs")
+        lifts = [make_lift(mine), make_lift(theirs)]
+        make_pass(self.user, skiarea=mine)
+        make_pass(self.other, skiarea=theirs)
+        make_pass(self.other, skiarea_network=self.network("Their net", mine, theirs))
+        ride(self.other, mine, lifts)
+        expected = {"lifts": of(0, 1), "pistes": of(0, 0)}
+        self.assertEqual(self.totals(), {**expected, "passes": [{"name": "Mine", "area_ids": [mine.pk], **expected}]})
+
+
 class QueryCounts(AreasTestCase):
     def queries(self, url, **params):
         with CaptureQueriesContext(connection) as captured:
@@ -316,6 +477,9 @@ class QueryCounts(AreasTestCase):
         area = make_covered_area()
         lines = [make_lift(area), make_piste(area)]
         make_pass(self.user, skiarea=area)
+        network = SkiAreaNetwork.objects.create(name=f"Net {area.pk}")
+        SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+        make_pass(self.user, skiarea_network=network)
         for number in range(rides):
             ride(self.user, area, lines, NOON - timedelta(days=number))
         return area
@@ -326,6 +490,8 @@ class QueryCounts(AreasTestCase):
             self.queries("/api/v1/areas", q="alp"),
             self.queries("/api/v1/areas", season="2025-2026"),
             self.queries(f"/api/v1/areas/{area.pk}/ridden"),
+            self.queries("/api/v1/areas/totals"),
+            self.queries("/api/v1/areas/totals", season="2025-2026"),
         ]
 
     def test_independent_of_the_number_of_areas_and_rides(self):
