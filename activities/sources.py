@@ -131,20 +131,29 @@ def delete_strava_import(user, strava_id) -> int:
         if upload is not None:
             UploadedFile.objects.filter(pk=upload).update(strava_id=strava_id)
         else:
-            _keep_id_note(user, source.activity_id, strava_id)
+            sha256 = _file_checksums(activity_id=source.activity_id).first()
+            if sha256 is not None:
+                _write_id_note(user.id, sha256, strava_id)
     attached, _ = sources.delete()
-    deleted, _ = Activity.objects.filter(user=user, strava_id=strava_id).delete()
+    days = Activity.objects.filter(user=user, strava_id=strava_id)
+    # A day that goes takes the notes of its files with it
+    delete_failed_uploads(user=user, sha256__in=_file_checksums(activity__in=days), compressed_bytes=0)
+    deleted, _ = days.delete()
     return attached + deleted
 
 
-def _keep_id_note(user, activity_id: int, strava_id) -> None:
-    """Keep ``strava_id`` with a file of the activity, if it has one and no row has both already."""
-    files = ActivitySource.objects.filter(activity_id=activity_id, provider=ActivitySource.Provider.FILE)
-    sha256 = files.order_by("pk").values_list("external_id", flat=True).first()
-    if sha256 is None or UploadedFile.objects.filter(user=user, sha256=sha256, strava_id=strava_id).exists():
+def _file_checksums(**filters):
+    """The checksums of the ``file`` sources that match, oldest first."""
+    files = ActivitySource.objects.filter(provider=ActivitySource.Provider.FILE, **filters)
+    return files.order_by("pk").values_list("external_id", flat=True)
+
+
+def _write_id_note(user_id: int, sha256: str, strava_id) -> None:
+    """Keep ``strava_id`` with the file ``sha256``, unless a row has both already."""
+    if UploadedFile.objects.filter(user_id=user_id, sha256=sha256, strava_id=strava_id).exists():
         return
     UploadedFile.objects.create(
-        user=user,
+        user_id=user_id,
         sha256=sha256,
         data=b"",
         size_bytes=0,
@@ -153,6 +162,20 @@ def _keep_id_note(user, activity_id: int, strava_id) -> None:
         bulk=True,
         strava_id=strava_id,
     )
+
+
+def move_file_ids(upload: UploadedFile, source: ActivitySource) -> None:
+    """Before ``upload`` and its ``file`` source are removed: keep the Strava ids of the row and of its notes with
+    another file of the activity, if one stays. Call under the user's import lock.
+    """
+    sha256 = _file_checksums(activity_id=source.activity_id).exclude(pk=source.pk).first()
+    if sha256 is None:
+        return
+    notes = {"user_id": upload.user_id, "sha256": source.external_id, "compressed_bytes": 0}
+    ids = set(UploadedFile.objects.filter(**notes).values_list("strava_id", flat=True)) | {upload.strava_id}
+    for strava_id in ids - {None}:
+        _write_id_note(upload.user_id, sha256, strava_id)
+    delete_failed_uploads(**notes)
 
 
 def delete_failed_uploads(**filters) -> None:
@@ -168,13 +191,13 @@ def ignore_strava_ids(activity: Activity) -> None:
     """Record every Strava id ``activity`` holds, canonical or attached, so no sync imports it again (ADR-0009).
 
     Also records the ids its uploaded files came with or were kept with, unless another activity holds them, and then
-    deletes the notes of those files (failed rows without data).
+    deletes the notes of those files (failed rows with ``compressed_bytes`` 0, which no real file has).
     Call it before deleting the activity, in the same transaction and under ``lock_user_imports``.
     """
     ids = set(activity.sources.filter(provider=ActivitySource.Provider.STRAVA).values_list("external_id", flat=True))
     if activity.strava_id is not None:
         ids.add(str(activity.strava_id))
-    checksums = activity.sources.filter(provider=ActivitySource.Provider.FILE).values("external_id")
+    checksums = _file_checksums(activity=activity)
     file_ids = {
         str(strava_id)
         for strava_id in UploadedFile.objects.filter(
@@ -190,7 +213,7 @@ def ignore_strava_ids(activity: Activity) -> None:
         ],
         ignore_conflicts=True,
     )
-    delete_failed_uploads(user_id=activity.user_id, sha256__in=checksums, size_bytes=0)
+    delete_failed_uploads(user_id=activity.user_id, sha256__in=checksums, compressed_bytes=0)
 
 
 def is_ignored(user, provider: str, external_id) -> bool:

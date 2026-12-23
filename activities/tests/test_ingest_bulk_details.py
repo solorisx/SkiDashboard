@@ -463,37 +463,125 @@ class KeptDeletedTests(BulkTestCase):
 
         self.assertEqual(note_ids(), [44])
 
-    def fail(self, upload):
+    def mark_failed(self, upload):
         UploadedFile.objects.filter(pk=upload.pk).update(status="failed", error=uploads.MSG_STALE, data=b"")
 
     def test_a_file_that_fails_again_is_listed_once(self):
         for _ in range(3):
-            self.fail(self.store_bulk().upload)
+            self.mark_failed(self.store_bulk().upload)
 
         self.assertEqual(UploadedFile.objects.count(), 1)
 
     def test_a_file_without_an_id_that_fails_again_is_listed_once(self):
         for _ in range(3):
-            self.fail(self.store().upload)
+            self.mark_failed(self.store().upload)
 
         self.assertEqual(UploadedFile.objects.count(), 1)
 
     def test_other_failed_rows_are_kept(self):
         data = make_gpx()
         another_id = self.store_bulk(data=data, bulk=BulkDetails(strava_id=43)).upload
-        self.fail(another_id)
+        self.mark_failed(another_id)
         without_id = self.store(data).upload
-        self.fail(without_id)
+        self.mark_failed(without_id)
         other = User.objects.create_user("b", "b@example.com")
         theirs = store_upload(other, "day.gpx", data, bulk=DETAILS).upload
-        self.fail(theirs)
+        self.mark_failed(theirs)
         another_file = self.store_bulk(data=make_gpx(name="Second")).upload
-        self.fail(another_file)
+        self.mark_failed(another_file)
 
         self.assertEqual(self.store_bulk(data=data).status, "queued")
 
         kept = [another_id.pk, without_id.pk, theirs.pk, another_file.pk]
         self.assertEqual(UploadedFile.objects.filter(pk__in=kept).count(), 4)
+
+    def note(self, user, sha256, **fields):
+        """A failed row without data: a busy note with ``error``, else an id note."""
+        return UploadedFile.objects.create(
+            user=user, sha256=sha256, data=b"", size_bytes=0, compressed_bytes=0, status="failed", **fields
+        )
+
+    def test_deleting_a_day_leaves_other_users_notes_and_failed_files(self):
+        self.import_day()
+        upload = UploadedFile.objects.get()
+        other = User.objects.create_user("b", "b@example.com")
+        theirs = self.note(other, upload.sha256, strava_id=43)
+        failed = self.store(make_gpx(name="Second")).upload
+        self.mark_failed(failed)
+        UploadedFile.objects.filter(pk=failed.pk).update(sha256=upload.sha256)
+
+        self.delete_day(Activity.objects.get())
+
+        self.assertEqual(sorted(UploadedFile.objects.values_list("pk", flat=True)), sorted([theirs.pk, failed.pk]))
+
+    def two_files_with_a_removed_id(self):
+        """A Strava day with the files A and B, from which the id 44 (on A) was removed."""
+        activity = make_activity(self.user, strava_id=7)
+        first = self.import_day(bulk=BulkDetails())
+        second = self.import_day(data=make_gpx(name="Second"), bulk=BulkDetails())
+        ensure_source(activity, "strava", "44")
+        # Neither row is free, so 44 goes to a note
+        UploadedFile.objects.filter(pk=first.pk).update(strava_id=41)
+        UploadedFile.objects.filter(pk=second.pk).update(strava_id=42)
+        delete_strava_import(self.user, 44)
+        self.assertEqual(UploadedFile.objects.get(compressed_bytes=0).sha256, first.sha256)
+        return activity, first, second
+
+    def test_ids_stay_with_the_day_when_their_file_is_removed(self):
+        activity, first, second = self.two_files_with_a_removed_id()
+
+        self.assertEqual(remove_upload(self.user, first.pk), REMOVED)
+
+        moved = UploadedFile.objects.filter(compressed_bytes=0)
+        self.assertEqual(sorted(moved.values_list("sha256", "strava_id")), [(second.sha256, 41), (second.sha256, 44)])
+        self.delete_day(activity)
+        self.assertEqual(
+            ignored_ids(self.user), [("strava", "41"), ("strava", "42"), ("strava", "44"), ("strava", "7")]
+        )
+        third = make_gpx(name="Third")
+        self.assertEqual(self.store_bulk(data=third, bulk=BulkDetails(strava_id=44)).status, "deleted")
+        self.assertFalse(UploadedFile.objects.filter(compressed_bytes=0).exists())
+
+    def test_removing_the_only_file_of_a_day_keeps_its_note(self):
+        activity = make_activity(self.user)
+        upload = self.import_day(bulk=BulkDetails(strava_id=41))
+        ensure_source(activity, "strava", "43")
+        delete_strava_import(self.user, 43)
+
+        self.assertEqual(remove_upload(self.user, upload.pk), REMOVED)
+
+        self.assertEqual(list(UploadedFile.objects.values_list("strava_id", flat=True)), [43])
+
+    def test_removing_a_waiting_file_removes_its_busy_note(self):
+        upload = self.store_bulk().upload
+        self.assertEqual(self.store_bulk(bulk=BulkDetails(strava_id=43)).status, "busy")
+        other = User.objects.create_user("b", "b@example.com")
+        theirs = self.note(other, upload.sha256, strava_id=43, error=uploads.MSG_BUSY)
+        kept = self.note(self.user, upload.sha256, strava_id=45)
+
+        self.assertEqual(remove_upload(self.user, upload.pk), REMOVED)
+
+        self.assertEqual(sorted(UploadedFile.objects.values_list("pk", flat=True)), [theirs.pk, kept.pk])
+
+    def test_a_day_deleted_by_strava_takes_its_notes(self):
+        self.attach_two_ids()
+        delete_strava_import(self.user, 43)
+        Activity.objects.update(strava_id=42)
+
+        delete_strava_import(self.user, 42)
+
+        self.assertFalse(Activity.objects.exists())
+        self.assertFalse(UploadedFile.objects.exists())
+
+    def test_an_empty_file_that_fails_is_listed(self):
+        upload = self.store(gzip.compress(b""), filename="day.gpx.gz").upload
+
+        import_upload(upload.pk)
+
+        upload.refresh_from_db()
+        self.assertEqual((upload.status, upload.size_bytes), ("failed", 0))
+        response = self.client.get(reverse("activity_upload"))
+        self.assertEqual([u.pk for u in response.context["uploads"]], [upload.pk])
 
     def attach_two_ids(self):
         """A day of one file that holds the Strava ids 42 and 43."""
@@ -560,7 +648,9 @@ class KeptDeletedTests(BulkTestCase):
         self.store_bulk(data=other_data, bulk=BulkDetails(strava_id=53))
         import_upload(done.pk)
         # An ordinary failed row
-        self.fail(self.store_bulk(data=make_gpx(name="Third"), bulk=BulkDetails(strava_id=62)).upload)
+        self.mark_failed(self.store_bulk(data=make_gpx(name="Third"), bulk=BulkDetails(strava_id=62)).upload)
+        # An id note of the file that is cancelled
+        id_note = self.note(self.user, first.sha256, strava_id=44)
         # Another user's note of the same file
         other = User.objects.create_user("b", "b@example.com")
         for strava_id in (42, 43):
@@ -569,7 +659,8 @@ class KeptDeletedTests(BulkTestCase):
 
         self.assertEqual(cancel_waiting(self.user), 1)
 
-        self.assertFalse(UploadedFile.objects.filter(user=self.user, sha256=first.sha256).exists())
+        left = UploadedFile.objects.filter(user=self.user, sha256=first.sha256).values_list("pk", flat=True)
+        self.assertEqual(list(left), [id_note.pk])
         self.assertEqual(sorted(notes().values_list("user", "strava_id")), sorted([(other.pk, 43), (self.user.pk, 53)]))
         self.assertEqual(UploadedFile.objects.filter(user=self.user, status="failed", strava_id=62).count(), 1)
 

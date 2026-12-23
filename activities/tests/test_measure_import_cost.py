@@ -125,6 +125,11 @@ class MeasureImportCostTests(TestCase):
         self.assertEqual(line(output, "size_bytes"), ["4.0", "kB", "4.0", "kB"])
         self.assertEqual(line(output, "compressed_bytes"), ["1.0", "kB", "1.0", "kB"])
 
+    def test_notes_are_not_counted_as_uploads(self):
+        UploadedFile.objects.create(user=self.user, sha256="a" * 64, data=b"", size_bytes=0, compressed_bytes=0)
+
+        self.assertEqual(line(run(), "size_bytes"), ["4.0", "kB", "4.0", "kB"])
+
     def test_nested_operations(self):
         output = run()
 

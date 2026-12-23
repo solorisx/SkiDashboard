@@ -265,6 +265,17 @@ class ExportContentTests(TestCase):
             [(False, True), (True, False)],
         )
 
+    def test_id_notes_are_not_uploads(self):
+        note = {"user": self.user, "data": b"", "size_bytes": 0, "compressed_bytes": 0, "status": "failed"}
+        UploadedFile.objects.create(sha256="a" * 64, strava_id=43, bulk=True, **note)
+        UploadedFile.objects.create(
+            sha256="b" * 64, original_name="busy.gpx", processed_on=datetime(2026, 1, 11, tzinfo=timezone.utc), **note
+        )
+
+        names = [upload["original_name"] for upload in self.data()["uploads"]]
+
+        self.assertEqual(names, ["mine.gpx", "busy.gpx"])
+
     def test_only_own_rows(self):
         data = self.data()
         self.assertEqual([c["before"] for c in data["activities"][0]["corrections"]], [{"lap_index": 1}])

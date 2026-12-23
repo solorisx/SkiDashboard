@@ -245,7 +245,12 @@ class ImportUploadTests(UploadTestCase):
     def test_locks_are_taken_before_processing(self):
         def process(user, track):
             with connection.cursor() as cursor:
-                cursor.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = %s", [user.pk])
+                # pg_locks spans the whole server, and parallel test databases reuse user ids
+                cursor.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = %s "
+                    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+                    [user.pk],
+                )
                 self.assertEqual(cursor.fetchone()[0], 1)
             return fake_process_track(user, track)
 

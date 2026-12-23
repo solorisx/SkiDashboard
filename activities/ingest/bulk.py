@@ -28,6 +28,7 @@ from activities.sources import (
     delete_failed_uploads,
     find_strava_imports,
     ignored_external_ids,
+    move_file_ids,
     try_lock_user_imports,
 )
 
@@ -225,6 +226,8 @@ def _remove_upload(user, upload_id: int) -> Optional[str]:
     if upload.status == UploadedFile.Status.DONE:
         return IS_DAY
     if upload.source_id is None:
+        if upload.status == UploadedFile.Status.PENDING:
+            delete_failed_uploads(user=user, sha256=upload.sha256, error=MSG_BUSY)
         upload.delete()
         return REMOVED
 
@@ -234,5 +237,6 @@ def _remove_upload(user, upload_id: int) -> Optional[str]:
     source = ActivitySource.objects.select_for_update(nowait=True).get(pk=upload.source_id)
     if source.canonical:
         return IS_DAY
+    move_file_ids(upload, source)
     source.delete()
     return REMOVED
