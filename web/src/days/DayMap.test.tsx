@@ -51,27 +51,27 @@ function show({ lines = full, mapStatus = 200, shown = day }: { lines?: DayMapDa
 const legend = () => document.querySelector("figcaption")?.textContent;
 
 beforeEach(() => {
-  vi.mocked(drawMap).mockReset().mockResolvedValue(remove);
+  vi.mocked(drawMap).mockReset().mockReturnValue(remove);
   remove.mockReset();
 });
 afterEach(cleanup);
 
 test("draws once, in the theme of the user, and removes the map on leaving", async () => {
   const { unmount } = show();
-  await vi.waitFor(() => expect(drawMap).toHaveBeenLastCalledWith(expect.any(HTMLElement), day.runs, full, config, true, expect.any(AbortSignal)));
+  await vi.waitFor(() => expect(drawMap).toHaveBeenLastCalledWith(expect.any(HTMLElement), day.runs, full, config, true, expect.any(Function)));
   expect(vi.mocked(drawMap).mock.calls.length - remove.mock.calls.length).toBe(1);
   unmount();
   expect(remove).toHaveBeenCalledTimes(vi.mocked(drawMap).mock.calls.length);
 });
 
-test("removes a map that is ready only after leaving", async () => {
-  let ready!: (clean: () => void) => void;
-  vi.mocked(drawMap).mockReturnValue(new Promise((resolve) => (ready = resolve)));
-  const { unmount } = show();
-  await vi.waitFor(() => expect(drawMap).toHaveBeenCalled());
-  unmount();
-  ready(remove);
-  await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+test("a map whose worker doesn't run is removed, and the page says so", async () => {
+  vi.mocked(drawMap).mockImplementation((...[, , , , , fail]) => {
+    queueMicrotask(fail);
+    return remove;
+  });
+  show();
+  expect(await screen.findByText(t("map.failed"))).toBeDefined();
+  expect(remove).toHaveBeenCalledTimes(vi.mocked(drawMap).mock.calls.length);
 });
 
 test("the legend has only the styles that occur", async () => {
@@ -85,14 +85,17 @@ test("the legend has only the styles that occur", async () => {
   await vi.waitFor(() => expect(legend()).toBe(t("map.new")));
 });
 
-test("no track and no lines: no map", async () => {
-  const { container } = show({ lines: { track: [], lifts: [], pistes: [] } });
-  await vi.waitFor(() => expect(container.innerHTML).toBe(""));
+test("no track and no lines: a sentence in place of the map", async () => {
+  show({ lines: { track: [], lifts: [], pistes: [] } });
+  expect(await screen.findByText(t("map.empty"))).toBeDefined();
+  expect(legend()).toBe("");
   expect(drawMap).not.toHaveBeenCalled();
 });
 
 test("a map that can't be drawn says so and points to the list", async () => {
-  vi.mocked(drawMap).mockRejectedValue(new Error("no WebGL2"));
+  vi.mocked(drawMap).mockImplementation(() => {
+    throw new Error("no WebGL2");
+  });
   show();
   expect(await screen.findByText(t("map.failed"))).toBeDefined();
 });

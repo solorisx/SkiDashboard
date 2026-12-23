@@ -10,33 +10,24 @@ import { newLines } from "./newLines";
 // The library's own address doesn't exist after bundling
 setWorkerUrl(workerUrl);
 
-/** A worker that can't be loaded leaves an empty map without an error: ask for it first. The answer is cached. */
-async function checkWorker(): Promise<void> {
-  const response = await fetch(workerUrl);
-  if (!response.ok) throw new Error("no map worker");
-  await response.arrayBuffer();
-}
-
 /** Colours come from the tokens; the canvas can't read CSS variables. */
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--sl-${name}`).trim();
 
 function tileUrls({ url, subdomains, apikey }: MapConfig): string[] {
   const filled = url.replaceAll("{apikey}", encodeURIComponent(apikey)).replaceAll("{r}", devicePixelRatio > 1 ? "@2x" : "");
-  return subdomains ? [...subdomains].map((s) => filled.replaceAll("{s}", s)) : [filled];
+  // `abc` as in the current app: a `{s}` left in the address would fail every tile
+  return filled.includes("{s}") ? [...(subdomains || "abc")].map((s) => filled.replaceAll("{s}", s)) : [filled];
 }
 
-/** Draws into `container` and returns the clean-up, or nothing when `left`. Rejects without WebGL2 or the worker. */
-export async function drawMap(
+/** Draws into `container` and returns the clean-up. Throws without WebGL2; calls `fail` if the worker doesn't run. */
+export function drawMap(
   container: HTMLElement,
   runs: Day["runs"],
   lines: DayMapData,
   config: MapConfig,
   dark: boolean,
-  left: AbortSignal,
-): Promise<(() => void) | undefined> {
-  await checkWorker();
-  // Left, or to be drawn anew: two maps must not share the box
-  if (left.aborted) return undefined;
+  fail: () => void,
+): () => void {
   const fresh = newLines(runs);
   const bounds = new LngLatBounds();
   const line = (coordinates: number[][], kind: string) => {
@@ -99,6 +90,10 @@ export async function drawMap(
         layer("new", "new", "accent-bg", 6),
       ],
     },
+  });
+  // Without its worker the map shows tiles and no lines. Other errors, such as a missing tile, leave it usable
+  map.on("error", ({ error }) => {
+    if (error.message.startsWith("Worker failed")) fail();
   });
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();

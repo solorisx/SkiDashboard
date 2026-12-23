@@ -93,9 +93,12 @@ for (const [part, pattern] of [
   ["worker", "**/static/app/assets/maplibre-gl-worker-*"],
   ["data", "**/api/v1/days/*/map"],
   ["WebGL2", undefined],
+  ["running worker", "**/static/app/assets/maplibre-gl-worker-*"],
 ] as const) {
   test(`without the map's ${part} the page says so and lists the runs`, async ({ page }) => {
-    if (pattern) await page.route(pattern, (route) => route.abort());
+    // A worker that downloads but doesn't run, or a request that fails
+    const broken = { contentType: "text/javascript", body: "throw new Error('broken')" };
+    if (pattern) await page.route(pattern, (route) => (part === "running worker" ? route.fulfill(broken) : route.abort()));
     else await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
     await openDay(page);
     await expect(page.getByText("The map can't be shown.")).toBeVisible({ timeout: 10_000 });
@@ -135,4 +138,11 @@ test("one finger on the map scrolls the page", async ({ page, context }, info) =
   for (const moved of [40, 100, 160]) await touch("touchMove", box.y + 200 - moved);
   await touch("touchEnd");
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
+});
+
+test("tiles that fail leave the lines and no sentence", async ({ page }) => {
+  await page.route("http://tiles.invalid/**", (route) => route.abort());
+  await openDay(page);
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  await expect(page.getByText("The map can't be shown.")).toHaveCount(0);
 });

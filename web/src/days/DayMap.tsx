@@ -23,31 +23,37 @@ export function DayMap({ day }: { day: Day }) {
 
   useEffect(() => {
     const container = box.current;
-    if (!lines.data || !config.data || !container) return;
+    if (failed || !lines.data || !config.data || !container) return;
     let remove: (() => void) | undefined;
-    const left = new AbortController();
+    let left = false;
     load()
-      .then(async ({ drawMap }) => {
-        const clean = await drawMap(container, day.runs, lines.data, config.data, theme === "dark", left.signal);
-        if (left.signal.aborted) clean?.();
-        else remove = clean;
+      .then(({ drawMap }) => {
+        if (!left) remove = drawMap(container, day.runs, lines.data, config.data, theme === "dark", () => setFailed(true));
       })
-      // No WebGL2, or the script or its worker didn't load
-      .catch(() => left.signal.aborted || setFailed(true));
+      // No WebGL2, or the script didn't load
+      .catch(() => left || setFailed(true));
     return () => {
-      left.abort();
+      left = true;
       remove?.();
     };
-  }, [day.runs, lines.data, config.data, theme]);
+  }, [day.runs, lines.data, config.data, theme, failed]);
 
-  if (failed || (lines.isError && !lines.data) || (config.isError && !config.data)) {
-    return <p className="py-3 text-sm text-text-muted">{t(day.runs.length ? "map.failed" : "map.failedNoRuns")}</p>;
-  }
-  if (lines.data && isEmpty(lines.data)) return null;
+  const broken = failed || (lines.isError && !lines.data) || (config.isError && !config.data);
+  const sentence = broken
+    ? t(day.runs.length ? "map.failed" : "map.failedNoRuns")
+    : lines.data && isEmpty(lines.data) && t("map.empty");
+  // The box and the legend keep their height, so that nothing below them jumps
+  const size = "h-72 max-h-[75svh] rounded-xl border border-border bg-bg-subtle sm:h-96";
   return (
     <figure className="pb-1">
-      <div ref={box} className="isolate h-72 overflow-hidden rounded-xl border border-border bg-bg-subtle sm:h-96" />
-      {lines.data && <Legend day={day} lines={lines.data} />}
+      {sentence ? (
+        <p className={`${size} grid place-items-center p-4 text-center text-sm text-text-muted`}>{sentence}</p>
+      ) : (
+        <div ref={box} className={`${size} isolate overflow-hidden`} />
+      )}
+      <figcaption className="flex min-h-7 flex-wrap gap-x-4 pt-2 text-sm text-text-muted">
+        {!sentence && lines.data && <Legend day={day} lines={lines.data} />}
+      </figcaption>
     </figure>
   );
 }
@@ -59,11 +65,11 @@ function Legend({ day, lines }: { day: Day; lines: DayMapData }) {
   const fresh = newLines(day.runs);
   const isNew = [...lines.lifts.map((line) => fresh.lifts.has(line.id)), ...lines.pistes.map((line) => fresh.pistes.has(line.id))];
   return (
-    <figcaption className="flex flex-wrap gap-x-4 pt-2 text-sm text-text-muted">
+    <>
       {isNew.includes(true) && <Key line="h-2.5 rounded-full border-2 border-text-primary bg-accent-bg" text={t("map.new")} />}
       {isNew.includes(false) && <Key line="h-1.5 rounded-full bg-chart-1" text={t("map.ridden")} />}
       {lines.track.length > 0 && <Key line="border-t-2 border-dashed border-chart-6" text={t("map.track")} />}
-    </figcaption>
+    </>
   );
 }
 

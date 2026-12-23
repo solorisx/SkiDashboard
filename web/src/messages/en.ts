@@ -69,6 +69,7 @@ export const en = {
   "map.new": "New",
   "map.ridden": "Ridden before",
   "map.track": "Your track",
+  "map.empty": "There is no track to show for this day.",
   "map.failed": "The map can't be shown. The lifts and pistes are listed below.",
   "map.failedNoRuns": "The map can't be shown.",
   "map.attribution": "Toggle map credits",
