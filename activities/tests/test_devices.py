@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
 
-from activities.devices import shown_device
+from activities.devices import is_garmin, shown_device
 
 
 class ShownDevice(SimpleTestCase):
@@ -81,3 +81,15 @@ class ShownDevice(SimpleTestCase):
                 )
             }
         )
+
+
+class IsGarmin(SimpleTestCase):
+    def test_garmin_devices(self):
+        for name in ("Garmin fēnix 6X", "garmin", "garmin edge_530", "Garmin Connect"):
+            with self.subTest(name=name):
+                self.assertTrue(is_garmin(name))
+
+    def test_other_devices(self):
+        for name in (None, "", "StravaGPX", "suunto 34", "Apple Watch Series 9", "Garminette 2", "My Garmin"):
+            with self.subTest(name=name):
+                self.assertFalse(is_garmin(name))
