@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from django.db import connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
@@ -121,6 +122,7 @@ def delete_strava_import(user, strava_id) -> int:
     so it cannot run beside an import of the same id.
     """
     lock_user_imports(user.id)
+    _lock_strava_activities(user, strava_id)
     sources = ActivitySource.objects.filter(
         user=user, provider=ActivitySource.Provider.STRAVA, external_id=str(strava_id), canonical=False
     )
@@ -140,6 +142,17 @@ def delete_strava_import(user, strava_id) -> int:
     delete_failed_uploads(user=user, sha256__in=_file_checksums(activity__in=days), compressed_bytes=0)
     deleted, _ = days.delete()
     return attached + deleted
+
+
+def _lock_strava_activities(user, strava_id) -> None:
+    """Lock the activities that hold ``strava_id`` before their rides, as a ride edit does, so the two cannot
+    deadlock.
+    """
+    attached = ActivitySource.objects.filter(
+        user=user, provider=ActivitySource.Provider.STRAVA, external_id=str(strava_id)
+    ).values("activity_id")
+    rows = Activity.objects.select_for_update().filter(Q(strava_id=strava_id) | Q(pk__in=attached), user=user)
+    list(rows.order_by("pk").values_list("pk", flat=True))
 
 
 def _file_checksums(**filters):

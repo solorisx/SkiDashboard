@@ -579,7 +579,8 @@ class ActivityAPI(LoginRequiredMixin, View):
         with transaction.atomic():
             # Under the import lock, so an import cannot slip in between recording the ids and deleting
             lock_user_imports(request.user.id)
-            activity = get_object_or_404(Activity, id=activity_id, user=request.user)
+            # Locked before its rides are deleted, as a ride edit does, so the two cannot deadlock
+            activity = get_object_or_404(Activity.objects.select_for_update(), id=activity_id, user=request.user)
             skiarea_id = activity.ski_area.id if activity.ski_area else None
             ignore_strava_ids(activity)
             activity.delete()

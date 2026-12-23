@@ -9,7 +9,7 @@ import pytz
 from django.conf import settings
 from django.shortcuts import render, redirect
 from django.core.cache import cache
-from django.db import connection
+from django.db import OperationalError, connection
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
 from osm.area_map import covered
@@ -38,11 +38,13 @@ from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 from allauth.socialaccount.models import SocialAccount, SocialToken
 
+from .account_deletion import delete_account, disconnect_strava, is_busy
 from .export import EXPORT_SECONDS, ExportTooLarge, build_export
 from .forms import UserDeleteForm, UserProfileForm, timezone_names
 from .map_tiles import get_map_tile_config
 from .models import UserProfile
 from .ratelimit import hit, refund, wait_text
+from .tasks import clean_up_deleted_user
 from .unsubscribe import read_token
 from .usage_stats import usage_stats
 
@@ -148,24 +150,33 @@ class UserDeleteView(LoginRequiredMixin, View):
         return render(request, "account/user_deletion.html", {"form": form})
 
     def post(self, request, *args, **kwargs):
+        started = monotonic()
         form = UserDeleteForm(request.POST)
         # Form will be valid if checkbox is checked.
-        if form.is_valid():
-            user = request.user
-            if SocialAccount.objects.filter(user=user, provider="strava").exists():
-                # Try to deauthorize Strava if the user has a connected account
-                try:
-                    deauthorize_strava(user)
-                except Exception as e:
-                    import logging
-
-                    logger = logging.getLogger(__name__)
-                    logger.warning(f"Failed to deauthorize Strava for user {user.id}: {type(e).__name__}")
-            logout(request)
-            user.delete()
-            messages.success(request, "Account successfully deleted")
-            return redirect(reverse("home"))
-        return render(request, "account/user_deletion.html", {"form": form})
+        if not form.is_valid():
+            return render(request, "account/user_deletion.html", {"form": form})
+        user_id = request.user.id
+        try:
+            link = delete_account(user_id)
+        except OperationalError as exc:
+            if not is_busy(exc):
+                raise
+            logger.warning("Account of user %s not deleted: %s", user_id, type(exc).__name__)
+            return render(request, "account/user_deletion.html", {"form": form, "busy": True}, status=503)
+        logout(request)
+        # None: another request has deleted the account, and does the rest
+        if link is not None:
+            if not disconnect_strava(user_id, link, started):
+                messages.warning(
+                    request,
+                    "We could not disconnect Slopelog at Strava. Remove it in your Strava settings under My Apps.",
+                )
+            try:
+                clean_up_deleted_user.delay(user_id)
+            except Exception as exc:
+                logger.warning("Clean-up of user %s not queued: %s", user_id, type(exc).__name__)
+        messages.success(request, "Account successfully deleted")
+        return redirect(reverse("home"))
 
 
 @login_required

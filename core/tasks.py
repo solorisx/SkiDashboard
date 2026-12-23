@@ -198,6 +198,31 @@ def purge_unverified_users():
     return deleted
 
 
+@shared_task(ignore_result=True)
+def clean_up_deleted_user(user_id):
+    """Remove what a deleted account leaves outside its database rows: sessions and cache entries.
+
+    Does nothing while the user exists. Safe to run twice.
+    """
+    from django.contrib.auth import SESSION_KEY
+    from django.contrib.auth.models import User
+    from django.contrib.sessions.models import Session
+    from django.core.cache import cache
+    from django.utils import timezone
+
+    from activities import sync_status
+    from activities.utils import completeness_cache
+
+    if User.objects.filter(pk=user_id).exists():
+        return
+    # A session does not say whose it is without being decoded
+    sessions = Session.objects.filter(expire_date__gt=timezone.now())
+    keys = [s.pk for s in sessions.iterator() if s.get_decoded().get(SESSION_KEY) == str(user_id)]
+    Session.objects.filter(pk__in=keys).delete()
+    cache.delete(sync_status.key(user_id))
+    completeness_cache.forget(user_id)
+
+
 @shared_task(name="core.tasks.send_error_report", ignore_result=True)
 def send_error_report(payload):
     """Mail an error report (core/error_reports.py). Never fails and never retries: that could loop."""
