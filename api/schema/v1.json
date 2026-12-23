@@ -181,6 +181,7 @@
               "/",
               "/days/:id",
               "/areas",
+              "/areas/:id",
               "/more",
               "*"
             ],
