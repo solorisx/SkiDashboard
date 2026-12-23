@@ -74,8 +74,9 @@ class PrivacyPageTests(TestCase):
 
     def test_bulk_import_sentence_follows_the_setting(self):
         sentence = (
-            "From a Strava export, only ski and snowboard files are sent, with their name, type and Strava number. "
-            "This includes private activities."
+            "From a Strava export, only files counted as ski or snowboard days are sent, with their name, type and "
+            "Strava number. This includes private activities. "
+            "Without the export's activity list, all chosen GPX and FIT files are sent."
         )
         self.assertNotIn("From a Strava export", self.text())
         with override_settings(BULK_IMPORT_ENABLED=True):
@@ -127,7 +128,7 @@ class PrivacyPageTests(TestCase):
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 440)
+        self.assertLessEqual(len(text.split()), 460)
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")

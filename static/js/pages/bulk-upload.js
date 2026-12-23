@@ -20,8 +20,13 @@ const ERRORS = {
   'read-failed': 'The browser could not read the file. Choose it again.',
 };
 const EXTRACT_MESSAGE = 'This ZIP cannot be read here. Unpack it and choose the extracted export folder.';
+const EMPTY_ZIP_MESSAGE =
+  'No ski files found in this ZIP. Unpack it and choose the GPX and FIT files, ' +
+  'or the whole export folder for a Strava export.';
+const NO_CSV_WARNING =
+  'Runs and rides would be imported as ski days too. For a Strava export, choose the whole export folder.';
 
-let selection = null; // { entries, result, labels, choices, hasCsv }
+let selection = null; // { entries, result, labels, choices, hasCsv, emptyZip, notListed }
 let picked = 0;
 let queue = null;
 let running = false;
@@ -61,12 +66,34 @@ function lockPickers(locked) {
 
 // ── Picking ─────────────────────────────────────────────
 
+const isZip = (files, fromFolder) => !fromFolder && files.some((file) => /\.zip$/i.test(file.name));
+
 async function open(files, fromFolder) {
-  if (!fromFolder && files.some((file) => /\.zip$/i.test(file.name))) {
+  if (isZip(files, fromFolder)) {
     if (files.length > 1) return null;
     return openZip(files[0]);
   }
   return openFiles(files);
+}
+
+// The picker is emptied after every choice, so the choice is named here
+function showChosen(files, fromFolder) {
+  let chosen = files.length === 1 ? files[0].name : `${files.length} files`;
+  if (fromFolder) chosen = `the folder ${(files[0].webkitRelativePath || '').split('/')[0]}`;
+  text('chosen', `Chosen: ${chosen}`);
+}
+
+/** How many GPX and FIT files of the export have no row in its activities.csv. */
+async function countNotListed(entries) {
+  const csv = entries.find((entry) => entry.name === 'activities.csv');
+  if (!csv) return 0;
+  const listed = new Set(new TextDecoder().decode(await csv.read()).match(/activities\/[^,"\r\n]+/g));
+  return entries.filter(({ name, loose }) => {
+    if (!/\.(gpx|fit)(\.gz)?$/i.test(name)) return false;
+    // Other folders of an export hold GPX files too, such as planned routes
+    if (name.startsWith('activities/')) return !listed.has(name);
+    return loose && !listed.has(`activities/${name}`);
+  }).length;
 }
 
 async function pick(files, fromFolder) {
@@ -79,12 +106,14 @@ async function pick(files, fromFolder) {
     show('preview', false);
     show('result', false);
   }
+  showChosen(files, fromFolder);
   announce('Reading the files…');
   try {
     const entries = await open(files, fromFolder);
     if (run !== picked) return;
     if (!entries) {
       problem('Choose one ZIP on its own, or GPX and FIT files.');
+      announce('');
       return;
     }
     const labels = resuming ? selection.labels : {};
@@ -93,10 +122,15 @@ async function pick(files, fromFolder) {
     if (resuming) {
       if (queue.replaceFiles(result.ski)) selection.result = result;
       else problem('That is another file. Choose the same one.');
+      announce('');
       return;
     }
+    const notListed = await countNotListed(entries);
+    if (run !== picked) return;
     selection = {
       entries,
+      emptyZip: isZip(files, fromFolder) && !entries.length,
+      notListed,
       result,
       labels,
       hasCsv: entries.some((entry) => entry.name === 'activities.csv'),
@@ -160,7 +194,7 @@ async function chooseType(label, sportType) {
   }
 }
 
-function skippedText({ result, hasCsv }) {
+function skippedText({ result, hasCsv, notListed }) {
   const parts = [];
   const others = Object.entries(result.otherTypes).sort((a, b) => b[1] - a[1]);
   if (others.length) parts.push(`Not imported: ${others.map(([label, n]) => `${label || '(no type)'} ${n}`).join(', ')}.`);
@@ -171,24 +205,31 @@ function skippedText({ result, hasCsv }) {
   }
   if (unsupported) parts.push(`Other file types, not supported: ${unsupported}.`);
   if (result.noFile) parts.push(`Without a file: ${result.noFile}.`);
+  if (notListed) parts.push(`Not in activities.csv, not imported: ${notListed}.`);
   if (hasCsv && result.ski.length) parts.push('Private activities are included.');
-  if (!hasCsv && result.ski.length) {
-    parts.push('There is no activities.csv, so every GPX and FIT file counts as a ski day.');
-  }
   return parts.join(' ');
 }
 
 function showPreview() {
-  const { result, hasCsv } = selection;
+  const { result, hasCsv, emptyZip, choices } = selection;
   const count = result.ski.length;
+  // Nothing is missing or unreadable, so the types of the export decide
+  const typesDecide = !count && choices.length > 0 && !result.noFile && !Object.keys(result.unsupported).length;
   let found = 'No ski days found.';
+  if (typesDecide) found = 'No ski days found. Choose below which types are ski days.';
   if (count) found = hasCsv ? `${plural(count, 'ski day')} found.` : `${plural(count, 'file')} to import.`;
   text('found', found);
   text('skipped', skippedText(selection));
   byId('start').disabled = false;
   show('start', count > 0);
+  text('warning', hasCsv || !count ? '' : NO_CSV_WARNING);
+  show('warning', !hasCsv && count > 0);
   show('preview', true);
-  if (!count) problem('If this is a Strava export, unpack it and choose the extracted export folder.', true);
+  if (typesDecide) byId('types').open = true;
+  if (emptyZip) problem(EMPTY_ZIP_MESSAGE);
+  else if (!count && !typesDecide) {
+    problem('If this is a Strava export, unpack it and choose the extracted export folder.', true);
+  }
   announce(found);
 }
 
@@ -271,12 +312,13 @@ function failureText({ code, message }) {
 function showResult(snapshot) {
   const { state, reason, total, done, queued, duplicate, deleted, rejected, notSent, failures } = snapshot;
   const unsent = total - done + notSent;
-  const title = state === 'done' ? 'Sending finished.' : snapshot.message;
+  let title = state === 'done' ? 'Sending finished.' : snapshot.message;
+  if (reason === 'daily-limit') title = `Daily upload limit reached. ${title}`;
   text('result-title', title);
   text(
     'result-counts',
     `Sent: ${queued}. Already there: ${duplicate}. Deleted before: ${deleted}. ` +
-      `Failed: ${rejected}. Not sent: ${unsent}.`,
+      `Failed to send: ${rejected}. Not sent: ${unsent}.`,
   );
   byId('failures').replaceChildren(
     ...failures.map((failure) => {
@@ -288,9 +330,12 @@ function showResult(snapshot) {
   );
   const processed = queued ? 'Sent files are processed one by one. ' : '';
   const next = reason === 'sign-in' || reason === 'reload' ? 'Then choose the files again.' : 'You can leave this page.';
-  const note = reason === 'sign-in' || reason === 'reload' ? `${next} ${processed}`.trim() : `${processed}${next}`;
+  let note = reason === 'sign-in' || reason === 'reload' ? `${next} ${processed}`.trim() : `${processed}${next}`;
+  if (reason === 'storage-full') {
+    note = `${processed}To make room, delete days you no longer need, then choose the files again.`;
+  }
   text('result-note', note);
-  show('again', unsent > 0 && (state === 'done' || reason === 'user' || reason === 'storage-full'));
+  show('again', unsent > 0 && (state === 'done' || reason === 'user'));
   show('result', true);
   byId('result-title').focus();
   announce(`${title} ${byId('result-counts').textContent}`);
@@ -360,7 +405,7 @@ function renderServer() {
   const { waiting, done, attached, failed, files } = status;
   text(
     'server-counts',
-    `Waiting: ${waiting}. Imported: ${done}. Added to a day you have: ${attached}. Failed: ${failed}.`,
+    `Waiting: ${waiting}. Imported: ${done}. Added to a day you have: ${attached}. Failed in processing: ${failed}.`,
   );
   show('attached-note', attached > 0);
   show('cancel', waiting > 0 && !running);
@@ -401,6 +446,8 @@ async function removeFile(id, button, failure) {
   }
   button.disabled = false;
   failure.textContent = message;
+  // Disabling the button dropped its focus
+  if ([button, document.body, null].includes(document.activeElement)) button.focus();
 }
 
 async function cancelWaiting() {

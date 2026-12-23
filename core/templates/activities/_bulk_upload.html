@@ -18,6 +18,7 @@
         <i class="bi bi-folder2-open me-1" aria-hidden="true"></i>Choose a folder
       </button>
       <input type="file" id="bulk-folder" webkitdirectory multiple hidden>
+      <div class="small text-muted text-break mt-2" id="bulk-chosen"></div>
     </div>
 
     <div id="bulk-preview" class="mt-3" hidden>
@@ -27,6 +28,7 @@
         <summary>Count other types as skiing or snowboarding</summary>
         <div id="bulk-type-list" class="mt-2"></div>
       </details>
+      <div class="alert alert-warning" id="bulk-warning" role="alert" hidden></div>
       <button type="button" class="btn btn-primary" id="bulk-start">Start import</button>
     </div>
 
