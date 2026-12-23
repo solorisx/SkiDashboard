@@ -9,6 +9,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from stravalib.exc import ObjectNotFound, RateLimitExceeded
 
+from activities import sync_status
 from activities.activity_parser import ActivityParser, sync_strava_activity
 from activities.ingest.track import track_to_streams
 from activities.models import Activity, IgnoredSource
@@ -166,6 +167,42 @@ class ImportPrefetchTests(StravaApiMixin, TestCase):
         sync_strava_activity_task(self.user.id, 42)
 
         self.assert_no_strava_call()
+
+    def test_an_update_of_an_id_held_by_another_account_makes_no_strava_call(self):
+        make_activity(User.objects.create_user("b", "b@example.com"), strava_id=42)
+
+        for force in (False, True):
+            sync_strava_activity_task(self.user.id, 42, True, force=force)
+
+        self.assert_no_strava_call()
+
+    def test_an_id_held_by_another_account_is_not_counted_as_imported(self):
+        make_activity(User.objects.create_user("b", "b@example.com"), strava_id=42)
+
+        for update in (False, True):
+            with self.subTest(update=update):
+                sync_status.listed(self.user.id, 2, {})
+
+                sync_strava_activity_task(self.user.id, 42, update, track=True)
+
+                entry = sync_status.get(self.user.id)
+                self.assertEqual((entry["ok"], entry["failed"]), (0, 1))
+
+    def test_an_id_another_account_imports_during_the_fetch_is_not_counted(self):
+        other = User.objects.create_user("b", "b@example.com")
+
+        def import_meanwhile(*args):
+            make_activity(other, strava_id=42)
+            return track_to_streams(make_track())
+
+        self.fetch_streams.side_effect = import_meanwhile
+        sync_status.listed(self.user.id, 2, {})
+
+        sync_strava_activity_task(self.user.id, 42, track=True)
+
+        entry = sync_status.get(self.user.id)
+        self.assertEqual((entry["ok"], entry["failed"]), (0, 1))
+        self.assertEqual(Activity.objects.get().user, other)
 
     def test_an_attached_source_makes_no_strava_call_on_update(self):
         activity = make_activity(self.user)
