@@ -40,6 +40,7 @@ from django.db.models import Exists, OuterRef, Subquery
 from django.core.cache import cache
 from django.db import DatabaseError, transaction
 import numpy as np
+import shapely
 from pyproj import Geod
 from .utils import get_turning_points, completeness, completeness_cache
 from .badges import assign_badges, schedule_badge_refresh
@@ -65,6 +66,11 @@ logger = logging.getLogger("core")
 
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
 LIFT_GRAPH_FORMAT = 4
+
+# A run follows a piste way if its points near the way span more than this share of the way's length
+PISTE_FOLLOW_MIN_SPAN = 0.5
+# Longest step between the points of a run for that comparison; recorded points can be much farther apart
+PISTE_FOLLOW_STEP_METERS = 10
 
 # Samples of a ride that are compared with the lines of the lifts it may have been on
 MAX_RIDE_SAMPLES = 30
@@ -219,6 +225,24 @@ def _lap_line(activity_streams: Dict[str, Any], start: int, end: int) -> Optiona
         if not points or points[-1] != (lon, lat):
             points.append((lon, lat))
     return LineString(points, srid=4326) if len(points) > 1 else None
+
+
+def _dense_points(line: LineString, step: float) -> np.ndarray:
+    """Points of a projected line, with more added so that none are more than ``step`` m apart."""
+    dense = shapely.segmentize(shapely.LineString(line.coords), step)
+    return shapely.points(shapely.get_coordinates(dense))
+
+
+def _follow_line(lap: Lap, activity_streams=None) -> LineString:
+    """
+    The line through all of a lap's samples, or its stored line without streams.
+
+    The stored line (see _lap_line) stops short of the last samples, which may be all that a run has on its last piste.
+    """
+    start, end = lap.start_index_stream, lap.end_index_stream
+    if not activity_streams or start is None or end is None or end <= start:
+        return lap.geom
+    return LineString([(lon, lat) for lat, lon in activity_streams["latlng"].data[start : end + 1]], srid=4326)
 
 
 def _lap_values(stream, start: int, end: int) -> List[float]:
@@ -1756,13 +1780,41 @@ class ActivityParser:
             logger.warning(f"Error calculating coverage for piste {piste.id}: {e}")
             return 0.0
 
+    def _follows_piste(self, piste: Piste, lap_points: np.ndarray, srid: int) -> bool:
+        """
+        Whether a run goes along a piste, not only across it.
+
+        Args:
+            piste: The piste to check
+            lap_points: The lap's points from ``_dense_points``, in the projection ``srid``
+            srid: A metric projection
+
+        Returns:
+            True if the points within PISTE_BUFFER_METERS of the piste, projected onto it, span more than
+            PISTE_FOLLOW_MIN_SPAN of its length
+        """
+        try:
+            line = shapely.LineString(piste.geom.transform(srid, clone=True).coords)
+            shapely.prepare(line)
+            near = lap_points[shapely.dwithin(lap_points, line, self.config.PISTE_BUFFER_METERS)]
+            if not near.size:
+                return False
+            positions = shapely.line_locate_point(line, near, normalized=True)
+            return bool(np.ptp(positions) > PISTE_FOLLOW_MIN_SPAN)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as e:
+            logger.warning(f"Error checking whether piste {piste.id} was followed: {e}")
+            return False
+
     def _process_piste_rides(self, activity_instance: Activity, activity_streams=None) -> None:
         """
         Process and create piste ride instances based on 80% coverage threshold.
 
         A piste is considered "ridden" if 80% or more of its length lies within
-        PISTE_BUFFER_METERS of a downhill lap's GPS track. Processing is done lap by lap
-        to avoid counting pistes during lift rides (gaps between laps).
+        PISTE_BUFFER_METERS of a downhill lap's GPS track and the lap also follows it
+        (see _follows_piste): crossing a short piste covers it, but is no ride. Processing is
+        done lap by lap to avoid counting pistes during lift rides (gaps between laps).
 
         Args:
             activity_instance: The activity to process
@@ -1794,7 +1846,10 @@ class ActivityParser:
 
             # Buffer the lap geometry, and project it to measure coverage in metres
             buffered_lap_geom = metric_buffer(lap_geom, self.config.PISTE_BUFFER_METERS)
-            projected_lap_geom = buffered_lap_geom.transform(utm_srid(lap_geom.centroid), clone=True)
+            srid = utm_srid(lap_geom.centroid)
+            projected_lap_geom = buffered_lap_geom.transform(srid, clone=True)
+            run_line = _follow_line(lap, activity_streams).transform(srid, clone=True)
+            lap_points = _dense_points(run_line, PISTE_FOLLOW_STEP_METERS)
 
             # Find intersecting pistes for this lap
             intersecting_pistes = (
@@ -1818,6 +1873,9 @@ class ActivityParser:
                 logger.debug(f"Lap {lap.lap_index} - Piste {piste.id} '{piste_name}': {coverage_pct:.1f}% coverage")
 
                 if coverage_pct >= 80.0:
+                    if not self._follows_piste(piste, lap_points, srid):
+                        logger.debug(f"Lap {lap.lap_index} - Piste '{piste_name}' was only crossed")
+                        continue
                     lap_ridden_pistes.append(piste)
                     logger.info(
                         f"Lap {lap.lap_index} - Piste '{piste_name}' qualified with {coverage_pct:.1f}% coverage"
