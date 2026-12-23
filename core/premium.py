@@ -110,7 +110,7 @@ def premium_required(view_func):
     return wrapped
 
 
-_SEASON_RE = re.compile(r"^(\d{4})-(\d{4})$")
+_SEASON_RE = re.compile(r"([1-9][0-9]{3})-([1-9][0-9]{3})")
 
 
 def is_premium_user(user):
@@ -129,7 +129,7 @@ def is_premium_user(user):
 
 def is_valid_season_label(season):
     """True for 'YYYY-YYYY' where the second year is the first plus one."""
-    match = _SEASON_RE.match(season or "")
+    match = _SEASON_RE.fullmatch(season or "")
     return bool(match) and int(match.group(2)) == int(match.group(1)) + 1
 
 
