@@ -592,6 +592,7 @@ python3 manage.py shell
   - Nothing of this runs while `BULK_IMPORT_ENABLED` is off
   - Requests (`activities/views/upload_bulk.py`, JSON, session login and CSRF token): `POST upload/known/` with `{"strava_ids": [...]}` (up to 2,000), `POST upload/file/` (multipart `file`, `strava_id`, `title`, `sport_type`), `GET upload/status/`, `POST upload/cancel/`, `POST upload/<id>/remove/` (a waiting, failed or attached file; 409 for a file an activity was made from or one being imported). Limits are `file_import` and `file_import_request` in `USER_ACTION_RATE_LIMITS`
   - A file whose import does not finish twice is marked failed. The state is in two cache keys, `zz-bulk:lease` and `zz-bulk:attempt`
+  - Page: the "Import many days" card on `/activities/upload/` (`activities/_bulk_upload.html`, `static/js/pages/bulk-upload.js`) reads the export in the browser (`static/js/utils/activity-archive.js`), sends the files with `static/js/utils/upload-queue.js` and polls `upload/status/`. File names, titles and type labels are set as text, never as HTML
 
 **Command reference:**
 ```bash

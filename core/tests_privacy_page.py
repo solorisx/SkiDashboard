@@ -41,7 +41,7 @@ class _Page(HTMLParser):
             self.headings.append(int(tag[1]))
 
 
-@override_settings(PREMIUM_ENABLED=False, **DEFAULT_TILES, **NO_TURNSTILE)
+@override_settings(PREMIUM_ENABLED=False, BULK_IMPORT_ENABLED=False, **DEFAULT_TILES, **NO_TURNSTILE)
 class PrivacyPageTests(TestCase):
     def get(self):
         response = self.client.get(reverse("privacy_policy"))
@@ -71,6 +71,17 @@ class PrivacyPageTests(TestCase):
 
     def test_date_is_fixed(self):
         self.assertIn("Last changed: 22 December 2026", self.text())
+
+    def test_bulk_import_sentence_follows_the_setting(self):
+        sentence = (
+            "From a Strava export, only ski and snowboard files are sent, with their name, type and Strava number. "
+            "This includes private activities."
+        )
+        self.assertNotIn("From a Strava export", self.text())
+        with override_settings(BULK_IMPORT_ENABLED=True):
+            text = self.text()
+        self.assertIn(f"only the file's details and the error are kept. {sentence}", text)
+        self.assertIn("Last changed: 23 December 2026", text)
 
     def test_default_tiles_are_openstreetmap(self):
         self.assertIn(f'tiles from <a href="{OSM_POLICY}">OpenStreetMap</a>.', self.article())
@@ -112,11 +123,11 @@ class PrivacyPageTests(TestCase):
     def test_retention_days(self):
         self.assertIn("are deleted after 12 days.", self.text())
 
-    @override_settings(PREMIUM_ENABLED=True, **TURNSTILE)
+    @override_settings(PREMIUM_ENABLED=True, BULK_IMPORT_ENABLED=True, **TURNSTILE)
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 420)
+        self.assertLessEqual(len(text.split()), 440)
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")

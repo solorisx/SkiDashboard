@@ -238,7 +238,11 @@ class UploadListTests(UploadViewTestCase):
 
     def test_attached_rows_explain_that_the_day_was_already_there(self):
         sentence = "This day was already there. The file was added to it, and the statistics did not change."
-        advice = "If this file is more complete, delete the day and upload the file here again, on its own."
+        advice = (
+            "If this file is more complete, delete the day and upload the file here again, on its own. "
+            "For a day from Strava, deleting it loses your own changes. "
+            "The day then comes from this file; Strava sync will not import it again."
+        )
         source = ensure_source(make_activity(self.user), ActivitySource.Provider.FILE.value, "a" * 64)
         upload = make_upload(self.user, status=UploadedFile.Status.ATTACHED, source=source)
         response = self.client.get(URL)

@@ -2,6 +2,7 @@
 
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
@@ -32,7 +33,11 @@ def activity_upload(request):
     else:
         form = ActivityFileUploadForm()
 
-    context = {"form": form, "uploads": _recent_uploads(request.user, request.GET.get("dup"))}
+    context = {
+        "form": form,
+        "uploads": _recent_uploads(request.user, request.GET.get("dup")),
+        "bulk_import": settings.BULK_IMPORT_ENABLED,
+    }
     return render(request, "activities/upload.html", context, status=status)
 
 

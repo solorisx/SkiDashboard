@@ -7,7 +7,7 @@
 <div class="row">
 <article id="privacy-text" class="col-lg-8 text-break">
     <h1 class="h3 mb-2">Privacy</h1>
-    <p class="text-muted">Last changed: 22 December 2026</p>
+    <p class="text-muted">Last changed: {% if bulk_import %}23{% else %}22{% endif %} December 2026</p>
 
     <p>SlopeLog is a ski tracking service run from Switzerland and hosted on <a href="https://railway.com/">Railway</a>.</p>
 
@@ -15,7 +15,7 @@
     <ul>
         <li>Account: name, email address, password hash, settings and membership status.</li>
         <li>Strava, if connected: your Strava profile, access tokens and alpine ski and snowboard activities with GPS track, times, heart rate, calories and device.</li>
-        <li>Uploads: the original file, until you delete the activity or your account. If an import fails, only the file's details and the error are kept.</li>
+        <li>Uploads: the original file, until you delete the activity or your account. If an import fails, only the file's details and the error are kept.{% if bulk_import %} From a Strava export, only ski and snowboard files are sent, with their name, type and Strava number. This includes private activities.{% endif %}</li>
         <li>Lifts, pistes, trips and badges, your corrections, season passes and ticket prices.</li>
     </ul>
     <p>This data shows your ski days and helps improve lift detection. It is not sold. There are no ads or analytics tools.</p>
