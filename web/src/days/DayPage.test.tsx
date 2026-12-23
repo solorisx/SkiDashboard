@@ -199,7 +199,7 @@ test("nothing new: what was first this season, its names without yellow, and the
   expect(newNames()).toEqual(["Old Run", "Valley", "Sunny Chairchairlift"]);
   expect(document.querySelector("h1 ~ ul")?.innerHTML).not.toContain("ring-new");
   expect(screen.getByText("3 of 5 lifts ridden")).toBeDefined();
-  expect(linkTo("See the 2 you have left")).toBe("/activities/skiarea/3/");
+  expect(linkTo("See the 2 you have left")).toBe("/areas/3");
 });
 
 test.each([
@@ -210,7 +210,7 @@ test.each([
   show(day({ runs }));
   expect((await heading()).textContent).toBe(expected);
   expect(newNames()).toEqual([]);
-  expect(linkTo("See the 2 you have left")).toBe("/activities/skiarea/3/");
+  expect(linkTo("See the 2 you have left")).toBe("/areas/3");
 });
 
 test.each([

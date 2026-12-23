@@ -5,12 +5,14 @@ import { expect, test } from "../scripts/e2e-fixture";
 // `ready`: text that only this screen shows
 // `map`: the screen has a map; the picture waits until it is drawn
 // `day`: the row of the list to tap, by its date, as the ids differ between databases
+// `row`: the row of the list of areas to tap
 // `mock`: an answer of the API that the seeded account doesn't have
 type Screen = {
   name: string;
   path: string;
   ready: string;
   day?: string;
+  row?: RegExp;
   map?: boolean;
   mock?: { url: string; status?: number; json: unknown };
 };
@@ -112,6 +114,48 @@ const manyAreas = Array.from({ length: 60 }, (_, i) => ({
   on_pass: i >= 45,
 }));
 
+// An area of 200 lifts and 600 pistes: every group, long and unnamed ones, a third ridden
+const largeArea = {
+  id: 1,
+  name: "Fictive Peak and the Far Side Glacier Arena",
+  attribution: "",
+  boundary: { type: "MultiPolygon", coordinates: [[[[8, 47], [8.2, 47], [8.2, 47.1], [8, 47]]]] },
+  lifts: {
+    type: "FeatureCollection",
+    features: Array.from({ length: 200 }, (_, i) => ({
+      type: "Feature",
+      id: i + 1,
+      geometry: { type: "LineString", coordinates: [[8, 47], [8.01, 47.01]] },
+      properties: { name: i % 9 === 4 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Lift ${i + 1}`, type: TYPES[i % 10] },
+    })),
+  },
+  pistes: {
+    type: "FeatureCollection",
+    features: Array.from({ length: 600 }, (_, i) => ({
+      type: "Feature",
+      id: i + 1,
+      geometry: { type: "LineString", coordinates: [[8, 47], [8.01, 47.01]] },
+      properties: {
+        name: i % 7 === 3 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Piste ${i + 1}`,
+        ref: i % 4 === 0 ? String((i % 90) + 1) : i % 29 === 1 ? "A-12" : null,
+        difficulty: ["easy", "intermediate", "advanced", "novice", null][i % 5],
+        counted: true,
+        piste: i + 1,
+      },
+    })),
+  },
+};
+const riddenOf = (step: number) => ({
+  lifts: Array.from({ length: Math.ceil(200 / step) }, (_, i) => ({ id: i * step + 1, first_ridden: "2026-01-10", rides: 2 })),
+  pistes: Array.from({ length: Math.ceil(600 / step) }, (_, i) => ({ id: i * step + 1, first_ridden: "2025-12-27", rides: 1 })),
+  excluded_lift_types: [],
+});
+
+const mockLargeArea = async (page: Page, step = 3) => {
+  await page.route("**/api/v1/areas/1/map", (route) => route.fulfill({ json: largeArea }));
+  await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json: riddenOf(step) }));
+};
+
 // One line covers a state the seed has
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
@@ -125,6 +169,15 @@ const SCREENS: Screen[] = [
     path: "/app/areas",
     ready: "On your pass, not visited yet",
     mock: { url: "**/api/v1/areas*", json: manyAreas },
+  },
+  { name: "area", path: "/app/areas", row: /^Fictive Peak/, ready: "lifts ridden" },
+  { name: "area-all-ridden", path: "/app/areas", row: /^Fictive Far/, ready: "All ridden" },
+  { name: "area-not-covered", path: "/app/areas/999999", ready: "Slopelog has no lifts and pistes of this area here." },
+  {
+    name: "area-error",
+    path: "/app/areas/1",
+    ready: "Something went wrong.",
+    mock: { url: "**/api/v1/areas/1/map", status: 400, json: {} },
   },
   { name: "areas-empty", path: "/app/areas", ready: "No ski areas yet.", mock: { url: "**/api/v1/areas*", json: [] } },
   { name: "areas-error", path: "/app/areas", ready: "Something went wrong.", mock: { url: "**/api/v1/areas*", status: 400, json: {} } },
@@ -150,12 +203,13 @@ const SCREENS: Screen[] = [
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
-    for (const { name, path, ready, day, map, mock } of SCREENS) {
+    for (const { name, path, ready, day, row, map, mock } of SCREENS) {
       if (!ready) throw new Error(`${name}: ready must not be empty`);
       test(name, async ({ page, checkScreen }) => {
         if (mock) await page.route(mock.url, (route) => route.fulfill({ status: mock.status ?? 200, json: mock.json }));
         await page.goto(path);
         if (day) await page.getByRole("link", { name: day }).click();
+        if (row) await page.getByRole("link", { name: row }).click();
         await expect(page.getByRole("main")).toContainText(ready);
         if (map) await expect(page.locator("[data-ready]")).toBeVisible();
         await checkScreen(name);
@@ -186,6 +240,93 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a large area`, () => {
+    test.use({ theme });
+    test("area-large", async ({ page, checkScreen }) => {
+      await mockLargeArea(page);
+      await page.goto("/app/areas/1");
+      await expect(page.getByRole("button", { name: "Left 533", exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      await checkScreen("area-large");
+    });
+  });
+}
+
+test("a large area answers a filter at once, and its controls stay at the top", async ({ page }) => {
+  await mockLargeArea(page);
+  await page.goto("/app/areas/1");
+  const select = page.getByRole("combobox", { name: "Show" });
+  await expect(page.locator("[data-row]").first()).toBeVisible();
+  // From the change until the next frame after the list is drawn
+  const took: number[] = [];
+  for (const kind of ["pistes", "", "chair_lift", "", "blue", ""]) {
+    const start = Date.now();
+    await select.selectOption(kind);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    took.push(Date.now() - start);
+  }
+  console.log(`filter changes, ms: ${took.join(" ")}`);
+  await page.evaluate(() => window.scrollTo(0, 3000));
+  await expect(select).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Ridden 267", exact: true })).toBeInViewport();
+  // From there another choice starts at its top, and the focus stays
+  await select.focus();
+  await select.selectOption("pistes");
+  await expect(page.getByRole("heading", { level: 3 }).first()).toBeInViewport();
+  await expect(select).toBeFocused();
+});
+
+// Three-digit counts with no filter, small ones with some
+for (const width of [320, 360, 390]) {
+  test(`at ${width} px the controls of the list keep their rows at any filter`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 640 });
+    await mockLargeArea(page);
+    await page.goto("/app/areas/1");
+    await expect(page.locator("[data-row]").first()).toBeVisible();
+    const select = page.getByRole("combobox", { name: "Show" });
+    const heights = new Set<number>();
+    for (const kind of await select.locator("option").evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value))) {
+      await select.selectOption(kind);
+      await expect(page).toHaveURL(kind ? new RegExp(`kind=${kind}$`) : /\/areas\/1$/);
+      heights.add((await box(page, "main div:has(> label > select)")).height);
+    }
+    expect([...heights]).toHaveLength(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test("the figures of each area equal its row in the list, for all time and this season", async ({ page }) => {
+  for (const query of ["", "?season=this"]) {
+    await page.goto(`/app/areas${query}`);
+    const rows = page.locator("main li a");
+    await expect(rows.first()).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Loading" })).toHaveCount(0);
+    const found = await rows.evaluateAll((all) => all.map((row) => ({ href: row.getAttribute("href")!, text: row.textContent! })));
+    expect(found.length).toBeGreaterThan(1);
+    for (const { href, text } of found) {
+      expect(href.endsWith(query)).toBe(true);
+      await page.goto(href);
+      const main = page.getByRole("main");
+      const season = query ? " this season" : "";
+      for (const [, ridden, total, what] of text.matchAll(/(\d+) of (\d+) (lift|piste)s?/g)) {
+        await expect(main.getByRole("heading", { name: new RegExp(`^${ridden} of ${total} ${what}s? ridden${season}$`) })).toBeVisible();
+      }
+    }
+  }
+});
+
+test("the day's link leads to the lifts that are left", async ({ page }) => {
+  await openDay(page);
+  const see = page.getByRole("link", { name: /^See the .* left$/ });
+  const left = Number((await see.textContent())!.match(/\d+/)?.[0] ?? 1);
+  await see.click();
+  await expect(page).toHaveURL(/\/app\/areas\/\d+$/);
+  await page.getByRole("combobox", { name: "Show" }).selectOption("lifts");
+  await expect(page.locator("[data-row]")).toHaveCount(left);
+});
 
 const openDay = async (page: Page) => {
   await page.goto("/app/");
@@ -502,11 +643,45 @@ test.describe("navigation", () => {
     await page.goBack();
     await kept();
     // The current app's page loads from other hosts: an empty one stands in for it
-    await page.route("**/activities/skiarea/*/", (route) => route.fulfill({ contentType: "text/html", body: "" }));
     await page.getByRole("link", { name: /^Fictive Peak/ }).tap();
-    await expect(page).toHaveURL(/\/activities\/skiarea\/\d+\/$/);
+    await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=this$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Fictive Peak" })).toBeFocused();
     await page.goBack();
     await kept();
+  });
+
+  test("an area keeps its choices through a reload and Back", async ({ page }) => {
+    await page.goto("/app/areas");
+    await page.getByRole("link", { name: /^Fictive Peak/ }).tap();
+    const season = page.getByRole("button", { name: "This season" });
+    const shown = page.getByRole("button", { name: /^Ridden / });
+    const kind = page.getByRole("combobox", { name: "Show" });
+    await season.tap();
+    await shown.tap();
+    await kind.selectOption("lifts");
+    await expect(page).toHaveURL(/\?season=this&show=ridden&kind=lifts$/);
+    const kept = async () => {
+      await expect(season).toHaveAttribute("aria-pressed", "true");
+      await expect(shown).toHaveAttribute("aria-pressed", "true");
+      await expect(kind).toHaveValue("lifts");
+    };
+    await page.reload();
+    await kept();
+    await nav(page).getByRole("link", { name: "More" }).tap();
+    await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeFocused();
+    await page.goBack();
+    await kept();
+  });
+
+  test("the targets of an area are at least 44 px", async ({ page }) => {
+    await mockLargeArea(page);
+    await page.goto("/app/areas/1");
+    await expect(page.locator("[data-row]").first()).toBeVisible();
+    for (const target of await page.locator("a, button, select").all()) {
+      const size = await target.boundingBox();
+      expect(size?.height).toBeGreaterThanOrEqual(44);
+      expect(size?.width).toBeGreaterThanOrEqual(44);
+    }
   });
 
   test("every link in More answers 200", async ({ page }) => {

@@ -6,7 +6,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import type { Day, DayMapData, MapConfig } from "../api/days";
 import { t } from "../messages";
 import { newLines } from "./newLines";
-import { gradeOf, type Lift, type Piste, signElement } from "./signs";
+import { gradeOf, type Lift, type Piste, schemeOf, signElement } from "../lines/signs";
 
 // The library's own address doesn't exist after bundling
 setWorkerUrl(workerUrl);
@@ -67,7 +67,7 @@ export function drawMap(
     for (const [lon, lat] of coordinates) bounds.extend([lon ?? 0, lat ?? 0]);
     return { type: "Feature" as const, properties: { kind, new: isNew, colour }, geometry: { type: "LineString" as const, coordinates } };
   };
-  const pisteColour = (id: number) => token(gradeOf(grades.get(id) ?? null, timeZone).token);
+  const pisteColour = (id: number) => token(gradeOf(grades.get(id) ?? null, schemeOf(timeZone)).token);
   const features = [
     ...lines.track.map((part) => line(part, "track")),
     ...lines.lifts.map(({ id, coordinates }) => line(coordinates, "lift", fresh.lifts.has(id))),
