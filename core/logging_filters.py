@@ -121,7 +121,8 @@ class RedactSecretsFilter(logging.Filter):
 
     Database error texts, which can quote the failing row, are replaced too, and the traceback is written to
     ``record.exc_text`` without messages. ``record.exc_info`` is left alone for other handlers. A shortened error text,
-    or one logged after its ``except`` block without ``exc_info``, isn't recognised.
+    or one logged after its ``except`` block without ``exc_info``, isn't recognised: that includes the retry line of
+    ``self.retry(exc=…)`` called after the ``except`` block.
 
     Settings are read on every call so the filter has no import-order dependency on ``LOGGING``.
     """
