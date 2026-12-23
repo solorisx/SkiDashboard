@@ -90,7 +90,7 @@ With Docker Compose, put the two settings in `.env`, run `npm ci && npm run buil
 
 #### Troubleshooting the Day map
 
-If the page says “The map can't be shown,” check WebGL2 in the browser console with `!!document.createElement('canvas').getContext('webgl2')`. If it returns `false`, check that graphics acceleration is enabled. In Chrome, `chrome://gpu` shows WebGL2 under Graphics Feature Status. If WebGL2 is unavailable there, try a browser with WebGL2 support on that machine, such as Firefox. A private window can help rule out extensions.
+If the page says “The map can't be shown,” check WebGL2 in the browser console with `!!document.createElement('canvas').getContext('webgl2')`. If it returns `false`, check that graphics acceleration is enabled. In Chrome, `chrome://gpu` shows WebGL under Graphics Feature Status. If WebGL2 is unavailable, try a browser with WebGL2 support on that machine, such as Firefox. A private window can help rule out extensions.
 
 After a client build, a local server with `DJANGO_DEBUG=False` needs `python3 manage.py collectstatic --noinput` from the project root and a server restart. With Docker Compose, `docker compose restart web` runs `collectstatic` during startup. Reload the page after the restart. A stale collection can leave the map worker missing even when the rest of the Day page loads.
 
