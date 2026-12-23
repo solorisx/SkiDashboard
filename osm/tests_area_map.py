@@ -257,7 +257,8 @@ class Caching(ResortTestCase):
                 with self.subTest(model=model.__name__, change=change.__name__):
                     before = topology.version()
                     self.assertTrue(self.rebuilds(change))
-                    self.assertEqual(topology.version(), before)
+                    # Ways and nodes are lift topology too
+                    self.assertEqual(topology.version() != before, model in (Node, Way))
 
     def test_query_count_does_not_grow_with_the_lifts(self):
         def queries():

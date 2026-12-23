@@ -191,3 +191,41 @@ class AdminTopologyBumpTests(TestCase):
             self.assertEqual(response.status_code, 302)
 
         self.assertBumps(delete)
+
+    def assert_lift_leaves_graph(self, request):
+        self.assertIn(self.lift.id, lifts_in(ActivityParser().build_lift_graph(START)))
+
+        self.assertEqual(request().status_code, 302)
+
+        self.assertNotIn(self.lift.id, lifts_in(ActivityParser().build_lift_graph(START)))
+
+    def delete(self, model, pk):
+        return self.client.post(f"/admin/osm/{model}/{pk}/delete/", {"post": "yes"})
+
+    def bulk_delete(self, model, pk):
+        data = {"action": "delete_selected", "_selected_action": [pk], "post": "yes"}
+        return self.client.post(f"/admin/osm/{model}/", data)
+
+    def test_deleting_a_way_removes_its_lift_from_the_graph(self):
+        self.assert_lift_leaves_graph(lambda: self.delete("way", self.lift.way_id))
+
+    def test_bulk_deleting_a_way_removes_its_lift_from_the_graph(self):
+        self.assert_lift_leaves_graph(lambda: self.bulk_delete("way", self.lift.way_id))
+
+    def test_deleting_a_station_node_removes_its_lift_from_the_graph(self):
+        self.assert_lift_leaves_graph(lambda: self.delete("node", self.station.node_id))
+
+    def test_bulk_deleting_a_station_node_removes_its_lift_from_the_graph(self):
+        self.assert_lift_leaves_graph(lambda: self.bulk_delete("node", self.station.node_id))
+
+    def test_moving_a_node_bumps(self):
+        node = self.station.node
+
+        def move():
+            response = self.client.post(
+                f"/admin/osm/node/{node.id}/change/",
+                {"osm_id": node.osm_id, "geom": "SRID=4326;POINT(7.01 46.01)", "tags": '{"a": "b"}'},
+            )
+            self.assertEqual(response.status_code, 302)
+
+        self.assertBumps(move)

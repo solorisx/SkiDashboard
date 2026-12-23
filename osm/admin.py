@@ -31,7 +31,7 @@ class MapAdmin(admin.ModelAdmin):
 
 
 class TopologyAdmin(MapAdmin):
-    """Stations and aerialways also change lift topology, so their edits invalidate cached lift graphs too."""
+    """Stations, aerialways and their ways and nodes are lift topology: edits also invalidate cached lift graphs."""
 
     def bump(self):
         topology.bump()
@@ -47,8 +47,8 @@ class AerialwayAdmin(TopologyAdmin):
     pass
 
 
-admin.site.register(Node, MapAdmin)
-admin.site.register(Way, MapAdmin)
+admin.site.register(Node, TopologyAdmin)
+admin.site.register(Way, TopologyAdmin)
 admin.site.register(Piste, MapAdmin)
 admin.site.register(SkiArea, MapAdmin)
 admin.site.register(SkiAreaNetwork)
