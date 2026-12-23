@@ -5,12 +5,14 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 import pytz
+import requests
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, F, Sum
 from django.db.models.functions import Round
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
+from django.utils.log import log_response
 from django.views.decorators.http import require_http_methods
 
 from core.premium import is_premium_user
@@ -432,12 +434,14 @@ def update_strava_description_api(request, activity_id):
 
         # Import and use the activity parser to update description
         from ..activity_parser import ActivityParser
-        from ..strava_interface import StravaWritePermissionError
+        from ..strava_interface import DESCRIPTION_BUTTON_TIMEOUT, StravaWritePermissionError
+        from ..strava_quota import is_rate_limited
 
         parser = ActivityParser()
 
+        failed = "Failed to update Strava description. Check logs for details."
         try:
-            success = parser.update_strava_description(activity)
+            success = parser.update_strava_description(activity, timeout=DESCRIPTION_BUTTON_TIMEOUT)
         except StravaWritePermissionError:
             return JsonResponse(
                 {
@@ -449,13 +453,26 @@ def update_strava_description_api(request, activity_id):
                 },
                 status=403,
             )
+        except Exception as e:
+            # Strava's message is neither logged nor shown: it can quote the request
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            what = f"Strava description update of activity {activity_id}: {type(e).__name__}, status {status}"
+            if is_rate_limited(e):
+                logger.warning(what)
+                return JsonResponse({"error": "Strava is busy, please try again later"}, status=429)
+            response = JsonResponse({"error": failed}, status=500)
+            # Instead of Django's own ERROR line for a 500, which mails the owner also when Strava is down.
+            # No traceback: its last line quotes the message, and a rejected model holds the user's Strava text.
+            level = "warning" if isinstance(e, requests.RequestException) else "error"
+            log_response(what, response=response, request=request, logger=logger, level=level)
+            return response
 
         if success:
             activity.strava_description_updated = True
             activity.save(update_fields=["strava_description_updated"])
             return JsonResponse({"success": True, "message": "Strava description updated successfully"})
         else:
-            return JsonResponse({"error": "Failed to update Strava description. Check logs for details."}, status=500)
+            return JsonResponse({"error": failed}, status=500)
 
     except Activity.DoesNotExist:
         return JsonResponse({"error": "Activity not found"}, status=404)
