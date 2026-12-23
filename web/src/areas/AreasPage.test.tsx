@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { Area } from "../api/areas";
+import type { Area, Totals } from "../api/areas";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
 import { AreasPage } from "./AreasPage";
@@ -29,17 +29,27 @@ function held() {
 }
 const planLimit = () => Response.json({ error: { code: "plan_limit", message: "", fields: [] } }, { status: 403 });
 
-/** `answer` gets the season asked for, "" for all time. */
+const figures = (ridden: number, all: number) => ({ ridden, total: all });
+const totalsOf = (change: Partial<Totals> = {}): Totals => ({ lifts: figures(0, 0), pistes: figures(0, 0), passes: [], ...change });
+const pass = (name: string, area_ids: number[], lifts = figures(1, 4), pistes = figures(2, 8)) => ({ name, area_ids, lifts, pistes });
+
+/** `answer` gets the season asked for, "" for all time; so does `totals`, the answer of the totals. */
 function show(
   answer: (season: string) => Response | Promise<Response>,
   path: string | { pathname: string; search?: string; state?: unknown }[] = "/areas",
   index = 0,
+  totals: (season: string) => Response | Promise<Response> = () => Response.json(totalsOf()),
 ) {
   const asked: string[] = [];
+  const askedTotals: string[] = [];
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname, searchParams } = new URL(request.url);
     if (pathname === "/api/v1/me") return Response.json(me);
     const season = searchParams.get("season") ?? "";
+    if (pathname === "/api/v1/areas/totals") {
+      askedTotals.push(season);
+      return totals(season);
+    }
     asked.push(season);
     return answer(season);
   });
@@ -53,13 +63,18 @@ function show(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { asked, router, client };
+  return { asked, askedTotals, router, client };
 }
 
 const list = (...areas: Area[]) => () => Response.json(areas);
 const names = () => [...document.querySelectorAll("li a > span:first-child > span:first-child > span:first-child")].map((e) => e.textContent);
 const rowOf = async (name: string) => (await screen.findByText(name)).closest("a") as HTMLAnchorElement;
-const headings = () => screen.queryAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+/** The headings of the groups of rows */
+const headings = () =>
+  screen
+    .queryAllByRole("heading", { level: 2 })
+    .filter((heading) => heading.nextElementSibling?.querySelector("li a"))
+    .map((heading) => heading.textContent);
 const order = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("areas.order") });
 const pressed = () => screen.queryAllByRole("button", { pressed: true }).map((button) => button.textContent);
 
@@ -380,4 +395,210 @@ test.each([400, 404, 403])("a %i says that something went wrong, not something a
   failing = false;
   fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   expect(await rowOf("Fictive Peak")).toBeDefined();
+});
+
+const ROWS = [area(1, "Able"), area(2, "Bravo"), area(3, "Charlie", unridden)];
+const PASSES = [pass("Fictive Pass", [1, 3]), pass("Nowhere Pass", [], figures(0, 0), figures(0, 0)), pass("Other Pass", [2])];
+const TOTALS = totalsOf({ lifts: figures(2, 9), pistes: figures(3, 1210), passes: PASSES });
+const whole = () => Response.json(TOTALS);
+const sentence = () => document.querySelector("[data-totals]")?.textContent;
+const card = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) }) as HTMLButtonElement;
+const cards = () => [...document.querySelectorAll("button[aria-pressed]")].slice(2).map((e) => e.querySelector("span span")!.textContent);
+const status = () => document.querySelector("[data-count]")!.textContent;
+
+test("above the list: what is ridden altogether, and a card per pass with a covered area", async () => {
+  show(list(...ROWS), "/areas", 0, whole);
+  await rowOf("Able");
+  expect(sentence()).toBe("2 lifts and 3 pistes riddenAll time · of 9 lifts and 1210 pistes in your areas");
+  expect(cards()).toEqual(["Fictive Pass", "Other Pass"]);
+  expect(card("Fictive Pass").textContent).toBe("Fictive Pass1 of 4 lifts · 2 of 8 pistesShow its areas only");
+  expect(parseFloat(card("Fictive Pass").querySelector<HTMLElement>("[data-bar] > span")!.style.width)).toBeCloseTo(25, 2);
+  expect(pressed()).toEqual([t("areas.allTime")]);
+});
+
+test.each([
+  [figures(1, 1), figures(1, 1), "1 lift and 1 piste ridden", "of 1 lift and 1 piste"],
+  [figures(0, 2), figures(0, 0), "0 lifts ridden", "of 2 lifts"],
+  [figures(0, 0), figures(2, 2), "2 pistes ridden", "of 2 pistes"],
+])("the totals of %o lifts and %o pistes", async (lifts, pistes, said, of) => {
+  show(list(...ROWS), "/areas", 0, () => Response.json(totalsOf({ lifts, pistes })));
+  await rowOf("Able");
+  expect(sentence()).toBe(`${said}All time · ${of} in your areas`);
+});
+
+test("with nothing mapped there are no totals, and without a pass no cards", async () => {
+  show(list(...ROWS));
+  await rowOf("Able");
+  expect(sentence()).toBeUndefined();
+  expect(screen.queryByText(t("passes.title"))).toBeNull();
+});
+
+test("a pass card says when all is ridden, and when nothing is mapped", async () => {
+  const passes = [pass("Done", [1], figures(2, 2), figures(3, 3)), pass("Empty", [2], figures(0, 0), figures(0, 0))];
+  show(list(...ROWS), "/areas", 0, () => Response.json(totalsOf({ passes })));
+  await rowOf("Able");
+  expect(card("Done").textContent).toContain(t("areas.allRidden"));
+  expect(card("Empty").textContent).toContain(t("areas.nothingMapped"));
+  expect(card("Empty").querySelector("[data-bar]")).toBeNull();
+});
+
+test("a tap on a pass shows only its areas, in their groups; a second shows all", async () => {
+  const { router } = show(list(...ROWS), "/areas?sort=name", 0, whole);
+  await rowOf("Able");
+  fireEvent.click(card("Fictive Pass"));
+  await vi.waitFor(() => expect(names()).toEqual(["Able", "Charlie"]));
+  expect(headings()).toEqual([t("areas.visited"), t("areas.onPass")]);
+  expect(router.state.location.search).toBe("?sort=name&pass=Fictive+Pass");
+  expect(router.state.historyAction).toBe("REPLACE");
+  expect(card("Fictive Pass").getAttribute("aria-pressed")).toBe("true");
+  expect(card("Other Pass").getAttribute("aria-pressed")).toBe("false");
+  // The totals are still those of all areas
+  expect(sentence()).toContain("2 lifts and 3 pistes ridden");
+  expect(status()).toBe("2 areas on Fictive Pass, all time");
+  fireEvent.change(order(), { target: { value: "recent" } });
+  expect(status()).toBe("2 areas on Fictive Pass, all time");
+  fireEvent.click(card("Other Pass"));
+  await vi.waitFor(() => expect(names()).toEqual(["Bravo"]));
+  expect(status()).toBe("1 area on Other Pass, all time");
+  fireEvent.click(card("Other Pass"));
+  await vi.waitFor(() => expect(names()).toHaveLength(3));
+  expect(router.state.location.search).toBe("");
+  expect(status()).toBe("3 areas, all time");
+});
+
+test.each([
+  ["?pass=Fictive+Pass", ""],
+  ["?season=this&pass=Fictive+Pass", "2025-2026"],
+])("%s opens filtered, says nothing, and asks for the totals of its period only", async (search, period) => {
+  const { askedTotals } = show(list(...ROWS), `/areas${search}`, 0, whole);
+  await rowOf("Able");
+  expect(askedTotals).toEqual([period]);
+  expect(names()).toEqual(["Able", "Charlie"]);
+  expect(card("Fictive Pass").getAttribute("aria-pressed")).toBe("true");
+  expect(status()).toBe("");
+});
+
+test.each(["Unknown", "Nowhere Pass", ""])("?pass=%s shows all", async (name) => {
+  show(list(...ROWS), `/areas?pass=${name}`, 0, whole);
+  await rowOf("Able");
+  expect(names()).toHaveLength(3);
+  expect(pressed()).toEqual([t("areas.allTime")]);
+});
+
+test("passes of the same name are chosen together", async () => {
+  const passes = [pass("Twin", [1]), pass("Twin", [2])];
+  show(list(...ROWS), "/areas?pass=Twin", 0, () => Response.json(totalsOf({ passes })));
+  await rowOf("Able");
+  expect(names()).toEqual(["Able", "Bravo"]);
+  expect(document.querySelectorAll("button[aria-pressed=true]")).toHaveLength(3);
+});
+
+const seasonTotals = totalsOf({ lifts: figures(1, 4), passes: [pass("Season Pass", [2])] });
+const byPeriod = (season: string) => Response.json(season ? seasonTotals : TOTALS);
+
+test("under this season the totals, the cards and the announcement are of the season", async () => {
+  const { askedTotals } = show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, byPeriod);
+  await rowOf("Able");
+  // Only the shown period is asked for
+  expect(askedTotals).toEqual([""]);
+  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  await vi.waitFor(() => expect(sentence()).toBe("1 lift riddenThis season · of 4 lifts in your areas"));
+  expect(askedTotals).toEqual(["", "2025-2026"]);
+  // The season has no such pass: all are shown, and said so
+  expect(names()).toHaveLength(3);
+  expect(cards()).toEqual(["Season Pass"]);
+  await vi.waitFor(() => expect(status()).toBe("3 areas this season"));
+  fireEvent.click(card("Season Pass"));
+  await vi.waitFor(() => expect(status()).toBe("1 area on Season Pass this season"));
+});
+
+test("the rows of a period come only with its totals", async () => {
+  const { promise, release } = held();
+  show((season) => Response.json([area(1, season ? "Season row" : "All row")]), "/areas", 0, (season) => (season ? promise : whole()));
+  await rowOf("All row");
+  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  // The season's rows are there, its totals aren't: all time stays, under its own name
+  expect(names()).toEqual(["All row"]);
+  expect(sentence()).toContain("All time ·");
+  expect(status()).toBe("");
+  release(byPeriod("2025-2026"));
+  await rowOf("Season row");
+  expect(sentence()).toContain("This season ·");
+  expect(status()).toBe("1 area this season");
+});
+
+test("on a load the list waits for the totals", async () => {
+  const { promise, release } = held();
+  const { asked } = show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, () => promise);
+  await vi.waitFor(() => expect(asked).toEqual([""]));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(names()).toEqual([]);
+  expect(screen.getByText(t("app.loading"))).toBeDefined();
+  release(whole());
+  await rowOf("Able");
+  expect(names()).toEqual(["Able", "Charlie"]);
+});
+
+test("totals that fail leave the list, and can be asked for again", async () => {
+  let failing = true;
+  const { promise, release } = held();
+  let retried = false;
+  show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, () => (failing ? Response.json({}, { status: 400 }) : ((retried = true), promise)));
+  await rowOf("Able");
+  expect(names()).toHaveLength(3);
+  expect(screen.getByRole("alert").textContent).toContain(t("totals.failed"));
+  expect(sentence()).toBeUndefined();
+  failing = false;
+  fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
+  await vi.waitFor(() => expect(retried).toBe(true));
+  // The list stays while the totals load
+  expect(names()).toHaveLength(3);
+  expect(screen.getByText(t("app.loading"))).toBeDefined();
+  release(whole());
+  await vi.waitFor(() => expect(names()).toEqual(["Able", "Charlie"]));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("totals that can't be refreshed say so under the old ones", async () => {
+  let failing = false;
+  const { client } = show(list(...ROWS), "/areas", 0, () => (failing ? Response.json({}, { status: 400 }) : whole()));
+  await rowOf("Able");
+  expect(screen.queryByText(t("totals.stale"))).toBeNull();
+  failing = true;
+  await act(() => client.refetchQueries());
+  expect(await screen.findByText(t("totals.stale"))).toBeDefined();
+  expect(sentence()).toContain("2 lifts and 3 pistes ridden");
+  expect(cards()).toHaveLength(2);
+  failing = false;
+  fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
+  await vi.waitFor(() => expect(screen.queryByText(t("totals.stale"))).toBeNull());
+});
+
+test("a list that fails shows no totals", async () => {
+  show(() => Response.json({}, { status: 400 }), "/areas", 0, whole);
+  await screen.findByRole("alert");
+  expect(sentence()).toBeUndefined();
+  expect(screen.queryByText(t("passes.title"))).toBeNull();
+});
+
+test("a plan without all time gets the totals of the season", async () => {
+  const { askedTotals } = show(
+    (season) => (season ? Response.json(ROWS) : planLimit()),
+    "/areas",
+    0,
+    (season) => (season ? Response.json(seasonTotals) : planLimit()),
+  );
+  await rowOf("Able");
+  expect(sentence()).toContain("This season ·");
+  expect(askedTotals).toContain("2025-2026");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("under the cards one group of rows has a heading, so that it isn't taken for a card", async () => {
+  show(list(area(1, "Able"), area(2, "Bravo")), "/areas", 0, () => Response.json(totalsOf({ passes: [pass("Fictive Pass", [1])] })));
+  await rowOf("Able");
+  expect(headings()).toEqual([t("areas.yours")]);
+  fireEvent.click(card("Fictive Pass"));
+  await vi.waitFor(() => expect(headings()).toEqual([t("areas.onThisPass")]));
 });

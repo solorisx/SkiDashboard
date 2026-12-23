@@ -2,17 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 
-import { allAreasQuery, type Area, seasonAreasQuery } from "../api/areas";
+import { allAreasQuery, allTotalsQuery, type Area, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
 import { meQuery } from "../api/me";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
 import { SeasonSwitch } from "./SeasonSwitch";
+import { AllRidden, Bar, ridden, share, total, Totals } from "./Totals";
 
-const ridden = ({ lifts, pistes }: Area) => lifts.ridden + pistes.ridden;
-const total = ({ lifts, pistes }: Area) => lifts.total + pistes.total;
-/** Areas with nothing mapped come after those with nothing ridden. */
-const share = (area: Area) => (total(area) ? ridden(area) / total(area) : -1);
 const byName = (a: Area, b: Area) => a.name.localeCompare(b.name, "en") || a.id - b.id;
 
 const ORDERS = {
@@ -29,15 +26,6 @@ const isOrder = (value: string | null): value is Order => value !== null && Obje
 
 const countries = new Intl.DisplayNames(["en"], { type: "region" });
 const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? countries.of(code) : null);
-
-/** Filled is ridden, empty is left. The sentence above says the same. */
-function Bar({ area }: { area: Area }) {
-  return (
-    <span aria-hidden="true" data-bar className="mt-2 block h-2.5 overflow-hidden rounded-full border border-text-faint">
-      {ridden(area) > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${share(area) * 100}%` }} />}
-    </span>
-  );
-}
 
 function Row({ area, unvisited, search }: { area: Area; unvisited: string; search: string }) {
   const country = countryName(area.country);
@@ -57,16 +45,12 @@ function Row({ area, unvisited, search }: { area: Area; unvisited: string; searc
             <span className="block text-lg leading-tight font-bold">{area.name}</span>
             {country && <span className="block text-xs text-text-muted">{country}</span>}
           </span>
-          {total(area) > 0 && ridden(area) === total(area) && (
-            <span className="shrink-0 rounded-sm bg-text-primary px-1.5 py-1 text-xs leading-none font-bold text-bg-card">
-              {t("areas.allRidden")}
-            </span>
-          )}
+          <AllRidden of={area} />
         </span>
         {total(area) ? (
           <>
             <span className="block pt-2 text-sm font-semibold tabular-nums">{lines.join(" · ")}</span>
-            <Bar area={area} />
+            <Bar of={area} />
           </>
         ) : (
           <span className="block pt-2 text-sm text-text-muted">{t("areas.nothingMapped")}</span>
@@ -93,8 +77,11 @@ function Group({ title, areas, search, unvisited = "" }: { title: string; areas:
 /** A line ridden from a day next door counts as a visit: the area is not one that is still to visit. */
 const isVisited = (area: Area) => area.last_visit !== null || ridden(area) > 0;
 
-/** Visited areas first, then those a pass covers. One group alone has no heading, so its rows say what they are. */
-function List({ areas, order, thisSeason }: { areas: Area[]; order: Order; thisSeason: boolean }) {
+/**
+ * Visited areas first, then those a pass covers. One group alone has no heading of its own, so its rows say what they
+ * are; `alone` is its heading where something else stands above it.
+ */
+function List({ areas, order, thisSeason, alone }: { areas: Area[]; order: Order; thisSeason: boolean; alone: string }) {
   const sorted = areas.toSorted(ORDERS[order].compare);
   const visited = sorted.filter(isVisited);
   const rest = sorted.filter((area) => !isVisited(area));
@@ -103,10 +90,10 @@ function List({ areas, order, thisSeason }: { areas: Area[]; order: Order; thisS
   const search = thisSeason ? "?season=this" : "";
   return (
     <>
-      {visited.length > 0 && <Group title={both ? t("areas.visited") : ""} areas={visited} search={search} />}
+      {visited.length > 0 && <Group title={both ? t("areas.visited") : alone} areas={visited} search={search} />}
       {rest.length > 0 && (
         <Group
-          title={both ? t(thisSeason ? "areas.onPassSeason" : "areas.onPass") : ""}
+          title={both ? t(thisSeason ? "areas.onPassSeason" : "areas.onPass") : alone}
           areas={rest}
           search={search}
           unvisited={both ? "" : t(thisSeason ? "areas.notVisitedSeason" : "areas.notVisited")}
@@ -116,18 +103,25 @@ function List({ areas, order, thisSeason }: { areas: Area[]; order: Order; thisS
   );
 }
 
+/** The choice of season and pass an announcement belongs to. */
+const choiceKey = (thisSeason: boolean, pass: string | null) => `${thisSeason}|${pass ?? ""}`;
+
 export function AreasPage() {
   const [params, setParams] = useSearchParams();
   const sort = params.get("sort");
   const order: Order = isOrder(sort) ? sort : "recent";
   const asked = params.get("season") === "this";
+  const pass = params.get("pass");
   const current = useQuery(meQuery).data?.current_season;
   const all = useQuery(allAreasQuery);
   const limited = all.data === null;
   const thisSeason = asked || limited;
-  const season = useQuery({ ...seasonAreasQuery(current ?? ""), enabled: thisSeason && current !== undefined });
-  // The period a switch asked for. The address follows a render later: until then nothing is announced
-  const [switchedTo, setSwitchedTo] = useState<boolean>();
+  const forSeason = thisSeason && current !== undefined;
+  const season = useQuery({ ...seasonAreasQuery(current ?? ""), enabled: forSeason });
+  const allTotals = useQuery({ ...allTotalsQuery, enabled: !thisSeason });
+  const seasonTotals = useQuery({ ...seasonTotalsQuery(current ?? ""), enabled: forSeason });
+  // What the last choice on this page asked for. The address follows a render later: until then nothing is announced
+  const [wanted, setWanted] = useState<string>();
 
   // A switch marks the entry it replaces. A load, reload, Back or Forward is no replacement, whatever the entry holds
   const location = useLocation();
@@ -143,23 +137,44 @@ export function AreasPage() {
         else next.delete(name);
         return next;
       },
-      // A change of the order keeps the mark of the switch before it, unless the entry was left and come back to
+      // Another choice keeps the mark of the switch before it, unless the entry was left and come back to
       { replace: true, preventScrollReset: true, state: name === "season" ? { switched: true } : replaced ? location.state : null },
     );
 
+  // The rows and totals of a period come as one: neither moves the other, and both are of the same period
   const chosen = thisSeason ? season : all;
-  // The other period's rows stand in only right after a switch, while the chosen one loads for the first time
-  const borrowed = justSwitched && !chosen.isFetched ? (thisSeason ? all : season).data : undefined;
-  const areas = chosen.data ?? borrowed;
+  const chosenTotals = thisSeason ? seasonTotals : allTotals;
+  const ready = Boolean(chosen.data) && chosenTotals.isFetched;
+  // The other period's stand in only right after a switch, while the chosen one loads for the first time
+  const loading = !chosen.isFetched || (Boolean(chosen.data) && !chosenTotals.isFetched);
+  const other = thisSeason ? all : season;
+  const borrow = !ready && justSwitched && loading && Boolean(other.data) && (thisSeason ? allTotals : seasonTotals).isFetched;
+  const shownSeason = borrow ? !thisSeason : thisSeason;
+  const areas = borrow ? other.data : ready ? chosen.data : undefined;
+  const totals = shownSeason ? seasonTotals : allTotals;
+  // A pass whose network has no covered area has nothing to show
+  const passes = totals.data?.passes.filter((found) => found.area_ids.length > 0) ?? [];
+  // An unknown name, or one of another period, shows all
+  const chosenPass = passes.some((found) => found.name === pass) ? pass : null;
+  const onPass = new Set(passes.filter((found) => found.name === chosenPass).flatMap((found) => found.area_ids));
+  const shown = chosenPass === null ? areas : areas?.filter((area) => onPass.has(area.id));
+
+  let count = "";
+  if (ready && shown && wanted === choiceKey(thisSeason, pass)) {
+    count =
+      chosenPass === null
+        ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", shown.length)
+        : tn(thisSeason ? "areas.countPassSeason" : "areas.countPass", shown.length, { pass: chosenPass });
+  }
   return (
     <Page>
       <Heading title={t("areas.title")} className="text-2xl font-bold">
         {t("areas.title")}
       </Heading>
       <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
-      {/* Says what a switch of the season brought, to screen readers only */}
+      {/* Says what a choice of the season or a pass brought, to screen readers only */}
       <output data-count className="sr-only">
-        {switchedTo === thisSeason && chosen.data ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", chosen.data.length) : ""}
+        {count}
       </output>
       {/* Nothing until the plan is known: the switch would come and go */}
       {!all.isFetched ? (
@@ -171,12 +186,12 @@ export function AreasPage() {
               <SeasonSwitch
                 thisSeason={asked}
                 onChange={(value) => {
-                  setSwitchedTo(value);
+                  setWanted(choiceKey(value, pass));
                   choose("season", value ? "this" : "");
                 }}
               />
             )}
-            <label className="flex items-center gap-2 text-sm text-text-muted">
+            <label className="flex max-w-full flex-wrap items-center gap-2 text-sm text-text-muted">
               {t("areas.order")}
               <select
                 value={order}
@@ -192,18 +207,39 @@ export function AreasPage() {
             </label>
           </div>
           {/* A failed refetch leaves the list that is there */}
-          {areas ? (
+          {areas && shown ? (
             areas.length ? (
-              <List areas={areas} order={order} thisSeason={thisSeason} />
+              <>
+                <Totals
+                  totals={totals.data}
+                  passes={passes}
+                  chosen={chosenPass}
+                  thisSeason={shownSeason}
+                  failed={totals.isError}
+                  fetching={totals.isFetching}
+                  retry={() => void totals.refetch()}
+                  choose={(name) => {
+                    setWanted(choiceKey(thisSeason, name));
+                    choose("pass", name ?? "");
+                  }}
+                />
+                <List
+                  areas={shown}
+                  order={order}
+                  thisSeason={shownSeason}
+                  // Under the cards of the passes the rows would look like one more of them
+                  alone={passes.length ? t(chosenPass === null ? "areas.yours" : "areas.onThisPass") : ""}
+                />
+              </>
             ) : (
               <div className="pt-4">
-                <p>{t(thisSeason ? "areas.emptySeason" : "areas.empty")}</p>
+                <p>{t(shownSeason ? "areas.emptySeason" : "areas.empty")}</p>
                 <a className={link} href="/activities/">
                   {t("days.import")}
                 </a>
               </div>
             )
-          ) : chosen.isError ? (
+          ) : chosen.isError && !chosen.data ? (
             <Failed error={chosen.error} texts={{}} retry={() => void chosen.refetch()} />
           ) : (
             <Loading />
