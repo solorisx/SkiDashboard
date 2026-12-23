@@ -31,6 +31,9 @@ LAPS_PER_PAGE = 200
 TOKEN_REFRESH_MARGIN = timedelta(minutes=30)
 # The token row is locked while it is refreshed, and stravalib sets no timeout of its own
 TOKEN_REFRESH_TIMEOUT = (3, 10)  # seconds to connect (per address) and to wait for data
+# (connect, read) per call of a description update. gunicorn kills the button's request after 30 s.
+DESCRIPTION_TASK_TIMEOUT = (3, 30)
+DESCRIPTION_BUTTON_TIMEOUT = (3, 5)
 
 
 class _TokenRefreshSession(requests.Session):
@@ -38,6 +41,18 @@ class _TokenRefreshSession(requests.Session):
 
     def request(self, *args, **kwargs):
         kwargs.setdefault("timeout", TOKEN_REFRESH_TIMEOUT)
+        return super().request(*args, **kwargs)
+
+
+class _TimeoutSession(requests.Session):
+    """A session whose requests give up after ``timeout``."""
+
+    def __init__(self, timeout):
+        super().__init__()
+        self.timeout = timeout
+
+    def request(self, *args, **kwargs):
+        kwargs.setdefault("timeout", self.timeout)
         return super().request(*args, **kwargs)
 
 
@@ -152,9 +167,9 @@ def load_activities(User, before=None, after=None):
     return activities
 
 
-def load_activity(User, activity_id):
+def load_activity(User, activity_id, timeout=None):
     access_token = get_access_token(User)
-    client = _client(access_token)
+    client = _client(access_token, requests_session=_TimeoutSession(timeout) if timeout else None)
     activity = client.get_activity(activity_id)
     return activity
 
@@ -179,22 +194,20 @@ class StravaWritePermissionError(Exception):
     pass
 
 
-def update_activity_description(user, activity_id, description):
+def update_activity_description(user, activity_id, description, timeout=DESCRIPTION_TASK_TIMEOUT):
     """
     Updates the description of a Strava activity.
     Requires 'activity:write' scope.
-    Raises StravaWritePermissionError if the token lacks write permission.
+    Raises StravaWritePermissionError if the token lacks write permission; other errors are let through.
     """
+    access_token = get_access_token(user)
+    client = _client(access_token, requests_session=_TimeoutSession(timeout))
     try:
-        access_token = get_access_token(user)
-        client = _client(access_token)
         client.update_activity(activity_id, description=description)
-        logger.info(f"Updated Strava activity {activity_id} description for user {user.id}")
-        return True
     except Exception as e:
         error_str = str(e)
         if "activity:write_permission" in error_str and "missing" in error_str:
-            logger.error(f"Failed to update Strava activity {activity_id} description: {e}")
-            raise StravaWritePermissionError(error_str)
-        logger.error(f"Failed to update Strava activity {activity_id} description: {e}", exc_info=True, stack_info=True)
-        return False
+            raise StravaWritePermissionError(error_str) from None
+        raise
+    logger.info(f"Updated Strava activity {activity_id} description for user {user.id}")
+    return True

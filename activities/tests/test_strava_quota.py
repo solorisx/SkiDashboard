@@ -307,6 +307,8 @@ class TaskBackstopTests(QuotaTestMixin, TestCase):
         for patch in patches.values():
             self.addCleanup(patch.stop)
         self.api["load_activity"].return_value = SimpleNamespace(type="AlpineSki")
+        # A task of a deleted user ends before it could defer
+        User.objects.create_user(id=1, username="one", password="x")
         self.holder = User.objects.create_user(id=BACKSTOP_USER_ID, username="holder", password="x")
         make_activity(self.holder, timezone.now(), 3)
 
@@ -404,6 +406,10 @@ class TaskBackstopTests(QuotaTestMixin, TestCase):
 
 
 class DrainTests(QuotaTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        User.objects.create_user(id=1, username="one", password="x")
+
     def run_drain(self, ids, update=False, existing=(), delay_side_effect=None):
         with (
             mock.patch("activities.tasks.sync_strava_activity_task.delay", side_effect=delay_side_effect) as delay,

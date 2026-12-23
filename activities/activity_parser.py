@@ -57,6 +57,7 @@ from .strava_interface import (
     load_activity_streams,
     update_activity_description,
     StravaWritePermissionError,
+    DESCRIPTION_TASK_TIMEOUT,
 )
 
 # Get an instance of a logger
@@ -1948,10 +1949,15 @@ class ActivityParser:
         logger.info(f"Generated Strava description for activity {activity_instance.id}")
         return final_description
 
-    def update_strava_description(self, activity_instance: Activity) -> bool:
+    def update_strava_description(
+        self, activity_instance: Activity, timeout: Tuple[int, int] = DESCRIPTION_TASK_TIMEOUT
+    ) -> bool:
         """
         Update the Strava activity description with lift ride information.
         Only updates if user has opted in for Strava write access.
+
+        Returns False without opt-in or profile, and True once Strava holds the text, also if it already did.
+        Errors of Strava are let through: the caller decides whether to try again.
         """
         self.profiler.start_operation("update_strava_description")
 
@@ -1960,21 +1966,22 @@ class ActivityParser:
             profile = UserProfile.objects.get(user=activity_instance.user)
             if not profile.opt_in_strava_write:
                 logger.debug(f"User {activity_instance.user_id} has not opted in for Strava write access")
-                self.profiler.end_operation("update_strava_description")
                 return False
 
             # Load the current activity from Strava to get existing description
-            strava_activity = load_activity(activity_instance.user, activity_instance.strava_id)
+            strava_activity = load_activity(activity_instance.user, activity_instance.strava_id, timeout=timeout)
             existing_description = strava_activity.description or ""
 
             # Generate new description
             new_description = self.generate_strava_description(activity_instance, existing_description)
 
-            # Update on Strava
-            success = update_activity_description(activity_instance.user, activity_instance.strava_id, new_description)
+            # An earlier try may have saved it although its answer got lost
+            if new_description == existing_description:
+                return True
 
-            self.profiler.end_operation("update_strava_description")
-            return success
+            return update_activity_description(
+                activity_instance.user, activity_instance.strava_id, new_description, timeout=timeout
+            )
 
         except StravaWritePermissionError:
             # Token lacks activity:write — reset user to read-only and propagate
@@ -1984,16 +1991,12 @@ class ActivityParser:
                 f"Reset opt_in_strava_write=False for user {activity_instance.user_id}: "
                 "Strava token is missing activity:write_permission"
             )
-            self.profiler.end_operation("update_strava_description")
             raise
         except UserProfile.DoesNotExist:
             logger.warning(f"No profile found for user {activity_instance.user_id}")
-            self.profiler.end_operation("update_strava_description")
             return False
-        except Exception as e:
-            logger.error(f"Error updating Strava description for activity {activity_instance.id}: {e}", exc_info=True)
+        finally:
             self.profiler.end_operation("update_strava_description")
-            return False
 
     def send_activity_summary_email(self, activity_instance: Activity) -> bool:
         """

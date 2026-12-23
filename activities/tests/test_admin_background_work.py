@@ -2,6 +2,7 @@ from datetime import timedelta
 from io import StringIO
 from unittest import mock
 
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.management import call_command
@@ -211,6 +212,9 @@ class UpdateStravaDescriptionTaskTests(TestCase):
     def setUp(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")
         self.activity = make_activity(user, timezone.now(), 9100)
+        account = SocialAccount.objects.create(user=user, provider="strava", uid="1")
+        app = SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
+        SocialToken.objects.create(app=app, account=account, token="t", expires_at=timezone.now() + timedelta(days=1))
 
     def _run(self, **kwargs):
         with mock.patch("activities.activity_parser.ActivityParser.update_strava_description", **kwargs) as strava:
@@ -222,8 +226,8 @@ class UpdateStravaDescriptionTaskTests(TestCase):
     def test_updated(self):
         self.assertIn("updated", self._run(return_value=True))
 
-    def test_skipped_or_failed(self):
-        self.assertIn("skipped or failed", self._run(return_value=False))
+    def test_skipped(self):
+        self.assertIn("skipped", self._run(return_value=False))
 
     def test_missing_write_permission_logs_warning(self):
         out = self._run(side_effect=StravaWritePermissionError("no scope"))
