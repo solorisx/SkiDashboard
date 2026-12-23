@@ -74,7 +74,8 @@ def _unexpected(request, exc):
     if isinstance(exc, pydantic.ValidationError):
         # str(exc) contains the values, i.e. user data: log places and types only
         details = [(e["loc"], e["type"]) for e in exc.errors(include_input=False, include_url=False)]
-        logger.error("API response did not match its schema: %s %s", request.resolver_match.route, details)
+        route = request.resolver_match.route
+        logger.error("API response did not match its schema: %s %s", route, details, extra={"url_pattern": route})
     elif isinstance(exc, DatabaseError):
         # The message can quote row values: log the type, the SQL state and the frames only
         logger.error(
@@ -83,9 +84,11 @@ def _unexpected(request, exc):
             getattr(exc.__cause__, "sqlstate", None),
             request.resolver_match.route,
             "".join(traceback.format_tb(exc.__traceback__)),
+            extra={"url_pattern": request.resolver_match.route},
         )
     else:
-        logger.error("Unhandled API error: %s", request.resolver_match.route, exc_info=exc)
+        route = request.resolver_match.route
+        logger.error("Unhandled API error: %s", route, exc_info=exc, extra={"url_pattern": route})
     return error_response(500)
 
 
