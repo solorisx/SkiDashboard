@@ -28,3 +28,8 @@ def shown_device(name: str | None) -> str | None:
     if first.isalpha() and first.islower() and (not rest or re.fullmatch(NUMBER, rest)):
         return first.capitalize()
     return name
+
+
+def is_garmin(name: str | None) -> bool:
+    """Whether ``name`` is a Garmin device."""
+    return (shown_device(name) or "").partition(" ")[0] == "Garmin"

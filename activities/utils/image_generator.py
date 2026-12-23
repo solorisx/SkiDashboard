@@ -12,6 +12,7 @@ matplotlib.use("Agg")  # Use non-interactive backend
 import matplotlib.pyplot as plt
 from django.conf import settings
 from django.contrib.gis.geos import LineString
+from activities.devices import shown_device
 from osm.geodesy import line_length_m
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,15 @@ def hex_to_rgb(hex_color):
     """Convert hex color to RGB tuple."""
     hex_color = hex_color.lstrip("#")
     return tuple(int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
+
+
+def _cut_to_width(draw, text, font, max_width):
+    """``text``, or its start and "…" when it is wider than ``max_width`` pixels."""
+    if draw.textlength(text, font=font) <= max_width:
+        return text
+    while text and draw.textlength(f"{text}…", font=font) > max_width:
+        text = text[:-1]
+    return f"{text.rstrip()}…"
 
 
 def generate_activity_map(activity, size=(600, 600)):
@@ -264,9 +274,20 @@ def create_shareable_image(activity):
     local_time = activity.start_time.astimezone(activity_tz)
     date_str = local_time.strftime("%B %d, %Y")
 
-    draw.text(
-        (IMAGE_WIDTH // 2, y_offset), date_str, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font_small
-    )
+    # The recording device goes in the head, under the date, which moves up to make room
+    device = shown_device(activity.device_name)
+    date_y = y_offset - 14 if device else y_offset
+
+    draw.text((IMAGE_WIDTH // 2, date_y), date_str, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font_small)
+    if device:
+        font_device = get_font(32)
+        draw.text(
+            (IMAGE_WIDTH // 2, y_offset + 26),
+            _cut_to_width(draw, device, font_device, 960),
+            fill=hex_to_rgb(COLOR_TEXT_PRIMARY),
+            anchor="mt",
+            font=font_device,
+        )
     y_offset += 80
 
     # --- MINI MAP SECTION ---
@@ -565,6 +586,8 @@ def create_season_share_image(
     badges_by_rarity,
     total_badge_count,
     monthly_stats,
+    *,
+    from_garmin,
 ):
     """
     Create a shareable Instagram story (1080×1920 px) with a full season summary.
@@ -579,6 +602,7 @@ def create_season_share_image(
         badges_by_rarity: dict rarity → count
         total_badge_count: int
         monthly_stats:    list of {'month': 'Jan', 'descent': 12000}
+        from_garmin:      whether a day of the season was recorded with a Garmin device
 
     Returns:
         PIL Image (1080×1920 RGB)
@@ -645,8 +669,13 @@ def create_season_share_image(
     draw.text((CX, y), date_range, fill=MUTED2, anchor="mt", font=f_small)
     y += 44
 
-    # Thin divider
-    draw.line([(CX - 80, y), (CX + 80, y)], fill=ACCENT, width=2)
+    # Garmin's attribution for combined data, in place of the thin divider
+    if from_garmin:
+        draw.text(
+            (CX, y - 4), "Derived in part from Garmin device-sourced data.", fill=MUTED2, anchor="mt", font=f_body
+        )
+    else:
+        draw.line([(CX - 80, y), (CX + 80, y)], fill=ACCENT, width=2)
     y += 28
 
     # ─────────────────────────────────────────────────────────────────────
@@ -856,6 +885,8 @@ def generate_season_share_image_bytes(
     badges_by_rarity,
     total_badge_count,
     monthly_stats,
+    *,
+    from_garmin,
 ):
     """
     Generate season summary image and return as a BytesIO PNG.
@@ -871,6 +902,7 @@ def generate_season_share_image_bytes(
         badges_by_rarity=badges_by_rarity,
         total_badge_count=total_badge_count,
         monthly_stats=monthly_stats,
+        from_garmin=from_garmin,
     )
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
