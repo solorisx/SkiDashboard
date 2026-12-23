@@ -243,3 +243,11 @@ test("signs keep apart, and are placed again after a refit unless the user moved
   resized(360);
   expect(spots()).toEqual(after);
 });
+
+test("fits the day above the sheet, also after a refit", () => {
+  const { map, options } = draw();
+  const above = { padding: expect.objectContaining({ bottom: 56 }) };
+  expect((options as unknown as { fitBoundsOptions: unknown }).fitBoundsOptions).toEqual(expect.objectContaining(above));
+  resized(360);
+  expect(map.fitBounds).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(above));
+});

@@ -28,33 +28,43 @@ export function DayMap({ day, onFail }: { day: Day; onFail: (failed: boolean) =>
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(() => !canDraw());
   const [drawn, setDrawn] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
 
   // A day without anything to draw has no map, and nothing has failed
   const empty = Boolean(lines.data && isEmpty(lines.data));
-  const broken = !empty && (failed || (lines.isError && !lines.data) || (config.isError && !config.data));
-  const waiting = !empty && !broken && !drawn;
+  // A request that has failed stays failed until it brings data: a refetch, as on focus, would show the box again
+  const lost = [lines, config].some((query) => !query.data && query.errorUpdateCount > 0);
+  const broken = !empty && (failed || timedOut || lost);
+  // Until the data has been asked for, the day may turn out to have nothing to draw: nothing to say yet
+  const report = broken && (Boolean(lines.data) || lines.errorUpdateCount > 0 || timedOut);
+  const waiting = !empty && !drawn && !report;
 
   useEffect(() => {
     if (!failed) load().catch(() => setFailed(true));
   }, [failed]);
 
-  useEffect(() => onFail(broken), [broken, onFail]);
+  useEffect(() => onFail(report), [report, onFail]);
 
   // A script, a request or a worker that never answers would leave an empty box at the top of the page
   useEffect(() => {
     if (!waiting) return;
     let timer = 0;
-    // A hidden tab may be slowed down or not draw at all: the time starts over
+    // A hidden tab may be slowed down or not draw at all: the time starts over, also when it is shown again
     const wait = () => {
-      timer = window.setTimeout(() => (document.hidden ? wait() : setFailed(true)), WAIT_MS);
+      clearTimeout(timer);
+      timer = window.setTimeout(() => (document.hidden ? wait() : setTimedOut(true)), WAIT_MS);
     };
     wait();
-    return () => clearTimeout(timer);
+    document.addEventListener("visibilitychange", wait);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wait);
+    };
   }, [waiting]);
 
   useEffect(() => {
     const container = box.current;
-    if (failed || !lines.data || !config.data || !container) return;
+    if (broken || !lines.data || !config.data || !container) return;
     let remove: (() => void) | undefined;
     let left = false;
     load()
@@ -77,7 +87,7 @@ export function DayMap({ day, onFail }: { day: Day; onFail: (failed: boolean) =>
       left = true;
       remove?.();
     };
-  }, [day.runs, day.time_zone, lines.data, config.data, theme, failed]);
+  }, [day.runs, day.time_zone, lines.data, config.data, theme, broken]);
 
   if (empty || broken) return null;
   // The sheet below covers the last 20 px. On a small window the map gives way: the news stays on the first screen

@@ -1,4 +1,4 @@
-import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -59,6 +59,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
   vi.useRealTimers();
 });
 
@@ -114,7 +115,6 @@ test("without WebGL2 there is no box from the start", async () => {
   webgl(null);
   show();
   expect(box()).toBeNull();
-  expect(told()).toBe(true);
   await vi.waitFor(() => expect(told()).toBe(true));
   expect(drawMap).not.toHaveBeenCalled();
 });
@@ -127,6 +127,69 @@ test.each([
   show({ lines: nothing });
   await vi.waitFor(() => expect([box(), told()]).toEqual([null, false]));
   expect(drawMap).not.toHaveBeenCalled();
+  // Not even for a moment, before the data was there
+  expect(onFail).not.toHaveBeenCalledWith(true);
+});
+
+test("without WebGL2 the page is told also when the data never arrives", async () => {
+  vi.useFakeTimers();
+  webgl(null);
+  show({ hang: "/map" });
+  await wait(WAIT_MS - 100);
+  expect(told()).toBe(false);
+  await wait(200);
+  expect(told()).toBe(true);
+});
+
+/** The window is left and comes back: react-query asks again for what it has no data of */
+const refocus = async () => {
+  await act(async () => focusManager.setFocused(false));
+  await act(async () => focusManager.setFocused(true));
+};
+
+test.each(["/map", "/map-config"])("a failed %s request stays failed while it is asked again, until it answers", async (path) => {
+  const answers: ((response: Response) => void)[] = [];
+  let calls = 0;
+  const answer = path === "/map" ? full : config;
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname.endsWith(path)) {
+      if (!calls++) return Response.json({}, { status: 400 });
+      return new Promise<Response>((resolve) => answers.push(resolve));
+    }
+    return Response.json(pathname.endsWith("/map") ? full : pathname.endsWith("/map-config") ? config : { theme: "dark" });
+  });
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <DayMap day={day} onFail={onFail} />
+    </QueryClientProvider>,
+  );
+  await vi.waitFor(() => expect(told()).toBe(true));
+  onFail.mockReset();
+  await refocus();
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  expect(box()).toBeNull();
+  expect(onFail).not.toHaveBeenCalledWith(false);
+  await act(async () => answers[0]!(Response.json(answer)));
+  await vi.waitFor(() => expect([box() === null, told()]).toEqual([false, false]));
+});
+
+test("a tab shown again gets the full 15 s", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const turn = (to: boolean) => {
+    hidden.mockReturnValue(to);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  show();
+  await wait(1000);
+  turn(true);
+  await wait(WAIT_MS - 2000);
+  turn(false);
+  await wait(WAIT_MS - 100);
+  expect(told()).toBe(false);
+  await wait(200);
+  expect(told()).toBe(true);
 });
 
 test.each([

@@ -215,6 +215,16 @@ test("the list loads nothing of the map, and the map zooms by button and keyboar
   await expect.poll(deepest).toBeGreaterThan(second);
 });
 
+test("the map's credits are above the sheet and can be clicked", async ({ page }) => {
+  await openDay(page);
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  const credits = page.locator(".hero .maplibregl-ctrl-attrib");
+  await expect(credits).toHaveClass(/maplibregl-compact-show/);
+  // Fails if the sheet lies over the button
+  await page.getByLabel("Toggle map credits").click({ timeout: 5000 });
+  await expect(credits).not.toHaveClass(/maplibregl-compact-show/);
+});
+
 test("one finger on the map scrolls the page", async ({ page, context }, info) => {
   test.skip(info.project.name !== "phone", "touch only");
   await openDay(page);
