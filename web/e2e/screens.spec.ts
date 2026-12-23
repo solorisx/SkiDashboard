@@ -331,6 +331,8 @@ test.describe("navigation", () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     await more.press("Enter");
     await expect(page).toHaveURL(/\/app\/more$/);
+    // As above: the heading would take the focus from the link between the focus and the key
+    await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeFocused();
     await days.press("Enter");
     await expect(page).toHaveURL(/\/app\/?$/);
   });

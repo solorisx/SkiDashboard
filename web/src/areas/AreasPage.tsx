@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigationType, useSearchParams } from "react-router";
 
 import { allAreasQuery, type Area, seasonAreasQuery } from "../api/areas";
 import { meQuery } from "../api/me";
@@ -127,6 +127,11 @@ export function AreasPage() {
   // The period a switch asked for. The address follows a render later: until then nothing is announced
   const [switchedTo, setSwitchedTo] = useState<boolean>();
 
+  // A switch marks the entry it replaces. A load, reload, Back or Forward is no replacement, whatever the entry holds
+  const location = useLocation();
+  const replaced = useNavigationType() === "REPLACE";
+  const justSwitched = replaced && location.state?.switched === true;
+
   /** The choice goes into the address. Replaced, so that Back leaves the list instead of undoing each choice. */
   const choose = (name: string, value: string) =>
     setParams(
@@ -136,12 +141,14 @@ export function AreasPage() {
         else next.delete(name);
         return next;
       },
-      { replace: true, preventScrollReset: true },
+      // A change of the order keeps the mark of the switch before it, unless the entry was left and come back to
+      { replace: true, preventScrollReset: true, state: name === "season" ? { switched: true } : replaced ? location.state : null },
     );
 
   const chosen = thisSeason ? season : all;
-  // The other period's rows stay while the chosen one loads for the first time, not while it is tried again
-  const areas = chosen.data ?? (chosen.isFetched ? undefined : (thisSeason ? all : season).data);
+  // The other period's rows stand in only right after a switch, while the chosen one loads for the first time
+  const borrowed = justSwitched && !chosen.isFetched ? (thisSeason ? all : season).data : undefined;
+  const areas = chosen.data ?? borrowed;
   return (
     <Page>
       <Heading title={t("areas.title")} className="text-2xl font-bold">
