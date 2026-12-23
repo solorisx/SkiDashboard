@@ -212,7 +212,14 @@ def _other_sections(user):
         .defer("skiarea__geom", "skiarea__tags")
         .order_by("valid_from", "pk")
     )
-    uploads = UploadedFile.objects.filter(user=user).select_related("source").defer("data").order_by("created_on", "pk")
+    # Not the id notes (no data, never processed): they are no uploads
+    uploads = (
+        UploadedFile.objects.filter(user=user)
+        .exclude(compressed_bytes=0, processed_on=None)
+        .select_related("source")
+        .defer("data")
+        .order_by("created_on", "pk")
+    )
     return {
         "account": {"email": user.email, "date_joined": _time(user.date_joined)},
         "profile": _profile(user),

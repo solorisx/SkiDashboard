@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 
 import { type Day, dayQuery } from "../api/days";
 import { NotFoundPage } from "../app/NotFoundPage";
@@ -154,15 +154,9 @@ export function DayPage() {
 function DayView({ id }: { id: number }) {
   const query = useQuery(dayQuery(id));
   if (query.isPending) return <Loading />;
-  const back = (
-    <Link className={link} to="/">
-      {t("day.back")}
-    </Link>
-  );
   if (!query.data) {
     return (
       <Page>
-        {back}
         <Failed page error={query.error} retry={() => void query.refetch()} />
       </Page>
     );
@@ -174,7 +168,6 @@ function DayView({ id }: { id: number }) {
   const times = `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`;
   return (
     <Page>
-      {back}
       <p className="pb-1 text-text-muted">
         {[date, times, ...areas].join(" · ")}
       </p>

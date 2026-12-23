@@ -144,7 +144,7 @@ class Command(BaseCommand):
             self.write_stats(label, values, formatter)
 
     def write_per_upload(self):
-        rows = list(UploadedFile.objects.values_list("size_bytes", "compressed_bytes"))
+        rows = list(UploadedFile.objects.filter(compressed_bytes__gt=0).values_list("size_bytes", "compressed_bytes"))
         columns = list(zip(*rows)) if rows else [()] * 2
         self.write_header("PER UPLOAD", "value")
         self.write_stats("size_bytes", columns[0], format_bytes)

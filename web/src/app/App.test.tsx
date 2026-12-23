@@ -81,11 +81,22 @@ test("the address of a day opens its page", async () => {
 test("an unknown path shows the not-found page", async () => {
   show(200, me, "/nope");
   expect(await screen.findByRole("heading", { level: 1, name: t("app.notFound") })).toBeDefined();
+  expect(screen.getByRole("navigation", { name: t("nav.title") })).toBeDefined();
 });
 
-test("a 404 from the API links to the current app", async () => {
+test("the tabs lead between the list and More", async () => {
+  show(200, me);
+  fireEvent.click(await screen.findByRole("link", { name: t("nav.more") }));
+  const heading = await screen.findByRole("heading", { level: 1, name: t("nav.more") });
+  await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+  fireEvent.click(screen.getByRole("link", { name: t("nav.days") }));
+  expect(await screen.findByRole("heading", { level: 1, name: t("days.title") })).toBeDefined();
+});
+
+test("a 404 from the API links to the current app, without navigation", async () => {
   show(404, {});
   expect((await screen.findByRole("link")).getAttribute("href")).toBe("/home/");
+  expect(screen.queryByRole("navigation")).toBeNull();
 });
 
 test("other errors offer a retry", async () => {

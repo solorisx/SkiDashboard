@@ -13,19 +13,20 @@ from typing import Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
 from activities.activity_parser import process_track
 from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import (
-    USER_IMPORT_LOCK_NAMESPACE,
+    delete_failed_uploads,
     ensure_source,
     find_overlapping_activity,
     find_strava_import,
     is_ignored,
     lock_user_imports,
+    try_lock_user_imports,
 )
 
 from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, gunzip_capped, parse_activity_file
@@ -165,6 +166,8 @@ def _store_new(
             raise
         return known
 
+    # Earlier failures of the same file and Strava id are obsolete: a file that fails again is listed once
+    delete_failed_uploads(user=user, sha256=sha256, strava_id=upload.strava_id)
     if bulk is None:
         upload_id = upload.pk
         transaction.on_commit(lambda: _queue_import(upload_id), robust=True)
@@ -185,10 +188,7 @@ def _update_busy_note(user: User, filename: str, sha256: str, bulk: BulkDetails,
     """
     rows = UploadedFile.objects.filter(user=user, sha256=sha256, strava_id=bulk.strava_id)
     if status != BUSY:
-        notes = rows.filter(status=UploadedFile.Status.FAILED, error=MSG_BUSY)
-        # Skipped, never waited for: an account delete holds the note and waits for the user row we hold
-        notes = list(notes.select_for_update(skip_locked=True).values_list("pk", flat=True))
-        UploadedFile.objects.filter(pk__in=notes).delete()
+        delete_failed_uploads(user=user, sha256=sha256, strava_id=bulk.strava_id, error=MSG_BUSY)
     elif not rows.exists():
         UploadedFile.objects.create(
             user=user,
@@ -250,10 +250,8 @@ def _check_strava_id(user: User, strava_id: int) -> Optional[UploadResult]:
 def _link_to_activity(user: User, duplicate: UploadResult, strava_id: int) -> UploadResult:
     """Add the ``strava`` source to a known file's activity, unless an import is running."""
     # Never wait: an import holds this lock for minutes, and we hold the user row lock
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user.pk])
-        if not cursor.fetchone()[0]:
-            return UploadResult(BUSY, MSG_BUSY)
+    if not try_lock_user_imports(user.pk):
+        return UploadResult(BUSY, MSG_BUSY)
     # A reprocessing locks the activity row, which the insert of a source would wait for
     activity = Activity.objects.select_for_update(no_key=True, skip_locked=True).filter(pk=duplicate.activity.pk)
     activity = activity.first()

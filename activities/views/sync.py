@@ -18,7 +18,7 @@ from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
 from ..models import Activity, ActivitySource, IgnoredSource
 from ..reprocess import reprocess_provider
-from ..sources import restore_ignored
+from ..sources import ImportsRunning, restore_ignored
 from ..tasks import (
     scheduled_strava_sync,
     sync_strava_activity_task,
@@ -28,6 +28,8 @@ from ..tasks import (
 )
 
 logger = logging.getLogger(__name__)
+
+MSG_IMPORT_RUNNING = "An import is running. Try again shortly."
 
 # Where "Sync now" may send the user back to: a fixed map, never a URL from the request
 SYNC_RETURN_TO = {"home": "home", "activities": "activity_list", "strava": "strava-connection"}
@@ -162,7 +164,12 @@ def restore_deleted_activity(request, pk):
     """
     get_object_or_404(IgnoredSource, pk=pk, user=request.user)
     if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
-        if restore_ignored(request.user, pk) is None:
+        try:
+            ignored = restore_ignored(request.user, pk)
+        except ImportsRunning:
+            messages.warning(request, MSG_IMPORT_RUNNING)
+            return redirect("strava-connection")
+        if ignored is None:
             raise Http404("No such deleted activity")
         messages.success(request, "Import the archive or the file again to bring the day back.")
         return redirect("strava-connection")
@@ -190,12 +197,16 @@ def restore_deleted_activity(request, pk):
             "If it is no longer on Strava, import the archive or the file again.",
         )
 
-    with transaction.atomic():
-        ignored = restore_ignored(request.user, pk)
-        if ignored is None:
-            refund(limit)
-            raise Http404("No such deleted activity")
-        transaction.on_commit(lambda: queue_import(ignored))
+    try:
+        with transaction.atomic():
+            ignored = restore_ignored(request.user, pk)
+            if ignored is None:
+                refund(limit)
+                raise Http404("No such deleted activity")
+            transaction.on_commit(lambda: queue_import(ignored))
+    except ImportsRunning:
+        refund(limit)
+        messages.warning(request, MSG_IMPORT_RUNNING)
     return redirect("strava-connection")
 
 
