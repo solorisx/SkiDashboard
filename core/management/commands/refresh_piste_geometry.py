@@ -23,7 +23,7 @@ class Command(BaseCommand):
         marked = mark_outdated_pistes(pistes)
         self.stdout.write(f"{marked} piste(s) marked as outdated")
 
-        affected_ids = update_piste_segments(osm_id)
+        affected_ids = update_piste_segments(osm_id, build_missing=osm_id is not None)
         if affected_ids:
             recompute_activity_segments_task.delay(sorted(affected_ids))
         self.stdout.write(f"{len(affected_ids)} activity(ies) queued for recompute")
