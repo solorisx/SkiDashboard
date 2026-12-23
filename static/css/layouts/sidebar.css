@@ -64,19 +64,6 @@
 }
 .sl-sidebar-brand:hover { color: var(--sl-link); }
 
-.sl-brand-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    background: var(--sl-slope);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    font-size: 1.1rem;
-    color: white;
-}
-
 .sl-brand-text {
     transition: opacity 0.2s ease, width 0.2s ease;
     overflow: hidden;
