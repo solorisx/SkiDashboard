@@ -1,10 +1,13 @@
 import logging
 from contextlib import closing
+from datetime import datetime, timezone
 from itertools import islice
 
 from billiard.exceptions import SoftTimeLimitExceeded
 from django.contrib.gis.geos import LineString
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Value
+from django.db.models.functions import Coalesce
 
 from activities.models import Activity
 from . import topology
@@ -40,6 +43,15 @@ def mark_outdated_pistes(pistes):
                 outdated_ids.append(piste.id)
     # update() rather than save(): leave every other field as it is
     return Piste.objects.filter(id__in=outdated_ids, geom_updated_on__isnull=False).update(geom_updated_on=None)
+
+
+def _only_outdated(pistes):
+    """The pistes of the query that Piste.is_geom_outdated() would call outdated; keep the two rules the same.
+
+    A way node counts if it was modified after geom_updated_on, or at any time if that is empty.
+    """
+    since = Coalesce(OuterRef("geom_updated_on"), Value(datetime.min.replace(tzinfo=timezone.utc)))
+    return pistes.filter(Exists(WayNode.objects.filter(way=OuterRef("way"), node__modified_on__gt=since)))
 
 
 def _update_one_piste(piste, force, build_missing):
@@ -79,7 +91,8 @@ def _update_one_piste(piste, force, build_missing):
 def update_piste_segments(osm_id=None, force=False, build_missing=True):
     """Regenerate piste segments; return the set of activity ids whose segment links are now stale.
 
-    Without build_missing, a piste that has no segments only gets its line refreshed.
+    Without build_missing, a piste that has no segments only gets its line refreshed, and without force only
+    outdated pistes are read.
 
     Callers recompute those links from stored geometry (calc_ridden_segments); nothing is reprocessed here.
     """
@@ -88,6 +101,9 @@ def update_piste_segments(osm_id=None, force=False, build_missing=True):
         pistes = Piste.objects.filter(way__osm_id=osm_id)
     else:
         pistes = Piste.objects.filter(piste_type="downhill")
+    if not build_missing and not force:
+        # Nothing else would be done to the other pistes, and most runs find none that is outdated
+        pistes = _only_outdated(pistes.filter(piste_type="downhill"))
     try:
         # Closed here, also when the run ends early, so the cursor does not stay open until garbage collection
         with closing(pistes.iterator(chunk_size=1000)) as rows:
