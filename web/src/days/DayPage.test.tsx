@@ -8,6 +8,9 @@ import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
 import { DayPage } from "./DayPage";
 
+// The map has its own tests
+vi.mock("./DayMap", () => ({ DayMap: () => null }));
+
 type Run = Day["runs"][number];
 
 const lift = (name: string | null, change: Partial<Run["lifts"][number]> = {}) => ({
@@ -193,6 +196,15 @@ test("shows the first few of many names", async () => {
   show(day({ new: { lifts: 0, pistes: 26 }, runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [], pistes }] }));
   expect(await screen.findByText("Pistes: Run 1, Run 2, Run 3, Run 4, Run 5 and 21 more")).toBeDefined();
   expect(screen.queryByText(/^Lifts:/)).toBeNull();
+});
+
+test.each([
+  [6, "Pistes: Run 1, Run 2, Run 3, Run 4, Run 5, Run 6"],
+  [7, "Pistes: Run 1, Run 2, Run 3, Run 4, Run 5 and 2 more"],
+])("%i names around the limit", async (count, expected) => {
+  const pistes = Array.from({ length: count }, (_, index) => piste(`Run ${index + 1}`, { is_new_ever: true }));
+  show(day({ new: { lifts: 0, pistes: count }, runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [], pistes }] }));
+  expect(await screen.findByText(expected)).toBeDefined();
 });
 
 test.each([

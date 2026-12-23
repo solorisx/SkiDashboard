@@ -5,10 +5,8 @@ export const E2E_NOW = "2026-03-20 12:00:00";
 export const STATE = "e2e-results/state.json";
 export { expect };
 
-const TILE = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mPM+A8AAgoBhoNZhfwAAAAASUVORK5CYII=",
-  "base64",
-);
+// One pixel in the land colour of the OSM tiles, scaled up to every tile
+const TILE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP49P4lAAWhAstl7N0JAAAAAElFTkSuQmCC", "base64");
 
 export type Theme = "light" | "dark";
 type Fixtures = { theme: Theme; checkScreen: (name: string) => Promise<void>; guard: void };
@@ -16,7 +14,7 @@ type Fixtures = { theme: Theme; checkScreen: (name: string) => Promise<void>; gu
 export const test = base.extend<Fixtures>({
   storageState: STATE,
   theme: ["light", { option: true }],
-  // Nothing leaves the machine: tiles are grey, any other host fails the test
+  // Nothing leaves the machine: tiles are plain, any other host fails the test
   guard: [
     async ({ context, baseURL, theme }, provide) => {
       const own = new URL(baseURL!).origin;

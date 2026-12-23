@@ -1,4 +1,4 @@
-// Gzip size of what every page loads (index.html's scripts, preloads and styles) and of each lazy chunk.
+// Gzip size of what every page loads (index.html's scripts, preloads and styles) and of each lazy chunk and worker.
 import { globSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -17,7 +17,7 @@ const report = (label, kb, limit) => {
   console.log(`${kb > limit ? "FAIL" : "ok  "} ${label}: ${kb.toFixed(1)} kB of ${limit} kB gzip`);
 };
 report("initial", [...initial].reduce((sum, file) => sum + size(file), 0), INITIAL_KB);
-for (const file of globSync("**/*.{js,css}", { cwd: dist })) {
+for (const file of globSync("**/*.{js,mjs,css}", { cwd: dist })) {
   if (!initial.has(file)) report(file, size(file), LAZY_CHUNK_KB);
 }
 process.exit(failed ? 1 : 0);
