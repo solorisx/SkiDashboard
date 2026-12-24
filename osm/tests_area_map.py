@@ -86,7 +86,8 @@ class Membership(ResortTestCase):
         self.assertEqual(len(document["pistes"]["features"]), 9)
         gondola = next(f for f in document["lifts"]["features"] if f["properties"]["name"] == "Alpha Gondola")
         self.assertEqual(gondola["id"], Aerialway.objects.get(name="Alpha Gondola").pk)
-        self.assertEqual(gondola["properties"], {"name": "Alpha Gondola", "type": "gondola"})
+        way = Aerialway.objects.get(name="Alpha Gondola").way.osm_id
+        self.assertEqual(gondola["properties"], {"name": "Alpha Gondola", "type": "gondola", "osm_way": way})
 
     def test_lift_types(self):
         for name, kind in (("carpet", "magic_carpet"), ("tow", "rope_tow"), ("zip", "zip_line"), ("goods", "goods")):
@@ -113,7 +114,15 @@ class Membership(ResortTestCase):
         self.assertFalse({"freeride", "backcountry", "nordic", "outside"} & set(features))
         link = Piste.objects.get(name="link").pk
         self.assertEqual(
-            features["link"], {"name": "link", "ref": "7", "difficulty": "easy", "counted": False, "piste": link}
+            features["link"],
+            {
+                "name": "link",
+                "ref": "7",
+                "difficulty": "easy",
+                "counted": False,
+                "piste": link,
+                "osm_way": Piste.objects.get(pk=link).way.osm_id,
+            },
         )
         self.assertFalse(features["short"]["counted"])
         self.assertTrue(features["crossing"]["counted"])
@@ -164,6 +173,32 @@ class Membership(ResortTestCase):
         for kind in ("lifts", "pistes"):
             line = next(f for f in document[kind]["features"] if f["properties"]["name"] == "straight")
             self.assertEqual(line["geometry"]["coordinates"], ends, kind)
+
+    def test_way_ids_are_those_of_openstreetmap(self):
+        line = [(100, 100), (100, 500)]
+        lift, piste = make_lift("with way", line), make_piste("with way", line)
+        bare = make_lift("no way", line, geom=LineString(*(lonlat(*p) for p in line), srid=4326))
+        station = list(lift.station_nodes.all())
+        bare.station_nodes.set(station)
+        way, bare.way = bare.way, None
+        bare.save()
+        way.delete()
+        # Ours and OSM's must differ for the test to tell them apart
+        Way.objects.filter(pk=lift.way_id).update(osm_id=900_000_001)
+        Way.objects.filter(pk=piste.way_id).update(osm_id=900_000_002)
+        document = self.read()[0]
+        found = {
+            (kind, f["properties"]["name"]): f["properties"]["osm_way"]
+            for kind in ("lifts", "pistes")
+            for f in document[kind]["features"]
+        }
+        self.assertEqual(found["lifts", "with way"], 900_000_001)
+        self.assertEqual(found["pistes", "with way"], 900_000_002)
+        self.assertIsNone(found["lifts", "no way"])
+        lifts, pistes = area_map.lines([lift.pk, bare.pk], [piste.pk])
+        self.assertEqual([sorted(row) for row in lifts + pistes], [["coordinates", "id"]] * 3)
+        self.assertEqual([row["id"] for row in lifts + pistes], [lift.pk, bare.pk, piste.pk])
+        self.assertTrue(all(len(row["coordinates"]) == 2 for row in lifts + pistes))
 
     def test_uncovered(self):
         square = MultiPolygon(Polygon.from_bbox((0, 0, 1, 1)), srid=4326)
@@ -411,12 +446,11 @@ class Caching(ResortTestCase):
                 self.read()
         self.assertTrue(build.called)
 
-    def test_entries_with_the_old_whole_pistes_are_rebuilt(self):
-        def age():
-            key = f"areamap:{self.area.pk}"
-            cache.set(key, {**cache.get(key), "format": 2})
-
-        self.assertTrue(self.rebuilds(age))
+    def test_entries_of_older_formats_are_rebuilt(self):
+        key = f"areamap:{self.area.pk}"
+        for old in (2, 3):  # 3: without the OSM way ids
+            with self.subTest(format=old):
+                self.assertTrue(self.rebuilds(lambda: cache.set(key, {**cache.get(key), "format": old})))
 
     def test_broken_entries_are_rebuilt(self):
         self.read()
