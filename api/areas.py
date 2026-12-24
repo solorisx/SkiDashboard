@@ -9,16 +9,15 @@ import re
 import unicodedata
 from typing import Annotated, NamedTuple
 
-from django.db.models import Max, Q
+from django.db.models import Max
 from django.http import Http404
-from django.utils import timezone
 from ninja import Schema
 from pydantic import AfterValidator
 from pydantic_core import PydanticCustomError
 
 from activities import days
 from activities.models import Activity, LiftRide, PisteRide
-from activities.utils.seasons import local_dates
+from activities.utils.seasons import local_dates, user_today
 from core.premium import is_premium_user
 from cost.models import SeasonPass
 from osm import area_map as area_maps
@@ -192,8 +191,9 @@ def _parts_with_gone(scope, rides, counted, cutoff):
     A gone way is looked at only if it shares a name or number with a counted way, as on the Day page: to find the
     parts of every piste the user ever rode takes too long.
     """
-    gone = rides.filter(days._counted_q("piste__"), piste__verified_on__lt=cutoff).values("piste_id")
-    ways = list(scope.shared(Piste).filter(Q(pk__in=counted) | Q(pk__in=gone)).values("pk", "name", "ref"))
+    gone = rides.filter(days._counted_q("piste__"), piste__verified_on__lt=cutoff).values_list("piste_id", flat=True)
+    # The ids first: with a subquery in the second read, the whole piste table is read
+    ways = list(scope.shared(Piste).filter(pk__in=counted | set(gone)).values("pk", "name", "ref"))
     keys = {way["pk"]: days._label_keys(way, ("name", "ref")) for way in ways}
     wanted = set().union(*(found for pk, found in keys.items() if pk in counted))
     pistes = days._whole_pistes([pk for pk, found in keys.items() if found & wanted], cutoff)
@@ -275,7 +275,7 @@ def _pass_areas(request, period):
     Passes that are current or in the future, or those that overlap the season. Without a season, a network member that
     left before today is no longer on a pass.
     """
-    today = timezone.localdate()
+    today = user_today(request.user)
     passes = request.scope.mine(SeasonPass)
     if period:
         start, end = period

@@ -129,7 +129,7 @@ def _import_next(after_user: int) -> int:
 
     pk, user_id = file
     if tries >= MAX_TRIES:
-        logger.warning("Bulk import: upload %s did not finish %s times, giving up", pk, tries)
+        logger.error("Bulk import: upload %s did not finish %s times, giving up", pk, tries)
         _pending().filter(pk=pk).update(
             status=UploadedFile.Status.FAILED, error=MSG_STALE, data=b"", processed_on=timezone.now()
         )

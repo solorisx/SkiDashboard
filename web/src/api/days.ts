@@ -4,6 +4,7 @@ import type { components } from "../generated/api";
 import { api } from "./client";
 
 export type DayRow = components["schemas"]["DayRow"];
+export type Season = components["schemas"]["SeasonOut"];
 export type Day = components["schemas"]["DayOut"];
 export type DayMapData = components["schemas"]["DayMapOut"];
 export type MapConfig = components["schemas"]["MapConfigOut"];
@@ -29,6 +30,18 @@ export const daysQuery = listQuery(["days"]);
 
 export const lineDaysQuery = (kind: "lift" | "piste", id: number) =>
   listQuery(["days", kind, id], kind === "lift" ? { lift_id: id } : { piste_id: id });
+
+// Under "days": whatever reads the days again reads the season again too
+export const seasonQuery = queryOptions({
+  queryKey: ["days", "season"],
+  queryFn: async ({ signal }) => {
+    const { data } = await api.GET("/api/v1/season", { signal });
+    if (!data) throw new Error("Empty response");
+    return data;
+  },
+  // A new day changes the comparison
+  refetchOnWindowFocus: "always",
+});
 
 export const dayQuery = (id: number) =>
   queryOptions({

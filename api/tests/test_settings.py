@@ -30,7 +30,7 @@ class SettingsSetup:
         offered = patch.object(LiftFilterConfig, "get_popular_lift_types", return_value=OFFERED)
         offered.start()
         self.addCleanup(offered.stop)
-        self.cluster = self.patched("core.profile_settings.cluster_activities_into_trips")
+        self.cluster = self.patched("core.profile_settings.recluster_user_trips")
         self.costs = self.patched("cost.tasks.recompute_activity_costs.delay")
         self.badges = self.patched("activities.tasks.reassign_badges_task.delay")
         self.completeness = self.patched("activities.tasks.recalculate_completeness_task.delay")
@@ -239,7 +239,7 @@ class Refresh(SettingsSetup, TestCase):
             callback()
 
         self.assertNotEqual(completeness_cache.user_version(self.user.id), version)
-        self.cluster.assert_called_once_with(self.user)
+        self.cluster.assert_called_once_with(self.user.pk)
         self.costs.assert_called_once_with(self.user.id)
         self.badges.assert_called_once_with(self.user.id)
 
@@ -304,7 +304,7 @@ class Detected(SettingsSetup, TestCase):
 
         self.assertEqual(self.stored().timezone, "Europe/Zurich")
         self.assertFalse(self.stored().profile_confirmed)
-        self.cluster.assert_called_once_with(self.user)
+        self.cluster.assert_called_once_with(self.user.pk)
         self.costs.assert_called_once_with(self.user.id)
 
     def test_a_chosen_zone_stays(self):
@@ -372,7 +372,7 @@ class TwoAtOnce(TransactionTestCase):
 
         with (
             patch.object(profile_settings, "_lift_types", slow),
-            patch.object(profile_settings, "cluster_activities_into_trips"),
+            patch.object(profile_settings, "recluster_user_trips"),
             patch("activities.tasks.recalculate_completeness_task.delay"),
             patch("activities.tasks.reassign_badges_task.delay"),
         ):

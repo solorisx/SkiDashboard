@@ -3,6 +3,7 @@ import logging
 
 from django.contrib.auth.decorators import login_required
 from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
+from django.db import DatabaseError, transaction
 from django.db.models import F, Sum, Count
 from django.db.models.functions import Round
 from django.http import JsonResponse
@@ -10,7 +11,7 @@ from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_http_methods
 
 from activities.models import Activity, Trip
-from activities.trips import cluster_activities_into_trips
+from activities.trips import recluster_user_trips
 from cost.models import mark_season_pass
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import count_ski_days
@@ -151,7 +152,14 @@ def rename_trip(request, trip_id):
 
     trip.name = new_name
     trip.name_modified = True
-    trip.save(update_fields=["name", "name_modified", "modified_on"])
+    try:
+        # A savepoint, so that the row can still be looked up after a failed save
+        with transaction.atomic():
+            trip.save(update_fields=["name", "name_modified", "modified_on"])
+    except DatabaseError:
+        if Trip.objects.filter(pk=trip.pk).exists():
+            raise
+        return JsonResponse({"error": "Trip not found"}, status=404)
 
     return JsonResponse({"id": trip.id, "name": trip.name})
 
@@ -160,5 +168,5 @@ def rename_trip(request, trip_id):
 @require_http_methods(["POST"])
 def recluster_trips(request):
     """Trigger re-clustering of activities into trips for the current user."""
-    cluster_activities_into_trips(request.user)
+    recluster_user_trips(request.user.pk)
     return JsonResponse({"status": "ok"})

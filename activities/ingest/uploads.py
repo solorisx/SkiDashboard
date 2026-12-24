@@ -50,6 +50,7 @@ MSG_BAD_GZIP = "The compressed file is damaged or too large."
 MSG_ALREADY_IMPORTED = "This activity has already been imported."
 MSG_DELETED = "This activity was deleted and is not imported again."
 MSG_BUSY = "This file is being processed. Please try again."
+MSG_NO_ACCOUNT = "This account no longer exists."
 
 QUEUED = "queued"
 DUPLICATE = "duplicate"
@@ -120,7 +121,9 @@ def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkD
 
     with transaction.atomic():
         # Serializes the cap and dedup checks. no_key: doesn't block inserts that reference the user
-        User.objects.select_for_update(no_key=True).get(pk=user.pk)
+        if User.objects.select_for_update(no_key=True).filter(pk=user.pk).first() is None:
+            # Deleted while this waited
+            return UploadResult(REJECTED, MSG_NO_ACCOUNT)
         _fail_stale_uploads(user)
 
         if error:
