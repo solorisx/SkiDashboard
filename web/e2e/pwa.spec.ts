@@ -60,8 +60,8 @@ test("after one visit the app starts without a signal, and the worker stores onl
     if (path === "/app/next") await expect(page.getByRole("alert")).toContainText("Check your connection");
     else await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(page.locator("main h1")).toBeVisible();
-    // The phone has the mark on a page without an answer, the desktop in the rail
-    if (path === "/app/next") await marksDrawn(page);
+    // In the rail; the phone has none now that the user is known without a signal
+    if (info.project.name !== "phone") await marksDrawn(page);
   }
   await page.screenshot({ path: `e2e-results/screens/offline-${info.project.name}.png` });
   await page.getByRole("navigation").getByRole("link", { name: "Days" }).click();
