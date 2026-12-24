@@ -567,6 +567,7 @@ class OutOfUseTests(HistoryTestCase):
             ({"piste:status": "abandoned"}, {"piste:status": "open"}),
         ):
             with self.subTest(lift=lift_tags, piste=piste_tags):
+                age()
                 self.import_marked(lift_tags, piste_tags)
 
                 self.assertEqual((gone(Aerialway), gone(Piste)), (set(), set()))
@@ -575,6 +576,7 @@ class OutOfUseTests(HistoryTestCase):
     def test_on_a_road_only_the_piste_tags_count_for_a_piste(self):
         for key in LIFT_OUT_OF_USE:
             with self.subTest(key=key):
+                age()
                 self.import_marked({}, {"highway": "track", key: "yes"})
 
                 self.assertEqual(gone(Piste), set())
