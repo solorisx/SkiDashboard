@@ -5,32 +5,25 @@
 import { createElement, useEffect, useState, useSyncExternalStore } from "react";
 
 /** Chrome's offer, kept for the tap. */
-type Offer = Event & { prompt: () => Promise<unknown>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
+export type Offer = Event & { prompt: () => Promise<unknown>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 /** `first`: the day of the first use. `shown`: the days the card was on the screen. */
-type Kept = { first: string; shown: string[]; closed?: boolean };
+export type Kept = { first: string; shown: string[]; closed?: boolean };
 
-const KEY = "slopelog-install";
-const DAYS_SHOWN = 3;
+export const KEY = "slopelog-install";
 
-let offer: Offer | null = null;
-let asked = false;
-let installed = false;
+/** What the browser has said in this page load. The card and the row change it on a tap. */
+export const browser = { offer: null as Offer | null, asked: false, installed: false };
 let part: typeof import("./InstallRow") | null = null;
-let version = 0;
 const listeners = new Set<() => void>();
 
-function changed() {
-  version += 1;
+export function changed() {
   listeners.forEach((listener) => listener());
 }
 
-function subscribe(listener: () => void) {
+export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }
-
-/** Draws the caller again when an offer comes or goes, or the part arrives. */
-export const useInstallState = () => useSyncExternalStore(subscribe, () => version);
 
 const matches = (query: string) => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
 
@@ -40,54 +33,18 @@ const matches = (query: string) => typeof window.matchMedia === "function" && wi
  */
 export function way(): "offer" | "iphone" | "menu" | null {
   const standalone = matches("(display-mode: standalone)") || (navigator as { standalone?: boolean }).standalone === true;
-  if (installed || standalone) return null;
-  if (offer) return asked ? "menu" : "offer";
+  if (browser.installed || standalone) return null;
+  if (browser.offer) return browser.asked ? "menu" : "offer";
   return /iPhone|iPod/.test(navigator.userAgent) ? "iphone" : null;
 }
 
-/** Only from a tap: the browser refuses otherwise. */
-export async function install(): Promise<void> {
-  if (!offer || asked) return;
-  const shown = offer;
-  asked = true;
-  await shown.prompt();
-  if ((await shown.userChoice).outcome === "accepted") installed = true;
-  changed();
-}
-
-/** Null without storage: then nothing is ever shown, as it couldn't be remembered. */
-function read(): Kept | null {
+/** Keeps the day of the first use. Without storage nothing is kept, and then nothing is ever shown. */
+function record() {
   try {
-    const kept = JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;
-    if (kept) return kept;
-    const first = { first: new Date().toDateString(), shown: [] };
-    localStorage.setItem(KEY, JSON.stringify(first));
-    return first;
-  } catch {
-    return null;
-  }
-}
-
-function write(change: (kept: Kept) => Partial<Kept>) {
-  const kept = read();
-  if (!kept) return;
-  try {
-    localStorage.setItem(KEY, JSON.stringify({ ...kept, ...change(kept) }));
+    if (!localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify({ first: new Date().toDateString(), shown: [] }));
   } catch {
     // As above
   }
-}
-
-export const close = () => write(() => ({ closed: true }));
-
-export const countShown = () => write(({ shown }) => ({ shown: [...new Set([...shown, new Date().toDateString()])] }));
-
-/** A phone, not closed, from the second day of use, on three days at most. */
-function due(): boolean {
-  const kept = read();
-  if (!kept || kept.closed || !matches("(pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px)")) return false;
-  const today = new Date().toDateString();
-  return kept.first !== today && (kept.shown.includes(today) || kept.shown.length < DAYS_SHOWN);
 }
 
 function load() {
@@ -116,16 +73,15 @@ function paintBar() {
 /** Before the first render: the browser makes its offer once, and early. */
 export function startInstall(): void {
   paintBar();
-  read();
+  record();
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
-    offer = event as Offer;
-    asked = false;
+    Object.assign(browser, { offer: event, asked: false });
     load();
     changed();
   });
   window.addEventListener("appinstalled", () => {
-    installed = true;
+    browser.installed = true;
     changed();
   });
   if (way()) load();
@@ -134,20 +90,20 @@ export function startInstall(): void {
 /** The card of the Days page. Decided when the list is first drawn: a card that came later would move it. */
 export function InstallCard() {
   const [Card] = useState(() => {
-    const possible = way();
-    // Asked first, so that the day counts as used also when there is no card
-    const now = due();
-    return part && now && (possible === "offer" || possible === "iphone") ? part.InstallHint : null;
+    // Also here: the first start deletes what it finds, before it knows whose it is
+    record();
+    return part?.due() ? part.InstallHint : null;
   });
   return Card && createElement(Card);
 }
 
 /** The row under More, for as long as installing is possible. */
 export function InstallEntry() {
-  useInstallState();
-  const possible = way() !== null;
+  // Drawn again when an offer comes or goes, or the part arrives
+  const possible = useSyncExternalStore(subscribe, () => (part ? way() : null));
+  const wanted = way() !== null;
   useEffect(() => {
-    if (possible) load();
-  }, [possible]);
+    if (wanted) load();
+  }, [wanted]);
   return possible && part ? createElement(part.InstallRow) : null;
 }

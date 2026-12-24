@@ -1,16 +1,58 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { action } from "../app/ui";
 import { t } from "../messages/install";
-import { close, countShown, install, useInstallState, way } from "./prompt";
+import { browser, changed, KEY, type Kept, subscribe, way } from "./prompt";
 import { Steps } from "./Steps";
+
+/** Only from a tap: the browser refuses otherwise. */
+export async function install(): Promise<void> {
+  const { offer, asked } = browser;
+  if (!offer || asked) return;
+  browser.asked = true;
+  await offer.prompt();
+  if ((await offer.userChoice).outcome === "accepted") browser.installed = true;
+  changed();
+}
+
+const PHONE = "(pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px)";
+
+function read(): Kept | null {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;
+  } catch {
+    return null;
+  }
+}
+
+/** A phone, not closed, from the second day of use, on three days at most; and there is a way to install. */
+export function due(): boolean {
+  const kept = read();
+  const possible = way();
+  if (!kept || kept.closed || !window.matchMedia?.(PHONE).matches || (possible !== "offer" && possible !== "iphone")) return false;
+  const today = new Date().toDateString();
+  return kept.first !== today && (kept.shown.includes(today) || kept.shown.length < 3);
+}
+
+function write(change: (kept: Kept) => Partial<Kept>) {
+  const kept = read();
+  if (!kept) return;
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ ...kept, ...change(kept) }));
+  } catch {
+    // Without storage nothing is kept
+  }
+}
+
+const close = () => write(() => ({ closed: true }));
+
+const countShown = () => write(({ shown }) => ({ shown: [...new Set([...shown, new Date().toDateString()])] }));
 
 /** Says once, quietly, that the app can be put on the home screen. In the flow of the page, not over it. */
 export function InstallHint() {
-  useInstallState();
+  const possible = useSyncExternalStore(subscribe, way);
   const [gone, setGone] = useState(false);
   const [steps, setSteps] = useState(false);
-  const possible = way();
   useEffect(countShown, []);
   if (gone || (possible !== "offer" && possible !== "iphone")) return null;
 

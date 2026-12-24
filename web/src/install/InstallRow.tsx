@@ -1,11 +1,12 @@
 import { useState } from "react";
 
 import { t } from "../messages/install";
-import { install, way } from "./prompt";
+import { install } from "./InstallHint";
+import { way } from "./prompt";
 import { Steps } from "./Steps";
 
 // The one part of installing that is fetched: the card comes with the row
-export { InstallHint } from "./InstallHint";
+export { due, InstallHint } from "./InstallHint";
 
 /** A row under More: the browser's question, or what to do where it has none to ask. */
 export function InstallRow() {

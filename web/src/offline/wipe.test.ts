@@ -118,8 +118,10 @@ test("nothing is kept that isn't known here", () => {
     ],
     // `slopelog-install`, so it goes with the rest
     "../install/prompt.ts": [
-      'const kept = JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;',
-      "localStorage.setItem(KEY, JSON.stringify(first));",
+      "if (!localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify({ first: new Date().toDateString(), shown: [] }));",
+    ],
+    "../install/InstallHint.tsx": [
+      'return JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;',
       "localStorage.setItem(KEY, JSON.stringify({ ...kept, ...change(kept) }));",
     ],
     "./wipe.ts": expect.any(Array),
