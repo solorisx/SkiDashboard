@@ -13,10 +13,10 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from activities import ride_edits
 from activities.activity_parser import process_track
 from activities.ingest.track import Track, TrackPoint
 from activities.models import Activity, Lap, LiftRide, PisteRide, RideCorrection
-from activities.views import api
 from osm.models import Aerialway, Way
 
 from .test_ride_api_ownership import RideApiFixtureMixin
@@ -125,9 +125,12 @@ class CorrectionWriteTests(CorrectionFixtureMixin, TestCase):
                 with CaptureQueriesContext(connection) as queries:
                     self.assertLess(request().status_code, 300)
                 locks = [q["sql"] for q in queries if " FOR " in q["sql"] and "UPDATE" in q["sql"].split(" FOR ")[-1]]
-                self.assertEqual(len(locks), 1)
-                self.assertIn('FROM "activities_activity"', locks[0])
-                self.assertTrue(locks[0].endswith("FOR NO KEY UPDATE"))
+                # Badge rows aside, which the badge assignment locks itself
+                locks = [lock for lock in locks if 'FROM "activities_badge"' not in lock]
+                self.assertEqual(len(locks), 2)
+                self.assertIn('FROM "auth_user"', locks[0])
+                self.assertIn('FROM "activities_activity"', locks[1])
+                self.assertTrue(all(lock.endswith("FOR NO KEY UPDATE") for lock in locks))
 
     def test_rejected_requests_write_nothing(self):
         requests = {
@@ -152,14 +155,14 @@ class CorrectionWriteTests(CorrectionFixtureMixin, TestCase):
 
     def assert_vanished(self, request, delete):
         """The object goes away between the first lookup and the activity lock."""
-        lock = api._lock_activity
+        lock = ride_edits._lock_activity
 
         def lock_then_delete(activity_id, user):
             activity = lock(activity_id, user)
             delete()
             return activity
 
-        with patch("activities.views.api._lock_activity", lock_then_delete):
+        with patch("activities.ride_edits._lock_activity", lock_then_delete):
             self.assertEqual(request().status_code, 404)
         self.assertFalse(RideCorrection.objects.exists())
         self.assertFalse(self.flag())
@@ -200,7 +203,7 @@ class CorrectionWriteTests(CorrectionFixtureMixin, TestCase):
             )
 
         before = state()
-        with patch("activities.views.api.record", side_effect=RuntimeError):
+        with patch("activities.ride_edits.record", side_effect=RuntimeError):
             for number, request in enumerate(requests):
                 with self.subTest(number=number):
                     with self.assertRaises(RuntimeError):
