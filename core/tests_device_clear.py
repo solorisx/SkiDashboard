@@ -15,6 +15,9 @@ from django.test import Client, RequestFactory, SimpleTestCase, TestCase, overri
 from django.urls import reverse
 from django.views import defaults
 
+from core.models import UserProfile
+from core.unsubscribe import make_token
+
 HEADER = "Clear-Site-Data"
 SCRIPT = re.compile(r"<script>\s*(\(function \(user\).*?)</script>", re.S)
 
@@ -132,6 +135,24 @@ class OwnerScriptTests(TestCase):
                 html = self.client.get(path).content.decode()
                 self.assertNames(html, self.user.pk)
                 self.assertNotIn("device", script_of(html).lower())
+
+    def test_sign_in_pages(self):
+        UserProfile.objects.get_or_create(user=self.user)
+        unsubscribe = reverse("summary_email_unsubscribe", args=[make_token(self.user.pk)])
+        names = ("account_login", "account_signup", "account_reset_password", "account_reset_password_done")
+        pages = [*map(reverse, names), reverse("account_confirm_email", args=["used"]), unsubscribe]
+        for signed_in, paths in ((False, pages), (True, [reverse("account_logout"), unsubscribe])):
+            if signed_in:
+                self.client.force_login(self.user)
+            for path in paths:
+                with self.subTest(path=path.replace(unsubscribe, "unsubscribe"), signed_in=signed_in):
+                    response = self.client.get(path)
+                    self.assertTemplateUsed(response, "base/account.html")
+                    html = response.content.decode()
+                    self.assertNames(html, self.user.pk if signed_in else "")
+                    self.assertEqual(
+                        re.findall(r"<(\w+)", html[html.index("<head>") :])[:3], ["head", "meta", "script"]
+                    )
 
     @override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset())
     def test_a_user_who_is_not_listed(self):
