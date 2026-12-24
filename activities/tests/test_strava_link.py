@@ -105,6 +105,8 @@ class GrantedPermissionTests(TestCase):
         SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
         self.user = self.make_user("skier")
         self.queue = self.patch("activities.signals.queue_first_import")
+        # Signing in can send a mail, which needs no broker here
+        self.patch("core.tasks.send_email_async.delay")
 
     def patch(self, target):
         patcher = mock.patch(target)
