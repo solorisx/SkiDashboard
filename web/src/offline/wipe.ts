@@ -10,18 +10,42 @@ const OWNER = "slopelog-owner";
 /** The number of files that a session's end left unsent (import/send.ts) is for the same user's next sign-in. */
 export const BUT_NOTES = /^(?!import-unsent:)/;
 
+/**
+ * Set when the user signed out without a signal: the session has still to be ended (offline/signOut.ts, and the pages of
+ * the server). It is the value of the cookie below, which changes at every sign-in, and counts only until then.
+ */
+export const MARK = "slopelog-signing-out";
+
+export function csrfToken(): string {
+  return /(?:^|;\s*)csrftoken=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+}
+
+/** Signed out here, while the session goes on. A mark from before the last sign-in is removed. */
+export function marked(): boolean {
+  try {
+    if (localStorage.getItem(MARK) === csrfToken()) return true;
+    localStorage.removeItem(MARK);
+  } catch {
+    // Without storage there is no mark
+  }
+  return false;
+}
+
+/** The screens of signing out without a signal. Without them: a page of the server does what they do. */
+export const signedOut = () => import("./SignedOut");
+
 /** Who this page was last told is signed in. */
 let user: string | null = null;
 
 /** Another tab has signed out or signed somebody else in. */
 export const isOther = () => localStorage.getItem(OWNER) !== user;
 
-/** Deletes everything of the user: of this tab's keys those that `gone` matches, and unless `!all` the device's. */
+/** Deletes everything of the user, but not the mark: of this tab's keys those that `gone` matches, and unless `!all` the device's. */
 export async function wipe(gone = /./, all = true): Promise<void> {
   try {
     for (const key of Object.keys(sessionStorage)) if (gone.test(key)) sessionStorage.removeItem(key);
     if (!all) return;
-    for (const key of Object.keys(localStorage)) if (key.startsWith("slopelog-")) localStorage.removeItem(key);
+    for (const key of Object.keys(localStorage)) if (key.startsWith("slopelog-") && key !== MARK) localStorage.removeItem(key);
     for (const name of await caches.keys()) if (name.startsWith("slopelog-data-")) await caches.delete(name);
   } catch {
     // Without storage nothing is kept
@@ -33,6 +57,8 @@ export async function claim(id: number): Promise<void> {
   user = `${id}`;
   try {
     await wipe(new RegExp(`^import-unsent:(?!${id}$)`), isOther());
+    // An answer to somebody who has signed out here meanwhile: nothing of it may show
+    if (marked()) return await new Promise<never>(() => {});
     localStorage.setItem(OWNER, user);
   } catch {
     // As above

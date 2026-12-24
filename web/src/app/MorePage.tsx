@@ -1,6 +1,9 @@
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 
+import { navigation } from "../api/client";
 import { t } from "../messages";
+import { signedOut } from "../offline/wipe";
 import { Mark } from "./Mark";
 import { Heading, link, Page } from "./ui";
 
@@ -24,6 +27,33 @@ const HERE = [
 
 const row =
   "flex min-h-14 items-center px-4 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
+
+/**
+ * With a signal a link to the page that only asks: its answer signs out, and has the device cleared, here and in the
+ * other tabs. Without one the question is asked in its place.
+ */
+function SignOut() {
+  const [asked, setAsked] = useState<ReactNode>();
+  // Already now: an old page may not get it any more by the time of the tap
+  useEffect(() => void signedOut().catch(() => {}), []);
+  function ask(event: MouseEvent) {
+    // In another tab
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    signedOut().then(
+      ({ AskHere }) => setAsked(<AskHere href={href} className={row} />),
+      () => navigation.assign(href),
+    );
+  }
+  const href = "/accounts/logout/";
+  return (
+    asked ?? (
+      <a className={row} href={href} onClick={ask}>
+        {t("more.signOut")}
+      </a>
+    )
+  );
+}
 
 export function MorePage() {
   return (
@@ -58,10 +88,7 @@ export function MorePage() {
           </li>
         ))}
         <li>
-          {/* Only asks. The answer signs out, and has the device cleared: here and in the other tabs */}
-          <a className={row} href="/accounts/logout/">
-            {t("more.signOut")}
-          </a>
+          <SignOut />
         </li>
       </ul>
       <p className="flex flex-wrap justify-center gap-x-6 pt-2">
