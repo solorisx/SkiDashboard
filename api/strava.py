@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Literal
 
 from ninja import Schema, Status
+from pydantic import ConfigDict, StrictBool
 
 from activities import strava_link
 from core.ratelimit import hit
@@ -47,12 +48,32 @@ class StravaOut(Schema):
     last_synced: datetime | None
     sync: SyncState
     history: History | None
+    may_write: bool
+    missing: list[Literal["read", "write"]]
+
+
+class StravaIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+
+    may_write: StrictBool
 
 
 @router.get("/strava", response=StravaOut)
 def strava(request):
     """Whether Strava is linked, and the current or last sync."""
     return strava_link.state(request)
+
+
+@router.patch("/strava", response={204: None, 409: ErrorOut})
+def change_strava(request, body: StravaIn):
+    """Switch writing to Strava off, or ask for it: the client then sends the user to Strava, whose answer decides.
+
+    409 ``not_connected`` if asked for without a link.
+    """
+    if body.may_write and not strava_link.connected(request.user):
+        raise ApiError(409, "not_connected")
+    strava_link.set_write(request, body.may_write)
+    return Status(204, None)
 
 
 @router.post("/strava/sync", response={204: None, 409: ErrorOut})

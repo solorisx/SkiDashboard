@@ -244,7 +244,7 @@ class RestoreTests(TestCase):
     def test_without_strava_the_block_is_removed_and_nothing_is_queued(self):
         self.user.socialaccount_set.all().delete()
 
-        with mock.patch("activities.views.sync.hit") as hit:
+        with mock.patch("activities.restore.hit") as hit:
             response = self.restore()
 
         self.assertRedirects(response, reverse("strava-connection"), fetch_redirect_response=False)

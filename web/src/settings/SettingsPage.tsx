@@ -1,9 +1,10 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
-import { changeSettings, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
+import { changeSettings, deletedCountQuery, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
 import { canFollow, chooseTheme, notSaved, onSent } from "../app/sendTheme";
 import { followedTheme, type Theme, useTheme } from "../app/theme";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
@@ -11,6 +12,10 @@ import { LIFT_GROUPS } from "../areas/pistes";
 import { formatDateTime } from "../format";
 import { LiftSign } from "../lines/signs";
 import { t } from "../messages/settings";
+import { StravaRow } from "./StravaPage";
+
+// Its own address, in the same part
+export { StravaPage } from "./StravaPage";
 
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
 const field =
@@ -357,6 +362,16 @@ function Mail({ name, label, value }: { name: "summary_email" | "newsletter"; la
   );
 }
 
+/** Only when there are some. */
+function DeletedDays() {
+  const total = useQuery(deletedCountQuery).data?.total;
+  return total ? (
+    <Link className={`${card} flex min-h-14 items-center font-semibold`} to="/settings/deleted-days">
+      {t("settings.deleted", { count: total })}
+    </Link>
+  ) : null;
+}
+
 /** Drawn small, in its theme whatever the page shows: the light scheme's background, and a dark token of both themes. */
 const LIGHT = "Canvas";
 const NIGHT = "var(--sl-on-new)";
@@ -442,6 +457,8 @@ function Cards({ settings }: { settings: Settings }) {
           <Mail name="newsletter" label={t("settings.newsletter")} value={settings.newsletter} />
         </ul>
       </Card>
+      <DeletedDays />
+      <StravaRow />
       <Card title={t("settings.more")}>
         <a className={link} href="/accounts/profile/">
           {t("settings.moreLink")}
@@ -468,3 +485,6 @@ export function SettingsPage() {
     </Page>
   );
 }
+
+// In the same part as this screen (app/onDemand.tsx)
+export { DeletedDaysPage } from "./DeletedDaysPage";

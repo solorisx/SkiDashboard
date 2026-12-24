@@ -21,6 +21,11 @@ export const stravaQuery = queryOptions({
   refetchOnWindowFocus: "always",
 });
 
+/** `true` only asks for it: the next connect at Strava does it. `false` switches writing off. */
+export async function setStravaWrite(mayWrite: boolean): Promise<void> {
+  await api.PATCH("/api/v1/strava", { body: { may_write: mayWrite } });
+}
+
 /** Starts a sync. If one was started too recently: the time from which the next is allowed, 0 if the server didn't say. */
 export async function startSync(): Promise<number | undefined> {
   let retryAfter = 0;
