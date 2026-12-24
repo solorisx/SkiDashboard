@@ -2,11 +2,12 @@ import { File as NodeFile } from "node:buffer";
 
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { navigation } from "../api/client";
+import { api, navigation } from "../api/client";
 import type { ImportRow, Sent } from "../api/imports";
+import { MorePage } from "../app/MorePage";
 import { createQueryClient } from "../app/queryClient";
 import { t, tn } from "../messages/import";
 import { day, importRow, imports, sent } from "./fixtures";
@@ -557,10 +558,17 @@ test.each([
   ["the account", 30_000],
   ["the file", 180_000],
 ])("no answer about %s: given up after %i ms, and sending can go on", async (what, limit) => {
-  if (what === "the account") me1 = () => new Promise(() => {});
-  else answer = () => new Promise(() => {});
+  let asked = false;
+  const never = () => {
+    asked = true;
+    return new Promise<Response>(() => {});
+  };
+  if (what === "the account") me1 = never;
+  else answer = never;
   show();
   pick(file("a.gpx"), file("b.gpx"));
+  // Packing takes real time; the limit starts after it
+  await until(() => expect(asked).toBe(true));
   await pass(limit - 1000);
   expect(states()).toEqual(["sending", "waiting"]);
   await pass(2000);
@@ -571,13 +579,18 @@ test.each([
   await until(() => expect(states()).toEqual(["pending", "pending"]));
 });
 
-test("the session ends after one of three files: after sign-in the other two are named, once", async () => {
+/** Everything the tab has kept, as one text. */
+const stored = () => JSON.stringify(Object.entries(sessionStorage));
+
+test("the session ends after one of three files: after sign-in the other two are counted, once", async () => {
   vi.spyOn(navigation, "assign").mockImplementation(() => {});
   answer = (name, number) => (number === 2 ? error(401, "not_authenticated") : queue(name, number));
   show();
   pick(file("a.gpx"), file("b.gpx"), file("c.gpx"));
   await until(() => expect(posted).toHaveLength(2));
   await pass();
+  // A count, and nothing of the files
+  expect(stored()).not.toContain("gpx");
   const again = async () => {
     cleanup();
     reset();
@@ -586,17 +599,47 @@ test("the session ends after one of three files: after sign-in the other two are
     await until(() => expect(rows()).toHaveLength(1));
   };
   await again();
-  expect(screen.getByRole("alert").textContent).toBe("Not sent because you were signed out: b.gpx, c.gpx. Choose them again.");
+  expect(screen.getByRole("alert").textContent).toBe("2 files weren't sent. Choose them again.");
   await again();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("what one user didn't send is not named to another", async () => {
-  sessionStorage.setItem("import-unsent", JSON.stringify({ owner: 2, names: ["theirs.gpx"] }));
+test("signing out leaves no count behind", async () => {
+  vi.spyOn(navigation, "assign").mockImplementation(() => {});
+  answer = () => error(401, "not_authenticated");
+  show();
+  pick(file("a.gpx"));
+  await until(() => expect(posted).toHaveLength(1));
+  await pass();
+  expect(sessionStorage.length).toBe(1);
+  cleanup();
+  render(<MorePage />, { wrapper: MemoryRouter });
+  const signOut = screen.getByRole("link", { name: "Sign out" });
+  // jsdom can't follow it
+  signOut.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(signOut);
+  expect(sessionStorage.length).toBe(0);
+});
+
+test("another screen learns first that the session ended: no warning, and the files are counted", async () => {
+  const warned: boolean[] = [];
+  vi.spyOn(navigation, "assign").mockImplementation(() => void warned.push(leaving()));
+  answer = () => new Promise(() => {});
+  show();
+  pick(file("a.gpx"), file("b.gpx"));
+  await until(() => expect(posted).toHaveLength(1));
+  // As a tap on Days would
+  user = 0;
+  await act(() => api.GET("/api/v1/me").catch(() => {}));
+  expect(warned).toEqual([false]);
+  expect(Object.values(sessionStorage)).toEqual(["2"]);
+});
+
+test("what one user didn't send is not told to another", async () => {
+  sessionStorage.setItem("import-unsent:2", "3");
   show();
   await pass();
-  expect(document.body.textContent).not.toContain("theirs.gpx");
-  expect(sessionStorage.getItem("import-unsent")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("two names of one file are one line, as the server has one", async () => {

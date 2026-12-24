@@ -102,7 +102,9 @@ function Choose({ compact, choose }: { compact: boolean; choose: (files: File[])
         setOver(false);
         if (event.dataTransfer.files.length) choose([...event.dataTransfer.files]);
       }}
-      className={`mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed text-center ${over ? "border-link bg-bg-subtle" : "border-border-strong bg-bg-card"} ${compact ? "px-2 py-2" : "min-h-44 p-4"}`}
+      className={`mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed text-center ${over ? "border-link bg-bg-subtle" : "border-border-strong bg-bg-card"} ${compact ? "px-2 py-2" : "p-4"}`}
+      // Not a class: the style sheet is part of the first load
+      style={compact ? undefined : { minHeight: "11rem" }}
     >
       {!compact && (
         <svg aria-hidden="true" viewBox="0 0 24 24" className="size-8 fill-none stroke-current stroke-2 text-link" strokeLinecap="round" strokeLinejoin="round">
@@ -292,9 +294,9 @@ export function ImportPage() {
           {t("import.switched")}
         </p>
       )}
-      {sending.lost.length > 0 && (
+      {sending.lost > 0 && (
         <p role="alert" className="pt-3 font-semibold text-warning-text">
-          {t("import.lost", { names: sending.lost.join(", ") })}
+          {tn("import.lost", sending.lost)}
         </p>
       )}
       {notice && (

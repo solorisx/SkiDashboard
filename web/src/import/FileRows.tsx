@@ -26,11 +26,14 @@ const SIGNS: Record<Row["state"], { path: string; colour: string; spins?: boolea
   held: { path: CLOCK, colour: "text-warning-text" },
 };
 
+/** Grows less than the text, which needs the room. */
+const SIGN_SIZE = { width: "min(2rem, 9vw)", height: "min(2rem, 9vw)" };
+
 export function Sign({ state }: { state: Row["state"] }) {
   const { path, colour, spins } = SIGNS[state];
   return (
-    <span data-sign={state} className={`flex size-[min(2rem,9vw)] shrink-0 items-center justify-center rounded-full bg-bg-subtle ${colour}`}>
-      <svg aria-hidden="true" viewBox="0 0 24 24" className={`size-2/3 fill-none stroke-current stroke-2 ${spins ? "animate-spin motion-reduce:animate-none" : ""}`} strokeLinecap="round" strokeLinejoin="round">
+    <span data-sign={state} style={SIGN_SIZE} className={`flex shrink-0 items-center justify-center rounded-full bg-bg-subtle ${colour}`}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="66%" height="66%" className={`fill-none stroke-current stroke-2 ${spins ? "animate-spin motion-reduce:animate-none" : ""}`} strokeLinecap="round" strokeLinejoin="round">
         <path d={path} />
       </svg>
     </span>

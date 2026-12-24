@@ -8,20 +8,9 @@ export type ImportRow = components["schemas"]["ImportRow"];
 export type Sent = components["schemas"]["SentOut"];
 export type Reason = NonNullable<ImportRow["reason"]>;
 
-/** Told of a 401 before the client leaves for sign-in. */
-export const session = { ended: () => {} };
-
-/** `fetch` that lets `heard` see the response before the client acts on it. */
-const watched = (heard?: (response: Response) => void) => async (request: Request) => {
-  const response = await globalThis.fetch(request);
-  if (response.status === 401) session.ended();
-  heard?.(response);
-  return response;
-};
-
 /** The id of the user who is signed in now. */
 export async function signedInAs(signal: AbortSignal) {
-  const { data } = await api.GET("/api/v1/me", { signal, fetch: watched() });
+  const { data } = await api.GET("/api/v1/me", { signal });
   return data?.id;
 }
 
@@ -33,7 +22,7 @@ export const importsQuery = queryOptions({
   queryKey: ["imports"],
   queryFn: async ({ signal }) => {
     const number = ++asked;
-    const { data } = await api.GET("/api/v1/imports", { signal, fetch: watched() });
+    const { data } = await api.GET("/api/v1/imports", { signal });
     if (!data) throw new Error("Empty response");
     return { ...data, asked: number };
   },
@@ -53,16 +42,17 @@ export async function sendFile(
   signal: AbortSignal,
   answered: (status: number, retryAfter: number) => void,
 ) {
-  const answer = watched((response) => answered(response.status, Number(response.headers.get("Retry-After")) || 0));
   const { data } = await api.POST("/api/v1/imports/files", {
     // The body is the form; the generated type speaks of its field
     body: { file: "" },
     bodySerializer: () => form,
     signal,
-    fetch: (request) => {
+    fetch: async (request) => {
       // Over the one the client has just read from the cookie
       request.headers.set("X-CSRFToken", token);
-      return answer(request);
+      const response = await globalThis.fetch(request);
+      answered(response.status, Number(response.headers.get("Retry-After")) || 0);
+      return response;
     },
   });
   if (!data) throw new Error("Empty response");

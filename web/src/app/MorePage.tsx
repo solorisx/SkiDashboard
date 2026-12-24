@@ -45,7 +45,8 @@ export function MorePage() {
           </Link>
         </li>
         <li>
-          <a className={row} href="/accounts/logout/">
+          {/* What this tab has kept of the user goes with them */}
+          <a className={row} href="/accounts/logout/" onClick={() => sessionStorage.clear()}>
             {t("more.signOut")}
           </a>
         </li>

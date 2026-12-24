@@ -6,8 +6,8 @@
 import { type QueryClient, QueryObserver } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
-import { ApiError, csrfToken } from "../api/client";
-import { importsQuery, lastAsked, type Reason, removeFile, sendFile, type Sent, session, signedInAs } from "../api/imports";
+import { ApiError, csrfToken, session } from "../api/client";
+import { importsQuery, lastAsked, type Reason, removeFile, sendFile, type Sent, signedInAs } from "../api/imports";
 
 /** The server unpacks no more than this, and calls a larger file a wrong format: it is checked here. */
 export const MAX_BYTES = 25 * 1024 * 1024;
@@ -15,7 +15,7 @@ export const MAX_FILES = 20;
 /** A request that hasn't answered by then is given up, so that it doesn't hold up the rest. */
 const TIMEOUT_MS = 180_000;
 const ACCOUNT_TIMEOUT_MS = 30_000;
-/** Where the names of files that a session's end left unsent wait for the sign-in. */
+/** Where the number of files that a session's end left unsent waits, one place for each user. */
 const LOST = "import-unsent";
 const NAMES = /\.(gpx|fit)(\.gz)?$/i;
 
@@ -45,11 +45,11 @@ type State = {
   leftOut: number;
   /** Somebody else has signed in, and what was chosen is forgotten. */
   switched: boolean;
-  /** The files that weren't sent when the session ended. */
-  lost: string[];
+  /** How many files weren't sent when the session ended. */
+  lost: number;
 };
 
-const empty: State = { owner: null, items: [], until: null, leftOut: 0, switched: false, lost: [] };
+const empty: State = { owner: null, items: [], until: null, leftOut: 0, switched: false, lost: 0 };
 let state = empty;
 let client: QueryClient | null = null;
 let sending = false;
@@ -96,27 +96,25 @@ export function reset() {
   set(empty);
 }
 
-/** The page is about to leave for sign-in: what isn't sent is noted, with whose it is. */
+/** The page is about to leave for sign-in: how many files aren't sent is noted, and nothing about them. */
 session.ended = () => {
-  const names = state.items.filter(unsent).map((item) => item.name);
+  const count = state.items.filter(unsent).length;
   try {
-    if (names.length) sessionStorage.setItem(LOST, JSON.stringify({ owner: state.owner, names }));
+    if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));
   } catch {
     // Without storage nothing can be said
   }
   reset();
 };
 
-/** Shows what the last session's end left unsent, once, and only to the user who chose it. */
+/** Says once how many files the last session's end left unsent. */
 export function recall(user: number) {
   try {
-    const found = sessionStorage.getItem(LOST);
-    if (!found) return;
-    sessionStorage.removeItem(LOST);
-    const { owner, names } = JSON.parse(found) as { owner: number; names: string[] };
-    if (owner === user) set({ lost: names });
+    const count = Number(sessionStorage.getItem(`${LOST}:${user}`));
+    sessionStorage.removeItem(`${LOST}:${user}`);
+    if (count) set({ lost: count });
   } catch {
-    // Without storage, or with a note that can't be read, there is nothing to say
+    // Without storage there is nothing to say
   }
 }
 
@@ -153,7 +151,7 @@ export function add(files: File[], owner: number, queryClient: QueryClient) {
     owner,
     items: [...added, ...state.items.filter((item) => !marks.has(item.mark))],
     switched: false,
-    lost: [],
+    lost: 0,
     leftOut: fresh.length - added.length,
   });
   void run();
