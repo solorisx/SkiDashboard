@@ -77,19 +77,36 @@ input:not([type="checkbox"], [type="hidden"]) {
 input::placeholder { color: var(--sl-text-faint); }
 input[aria-invalid="true"] { border-color: var(--sl-danger-text); }
 
-.check { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.5rem; }
+.check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    margin-bottom: 0.5rem;
+    overflow-wrap: break-word; /* whole words; "anywhere", as elsewhere, is for long addresses */
+}
 .check input { width: 1.25rem; height: 1.25rem; margin: 0; }
 
 .help { margin-top: 0.25rem; font-size: 0.875rem; color: var(--sl-text-muted); }
 .help ul { margin: 0; }
+.help a { display: inline-block; min-height: 24px; }
 
 .errors { margin-top: 0.25rem; color: var(--sl-danger-text); }
 form > .errors { margin: 0 0 1rem; }
 .errors ul { margin: 0; padding: 0; list-style: none; }
+.summary { padding: 0.25rem 0.5rem; }
+.summary a { display: inline-block; min-height: 24px; color: inherit; }
 
 .aside { position: relative; height: 0; overflow: hidden; }
 
 .cf-turnstile { margin-bottom: 1rem; }
+
+/* The bot check's box is at least 300px wide: a narrow phone has to give it nearly the whole screen */
+@media (max-width: 374px) {
+    .page { padding-inline: 0.5rem; }
+    .card { padding-inline: 0.75rem; }
+    .cf-turnstile { margin-inline: -0.75rem; }
+}
 
 .button {
     display: flex;
