@@ -1390,6 +1390,7 @@ class ActivityParser:
                 logger.info(f"Strava activity {activity_id} already exists in the database.")
                 return Activity.objects.get(strava_id=activity_id)
 
+            current = None
             if update and not force:
                 # Row lock, so the flag cannot change before this import commits
                 current = Activity.objects.select_for_update().filter(strava_id=activity_id).first()
@@ -1435,7 +1436,7 @@ class ActivityParser:
 
             # Process the activity using the new structured approach
             activity_instance, was_created = self._process_strava_activity(
-                activity, activity_streams, user, activity_id, update
+                activity, activity_streams, user, activity_id, update and exists, stored=current, force=force
             )
 
             # Finalize processing
@@ -1472,6 +1473,14 @@ class ActivityParser:
             logger.debug(f"Found ski area from relation: {ski_area}")
         return ski_area
 
+    def _ski_area_of_day(
+        self, stored: Optional[Activity], force: bool, start_point: Point, reference: str
+    ) -> Optional[SkiArea]:
+        """The area of a day parsed again stays, unless it has none or the parse is forced."""
+        if stored is not None and stored.ski_area_id and not force:
+            return stored.ski_area
+        return self._find_ski_area(start_point, reference)
+
     @transaction.atomic
     def process_track(
         self,
@@ -1503,7 +1512,7 @@ class ActivityParser:
 
         # The ski area is looked up among all lifts, also if this parser has parsed another day
         self._use_history()
-        fields = self._activity_fields_from_track(user, track, streams, activity)
+        fields = self._activity_fields_from_track(user, track, streams, activity, force)
         if created:
             local_start = fields["start_time"].astimezone(self._resolve_timezone(fields["timezone"]) or pytz.UTC)
             sport = "Snowboard" if fields["type"] == SNOWBOARD else "Ski"
@@ -1544,7 +1553,12 @@ class ActivityParser:
             return None
 
     def _activity_fields_from_track(
-        self, user: User, track: Track, streams: Dict[str, Any], activity: Optional[Activity] = None
+        self,
+        user: User,
+        track: Track,
+        streams: Dict[str, Any],
+        activity: Optional[Activity] = None,
+        force: bool = False,
     ) -> Dict[str, Any]:
         """Activity field values (everything but user and name) derived from a track."""
         timezone_name = track.timezone if self._resolve_timezone(track.timezone) else None
@@ -1582,12 +1596,20 @@ class ActivityParser:
             "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
             "max_heart_rate": max(heart_rates) if heart_rates else None,
             "start_position": start_point,
-            "ski_area": self._find_ski_area(start_point, f"{track.provider}:{track.external_id}"),
+            "ski_area": self._ski_area_of_day(activity, force, start_point, f"{track.provider}:{track.external_id}"),
             "device_name": str(device_name)[:255] if device_name else None,
         }
 
     def _process_strava_activity(
-        self, activity, activity_streams, user: User, activity_id: str, update: bool
+        self,
+        activity,
+        activity_streams,
+        user: User,
+        activity_id: str,
+        update: bool,
+        *,
+        stored: Optional[Activity] = None,
+        force: bool = False,
     ) -> Tuple[Activity, bool]:
         """Process the core Strava activity data and create/update the Activity instance.
 
@@ -1601,7 +1623,10 @@ class ActivityParser:
         start_point = Point(lon, lat)
 
         self._use_history()
-        ski_area = self._find_ski_area(start_point, activity_id)
+        if update and stored is None and not force:
+            # A caller that holds no row yet (compare_parse)
+            stored = Activity.objects.select_for_update().filter(user=user, strava_id=activity_id).first()
+        ski_area = self._ski_area_of_day(stored, force, start_point, activity_id)
 
         # Create activity data structure
         logger.debug("Raw Strava activity data:")
