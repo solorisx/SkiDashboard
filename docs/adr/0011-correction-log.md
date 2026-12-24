@@ -40,6 +40,8 @@ Rejected by the owner: it duplicates rides once the parser is fixed, and matchin
 
 **Never re-applied.** No code reads the table during parsing. `manually_modified` stays the flag that drives skipping (#238 option C). Clearing it after a forced reprocess (#250) leaves the rows in place, so the history is kept.
 
+One exception (owner, 2026-12-24, solorisx/slopelog-planning#479): the one-time reprocess matches the pistes of corrected days again. It reads the log only to leave alone every run on which a person changed a piste.
+
 **Where it is written.** At each place that sets `manually_modified` from a user edit, in one transaction with the ride change and the flag. A failed edit records nothing.
 
 **Analysis.** By default, a staff-only CSV download with ids only (no user name or email). A dashboard can follow later if it is needed.
