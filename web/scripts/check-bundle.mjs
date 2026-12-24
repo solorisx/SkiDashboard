@@ -1,5 +1,5 @@
 // Gzip size of what every page loads (index.html's scripts, preloads and styles), of each lazy chunk and worker, and
-// of what the service worker stores when it is installed.
+// of what the service worker stores when it is installed. And the map library must be a file that keeps its name.
 import { globSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -29,4 +29,17 @@ const built = globSync("assets/**/*", { cwd: dist }).filter(
 const marks = globSync("../brand/mark*.svg", { cwd: dist });
 if (!built.length || !marks.length) throw new Error("No files found for the install");
 report("install", [...built, ...marks].reduce((sum, file) => sum + size(file), 0), INSTALL_KB);
+// A file that imports another one of the build gets a new name whenever that one does, and phones download the map
+// library again. Only imports count: the library holds the name of its worker as text. That it stays out of the
+// first load needs no check here: the initial limit fails then.
+const library = globSync("assets/maplibre-*.js", { cwd: dist });
+const IMPORT = /\b(?:from\s*|import\s*\(?\s*)(["'`])\.{0,2}\/[^"'`\n]*\.js\1/;
+const imported = library.length === 1 && IMPORT.exec(readFileSync(dist + library[0], "utf8"))?.[0];
+const stable = library.length === 1 && !imported;
+failed ||= !stable;
+console.log(
+  stable
+    ? `ok   map library: ${library[0]} imports no other file`
+    : `FAIL map library: ${library.length === 1 ? `${library[0]} has ${imported}` : `${library.length} files assets/maplibre-*.js, not 1`}`,
+);
 process.exit(failed ? 1 : 0);
