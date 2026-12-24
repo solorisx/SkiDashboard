@@ -10,6 +10,7 @@ import type { ImportRow, Sent } from "../api/imports";
 import { createQueryClient } from "../app/queryClient";
 import { t, tn } from "../messages/import";
 import { day, importRow, imports, sent, strava } from "./fixtures";
+import { forgetVisit } from "./firstRun";
 import { ImportPage } from "./ImportPage";
 import { MAX_BYTES, reset } from "./send";
 
@@ -54,6 +55,8 @@ async function respond(request: Request) {
   }
   // No Strava app and no link: no card (see StravaCard.test.tsx)
   if (pathname === "/api/v1/strava") return Response.json(strava({ connected: false, can_connect: false }));
+  // An account with days: nothing opens by itself (see firstRun.test.tsx)
+  if (pathname === "/api/v1/days") return Response.json({ items: [{}], count: 1 });
   if (pathname === "/api/v1/imports/files") {
     const file = (await request.formData()).get("file") as File;
     posted.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
@@ -145,6 +148,7 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   reset();
+  forgetVisit();
   client.clear();
   hide(false);
   vi.useRealTimers();
