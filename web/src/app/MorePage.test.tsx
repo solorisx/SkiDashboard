@@ -16,10 +16,13 @@ test("leads to the screens of the current app, and to signing out", () => {
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     [t("more.import"), "/import"],
     [t("more.trips"), "/trips/"],
-    [t("more.settings"), "/accounts/profile/"],
     [t("more.home"), "/home/"],
+    [t("more.settings"), "/settings"],
     [t("feedback.title"), "/feedback"],
     [t("more.signOut"), "/accounts/logout/"],
+    [t("more.coverage"), "/coverage/"],
+    [t("more.privacy"), "/privacy/"],
+    [t("more.terms"), "/terms/"],
   ]);
 });
 

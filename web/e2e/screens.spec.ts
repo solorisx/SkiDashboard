@@ -342,6 +342,18 @@ const someWithout = ticketDays({
 });
 
 // One line covers a state the seed has
+const SETTINGS = "**/api/v1/settings";
+const settings = {
+  time_zone: "Europe/Zurich",
+  time_zones: ["America/Argentina/Salta", "America/North_Dakota/New_Salem", "Europe/London", "Europe/Zurich", "UTC"],
+  season_start: { month: 9, day: 30 },
+  excluded_lift_types: ["magic_carpet", "rope_tow"],
+  lift_types: ["chair_lift", "t-bar", "gondola", "platter", "rope_tow", "magic_carpet", "cable_car", "mixed_lift", "drag_lift", "j-bar"],
+  summary_email: true,
+  newsletter: false,
+  theme: "light",
+};
+
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
   { name: "day-new", path: "/app/", map: true, day: "10 Jan 2026", ready: "3 new pistes, 1 new lift" },
@@ -426,6 +438,10 @@ const SCREENS: Screen[] = [
   { name: "without-error", path: "/app/passes/without", ready: "Something went wrong.", mock: { url: WITHOUT, status: 400, json: {} } },
   { name: "more", path: "/app/more", ready: "In the current app" },
   { name: "feedback", path: "/app/feedback", ready: "Sent with it" },
+  { name: "settings", path: "/app/settings", ready: "Now it is", mock: { url: SETTINGS, json: settings } },
+  // The seeded account has too few lifts for a choice of types
+  { name: "settings-no-types", path: "/app/settings", ready: "Now it is" },
+  { name: "settings-error", path: "/app/settings", ready: "Something went wrong.", mock: { url: SETTINGS, status: 400, json: {} } },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
   {
@@ -539,6 +555,102 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+/** Answers a change with `status`; a refusal names the season's start. */
+const mockSettings = (page: Page, status = 200) =>
+  page.route(SETTINGS, (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: settings });
+    if (status === 200) return route.fulfill({ json: { ...settings, ...request.postDataJSON() } });
+    const error = { code: "validation_error", message: "", fields: [{ path: ["body", "season_start"], code: "no_such_day" }] };
+    return route.fulfill({ status, json: { error } });
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, settings`, () => {
+    test.use({ theme });
+    test("settings: a season saved", async ({ page, checkScreen }) => {
+      await mockSettings(page);
+      await page.goto("/app/settings");
+      await page.getByLabel("Month").selectOption("October");
+      await page.getByRole("button", { name: "Save" }).first().click();
+      await expect(page.getByText("Saved. Your figures are being counted again")).toBeVisible();
+      await checkScreen("settings-saved");
+    });
+
+    test("settings: a day of no year, and a mail that fails", async ({ page, checkScreen }) => {
+      await mockSettings(page, 422);
+      await page.goto("/app/settings");
+      await page.getByLabel("Month").selectOption("February");
+      await page.getByRole("button", { name: "Save" }).first().click();
+      await expect(page.getByText("This day doesn't exist every year.")).toBeVisible();
+      const news = page.getByRole("checkbox", { name: "News, at most 4 a year" });
+      await news.click();
+      await expect(page.getByText("Not saved. This wasn't accepted.")).toBeVisible();
+      await expect(news).not.toBeChecked();
+      await checkScreen("settings-refused");
+    });
+
+    test("settings: no answer, and nothing to read", async ({ page, checkScreen }) => {
+      await mockSettings(page);
+      await page.goto("/app/settings");
+      await page.getByLabel("Month").selectOption("October");
+      await page.route(SETTINGS, (route) => route.abort());
+      await page.getByRole("button", { name: "Save" }).first().click();
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+      await page.getByRole("checkbox", { name: "News, at most 4 a year" }).click();
+      await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(2);
+      await checkScreen("settings-unknown");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`settings: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockSettings(page);
+    await page.goto("/app/settings");
+    await page.getByLabel("Month").selectOption("October");
+    await page.getByRole("button", { name: "Save" }).first().click();
+    await expect(page.getByText("Saved.")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      // A checkbox is tapped anywhere on its row
+      for (const target of await page.locator("main button, main select, main a, main label:has(input)").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await page.screenshot({ path: `e2e-results/screens/settings-${width}-large-text.png`, fullPage: true });
+  });
+}
+
+// The real server, by keyboard. Each project its own switch and put back, as they share the account. A season that
+// starts a day later moves none of the seeded days
+test("settings are stored by the server", async ({ page }, info) => {
+  const name = info.project.name === "phone" ? "News, at most 4 a year" : "After each new ski day";
+  await page.goto("/app/more");
+  await page.getByRole("link", { name: "Settings" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
+  const mail = page.getByRole("checkbox", { name });
+  for (const on of [true, false]) {
+    const stored = page.waitForResponse((response) => response.request().method() === "PATCH");
+    await mail.press("Space");
+    expect((await stored).status()).toBe(200);
+    await page.reload();
+    await expect(mail).toBeChecked({ checked: on });
+  }
+  if (info.project.name !== "desktop") return;
+  const day = page.getByRole("combobox", { name: "Day" });
+  for (const value of ["2", "1"]) {
+    await day.selectOption(value);
+    await page.getByRole("button", { name: "Save" }).press("Enter");
+    await expect(page.getByText("Saved.")).toBeVisible();
+    await page.reload();
+    await expect(day).toHaveValue(value);
+  }
+});
 
 const FEEDBACK = "**/api/v1/feedback";
 
@@ -1375,7 +1487,7 @@ test.describe("navigation", () => {
   });
 
   const AREAS_PART = "**/static/app/assets/areaScreens-*.js";
-  const PART = /(areaScreens|NextPage|screens|FeedbackPage|ImportPage|FixPage)-[^/]*\.js$/;
+  const PART = /(areaScreens|NextPage|screens|FeedbackPage|ImportPage|FixPage|SettingsPage)-[^/]*\.js$/;
 
   test("Areas and Next are asked for once Days is at rest, and a tap draws them without the network", async ({ page }) => {
     const asked: string[] = [];
@@ -1993,7 +2105,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(6);
+    await expect(links).toHaveCount(9);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);

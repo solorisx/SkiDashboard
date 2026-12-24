@@ -19,7 +19,7 @@ from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
 from core.models import UserProfile
 from cost.models import TicketPrice
-from osm.models import Aerialway, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
+from osm.models import Aerialway, LiftFilterConfig, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import NOON, Num, build, make_activity, make_area, make_lap
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
@@ -383,6 +383,20 @@ CASES = {
     ("GET", "/api/v1/imports"): Case(make=with_upload),
     ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
     ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
+    ("GET", "/api/v1/settings"): Case(),
+    ("PATCH", "/api/v1/settings"): Case(
+        make=plain_make,
+        plain={
+            "body.time_zone": "Europe/Zurich",
+            "body.season_start.month": 9,
+            "body.season_start.day": 1,
+            "body.excluded_lift_types[]": "t-bar",
+            "body.summary_email": True,
+            "body.newsletter": True,
+            "body.theme": "dark",
+        },
+    ),
+    ("POST", "/api/v1/settings/detected-time-zone"): Case(make=plain_make, plain={"body.time_zone": "Europe/Zurich"}),
     ("GET", "/api/v1/strava"): Case(make=with_strava, shared_setup=none_linked),
     ("POST", "/api/v1/strava/sync"): Case(make=with_strava, shared_setup=all_linked),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
@@ -395,11 +409,15 @@ CASES = {
 SHARED_OPERATIONS = frozenset(
     {("GET", "/api/v1/areas/{area_id}/map"), ("GET", "/api/v1/map-config"), ("GET", "/api/v1/networks")}
 )
-NO_USER_DATA = frozenset({("GET", "/api/v1/me")})
+NO_USER_DATA = frozenset({("GET", "/api/v1/me"), ("GET", "/api/v1/settings")})
 
 
 class RealApiWalk(TestCase):
     def setUp(self):
+        # A lift type to choose in the settings; the walk's few lifts offer none
+        offered = patch.object(LiftFilterConfig, "get_popular_lift_types", return_value=[("t-bar", "T-Bar")])
+        offered.start()
+        self.addCleanup(offered.stop)
         # Nothing is queued, so nothing ever calls Strava
         queue = patch("activities.strava_link.sync_user_activities_task.delay")
         queue.start()
