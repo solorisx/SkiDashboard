@@ -23,6 +23,9 @@ from activities.views.api import lift_ride_api, piste_ride_api
 from cost.views import SeasonPassAPI
 import os
 
+handler400 = "core.error_pages.bad_request"
+handler404 = "core.error_pages.page_not_found"
+
 urlpatterns = [
     path("", views.landing, name="landing"),
     path("activities/", include("activities.urls")),
