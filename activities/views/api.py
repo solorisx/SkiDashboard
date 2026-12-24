@@ -113,6 +113,16 @@ def season_stats(request):
     )
 
 
+def _km(metres):
+    """Both sides of a comparison are rounded here, so that equal distances stay equal."""
+    return round((metres or 0) / 1000, 2)
+
+
+def _km(metres):
+    """Both sides of a comparison are rounded here, so that equal distances stay equal."""
+    return round((metres or 0) / 1000, 2)
+
+
 def _totals(activities):
     """The compared figures of the given activities, and the number of their ski areas, in one query."""
     rows = list(
@@ -129,7 +139,7 @@ def _totals(activities):
         )
     )
     totals = {
-        "total_distance_km": round(sum(row.total_distance or 0 for row in rows) / 1000, 2),
+        "total_distance_km": _km(sum(row.total_distance or 0 for row in rows)),
         "total_descent": sum(row.total_descent or 0 for row in rows),
         "total_num_lift_rides": sum(row.num_lift_rides or 0 for row in rows),
         "total_num_activities": len(rows),
@@ -174,7 +184,7 @@ def home_stats(request):
     )
 
     total_stats = activities.aggregate(
-        total_distance_km=Round(Sum(F("total_distance")) / 1000, 2),
+        total_distance_km=Sum("total_distance"),
         total_descent=Sum("total_descent"),
         total_num_laps=Sum("num_laps"),
         total_num_lift_rides=Sum("num_lift_rides"),
@@ -183,11 +193,12 @@ def home_stats(request):
     for key in total_stats:
         if total_stats[key] is None:
             total_stats[key] = 0
+    total_stats["total_distance_km"] = _km(total_stats["total_distance_km"])
     total_stats["total_ski_days"] = count_ski_days(activities)
 
     # Prior season totals for YoY deltas
     prev_stats = prev_activities.aggregate(
-        total_distance_km=Round(Sum(F("total_distance")) / 1000, 2),
+        total_distance_km=Sum("total_distance"),
         total_descent=Sum("total_descent"),
         total_num_lift_rides=Sum("num_lift_rides"),
         total_num_activities=Count("id"),
@@ -195,6 +206,7 @@ def home_stats(request):
     for key in prev_stats:
         if prev_stats[key] is None:
             prev_stats[key] = 0
+    prev_stats["total_distance_km"] = _km(prev_stats["total_distance_km"])
     prev_stats["total_ski_days"] = count_ski_days(prev_activities)
 
     # Weekly descent for line chart (current + prior season)

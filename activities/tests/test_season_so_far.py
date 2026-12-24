@@ -221,6 +221,20 @@ class DashboardComparisonTests(SeasonSoFarTestCase):
         self.assertContains(response, "up vs last season:", count=5)
         self.assertNotContains(response, "vs last season by")
 
+    def test_two_recordings_on_one_day_last_season_are_one_day(self):
+        self.day(2025, 12, 20, 10)
+        self.day(2025, 12, 20, 14)
+        self.this_season()
+
+        self.assertEqual(self.page().context["compare_stats"]["total_ski_days"], 1)
+
+    def test_equal_distances_are_no_change(self):
+        # 37.035 km: at a half, the database and Python can round apart
+        self.day(2025, 12, 20, 10, total_distance=37035)
+        self.day(2026, 12, 20, 10, total_distance=37035)
+
+        self.assertEqual(self.page().context["deltas"]["distance_km"], "0.0")
+
     def test_at_most_two_queries_more(self):
         self.this_season()
         for day in range(1, 21):

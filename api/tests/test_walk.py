@@ -10,6 +10,7 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
@@ -144,6 +145,14 @@ def days_case(param):
 def own_day(owner, shared):
     area = make_covered_area()
     return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
+
+
+def two_seasons(owner, shared):
+    """A day in the season that holds today and one in the season before."""
+    for start in (timezone.now(), timezone.now() - timedelta(days=365)):
+        # A descent, so that a second run adds to the figures
+        make_activity(owner, start_time=start, timestamp=start, total_descent=1000)
+    return {}
 
 
 def passes_case(b=None):
@@ -346,6 +355,7 @@ CASES = {
         shared=frozenset({"path.area_id"}),
         plain={"query.season": ""},
     ),
+    ("GET", "/api/v1/season"): Case(make=two_seasons),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
