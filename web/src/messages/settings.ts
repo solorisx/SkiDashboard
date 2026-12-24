@@ -4,6 +4,11 @@ import { en } from "./en";
 // The texts of the settings screen, loaded with it and not with the app
 export const { t } = translator({
   ...en,
+  "settings.appearance": "Appearance",
+  "settings.light": "Light",
+  "settings.dark": "Dark",
+  "settings.device": "Like this device",
+  "settings.themeFailed": "Not saved. Try again.",
   "settings.season": "Seasons and dates",
   "settings.seasonStart": "Your season starts on",
   "settings.day": "Day",
@@ -17,7 +22,7 @@ export const { t } = translator({
   "settings.summary": "After each new ski day",
   "settings.newsletter": "News, at most 4 a year",
   "settings.more": "More settings",
-  "settings.moreLink": "Strava, theme and account in the current app",
+  "settings.moreLink": "Strava and account in the current app",
   "settings.save": "Save",
   "settings.saving": "Saving…",
   "settings.saved": "Saved. Your figures are being counted again, which can take a minute.",

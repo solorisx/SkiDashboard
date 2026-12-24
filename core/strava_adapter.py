@@ -2,6 +2,7 @@
 
 import logging
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter, get_adapter
+from allauth.socialaccount.providers.base.constants import AuthError
 from allauth.socialaccount.providers.oauth2.client import OAuth2Error
 from allauth.socialaccount.providers.strava.provider import StravaProvider
 from allauth.socialaccount.providers.strava.views import StravaOAuth2Adapter
@@ -103,8 +104,9 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
 
         Types and codes only: the exception text can quote Strava's response.
         """
-        logger.error(
-            f"Strava authentication error: provider={provider.id}, error={error}, exception={type(exception).__name__}"
+        logger.log(
+            logging.INFO if error == AuthError.CANCELLED else logging.WARNING,
+            f"Strava authentication error: provider={provider.id}, error={error}, exception={type(exception).__name__}",
         )
 
     def pre_social_login(self, request, sociallogin):
