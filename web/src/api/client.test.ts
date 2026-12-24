@@ -37,3 +37,50 @@ test("unsafe requests carry the CSRF token, reads don't", async () => {
   await (api.POST as unknown as (path: string) => Promise<unknown>)("/api/v1/me");
   expect(fetch.mock.calls.map(([request]) => request.headers.get("X-CSRFToken"))).toEqual([null, "abc123"]);
 });
+
+const slowly = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+/** Answers with `status`, and tells what of user 1 was left when the page went to sign-in. */
+async function wiped(path: "/api/v1/me" | "/api/v1/areas", status: number, body = error("no")) {
+  const names = new Set(["slopelog-data-1-a.js"]);
+  vi.stubGlobal("caches", {
+    keys: () => slowly().then(() => [...names]),
+    delete: (name: string) => slowly().then(() => names.delete(name)),
+  });
+  localStorage.setItem("slopelog-owner", "1");
+  sessionStorage.setItem("import-unsent:1", "2");
+  const left = () => [localStorage.getItem("slopelog-owner"), names.size, sessionStorage.length];
+  const atSignIn: unknown[] = [];
+  vi.spyOn(navigation, "assign").mockImplementation(() => void atSignIn.push(left()));
+  answer(status, body);
+  await api.GET(path).catch(() => {});
+  return { left: left(), atSignIn };
+}
+
+test("a 401 deletes the user's data before the page goes to sign-in, but for the note", async () => {
+  expect((await wiped("/api/v1/areas", 401)).atSignIn).toEqual([[null, 0, 1]]);
+});
+
+test("a 404 deletes everything if it is that of /me", async () => {
+  expect(await wiped("/api/v1/me", 404)).toEqual({ left: [null, 0, 0], atSignIn: [] });
+  expect(await wiped("/api/v1/areas", 404)).toEqual({ left: ["1", 1, 1], atSignIn: [] });
+});
+
+test.each([400, 403, 429, 500, 502, 503])("a %i deletes nothing", async (status) => {
+  for (const path of ["/api/v1/me", "/api/v1/areas"] as const) {
+    expect(await wiped(path, status)).toEqual({ left: ["1", 1, 1], atSignIn: [] });
+  }
+});
+
+test("without an answer nothing is deleted", async () => {
+  await wiped("/api/v1/me", 500);
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+  await expect(api.GET("/api/v1/me")).rejects.toThrow("Failed to fetch");
+  expect(localStorage.getItem("slopelog-owner")).toBe("1");
+});
+
+test("/me names the owner; anybody else's data is gone by the time it answers", async () => {
+  expect((await wiped("/api/v1/me", 200, '{"id": 1}')).left).toEqual(["1", 1, 1]);
+  expect((await wiped("/api/v1/me", 200, '{"id": 2}')).left).toEqual(["2", 0, 0]);
+  expect((await wiped("/api/v1/areas", 200, "[]")).left).toEqual(["1", 1, 1]);
+});

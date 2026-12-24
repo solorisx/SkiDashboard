@@ -1,6 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch";
 
 import type { components, paths } from "../generated/api";
+import { BUT_NOTES, claim, wipe } from "../offline/wipe";
 
 type ErrorBody = components["schemas"]["ErrorBody"];
 
@@ -41,12 +42,20 @@ const auth: Middleware = {
     if (!SAFE.has(request.method)) request.headers.set("X-CSRFToken", csrfToken());
     return request;
   },
-  async onResponse({ response }) {
-    if (response.ok) return;
+  async onResponse({ response, schemaPath }) {
+    const me = schemaPath === "/api/v1/me";
+    if (response.ok) {
+      // Before anything of the answer is shown
+      if (me) await claim(((await response.clone().json()) as components["schemas"]["MeOut"]).id);
+      return;
+    }
     if (response.status === 401) {
       session.ended();
+      await wipe(BUT_NOTES);
       navigation.assign(signInUrl());
     }
+    // The account is no longer on the list
+    if (me && response.status === 404) await wipe();
     // Proxy and middleware errors may not be JSON
     const body = (await response.json().catch(() => undefined)) as { error?: ErrorBody } | undefined;
     throw new ApiError(response.status, body?.error);
