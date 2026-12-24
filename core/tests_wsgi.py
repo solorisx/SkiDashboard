@@ -11,9 +11,10 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import signals
 from django.core.cache import cache
-from django.core.exceptions import BadRequest
+from django.core.exceptions import BadRequest, RequestDataTooBig, TooManyFieldsSent, TooManyFilesSent
 from django.db import close_old_connections
-from django.http import HttpRequest
+from django.http import HttpRequest, UnreadablePostError
+from django.http.multipartparser import MultiPartParserError
 from django.test import TestCase, override_settings
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
@@ -372,6 +373,64 @@ class FormTests(ApplicationTestCase):
             ):
                 self.assertEqual(self.call(path, "POST", MULTIPART, multipart((FIELD, "1")), **CSRF)[0], 500)
                 self.publish.assert_called_once()
+
+    def parser_raises(self, error):
+        return patch("django.http.request.HttpRequest.parse_file_upload", side_effect=error)
+
+    def test_parser_errors_become_bad_request(self):
+        for error in (TypeError, ValueError, LookupError, AttributeError):
+            for path in ("/", UNKNOWN):
+                with self.subTest(error=error.__name__, path=path), self.parser_raises(error(MARKER)):
+                    with self.assertLogs("django.request") as logs:
+                        status = self.call(path, "POST", MULTIPART, multipart((FIELD, "1")), **CSRF)[0]
+                    self.assertEqual(status, 400)
+                    # The formatted record holds the traceback, with any error that led to it
+                    self.assertNotIn(MARKER, "".join(JSONFormatter().format(record) for record in logs.records))
+        self.publish.assert_not_called()
+
+    def test_unknown_address_answers_every_form_error_itself(self):
+        errors = (
+            BadRequest,
+            MultiPartParserError,
+            RequestDataTooBig,
+            TooManyFieldsSent,
+            TooManyFilesSent,
+            UnreadablePostError,
+        )
+        for error in errors:
+            with self.subTest(error=error.__name__), self.parser_raises(error(MARKER)):
+                with self.assertNoLogs("django.security"), self.assertLogs("django.request") as logs:
+                    status = self.call(UNKNOWN, "POST", MULTIPART, multipart((FIELD, "1")), **CSRF)[0]
+                self.assertEqual(status, 400)
+                # Only the line for the status: the error itself did not get as far as Django's error handling
+                self.assertEqual([(r.levelname, r.exc_info) for r in logs.records], [("WARNING", None)])
+        self.publish.assert_not_called()
+
+    def test_bad_request_page_keeps_the_signed_in_navigation(self):
+        signed_in = self.signed_in()
+        for path in ("/", UNKNOWN):
+            with self.subTest(path=path):
+                status, _, content = self.post(path, "disposition parameter", **signed_in)
+                self.assertEqual(status, 400)
+                self.assertIn(b'id="sidebar"', content)
+
+    @override_settings(DATA_UPLOAD_MAX_NUMBER_FIELDS=1000)
+    def test_charset_with_a_long_query(self):
+        query = "&".join(f"a{number}=1" for number in range(1001))
+        for path in ("/", "/accounts/login/", "/static/brand/mark.svg", UNKNOWN):
+            with self.subTest(path=path):
+                expected = self.call(path, query=query)[0]
+                self.assertLess(expected, 500)
+                status = self.call(path, content_type="application/json; charset=utf-8", query=query)[0]
+                self.assertEqual(status, expected)
+
+    def test_latin_1_form_is_read_as_utf8(self):
+        field = ('Content-Disposition: form-data; name="next"', "/h\u00fctte")
+        token = ('Content-Disposition: form-data; name="csrfmiddlewaretoken"', CSRF_TOKEN)
+        body = multipart(field, token).replace("\u00fc".encode(), "\u00fc".encode("latin-1"))
+        status, _, content = self.call("/accounts/login/", "POST", f"{MULTIPART}; charset=iso-8859-1", body, **CSRF)
+        self.assertEqual(status, 200)
+        self.assertIn('name="next" value="/h\ufffdtte"', content.decode())
 
     def test_form_is_empty_after_an_error(self):
         content_type, body = BAD_FORMS["disposition parameter"]
