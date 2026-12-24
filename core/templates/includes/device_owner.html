@@ -4,7 +4,7 @@
         (function (user) {
             function drop(storage, prefix, keep) {
                 Object.keys(storage).forEach(function (key) {
-                    // "over" is that the hint about installing is over: the device's, not a user's
+                    // "over" is that the hint about installing is over: it says nothing about a person
                     if (key.indexOf(prefix) === 0 && key !== keep && storage.getItem(key) !== 'over') storage.removeItem(key);
                 });
             }
