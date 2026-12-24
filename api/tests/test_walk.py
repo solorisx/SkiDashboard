@@ -413,6 +413,7 @@ CASES = {
     ),
     ("POST", "/api/v1/settings/detected-time-zone"): Case(make=plain_make, plain={"body.time_zone": "Europe/Zurich"}),
     ("GET", "/api/v1/strava"): Case(make=with_strava, shared_setup=none_linked),
+    ("PATCH", "/api/v1/strava"): Case(make=with_strava, shared_setup=all_linked, plain={"body.may_write": False}),
     ("POST", "/api/v1/strava/sync"): Case(make=with_strava, shared_setup=all_linked),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(

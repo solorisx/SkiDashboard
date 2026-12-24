@@ -298,6 +298,52 @@ class OneStationLiftTests(LiftRankingTestCase):
                 Station.objects.all().delete()
                 self.stations.clear()
 
+    def test_a_busy_station_keeps_its_walks(self):
+        # Two lifts and a one-station lift share a station, 300 m from where three others start
+        self.lift("first", bottom=self.START_, top=(0, 1000))
+        self.lift("other", bottom=(800, 1000), top=(0, 1000))
+        self.one_station("short of its top", (0, 1000), (-800, 1000))
+        for name, top in (("second", self.END), ("east", (700, 1300)), ("west", (-700, 1300))):
+            self.lift(name, bottom=(0, 1300), top=top)
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+    def test_far_ends_take_no_walk_from_stored_stations(self):
+        self.lift("first", bottom=self.START_, top=(0, 1000))
+        self.lift("second", bottom=(0, 1300), top=self.END)
+
+        def walks():
+            cache.clear()
+            graph = ActivityParser().build_lift_graph(point(self.START_), max_walking_connections=1)
+            return {
+                station.pk: sorted(neighbor.pk for _, neighbor, lift in edges if not lift and neighbor.pk > 0)
+                for station, edges in graph.items()
+                if station.pk > 0
+            }
+
+        before = walks()
+        # Its far end is nearer to the top of "first" than the bottom of "second" is
+        self.one_station("near", (900, 1000), (0, 1100))
+
+        after = walks()
+        self.assertEqual({pk: after[pk] for pk in before}, before)
+
+    def test_two_one_station_lifts_are_joined_at_their_far_ends(self):
+        # A walk of 100 m from the far end of the first to that of the second
+        self.one_station("first", self.START_, (0, 1000))
+        self.one_station("second", (0, 1100), self.END, keep="top")
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+    def test_from_the_top_station_of_the_lift_below_it_goes_up(self):
+        self.lift("first", bottom=self.START_, top=(0, 1000))
+        self.one_station("second", (0, 1000), self.END)
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
     def test_a_neighbour_with_one_station_has_to_end_much_nearer(self):
         # A chair, a short walk, then "right" or its neighbour, which is a little shorter and ends 145 m beside it
         self.lift("chair", bottom=(0, -700), top=(0, -100))
