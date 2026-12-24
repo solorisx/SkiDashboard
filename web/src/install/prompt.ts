@@ -2,7 +2,7 @@
  * Installing the client: what this browser offers and when the Days page says so. In the first load; what is seen comes
  * in a part of its own (InstallHint, InstallRow, Steps).
  */
-import { createElement, useEffect, useState, useSyncExternalStore } from "react";
+import { createElement, useState, useSyncExternalStore } from "react";
 
 /** Chrome's offer, kept for the tap. */
 export type Offer = Event & { prompt: () => Promise<unknown>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
@@ -25,17 +25,15 @@ export function subscribe(listener: () => void) {
   return () => void listeners.delete(listener);
 }
 
-const matches = (query: string) => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
-
 /**
  * "offer": the browser asks on a tap. "iphone": by the steps. "menu": the browser's question was refused, and only its
  * menu is left. Null: installed, or not possible.
  */
 export function way(): "offer" | "iphone" | "menu" | null {
-  const standalone = matches("(display-mode: standalone)") || (navigator as { standalone?: boolean }).standalone === true;
+  const standalone = window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
   if (browser.installed || standalone) return null;
   if (browser.offer) return browser.asked ? "menu" : "offer";
-  return /iPhone|iPod/.test(navigator.userAgent) ? "iphone" : null;
+  return /iPhone/.test(navigator.userAgent) ? "iphone" : null;
 }
 
 /** Keeps the day of the first use. Without storage nothing is kept, and then nothing is ever shown. */
@@ -101,9 +99,5 @@ export function InstallCard() {
 export function InstallEntry() {
   // Drawn again when an offer comes or goes, or the part arrives
   const possible = useSyncExternalStore(subscribe, () => (part ? way() : null));
-  const wanted = way() !== null;
-  useEffect(() => {
-    if (wanted) load();
-  }, [wanted]);
   return possible && part ? createElement(part.InstallRow) : null;
 }
