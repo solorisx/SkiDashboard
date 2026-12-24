@@ -309,17 +309,6 @@ def _mapped_lift_ids(activity, lift_ids_cache):
     return lift_ids_cache[key]
 
 
-def _ridden_lift_ids(activity, lift_ids_cache):
-    """Ids of the available lifts including the "lifts somebody rode" fallback, or None if the lookup failed."""
-    key = (activity.user_id, activity.ski_area_id, "ridden")
-    if key not in lift_ids_cache:
-        lift_ids = _available_lift_ids(activity)
-        if lift_ids is None:
-            return None
-        lift_ids_cache[key] = lift_ids
-    return lift_ids_cache[key]
-
-
 def _old_badges(queryset, mapped_ids, lift_ids_cache):
     """The badges of ``queryset`` to keep if possible: old ones whose activity still rode a mapped lift."""
     if "old_before" not in lift_ids_cache:
@@ -422,7 +411,7 @@ def _streak_badges(activity, days=None):
     return badges
 
 
-def _day_badges(activity, mapped_ids, lift_ids_cache, days):
+def _day_badges(activity, mapped_ids, days):
     """Badges the activity earns on its own.
 
     Returns ``(badges, unknown_keys)``: ``badges`` is {natural_key: config} (empty config: see BADGE_CONFIGS),
@@ -437,24 +426,21 @@ def _day_badges(activity, mapped_ids, lift_ids_cache, days):
         if (activity.total_descent or 0) >= minimum:
             badges[natural_key] = {}
 
-    if activity.ski_area:
-        # Lift variety also counts in areas without mapped lifts, using the ridden ones
-        variety_ids = mapped_ids if mapped_ids or mapped_ids is None else _ridden_lift_ids(activity, lift_ids_cache)
-        if mapped_ids is None:
-            unknown_keys.update(DAILY_COMPLETENESS_KEYS)
-        if variety_ids is None:
-            unknown_keys.update(LIFT_VARIETY_KEYS)
-        else:
-            used = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True))
-            if mapped_ids:
-                for percent, natural_key in DAILY_COMPLETENESS_TIERS:
-                    if len(used & mapped_ids) * 100 >= percent * len(mapped_ids):
-                        badges[natural_key] = {}
-                        break
-            for minimum, natural_key in LIFT_VARIETY_TIERS:
-                if len(used & variety_ids) >= minimum:
+    if activity.ski_area and mapped_ids is None:
+        unknown_keys.update(DAILY_COMPLETENESS_KEYS)
+    # Variety counts every lift ridden, wherever it is and whether it is still there; completeness only the area's.
+    # A day outside the areas with too few rides for the lowest tier needs no look at them
+    if activity.ski_area or (activity.num_lift_rides or 0) >= LIFT_VARIETY_TIERS[-1][0]:
+        used = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True))
+        if mapped_ids:
+            for percent, natural_key in DAILY_COMPLETENESS_TIERS:
+                if len(used & mapped_ids) * 100 >= percent * len(mapped_ids):
                     badges[natural_key] = {}
                     break
+        for minimum, natural_key in LIFT_VARIETY_TIERS:
+            if len(used) >= minimum:
+                badges[natural_key] = {}
+                break
 
     badges.update(_streak_badges(activity, days))
     return badges, unknown_keys
@@ -533,7 +519,7 @@ def assign_badges(activity: Activity, lift_ids_cache=None, days=None):
         lift_ids_cache = {}
     mapped_ids = _mapped_lift_ids(activity, lift_ids_cache) if activity.ski_area else set()
 
-    day_badges, unknown_keys = _day_badges(activity, mapped_ids, lift_ids_cache, days)
+    day_badges, unknown_keys = _day_badges(activity, mapped_ids, days)
     if activity.ski_area and mapped_ids:
         _keep_daily_badge(activity, day_badges, mapped_ids, lift_ids_cache)
     judged_keys = [key for key in DAY_BADGE_KEYS if key not in unknown_keys]
