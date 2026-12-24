@@ -505,6 +505,7 @@ class DisconnectTests(TransactionTestCase):
         """A stand-in on a local port. ``seen`` lists what was asked of it."""
         server = ThreadingHTTPServer(("127.0.0.1", 0), StravaStub)
         server.seen, server.statuses, server.on_request = [], {"/oauth/deauthorize": status}, on_request
+        server.bodies = {}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
