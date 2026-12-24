@@ -33,7 +33,7 @@ from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.contrib.gis.db.models import PointField
 from django.contrib.gis.geos import MultiLineString, MultiPoint, Point, LineString
-from django.db.models import Count, Func, Prefetch, QuerySet, prefetch_related_objects
+from django.db.models import Count, Func, Prefetch, Q, QuerySet, prefetch_related_objects
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Subquery
 from django.core.cache import cache
@@ -100,6 +100,9 @@ TWIN_LENGTH_SHARE = 0.05
 TWIN_BOTTOM_METERS = 100
 # A recording that starts this near to where an earlier one of the day ended goes on from it
 CONTINUED_RECORDING_METERS = 500
+# Only pistes of these types can be ridden, alone or in a ";" separated list. One without a type was made by hand
+RIDEABLE_PISTE_TYPES = ("downhill", "connection", "snow_park")
+_RIDEABLE_PISTE_TYPE_REGEX = r"(^|;)\s*(" + "|".join(RIDEABLE_PISTE_TYPES) + r")\s*(;|$)"
 
 # The sphere of PostGIS' ST_DistanceSphere, so that distances computed here match those filtered in the database
 _SPHERE = Geod(a=6371008.771415, b=6371008.771415)
@@ -2276,6 +2279,7 @@ class ActivityParser:
             # Find intersecting pistes for this lap
             intersecting_pistes = (
                 Piste.objects.filter(
+                    Q(piste_type__isnull=True) | Q(piste_type="") | Q(piste_type__iregex=_RIDEABLE_PISTE_TYPE_REGEX),
                     geom__intersects=buffered_lap_geom,
                     geom__isnull=False,
                 )

@@ -425,9 +425,9 @@ class PisteTests(HistoryTestCase):
 
     def test_a_living_one_of_another_type_does_not_replace_it(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))
-        self.piste("Sled run", (0, 1000), (0, 0), kind="sled", offset=5)
+        self.piste("Link", (0, 1000), (0, 0), kind="connection", offset=5)
 
-        self.assertEqual(sorted(self.both_days(*DOWN)[0]), ["Gone", "Sled run"])
+        self.assertEqual(sorted(self.both_days(*DOWN)[0]), ["Gone", "Link"])
 
     def test_it_is_found_180_days_after_it_was_last_seen_and_not_181(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))

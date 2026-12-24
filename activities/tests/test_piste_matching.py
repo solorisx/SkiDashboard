@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.management import call_command
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from pyproj import Geod
 
 from activities.activity_parser import ActivityParser, _lap_line, calc_ridden_segments
@@ -60,10 +62,10 @@ class PisteMatchingTests(TestCase):
         self.activity = make_activity(user, START, "1")
         self.samples = []  # (x, y) metres, one every 2 s
 
-    def piste(self, name, *points):
+    def piste(self, name, *points, **fields):
         way = Way.objects.create(osm_id=next(self.osm_ids))
         geom = LineString([lonlat(*p) for p in points], srid=4326)
-        piste = Piste.objects.create(way=way, name=name, geom=geom, piste_type="downhill")
+        piste = Piste.objects.create(way=way, name=name, geom=geom, **{"piste_type": "downhill", **fields})
         segment = PisteSegment.objects.create(geom=geom)
         segment.piste.add(piste)
         return piste
@@ -142,6 +144,50 @@ class PisteMatchingTests(TestCase):
         ActivityPisteSegment.objects.create(activity=self.activity, piste_segment=PisteSegment.objects.get())
         self.match()
         self.assertEqual(self.linked(), [])
+
+    def beside_blue(self, **fields):
+        """The names ridden by a run along Blue 1, with a second way 20 m beside it."""
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.piste("Lantern", (20, 1000), (20, 0), **fields)
+        self.lap(along((0, 1000), (0, 0)))
+        self.match()
+        ridden = self.ridden()
+        self.clear()
+        return sorted(ridden)
+
+    def test_only_downhill_pistes_connections_and_fun_parks_are_ridden(self):
+        cases = {
+            True: ("downhill", "connection", "snow_park", "downhill;sled", "sled; downhill", " Downhill ", "Snow_Park")
+            + ("hike;connection", None, ""),
+            False: ("sled", "nordic", "skitour", "hike", "playground", "sled;hike", "downhill_bike", "x_downhill"),
+        }
+        for ridden, types in cases.items():
+            for piste_type in types:
+                with self.subTest(piste_type=piste_type):
+                    expected = ["Blue 1", "Lantern"] if ridden else ["Blue 1"]
+                    self.assertEqual(self.beside_blue(piste_type=piste_type), expected)
+
+    def test_freeride_and_backcountry_stay_excluded(self):
+        for field in ({"piste_difficulty": "freeride"}, {"piste_grooming": "backcountry"}):
+            for piste_type in ("downhill", None):
+                with self.subTest(piste_type=piste_type, **field):
+                    self.assertEqual(self.beside_blue(piste_type=piste_type, **field), ["Blue 1"])
+
+    def test_other_types_add_no_query(self):
+        def queries():
+            with CaptureQueriesContext(connection) as context:
+                self.parser._process_piste_rides(self.activity)
+            return len(context)
+
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.lap(along((0, 1000), (0, 0)))
+        queries()  # so that both counted runs replace a ride
+        alone = queries()
+        for x, piste_type in enumerate(("sled", "nordic", "hike"), 1):
+            self.piste(piste_type, (5 * x, 1000), (5 * x, 0), piste_type=piste_type)
+
+        self.assertEqual(queries(), alone)
+        self.assertEqual(self.ridden(), ["Blue 1"])
 
     def clear(self):
         """Removes laps, rides and pistes, for the next subtest."""
