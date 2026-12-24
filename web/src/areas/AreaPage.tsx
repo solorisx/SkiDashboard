@@ -38,21 +38,21 @@ function Grades({ pistes, scheme }: { pistes: Line[]; scheme: Scheme }) {
     (row) => row.lines.length,
   );
   return (
-    <ul className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2.5 pt-3">
+    <ul className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2.5 pt-3 @max-[14rem]:grid-cols-1">
       {rows.map(({ key, lines }) => {
         const ridden = riddenOf(lines);
         const first = lines[0]!;
         const grade = gradeOf("piste" in first ? first.piste.difficulty : null, scheme);
         return (
-          <li key={key} className="col-span-3 grid grid-cols-subgrid items-center">
+          <li key={key} className="col-span-3 grid grid-cols-subgrid items-center @max-[14rem]:col-span-1 @max-[14rem]:gap-y-1">
             <span className="flex items-center gap-2 text-sm font-semibold">
               <span aria-hidden="true" className={dot(grade.sign)} />
               <span className={grade.text && "capitalize"}>{grade.text || t("area.noGrade")}</span>
             </span>
-            <span aria-hidden="true" data-grade={key} className="h-3 overflow-hidden rounded-full border border-text-faint">
+            <span aria-hidden="true" data-grade={key} className="h-3 overflow-hidden rounded-full border border-text-faint @max-[14rem]:order-last">
               {ridden > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${(ridden / lines.length) * 100}%` }} />}
             </span>
-            <span className="text-right text-sm text-text-muted tabular-nums">
+            <span className="text-right text-sm text-text-muted tabular-nums @max-[14rem]:text-left">
               {t("area.gradeFigure", { ridden, total: lines.length })}
               <span className="sr-only"> {t("area.gradeRidden")}</span>
             </span>
@@ -82,7 +82,7 @@ function Figures({ lines, scheme, thisSeason }: { lines: Line[]; scheme: Scheme;
           <h2 className="text-text-muted">{t("area.noLifts")}</h2>
         )}
       </section>
-      <section className="p-4">
+      <section className="@container p-4">
         {pistes.length ? (
           <>
             <h2 className={heading}>
@@ -123,16 +123,16 @@ function Row({ line, scheme, thisSeason }: { line: Line; scheme: Scheme; thisSea
     <li data-row className="first:*:rounded-t-xl last:*:rounded-b-xl">
       <Link
         to={`${isLift(line) ? "lifts" : "pistes"}/${line.id}`}
-        className="flex min-h-11 items-center gap-3 px-4 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+        className="flex min-h-11 items-center gap-3 px-4 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link @max-[14rem]:flex-wrap @max-[14rem]:gap-y-1 @max-[14rem]:px-2"
       >
         {"lift" in line ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 @max-[14rem]:order-last @max-[14rem]:basis-full">
           <span className="block font-semibold">{nameOf(line)}</span>
           {(number || date) && <span className="block text-xs text-text-muted">{[number, date].filter(Boolean).join(" · ")}</span>}
           {part && <Share share={part} />}
         </span>
         {/* Says that the row opens a page */}
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted" strokeLinecap="round" strokeLinejoin="round">
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted @max-[14rem]:ml-auto" strokeLinecap="round" strokeLinejoin="round">
           <path d="m9 5 7 7-7 7" />
         </svg>
       </Link>
@@ -145,7 +145,7 @@ function Group({ title, lines, scheme, thisSeason }: { title: string; lines: Lin
   const named = lines.filter((line) => nameOf(line) !== null).toSorted(byName);
   const unnamed = lines.length - named.length;
   return (
-    <section>
+    <section className="@container">
       <h3 className="pt-4 pb-1.5 font-semibold text-text-secondary">
         {title} <span className="font-normal text-text-muted tabular-nums">{lines.length}</span>
       </h3>
