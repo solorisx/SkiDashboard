@@ -579,9 +579,21 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText("This day doesn't exist every year.")).toBeVisible();
       const news = page.getByRole("checkbox", { name: "News, at most 4 a year" });
       await news.click();
-      await expect(page.getByText("Not saved: something went wrong.")).toBeVisible();
+      await expect(page.getByText("Not saved. This wasn't accepted.")).toBeVisible();
       await expect(news).not.toBeChecked();
       await checkScreen("settings-refused");
+    });
+
+    test("settings: no answer, and nothing to read", async ({ page, checkScreen }) => {
+      await mockSettings(page);
+      await page.goto("/app/settings");
+      await page.getByLabel("Month").selectOption("October");
+      await page.route(SETTINGS, (route) => route.abort());
+      await page.getByRole("button", { name: "Save" }).first().click();
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+      await page.getByRole("checkbox", { name: "News, at most 4 a year" }).click();
+      await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(2);
+      await checkScreen("settings-unknown");
     });
   });
 }

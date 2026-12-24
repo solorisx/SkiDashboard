@@ -265,6 +265,28 @@ class Refresh(SettingsSetup, TestCase):
         self.cluster.assert_not_called()
         self.costs.assert_not_called()
 
+    def test_the_tasks_are_queued_also_when_the_trips_fail(self):
+        self.cluster.side_effect = RuntimeError("trips")
+
+        with self.captureOnCommitCallbacks(execute=True), self.assertRaises(RuntimeError):
+            profile_settings.refresh(self.user, ["timezone"])
+
+        self.costs.assert_called_once_with(self.user.id)
+        self.badges.assert_called_once_with(self.user.id)
+
+    def test_the_cache_is_emptied_again_after_the_commit(self):
+        for body in ({"excluded_lift_types": ["t-bar"]}, {"season_start": {"month": 9, "day": 1}}):
+            with self.subTest(body=body):
+                with self.captureOnCommitCallbacks() as callbacks:
+                    self.client.patch(URL, body, content_type="application/json")
+                # What another request computed until now holds the old setting
+                before = completeness_cache.user_version(self.user.id)
+
+                for callback in callbacks:
+                    callback()
+
+                self.assertNotEqual(completeness_cache.user_version(self.user.id), before)
+
     def test_an_unreachable_broker_still_saves(self):
         for mock in (self.costs, self.badges, self.completeness):
             mock.side_effect = OSError("broker down")
@@ -359,7 +381,8 @@ class TwoAtOnce(TransactionTestCase):
             self.assertTrue(holding.wait(5))
             second = threading.Thread(target=change, args=({"opt_in_newsletter": True},))
             second.start()
-            second.join(0.5)  # it waits for the lock
+            second.join(1)
+            self.assertTrue(second.is_alive(), "the second change waits for the lock")
             go_on.set()
             first.join(5)
             second.join(5)

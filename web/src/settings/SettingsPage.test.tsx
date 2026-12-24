@@ -1,4 +1,4 @@
-import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -20,6 +20,8 @@ const STORED: Settings = {
 
 let sent: object[] = [];
 let client: QueryClient;
+/** What a GET answers. */
+let read: () => Response | Promise<Response>;
 
 const refused = (status: number, path: string[]) =>
   Response.json({ error: { code: "x", message: "x", fields: [{ path, code: "x" }] } }, { status });
@@ -28,8 +30,9 @@ const merged = (body: object) => Response.json({ ...STORED, ...body });
 /** `write` answers a change; by default the server takes it. */
 async function show(write: (body: object) => Response | Promise<Response> = merged, stored: Settings = STORED) {
   sent = [];
+  read = () => Response.json(stored);
   vi.stubGlobal("fetch", async (request: Request) => {
-    if (request.method === "GET") return Response.json(stored);
+    if (request.method === "GET") return read();
     const body = (await request.json()) as object;
     sent.push(body);
     return write(body);
@@ -44,7 +47,19 @@ async function show(write: (body: object) => Response | Promise<Response> = merg
   await screen.findByRole("heading", { level: 2, name: t("settings.season") });
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  onlineManager.setOnline(true);
+});
+
+const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+const again = () => void client.refetchQueries({ queryKey: ["settings"] });
+/** An answer that is given when the test says so. */
+function held(response: () => Response) {
+  let give!: () => void;
+  const answer = new Promise<Response>((resolve) => (give = () => resolve(response())));
+  return { answer: () => answer, give };
+}
 
 const card = (title: string) => within(screen.getByRole("region", { name: title }));
 const dates = () => card(t("settings.season"));
@@ -104,7 +119,8 @@ test("Save is active only after a change, and sends only what changed", async ()
 test.each([
   ["a day of no year", () => refused(422, ["body", "season_start"]), t("settings.noSuchDay")],
   ["a server error", () => new Response(null, { status: 500 }), t("settings.failed")],
-  ["no connection", () => Promise.reject(new TypeError("Failed to fetch")), t("settings.offline")],
+  ["no answer", lost, t("settings.offline")],
+  ["a refusal without a field", () => new Response(null, { status: 403 }), t("settings.refused")],
 ])("a refused save keeps the input and says why: %s", async (_name, write, reason) => {
   await show(write);
   choose(t("settings.day"), "31");
@@ -162,22 +178,136 @@ test("a mail switch that fails goes back and says why", async () => {
   fireEvent.click(box(t("settings.newsletter")));
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   answer!(refused(422, ["body", "newsletter"]));
-  expect(await screen.findByText(t("settings.failed"))).toBeDefined();
+  expect(await screen.findByText(t("settings.refused"))).toBeDefined();
   expect(box(t("settings.newsletter")).checked).toBe(true);
   expect(sent).toEqual([{ newsletter: false }]);
 });
 
-test("two answers on the way don't undo each other", async () => {
-  const waiting: (() => void)[] = [];
-  // Each answer is the settings as they were before the other change
-  await show((body) => new Promise((resolve) => waiting.push(() => resolve(merged(body)))));
+test("a second change waits for the first, so that no answer overtakes a later one", async () => {
+  const first = held(() => merged({ summary_email: true }));
+  await show((body) => ("summary_email" in body ? first.answer() : merged(body)));
   fireEvent.click(box(t("settings.summary")));
   fireEvent.click(box(t("settings.newsletter")));
-  await vi.waitFor(() => expect(waiting).toHaveLength(2));
-  waiting[1]!();
-  waiting[0]!();
-  await vi.waitFor(() => expect(box(t("settings.summary")).getAttribute("aria-busy")).toBeNull());
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  expect(box(t("settings.newsletter")).checked).toBe(false);
+  first.give();
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  await vi.waitFor(() => expect(box(t("settings.newsletter")).getAttribute("aria-busy")).toBeNull());
   expect([box(t("settings.summary")).checked, box(t("settings.newsletter")).checked]).toEqual([true, false]);
+});
+
+test.each(["before", "during"])("a read begun %s a save never overwrites it", async (when) => {
+  const write = held(() => merged({ summary_email: true }));
+  const old = held(() => Response.json(STORED));
+  await show(write.answer);
+  read = old.answer;
+  if (when === "before") again();
+  fireEvent.click(box(t("settings.summary")));
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  if (when === "during") again();
+  write.give();
+  await vi.waitFor(() => expect(box(t("settings.summary")).getAttribute("aria-busy")).toBeNull());
+  old.give();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(box(t("settings.summary")).checked).toBe(true);
+});
+
+test.each([
+  ["lost", lost],
+  ["a server error", () => new Response(null, { status: 502 })],
+])("an answer that is %s after the change was stored: Saved, and counted again", async (_name, write) => {
+  await show(write);
+  read = () => Response.json({ ...STORED, season_start: { month: 9, day: 1 } });
+  choose(t("settings.month"), "9");
+  fireEvent.click(save(dates()));
+  expect(await dates().findByText(t("settings.saved"))).toBeDefined();
+  expect(save(dates()).getAttribute("aria-disabled")).toBe("true");
+  expect(counted()).toEqual({ me: true, others: [] });
+});
+
+test("lost lift types count as stored by the offered ones alone", async () => {
+  await show(lost);
+  read = () => Response.json({ ...STORED, excluded_lift_types: ["magic_carpet", "chair_lift", "funicular"] });
+  fireEvent.click(box("Chairlifts"));
+  fireEvent.click(save(lifts()));
+  expect(await lifts().findByText(t("settings.saved"))).toBeDefined();
+});
+
+test("nothing can be read: it isn't known, the input stays, the rest is counted again, and Try again settles it", async () => {
+  let online = false;
+  await show((body) => (online ? merged(body) : lost()));
+  read = lost;
+  choose(t("settings.month"), "9");
+  fireEvent.click(save(dates()));
+  expect(await dates().findByText(t("settings.unknown"))).toBeDefined();
+  expect(select(t("settings.month")).value).toBe("9");
+  expect(counted()).toEqual({ me: true, others: [] });
+  online = true;
+  fireEvent.click(dates().getByRole("button", { name: t("app.retry") }));
+  expect(await dates().findByText(t("settings.saved"))).toBeDefined();
+  expect(dates().queryByText(t("settings.unknown"))).toBeNull();
+  expect(sent).toHaveLength(2);
+});
+
+test("a mail that may be stored keeps the tap, and a later read settles it", async () => {
+  await show(lost);
+  read = lost;
+  fireEvent.click(box(t("settings.summary")));
+  expect(await screen.findByText(t("settings.unknown"))).toBeDefined();
+  expect(box(t("settings.summary")).checked).toBe(true);
+  expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
+  // Another card's save is no read of this one
+  read = () => Response.json(STORED);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await client.refetchQueries({ queryKey: ["settings"] });
+  await vi.waitFor(() => expect(screen.queryByText(t("settings.unknown"))).toBeNull());
+  expect(box(t("settings.summary")).checked).toBe(false);
+});
+
+test("another card's save doesn't settle what isn't known", async () => {
+  await show((body) => ("summary_email" in body ? lost() : merged(body)));
+  read = lost;
+  fireEvent.click(box(t("settings.summary")));
+  await screen.findByText(t("settings.unknown"));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  fireEvent.click(box(t("settings.newsletter")));
+  await vi.waitFor(() => expect(box(t("settings.newsletter")).getAttribute("aria-busy")).toBeNull());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.getByText(t("settings.unknown"))).toBeDefined();
+});
+
+test("a second click on Save before the page shows the first sends nothing", async () => {
+  const write = held(() => merged({ season_start: { month: 9, day: 1 } }));
+  await show(write.answer);
+  choose(t("settings.month"), "9");
+  fireEvent.click(save(dates()));
+  fireEvent.click(save(dates()));
+  write.give();
+  await dates().findByText(t("settings.saved"));
+  expect(sent).toHaveLength(1);
+});
+
+test("without a connection a save fails at once", async () => {
+  await show(lost);
+  read = lost;
+  onlineManager.setOnline(false);
+  choose(t("settings.month"), "9");
+  fireEvent.click(save(dates()));
+  expect(await dates().findByText(t("settings.unknown"))).toBeDefined();
+});
+
+test("what is changed while a save is on its way stays", async () => {
+  const write = held(() => merged({ season_start: { month: 9, day: 1 } }));
+  await show(write.answer);
+  choose(t("settings.month"), "9");
+  fireEvent.click(save(dates()));
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  choose(t("settings.month"), "10");
+  write.give();
+  await vi.waitFor(() => expect(save(dates()).textContent).toBe(t("settings.save")));
+  await vi.waitFor(() => expect(client.getQueryData<Settings>(["settings"])!.season_start.month).toBe(9));
+  expect(select(t("settings.month")).value).toBe("10");
+  expect(save(dates()).getAttribute("aria-disabled")).toBeNull();
 });
 
 test("leads to the rest of the settings in the current app", async () => {

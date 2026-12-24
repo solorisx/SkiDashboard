@@ -31,12 +31,15 @@ def refresh(user, changed):
     # UserProfile.save() already bumps the completeness cache when the season start changes
     if "timezone" in changed:
         completeness_cache.bump(user.id)
-    cluster_activities_into_trips(user)
     user_id = user.id
-    # Local dates and seasons shift for every activity, so the badges are all reassigned
-    transaction.on_commit(lambda: reassign_badges_task.delay(user_id), robust=True)
-    # Robust, so an unreachable broker doesn't fail the save
-    transaction.on_commit(lambda: recompute_activity_costs.delay(user_id), robust=True)
+    try:
+        cluster_activities_into_trips(user)
+    finally:
+        # Queued also if the trips fail: the setting is stored, and saving it again would refresh nothing.
+        # Local dates and seasons shift for every activity, so the badges are all reassigned
+        transaction.on_commit(lambda: reassign_badges_task.delay(user_id), robust=True)
+        # Robust, so an unreachable broker doesn't fail the save
+        transaction.on_commit(lambda: recompute_activity_costs.delay(user_id), robust=True)
 
 
 def _lift_types(stored, wanted):

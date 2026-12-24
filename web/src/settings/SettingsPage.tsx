@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
@@ -19,19 +19,76 @@ const box = "size-5 shrink-0 focus-visible:outline-2 focus-visible:outline-offse
 const tick = { accentColor: "var(--sl-btn-primary-bg)" };
 const DANGER = "var(--sl-danger-text)";
 
-/** Stores a change, and takes only what was sent from the answer: another change may be on its way. */
+/** No answer or a server error, and the stored state can't be read either. */
+class Unknown extends Error {}
+
+/** Whether the server has what was sent. Of the lift types only the offered ones count: the others always stay. */
+function holds(stored: Settings, { season_start: season, excluded_lift_types: excluded, ...plain }: SettingsChange) {
+  return (
+    Object.entries(plain).every(([name, value]) => stored[name as keyof Settings] === value) &&
+    (!season || (season.month === stored.season_start.month && season.day === stored.season_start.day)) &&
+    (!excluded || stored.lift_types.every((type) => excluded.includes(type) === stored.excluded_lift_types.includes(type)))
+  );
+}
+
+/** A read that is under way must not overwrite what comes next. */
+const stop = (client: QueryClient) => client.cancelQueries({ queryKey: settingsQuery.queryKey, exact: true });
+
+/** The settings with the change. After a lost answer or a server error the stored state says whether it arrived. */
+async function store(client: QueryClient, change: SettingsChange) {
+  await stop(client);
+  try {
+    return await changeSettings(change);
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500) throw error;
+    await stop(client);
+    const stored = await client.fetchQuery({ ...settingsQuery, staleTime: 0, retry: false }).catch(() => {
+      throw new Unknown();
+    });
+    if (holds(stored, change)) return stored;
+    throw error;
+  }
+}
+
+/** Stores a change. `after` runs whenever it may have been stored. */
 function useChange(after?: (client: QueryClient) => void) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: changeSettings,
+  const { dataUpdatedAt } = useQuery(settingsQuery);
+  // Set at once, so that a second click doesn't send again before the page has shown the first
+  const sending = useRef(false);
+  const mutation = useMutation({
+    mutationFn: (change: SettingsChange) => store(client, change),
+    // One after the other, also from two cards or visits, so that no answer overtakes a later one
+    scope: { id: "settings" },
     // Offline it fails at once instead of waiting for a connection
     networkMode: "always",
-    onSuccess: (answer, sent: SettingsChange) => {
+    onSuccess: async (answer, sent) => {
+      await stop(client);
+      // Only what was sent: the rest is as old as it was
       const stored = Object.fromEntries(Object.keys(sent).map((name) => [name, answer[name as keyof Settings]]));
-      client.setQueryData(settingsQuery.queryKey, (before) => before && { ...before, ...stored });
+      const updatedAt = client.getQueryState(settingsQuery.queryKey)?.dataUpdatedAt ?? 0;
+      client.setQueryData(settingsQuery.queryKey, (before) => before && { ...before, ...stored }, { updatedAt });
       after?.(client);
     },
+    onError: (error) => {
+      if (error instanceof Unknown) after?.(client);
+    },
+    onSettled: () => {
+      sending.current = false;
+    },
   });
+  const unknown = mutation.error instanceof Unknown;
+  const { reset, submittedAt } = mutation;
+  // Read again since: what is stored is on the page now
+  useEffect(() => {
+    if (unknown && dataUpdatedAt > submittedAt) reset();
+  }, [unknown, dataUpdatedAt, submittedAt, reset]);
+  const send = (change: SettingsChange, onSuccess?: () => void) => {
+    if (sending.current) return;
+    sending.current = true;
+    mutation.mutate(change, onSuccess && { onSuccess });
+  };
+  return { ...mutation, unknown, send };
 }
 
 /** Everything that shows what a season, a zone or a lift type changes. */
@@ -44,12 +101,13 @@ function countAgain(client: QueryClient) {
 /** Why a change was refused: at the field the server names, else as a whole. */
 function reasons(error: unknown): { season?: string; zone?: string; lifts?: string; form?: string } {
   if (!error) return {};
+  if (error instanceof Unknown) return { form: t("settings.unknown") };
   if (!(error instanceof ApiError)) return { form: t("settings.offline") };
   const named = (name: string) => error.status === 422 && error.fields.some(({ path }) => path.includes(name));
   if (named("season_start")) return { season: t("settings.noSuchDay") };
   if (named("time_zone")) return { zone: t("settings.unknownZone") };
   if (named("excluded_lift_types")) return { lifts: t("settings.unknownLift") };
-  return { form: t("settings.failed") };
+  return { form: t(error.status >= 500 ? "settings.failed" : "settings.refused") };
 }
 
 function Wrong({ id, text }: { id?: string; text: string | undefined }) {
@@ -75,11 +133,18 @@ function Card({ title, text, children }: { title: string; text?: string; childre
 }
 
 /** A card's Save button with what came of it. It is active only after a change. */
-function Save({ dirty, saving, saved, wrong }: { dirty: boolean; saving: boolean; saved: boolean; wrong: string | undefined }) {
+type Saving = { dirty: boolean; saving: boolean; saved: boolean; unknown: boolean; wrong: string | undefined };
+
+function Save({ dirty, saving, saved, unknown, wrong }: Saving) {
   const idle = !dirty || saving;
   return (
     <>
       <Wrong text={wrong} />
+      {unknown && (
+        <button type="submit" className={link}>
+          {t("app.retry")}
+        </button>
+      )}
       <div className="pt-3">
         <button type="submit" aria-disabled={idle || undefined} className={`${action} ${idle ? "opacity-60" : ""}`}>
           {t(saving ? "settings.saving" : "settings.save")}
@@ -152,12 +217,12 @@ function Dates({ settings }: { settings: Settings }) {
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!dirty || save.isPending) return;
+    if (!dirty) return;
     const sent = draft;
-    save.mutate(
+    save.send(
       { ...(newSeason && { season_start: { month, day } }), ...(newZone && { time_zone: zone }) },
       // What was changed while it was saved stays
-      { onSuccess: () => setDraft((now) => (now === sent ? {} : now)) },
+      () => setDraft((now) => (now === sent ? {} : now)),
     );
   };
   const atSeason = { "aria-invalid": wrong.season ? true : undefined, "aria-describedby": wrong.season ? ids.wrongDay : undefined };
@@ -206,7 +271,7 @@ function Dates({ settings }: { settings: Settings }) {
         </select>
         <Wrong id={ids.wrongZone} text={wrong.zone} />
         <Now zone={zone} />
-        <Save dirty={dirty} saving={save.isPending} saved={save.isSuccess && !dirty} wrong={wrong.form} />
+        <Save dirty={dirty} saving={save.isPending} saved={save.isSuccess && !dirty} unknown={save.unknown} wrong={wrong.form} />
       </form>
     </Card>
   );
@@ -226,9 +291,9 @@ function Lifts({ settings }: { settings: Settings }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!dirty || save.isPending) return;
+    if (!dirty) return;
     const sent = draft;
-    save.mutate({ excluded_lift_types: excluded }, { onSuccess: () => setDraft((now) => (now === sent ? undefined : now)) });
+    save.send({ excluded_lift_types: excluded }, () => setDraft((now) => (now === sent ? undefined : now)));
   };
 
   return (
@@ -254,18 +319,18 @@ function Lifts({ settings }: { settings: Settings }) {
             </li>
           ))}
         </ul>
-        <Save dirty={dirty} saving={save.isPending} saved={save.isSuccess && !dirty} wrong={wrong.lifts ?? wrong.form} />
+        <Save dirty={dirty} saving={save.isPending} saved={save.isSuccess && !dirty} unknown={save.unknown} wrong={wrong.lifts ?? wrong.form} />
       </form>
     </Card>
   );
 }
 
-/** Saved on tap: it shows the new state while that is stored, and goes back if it isn't. */
+/** Saved on tap: it shows the new state while that is stored or isn't known, and goes back if it isn't stored. */
 function Mail({ name, label, value }: { name: "summary_email" | "newsletter"; label: string; value: boolean }) {
   const save = useChange();
   const id = useId();
   // Whatever the server names, a switch has only one place for it
-  const wrong = save.error ? (reasons(save.error).form ?? t("settings.failed")) : undefined;
+  const wrong = save.error ? (reasons(save.error).form ?? t("settings.refused")) : undefined;
   return (
     <li>
       <label className={check}>
@@ -275,14 +340,17 @@ function Mail({ name, label, value }: { name: "summary_email" | "newsletter"; la
           style={tick}
           aria-describedby={wrong ? id : undefined}
           aria-busy={save.isPending || undefined}
-          checked={save.isPending ? !!save.variables[name] : value}
-          onChange={(event) => {
-            if (!save.isPending) save.mutate({ [name]: event.target.checked });
-          }}
+          checked={save.isPending || save.unknown ? !!save.variables?.[name] : value}
+          onChange={(event) => save.send({ [name]: event.target.checked })}
         />
         <span className="min-w-0">{label}</span>
       </label>
       <Wrong id={id} text={wrong} />
+      {save.unknown && (
+        <button type="button" className={link} onClick={() => save.send(save.variables!)}>
+          {t("app.retry")}
+        </button>
+      )}
     </li>
   );
 }
