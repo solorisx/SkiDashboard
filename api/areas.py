@@ -9,7 +9,7 @@ import re
 import unicodedata
 from typing import Annotated, NamedTuple
 
-from django.db.models import Max, Q
+from django.db.models import Max
 from django.http import Http404
 from django.utils import timezone
 from ninja import Schema
@@ -192,8 +192,9 @@ def _parts_with_gone(scope, rides, counted, cutoff):
     A gone way is looked at only if it shares a name or number with a counted way, as on the Day page: to find the
     parts of every piste the user ever rode takes too long.
     """
-    gone = rides.filter(days._counted_q("piste__"), piste__verified_on__lt=cutoff).values("piste_id")
-    ways = list(scope.shared(Piste).filter(Q(pk__in=counted) | Q(pk__in=gone)).values("pk", "name", "ref"))
+    gone = rides.filter(days._counted_q("piste__"), piste__verified_on__lt=cutoff).values_list("piste_id", flat=True)
+    # The ids first: with a subquery in the second read, the whole piste table is read
+    ways = list(scope.shared(Piste).filter(pk__in=counted | set(gone)).values("pk", "name", "ref"))
     keys = {way["pk"]: days._label_keys(way, ("name", "ref")) for way in ways}
     wanted = set().union(*(found for pk, found in keys.items() if pk in counted))
     pistes = days._whole_pistes([pk for pk, found in keys.items() if found & wanted], cutoff)
