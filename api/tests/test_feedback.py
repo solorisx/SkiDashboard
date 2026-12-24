@@ -151,12 +151,19 @@ class RefusedTests(FeedbackTestCase):
 
 
 class MailServer:
-    """A local SMTP server. ``step`` names the reply that is late: silent, slow or dripping byte by byte."""
+    """A local SMTP server. ``step`` names the reply that is late: held back or dripping byte by byte.
 
+    It stays late until ``release`` is set, far longer than any limit that a test expects to end the send.
+    """
+
+    HELD = 30  # seconds at most, if nobody sets ``release``
     STEPS = ("greeting", "ehlo", "mail", "rcpt", "data", "message", "quit")
 
-    def __init__(self, step=None, pause=0.0, drip=0.0, close=False, refuse=False):
-        self.step, self.pause, self.drip, self.close_there, self.refuse = step, pause, drip, close, refuse
+    def __init__(self, step=None, held=False, drip=0.0, close=False, refuse=False, each=0.0):
+        self.step, self.held, self.drip, self.close_there, self.refuse = step, held, drip, close, refuse
+        self.release = threading.Event()
+        self.each = each  # seconds before every reply
+        self.answered = []  # the steps whose reply was begun
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         self.received = threading.Event()  # the whole message arrived
@@ -167,12 +174,16 @@ class MailServer:
         if step == self.step:
             if self.close_there:
                 raise ConnectionAbortedError
-            time.sleep(self.pause)
+            if self.held:
+                self.release.wait(self.HELD)
+        time.sleep(self.each)
+        self.answered.append(step)
         reply = f"{line}\r\n".encode()
         if step == self.step and self.drip:
-            for byte in reply:
+            # Padded, so that the whole reply takes several seconds
+            for byte in f"{line}{' ' * 60}\r\n".encode():
                 connection.sendall(bytes([byte]))
-                time.sleep(self.drip)
+                self.release.wait(self.drip)
         else:
             connection.sendall(reply)
 
@@ -215,9 +226,10 @@ class FailureTests(FeedbackTestCase):
             yield sent
 
     @contextmanager
-    def smtp(self, timeout=0.4, deadline=0.6, **server):
+    def smtp(self, timeout=10, deadline=10, **server):
         server = MailServer(**server)
         self.addCleanup(server.listener.close)
+        self.addCleanup(server.release.set)
         cache.clear()  # each step is a send of its own
         settings = {
             "EMAIL_BACKEND": SMTP,
@@ -235,10 +247,23 @@ class FailureTests(FeedbackTestCase):
         ):
             yield server
 
-    def timed(self, seconds=2.0):
-        start = time.monotonic()
-        response = self.post()
-        self.assertLess(time.monotonic() - start, seconds)
+    def timed(self, seconds):
+        """The answer, where the send took less than ``seconds``.
+
+        Only the send is timed: the rest of the request can take long on a busy machine, above all the first one.
+        """
+        real, took = feedback._send, []
+
+        def send(*args):
+            start = time.monotonic()
+            try:
+                return real(*args)
+            finally:
+                took.append(time.monotonic() - start)
+
+        with patch.object(feedback, "_send", send):
+            response = self.post()
+        self.assertLess(took[0], seconds)
         return response
 
     def test_the_bounds(self):
@@ -253,11 +278,14 @@ class FailureTests(FeedbackTestCase):
         with self.smtp(refuse=True):
             self.assert_503(self.post())
 
+    # A reply that is waited for on purpose costs that time on every run, hence the short limits.
+    # In these three the upper bound is far above the limit that should end the send, for a slow machine, and far
+    # below what the server takes without that limit
+
     def test_a_silent_step(self):
-        # Longer than each step's timeout
         for step in MailServer.STEPS:
-            with self.subTest(step), self.smtp(step=step, pause=1.5, timeout=0.2, deadline=5) as server:
-                response = self.timed(1.2)
+            with self.subTest(step), self.smtp(step=step, held=True, timeout=0.6, deadline=20) as server:
+                response = self.timed(10)
                 if step == "quit":
                     self.assertEqual(response.status_code, 204)
                 else:
@@ -267,22 +295,33 @@ class FailureTests(FeedbackTestCase):
     def test_a_dripping_step_ends_at_the_deadline(self):
         # Each byte is within the step's timeout, the whole reply is not within the deadline
         for step in MailServer.STEPS:
-            with self.subTest(step), self.smtp(step=step, drip=0.15) as server:
-                response = self.timed(1.5)
+            with self.subTest(step), self.smtp(step=step, drip=0.15, timeout=5, deadline=0.6) as server:
+                response = self.timed(8)
+                server.release.set()  # the rest of the reply at once
                 if step == "quit":
                     self.assertEqual(response.status_code, 204)
                 else:
                     self.assert_503(response, "mail_unclear" if step == "message" else "mail_failed")
                 # Given up before the message means that it never goes
-                self.assertTrue(server.finished.wait(5))
+                self.assertTrue(server.finished.wait(30))
                 self.assertEqual(server.received.is_set(), step in ("message", "quit"))
 
-    def test_slow_steps_add_up(self):
+    def test_a_late_step_ends_at_the_deadline(self):
         for step in ("greeting", "rcpt", "message"):
-            with self.subTest(step), self.smtp(step=step, pause=0.5, timeout=2, deadline=0.3) as server:
-                self.assert_503(self.timed(0.45), "mail_unclear" if step == "message" else "mail_failed")
-                self.assertTrue(server.finished.wait(5))
+            with self.subTest(step), self.smtp(step=step, held=True, timeout=30, deadline=0.6) as server:
+                response = self.timed(10)
+                server.release.set()
+                self.assert_503(response, "mail_unclear" if step == "message" else "mail_failed")
+                self.assertTrue(server.finished.wait(30))
                 self.assertEqual(server.received.is_set(), step == "message")
+
+    def test_late_steps_add_up_to_the_deadline(self):
+        # Each reply is well within both limits, the five before the message together are not within the deadline
+        with self.smtp(each=0.5, timeout=10, deadline=1.5) as server:
+            self.assert_503(self.post())
+            self.assertTrue(server.finished.wait(30))
+        self.assertLess(len(server.answered), 5)
+        self.assertFalse(server.received.is_set())
 
     def test_a_dropped_connection(self):
         for step in MailServer.STEPS:
@@ -331,10 +370,8 @@ class FailureTests(FeedbackTestCase):
     def test_a_mail_service_past_the_deadline(self):
         release = threading.Event()
         self.addCleanup(release.set)
-        with self.mailgun(side_effect=lambda *a, **k: release.wait(5)), patch.object(feedback, "DEADLINE", 0.2):
-            start = time.monotonic()
-            self.assert_503(self.post(), "mail_unclear")
-        self.assertLess(time.monotonic() - start, 2)
+        with self.mailgun(side_effect=lambda *a, **k: release.wait(30)), patch.object(feedback, "DEADLINE", 0.2):
+            self.assert_503(self.timed(10), "mail_unclear")
 
     def test_the_mail_service_gets_the_timeout_too(self):
         with (

@@ -749,6 +749,90 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+const openFix = async (page: Page, date: string) => {
+  await page.goto("/app/");
+  await page.getByRole("link", { name: date }).click();
+  await page.getByRole("link", { name: "Fix this day" }).click();
+  await expect(page.locator("[data-run]").first()).toBeVisible();
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, fix a day`, () => {
+    test.use({ theme });
+    test("fix: the runs, then the lifts nearby", async ({ page, checkScreen }) => {
+      await openFix(page, "7 Mar 2026");
+      await checkScreen("fix");
+      await page.getByRole("button", { name: /^Add a lift/ }).first().click();
+      await expect(page.locator("[data-lifts] button").first()).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("fix-add");
+    });
+  });
+}
+
+// Writes to the seeded account: once, not in both sizes at a time, on a day that no other test opens
+test("fix: a lift added and undone on the server, also after a reload", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "8 Feb 2025");
+  const rows = page.locator("[data-ride]");
+  const before = await rows.count();
+  await page.getByRole("button", { name: /^Add a lift/ }).first().click();
+  await page.locator("[data-lifts] button").first().click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("[data-outcome]")).toContainText("Lift added");
+  await expect(rows).toHaveCount(before + 1);
+  // The bar is in the page, above the tab bar
+  const bar = (await page.locator("[data-bar]").boundingBox())!;
+  expect(bar.y + bar.height).toBeLessThanOrEqual((await page.getByRole("navigation").boundingBox())!.y);
+  // A tap right after the answer counts as part of the one before
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator("[data-outcome]")).toHaveText("Undone.");
+  await expect(rows).toHaveCount(before);
+  await page.reload();
+  await expect(rows).toHaveCount(before);
+});
+
+// The first run takes a lift from the start of the recording, the last one up to its end: both ends of what is allowed
+test("fix: a lift at the start of the first run and at the end of the last", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "8 Feb 2025");
+  const rows = page.locator("[data-ride]");
+  const before = await rows.count();
+  const outcome = page.locator("[data-outcome]");
+  // A tap right after an answer, on the same spot, counts as part of the one before
+  const pause = () => page.waitForTimeout(500);
+  for (const end of ["first", "last"] as const) {
+    await page.getByRole("button", { name: /^Add a lift/ })[end]().click();
+    // Not the nearest: the day has that one already at these times
+    const lift = page.locator("[data-lifts] button").nth(1);
+    const name = await lift.locator("span span span").first().innerText();
+    await lift.click();
+    await page.getByLabel("Time").fill("23:00");
+    await page.getByRole("button", { name: "Save" }).click();
+    const refused = page.locator("form [role=alert]");
+    await expect(refused).toContainText("Choose one from");
+    const [from, until] = (await refused.innerText()).match(/\d\d:\d\d/g)!;
+    await page.getByLabel("Time").fill(end === "first" ? from! : until!);
+    await pause();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(outcome).toContainText("Lift added");
+    await expect(rows).toHaveCount(before + 1);
+    const card = page.locator("[data-run]")[end]().locator("li");
+    const added = card.filter({ hasText: name }).filter({ hasText: (end === "first" ? from : until)! });
+    await pause();
+    await added.getByRole("button", { name: /^Remove/ }).click();
+    await expect(outcome).toContainText("Lift removed");
+    await pause();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(outcome).toHaveText("Undone.");
+    await expect(rows).toHaveCount(before + 1);
+    await pause();
+    await added.getByRole("button", { name: /^Remove/ }).click();
+    await expect(rows).toHaveCount(before);
+  }
+});
+
 test("Back from a line returns to the list with its filters and place", async ({ page }) => {
   await mockLargeArea(page);
   await mockDays(page, 3);
@@ -1223,6 +1307,94 @@ test.describe("navigation", () => {
     await page.goto("/app/passes");
     const card = await box(page, "[data-card]");
     expect(card.y + card.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+  });
+
+  const AREAS_PART = "**/static/app/assets/areaScreens-*.js";
+  const PART = /(areaScreens|NextPage|screens|FeedbackPage|ImportPage|FixPage)-[^/]*\.js$/;
+
+  test("Areas and Next are asked for once Days is at rest, and a tap draws them without the network", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(request.url()));
+    const parts = () => asked.flatMap((url) => PART.exec(url)?.[1] ?? []).toSorted();
+    const days = gate();
+    await page.route("**/api/v1/days?*", async (route) => {
+      await days.held;
+      await route.fallback();
+    });
+    await page.goto("/app/");
+    await expect(page.getByText("Loading…")).toBeVisible();
+    await page.waitForTimeout(2500);
+    expect(parts()).toEqual([]);
+    days.release();
+    await expect.poll(parts).toEqual(["NextPage", "areaScreens"]);
+    await page.waitForLoadState("networkidle");
+    expect(asked.filter((url) => /createMap|drawArea|drawMap|AreaSearch|osm-|\/api\/v1\/passes/.test(url))).toEqual([]);
+    await page.route("**/static/app/assets/*.js", (route) => route.abort());
+    await nav(page).getByRole("link", { name: "Areas" }).tap();
+    await expect(page.locator("main li a").first()).toBeVisible();
+    await nav(page).getByRole("link", { name: "Next" }).tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Where next" })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("on a day, Areas and Next wait for the map's script", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(request.url()));
+    const parts = () => asked.flatMap((url) => PART.exec(url)?.[1] ?? []);
+    const slow = gate();
+    await page.route("**/static/app/assets/drawMap-*.js", async (route) => {
+      await slow.held;
+      await route.fallback();
+    });
+    const wanted = page.waitForRequest(/\/drawMap-/);
+    await page.goto("/app/days/1");
+    await wanted;
+    await expect(page.locator("main h1")).toBeVisible();
+    await page.waitForTimeout(2500);
+    expect(parts()).toEqual([]);
+    slow.release();
+    await expect.poll(() => parts().length).toBe(2);
+  });
+
+  for (const [path, part] of [
+    ["/app/areas", "areaScreens"],
+    ["/app/areas/1", "areaScreens"],
+    ["/app/areas/1/lifts/1", "areaScreens"],
+    ["/app/next", "NextPage"],
+  ] as const) {
+    test(`a start on ${path} asks for its part before who is signed in is known`, async ({ page }) => {
+      const me = gate();
+      await page.route("**/api/v1/me", async (route) => {
+        await me.held;
+        await route.fallback();
+      });
+      const asked = page.waitForRequest((request) => request.url().includes(`/assets/${part}-`));
+      await page.goto(path);
+      await asked;
+      me.release();
+    });
+  }
+
+  test("a failed load of the areas: title with the focus, offline it stays in the app, back online it works", async ({ page, context }) => {
+    await page.route(AREAS_PART, (route) => route.abort());
+    // The early load has failed before the tap: none is left to arrive once the part can be had again
+    const early = page.waitForEvent("requestfailed", (request) => request.url().includes("/assets/areaScreens-"));
+    await page.goto("/app/");
+    await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
+    await early;
+    await nav(page).getByRole("link", { name: "Areas" }).tap();
+    await expect(page.getByRole("alert")).toContainText("Something went wrong.");
+    await expect(page.getByRole("heading", { level: 1, name: "Your ski areas" })).toBeFocused();
+    await context.setOffline(true);
+    const checked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/me"));
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await checked;
+    await expect(page.getByRole("alert")).toContainText("Something went wrong.");
+    await expect(page).toHaveURL(/\/app\/areas$/);
+    await context.setOffline(false);
+    await page.unroute(AREAS_PART);
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await expect(page.locator("main li a").first()).toBeVisible();
   });
 
   test("the passes are loaded when first shown, and a failed load offers a reload that works", async ({ page }) => {

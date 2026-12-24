@@ -1,17 +1,13 @@
 import type { RouteObject } from "react-router";
 
-import { AreaPage } from "../areas/AreaPage";
-import { LinePage } from "../areas/LinePage";
-import { AreasPage } from "../areas/AreasPage";
 import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
-import { FeedbackRoute } from "../feedback/FeedbackRoute";
-import { ImportRoute } from "../import/ImportRoute";
-import { NextPage } from "../next/NextPage";
-import { PassesRoute } from "../passes/PassesRoute";
+import { FixRoute } from "../fix/FixRoute";
+import { t } from "../messages";
 import { App } from "./App";
 import { MorePage } from "./MorePage";
 import { NotFoundPage } from "./NotFoundPage";
+import { OnDemand } from "./onDemand";
 
 export const routes: RouteObject[] = [
   {
@@ -19,19 +15,20 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <DaysPage /> },
       { path: "days/:id", element: <DayPage /> },
-      { path: "areas", element: <AreasPage /> },
-      { path: "areas/:id", element: <AreaPage /> },
-      { path: "areas/:id/lifts/:line", element: <LinePage kind="lift" /> },
-      { path: "areas/:id/pistes/:line", element: <LinePage kind="piste" /> },
-      { path: "next", element: <NextPage /> },
-      { path: "passes", element: <PassesRoute /> },
-      { path: "passes/without", element: <PassesRoute screen="TicketDaysPage" /> },
-      { path: "passes/new", element: <PassesRoute screen="NewPassPage" /> },
-      { path: "passes/:id", element: <PassesRoute screen="PassPage" /> },
-      { path: "passes/:id/edit", element: <PassesRoute screen="EditPassPage" /> },
-      { path: "import", element: <ImportRoute /> },
+      { path: "days/:id/fix", element: <FixRoute part="fix" /> },
+      { path: "areas", element: <OnDemand part="areas" title={t("areas.title")} show={(areas) => <areas.AreasPage />} /> },
+      { path: "areas/:id", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.AreaPage />} /> },
+      { path: "areas/:id/lifts/:line", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.LinePage kind="lift" />} /> },
+      { path: "areas/:id/pistes/:line", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.LinePage kind="piste" />} /> },
+      { path: "next", element: <OnDemand part="next" title={t("next.title")} show={(next) => <next.NextPage />} /> },
+      { path: "passes", element: <OnDemand part="passes" title={t("passes.title")} show={(passes) => <passes.PassesPage />} /> },
+      { path: "passes/without", element: <OnDemand part="passes" title={t("without.title")} show={(passes) => <passes.TicketDaysPage />} /> },
+      { path: "passes/new", element: <OnDemand part="passes" title={t("pass.add")} show={(passes) => <passes.NewPassPage />} /> },
+      { path: "passes/:id", element: <OnDemand part="passes" title={t("pass.title")} show={(passes) => <passes.PassPage />} /> },
+      { path: "passes/:id/edit", element: <OnDemand part="passes" title={t("pass.edit")} show={(passes) => <passes.EditPassPage />} /> },
+      { path: "import", element: <OnDemand part="import" title={t("more.import")} show={(screen) => <screen.ImportPage />} /> },
       { path: "more", element: <MorePage /> },
-      { path: "feedback", element: <FeedbackRoute /> },
+      { path: "feedback", element: <OnDemand part="feedback" title={t("feedback.title")} show={(screen) => <screen.FeedbackPage />} /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
