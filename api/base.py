@@ -30,7 +30,7 @@ from activities.utils.seasons import get_season_bounds
 from core.new_client import client_enabled_for
 from core.premium import filter_seasons_for_user, is_valid_season_label
 from cost.models import SeasonPass, TicketPrice
-from osm.models import Aerialway, Piste, PisteSegment, SkiArea
+from osm.models import Aerialway, Piste, PisteSegment, SkiArea, SkiAreaNetwork
 
 from .errors import ApiError, ErrorOut, error_response, install_handlers, is_api_error
 
@@ -47,7 +47,7 @@ OWNERS = {
     LiftRide: "lap__activity__user",
     PisteRide: "lap__activity__user",
 }
-SHARED_MODELS = frozenset({SkiArea, Aerialway, Piste, PisteSegment})
+SHARED_MODELS = frozenset({SkiArea, SkiAreaNetwork, Aerialway, Piste, PisteSegment})
 DOCUMENTED_ERRORS = (400, 401, 403, 404, 422, 429, 500)
 
 

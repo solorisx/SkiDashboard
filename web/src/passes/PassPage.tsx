@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment } from "react";
-import { Link, useParams } from "react-router";
+import { Fragment, useState } from "react";
+import { Link, Navigate, useLocation, useParams } from "react-router";
 
 import { meQuery } from "../api/me";
-import { type PassDetail, passQuery, type TicketDay } from "../api/passes";
+import { deleted, type PassDetail, passQuery, type TicketDay } from "../api/passes";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatNumber } from "../format";
@@ -148,6 +148,7 @@ function OtherDays({ pass }: { pass: PassDetail }) {
 
 function Detail({ pass, now }: { pass: PassDetail; now: string }) {
   const ended = pass.valid_until < now;
+  const from = useLocation().state as object | null;
   const editor = useTicketEditor();
   const prices: Prices = {
     editor,
@@ -162,7 +163,12 @@ function Detail({ pass, now }: { pass: PassDetail; now: string }) {
       <Heading title={name(pass)} className="text-2xl leading-tight font-bold">
         {name(pass)}
       </Heading>
-      <p className="text-sm text-text-muted">{[datesOf(pass), t("passes.price", { amount: money(pass.price) })].join(" · ")}</p>
+      <div className="flex flex-wrap items-center gap-x-3">
+        <p className="text-sm text-text-muted">{[datesOf(pass), t("passes.price", { amount: money(pass.price) })].join(" · ")}</p>
+        <Link to={`/passes/${pass.id}/edit`} state={{ ...from, fromPass: true }} aria-label={t("pass.changeThis")} className={link}>
+          {t("pass.change")}
+        </Link>
+      </div>
       <section data-card className={card}>
         <Verdict pass={pass} ended={ended} />
         {gap && (
@@ -191,6 +197,9 @@ function PassView({ id }: { id: number }) {
   const query = useQuery(passQuery(id));
   // Loaded before any screen shows
   const timeZone = useQuery(meQuery).data?.time_zone;
+  // Back after deleting it
+  const [gone] = useState(() => deleted.has(id));
+  if (gone) return <Navigate to="/passes" replace />;
   return (
     <Page>
       {query.data && timeZone ? (

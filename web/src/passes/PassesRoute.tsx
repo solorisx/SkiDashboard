@@ -14,7 +14,13 @@ const screens = queryOptions({
   retry: false,
 });
 
-const TITLES = { PassesPage: "passes.title", PassPage: "pass.title", TicketDaysPage: "without.title" } as const;
+const TITLES = {
+  PassesPage: "passes.title",
+  PassPage: "pass.title",
+  TicketDaysPage: "without.title",
+  NewPassPage: "pass.add",
+  EditPassPage: "pass.edit",
+} as const;
 
 export function PassesRoute({ screen = "PassesPage" }: { screen?: keyof typeof TITLES }) {
   const loaded = useQuery(screens);

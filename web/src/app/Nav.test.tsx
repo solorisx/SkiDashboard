@@ -59,6 +59,8 @@ test.each([
   ["/passesx", []],
   ["/passes/7", ["Passes"]],
   ["/passes/without", ["Passes"]],
+  ["/passes/new", ["Passes"]],
+  ["/passes/7/edit", ["Passes"]],
   ["/passes/x", []],
   ["/more", ["More"]],
   ["/more/", ["More"]],
