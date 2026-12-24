@@ -12,6 +12,10 @@ import { LIFT_GROUPS } from "../areas/pistes";
 import { formatDateTime } from "../format";
 import { LiftSign } from "../lines/signs";
 import { t } from "../messages/settings";
+import { StravaRow } from "./StravaPage";
+
+// Its own address, in the same part
+export { StravaPage } from "./StravaPage";
 
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
 const field =
@@ -454,6 +458,7 @@ function Cards({ settings }: { settings: Settings }) {
         </ul>
       </Card>
       <DeletedDays />
+      <StravaRow />
       <Card title={t("settings.more")}>
         <a className={link} href="/accounts/profile/">
           {t("settings.moreLink")}
