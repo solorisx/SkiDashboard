@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { type NearbyLift, nearbyQuery } from "../api/rides";
@@ -32,7 +32,7 @@ const FOLDED: Record<string, string> = { ß: "ss", ø: "o", ł: "l", đ: "d", æ
  * To compare with, not to show: as the server searches areas, without case, accents and apostrophes, and here also
  * without spaces and hyphens, so that "chair lift" finds a chairlift.
  */
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text
     .toLowerCase()
     .replace(/[ßøłđæœı]/g, (letter) => FOLDED[letter]!)
@@ -60,30 +60,44 @@ export function LiftText({ lift }: { lift: { name: string | null; type: string |
   );
 }
 
-/** A search field over the lifts near the run, nearest first. */
-export function LiftPicker({
-  dayId,
-  runId,
+type PickerTexts = {
+  label: string;
+  found: (count: number) => string;
+  typeAll: (count: number) => string;
+  noMatch: string;
+  noNearby: string;
+};
+
+/** A search field over what is near the run, the best match first. */
+export function Picker<T>({
+  query,
+  keyOf,
+  search,
+  renderRow,
+  texts,
   start,
   choose,
   focus,
   gone,
 }: {
-  dayId: number;
-  runId: number;
+  query: UseQueryResult<T[]>;
+  keyOf: (item: T) => number;
+  /** The items that fit the words, the best first. */
+  search: (items: T[], words: string) => T[];
+  renderRow: (item: T) => ReactNode;
+  texts: PickerTexts;
   start: { lat: number; lon: number };
-  choose: (lift: NearbyLift) => void;
+  choose: (item: T) => void;
   /** Whether the field takes the focus when it appears: not on opening the form, which would open a keyboard. */
   focus: boolean;
   /** The run is not there any more. */
   gone: () => void;
 }) {
-  const lifts = useQuery(nearbyQuery(dayId, runId));
   const [text, setText] = useState("");
   const words = plain(text);
-  const found = words ? (lifts.data ?? []).filter((lift) => matches(lift, words)) : (lifts.data ?? []);
+  const found = words ? search(query.data ?? [], words) : (query.data ?? []);
   const shown = found.slice(0, words ? MOST : NEAREST);
-  const missing = lifts.error instanceof ApiError && lifts.error.status === 404;
+  const missing = query.error instanceof ApiError && query.error.status === 404;
   useEffect(() => {
     if (missing) gone();
   }, [missing, gone]);
@@ -100,8 +114,8 @@ export function LiftPicker({
           enterKeyHint="search"
           autoComplete="off"
           maxLength={100}
-          aria-label={t("fix.search")}
-          placeholder={t("fix.search")}
+          aria-label={texts.label}
+          placeholder={texts.label}
           ref={focus ? (node) => node?.focus({ preventScroll: true }) : undefined}
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -113,36 +127,67 @@ export function LiftPicker({
         />
       </search>
       <output data-found className="sr-only">
-        {words && lifts.data ? (found.length ? tn("fix.found", found.length) : t("fix.noMatch")) : ""}
+        {words && query.data ? (found.length ? texts.found(found.length) : texts.noMatch) : ""}
       </output>
-      {lifts.isPending && <Loading />}
-      {!lifts.data && lifts.error && !missing && <Failed error={lifts.error} texts={{}} retry={() => void lifts.refetch()} />}
+      {query.isPending && <Loading />}
+      {!query.data && query.error && !missing && <Failed error={query.error} texts={{}} retry={() => void query.refetch()} />}
       {shown.length > 0 && (
-        <ul data-lifts className="mt-2 divide-y divide-border rounded-lg border border-border bg-bg-card">
-          {shown.map((lift) => (
-            <li key={lift.id}>
-              <button type="button" className={`${quiet} w-full scroll-mb-28 px-3 py-2`} onClick={() => choose(lift)}>
-                <LiftText lift={lift} />
+        <ul data-choices className="mt-2 divide-y divide-border rounded-lg border border-border bg-bg-card">
+          {shown.map((item) => (
+            <li key={keyOf(item)}>
+              <button type="button" className={`${quiet} w-full scroll-mb-28 px-3 py-2`} onClick={() => choose(item)}>
+                {renderRow(item)}
               </button>
             </li>
           ))}
         </ul>
       )}
-      {lifts.data && found.length > shown.length && (
+      {query.data && found.length > shown.length && (
         <p className="pt-2 text-sm text-text-muted">
           {words
             ? tn("fix.more", found.length - shown.length, { count: formatNumber(found.length - shown.length) })
-            : tn("fix.typeAll", found.length, { count: formatNumber(found.length) })}
+            : texts.typeAll(found.length)}
         </p>
       )}
-      {lifts.data && !found.length && (
+      {query.data && !found.length && (
         <div className="pt-2">
-          <p>{t(words ? "fix.noMatch" : "fix.noNearby")}</p>
+          <p>{words ? texts.noMatch : texts.noNearby}</p>
           <p className="flex flex-wrap items-center gap-x-2">
             {t("fix.notListed")} {note}
           </p>
         </div>
       )}
     </div>
+  );
+}
+
+/** The lifts near the run, nearest first. */
+export function LiftPicker({
+  dayId,
+  runId,
+  ...rest
+}: {
+  dayId: number;
+  runId: number;
+  start: { lat: number; lon: number };
+  choose: (lift: NearbyLift) => void;
+  focus: boolean;
+  gone: () => void;
+}) {
+  return (
+    <Picker
+      query={useQuery(nearbyQuery(dayId, runId))}
+      keyOf={(lift) => lift.id}
+      search={(lifts, words) => lifts.filter((lift) => matches(lift, words))}
+      renderRow={(lift) => <LiftText lift={lift} />}
+      texts={{
+        label: t("fix.search"),
+        found: (count) => tn("fix.found", count),
+        typeAll: (count) => tn("fix.typeAll", count, { count: formatNumber(count) }),
+        noMatch: t("fix.noMatch"),
+        noNearby: t("fix.noNearby"),
+      }}
+      {...rest}
+    />
   );
 }

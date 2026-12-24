@@ -2,8 +2,8 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { type MapConfig, mapConfigQuery } from "../api/days";
-import { meQuery } from "../api/me";
 import { reportError } from "../app/errorReport";
+import { useTheme } from "../app/theme";
 
 /** How long the lines may take, with their data and scripts. Slow tiles don't count. */
 export const WAIT_MS = 15_000;
@@ -44,7 +44,7 @@ type Props<Module> = {
 /** A map at the top of a page. Gives up without WebGL2, on a failed script, request or worker, and after 15 s. */
 export function MapBox<Module>({ load, queries, ready, empty, draw, onFail, children }: Props<Module>) {
   const config = useQuery(mapConfigQuery);
-  const theme = useQuery(meQuery).data?.theme;
+  const theme = useTheme();
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(() => !canDraw());
   const [drawn, setDrawn] = useState(false);
