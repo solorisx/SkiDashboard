@@ -1404,7 +1404,7 @@ class ActivityParser:
 
         Such a turning point is none: you can't get off there. Recognised by the samples moving up the lift's line, while
         a run below it goes back along the line. A ride down by lift is not looked for. No stretch goes over a turning
-        point at a station: there you can get off one lift and on another.
+        point where one got off for another lift: by its station, along its line, away from the own stations.
         """
         latlng = activity_streams["latlng"].data
         turning_points = [index for index in turning_points if 0 < index < len(latlng) - 1]
@@ -1421,44 +1421,78 @@ class ActivityParser:
         times = activity_streams["time"].data
         gaps = {i for i in range(len(times) - 1) if times[i + 1] - times[i] > self.config.RECORDING_GAP_SECONDS}
 
-        projected, station_points = [], []
+        projected = []
         lifts_at = Counter(point.coords for _, stations in lines for point, _ in stations)
         for points, stations in lines:
             line = shapely.LineString(_project(LineString([point.coords for point in points]), srid).coords)
             marks, uphill = [0.0, line.length], set()
+            points_of_stations = []
             for point, tag in stations:
-                station_points.append(shapely.Point(_project(point.clone(), srid).coords))
-                marks.append(line.project(station_points[-1]))
+                points_of_stations.append(shapely.Point(_project(point.clone(), srid).coords))
+                marks.append(line.project(points_of_stations[-1]))
                 # The tag of the only station of a lift that it shares may be the other lift's
                 if tag in ("bottom", "top") and (len(stations) > 1 or lifts_at[point.coords] == 1):
                     uphill.add(1 if (marks[-1] < line.length / 2) == (tag == "bottom") else -1)
             # Without stations that tell, either way along the line
-            projected.append((line, np.array(marks), tuple(uphill) if len(uphill) == 1 else (1, -1)))
-        tree = shapely.STRtree([line for line, _, _ in projected])
+            directions = tuple(uphill) if len(uphill) == 1 else (1, -1)
+            projected.append((line, np.array(marks), directions, points_of_stations))
+        tree = shapely.STRtree([line for line, _, _, _ in projected])
 
-        at_station = [
-            at
-            for at in turning_points
-            if station_points and shapely.distance(samples[at], station_points).min() < STRETCH_CLEAR_METERS
-        ]
+        measured = {}
+
+        def along(number: int) -> Tuple[np.ndarray, np.ndarray]:
+            """Each sample's metres along a line, and whether it is on it."""
+            if number not in measured:
+                line = projected[number][0]
+                measured[number] = (
+                    shapely.line_locate_point(line, samples),
+                    shapely.distance(line, samples) <= STRETCH_LINE_METERS,
+                )
+            return measured[number]
+
+        def follows(number: int, turn: int) -> bool:
+            """Whether the samples follow a line for a while before or after a turning point."""
+            positions, on_line = along(number)
+            for step in (1, -1):
+                index = turn
+                while 0 <= index < len(positions) and on_line[index]:
+                    if abs(positions[index] - positions[turn]) >= STRETCH_CLEAR_METERS:
+                        return True
+                    index += step
+            return False
+
+        # The lifts that have a station by each turning point
+        lifts_by_turn = {
+            turn: [
+                number
+                for number, (_, _, _, stations) in enumerate(projected)
+                if stations and shapely.distance(samples[turn], stations).min() < STRETCH_CLEAR_METERS
+            ]
+            for turn in turning_points
+        }
+
+        def got_off(number: int, first: int, last: int) -> bool:
+            """Whether one left the lift ``number`` between two samples, for another one."""
+            positions, _ = along(number)
+            marks = projected[number][1]
+            return any(
+                np.min(np.abs(marks - positions[turn])) >= STRETCH_CLEAR_METERS
+                and any(other != number and follows(other, turn) for other in lifts_by_turn[turn])
+                for turn in turning_points
+                if first < turn < last
+            )
 
         found = []
-        measured = {}
         for at in turning_points:
             best = None
             for number in tree.query(samples[at], predicate="dwithin", distance=STRETCH_LINE_METERS):
-                line, marks, directions = projected[number]
-                if number not in measured:
-                    measured[number] = (
-                        shapely.line_locate_point(line, samples),
-                        shapely.distance(line, samples) <= STRETCH_LINE_METERS,
-                    )
-                positions, on_line = measured[number]
+                _, marks, directions, _ = projected[number]
+                positions, on_line = along(number)
                 if np.min(np.abs(marks - positions[at])) < STRETCH_CLEAR_METERS:
                     continue
                 for direction in directions:
                     stretch = _stretch_around(at, direction, positions, on_line, gaps)
-                    if stretch and any(stretch[1] < turn < stretch[2] for turn in at_station):
+                    if stretch and got_off(number, *stretch[1:]):
                         continue
                     if stretch and (best is None or stretch[0] > best[0]):
                         best = stretch

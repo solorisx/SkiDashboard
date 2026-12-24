@@ -106,6 +106,22 @@ class DipTests(StretchTestCase):
 
         self.assertEqual(self.stretches(day, [60, 120]), [])
 
+    def test_a_highest_point_shortly_before_the_own_top_station(self):
+        # Up to 940 m, 1 m higher than at the top
+        day = track(BOTTOM_, HUMP, DIP, (0, 940, 2001), TOP_, (300, 900, 1900))
+
+        self.assertEqual(len(self.stretches(day, [60, 120, 180])), 1)
+        # Nor where a twin shares the stations
+        self.lift("twin", bottom=(0, 0), top=(0, 1000))
+        self.assertEqual(len(self.stretches(day, [60, 120, 180])), 1)
+
+    def test_another_lifts_station_by_the_drop_does_not_end_the_ride(self):
+        self.lift("from the hump", bottom=(60, HUMP[1]), top=(800, HUMP[1]))
+        self.lift("to the dip", bottom=(-800, DIP[1]), top=(-60, DIP[1]))
+        day = track(BOTTOM_, HUMP, DIP, TOP_)
+
+        self.assertEqual(len(self.stretches(day, [60, 120])), 1)
+
     def test_a_one_station_lift_does_not_take_the_shared_stations_tag(self):
         Aerialway.objects.all().delete()
         Station.objects.all().delete()
