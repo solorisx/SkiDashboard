@@ -9,6 +9,7 @@ import traceback
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import timedelta, datetime
+from types import SimpleNamespace
 from typing import Dict, List, Optional, Set, Tuple, Any
 import polyline
 from celery.exceptions import SoftTimeLimitExceeded
@@ -113,6 +114,14 @@ STRETCH_CELL_RADIUS = 0.0072
 
 # How well lifts fit a climb with recording gaps: the mean distance of a recorded part's samples to the nearest of their
 # lines. Nearer an end of the climb the skier may be walking to or from a lift; fewer samples tell nothing
+# Some recordings resume after a gap at the new altitude but still at the old position, and jump to the real one later.
+# The altitude changes by this much over the gap, the position by no more than this, and then comes a single step
+STALE_ALTITUDE_METERS = 50
+STALE_POSITION_METERS = 50
+STALE_STEP_METERS = 200
+# Across a gap the recording may resume off the top of the lift ridden in it, or have stopped before the bottom: one
+# end of the gap needs a station of the lift within the usual distance, the other within this
+GAP_END_METERS = 500
 FIT_END_METERS = 250
 FIT_MIN_SAMPLES = 5
 # Over this the climb as a whole is doubtful, and its parts and gaps are matched one by one
@@ -298,6 +307,37 @@ def _follow_line(lap: Lap, activity_streams=None) -> LineString:
 def _lap_values(stream, start: int, end: int) -> List[float]:
     """A stream's values within a lap, both ends included; empty if the activity has no such stream."""
     return [value for value in stream.data[start : end + 1] if value is not None] if stream else []
+
+
+def _without_stale_positions(activity_streams: Dict[str, Any], gap_seconds: int) -> Dict[str, Any]:
+    """
+    The streams with each stale position after a recording gap replaced by the first real one.
+
+    A new dict with new positions if any were stale; the streams passed in are not changed.
+    """
+    altitude = altitude_data(activity_streams)
+    if altitude is None:
+        return activity_streams
+    times, latlng = activity_streams["time"].data, activity_streams["latlng"].data
+
+    def metres(a: int, b: int) -> float:
+        return _SPHERE.inv(latlng[a][1], latlng[a][0], latlng[b][1], latlng[b][0])[2]
+
+    fixed = None
+    for before in range(len(times) - 1):
+        after = before + 1
+        if times[after] - times[before] <= gap_seconds:
+            continue
+        if abs(altitude[after] - altitude[before]) < STALE_ALTITUDE_METERS:
+            continue
+        real = after
+        while real < len(latlng) and metres(before, real) <= STALE_POSITION_METERS:
+            real += 1
+        # Without a single step away the skier stood still, and the altitude was corrected
+        if after < real < len(latlng) and metres(real - 1, real) >= STALE_STEP_METERS:
+            fixed = fixed or list(latlng)
+            fixed[after:real] = [latlng[real]] * (real - after)
+    return {**activity_streams, "latlng": SimpleNamespace(data=fixed)} if fixed else activity_streams
 
 
 def _recorded_parts(activity_streams: Dict[str, Any], start: int, end: int, gap_seconds: int) -> List[Tuple[int, int]]:
@@ -591,6 +631,7 @@ class ActivityParser:
         self._cached_lines: Dict[int, List[Point]] = {}
         # Rides by (first, last) sample while the way with recording gaps that they belong to is matched
         self._cached_parts: Dict[Tuple[int, int], Optional[List[Tuple[Aerialway, bool]]]] = {}
+        self._cached_gaps: Dict[Tuple[int, int], Optional[List[Tuple[Aerialway, bool]]]] = {}
 
     def _set_history(self, activity: Activity, activity_streams: Dict[str, Any]) -> None:
         """Leave out the lifts and pistes that did not exist on the activity's day."""
@@ -1678,6 +1719,7 @@ class ActivityParser:
                     return match
 
             activity_streams = prefetched[1] if prefetched else load_activity_streams(user, activity_id)
+            activity_streams = _without_stale_positions(activity_streams, self.config.RECORDING_GAP_SECONDS)
 
             # Process the activity using the new structured approach
             activity_instance, was_created = self._process_strava_activity(
@@ -1736,7 +1778,7 @@ class ActivityParser:
         start_time = time.time()
         if not track.external_id:
             raise ValueError("Track has no external_id")
-        streams = track_to_streams(track)
+        streams = _without_stale_positions(track_to_streams(track), self.config.RECORDING_GAP_SECONDS)
 
         created = activity is None
         if not created:
@@ -2310,6 +2352,7 @@ class ActivityParser:
         times, altitude = activity_streams["time"].data, activity_streams["altitude"].data
         found, doubted = [], False
         self._cached_parts = {}
+        self._cached_gaps = {}
         climbs = self._climbs(altitude, parts)
         for stretches in climbs:
             matches = self._match_climb(activity_instance, activity_streams, stretches)
@@ -2454,7 +2497,11 @@ class ActivityParser:
         self, activity_instance: Activity, activity_streams: Dict[str, Any], stretches: List[Tuple[int, int]]
     ) -> List[Tuple[int, int, int, List[Tuple[Aerialway, bool]]]]:
         """The recorded parts and gaps of a climb that find lifts, each by itself, as from ``_match_climb``."""
-        matches = [self._match_stretch(activity_instance, activity_streams, a, b) for a, b in stretches]
+        # Recorded parts and the gaps between them take turns
+        matches = [
+            (self._match_gap if index % 2 else self._match_stretch)(activity_instance, activity_streams, a, b)
+            for index, (a, b) in enumerate(stretches)
+        ]
         pieces = []
         for index, ((a, b), rides) in enumerate(zip(stretches, matches)):
             # A gap beside a recorded climb: any way through the graph would do, so only one that can have been ridden
@@ -2523,6 +2570,63 @@ class ActivityParser:
             self._cached_parts[first, last] = self._match_ride_part(activity_instance, activity_streams, first, last)
         return self._cached_parts[first, last]
 
+    def _match_gap(
+        self, activity_instance: Activity, activity_streams: Dict[str, Any], first: int, last: int
+    ) -> Optional[List[Tuple[Aerialway, bool]]]:
+        """
+        ``_match_stretch`` for the gap from ``first`` to ``last``, and where that finds nothing and the gap climbs, the
+        one lift whose ends are only roughly those of the gap.
+        """
+        rides = self._match_stretch(activity_instance, activity_streams, first, last)
+        if rides or not self._climbing(activity_streams["altitude"].data, first, last):
+            return rides
+        if (first, last) not in self._cached_gaps:
+            lift = self._lift_off_end(activity_streams, first, last)
+            self._cached_gaps[first, last] = [(lift, True)] if lift else rides
+        return self._cached_gaps[first, last]
+
+    def _lift_off_end(self, activity_streams: Dict[str, Any], first: int, last: int) -> Optional[Aerialway]:
+        """
+        The only lift that goes up from a station near the sample ``first`` to one near ``last``, or None.
+
+        One of the two stations within the usual distance, the other within ``GAP_END_METERS``. Where the altitudes of
+        both are known, the samples have to climb at least half the lift's height and at most that plus the usual
+        smallest climb. Of several lifts between the same two stations one is picked, of others none.
+        """
+        start, end = (
+            Point(lon, lat, srid=4326) for lat, lon in (activity_streams["latlng"].data[i] for i in (first, last))
+        )
+        starts, ends = (self.get_closest_stations(point, max_distance=GAP_END_METERS) for point in (start, end))
+        near = self.config.DEFAULT_MAX_DISTANCE
+        if not starts or not ends or (starts[0].distance.m > near and ends[0].distance.m > near):
+            return None
+        altitude = activity_streams["altitude"].data
+        climb = altitude[last] - altitude[first]
+        lifts = (
+            self._ridable_lifts()
+            .filter(station_nodes__in=starts)
+            .distinct()
+            .prefetch_related(Prefetch("station_nodes", Station.objects.select_related("node")))
+        )
+        candidates = []
+        for lift in lifts:
+            own = {station.id for station in lift.station_nodes.all()}
+            # The lift's own station nearest to each end: the lists are sorted by distance
+            bottom = next((station for station in starts if station.id in own), None)
+            top = next((station for station in ends if station.id in own), None)
+            if bottom is None or top is None or bottom.id == top.id:
+                continue
+            if min(bottom.distance.m, top.distance.m) > near or not _leg_uphill(bottom, top):
+                continue
+            if bottom.altitude is not None and top.altitude is not None:
+                height = abs(top.altitude - bottom.altitude)
+                if not height / 2 <= climb <= height + self.config.TURNING_POINT_PROMINENCE:
+                    continue
+            candidates.append((lift, bottom, top))
+        if len({(bottom.id, top.id) for _, bottom, top in candidates}) != 1:
+            return None
+        return _pick_lift(candidates, start, end, ride=_span_samples(activity_streams, first, last))[0]
+
     def _reaches_ends(
         self, activity_streams: Dict[str, Any], first: int, last: int, rides: List[Tuple[Aerialway, bool]]
     ) -> bool:
@@ -2550,7 +2654,7 @@ class ActivityParser:
             if before[3] is None and after[3] is None:
                 a, b = before[1], after[0]
                 # Without a lift the gap is like a stop, so it does not end a ride
-                found.append((a, b, a, self._match_stretch(activity_instance, activity_streams, a, b) or None))
+                found.append((a, b, a, self._match_gap(activity_instance, activity_streams, a, b) or None))
             found.append(after)
         return found
 

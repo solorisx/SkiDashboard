@@ -9,15 +9,23 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 
-from activities.activity_parser import ActivityParser, ActivityParserConfig, ProfileManager, process_track
-from activities.ingest.track import Track, TrackPoint
+from activities.activity_parser import (
+    ActivityParser,
+    ActivityParserConfig,
+    ProfileManager,
+    _without_stale_positions,
+    process_track,
+    sync_strava_activity,
+)
+from activities.ingest.track import Track, TrackPoint, track_to_streams
 from activities.models import Activity, Lap, LiftRide
-from osm.models import Aerialway
+from osm.models import Aerialway, Node, Station, Way, WayNode
 
 from .regression.resort import build_resort, lonlat
 from .regression.tracks import DAYS, LIFT_SPEED, RUN_SPEED, day, gap, lift, pause, run
 from .test_lift_fallbacks import START, FallbackTestCase
 from .test_lift_ranking import point
+from .test_strava_split import strava_summary
 
 THRESHOLD = ActivityParserConfig.RECORDING_GAP_SECONDS
 WALK_SPEED = 1.5
@@ -51,6 +59,7 @@ class RecordingGapTestCase(TestCase):
 
     def parse(self, *legs):
         """Parse a day; sets ``seconds`` (per sample), ``after_gap`` (first sample after each gap) and ``laps``."""
+        self.legs = legs
         with patch.dict(DAYS, {"gap_day": legs}):
             track = day("gap_day")
         self.start = track.start_time
@@ -609,6 +618,243 @@ class SearchBoundTests(ClimbTestCase):
 
         self.assertGreater(search.call_count, 21)
         self.assertLessEqual(search.call_count, 2 * 21 + 2)
+
+
+# 350 m and 600 m beyond the top of the gondola, the first 10 m below it
+BEYOND = (1174, 1904, 1990)
+FAR_BEYOND = (1298, 2121, 1990)
+# On the way down, 350 m before the bottom station
+SHORT_OF_BOTTOM = (380, 505, 1620)
+BOTTOM_XY, TOP_XY = (200, 200, 1500), (1000, 1600, 2000)
+DOWN_FROM_TOP = move(TOP_XY, (700, 1350, 1875), (600, 900, 1750), (300, 600, 1620), BOTTOM_XY)
+
+
+class OffEndTests(RecordingGapTestCase):
+    """A lift ridden while nothing was recorded, one end of the gap off the lift."""
+
+    def resume_at(self, place):
+        """A ride, a run, and after a gap the recording is at ``place``, from where a run goes past the top."""
+        self.parse(
+            pause(),
+            lift("Alpha Gondola"),
+            *ALPHA_DOWN,
+            gap(600),
+            move(place, (1400, 1300, place[2] - 100), (900, 600, place[2] - 180), BOTTOM_XY),
+            pause(),
+        )
+
+    def assert_second_ride(self):
+        self.assertEqual(self.rides(), [["Alpha Gondola"], ["Alpha Gondola"]])
+        second = LiftRide.objects.order_by("timestamp").last()
+        self.assertEqual((second.timestamp, second.uphill), (self.at(self.after_gap[0] - 1), True))
+
+    def at(self, index):
+        return self.start + timedelta(seconds=self.seconds[index])
+
+    def test_resumed_beyond_the_top(self):
+        self.resume_at(BEYOND)
+
+        self.assert_second_ride()
+
+    def test_stopped_before_the_bottom(self):
+        self.parse(
+            pause(),
+            lift("Alpha Gondola"),
+            pause(),
+            move(TOP_XY, (600, 900, 1750), SHORT_OF_BOTTOM),
+            gap(600),
+            DOWN_FROM_TOP,
+            pause(),
+        )
+
+        self.assert_second_ride()
+
+    def test_resumed_600_m_beyond_the_top(self):
+        self.resume_at(FAR_BEYOND)
+
+        self.assertEqual(self.rides()[1], [])
+
+    def test_off_both_ends(self):
+        self.parse(
+            pause(),
+            lift("Alpha Gondola"),
+            pause(),
+            move(TOP_XY, (600, 900, 1750), SHORT_OF_BOTTOM),
+            gap(600),
+            move(BEYOND, (1400, 1300, 1890), (900, 600, 1810), BOTTOM_XY),
+            pause(),
+        )
+
+        self.assertEqual(self.rides()[1], [])
+
+    def test_a_climb_that_does_not_fit_the_height_of_the_lift(self):
+        # From the bottom at 1500 m: the lift climbs 500 m
+        for altitude, expected in ((1740, []), (1760, ["Alpha Gondola"]), (2040, ["Alpha Gondola"]), (2060, [])):
+            with self.subTest(altitude=altitude):
+                Activity.objects.all().delete()
+                cache.clear()
+
+                self.resume_at((*BEYOND[:2], altitude))
+
+                self.assertEqual(self.rides()[1], expected)
+
+    def test_without_station_altitudes_the_height_is_not_asked(self):
+        Station.objects.update(altitude=None)
+
+        self.resume_at((*BEYOND[:2], 1700))
+
+        self.assertEqual(self.rides()[1], ["Alpha Gondola"])
+
+    def add_lift(self, name, bottom, top):
+        way = Way.objects.create(osm_id=1 + Way.objects.order_by("osm_id").last().osm_id)
+        other = Aerialway.objects.create(way=way, aerialway="chair_lift", name=name)
+        for order, station in enumerate((bottom, top)):
+            WayNode.objects.create(way=way, node=station.node, sequence=order)
+            other.station_nodes.add(station)
+
+    def station(self, xy, kind):
+        lon, lat = lonlat(*xy)
+        osm_id = 1 + Node.objects.order_by("osm_id").last().osm_id
+        node = Node.objects.create(osm_id=osm_id, geom=f"SRID=4326;POINT({lon} {lat})")
+        return Station.objects.create(node=node, name=f"{kind} {xy}", station=kind)
+
+    def test_two_lifts_that_fit(self):
+        self.add_lift("Beside", self.station((260, 170), "bottom"), self.station((1060, 1570), "top"))
+
+        self.resume_at(BEYOND)
+
+        self.assertEqual(self.rides()[1], [])
+
+    def test_twins_between_the_same_stations(self):
+        stations = Aerialway.objects.get(name="Alpha Gondola").station_nodes
+        self.add_lift("Twin", stations.get(station="bottom"), stations.get(station="top"))
+
+        self.resume_at(BEYOND)
+
+        self.assertEqual(len(self.rides()[1]), 1)
+
+    def test_a_place_in_another_area(self):
+        self.parse(
+            pause(),
+            lift("Alpha Gondola"),
+            *ALPHA_DOWN,
+            gap(3000),
+            move((5000, 3000, 2000), (5000, 2000, 1700)),
+            pause(),
+        )
+
+        self.assertEqual(self.rides()[1], [])
+
+    def test_one_search_per_gap(self):
+        with patch.object(ActivityParser, "_lift_off_end", autospec=True, return_value=None) as search:
+            self.resume_at(FAR_BEYOND)
+
+        self.assertEqual(search.call_count, 1)
+
+    def across(self, a, b):
+        """Streams of a gap from ``a`` to ``b`` that climbs 500 m."""
+        return {
+            "time": SimpleNamespace(data=[0, 600]),
+            "latlng": SimpleNamespace(data=[lonlat(*xy[:2])[::-1] for xy in (a, b)]),
+            "altitude": SimpleNamespace(data=[1500, 2000]),
+        }
+
+    def test_a_lift_is_not_ridden_down_across_a_gap(self):
+        parser = ActivityParser()
+
+        self.assertEqual(parser._lift_off_end(self.across(BOTTOM_XY, BEYOND), 0, 1).name, "Alpha Gondola")
+        self.assertIsNone(parser._lift_off_end(self.across(BEYOND, BOTTOM_XY), 0, 1))
+
+    def test_a_gap_is_searched_once_however_often_it_is_asked_for(self):
+        parser, streams = ActivityParser(), self.across(BOTTOM_XY, FAR_BEYOND)
+        activity = SimpleNamespace(start_position=None)
+
+        with patch.object(parser, "_lift_off_end", return_value=None) as search:
+            for _ in range(2):
+                parser._match_gap(activity, streams, 0, 1)
+
+        self.assertEqual(search.call_count, 1)
+
+
+class StalePositionTests(RecordingGapTestCase):
+    """The recording resumes at the new altitude and still at the old position."""
+
+    def resume_at_the_old_place(self, altitude):
+        self.parse(
+            pause(),
+            lift("Alpha Gondola"),
+            *ALPHA_DOWN,
+            gap(600),
+            move((200, 200, altitude), (210, 200, altitude), speed=2.5),
+            DOWN_FROM_TOP,
+            pause(),
+        )
+
+    def test_the_old_position_is_replaced_by_the_first_new_one(self):
+        for altitude in (2000, 2012):
+            with self.subTest(altitude=altitude):
+                Activity.objects.all().delete()
+                cache.clear()
+
+                self.resume_at_the_old_place(altitude)
+
+                self.assertEqual(self.rides(), [["Alpha Gondola"], ["Alpha Gondola"]])
+                top = lonlat(1000, 1600)
+                self.assertAlmostEqual(self.laps[1].start_position.x, top[0], delta=0.0005)
+                self.assertAlmostEqual(self.laps[1].start_position.y, top[1], delta=0.0005)
+
+    def test_a_strava_import_gives_the_same(self):
+        self.resume_at_the_old_place(2000)
+        uploaded = self.rides()
+        with patch.dict(DAYS, {"gap_day": self.legs}):
+            track = day("gap_day")
+        streams = track_to_streams(track)
+        positions = list(streams["latlng"].data)
+        Activity.objects.all().delete()
+
+        with (
+            patch("activities.activity_parser.load_activity", return_value=strava_summary(track)),
+            patch("activities.activity_parser.load_activity_streams", return_value=streams),
+            patch.object(ActivityParser, "update_strava_description"),
+        ):
+            activity = sync_strava_activity(self.user, "42")
+
+        self.laps = list(activity.laps.order_by("lap_index"))
+        self.assertEqual(self.rides(), uploaded)
+        self.assertEqual(streams["latlng"].data, positions)  # what was loaded stays as it was
+
+    def streams(self, *corners, altitudes, seconds):
+        return {
+            "time": SimpleNamespace(data=list(seconds)),
+            "latlng": SimpleNamespace(data=[lonlat(x, y)[::-1] for x, y in corners]),
+            "altitude": SimpleNamespace(data=list(altitudes)),
+        }
+
+    def test_which_positions_are_replaced(self):
+        old, moved = (0, 0), (0, 1000)
+        cases = {
+            "stale until a step": ([old, old, (30, 0), moved], [1500, 2000, 2000, 2000], [0, 600, 602, 604], 2),
+            "no step: the altitude was corrected": (
+                [old, old, (0, 60), (0, 120)],
+                [1500, 1560, 1560, 1560],
+                [0, 600, 602, 604],
+                0,
+            ),
+            "a step under 200 m": ([old, old, (0, 190)], [1500, 2000, 2000], [0, 600, 602], 0),
+            "no change of altitude": ([old, old, moved], [1500, 1540, 1540], [0, 600, 602], 0),
+            "no gap": ([old, old, moved], [1500, 2000, 2000], [0, 300, 302], 0),
+            "moved across the gap": ([old, (0, 60), moved], [1500, 2000, 2000], [0, 600, 602], 0),
+            "stale to the end": ([old, old, old], [1500, 2000, 2000], [0, 600, 602], 0),
+        }
+        for name, (corners, altitudes, seconds, replaced) in cases.items():
+            with self.subTest(name):
+                streams = self.streams(*corners, altitudes=altitudes, seconds=seconds)
+                before = list(streams["latlng"].data)
+
+                fixed = _without_stale_positions(streams, 300)["latlng"].data
+
+                self.assertEqual(sum(a != b for a, b in zip(before, fixed)), replaced)
+                self.assertEqual(streams["latlng"].data, before)
 
 
 class VerticalLapTests(SimpleTestCase):
