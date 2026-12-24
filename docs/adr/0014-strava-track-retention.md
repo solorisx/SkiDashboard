@@ -8,7 +8,7 @@
 
 ## Context
 
-ADR-0001 keeps no raw Strava answers, but the track itself stays for good: as the day's line (`Activity.geom`), as a line per run (`Lap.geom`) and as start and end points. The owner wants to limit direct Strava data, above all the track. Lift and piste rides are Slopelog's own result and stay.
+ADR-0001 keeps no raw Strava answers, but the track itself stays for good: as the day's line (`Activity.geom`), as a line per run (`Lap.geom`) and as start and end points. The owner wants to limit direct Strava data, above all the track. Lift and piste rides are Slopelog's own and stay.
 
 - A ride holds a lift or piste, a direction and a time, and no geometry. It belongs to a run (`Lap`), so runs must stay.
 - Statistics, badges, trips and costs don't read the track. The day map also draws the ridden lifts and pistes.
@@ -42,6 +42,8 @@ The 7 days count from the last load from Strava (stored). What pages read from t
 
 **5. Parsing again.** As today, from Strava; a day that can't be loaded keeps its rides. A reprocess may be limited to the areas a change affects, and a waiting day is parsed when it is opened, from the same load. Corrected days are still skipped (ADR-0011). Matching only their pistes again needs the track loaded first.
 
+Two recordings of one day share a lift ride if one stops where the next begins, which the parser sees from the ends of both tracks. So the other recording's track is loaded too. If it can't be, a stored day keeps its rides and waits; a new one is imported and parsed again later.
+
 **6. Uploads are untouched.** Files and the tracks of their days stay, with heart rate and calories (ADR-0001, ADR-0013). If a Strava day has a file attached, its line comes from the file, without a call.
 
 **7. Disconnecting and deleting.** Disconnecting, here or at Strava, deletes the tracks of Strava days at once; they can't be loaded until the user connects again. Days and rides stay. Deleting a day or the account deletes everything about it, as today.
@@ -53,17 +55,17 @@ The 7 days count from the last load from Strava (stored). What pages read from t
 2. Loading on opening, behind a switch that only hides tracks that §1, §3 or §7 would delete.
 3. After a trial, a backup and the owner's yes: delete them, then daily.
 
-**10. Way back.** Until step 3, turning the switch off restores today's behaviour. After it, tracks come back one call per day, and heart rate and calories with a reprocess. For days gone from Strava and for disconnected users only the backup has them.
+**10. Way back.** Until step 3, turning the switch off restores today's behaviour. After it, tracks come back one call per day, except for days gone from Strava and disconnected users. Those, and all heart rate and calories, are only in the backup.
 
 ## Consequences
 
 - Schema: a load time and a point count on the day, results that were read from the track, and points that may be empty. Additive until step 3, which deletes user data (tier 2, Opus review).
 - With few users the extra calls hardly matter: 50 people who each open three old days a day need about 150 calls. 1,000 people would need 3,000, more than the default limits: many days would have no line.
-- A full reprocess gets no slower, but stays bound by the limits: at 300 days each, hours for one and weeks for 50. Hence the limit to affected areas.
-- Matching pistes again without Strava is no longer possible for old days.
+- A full reprocess gets no slower, but stays bound by the limits: at 300 days each, hours for one and weeks for 50.
+- Old days can't be matched with changed pistes or segments without Strava.
 - The privacy page changes with steps 2 and 3.
 - Accepted risks: slopelog-planning #449.
-- Follow-ups: notice deletions that Strava's events missed; pages without a track; loading on opening; fix screen, export and pictures; reprocess by area; stop storing heart rate, calories and `summary_polyline`; delete old tracks.
+- Follow-ups: slopelog-planning #495 to #501.
 
 ## Open questions
 
