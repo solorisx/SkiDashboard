@@ -305,6 +305,7 @@ CASES = {
     ("GET", "/api/v1/imports"): Case(make=with_upload),
     ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
     ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
+    ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,
         plain={"body.name": "TypeError", "body.route": "/", "body.asset": ASSET, "body.line": 1, "body.column": 1},

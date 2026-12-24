@@ -5,6 +5,7 @@ import { LinePage } from "../areas/LinePage";
 import { AreasPage } from "../areas/AreasPage";
 import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
+import { FeedbackRoute } from "../feedback/FeedbackRoute";
 import { ImportRoute } from "../import/ImportRoute";
 import { NextPage } from "../next/NextPage";
 import { PassesRoute } from "../passes/PassesRoute";
@@ -30,6 +31,7 @@ export const routes: RouteObject[] = [
       { path: "passes/:id/edit", element: <PassesRoute screen="EditPassPage" /> },
       { path: "import", element: <ImportRoute /> },
       { path: "more", element: <MorePage /> },
+      { path: "feedback", element: <FeedbackRoute /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

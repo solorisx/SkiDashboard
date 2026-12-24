@@ -21,6 +21,10 @@ let user = 1;
 let files: ImportRow[] = [];
 let listAsked = 0;
 let removed: number[] = [];
+/** The CSRF token each file came with. */
+let tokens: string[] = [];
+/** A `/me` that doesn't answer as usual. */
+let me1: () => Promise<Response> | undefined;
 let posted: { name: string; bytes: Uint8Array }[] = [];
 let answer: (name: string, number: number) => Response | Promise<Response>;
 let remove: () => Response;
@@ -36,12 +40,22 @@ function queue(name: string, number: number) {
   return json(sent({ id: number }));
 }
 
-async function server(request: Request) {
+/** As `fetch`: a request that is given up fails. */
+const server = (request: Request) =>
+  Promise.race([
+    respond(request),
+    new Promise<never>((_resolve, reject) => request.signal.addEventListener("abort", () => reject(request.signal.reason))),
+  ]);
+
+async function respond(request: Request) {
   const { pathname } = new URL(request.url);
-  if (pathname === "/api/v1/me") return user ? Response.json({ ...me, id: user }) : error(401, "not_authenticated");
+  if (pathname === "/api/v1/me") {
+    return me1() ?? (user ? Response.json({ ...me, id: user }) : error(401, "not_authenticated"));
+  }
   if (pathname === "/api/v1/imports/files") {
     const file = (await request.formData()).get("file") as File;
     posted.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+    tokens.push(request.headers.get("X-CSRFToken")!);
     return answer(file.name, posted.length);
   }
   if (request.method === "DELETE") {
@@ -117,6 +131,10 @@ beforeEach(() => {
   posted = [];
   removed = [];
   listAsked = 0;
+  tokens = [];
+  me1 = () => undefined;
+  sessionStorage.clear();
+  document.cookie = "csrftoken=first";
   answer = queue;
   remove = () => new Response(null, { status: 204 });
   client = createQueryClient();
@@ -303,15 +321,16 @@ test("what the server knows is shown after a reload, without a result card", asy
   expect(texts.lost).toContain("Something went wrong on our side. Choose the file again.");
   expect(texts.done).toContain("Fictive Peak · 20 Mar 2026");
   expect(texts.twice).toContain("You already have this day");
-  expect(texts.slow).toContain("Takes longer than usual. You can leave.");
+  expect(texts.slow).toContain("Takes longer than usual. You can leave; the day still arrives.");
   expect(texts.new).toContain("Being analysed…");
-  for (const name of ["format", "track", "height", "large", "full", "lost", "slow", "new"]) expect(button(`Remove ${name}.gpx`)).toBeDefined();
+  for (const name of ["format", "track", "height", "large", "full", "lost"]) expect(button(`Remove ${name}.gpx`)).toBeDefined();
+  for (const name of ["slow", "new"]) expect(button(`Don't import ${name}.gpx`)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Remove done.gpx" })).toBeNull();
   expect(document.querySelector("[data-result]")).toBeNull();
   expect(button("Add more files")).toBeDefined();
   // The first list is not news
   expect(news()).toBe("");
-  fireEvent.click(button("Remove slow.gpx"));
+  fireEvent.click(button("Don't import slow.gpx"));
   await until(() => expect(rows()).toHaveLength(9));
   expect(removed).toEqual([9]);
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: t("import.files") }));
@@ -322,7 +341,7 @@ test("a file being analysed this moment can't be removed, and is told so", async
   remove = () => error(409, "busy");
   show();
   await until(() => expect(rows()).toHaveLength(1));
-  fireEvent.click(button("Remove day.gpx"));
+  fireEvent.click(button("Don't import day.gpx"));
   await until(() => expect(screen.getByRole("alert").textContent).toBe(t("import.removeBusy")));
   expect(rows()).toHaveLength(1);
 });
@@ -455,29 +474,180 @@ test("a row whose button gives way to a link keeps the focus", async () => {
   files = [importRow()];
   show();
   await until(() => expect(rows()).toHaveLength(1));
-  button("Remove day.gpx").focus();
+  button("Don't import day.gpx").focus();
   files = [importRow({ state: "done", day: day(7) })];
   await poll();
   expect(document.activeElement).toBe(document.querySelector("[data-row]"));
 });
 
-test("signed in as someone else: nothing of the first user goes out", async () => {
+/** Holds up the reading of the chosen files. */
+function gatedRead() {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  answer = async (name, number) => {
+  const read = NodeFile.prototype.arrayBuffer;
+  vi.spyOn(NodeFile.prototype, "arrayBuffer").mockImplementation(async function (this: InstanceType<typeof NodeFile>) {
     await held;
-    return queue(name, number);
+    return read.call(this);
+  });
+  return release;
+}
+
+const SWITCHED = "You signed in as someone else. Files that weren't sent are gone from this list.";
+
+test.each(["while the file is packed", "after the account was asked"])(
+  "somebody else signs in %s: nothing of the first user reaches them, and the page says why",
+  async (when) => {
+    const release = when === "while the file is packed" ? gatedRead() : undefined;
+    if (!release) {
+      // The server refuses the first user's token once the second has signed in
+      answer = () => {
+        user = 2;
+        return error(403, "permission_denied");
+      };
+    }
+    show();
+    const reload = vi.spyOn(client, "resetQueries");
+    pick(file("a.gpx"), file("b.gpx"));
+    await pass();
+    if (when === "while the file is packed") user = 2;
+    release?.();
+    await until(() => expect(screen.getByRole("alert").textContent).toBe(SWITCHED));
+    await pass(10_000);
+    expect(posted).toHaveLength(when === "while the file is packed" ? 0 : 1);
+    expect(document.querySelector("main")!.textContent).not.toMatch(/a\.gpx|b\.gpx/);
+    // The first user's screens are asked for again
+    expect(reload).toHaveBeenCalled();
+    expect(leaving()).toBe(false);
+  },
+);
+
+test("a file goes out with the token from before the account was asked", async () => {
+  me1 = () => {
+    me1 = () => undefined;
+    document.cookie = "csrftoken=second";
+    return undefined;
   };
   show();
-  pick(file("a.gpx"), file("b.gpx"));
+  pick(file("a.gpx"));
   await until(() => expect(posted).toHaveLength(1));
-  // In another tab: sign-out, and the next user signs in
-  user = 2;
+  expect(tokens).toEqual(["first"]);
+});
+
+test("the same user signed in again in between: the file is sent once more", async () => {
+  answer = (name, number) => {
+    if (number > 1) return queue(name, number);
+    document.cookie = "csrftoken=second";
+    return error(403, "permission_denied");
+  };
+  show();
+  pick(file("a.gpx"));
+  await until(() => expect(states()).toEqual(["pending"]));
+  expect(tokens).toEqual(["first", "second"]);
+});
+
+test("refused twice: not sent, and no third try", async () => {
+  answer = () => error(403, "permission_denied");
+  show();
+  pick(file("a.gpx"));
+  await until(() => expect(states()).toEqual(["problem"]));
+  expect(posted).toHaveLength(2);
+});
+
+test.each([
+  ["the account", 30_000],
+  ["the file", 180_000],
+])("no answer about %s: given up after %i ms, and sending can go on", async (what, limit) => {
+  if (what === "the account") me1 = () => new Promise(() => {});
+  else answer = () => new Promise(() => {});
+  show();
+  pick(file("a.gpx"), file("b.gpx"));
+  await pass(limit - 1000);
+  expect(states()).toEqual(["sending", "waiting"]);
+  await pass(2000);
+  expect(states()).toEqual(["problem", "problem"]);
+  me1 = () => undefined;
+  answer = queue;
+  fireEvent.click(button("Send the rest"));
+  await until(() => expect(states()).toEqual(["pending", "pending"]));
+});
+
+test("the session ends after one of three files: after sign-in the other two are named, once", async () => {
+  vi.spyOn(navigation, "assign").mockImplementation(() => {});
+  answer = (name, number) => (number === 2 ? error(401, "not_authenticated") : queue(name, number));
+  show();
+  pick(file("a.gpx"), file("b.gpx"), file("c.gpx"));
+  await until(() => expect(posted).toHaveLength(2));
+  await pass();
+  const again = async () => {
+    cleanup();
+    reset();
+    client = createQueryClient();
+    show();
+    await until(() => expect(rows()).toHaveLength(1));
+  };
+  await again();
+  expect(screen.getByRole("alert").textContent).toBe("Not sent because you were signed out: b.gpx, c.gpx. Choose them again.");
+  await again();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("what one user didn't send is not named to another", async () => {
+  sessionStorage.setItem("import-unsent", JSON.stringify({ owner: 2, names: ["theirs.gpx"] }));
+  show();
+  await pass();
+  expect(document.body.textContent).not.toContain("theirs.gpx");
+  expect(sessionStorage.getItem("import-unsent")).toBeNull();
+});
+
+test("two names of one file are one line, as the server has one", async () => {
+  answer = (name, number) => {
+    if (number === 1) return queue(name, number);
+    return json(sent({ result: "duplicate", reason: "known", id: 1 }));
+  };
+  show();
+  pick(file("a.gpx"), file("copy.gpx"));
+  await until(() => expect(posted).toHaveLength(2));
+  await pass();
+  expect(states()).toEqual(["pending"]);
+});
+
+test("a stored file whose answer is lost shows from the list", async () => {
+  answer = (name, number) => {
+    queue(name, number);
+    return Promise.reject(new TypeError("Failed to fetch"));
+  };
+  show();
+  await pass();
+  pick(file("a.gpx"));
+  await until(() => expect(states()).toEqual(["problem", "pending"]));
+});
+
+test("a file that has become a day meanwhile can't be removed, and is told so", async () => {
+  files = [importRow()];
+  remove = () => error(409, "is_day");
+  show();
+  await until(() => expect(rows()).toHaveLength(1));
+  fireEvent.click(button("Don't import day.gpx"));
+  await until(() => expect(screen.getByRole("alert").textContent).toBe("This file has become a day already."));
+});
+
+test("the same answer to a second try is read out again", async () => {
+  answer = () => error(500, "server_error");
+  show();
+  await pass();
+  pick(file("a.gpx"));
+  await until(() => expect(news()).toContain("a.gpx: Something went wrong"));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  answer = async () => {
+    await held;
+    return error(500, "server_error");
+  };
+  fireEvent.click(button("Try again a.gpx"));
+  await pass();
+  expect(news()).toBe("");
   release();
-  await until(() => expect(screen.queryByText("b.gpx")).toBeNull());
-  await pass(10_000);
-  expect(posted.map((post) => post.name)).toEqual(["a.gpx"]);
-  expect(leaving()).toBe(false);
+  await until(() => expect(news()).toContain("a.gpx: Something went wrong"));
 });
 
 test.each(["before", "while"])("signed out %s sending: to sign-in without a warning, and nothing more goes out", async (when) => {

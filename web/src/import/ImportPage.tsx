@@ -9,7 +9,7 @@ import { action, Failed, Heading, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber, formatTime } from "../format";
 import { t, tn } from "../messages/import";
 import { FileRows, type Row, Sign } from "./FileRows";
-import { add, forget, type Item, type Problem, remove, sendAgain, sendRest, useSending, watch } from "./send";
+import { add, forget, type Item, type Problem, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
 import { WatchHelp } from "./WatchHelp";
 
 /** The heading of the list. */
@@ -56,6 +56,8 @@ const toFiles = () =>
   (document.getElementById(FILES) ?? document.querySelector<HTMLElement>("main h1"))?.focus({ preventScroll: true });
 
 const removal = (run: () => void) => ({ label: t("import.remove"), run });
+/** Removing a file that still waits keeps its day from being added, and the button says that. */
+const cancel = (run: () => void) => ({ label: t("import.cancel"), run });
 const again = (item: Item) => ({
   label: t("app.retry"),
   run: (row: HTMLElement) => {
@@ -151,9 +153,13 @@ function Announcer({ ready, rows, result }: { ready: boolean; rows: Row[]; resul
       rows.filter(({ state }) => state !== "waiting" && state !== "sending").map((row) => [row.key, `${row.name}: ${row.text}`]),
     );
     if (result) now.set("result", result);
-    const changed = known.current ? [...now].filter(([key, text]) => known.current!.get(key) !== text) : [];
+    const before = known.current;
     known.current = now;
+    if (!before) return;
+    const changed = [...now].filter(([key, text]) => before.get(key) !== text);
     if (changed.length) setNews(changed.map(([, text]) => text).join(". "));
+    // Emptied while a file is tried again, so that the same answer is read a second time
+    else if ([...before.keys()].some((key) => !now.has(key))) setNews("");
   }, [ready, rows, result]);
   return (
     <output data-news className="sr-only">
@@ -166,11 +172,17 @@ export function ImportPage() {
   const queryClient = useQueryClient();
   const list = useQuery(importsQuery);
   // Loaded before any screen shows
-  const me = useQuery(meQuery).data!;
+  // Gone for a moment when somebody else has signed in
+  const me = useQuery(meQuery).data;
   const sending = useSending();
   const [notice, setNotice] = useState("");
   const data: (Imports & { asked: number }) | undefined = list.data;
-  const items = sending.owner === me.id ? sending.items : [];
+  const items = me && sending.owner === me.id ? sending.items : [];
+  const user = me?.id;
+
+  useEffect(() => {
+    if (user !== undefined) recall(user);
+  }, [user]);
 
   // Files may still be in work from before a reload, or from another device
   useEffect(() => {
@@ -183,8 +195,8 @@ export function ImportPage() {
       await remove(id, queryClient);
       toFiles();
     } catch (error) {
-      const busy = error instanceof ApiError && error.code === "busy";
-      setNotice(t(busy ? "import.removeBusy" : "import.removeFailed"));
+      const code = error instanceof ApiError ? error.code : "";
+      setNotice(t(code === "busy" ? "import.removeBusy" : code === "is_day" ? "import.removeIsDay" : "import.removeFailed"));
       void queryClient.invalidateQueries({ queryKey: importsQuery.queryKey });
     }
   };
@@ -197,7 +209,7 @@ export function ImportPage() {
     });
     if (item.step === "waiting") return { ...row, state: "waiting", text: t("import.waiting") };
     if (item.step === "sending") return { ...row, state: "sending", text: t("import.sending") };
-    if (item.step === "held") return { ...row, state: "held", text: limitText(sending.until, me.time_zone) };
+    if (item.step === "held") return { ...row, state: "held", text: limitText(sending.until, me!.time_zone) };
     if (item.step === "problem") {
       return { ...row, state: "problem", text: t(PROBLEMS[item.problem!]), action: item.file ? again(item) : forgetIt };
     }
@@ -211,8 +223,8 @@ export function ImportPage() {
     }
     const found = { ...row, ...listed(file, item.sentAt!) };
     if (file.state === "failed" && (file.reason === "failed" || file.reason === "busy")) return { ...found, action: again(item) };
-    if (file.state === "failed" || file.state === "pending") return { ...found, action: removal(drop(file.id)) };
-    return found;
+    if (file.state === "failed") return { ...found, action: removal(drop(file.id)) };
+    return file.state === "pending" ? { ...found, action: cancel(drop(file.id)) } : found;
   };
 
   const mine = items.map((item) => ({ item, row: sentNow(item) }));
@@ -225,7 +237,8 @@ export function ImportPage() {
       const found = { key: `s${file.id}`, name: file.name, ...listed(file, Date.parse(file.sent_at)) };
       // The file itself is gone with the page that chose it
       if (file.state === "failed" && (file.reason === "failed" || file.reason === "busy")) found.text = t("import.failedAgain");
-      return file.state === "failed" || file.state === "pending" ? { ...found, action: removal(drop(file.id)) } : found;
+      if (file.state === "failed") return { ...found, action: removal(drop(file.id)) };
+      return file.state === "pending" ? { ...found, action: cancel(drop(file.id)) } : found;
     });
   const rows = [...mine.flatMap(({ row }) => row ?? []), ...others];
 
@@ -243,6 +256,7 @@ export function ImportPage() {
   const unsent = items.filter((item) => item.step === "held" || (item.problem === "offline" && item.file)).length;
   const rest = unsent > 1 || items.some((item) => item.step === "held");
 
+  if (!me) return null;
   return (
     <Page>
       <Heading title={t("more.import")} className="text-2xl font-bold">
@@ -273,16 +287,26 @@ export function ImportPage() {
           </Link>
         </section>
       )}
+      {sending.switched && (
+        <p role="alert" className="pt-3 font-semibold text-warning-text">
+          {t("import.switched")}
+        </p>
+      )}
+      {sending.lost.length > 0 && (
+        <p role="alert" className="pt-3 font-semibold text-warning-text">
+          {t("import.lost", { names: sending.lost.join(", ") })}
+        </p>
+      )}
+      {notice && (
+        <p role="alert" className="pt-3 text-sm font-semibold text-danger-text">
+          {notice}
+        </p>
+      )}
       {rows.length > 0 && (
         <>
           <h2 id={FILES} tabIndex={-1} className="pt-5 pb-2 font-semibold text-text-secondary outline-hidden">
             {t("import.files")}
           </h2>
-          {notice && (
-            <p role="alert" className="pb-2 text-sm font-semibold text-danger-text">
-              {notice}
-            </p>
-          )}
           {rest && (
             <div className="pb-3">
             <div data-rest className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-strong bg-bg-card px-4 py-3">

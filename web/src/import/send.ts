@@ -6,7 +6,7 @@
 import { type QueryClient, QueryObserver } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
-import { ApiError } from "../api/client";
+import { ApiError, csrfToken } from "../api/client";
 import { importsQuery, lastAsked, type Reason, removeFile, sendFile, type Sent, session, signedInAs } from "../api/imports";
 
 /** The server unpacks no more than this, and calls a larger file a wrong format: it is checked here. */
@@ -14,6 +14,9 @@ export const MAX_BYTES = 25 * 1024 * 1024;
 export const MAX_FILES = 20;
 /** A request that hasn't answered by then is given up, so that it doesn't hold up the rest. */
 const TIMEOUT_MS = 180_000;
+const ACCOUNT_TIMEOUT_MS = 30_000;
+/** Where the names of files that a session's end left unsent wait for the sign-in. */
+const LOST = "import-unsent";
 const NAMES = /\.(gpx|fit)(\.gz)?$/i;
 
 export type Problem = Reason | "wrong_type" | "zip" | "offline";
@@ -40,9 +43,13 @@ type State = {
   until: number | null;
   /** Files left out of the last choice because there were too many. */
   leftOut: number;
+  /** Somebody else has signed in, and what was chosen is forgotten. */
+  switched: boolean;
+  /** The files that weren't sent when the session ended. */
+  lost: string[];
 };
 
-const empty: State = { owner: null, items: [], until: null, leftOut: 0 };
+const empty: State = { owner: null, items: [], until: null, leftOut: 0, switched: false, lost: [] };
 let state = empty;
 let client: QueryClient | null = null;
 let sending = false;
@@ -89,7 +96,37 @@ export function reset() {
   set(empty);
 }
 
-session.ended = reset;
+/** The page is about to leave for sign-in: what isn't sent is noted, with whose it is. */
+session.ended = () => {
+  const names = state.items.filter(unsent).map((item) => item.name);
+  try {
+    if (names.length) sessionStorage.setItem(LOST, JSON.stringify({ owner: state.owner, names }));
+  } catch {
+    // Without storage nothing can be said
+  }
+  reset();
+};
+
+/** Shows what the last session's end left unsent, once, and only to the user who chose it. */
+export function recall(user: number) {
+  try {
+    const found = sessionStorage.getItem(LOST);
+    if (!found) return;
+    sessionStorage.removeItem(LOST);
+    const { owner, names } = JSON.parse(found) as { owner: number; names: string[] };
+    if (owner === user) set({ lost: names });
+  } catch {
+    // Without storage, or with a note that can't be read, there is nothing to say
+  }
+}
+
+/** Another account: nothing of the one before stays, neither the chosen files nor what its screens have loaded. */
+function switchAccount() {
+  reset();
+  set({ switched: true });
+  // All but the loaded code; what is shown is asked for again
+  void client?.resetQueries({ predicate: ({ queryKey }) => queryKey[0] !== "screen" });
+}
 
 /** The problem of a file that can't be sent at all. */
 function refusal(file: File): Problem | undefined {
@@ -115,6 +152,8 @@ export function add(files: File[], owner: number, queryClient: QueryClient) {
   set({
     owner,
     items: [...added, ...state.items.filter((item) => !marks.has(item.mark))],
+    switched: false,
+    lost: [],
     leftOut: fresh.length - added.length,
   });
   void run();
@@ -175,31 +214,46 @@ async function run() {
   sending = false;
 }
 
-async function send(item: Item, mine: number) {
+/** A request that is given up after `ms`, or when everything is forgotten. */
+async function limited<T>(ms: number, start: (signal: AbortSignal) => Promise<T>) {
+  const controller = (request = new AbortController());
+  const timer = window.setTimeout(() => controller.abort(), ms);
+  try {
+    return await start(controller.signal);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function send(item: Item, mine: number, secondTry = false): Promise<void> {
   update(item.key, { step: "sending" });
   let status = 0;
   let retryAfter = 0;
   try {
-    const signedIn = await signedInAs();
-    if (mine !== generation) return;
-    if (signedIn !== state.owner) return reset();
     // A file that can't be read, as one moved since it was chosen, is no matter of the connection
     const file = await packed(item.file!).catch(() => undefined);
     if (mine !== generation) return;
     if (!file) return update(item.key, { step: "problem", problem: "offline" });
     const form = new FormData();
     form.append("file", file, item.name);
-    request = new AbortController();
-    const timer = window.setTimeout(() => request?.abort(), TIMEOUT_MS);
-    const sent = await sendFile(form, request.signal, (code, seconds) => {
-      status = code;
-      retryAfter = seconds;
-    }).finally(() => window.clearTimeout(timer));
+    // In this order, with nothing slow after it: see `sendFile`
+    const token = csrfToken();
+    const signedIn = await limited(ACCOUNT_TIMEOUT_MS, signedInAs);
+    if (mine !== generation) return;
+    if (signedIn !== state.owner) return switchAccount();
+    const sent = await limited(TIMEOUT_MS, (signal) =>
+      sendFile(form, token, signal, (code, seconds) => {
+        status = code;
+        retryAfter = seconds;
+      }),
+    );
     if (mine !== generation) return;
     accept(item.key, sent);
   } catch (error) {
     if (mine !== generation) return;
     const code = error instanceof ApiError ? error.status : status;
+    // A sign-in since the check: see who it was, and once more
+    if (code === 403 && !secondTry) return send(item, mine, true);
     if (code === 429) return hold(retryAfter);
     if (code === 413) return update(item.key, { step: "problem", problem: "too_large", file: null });
     if (code === 422 && (error as ApiError).code === "wrong_type") {
@@ -210,7 +264,9 @@ async function send(item: Item, mine: number) {
       const items = state.items.map((other): Item =>
         other.key === item.key || other.step === "waiting" ? { ...other, step: "problem", problem: "offline" } : other,
       );
-      return set({ items });
+      set({ items });
+      // The file may have arrived, with only the answer lost
+      return void client?.invalidateQueries({ queryKey: importsQuery.queryKey });
     }
     update(item.key, { step: "problem", problem: "failed" });
   }

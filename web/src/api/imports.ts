@@ -20,8 +20,8 @@ const watched = (heard?: (response: Response) => void) => async (request: Reques
 };
 
 /** The id of the user who is signed in now. */
-export async function signedInAs() {
-  const { data } = await api.GET("/api/v1/me", { fetch: watched() });
+export async function signedInAs(signal: AbortSignal) {
+  const { data } = await api.GET("/api/v1/me", { signal, fetch: watched() });
   return data?.id;
 }
 
@@ -43,14 +43,27 @@ export const importsQuery = queryOptions({
 
 /**
  * Sends one file. `form` holds it as `file`. `answered` hears the status and, on a 429, the seconds of `Retry-After`.
+ *
+ * `token` is the CSRF token from before the sender was checked, not the cookie's of this moment: a sign-in renews the
+ * cookie's, so after one the server refuses the file instead of storing it for whoever signed in.
  */
-export async function sendFile(form: FormData, signal: AbortSignal, answered: (status: number, retryAfter: number) => void) {
+export async function sendFile(
+  form: FormData,
+  token: string,
+  signal: AbortSignal,
+  answered: (status: number, retryAfter: number) => void,
+) {
+  const answer = watched((response) => answered(response.status, Number(response.headers.get("Retry-After")) || 0));
   const { data } = await api.POST("/api/v1/imports/files", {
     // The body is the form; the generated type speaks of its field
     body: { file: "" },
     bodySerializer: () => form,
     signal,
-    fetch: watched((response) => answered(response.status, Number(response.headers.get("Retry-After")) || 0)),
+    fetch: (request) => {
+      // Over the one the client has just read from the cookie
+      request.headers.set("X-CSRFToken", token);
+      return answer(request);
+    },
   });
   if (!data) throw new Error("Empty response");
   return data;

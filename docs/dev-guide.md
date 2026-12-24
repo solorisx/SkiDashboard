@@ -272,6 +272,7 @@ SkiDashboard/
 
 `/api/v1/`, for the new client only:
 - `GET /api/v1/me` — the signed-in user, with `current_season` by the profile's season start
+- `POST /api/v1/feedback` `{text, page}` — mails the text (1–4000 characters) and `page` (a client path or null) to the owner within the request, with the user's number, commit and browser and the user's address as Reply-To. 204 once the mail backend took it; else 503 `mail_failed` where it can't have gone out, `mail_unclear` where it may have (only the error's type is logged); 5 an hour and 20 a day, failed sends included, staff exempt. A mail server holds the worker for 5 s per step and 10 s in all
 - `GET /api/v1/areas/<id>/map` — boundary, lifts and pistes of a covered area, the same for every user; cached per area until the OSM data or an admin edit changes it (direct SQL: up to 24 h), with an ETag. A piste has `piste`, the same for all ways of one whole piste; the importer's placeholder lift name is `null`
 - `GET /api/v1/map-config` — base layer (`MAP_TILE_*`)
 - `POST /api/v1/imports/files` (multipart `file`: `.gpx`, `.fit`, also `.gz`) — stores one file and queues its import, whatever `BULK_IMPORT_ENABLED`: `{result: queued|duplicate|rejected, reason, id, day_id}`; only `queued` counts towards `file_upload`, every request towards `file_import_request`. The request is limited to 2.5 MiB, so a large file is sent gzipped (unpacked up to 25 MiB)

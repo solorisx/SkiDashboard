@@ -51,25 +51,30 @@ def _bump(key, timeout):
     return value + 1
 
 
-def _windows(action, user, now):
-    """Yield (key, timeout, limit, retry_after) for each configured window of an action."""
-    for limit, window in settings.USER_ACTION_RATE_LIMITS[action]:
+def _windows(action, user, now, limits=None):
+    """Yield (key, timeout, limit, retry_after) for each window of an action, by default those of the setting."""
+    for limit, window in settings.USER_ACTION_RATE_LIMITS[action] if limits is None else limits:
         window_end = (int(now // window) + 1) * window
         key = f"{KEY_PREFIX}:{action}:{user.id}:{window}:{int(now // window)}"
         yield key, int(window_end - now + _EXPIRY_MARGIN), limit, max(1, math.ceil(window_end - now))
 
 
-def hit(action, user):
-    """Check and consume one allowance for ``user``. Staff are never throttled; cache errors fail open."""
+def hit(action, user, limits=None):
+    """Check and consume one allowance for ``user``. Staff are never throttled; cache errors fail open.
+
+    ``limits``, as in the setting, is for an action that only its caller knows.
+    """
     if getattr(user, "is_staff", False):
         return RateLimitResult(True)
-    if action not in settings.USER_ACTION_RATE_LIMITS:
-        # A programming error, not a cache error: never fail open on it.
-        raise ImproperlyConfigured(f"Unknown rate limit action: {action!r}")
+    if limits is None:
+        if action not in settings.USER_ACTION_RATE_LIMITS:
+            # A programming error, not a cache error: never fail open on it.
+            raise ImproperlyConfigured(f"Unknown rate limit action: {action!r}")
+        limits = settings.USER_ACTION_RATE_LIMITS[action]
     bumped = []
     try:
         now = time.time()
-        windows = list(_windows(action, user, now))
+        windows = list(_windows(action, user, now, limits))
 
         # Check first: a refused attempt consumes nothing in any window.
         denied = [retry for key, _t, limit, retry in windows if (cache.get(key) or 0) >= limit]

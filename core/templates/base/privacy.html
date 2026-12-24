@@ -7,7 +7,7 @@
 <div class="row">
 <article id="privacy-text" class="col-lg-8 text-break">
     <h1 class="h3 mb-2">Privacy</h1>
-    <p class="text-muted">Last changed: 23 December 2026</p>
+    <p class="text-muted">Last changed: 24 December 2026</p>
 
     <p>Slopelog is a ski tracking service run from Switzerland and hosted on <a href="https://railway.com/">Railway</a>.</p>
 
@@ -24,7 +24,7 @@
     <p>Slopelog reads your activity list and imports only alpine skiing and snowboarding. It does not request access to activities only you can see. Activities made private later stay until you delete them. With write access on, Slopelog can add your lifts to a Strava description.</p>
 
     <h2 class="h5 mt-4">Other services</h2>
-    <p>An email service receives your address and the messages sent to you.{% if error_reports %} It also sends the operator error reports: type, code location, page or job.{% endif %}</p>
+    <p>An email service receives your address, the messages sent to you and the feedback you send.{% if error_reports %} It also sends the operator error reports: type, code location, page or job.{% endif %}</p>
     <p>Every page loads files from Google Fonts, jsDelivr, cdnjs, unpkg, jQuery and Font Awesome. Maps load tiles from {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. These services receive your IP address, user agent and sometimes this site's address as referrer, but no account data. Tile requests reveal the area you view.</p>
     {% if turnstile_on %}
     <p>Sign-up uses Cloudflare Turnstile, which receives your IP address and browser details.</p>
@@ -41,7 +41,7 @@
     <ul>
         <li>Disconnecting deletes the Strava link and tokens. Imported activities stay.</li>
         <li>Deleting an activity deletes its uploaded file. Its Strava number is kept to prevent a new import.</li>
-        <li>Deleting your account deletes everything under "What is stored". Server logs, any backups and the operator's sign-up notice (account number and date) are not changed.</li>
+        <li>Deleting your account deletes everything under "What is stored". Server logs, any backups, feedback you sent and the operator's sign-up notice (account number and date) are not changed.</li>
         <li>Accounts with no confirmed email address, Strava link or activities are deleted after {{ retention_days }} days.</li>
     </ul>
     <p>Local law, for example in the EU or California, may give you more rights. Requests to <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> are answered within 30 days.</p>
