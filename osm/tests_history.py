@@ -233,7 +233,7 @@ class NothingConfirmedTests(HistoryTestCase):
         with self.assertLogs("osm.osm_parser", "WARNING") as logs:
             import_file(ways(without=(107, 108, 109, *PISTES[1:])))
 
-        self.assertIn("holds 7 of the 10 lifts", logs.output[0])
+        self.assertIn("holds 7 of the 10 lifts and 1 of the 10 pistes", logs.output[0])
         self.assert_unchanged()
 
     def test_new_lifts_do_not_make_up_for_missing_ones(self):
@@ -242,15 +242,75 @@ class NothingConfirmedTests(HistoryTestCase):
 
         self.assert_unchanged()
 
+    def test_all_lifts_but_too_few_pistes(self):
+        for held in (7, 0):
+            with self.subTest(held=held), self.assertLogs("osm.osm_parser", "WARNING") as logs:
+                import_file(ways(without=PISTES[held:]))
+
+            self.assertIn(f"holds 10 of the 10 lifts and {held} of the 10 pistes", logs.output[0])
+            self.assert_unchanged()
+
     def test_run_without_ways(self):
         import_file({}, scope=(True, False, True, True))
 
         self.assert_unchanged()
 
 
-class RetiredTypeTests(HistoryTestCase):
+class LivingShareTests(HistoryTestCase):
+    """Rows that are already gone do not count against a later file."""
+
+    def test_eight_of_ten_after_two_are_gone(self):
+        import_file(ways(without=(100, 101, 200, 201)))
+
+        age()
+
+        # Seven of the eight that are left; of all ten stored it would be only seven
+        import_file(ways(without=(100, 101, 102, 200, 201, 202)))
+
+        topology.bump()
+        self.assertEqual((gone(Aerialway), gone(Piste)), ({100, 101, 102}, {200, 201, 202}))
+
+
+class NoPisteStoredTests(TestCase):
+    def test_lifts_are_confirmed(self):
+        import_file({i: CHAIR for i in LIFTS})
+        age()
+
+        import_file({i: CHAIR for i in LIFTS[1:]})
+
+        topology.bump()
+        self.assertEqual(gone(Aerialway), {100})
+
+
+class ExcludedShareTests(TestCase):
+    def test_many_goods_lifts_do_not_hide_a_missing_chair(self):
+        goods = {i: {"aerialway": "goods"} for i in range(300, 330)}
+        import_file({**{i: CHAIR for i in LIFTS}, **goods})
+        self.assertEqual(Aerialway.objects.filter(aerialway="goods").count(), 30)
+        age()
+
+        import_file({**{i: CHAIR for i in LIFTS[1:]}, **goods})
+
+        topology.bump()
+        self.assertIsNotNone(history.cutoff())
+        self.assertEqual(gone(Aerialway), {100, *goods})
+
+
+class RefusedTests(TestCase):
+    def test_the_caller_is_told_only_about_a_refusal(self):
+        refused = mock.Mock()
+        import_file(ways(), refused=refused)
+        import_file(ways(), scope=(True, False, True, True), refused=refused)
+        refused.assert_not_called()
+
+        with self.assertLogs("osm.osm_parser", "WARNING"):
+            import_file(ways(without=PISTES), refused=refused)
+        refused.assert_called_once_with()
+
+
+class ExcludedTypeTests(HistoryTestCase):
     def test_a_stored_lift_keeps_type_name_and_stations(self):
-        for index, retired in enumerate(sorted(osm_parser.LiftFilterConfig.RETIRED_LIFT_TYPES)):
+        for index, retired in enumerate(sorted(osm_parser.LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)):
             with self.subTest(retired=retired):
                 lift = Aerialway.objects.get(way__osm_id=103)
                 stored = (lift.aerialway, lift.name, lift.modified_on, sorted(lift.station_nodes.values_list("pk")))
@@ -277,6 +337,18 @@ class RetiredTypeTests(HistoryTestCase):
         import_file({**ways(without=(103,)), **new})
         topology.bump()
         self.assertEqual(gone(Aerialway), {103, *new})
+
+    def test_a_goods_lift_that_becomes_a_gondola_is_living(self):
+        import_file(ways(w300={"aerialway": "goods"}))
+        age()
+
+        import_file(ways(w300={"aerialway": "gondola"}))
+
+        topology.bump()
+        lift = Aerialway.objects.get(way__osm_id=300)
+        self.assertEqual(lift.aerialway, "gondola")
+        self.assertEqual(lift.station_nodes.count(), 2)
+        self.assertNotIn(300, gone(Aerialway))
 
     def test_another_type_of_lift_is_taken_over(self):
         import_file(ways(w103={"aerialway": "gondola", "name": "Cabin"}))

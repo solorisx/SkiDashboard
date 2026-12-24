@@ -153,6 +153,14 @@ class LiftTests(HistoryTestCase):
 
         self.assertEqual(list(Aerialway.objects.filter(pk__in=absent).values_list("name", flat=True)), ["former"])
 
+    def test_a_lift_of_an_excluded_type_hides_no_other(self):
+        # The import never dates it, so it looks gone beside a lift that was stored later
+        self.gone(self.lift("material", kind="goods"))
+        self.stored(self.lift("chair", bottom=(20, 0), top=(20, 1000)), SEEN + timedelta(days=1))
+        self.import_done()
+
+        self.assertEqual(self.lifts(self.parse(OLD_DAY, *UP_AND_DOWN)), ["chair"])
+
     def test_of_two_that_were_both_in_the_map_the_ridden_one_is_taken(self):
         self.gone(self.lift("gone since", via=[(0, 500)]))
         other = self.lift("neighbour", bottom=(60, 0), top=(60, 1000))
