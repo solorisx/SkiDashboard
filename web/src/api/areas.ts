@@ -38,6 +38,12 @@ export const seasonAreasQuery = (season: string) =>
     refetchOnWindowFocus: "always",
   });
 
+/** What a typed text looks for: nothing below two characters. Counted as the server counts them. */
+export function searched(text: string): string {
+  const characters = [...text.trim()].slice(0, 100);
+  return characters.length < 2 ? "" : characters.join("");
+}
+
 async function fetchTotals(season: string, signal: AbortSignal) {
   const { data } = await api.GET("/api/v1/areas/totals", { params: { query: season ? { season } : {} }, signal });
   if (!data) throw new Error("Empty response");
