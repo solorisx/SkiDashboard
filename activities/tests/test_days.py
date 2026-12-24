@@ -319,7 +319,9 @@ class ShortPieces(DayRidesTestCase):
             with self.subTest(kind=kind, own=day == activity):
                 RideCorrection.objects.all().delete()
                 RideCorrection.objects.create(activity=day, kind=kind, ride_id=ride.pk, activity_version=1)
-                found = {tuple(x["piste_ids"]): x["listed"] for x in self.day(activity)[1]}
+                # Also asked for with another user's day, a correction there is not read
+                laps = days.day_rides(self.scope, self.user, [activity.pk, other.pk])[activity.pk]
+                found = {tuple(x["piste_ids"]): x["listed"] for lap in laps.values() for x in lap["pistes"]}
                 self.assertEqual(found[(piece.pk,)], listed)
 
     def test_an_unlisted_piece_changes_no_count(self):
