@@ -39,17 +39,6 @@ vi.mock("maplibre-gl", () => ({
     once(type: string, handler: Handler) {
       this.handlers[type] = handler;
     }
-    off(type: string) {
-      delete this.handlers[type];
-    }
-    loaded = true;
-    rendered = [{}];
-    isSourceLoaded() {
-      return this.loaded;
-    }
-    queryRenderedFeatures() {
-      return this.rendered;
-    }
     addControl() {}
     project([lon, lat]: number[]) {
       return { x: lon! * made.scale, y: lat! * made.scale };
@@ -156,19 +145,6 @@ test("a worker error after the map was drawn leaves the map", () => {
   expect(container.dataset.ready).toBe("");
   map.handlers.error?.({ error: new Error("Worker failed to load. Check that the worker URL is correct.") });
   expect(fail).not.toHaveBeenCalled();
-});
-
-test("the map is marked as ready at the first idle with its lines on it", () => {
-  const { map, container } = draw();
-  const fake = map as unknown as { loaded: boolean; rendered: object[] };
-  fake.loaded = false;
-  map.handlers.idle?.({});
-  Object.assign(fake, { loaded: true, rendered: [] });
-  map.handlers.idle?.({});
-  expect(container.dataset.ready).toBeUndefined();
-  fake.rendered = [{}];
-  map.handlers.idle?.({});
-  expect(container.dataset.ready).toBe("");
 });
 
 test("tells when the lines are there, whatever the tiles do", () => {

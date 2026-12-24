@@ -1,8 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { t } from "../messages";
+import * as wipe from "../offline/wipe";
 import { MorePage } from "./MorePage";
 
 afterEach(cleanup);
@@ -46,4 +47,17 @@ test("ends with the mark and the name, the picture silent", () => {
   const end = screen.getByText(t("app.name")).parentElement!;
   expect(end.nextElementSibling).toBeNull();
   expect([...end.querySelectorAll("img")].map((mark) => mark.getAttribute("alt"))).toEqual(["", ""]);
+});
+
+test("has the part that signs out without a signal before the tap; without it nothing breaks", async () => {
+  const load = vi.spyOn(wipe, "signedOut").mockRejectedValue(new Error("not stored"));
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
+  expect(load).toHaveBeenCalledOnce();
+  await Promise.resolve();
+  expect(screen.getByRole("link", { name: t("more.signOut") })).toBeDefined();
+  load.mockRestore();
 });

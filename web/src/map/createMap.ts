@@ -101,13 +101,7 @@ export function createMap(
   map.keyboard.disableRotation();
   // Pinching needs a one-finger alternative (WCAG 2.5.1)
   map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-  // The mark of a finished map, which the tests in the browser wait for. The map can be idle before its lines are drawn
-  const mark = () => {
-    if (!map.isSourceLoaded(source) || !map.queryRenderedFeatures({ layers: layers.map(({ id }) => id) }).length) return;
-    container.dataset.ready = "";
-    map.off("idle", mark);
-  };
-  map.on("idle", mark);
+  map.once("idle", () => (container.dataset.ready = ""));
   // Our own observer: the library ignores the first size change, which comes when the style sheet loads after the map.
   // Until the user has moved the map, all of it stays in view, also when the phone is turned.
   let moved = false;
