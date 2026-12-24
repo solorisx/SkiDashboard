@@ -9,6 +9,7 @@
 const OWNER = "slopelog-owner";
 /** The number of files that a session's end left unsent (import/send.ts) is for the same user's next sign-in. */
 export const BUT_NOTES = /^(?!import-unsent:)/;
+const EVERYTHING = /./;
 
 /**
  * Set when the user signed out without a signal: the session has still to be ended (offline/signOut.ts, and the pages of
@@ -41,11 +42,16 @@ let user: string | null = null;
 export const isOther = () => localStorage.getItem(OWNER) !== user;
 
 /** Deletes everything of the user, but not the mark: of this tab's keys those that `gone` matches, and unless `!all` the device's. */
-export async function wipe(gone = /./, all = true): Promise<void> {
+export async function wipe(gone = EVERYTHING, all = true): Promise<void> {
   try {
     for (const key of Object.keys(sessionStorage)) if (gone.test(key)) sessionStorage.removeItem(key);
     if (!all) return;
-    for (const key of Object.keys(localStorage)) if (key.startsWith("slopelog-") && key !== MARK) localStorage.removeItem(key);
+    // "over" is that the hint about installing is over (install/prompt.ts): it says nothing about a person and outlasts
+    // a session's end. A call for everything is somebody leaving, or the account gone: then it goes too
+    for (const key of Object.keys(localStorage)) {
+      const stays = key === MARK || (gone !== EVERYTHING && localStorage.getItem(key) === "over");
+      if (key.startsWith("slopelog-") && !stays) localStorage.removeItem(key);
+    }
     for (const name of await caches.keys()) if (name.startsWith("slopelog-data-")) await caches.delete(name);
   } catch {
     // Without storage nothing is kept

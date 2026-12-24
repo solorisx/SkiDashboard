@@ -3269,6 +3269,96 @@ test("import: a 5 MB day goes out as gzip under its own name, and Days has it wi
   await expect(page.locator("main li").first()).toBeVisible();
 });
 
+// Installing: the browser's offer is made by the test, as Playwright's browser makes none
+const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1";
+const INSTALL_TITLE = "Slopelog on your home screen";
+
+/** As on the second day of use: the first visit records who is signed in, so the day is set after it. */
+async function usedBefore(page: Page) {
+  await page.goto("/app/more");
+  await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("slopelog-install", JSON.stringify({ first: "before", shown: [] })));
+}
+
+const offerInstall = (page: Page) =>
+  page.evaluate(() => {
+    const userChoice = Promise.resolve({ outcome: "dismissed" });
+    window.dispatchEvent(Object.assign(new Event("beforeinstallprompt"), { prompt: async () => {}, userChoice }));
+  });
+
+/** Days with the offer made before the list is there. */
+async function daysWithOffer(page: Page) {
+  const list = gate();
+  await page.route("**/api/v1/days?*", async (route) => {
+    await list.held;
+    await route.fallback();
+  });
+  const part = page.waitForResponse((response) => response.url().includes("/assets/InstallRow-"));
+  await page.goto("/app/");
+  await expect(page.getByText("Loading…")).toBeVisible();
+  await offerInstall(page);
+  await (await part).finished();
+  list.release();
+  await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, install`, () => {
+    test.use({ theme });
+
+    test("install: the card on a phone, once", async ({ page, checkScreen }, info) => {
+      test.skip(info.project.name !== "phone", "the card is for phones");
+      await usedBefore(page);
+      await daysWithOffer(page);
+      await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toBeVisible();
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      const close = await box(page, 'button[aria-label="Close"]');
+      expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(44);
+      await checkScreen("install-card");
+      await page.screenshot({ path: `e2e-results/screens/install-card-window-${theme}.png` });
+      await page.getByRole("button", { name: "Close" }).tap();
+      await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toHaveCount(0);
+      await daysWithOffer(page);
+      await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toHaveCount(0);
+    });
+
+    test("install: under More, the browser's question and then where to find it", async ({ page, checkScreen }, info) => {
+      await page.goto("/app/more");
+      const row = page.getByRole("button", { name: "Install the app" });
+      await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+      await expect(row).toHaveCount(0);
+      await offerInstall(page);
+      await row.click();
+      await row.click();
+      await expect(page.getByText("Open your browser's menu")).toBeVisible();
+      await checkScreen("install-more");
+      await page.screenshot({ path: `e2e-results/screens/install-more-window-${info.project.name}-${theme}.png` });
+    });
+
+    test.describe("on an iPhone", () => {
+      test.use({ userAgent: IPHONE_UA });
+
+      test("install: the steps, from the card and from More", async ({ page, checkScreen }, info) => {
+        if (info.project.name === "phone") {
+          await usedBefore(page);
+          await page.goto("/app/");
+          await page.getByRole("button", { name: "Show me how" }).tap();
+          await expect(page.getByText("Choose Add to Home Screen; you may have to scroll or tap View More")).toBeVisible();
+          await checkScreen("install-steps-card");
+          await page.screenshot({ path: `e2e-results/screens/install-steps-card-window-${theme}.png` });
+          await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+          await checkScreen("install-steps-large");
+        }
+        await page.goto("/app/more");
+        await page.getByRole("button", { name: "Install the app" }).click();
+        await expect(page.getByText("Tap Share")).toBeVisible();
+        await checkScreen("install-steps-more");
+        await page.screenshot({ path: `e2e-results/screens/install-steps-more-window-${info.project.name}-${theme}.png` });
+      });
+    });
+  });
+}
+
 const NO_DAYS = "**/api/v1/days?*";
 const addDay = (page: Page) => page.getByRole("link", { name: "Add your first day" });
 
