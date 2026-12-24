@@ -27,6 +27,7 @@ const PER_PAGE = 2;
 // The paths of routes.tsx that the API knows; a new route goes into api/client_errors.py too
 const PATTERNS: Record<string, Report["route"]> = {
   "days/:id": "/days/:id",
+  "days/:id/fix": "/days/:id/fix",
   areas: "/areas",
   "areas/:id": "/areas/:id",
   "areas/:id/lifts/:line": "/areas/:id/lifts/:line",
