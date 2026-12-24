@@ -190,7 +190,7 @@ class NewRides(DayRidesTestCase):
 
     def test_different_names_with_one_ref_and_different_grades_stay_apart(self):
         for fields in (
-            [{"name": "One", "ref": "1"}, {"name": "Two", "ref": "1"}],
+            [{"name": "One", "ref": "1"}, {"name": "Two", "ref": "1", "north": 1}],
             [{"name": "Red", "ref": "2"}, {"ref": "2", "difficulty": "advanced"}],
         ):
             with self.subTest(fields=fields):
@@ -405,6 +405,28 @@ class UnlabelledParts(DayRidesTestCase):
                 Piste.objects.filter(pk=gone.pk).update(verified_on=at(2025, 1, 1))
                 found = days._whole_pistes([main.pk, first.pk], cutoff)
                 self.assertNotEqual(found[main.pk], found[first.pk])
+
+
+class OneNumberTwoNames(DayRidesTestCase):
+    def test_the_longest_part_ridden_names_the_piste_whatever_the_order(self):
+        upper = make_piste("Upper", "5", length=200, line=((7.0, 46.0), (7.0, 46.002)))
+        lower = make_piste("Lower", "5", length=300, line=((7.0, 46.002), (7.0, 46.005)))
+        for hour, rides in ((9, (upper, lower)), (10, (lower, upper))):
+            with self.subTest(hour=hour):
+                (item,) = self.day(self.ride(at(2026, 1, 10, hour), *rides))[1]
+                self.assertEqual((item["name"], item["ref"]), ("Lower", "5"))
+                self.assertEqual(item["piste_ids"], [upper.pk, lower.pk])
+        (item,) = self.day(self.ride(at(2026, 1, 11), upper))[1]
+        self.assertEqual(item["name"], "Upper")
+        # Half of all its parts together
+        (progress,) = days.piste_progress(self.scope.mine(PisteRide)).values()
+        self.assertEqual(progress.ways, {upper.pk, lower.pk})
+
+    def test_of_two_as_long_the_lowest_way(self):
+        first = make_piste("First", "5", line=((7.0, 46.0), (7.0, 46.002)))
+        second = make_piste("Second", "5", line=((7.0, 46.002), (7.0, 46.004)))
+        (item,) = self.day(self.ride(at(2026, 1, 10), second, first))[1]
+        self.assertEqual(item["name"], "First")
 
 
 class HalfOfThePiste(DayRidesTestCase):

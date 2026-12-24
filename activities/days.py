@@ -23,9 +23,10 @@ SHORT_CONNECTION_M = 100  # so is a shorter connection, with them or without
 GAP_M = 500  # a longer step between two points is a gap in the recording, not a way
 METRES_PER_DEGREE = 111_200
 
-# The walk over the parts of the given pistes, by the rules at area_map.SAME_PISTE_M and TOUCH_M: (a, b, state) says
-# that b is reached from a. The state tells whether b has a label and how the walk goes on from it:
-#   open    labelled: to the parts by label, and to unlabelled ways that touch it ("inner")
+# The walk over the parts of the given pistes, by the rules at area_map.SAME_PISTE_M, TOUCH_M and NUMBER_PATTERN:
+# (a, b, state, by number) says that b is reached from a, and whether only a number joins them, which
+# area_map.join_pistes decides. The state tells whether b has a label and how the walk goes on from it:
+#   open    labelled: to the parts by label and by number, and to unlabelled ways that touch it ("inner")
 #   given   unlabelled and one of the given ways: to its group (given) and the labelled ways that touch it (open)
 #   inner   unlabelled: to its group (inner) and the labelled ways that touch it ("closed")
 #   closed  labelled: no further. It only decides whether the group is part of one piste
@@ -35,25 +36,25 @@ METRES_PER_DEGREE = 111_200
 # label only if it is one of the given pistes, and no way joins it by touching, as on the area's map.
 _LIVING = "({0}.verified_on < %(cutoff)s::timestamptz) IS NOT TRUE"
 PARTS_SQL = f"""
-    WITH RECURSIVE link(a, b, state) AS (
-        SELECT id, id, CASE WHEN COALESCE(name_key, ref_key) IS NULL THEN 'given' ELSE 'open' END
+    WITH RECURSIVE link(a, b, state, by_number) AS (
+        SELECT id, id, CASE WHEN COALESCE(name_key, ref_key) IS NULL THEN 'given' ELSE 'open' END, false
         FROM (SELECT id, {area_map.piste_keys_sql("osm_piste")} FROM osm_piste WHERE id = ANY(%(ids)s)) given
       UNION
         SELECT part.id, near.id, CASE
                 WHEN near.bare THEN CASE link.state WHEN 'open' THEN 'inner' ELSE link.state END
                 WHEN link.state = 'inner' THEN 'closed'
                 ELSE 'open'
-            END
+            END, near.by_number
         -- Each way once per step: it is reached from many others
         FROM (SELECT DISTINCT b, state FROM link WHERE state <> 'closed') link
         CROSS JOIN LATERAL (
-            SELECT id, geom, {area_map.piste_keys_sql("piste")},
+            SELECT id, geom, ref, {area_map.piste_keys_sql("piste")},
                 {area_map.MAP_PISTES} AND {_LIVING.format("piste")} AS touches
             FROM osm_piste piste
             WHERE id = link.b AND piste_type IN ('downhill', 'connection') OFFSET 0
         ) part
         CROSS JOIN LATERAL (
-            SELECT other.id, false AS bare FROM (
+            SELECT other.id, false AS bare, false AS by_number FROM (
                 SELECT id, geom, {area_map.piste_keys_sql("candidate")} FROM osm_piste candidate
                 WHERE COALESCE(part.name_key, part.ref_key) IS NOT NULL
                     AND candidate.geom && ST_Expand(
@@ -77,10 +78,10 @@ PARTS_SQL = f"""
                         THEN %(metres)s ELSE %(ref_metres)s END
                 )
           UNION ALL
-            SELECT other.id, other.bare
+            SELECT other.id, COALESCE(other.name_key, other.ref_key) IS NULL,
+                COALESCE({area_map.same_number_sql("part", "other")}, false)
             FROM (
-                SELECT id, geom,
-                    COALESCE({area_map.key_sql("piste.name")}, {area_map.key_sql("piste.ref")}) IS NULL AS bare
+                SELECT id, geom, ref, {area_map.piste_keys_sql("piste")}
                 FROM osm_piste piste
                 WHERE part.touches AND piste.id <> part.id
                     AND piste.geom && ST_Expand(
@@ -93,8 +94,12 @@ PARTS_SQL = f"""
                     AND {_LIVING.format("piste")}
                 OFFSET 0
             ) other
-            -- Two with a label are not compared: it takes one without
-            WHERE (other.bare OR COALESCE(part.name_key, part.ref_key) IS NULL)
+            -- Two with a label are compared only if their number can join them
+            WHERE (
+                    COALESCE(other.name_key, other.ref_key) IS NULL
+                    OR COALESCE(part.name_key, part.ref_key) IS NULL
+                    OR {area_map.same_number_sql("part", "other")}
+                )
                 -- Degrees of longitude shortened to those of latitude: as good over 5 m, and far cheaper than geography
                 AND ST_DWithin(
                     ST_Scale(part.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1),
@@ -104,7 +109,7 @@ PARTS_SQL = f"""
             OFFSET 0
         ) near
     )
-    SELECT a, b, state FROM link
+    SELECT a, b, state, by_number, {area_map.key_sql("way.ref")} FROM link JOIN osm_piste way ON way.id = link.b
 """
 
 
@@ -149,21 +154,24 @@ def _whole_pistes(piste_ids, cutoff=None):
         cursor.execute("SET LOCAL jit = off")
         cursor.execute(PARTS_SQL, params)
         rows = cursor.fetchall()
-    unlabelled = {b for _, b, state in rows if state in ("given", "inner")}
-    label_links = {(b, b) for _, b, _ in rows if b not in unlabelled}
-    touching = set()
-    for a, b, _ in rows:
-        if a == b:
+    unlabelled = {b for _, b, state, *_ in rows if state in ("given", "inner")}
+    label_links = {(b, b) for _, b, *_ in rows if b not in unlabelled}
+    numbers = {b: number for _, b, *_, number in rows}
+    touching, same_number = set(), set()
+    for a, b, _, by_number, _ in rows:
+        if by_number:
+            same_number.add((a, b))
+        elif a == b:
             continue
-        if a in unlabelled:
+        elif a in unlabelled:
             touching.add((a, b))
         elif b in unlabelled:
             touching.add((b, a))
         else:
             label_links.add((a, b) if a < b else (b, a))
-    pistes = area_map.join_pistes(label_links, unlabelled, touching)
+    pistes = area_map.join_pistes(label_links, unlabelled, touching, same_number, numbers)
     # A way that is only there to decide is no part of the result: its piste's other parts were not looked for
-    reached = {b for _, b, state in rows if state != "closed"}
+    reached = {b for _, b, state, *_ in rows if state != "closed"}
     return {way: piste for way, piste in pistes.items() if way in reached}
 
 
@@ -327,8 +335,10 @@ def _piste_items(rides, pistes, borrowed, ever, season, changed):
     for ride in rides:
         groups[pistes[ride["piste_id"]]].append(ride)
     for key, parts in groups.items():
-        name = next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None)
-        ref = next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None)
+        # A piste can have two names: that of the longest part ridden in the run, of two as long that of the lowest way
+        longest = sorted(parts, key=lambda ride: (-(ride["piste__length"] or 0), ride["piste_id"]))
+        name = next(filter(None, (_text(ride["piste__name"]) for ride in longest)), None)
+        ref = next(filter(None, (_text(ride["piste__ref"]) for ride in longest)), None)
         if not (name or ref):
             name, ref = borrowed.get(key, (None, None))
         # Without either there is nothing to tell about it: it is never new, though it counts in the totals, and only
