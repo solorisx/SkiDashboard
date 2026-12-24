@@ -103,21 +103,28 @@ export function StravaCard() {
     return () => window.clearTimeout(timer);
   }, [active]);
 
-  // A day more has arrived: what shows days is asked for again
-  const ok = useRef(0);
+  // A day more has arrived: what shows days is asked for again. What an earlier sync had brought isn't news
+  const ok = useRef<number>(undefined);
   const arrived = data?.sync.ok;
   useEffect(() => {
     if (arrived === undefined) return;
-    if (arrived > ok.current) {
+    if (arrived > (ok.current ?? (active ? 0 : arrived))) {
       for (const queryKey of [["days"], ["areas"], ["passes"]]) void queryClient.invalidateQueries({ queryKey });
     }
     ok.current = arrived;
-  }, [arrived, queryClient]);
+  }, [arrived, active, queryClient]);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const [again, setAgain] = useState<number>();
   const [problem, setProblem] = useState(false);
   const starting = useRef(false);
+
+  // Gone once its time has come
+  useEffect(() => {
+    if (!again) return;
+    const timer = window.setTimeout(() => setAgain(undefined), again - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [again]);
 
   if (!timeZone) return null;
   if (!data) {
@@ -133,23 +140,15 @@ export function StravaCard() {
   }
 
   const { sync, connected, can_connect: canConnect } = data;
+  // Without a link and an app to make one, there is nothing to say or to do
+  if (!connected && !canConnect) return null;
   const failed = sync.state === "failed";
+  // Only Strava's button helps against these
   const reconnect = failed && (sync.reason === "reconnect" || sync.reason === "not_connected");
-
-  if (!connected && !failed) {
-    if (!canConnect) return null;
-    const days = data.first_import_days;
-    return (
-      <Card title={t("strava.connect")}>
-        <p className={`${note} pb-3`}>
-          {days === null
-            ? t("strava.connectAll")
-            : t("strava.connectLimit", { period: days === 365 ? t("strava.year") : t("strava.days", { count: formatNumber(days) }) })}
-        </p>
-        <ConnectButton />
-      </Card>
-    );
-  }
+  // Not linked: what an earlier link left behind doesn't matter
+  const offer = !connected && !reconnect;
+  const busy = active && !offer;
+  const days = data.first_import_days;
 
   const syncNow = async () => {
     if (starting.current) return;
@@ -170,62 +169,73 @@ export function StravaCard() {
 
   const old = !watched && query.dataUpdatedAt - Date.parse(data.last_synced ?? "") > OLD_DONE_MS;
   const history = data.history;
-  const title = reconnect ? "strava.connectAgain" : connected ? "strava.connected" : "strava.notConnected";
+  const title = offer ? "strava.connect" : reconnect ? "strava.connectAgain" : "strava.connected";
   return (
     <Card title={t(title)} heading={heading}>
-      {active ? (
-        <>
-          <output className="block py-1">{gaveUp ? t("strava.still") : progress(sync, timeZone)}</output>
-          {!gaveUp && sync.state === "importing" && (
-            // The base style sheet takes the native look, and with it the accent colour. Inline: see the first load
-            <progress
-              aria-label={t("strava.progress")}
-              style={{ all: "revert", width: "100%", accentColor: "var(--sl-link)" }}
-              value={sync.ok + sync.failed}
-              max={sync.total}
-            />
-          )}
-        </>
-      ) : (
-        <>
-          {failed && (
-            <p className="pt-1 text-sm font-semibold text-danger-text">
-              {sync.reason ? t("strava.failedReason", { reason: t(REASONS[sync.reason]) }) : t("strava.failed")}
-            </p>
-          )}
-          {!reconnect && connected && (
-            <p className={note}>
-              {data.last_synced ? t("strava.lastSync", { time: when(data.last_synced, timeZone) }) : t("strava.never")}
-            </p>
-          )}
-          {sync.state === "done" && !old && <p className="pt-1 text-sm">{counts(sync)}</p>}
-          {history && !failed && (
-            <p className={note}>
-              {history.state === "waiting" && history.resume_at
-                ? t("strava.historyWaiting", { time: when(history.resume_at, timeZone) })
-                : t("strava.history")}
-            </p>
-          )}
-        </>
+      {offer && (
+        <p className={note}>
+          {days === null
+            ? t("strava.connectAll")
+            : t("strava.connectLimit", { period: days === 365 ? t("strava.year") : t("strava.days", { count: formatNumber(days) }) })}
+        </p>
       )}
-      {again !== undefined && (
+      {!offer && !busy && !reconnect && (
+        <p className={note}>
+          {data.last_synced ? t("strava.lastSync", { time: when(data.last_synced, timeZone) }) : t("strava.never")}
+        </p>
+      )}
+      {/* Always there, so that a screen reader hears how a sync goes on and how it ended */}
+      <output className="block">
+        {busy ? (
+          <span className="block py-1">{gaveUp ? t("strava.still") : progress(sync, timeZone)}</span>
+        ) : (
+          !offer && (
+            <>
+              {failed && (
+                <span className="block pt-1 text-sm font-semibold text-danger-text">
+                  {sync.reason ? t("strava.failedReason", { reason: t(REASONS[sync.reason]) }) : t("strava.failed")}
+                </span>
+              )}
+              {sync.state === "done" && !old && <span className="block pt-1 text-sm">{counts(sync)}</span>}
+            </>
+          )
+        )}
+      </output>
+      {busy && !gaveUp && sync.state === "importing" && (
+        // The base style sheet takes the native look, and with it the accent colour. Inline: see the first load
+        <progress
+          aria-label={t("strava.progress")}
+          style={{ all: "revert", width: "100%", accentColor: "var(--sl-link)" }}
+          value={sync.ok + sync.failed}
+          max={sync.total}
+        />
+      )}
+      {!offer && !busy && !failed && history && (
+        <p className={note}>
+          {history.state === "waiting" && history.resume_at
+            ? t("strava.historyWaiting", { time: when(history.resume_at, timeZone) })
+            : t("strava.history")}
+        </p>
+      )}
+      {again !== undefined && !busy && !offer && (
         <p role="alert" className="pt-2 text-sm font-semibold text-warning-text">
           {again ? t("strava.again", { time: when(again, timeZone) }) : t("strava.againLater")}
         </p>
       )}
-      {problem && (
+      {problem && !busy && !offer && (
         <p role="alert" className="pt-2 text-sm font-semibold text-danger-text">
           {t("strava.notStarted")}
         </p>
       )}
-      {reconnect && canConnect && (
+      {reconnect && !canConnect && <p className={note}>{t("strava.noApp")}</p>}
+      {(offer || reconnect) && canConnect && (
         <div className="pt-3">
           <ConnectButton />
         </div>
       )}
       {connected && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-3">
-          {!active && !reconnect && (
+          {!busy && !reconnect && (
             <button
               type="button"
               onClick={() => void syncNow()}

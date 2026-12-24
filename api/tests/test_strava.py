@@ -1,7 +1,11 @@
 """GET /api/v1/strava and POST /api/v1/strava/sync. The task is mocked: nothing calls Strava."""
 
+import json
 from datetime import datetime, timezone
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+import requests
 
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth.models import User
@@ -113,6 +117,48 @@ class StravaApiTests(TestCase):
         self.client.post(reverse("sync_strava"))
         self.assertEqual(self.client.post(SYNC).status_code, 429)
         self.assertEqual(self.queue.call_count, 1)
+
+    def reconnect(self):
+        """"Connect again" through the real login and callback views; every request to Strava is faked."""
+        response = self.client.get(reverse("strava_login"), {"process": "connect", "next": "/app/import"})
+        state = parse_qs(urlsplit(response["Location"]).query)["state"][0]
+        replies = []
+        for payload in (
+            {"access_token": "renewed", "refresh_token": "renewed", "expires_in": 3600},
+            {"id": int(SECRETS[0]), "firstname": SECRETS[3], "lastname": SECRETS[4]},
+        ):
+            reply = requests.Response()
+            reply.status_code = 200
+            reply.headers["content-type"] = "application/json"
+            reply._content = json.dumps(payload).encode()
+            replies.append(reply)
+        with patch("requests.Session.request", side_effect=replies):
+            response = self.client.get(reverse("strava_callback"), {"code": "x", "state": state})
+        self.assertEqual((response.status_code, response["Location"]), (302, "/app/import"))
+
+    def test_connecting_again_settles_the_failure(self):
+        self.link()
+        for reason in (sync_status.RECONNECT, sync_status.NOT_CONNECTED):
+            with self.subTest(reason):
+                sync_status.fail(self.user.id, reason)
+                self.assertEqual(self.client.get(URL).json()["sync"]["reason"], reason)
+                self.reconnect()
+                found = self.client.get(URL).json()
+                self.assertEqual((found["connected"], found["sync"]["state"], found["sync"]["reason"]), (True, "idle", None))
+        # As on the current page, nothing is queued for an account that was linked all along
+        self.queue.assert_not_called()
+
+    def test_a_failure_after_connecting_again_stays(self):
+        self.link()
+        self.reconnect()
+        sync_status.fail(self.user.id, sync_status.RECONNECT)
+        self.assertEqual(self.client.get(URL).json()["sync"]["state"], "failed")
+
+    def test_connecting_again_leaves_other_failures(self):
+        self.link()
+        sync_status.fail(self.user.id, sync_status.STRAVA_ERROR)
+        self.reconnect()
+        self.assertEqual(self.client.get(URL).json()["sync"]["reason"], "strava_error")
 
     def test_broker_down(self):
         self.link()

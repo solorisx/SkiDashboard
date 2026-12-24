@@ -2759,6 +2759,8 @@ const stravaStates = {
     history: { state: "waiting", resume_at: "2026-03-21T00:00:00Z" },
   }),
   failed: stravaAnswer({ sync: stravaSync({ state: "failed", reason: "reconnect" }) }),
+  // What the server answers once "Connect again" is through
+  reconnected: stravaAnswer(),
 };
 
 for (const theme of ["light", "dark"] as const) {

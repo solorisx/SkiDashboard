@@ -14,8 +14,27 @@ from . import history_import, sync_status
 from .tasks import sync_user_activities_task
 
 
+def _account(user):
+    return SocialAccount.objects.filter(user=user, provider="strava")
+
+
 def connected(user):
-    return SocialAccount.objects.filter(user=user, provider="strava").exists()
+    return _account(user).exists()
+
+
+def _current_sync(user_id, account):
+    """The sync state, without a failure for want of access that a later sign-in at Strava has settled.
+
+    Signing in again with a linked account queues nothing and leaves the state, but saves the account (and its new
+    token), so ``last_login`` tells. Decided here, so that it holds in every tab and after a reload.
+    """
+    sync = sync_status.get(user_id)
+    access = (sync_status.RECONNECT, sync_status.NOT_CONNECTED)
+    if sync["state"] != sync_status.FAILED or sync["reason"] not in access or account is None:
+        return sync
+    if account.last_login.timestamp() <= sync.get("updated_at", 0):
+        return sync
+    return {**sync, "state": sync_status.IDLE, "reason": None}
 
 
 def can_connect(request):
@@ -34,12 +53,13 @@ def state(request):
     """The link and the sync of the signed-in user."""
     user = request.user
     profile = UserProfile.objects.filter(user=user).first()
+    account = _account(user).first()
     return {
-        "connected": connected(user),
+        "connected": account is not None,
         "can_connect": can_connect(request),
         "first_import_days": first_import_days(profile),
         "last_synced": profile.last_strava_sync if profile else None,
-        "sync": sync_status.get(user.id),
+        "sync": _current_sync(user.id, account),
         "history": history_import.status(user.id),
     }
 

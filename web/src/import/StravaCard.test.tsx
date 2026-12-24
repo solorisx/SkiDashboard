@@ -256,3 +256,86 @@ test("a state that can't be loaded says so, with a retry", async () => {
   await pass();
   expect(text()).toContain("Strava is connected");
 });
+
+const states = ["idle", "queued", "listing", "importing", "waiting", "done", "failed"] as const;
+const reasons = [null, "reconnect", "not_connected", "strava_error"] as const;
+const combinations = [true, false].flatMap((connected) =>
+  [true, false].flatMap((can_connect) =>
+    states.flatMap((state) => reasons.map((reason) => ({ connected, can_connect, state, reason }))),
+  ),
+);
+
+const RUNNING_WORDS = {
+  queued: "Waiting to start",
+  listing: "Checking Strava",
+  importing: "Importing 0 of 2",
+  waiting: "Strava is busy, goes on at 14:05",
+} as Record<string, string>;
+const NO_APP = "Connecting Strava isn't possible at the moment.";
+
+/** The one main action of a card, or the sentence that says why it has none. */
+function wayOn({ connected, can_connect, state, reason }: (typeof combinations)[number]) {
+  if (!connected) return can_connect ? "connect" : "no card";
+  if (RUNNING_WORDS[state]) return RUNNING_WORDS[state];
+  if (state === "failed" && (reason === "reconnect" || reason === "not_connected")) return can_connect ? "connect" : NO_APP;
+  return "sync";
+}
+
+test.each(combinations)("a way on: %o", async (combination) => {
+  const { connected, can_connect, state, reason } = combination;
+  await show({ connected, can_connect, sync: stravaSync({ state, reason, total: 2, resume_at: "2026-03-20T13:05:00Z" }) });
+  const found = [
+    ...(card() ? [] : ["no card"]),
+    ...(connect() ? ["connect"] : []),
+    ...(button("Sync now") ? ["sync"] : []),
+    ...[...Object.values(RUNNING_WORDS), NO_APP].filter((sentence) => text().includes(sentence)),
+  ];
+  // A connect card for a user without a link says nothing of a sync
+  expect(found).toEqual([wayOn(combination)]);
+});
+
+test.each([
+  ["done", { ok: 1 }, "Done: imported 1"],
+  ["failed", { reason: "strava_error" }, "Sync failed: Strava did not answer"],
+] as const)("announced: %s appears in the region that was there while it ran", async (state, more, words) => {
+  await show({ sync: importing(0) });
+  const region = screen.getByRole("status");
+  expect(region.textContent).toContain("Importing 0 of 40");
+  answer = strava({ sync: stravaSync({ state, ...more }) });
+  await pass(5000);
+  expect(screen.getByRole("status")).toBe(region);
+  expect(region.textContent).toContain(words);
+});
+
+test("when the next sync may start is said until then, and not beside a running one", async () => {
+  await show();
+  post = () => error(429, "rate_limited", { "Retry-After": "60" });
+  fireEvent.click(button("Sync now")!);
+  await pass();
+  expect(text()).toContain("You can sync again at");
+  await pass(61_000);
+  expect(text()).not.toContain("You can sync again");
+  fireEvent.click(button("Sync now")!);
+  // Another tab has started one
+  answer = strava({ sync: importing(3) });
+  await pass();
+  expect(text()).toContain("Importing 3 of 40");
+  expect(text()).not.toContain("You can sync again");
+});
+
+test("what an earlier sync brought marks nothing stale again, on no visit", async () => {
+  const invalidated = vi.spyOn(client, "invalidateQueries");
+  const done = { sync: stravaSync({ state: "done", total: 5, ok: 5 }) };
+  const view = await show(done);
+  view.unmount();
+  await show(done);
+  expect(invalidated).not.toHaveBeenCalled();
+});
+
+test("a sync that ended while away marks them once", async () => {
+  const view = await show({ sync: importing(0) });
+  view.unmount();
+  const invalidated = vi.spyOn(client, "invalidateQueries");
+  await show({ sync: stravaSync({ state: "done", total: 40, ok: 40 }) });
+  expect(invalidated.mock.calls.map(([filter]) => filter!.queryKey![0])).toEqual(["days", "areas", "passes"]);
+});

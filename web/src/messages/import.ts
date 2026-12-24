@@ -54,7 +54,7 @@ export const { t, tn } = translator({
   "strava.days": "{count} days",
   "strava.button": "Connect with Strava",
   "strava.connected": "Strava is connected",
-  "strava.notConnected": "Strava isn't connected",
+  "strava.noApp": "Connecting Strava isn't possible at the moment.",
   "strava.connectAgain": "Connect again",
   "strava.queued": "Waiting to start",
   "strava.listing": "Checking Strava",
