@@ -316,9 +316,9 @@ class ListTests(ImportsMixin, TestCase):
         area = make_area("Hill")
         older = make_activity(self.user, ski_area=area, start_time=START)
         newer = make_activity(self.user, start_time=START + timedelta(days=1))
-        lost = timedelta(minutes=31)
+        lost = timedelta(minutes=121)
         rows = {
-            "pending": make_file(self.user, age=timedelta(minutes=29)),
+            "pending": make_file(self.user, age=timedelta(minutes=119)),
             "bulk": make_file(self.user, bulk=True, age=timedelta(days=9)),
             "done": make_file(self.user, Status.DONE, activity=older),
             "attached": make_file(self.user, Status.ATTACHED, activity=newer, canonical=False, age=timedelta(hours=1)),

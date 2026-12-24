@@ -4,7 +4,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
 from .ingest import bulk
-from .ingest.uploads import import_upload
+from .ingest.uploads import import_upload, requeue_lost
 from .models import Activity, ActivitySource, StravaSyncSettings
 from .reprocess import reprocess_from_upload
 from .sport_types import is_imported_type
@@ -581,6 +581,10 @@ def scheduled_strava_sync(manual=False):
         history_import.kick()
     except Exception as exc:
         logger.error(f"History import: could not start: {type(exc).__name__}")
+    try:
+        requeue_lost()
+    except Exception as exc:
+        logger.error(f"Uploads: could not be queued again: {type(exc).__name__}")
     return run_scheduled_strava_sync(manual)
 
 

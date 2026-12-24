@@ -13,12 +13,13 @@ from typing import Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Max, Sum
 from django.utils import timezone
 
 from activities.activity_parser import process_track
-from activities.models import Activity, ActivitySource, UploadedFile
+from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
 from activities.sources import (
     delete_failed_uploads,
     ensure_source,
@@ -35,7 +36,16 @@ from .track import Track
 logger = logging.getLogger(__name__)
 
 USER_STORAGE_CAP_BYTES = 200 * 1024 * 1024  # compressed, non-failed uploads
-PENDING_STALE_MINUTES = 30
+PENDING_STALE_MINUTES = 120  # the way out if beat is down; long before that, ``requeue_lost`` has had its turns
+REQUEUE_AFTER = timedelta(minutes=10)  # an import ends within 4, so none still runs
+REQUEUE_GAP = timedelta(minutes=30)
+REQUEUE_TRIES = 2
+REQUEUE_BATCH = 5
+# The database cache culls the keys that sort first: these names sort last
+REQUEUE_KEY = "zz-uploads:again"  # {upload id: (times queued again, when last)}
+REQUEUE_LOCK_KEY = "zz-uploads:again-lock"
+REQUEUE_LOCK_SECONDS = 300
+QUIET_AFTER = timedelta(hours=24)  # a day this old is imported without any mail
 COMPRESS_LEVEL = 4  # fast, and on recordings close in size to higher levels
 MAX_GZIP_BYTES = 5 * 1024 * 1024  # a gzipped file, as sent
 
@@ -309,20 +319,80 @@ def _fail_stale_uploads(user: User) -> None:
 
     Bulk rows wait for their turn and are never stale.
     """
+    cutoff = timezone.now() - timedelta(minutes=PENDING_STALE_MINUTES)
+    _give_up(UploadedFile.objects.filter(user=user, bulk=False, created_on__lt=cutoff))
+
+
+def _give_up(rows) -> None:
+    """Fail the pending ones of ``rows`` and empty them. Call in a transaction.
+
+    Rows an import is working on are locked and skipped.
+    """
+    pending = rows.filter(status=UploadedFile.Status.PENDING).select_for_update(skip_locked=True)
+    UploadedFile.objects.filter(pk__in=list(pending.values_list("pk", flat=True))).update(
+        status=UploadedFile.Status.FAILED, error=MSG_STALE, data=b"", processed_on=timezone.now()
+    )
+
+
+def requeue_lost() -> None:
+    """Queue single files again whose import task got lost, and give up on those for which that didn't help.
+
+    Bulk files need nothing: their chain is restarted by ``bulk.kick``.
+    """
+    if not cache.add(REQUEUE_LOCK_KEY, True, REQUEUE_LOCK_SECONDS):
+        return
+    try:
+        _requeue_lost()
+    finally:
+        cache.delete(REQUEUE_LOCK_KEY)
+
+
+def _requeue_lost() -> None:
     now = timezone.now()
-    stale = list(
-        UploadedFile.objects.select_for_update(skip_locked=True)
-        .filter(
-            user=user,
-            bulk=False,
-            status=UploadedFile.Status.PENDING,
-            created_on__lt=now - timedelta(minutes=PENDING_STALE_MINUTES),
-        )
-        .values_list("pk", flat=True)
+    lost = list(
+        UploadedFile.objects.filter(bulk=False, status=UploadedFile.Status.PENDING, created_on__lt=now - REQUEUE_AFTER)
+        .order_by("created_on", "pk")
+        .values_list("pk", "user_id", "created_on")
     )
-    UploadedFile.objects.filter(pk__in=stale).update(
-        status=UploadedFile.Status.FAILED, error=MSG_STALE, data=b"", processed_on=now
+    stored = cache.get(REQUEUE_KEY) or {}
+    again = {pk: stored[pk] for pk, _, _ in lost if pk in stored}
+    if len(again) != len(stored):
+        cache.set(REQUEUE_KEY, again, None)
+    if not lost:
+        return
+    # When each of these users last deleted something: the lost file may be that very day
+    deleted = dict(
+        IgnoredSource.objects.filter(user_id__in={user_id for _, user_id, _ in lost})
+        .values("user_id")
+        .annotate(last=Max("ignored_on"))
+        .values_list("user_id", "last")
+        .order_by()
     )
+
+    queued = 0
+    for pk, user_id, created_on in lost:
+        tries, last = again.get(pk, (0, None))
+        forbidden = user_id in deleted and deleted[user_id] > created_on
+        if not forbidden and last is not None and now - last < REQUEUE_GAP:
+            continue
+        if forbidden or tries >= REQUEUE_TRIES:
+            with transaction.atomic():
+                _give_up(UploadedFile.objects.filter(pk=pk))
+            logger.warning("Upload %s given up after being queued again %s times", pk, tries)
+            continue
+        if queued == REQUEUE_BATCH:
+            continue
+        try:
+            _queue_import(pk)
+        except Exception as exc:
+            # The broker is away: nothing is counted, the next tick tries again
+            logger.warning("Upload %s could not be queued again: %s", pk, type(exc).__name__)
+            break
+        again[pk] = (tries + 1, now)
+        cache.set(REQUEUE_KEY, again, None)
+        queued += 1
+    if queued:
+        logger.info("Uploads queued again: %s", queued)
 
 
 def _find_duplicate(user: User, sha256: str) -> Optional[UploadResult]:
@@ -413,7 +483,8 @@ def _import(upload: UploadedFile, track: Track) -> None:
         logger.info("Upload %s attached to activity %s", upload.pk, activity.pk)
     else:
         track = replace(track, name=upload.title or track.name, sport_type=upload.sport_type or track.sport_type)
-        quiet = {"notify": False, "notify_admin": False} if upload.bulk else {}
+        old = upload.created_on < timezone.now() - QUIET_AFTER
+        quiet = {"notify": False, "notify_admin": False} if upload.bulk or old else {}
         activity = process_track(upload.user, track, **quiet)
         source = activity.sources.get(provider=ActivitySource.Provider.FILE, external_id=upload.sha256)
         upload.status = UploadedFile.Status.DONE
