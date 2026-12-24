@@ -187,7 +187,12 @@ const largeArea = {
       type: "Feature",
       id: i + 1,
       geometry: { type: "LineString", coordinates: course(i + 1, 1) },
-      properties: { name: i % 9 === 4 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Lift ${i + 1}`, type: TYPES[i % 10] },
+      properties: {
+        name: i % 9 === 4 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Lift ${i + 1}`,
+        type: TYPES[i % 10],
+        // The unnamed ones have no way
+        osm_way: i % 9 === 4 ? null : 100_000 + i,
+      },
     })),
   },
   pistes: {
@@ -202,10 +207,20 @@ const largeArea = {
         difficulty: ["easy", "intermediate", "advanced", "novice", null][i % 5],
         counted: true,
         piste: i + 1,
+        osm_way: 200_000 + i,
       },
     })),
   },
 };
+// The first piste has four parts
+largeArea.pistes.features.push(
+  ...[1, 2, 3].map((n) => ({
+    ...largeArea.pistes.features[0]!,
+    id: 600 + n,
+    geometry: { type: "LineString", coordinates: course(600 + n, 3) },
+    properties: { ...largeArea.pistes.features[0]!.properties, osm_way: 200_600 + n },
+  })),
+);
 const riddenOf = (step: number) => ({
   lifts: Array.from({ length: Math.ceil(200 / step) }, (_, i) => ({ id: i * step + 1, first_ridden: "2026-01-10", rides: 2 })),
   pistes: Array.from({ length: Math.ceil(600 / step) }, (_, i) => ({ id: i * step + 1, share: 100, started: "2025-12-27", first_ridden: "2025-12-27" })),
@@ -648,6 +663,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.goto(`/app/areas/1/${path}`);
         await expect(page.locator("[data-figures]")).toContainText(figures);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await expect(page.getByRole("link", { name: /^Leave a note there/ })).toBeVisible();
         await checkScreen(name);
         if (info.project.name === "phone") {
           await page.setViewportSize({ width: 320, height: 640 });
@@ -2508,6 +2524,102 @@ test("pass form: add, change and delete a pass on the server", async ({ page }, 
   await page.goBack();
   await expect(page).toHaveURL(/\/app\/passes$/);
   await expect(page.getByRole("link", { name: "Add a pass" })).toBeVisible();
+});
+
+for (const width of [360, 1280]) {
+  test(`wrong on the map: at ${width} px and twice the text size, the links are whole and reached by keyboard`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await mockLargeArea(page);
+    await mockDays(page, 2);
+    await page.goto("/app/areas/1/pistes/1");
+    const see = page.getByRole("link", { name: /^See it on OpenStreetMap/ });
+    const note = page.getByRole("link", { name: /^Leave a note there/ });
+    await expect(page.getByText("Shows the longest of its 4 parts.")).toBeVisible();
+    const fits = async () => {
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      const [first, second] = [(await see.boundingBox())!, (await note.boundingBox())!];
+      expect(Math.min(first.height, second.height)).toBeGreaterThanOrEqual(44);
+      return [first, second] as const;
+    };
+    const [first, second] = await fits();
+    // Below each other on a phone, side by side on a wide screen
+    expect(second.y >= first.y + first.height).toBe(width < 640);
+    await see.focus();
+    await page.keyboard.press("Tab");
+    await expect(note).toBeFocused();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    await fits();
+  });
+}
+
+for (const [width, textSize] of [
+  [360, 100],
+  [1280, 100],
+  [360, 200],
+] as const) {
+  test(`at ${width} px and ${textSize} % text, nothing in the foot moves when its links arrive`, async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/assets/osm-*.js", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.setViewportSize({ width, height: 640 });
+    await mockLargeArea(page);
+    await mockDays(page, 2);
+    await page.goto("/app/areas/1/pistes/1");
+    const credits = page.getByText("Lifts and pistes: © OpenStreetMap contributors");
+    await expect(page.locator("[data-figures]")).toContainText("on 2 days");
+    await expect(page.getByText("Shows the longest of its 4 parts.")).toBeVisible();
+    await page.addStyleTag({ content: `html { font-size: ${textSize}% }` });
+    const before = await credits.boundingBox();
+    release();
+    await expect(page.getByRole("link", { name: /^Leave a note there/ })).toBeVisible();
+    expect(await credits.boundingBox()).toEqual(before);
+  });
+}
+
+test("links that didn't arrive are asked for again, and come after a tap", async ({ page }) => {
+  await page.route("**/assets/osm-*.js", (route) => route.abort());
+  await mockLargeArea(page);
+  await mockDays(page, 2);
+  await page.goto("/app/areas/1/pistes/1");
+  const again = page.getByRole("button", { name: "Show the links" });
+  await expect(again).toBeVisible();
+  expect((await again.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.unroute("**/assets/osm-*.js");
+  await again.click();
+  await expect(page.getByRole("link", { name: /^Leave a note there/ })).toBeVisible();
+});
+
+test("on a small phone at twice the text size, the filter never hides the area's note link", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await mockLargeArea(page);
+  await page.goto("/app/areas/1");
+  const note = page.getByRole("link", { name: /^Leave a note there/ });
+  await expect(note).toBeVisible();
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  /** Whether the middle of the link is what a tap there would reach. */
+  const reached = () =>
+    note.evaluate((at) => {
+      const { left, top, width, height } = at.getBoundingClientRect();
+      return at.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+  // From the list above, by keyboard: the browser scrolls the link into view
+  await page.locator("[data-row] a").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(note).toBeFocused();
+  expect(await reached()).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  expect(await reached()).toBe(true);
+});
+
+test("the app's start fetches nothing for the foot of the areas", async ({ page }) => {
+  const requested: string[] = [];
+  page.on("request", (request) => requested.push(request.url()));
+  await page.goto("/app/");
+  await page.waitForLoadState("networkidle");
+  expect(requested.filter((url) => /\/assets\/osm-/.test(url))).toEqual([]);
 });
 
 const IMPORTS = "**/api/v1/imports";
