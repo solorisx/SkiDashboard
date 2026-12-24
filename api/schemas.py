@@ -14,6 +14,11 @@ MAX_PAGE_SIZE = 100
 MAX_PAGE = 1_000_000  # keeps the database offset in range
 
 
+class NamedArea(Schema):
+    id: int
+    name: str
+
+
 class MoneyOut(Schema):
     """A djmoney value, e.g. {"amount": "12.50", "currency": "CHF"}."""
 

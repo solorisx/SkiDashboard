@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { seasonPass, chf } from "../src/passes/fixtures";
+import { seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "../scripts/e2e-fixture";
 
 // `ready`: text that only this screen shows
@@ -20,6 +20,7 @@ type Screen = {
   map?: boolean;
   mock?: { url: string; status?: number; json: unknown };
   totals?: unknown;
+  without?: unknown;
 };
 
 const analysing = {
@@ -43,6 +44,7 @@ const analysing = {
   runs: [],
   badges: [],
   season_pass: null,
+  season_pass_id: null,
   corrected: false,
   strava_url: null,
   uncovered_start: null,
@@ -102,6 +104,7 @@ const busy = (total: number, fresh = 11) => ({
   ],
   badges: ["bronze", "silver", "gold", "platinum", "legendary"].map((rarity) => ({ name: `Fictive ${rarity} badge`, rarity })),
   season_pass: "Fictive Pass",
+  season_pass_id: 1,
 });
 
 /** Rows with a device, with a long one and without */
@@ -258,6 +261,60 @@ const allPasses = [
   seasonPass({ id: 9, name: "Home Hill", ...LAST_SEASON, verdict: { ...nothing, state: "not_paid_off", saving: chf("-420.00") } }),
 ];
 
+const PASS = "**/api/v1/passes/1";
+const WITHOUT = "**/api/v1/ticket-days*";
+const eur = (amount: string) => ({ amount, currency: "EUR" });
+const FAR = { id: 2, name: "Fictive Glacier Arena and Far Side Panorama World" };
+const dayOf = (i: number) => `2026-02-${String(28 - i).padStart(2, "0")}`;
+/** 18 days, paid off on the 15th; own price, two recordings in two areas, and a day of another pass. */
+const paidPass = passDetail({
+  days: Array.from({ length: 18 }, (_, i) =>
+    passDay({
+      date: dayOf(i),
+      day_ids: i === 1 ? [1, 2] : [i + 3],
+      areas: i === 1 ? [{ id: 1, name: "Fictive Alps" }, FAR] : [{ id: 1, name: "Fictive Alps" }],
+      source: i % 5 === 2 ? "own" : "listed",
+      pays_off: i === 3,
+    }),
+  ),
+  other_days: [{ date: "2026-01-03", pass_id: 2, pass_name: FAR.name }],
+  verdict: { days_on_other_pass: 1 },
+});
+/** No price for most days, one in another currency. */
+const gapPass = passDetail({
+  name: FAR.name,
+  price: chf("690.00"),
+  days: Array.from({ length: 4 }, (_, i) =>
+    passDay({ date: dayOf(i), day_ids: [i + 1], areas: [FAR], ticket: null, source: null, other_ticket: i === 1 ? eur("60.00") : null }),
+  ),
+  verdict: {
+    state: "unpriced",
+    days: 4,
+    cost_per_day: chf("172.50"),
+    tickets: null,
+    saving: null,
+    paid_off_on: null,
+    paid_off_day: null,
+    unpriced_days: 4,
+    break_even_ticket: chf("172.50"),
+  },
+});
+const noDaysPass = passDetail({
+  days: [],
+  verdict: { state: "no_days", days: 0, cost_per_day: null, tickets: null, saving: null, paid_off_on: null, paid_off_day: null },
+});
+const someWithout = ticketDays({
+  days: [
+    ticketDay({ date: "2026-03-07", areas: [FAR], day_ids: [1, 2] }),
+    ticketDay({ date: "2026-03-01", other_ticket: eur("90.00") }),
+    ticketDay({ date: "2026-02-20", ticket: eur("60.00"), source: "own" }),
+    ticketDay({ date: "2026-02-10", ticket: null, source: null }),
+  ],
+  totals: [chf("1134.00"), eur("60.00")],
+  unpriced_days: 1,
+  days_without_area: 2,
+});
+
 // One line covers a state the seed has
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
@@ -330,9 +387,17 @@ const SCREENS: Screen[] = [
     mock: { url: NEXT, json: { ...manyNext, areas: [nextArea(1, "Fictive Peak", 110, "2026-01-10")] } },
   },
   { name: "next-error", path: "/app/next", ready: "Something went wrong.", mock: { url: NEXT, status: 400, json: {} } },
-  { name: "passes", path: "/app/passes", ready: "Earlier passes", mock: { url: PASSES, json: allPasses } },
-  { name: "passes-empty", path: "/app/passes", ready: "Add your season pass", mock: { url: PASSES, json: [] } },
+  { name: "passes", path: "/app/passes", ready: "Without a pass this season", mock: { url: PASSES, json: allPasses }, without: someWithout },
+  { name: "passes-empty", path: "/app/passes", ready: "Add your season pass", mock: { url: PASSES, json: [] }, without: ticketDays() },
   { name: "passes-error", path: "/app/passes", ready: "Something went wrong.", mock: { url: PASSES, status: 400, json: {} } },
+  { name: "pass", path: "/app/passes/1", ready: "Paid off here", mock: { url: PASS, json: paidPass } },
+  { name: "pass-gaps", path: "/app/passes/1", ready: "Price missing", mock: { url: PASS, json: gapPass } },
+  { name: "pass-no-days", path: "/app/passes/1", ready: "Ski days will be listed here.", mock: { url: PASS, json: noDaysPass } },
+  { name: "pass-error", path: "/app/passes/1", ready: "Something went wrong.", mock: { url: PASS, status: 400, json: {} } },
+  { name: "pass-not-found", path: "/app/passes/999999", ready: "This pass doesn't exist." },
+  { name: "without", path: "/app/passes/without", ready: "at least", mock: { url: WITHOUT, json: someWithout } },
+  { name: "without-none", path: "/app/passes/without", ready: "was without a pass this season", mock: { url: WITHOUT, json: ticketDays() } },
+  { name: "without-error", path: "/app/passes/without", ready: "Something went wrong.", mock: { url: WITHOUT, status: 400, json: {} } },
   { name: "more", path: "/app/more", ready: "In the current app" },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
@@ -356,11 +421,12 @@ const SCREENS: Screen[] = [
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
-    for (const { name, path, ready, day, row, line, map, mock, totals } of SCREENS) {
+    for (const { name, path, ready, day, row, line, map, mock, totals, without } of SCREENS) {
       if (!ready) throw new Error(`${name}: ready must not be empty`);
       test(name, async ({ page, checkScreen }) => {
         if (mock) await page.route(mock.url, (route) => route.fulfill({ status: mock.status ?? 200, json: mock.json }));
         if (totals) await page.route(TOTALS, (route) => route.fulfill({ json: totals }));
+        if (without) await page.route(WITHOUT, (route) => route.fulfill({ json: without }));
         await page.goto(path);
         if (day) await page.getByRole("link", { name: day }).click();
         if (row) await page.getByRole("link", { name: row }).click();
@@ -464,6 +530,24 @@ const mockDays = async (page: Page, count: number) => {
   }));
   await page.route("**/api/v1/days?*_id=*", (route) => route.fulfill({ json: { items, count } }));
 };
+
+/** The amounts and ticket words of `main` broken over two lines; names may wrap anywhere. */
+const splitWords = (page: Page) =>
+  page.evaluate(() => {
+    const split: string[] = [];
+    const walker = document.createTreeWalker(document.querySelector("main")!, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement!.closest(".sr-only")) continue;
+      for (const found of node.textContent!.matchAll(/[^ ]*(?:CHF|EUR)[^ ]*|compared|counted|missing/g)) {
+        const range = document.createRange();
+        range.setStart(node, found.index);
+        range.setEnd(node, found.index + found[0].length);
+        const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 1).map((rect) => Math.round(rect.top)));
+        if (lines.size > 1) split.push(found[0]);
+      }
+    }
+    return split;
+  });
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
@@ -1040,12 +1124,12 @@ test.describe("navigation", () => {
   test("the passes are loaded when first shown, and a failed load offers a reload that works", async ({ page }) => {
     const asked: string[] = [];
     page.on("request", (request) => asked.push(request.url()));
-    const chunk = "**/static/app/assets/PassesPage-*.js";
+    const chunk = "**/static/app/assets/screens-*.js";
     await page.route(chunk, (route) => route.abort());
     await page.goto("/app/");
     await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
     await page.waitForLoadState("networkidle");
-    expect(asked.filter((url) => /PassesPage|\/api\/v1\/passes/.test(url))).toEqual([]);
+    expect(asked.filter((url) => /screens-|\/api\/v1\/passes/.test(url))).toEqual([]);
     await nav(page).getByRole("link", { name: "Passes" }).tap();
     await expect(page.getByRole("alert")).toContainText("Something went wrong.");
     await expect(page.getByRole("heading", { level: 1, name: "Your passes" })).toBeVisible();
@@ -1055,6 +1139,95 @@ test.describe("navigation", () => {
     await expect(page.getByRole("link", { name: /^Add or change/ })).toBeVisible();
     await expect(page.locator("[data-card], [data-earlier] li").first()).toBeVisible();
   });
+
+  test("offline, another try stays in the app; back online it works", async ({ page, context }) => {
+    const chunk = "**/static/app/assets/screens-*.js";
+    await page.route(chunk, (route) => route.abort());
+    await page.goto("/app/");
+    await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
+    await nav(page).getByRole("link", { name: "Passes" }).tap();
+    await expect(page.getByRole("alert")).toContainText("Something went wrong.");
+    await context.setOffline(true);
+    // The check of the server is the last step of a try: only after it is the page at rest
+    const checked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/me"));
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await checked;
+    await expect(page.getByRole("alert")).toContainText("Something went wrong.");
+    await expect(page.getByRole("heading", { level: 1, name: "Your passes" })).toBeVisible();
+    await expect(page).toHaveURL(/\/app\/passes$/);
+    await context.setOffline(false);
+    await page.unroute(chunk);
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await expect(page.getByRole("link", { name: /^Add or change/ })).toBeVisible();
+  });
+
+  test("a pass opens from its card, a day from its row, and Back returns to the tab at its place", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.route(PASSES, (route) => route.fulfill({ json: allPasses }));
+    await page.route("**/api/v1/passes/*", (route) => route.fulfill({ json: paidPass }));
+    await page.route(WITHOUT, (route) => route.fulfill({ json: someWithout }));
+    await page.goto("/app/passes");
+    const earlier = page.locator("[data-earlier] li").last();
+    await earlier.scrollIntoViewIfNeeded();
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBeGreaterThan(200);
+    // Anywhere on the row
+    await earlier.tap();
+    await expect(page).toHaveURL(/\/app\/passes\/9$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Fictive Alps" })).toBeFocused();
+    await expect(nav(page).getByRole("link", { name: "Passes" })).toHaveAttribute("aria-current", "page");
+    await page.goBack();
+    await expect(page.locator("[data-without]")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(place);
+    await page.locator("[data-without]").tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Days without a pass" })).toBeVisible();
+    await page.getByRole("button", { name: "All time" }).tap();
+    await expect(page).toHaveURL(/\/app\/passes\/without\?season=all$/);
+    // The switch replaced the entry
+    await page.goBack();
+    await expect(page).toHaveURL(/\/app\/passes$/);
+  });
+
+  test("the day names its pass, and the name leads to its page", async ({ page }) => {
+    await mockDay(page, busy(16));
+    await page.route(PASS, (route) => route.fulfill({ json: paidPass }));
+    await page.goto("/app/days/1");
+    await page.getByRole("link", { name: "Counts for your pass: Fictive Pass" }).tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Fictive Alps" })).toBeVisible();
+    await expect(page.locator("[data-day]")).toHaveCount(18);
+  });
+
+  for (const width of [320, 360]) {
+    test(`a pass and the days without one: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await page.route(PASS, (route) => route.fulfill({ json: paidPass }));
+      await page.route("**/api/v1/passes/2", (route) => route.fulfill({ json: gapPass }));
+      await page.route(WITHOUT, (route) => route.fulfill({ json: someWithout }));
+      await page.route(PASSES, (route) => route.fulfill({ json: allPasses }));
+      for (const [path, ready] of [
+        ["/app/passes/1", "[data-paid]"],
+        ["/app/passes/2", "[data-day]"],
+        ["/app/passes/without", "[data-total]"],
+        ["/app/passes", "[data-without]"],
+      ] as const) {
+        await page.goto(path);
+        await expect(page.locator(ready).first()).toBeVisible();
+        for (const size of ["100%", "200%"]) {
+          await page.addStyleTag({ content: `html { font-size: ${size} }` });
+          expect(await overflow(page)).toBeLessThanOrEqual(0);
+          const cut = await page.locator("main *").evaluateAll((all) =>
+            all.filter((at) => !at.classList.contains("sr-only") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1).map((at) => at.textContent),
+          );
+          expect(cut).toEqual([]);
+          expect(await splitWords(page)).toEqual([]);
+          const small = await page.locator("main a, main button").evaluateAll((all) =>
+            all.filter((at) => !at.closest("h1, h2, [data-earlier]") && at.getBoundingClientRect().height < 43.5).map((at) => at.textContent),
+          );
+          expect(small).toEqual([]);
+        }
+      }
+    });
+  }
 
   for (const width of [320, 360]) {
     test(`at ${width} px the five tabs fit, and the areas don't scroll sideways`, async ({ page }) => {

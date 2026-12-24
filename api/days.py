@@ -19,7 +19,8 @@ from osm.models import SkiArea
 
 from .areas import Completeness
 from .base import ScopedRouter
-from .schemas import Instant, Metres, paged
+from .passes import SkiDays
+from .schemas import Instant, Metres, NamedArea, paged
 
 router = ScopedRouter()
 
@@ -35,11 +36,6 @@ LIST_FIELDS = (
     "total_descent",
     "device_name",
 )
-
-
-class NamedArea(Schema):
-    id: int
-    name: str
 
 
 class NewCounts(Schema):
@@ -110,6 +106,7 @@ class DayOut(DayRow):
     runs: list[RunOut]
     badges: list[BadgeOut]
     season_pass: str | None
+    season_pass_id: int | None
     corrected: bool
     strava_url: str | None
     uncovered_start: StartPoint | None
@@ -237,11 +234,16 @@ def _runs(activity, laps, rides):
     return runs
 
 
-def _season_pass_name(scope, activity):
-    passes = scope.mine(SeasonPass).select_related("skiarea", "skiarea_network").order_by("pk")
-    passes = passes.prefetch_related("skiarea_network__members")
-    found = next((season_pass for season_pass in passes if season_pass.covers(activity)), None)
-    return (found.skiarea or found.skiarea_network).name if found else None
+def _season_pass(request, activity):
+    """The pass under whose days the activity stands, as on the page of the pass."""
+    passes = request.scope.mine(SeasonPass).select_related("skiarea", "skiarea_network")
+    passes = list(passes.prefetch_related("skiarea_network__members"))
+    if not passes or activity.ski_area_id is None:
+        return {"season_pass": None, "season_pass_id": None}
+    found = SkiDays(request, passes).pass_of(local_date(activity), activity.ski_area_id)
+    season_pass = next((p for p in passes if p.pk == found), None)
+    covered = season_pass and (season_pass.skiarea or season_pass.skiarea_network)
+    return {"season_pass": covered.name or "" if covered else None, "season_pass_id": found}
 
 
 @router.get("/days/{day_id}", response=DayOut)
@@ -279,7 +281,7 @@ def get_day(request, day_id: int):
         "area_lifts": days.area_lifts(scope, request.user, area, rides.values()) if area else None,
         "runs": _runs(activity, laps, rides),
         "badges": badges,
-        "season_pass": _season_pass_name(scope, activity),
+        **_season_pass(request, activity),
         "corrected": activity.manually_modified,
         "strava_url": activity.get_strava_url(),
         "uncovered_start": {"lat": round(start.y, 2), "lon": round(start.x, 2)} if uncovered else None,

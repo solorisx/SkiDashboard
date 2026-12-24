@@ -23,6 +23,8 @@ export const routes: RouteObject[] = [
       { path: "areas/:id/pistes/:line", element: <LinePage kind="piste" /> },
       { path: "next", element: <NextPage /> },
       { path: "passes", element: <PassesRoute /> },
+      { path: "passes/without", element: <PassesRoute screen="TicketDaysPage" /> },
+      { path: "passes/:id", element: <PassesRoute screen="PassPage" /> },
       { path: "more", element: <MorePage /> },
       { path: "*", element: <NotFoundPage /> },
     ],

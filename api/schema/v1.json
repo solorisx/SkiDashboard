@@ -186,6 +186,8 @@
               "/areas/:id/pistes/:line",
               "/next",
               "/passes",
+              "/passes/without",
+              "/passes/:id",
               "/more",
               "*"
             ],
@@ -397,6 +399,17 @@
             ],
             "title": "Season Pass"
           },
+          "season_pass_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Pass Id"
+          },
           "started_at": {
             "format": "date-time",
             "title": "Started At",
@@ -450,6 +463,7 @@
           "runs",
           "badges",
           "season_pass",
+          "season_pass_id",
           "corrected",
           "strava_url",
           "uncovered_start"
@@ -1076,6 +1090,30 @@
         "title": "NextPass",
         "type": "object"
       },
+      "OtherDayOut": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "pass_id": {
+            "title": "Pass Id",
+            "type": "integer"
+          },
+          "pass_name": {
+            "title": "Pass Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "pass_id",
+          "pass_name"
+        ],
+        "title": "OtherDayOut",
+        "type": "object"
+      },
       "PagedDayRow": {
         "properties": {
           "count": {
@@ -1095,6 +1133,79 @@
           "count"
         ],
         "title": "PagedDayRow",
+        "type": "object"
+      },
+      "PassDayOut": {
+        "properties": {
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/NamedArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "day_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Day Ids",
+            "type": "array"
+          },
+          "other_ticket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pays_off": {
+            "title": "Pays Off",
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own",
+                  "listed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "date",
+          "areas",
+          "day_ids",
+          "ticket",
+          "other_ticket",
+          "source",
+          "pays_off"
+        ],
+        "title": "PassDayOut",
         "type": "object"
       },
       "PassOut": {
@@ -1414,6 +1525,60 @@
         "title": "RunOut",
         "type": "object"
       },
+      "SeasonPassDetailOut": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/PassDayOut"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "other_days": {
+            "items": {
+              "$ref": "#/components/schemas/OtherDayOut"
+            },
+            "title": "Other Days",
+            "type": "array"
+          },
+          "price": {
+            "$ref": "#/components/schemas/MoneyOut"
+          },
+          "valid_from": {
+            "format": "date",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_until": {
+            "format": "date",
+            "title": "Valid Until",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/VerdictOut"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "price",
+          "valid_from",
+          "valid_until",
+          "verdict",
+          "days",
+          "other_days"
+        ],
+        "title": "SeasonPassDetailOut",
+        "type": "object"
+      },
       "SeasonPassOut": {
         "properties": {
           "id": {
@@ -1468,6 +1633,108 @@
           "lon"
         ],
         "title": "StartPoint",
+        "type": "object"
+      },
+      "TicketDayOut": {
+        "properties": {
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/NamedArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "day_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Day Ids",
+            "type": "array"
+          },
+          "other_ticket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own",
+                  "listed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "date",
+          "areas",
+          "day_ids",
+          "ticket",
+          "other_ticket",
+          "source"
+        ],
+        "title": "TicketDayOut",
+        "type": "object"
+      },
+      "TicketDaysOut": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/TicketDayOut"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "days_without_area": {
+            "title": "Days Without Area",
+            "type": "integer"
+          },
+          "totals": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyOut"
+            },
+            "title": "Totals",
+            "type": "array"
+          },
+          "unpriced_days": {
+            "title": "Unpriced Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "totals",
+          "unpriced_days",
+          "days_without_area"
+        ],
+        "title": "TicketDaysOut",
         "type": "object"
       },
       "TotalsOut": {
@@ -2987,6 +3254,217 @@
           }
         ],
         "summary": "Season Passes"
+      }
+    },
+    "/api/v1/passes/{pass_id}": {
+      "get": {
+        "description": "The row of ``/passes`` with the days counted for the pass and those counted for another, newest first.",
+        "operationId": "get_season_pass",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pass_id",
+            "required": true,
+            "schema": {
+              "title": "Pass Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonPassDetailOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Season Pass"
+      }
+    },
+    "/api/v1/ticket-days": {
+      "get": {
+        "description": "The days with an area that no pass covers, newest first; without ``season`` all time.\n\n``totals`` adds up the known tickets, one amount per currency; ``days_without_area`` counts the dates whose\nactivities have no ski area at all.",
+        "operationId": "ticket_days",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDaysOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Ticket Days"
       }
     }
   },

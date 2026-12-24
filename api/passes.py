@@ -1,18 +1,25 @@
-"""The user's season passes and whether they paid off. The calculation is ``cost.verdict``."""
+"""The user's season passes, their ski days and whether they paid off. The calculation is ``cost.verdict``.
 
+Which pass a ski day counts for comes from ``ski_days`` alone, so that the list, the page of a pass, the days without
+a pass and the page of a day agree.
+"""
+
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
+from decimal import Decimal
 from typing import Literal
 
 from django.utils import timezone
+from django.http import Http404
 from ninja import Schema
 
 from activities.models import Activity
 from activities.utils.seasons import _user_timezone, local_date
 from cost.models import SeasonPass
-from cost.verdict import pass_verdicts
+from cost.verdict import assign, day_ticket, pass_days, pass_verdict, ticket_prices
 
 from .base import ScopedRouter
-from .schemas import MoneyOut
+from .schemas import MoneyOut, NamedArea
 
 router = ScopedRouter()
 
@@ -41,23 +48,136 @@ class SeasonPassOut(Schema):
     verdict: VerdictOut
 
 
-def _visits(request, passes):
-    """[(local date, area id)] of the user's activities in an area, over the time of the passes."""
-    # A local date is at most one day off the UTC date; covers_day decides about the exact day
-    padding = timedelta(days=1)
-    first = max(min(p.valid_from for p in passes), date.min + padding) - padding
-    last = min(max(p.valid_until for p in passes), date.max - padding) + padding
-    activities = (
-        request.scope.mine(Activity)
-        .filter(
-            ski_area__isnull=False,
-            start_time__gte=datetime.combine(first, time.min, tzinfo=dt_timezone.utc),
-            start_time__lte=datetime.combine(last, time.max, tzinfo=dt_timezone.utc),
-        )
-        .select_related("user__userprofile")
-        .only("user", "ski_area", "start_time", "timezone", "user__userprofile__timezone")
+class TicketDayOut(Schema):
+    date: date
+    areas: list[NamedArea]
+    day_ids: list[int]
+    ticket: MoneyOut | None
+    other_ticket: MoneyOut | None
+    source: Literal["own", "listed"] | None
+
+
+class PassDayOut(TicketDayOut):
+    pays_off: bool
+
+
+class OtherDayOut(Schema):
+    date: date
+    pass_id: int
+    pass_name: str
+
+
+class SeasonPassDetailOut(SeasonPassOut):
+    days: list[PassDayOut]
+    other_days: list[OtherDayOut]
+
+
+class TicketDaysOut(Schema):
+    days: list[TicketDayOut]
+    totals: list[MoneyOut]
+    unpriced_days: int
+    days_without_area: int
+
+
+def _user_passes(request):
+    """All passes of the user, newest first, with what ``covers_day`` needs."""
+    return list(
+        request.scope.mine(SeasonPass)
+        .select_related("skiarea", "skiarea_network")
+        .prefetch_related("skiarea_network__members")
+        .order_by("-valid_from", "-pk")
     )
-    return [(local_date(activity), activity.ski_area_id) for activity in activities]
+
+
+def _name(season_pass):
+    covered = season_pass.skiarea or season_pass.skiarea_network
+    return (covered and covered.name) or ""
+
+
+class SkiDays:
+    """The user's activities by local date and area, and which pass each counts for.
+
+    With ``over_passes`` only the time of the passes is read: other days count for no pass anyway.
+    """
+
+    def __init__(self, request, passes, over_passes=True):
+        activities = (
+            request.scope.mine(Activity)
+            .select_related("user__userprofile", "ski_area")
+            .only("user", "ski_area__name", "start_time", "timezone", "user__userprofile__timezone")
+            .order_by("start_time", "pk")
+        )
+        if over_passes:
+            # A local date is at most one day off the UTC date; covers_day decides about the exact day
+            padding = timedelta(days=1)
+            first = max(min(p.valid_from for p in passes), date.min + padding) - padding
+            last = min(max(p.valid_until for p in passes), date.max - padding) + padding
+            activities = activities.filter(
+                ski_area__isnull=False,
+                start_time__gte=datetime.combine(first, time.min, tzinfo=dt_timezone.utc),
+                start_time__lte=datetime.combine(last, time.max, tzinfo=dt_timezone.utc),
+            )
+        self.ids = defaultdict(list)  # (date, area id) -> activity ids, by start
+        self.names = {}  # area id -> name
+        without_area, with_area = set(), set()
+        self.order = {}  # activity id -> place by start
+        for activity in activities:
+            day = local_date(activity)
+            if activity.ski_area_id is None:
+                without_area.add(day)
+                continue
+            with_area.add(day)
+            self.order[activity.pk] = len(self.order)
+            self.ids[day, activity.ski_area_id].append(activity.pk)
+            self.names[activity.ski_area_id] = activity.ski_area.name
+        self.without_area = without_area - with_area
+        self.areas = defaultdict(set)  # date -> area ids
+        for day, area_id in self.ids:
+            self.areas[day].add(area_id)
+        self.assignment = assign(passes, self.ids)
+
+    def held(self, day):
+        """The areas of the date that stand under the pass the date counts for: all but the uncovered ones."""
+        return self.areas.get(day, set()) - self.assignment.uncovered.get(day, set())
+
+    def pass_of(self, day, area_id):
+        """The id of the pass under which an activity of this date and area stands, or None."""
+        if area_id not in self.held(day):
+            return None
+        return next((pk for pk, days in self.assignment.counted.items() if day in days), None)
+
+    def row(self, day, area_ids, found):
+        """A day of the response: the named areas, all their activities by start and the ``DayTicket``."""
+        return {
+            "date": day,
+            "areas": sorted(
+                ({"id": a, "name": self.names[a]} for a in area_ids), key=lambda area: (area["name"], area["id"])
+            ),
+            "day_ids": sorted((i for a in area_ids for i in self.ids[day, a]), key=self.order.get),
+            **found._asdict(),
+        }
+
+
+def _judge(request, passes, ski_days):
+    """{pass pk: (Verdict, its ``pass_days``)} and the lookup of ticket prices."""
+    price_of = ticket_prices(request.user, list(ski_days.names))
+    today = timezone.localdate(timezone=_user_timezone(request.user))
+    result = {}
+    for season_pass in passes:
+        days = pass_days(season_pass, ski_days.assignment.counted, price_of)
+        result[season_pass.pk] = (pass_verdict(season_pass, days, today), days)
+    return result, price_of
+
+
+def _row(season_pass, found, ski_days):
+    return {
+        "id": season_pass.pk,
+        "name": _name(season_pass),
+        "price": season_pass.price,
+        "valid_from": season_pass.valid_from,
+        "valid_until": season_pass.valid_until,
+        "verdict": {**vars(found), "days_on_other_pass": len(ski_days.assignment.elsewhere.get(season_pass.pk, ()))},
+    }
 
 
 @router.get("/passes", response=list[SeasonPassOut])
@@ -67,28 +187,64 @@ def season_passes(request):
     A ski day counts for one pass and is compared with one full-day ticket. ``verdict.saving`` is tickets minus price
     (negative when short; at least that much if ``unpriced_days`` is not 0). Today is in the profile's time zone.
     """
-    passes = list(
-        request.scope.mine(SeasonPass)
-        .select_related("skiarea", "skiarea_network")
-        .prefetch_related("skiarea_network__members")
-        .order_by("-valid_from", "-pk")
-    )
+    passes = _user_passes(request)
     if not passes:
         return []
-    today = timezone.localdate(timezone=_user_timezone(request.user))
-    found = pass_verdicts(request.user, passes, _visits(request, passes), today)
-    result = []
-    for season_pass in passes:
-        verdict, elsewhere = found[season_pass.pk]
-        covered = season_pass.skiarea or season_pass.skiarea_network
-        result.append(
-            {
-                "id": season_pass.pk,
-                "name": (covered and covered.name) or "",
-                "price": season_pass.price,
-                "valid_from": season_pass.valid_from,
-                "valid_until": season_pass.valid_until,
-                "verdict": {**vars(verdict), "days_on_other_pass": elsewhere},
-            }
-        )
-    return result
+    ski_days = SkiDays(request, passes)
+    judged, _ = _judge(request, passes, ski_days)
+    return [_row(season_pass, judged[season_pass.pk][0], ski_days) for season_pass in passes]
+
+
+@router.get("/passes/{pass_id}", response=SeasonPassDetailOut)
+def get_season_pass(request, pass_id: int):
+    """The row of ``/passes`` with the days counted for the pass and those counted for another, newest first."""
+    passes = _user_passes(request)
+    season_pass = next((p for p in passes if p.pk == pass_id), None)
+    if season_pass is None:
+        raise Http404
+    ski_days = SkiDays(request, passes)
+    judged, _ = _judge(request, passes, ski_days)
+    found, days = judged[pass_id]
+    counted_for = {day: pk for pk, counted in ski_days.assignment.counted.items() for day in counted}
+    names = {p.pk: _name(p) for p in passes}
+    return {
+        **_row(season_pass, found, ski_days),
+        "days": [
+            {**ski_days.row(day, ski_days.held(day), ticket), "pays_off": day == found.paid_off_on}
+            for day, ticket in reversed(days)
+        ],
+        "other_days": [
+            {"date": day, "pass_id": counted_for[day], "pass_name": names[counted_for[day]]}
+            for day in sorted(ski_days.assignment.elsewhere.get(pass_id, ()), reverse=True)
+        ],
+    }
+
+
+@router.get("/ticket-days", response=TicketDaysOut)
+def ticket_days(request, season: str = ""):
+    """The days with an area that no pass covers, newest first; without ``season`` all time.
+
+    ``totals`` adds up the known tickets, one amount per currency; ``days_without_area`` counts the dates whose
+    activities have no ski area at all.
+    """
+    bounds = request.scope.season(season) if season else None
+    first, last = (bounds[0].date(), bounds[1].date()) if bounds else (date.min, date.max)
+    passes = _user_passes(request)
+    ski_days = SkiDays(request, passes, over_passes=False)
+    price_of = ticket_prices(request.user, list(ski_days.names))
+    days, totals, unpriced = [], defaultdict(Decimal), 0
+    for day, areas in sorted(ski_days.assignment.uncovered.items(), reverse=True):
+        if not first <= day <= last:
+            continue
+        found = day_ticket(areas, day, price_of)
+        if found.ticket is None:
+            unpriced += 1
+        else:
+            totals[str(found.ticket.currency)] += found.ticket.amount
+        days.append(ski_days.row(day, areas, found))
+    return {
+        "days": days,
+        "totals": [{"amount": totals[code], "currency": code} for code in sorted(totals)],
+        "unpriced_days": unpriced,
+        "days_without_area": sum(first <= day <= last for day in ski_days.without_area),
+    }

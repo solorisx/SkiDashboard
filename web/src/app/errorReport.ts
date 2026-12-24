@@ -33,6 +33,8 @@ const PATTERNS: Record<string, Report["route"]> = {
   "areas/:id/pistes/:line": "/areas/:id/pistes/:line",
   next: "/next",
   passes: "/passes",
+  "passes/without": "/passes/without",
+  "passes/:id": "/passes/:id",
   more: "/more",
 };
 

@@ -1,4 +1,4 @@
-import type { Money, SeasonPass } from "../api/passes";
+import type { Money, PassDetail, SeasonPass, TicketDay, TicketDays } from "../api/passes";
 
 export const chf = (amount: string): Money => ({ amount, currency: "CHF" });
 
@@ -29,4 +29,32 @@ export function seasonPass({ verdict, ...change }: Change = {}): SeasonPass {
       ...verdict,
     },
   };
+}
+
+export function ticketDay(change: Partial<TicketDay> = {}): TicketDay {
+  return {
+    date: "2026-02-14",
+    areas: [{ id: 1, name: "Fictive Alps" }],
+    day_ids: [11],
+    ticket: chf("67.00"),
+    other_ticket: null,
+    source: "listed",
+    ...change,
+  };
+}
+
+export const ticketDays = (change: Partial<TicketDays> = {}): TicketDays => ({
+  days: [],
+  totals: [],
+  unpriced_days: 0,
+  days_without_area: 0,
+  ...change,
+});
+
+export function passDay(change: Partial<PassDetail["days"][number]> = {}): PassDetail["days"][number] {
+  return { ...ticketDay(change), pays_off: false, ...change };
+}
+
+export function passDetail({ days, other_days, ...change }: Change & Partial<Pick<PassDetail, "days" | "other_days">> = {}): PassDetail {
+  return { ...seasonPass(change), days: days ?? [passDay()], other_days: other_days ?? [] };
 }

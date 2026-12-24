@@ -1,28 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 
 import { meQuery } from "../api/me";
-import { type Money, passesQuery, type SeasonPass } from "../api/passes";
+import { type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQuery } from "../api/passes";
 import { TICKET } from "../app/Nav";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber } from "../format";
-import { t, tn } from "../messages";
+import { t, tn } from "../messages/passes";
 
 /** "CHF 1 206", "CHF 54.44". The text of the API, never calculated with; a minus sign is left to the sentence. */
-function money({ amount, currency }: Money) {
+export function money({ amount, currency }: Money) {
   const value = amount.replace(/^-/, "");
   return `${currency}\u00a0${formatNumber(value, /\.0*$|^\d+$/.test(value) ? 0 : 2)}`;
 }
 
-const isZero = ({ amount }: Money) => /^-?0*(\.0*)?$/.test(amount);
+export const isZero = ({ amount }: Money) => /^-?0*(\.0*)?$/.test(amount);
 
 /** With tickets missing, a sum of them is only a lower bound. */
 const sum = (value: Money, atLeast: boolean) => (atLeast ? t("passes.atLeast", { amount: money(value) }) : money(value));
 
-const fullDate = (date: string) => formatDate(date, "UTC");
+export const fullDate = (date: string) => formatDate(date, "UTC");
 
 /** Without the year, unless the pass is long enough for a day of it to come twice. */
-function dayIn({ valid_from, valid_until }: SeasonPass, date: string) {
+export function dayIn({ valid_from, valid_until }: SeasonPass, date: string) {
   const aYearLater = `${String(Number(valid_from.slice(0, 4)) + 1).padStart(4, "0")}${valid_from.slice(4)}`;
   return valid_until < aYearLater ? fullDate(date).replace(/ \d+$/, "") : fullDate(date);
 }
@@ -33,13 +34,13 @@ function season({ valid_from, valid_until }: SeasonPass) {
   return from === until ? from : `${from}/${until.slice(2)}`;
 }
 
-function today(timeZone: string) {
+export function today(timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   return parts.format(new Date());
 }
 
 /** The state says it where it can; only paid off and unpriced passes can be either. */
-function hasEnded({ verdict, valid_until }: SeasonPass, now: string) {
+export function hasEnded({ verdict, valid_until }: SeasonPass, now: string) {
   if (verdict.state === "not_paid_off") return true;
   return (verdict.state === "paid_off" || verdict.state === "unpriced") && valid_until < now;
 }
@@ -50,7 +51,7 @@ function paidOff(pass: SeasonPass) {
   return at_latest ? t("passes.paidOffBy", { date }) : t("passes.paidOff", { date, day: formatNumber(paid_off_day) });
 }
 
-function missing({ verdict }: SeasonPass, ended: boolean) {
+export function missing({ verdict }: SeasonPass, ended: boolean) {
   const amount = money(verdict.break_even_ticket!);
   return tn(ended ? "passes.paidIf" : "passes.paysIf", verdict.unpriced_days, { amount });
 }
@@ -62,7 +63,7 @@ function noDays({ verdict }: SeasonPass, ended: boolean) {
 }
 
 /** What a pass that ended came to, in one line. */
-function result(pass: SeasonPass) {
+export function result(pass: SeasonPass) {
   const { state, days, saving } = pass.verdict;
   if (state === "paid_off") return paidOff(pass);
   if (state === "unpriced") return missing(pass, true);
@@ -70,7 +71,7 @@ function result(pass: SeasonPass) {
 }
 
 /** The large line of a current card. */
-function headline(pass: SeasonPass) {
+export function headline(pass: SeasonPass) {
   const { state, more_days, cost_per_day } = pass.verdict;
   switch (state) {
     case "paid_off":
@@ -88,7 +89,7 @@ function headline(pass: SeasonPass) {
 }
 
 /** "18 days · CHF 54.44 a day · CHF 226 saved" */
-function figures({ verdict }: SeasonPass) {
+export function figures({ verdict }: SeasonPass) {
   const { state, days, cost_per_day, saving, unpriced_days } = verdict;
   if (!days) return "";
   const parts = [tn("passes.days", days, { count: formatNumber(days) })];
@@ -104,14 +105,14 @@ function figures({ verdict }: SeasonPass) {
  * The day tickets against the price: filled as far as they reach, with a mark at the price. The widths are a picture;
  * the amounts under it are the API's.
  */
-function Bar({ price, tickets, atLeast }: { price: Money; tickets: Money; atLeast: boolean }) {
+export function Bar({ price, tickets, atLeast }: { price: Money; tickets: Money; atLeast: boolean }) {
   const scale = Math.max(Number(price.amount), Number(tickets.amount));
   const width = (value: Money) => `${(Number(value.amount) / scale) * 100}%`;
   return (
     <div className="pt-3">
       <div aria-hidden="true" data-bar className="relative h-4 rounded-full border border-text-faint">
         <span data-fill className="absolute inset-y-0 left-0 rounded-full bg-text-primary" style={{ width: width(tickets) }} />
-        <span data-mark className="absolute -inset-y-1 w-1 -translate-x-full rounded-full bg-link" style={{ left: width(price) }} />
+        <span data-mark className="absolute -inset-y-1 w-1 -translate-x-full rounded-full bg-link ring-2 ring-bg-card" style={{ left: width(price) }} />
       </div>
       <p className="flex flex-wrap justify-between gap-x-3 pt-2 text-xs text-text-muted">
         <span>{t("passes.tickets", { amount: sum(tickets, atLeast) })}</span>
@@ -121,28 +122,113 @@ function Bar({ price, tickets, atLeast }: { price: Money; tickets: Money; atLeas
   );
 }
 
-const name = (pass: SeasonPass) => pass.name || t("next.aPass");
+export const name = (pass: SeasonPass) => pass.name || t("next.aPass");
 
-function Card({ pass }: { pass: SeasonPass }) {
-  const { state, tickets, unpriced_days, days_on_other_pass } = pass.verdict;
-  const bar = (state === "paid_off" || state === "open") && tickets !== null && !isZero(pass.price);
-  const dates = t("passes.dates", { from: fullDate(pass.valid_from), until: fullDate(pass.valid_until) });
+/** Says that a tap leads on. */
+export function Chevron() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-2 text-link" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m9 5 7 7-7 7" />
+    </svg>
+  );
+}
+
+/** A pass whose card can show the tickets against the price. */
+const hasBar = ({ price, verdict }: SeasonPass) =>
+  ["paid_off", "open", "not_paid_off"].includes(verdict.state) && verdict.tickets !== null && !isZero(price);
+
+/** The large line, the bar and the figures. An ended pass speaks of the past. */
+export function Verdict({ pass, ended }: { pass: SeasonPass; ended: boolean }) {
+  const { state, tickets, unpriced_days } = pass.verdict;
   const counted = figures(pass);
   return (
-    <section data-card className="mt-3 rounded-xl border border-border bg-bg-card px-4 py-3">
-      <h2 className="text-lg leading-tight font-bold">{name(pass)}</h2>
-      {/* Without a bar the price stands here */}
-      <p className="text-xs text-text-muted">{bar ? dates : `${dates} · ${t("passes.price", { amount: money(pass.price) })}`}</p>
-      <p data-verdict className="pt-2 text-2xl leading-tight font-extrabold tracking-tight">
-        {headline(pass)}
+    <>
+      <p data-verdict className="pt-2 text-[length:max(1rem,min(1.5rem,8vw))] leading-tight font-extrabold tracking-tight text-balance">
+        {ended ? result(pass) : headline(pass)}
       </p>
-      {state === "unpriced" && <p className="pt-1 text-sm font-semibold">{missing(pass, false)}</p>}
-      {bar && <Bar price={pass.price} tickets={tickets} atLeast={unpriced_days > 0} />}
+      {state === "unpriced" && !ended && <p className="pt-1 text-sm font-semibold">{missing(pass, false)}</p>}
+      {hasBar(pass) && <Bar price={pass.price} tickets={tickets!} atLeast={unpriced_days > 0} />}
       {counted && <p className="pt-2 text-sm text-text-secondary tabular-nums">{counted}</p>}
+    </>
+  );
+}
+
+export const datesOf = (pass: SeasonPass) =>
+  t("passes.dates", { from: fullDate(pass.valid_from), until: fullDate(pass.valid_until) });
+
+/** The whole card is the link; its name is what a screen reader hears. */
+export const card = "relative mt-3 block rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-3";
+const stretched =
+  "after:absolute after:inset-0 after:rounded-xl focus-visible:outline-hidden focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-link";
+
+function PassLink({ pass }: { pass: SeasonPass }) {
+  return (
+    <Link to={`/passes/${pass.id}`} className={stretched}>
+      {name(pass)}
+    </Link>
+  );
+}
+
+function Card({ pass }: { pass: SeasonPass }) {
+  const { days_on_other_pass } = pass.verdict;
+  return (
+    <section data-card className={card}>
+      <h2 className="flex items-start justify-between gap-3 text-lg leading-tight font-bold">
+        <span className="min-w-0">
+          <PassLink pass={pass} />
+        </span>
+        <Chevron />
+      </h2>
+      {/* Without a bar the price stands here */}
+      <p className="text-xs text-text-muted">
+        {hasBar(pass) ? datesOf(pass) : `${datesOf(pass)} · ${t("passes.price", { amount: money(pass.price) })}`}
+      </p>
+      <Verdict pass={pass} ended={false} />
       {days_on_other_pass > 0 && (
         <p className="pt-1 text-sm text-text-muted">{tn("passes.elsewhere", days_on_other_pass, { count: formatNumber(days_on_other_pass) })}</p>
       )}
     </section>
+  );
+}
+
+/** "CHF 268 and EUR 60"; currencies are never added up. */
+export const totalsText = (totals: Money[]) => totals.map(money).join(t("passes.and"));
+
+export const missingText = (count: number) => tn("passes.missing", count, { count: formatNumber(count) });
+
+/** "4 days, CHF 268 in day tickets"; with prices missing a sum is a lower bound. */
+function withoutText({ days, totals, unpriced_days }: TicketDays) {
+  const parts = [tn("passes.days", days.length, { count: formatNumber(days.length) })];
+  if (totals.length) {
+    const amount = totalsText(totals);
+    parts.push(unpriced_days ? t("passes.atLeast", { amount }) : t("passes.inTickets", { amount }));
+  }
+  if (unpriced_days) parts.push(missingText(unpriced_days));
+  return parts.join(", ");
+}
+
+/** The days of this season that cost a ticket; nothing when there is none. */
+function Without({ season: label }: { season: string }) {
+  const without = useQuery(ticketDaysQuery(label));
+  if (!without.data) {
+    return without.isError ? (
+      <p className="flex flex-wrap items-center gap-x-3 pt-3 text-sm text-text-muted">
+        {t("passes.withoutFailed")}
+        <button type="button" className={link} onClick={() => void without.refetch()}>
+          {t("app.retry")}
+        </button>
+      </p>
+    ) : null;
+  }
+  if (!without.data.days.length) return null;
+  return (
+    <Link to="/passes/without" data-without className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
+      {/* The sign goes below where large text leaves too little room beside the words */}
+      <span className="flex flex-wrap items-center justify-between gap-x-3">
+        <span className="min-w-0 flex-1 basis-40 font-semibold">{t("passes.without", { what: withoutText(without.data) })}</span>
+        <Chevron />
+      </span>
+    </Link>
   );
 }
 
@@ -152,9 +238,11 @@ function Earlier({ passes }: { passes: SeasonPass[] }) {
       <h2 className="pt-5 pb-1.5 font-semibold text-text-secondary">{t("passes.earlier")}</h2>
       <ul data-earlier className="rounded-xl border border-border bg-bg-card">
         {passes.map((pass) => (
-          <li key={pass.id} className="border-b border-border px-4 py-2 last:border-0">
+          <li key={pass.id} className="relative border-b border-border px-4 py-2 last:border-0">
             <p className="flex flex-wrap justify-between gap-x-3">
-              <span className="min-w-0 leading-tight font-bold">{name(pass)}</span>
+              <span className="min-w-0 leading-tight font-bold">
+                <PassLink pass={pass} />
+              </span>
               <span className="text-sm text-text-muted tabular-nums">{season(pass)}</span>
             </p>
             <p className="text-sm text-text-secondary">{result(pass)}</p>
@@ -165,7 +253,7 @@ function Earlier({ passes }: { passes: SeasonPass[] }) {
   );
 }
 
-function Note({ children }: { children: ReactNode }) {
+export function Note({ children }: { children: ReactNode }) {
   return (
     <div data-note className="mt-3 flex flex-wrap gap-3 rounded-xl border border-border bg-bg-card p-4">
       <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 shrink-0 fill-none stroke-current stroke-2 text-text-muted" strokeLinecap="round" strokeLinejoin="round">
@@ -177,15 +265,18 @@ function Note({ children }: { children: ReactNode }) {
   );
 }
 
-function Passes({ passes, timeZone }: { passes: SeasonPass[]; timeZone: string }) {
+function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[]; timeZone: string; current: string }) {
   if (!passes.length) {
     return (
-      <Note>
-        <p className="pb-3">{t("passes.empty")}</p>
-        <a className={`${action} py-2`} href="/cost/">
-          {t("passes.change")}
-        </a>
-      </Note>
+      <>
+        <Note>
+          <p className="pb-3">{t("passes.empty")}</p>
+          <a className={`${action} py-2`} href="/cost/">
+            {t("passes.change")}
+          </a>
+        </Note>
+        <Without season={thisSeason} />
+      </>
     );
   }
   const now = today(timeZone);
@@ -201,6 +292,7 @@ function Passes({ passes, timeZone }: { passes: SeasonPass[]; timeZone: string }
           <p>{t("passes.noCurrent")}</p>
         </Note>
       )}
+      <Without season={thisSeason} />
       {earlier.length > 0 && <Earlier passes={earlier} />}
       <a className={`${link} mt-4`} href="/cost/">
         {t("passes.change")}
@@ -212,15 +304,15 @@ function Passes({ passes, timeZone }: { passes: SeasonPass[]; timeZone: string }
 export function PassesPage() {
   const passes = useQuery(passesQuery);
   // Loaded before any screen shows
-  const timeZone = useQuery(meQuery).data?.time_zone;
+  const me = useQuery(meQuery).data;
   return (
     <Page>
       <Heading title={t("passes.title")} className="text-2xl font-bold">
         {t("passes.title")}
       </Heading>
       <p className="text-sm text-text-muted">{t("passes.intro")}</p>
-      {passes.data && timeZone ? (
-        <Passes passes={passes.data} timeZone={timeZone} />
+      {passes.data && me ? (
+        <Passes passes={passes.data} timeZone={me.time_zone} current={me.current_season} />
       ) : passes.isError ? (
         <Failed error={passes.error} retry={() => void passes.refetch()} />
       ) : (

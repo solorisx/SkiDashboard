@@ -62,6 +62,7 @@ const day = (change: Partial<Day> = {}): Day => ({
   runs: [{ started_at: "2026-01-10T08:05:00Z", lifts: [lift("Sunny Chair")], pistes: [piste("Old Run")] }],
   badges: [],
   season_pass: null,
+  season_pass_id: null,
   corrected: false,
   strava_url: null,
   uncovered_start: null,
@@ -118,6 +119,7 @@ const busy = day({
   badges: [{ name: "First Gondola", rarity: "gold" }],
   area_lifts: { ridden: 4, total: 5, new: 2 },
   season_pass: "Fictive Pass",
+  season_pass_id: 1,
   corrected: true,
 });
 
