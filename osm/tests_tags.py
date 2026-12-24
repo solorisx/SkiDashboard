@@ -89,7 +89,7 @@ class PisteLabelTests(TestCase):
                 self.assertEqual(self.label(name=empty, ref=empty), (None, None))
 
     def test_the_name_of_a_street_is_not_used(self):
-        streets = ["unclassified", "residential", "living_street", "pedestrian", "service", "road"]
+        streets = ["unclassified", "residential", "living_street", "pedestrian", "road"]
         for kind in ("motorway", "trunk", "primary", "secondary", "tertiary"):
             streets += [kind, f"{kind}_link"]
         for highway in streets:
@@ -100,15 +100,15 @@ class PisteLabelTests(TestCase):
                 )
 
     def test_the_name_of_a_track_or_path_stays(self):
-        for highway in ("track", "path", "footway", "cycleway", "steps", "bridleway"):
+        for highway in ("service", "track", "path", "footway", "cycleway", "steps", "bridleway"):
             with self.subTest(highway=highway):
                 self.assertEqual(self.label(highway=highway, name="Easy Mile"), ("Easy Mile", None))
 
     def test_a_name_that_is_a_number_is_also_the_number(self):
         for name in ("12", "12a", "12 B", " 7 "):
             with self.subTest(name=name):
-                self.assertEqual(self.label(name=name), (name, name))
-                self.assertEqual(self.label(piste__name=name), (name, name))
+                self.assertEqual(self.label(name=name), (name.strip(), name.strip()))
+                self.assertEqual(self.label(piste__name=name), (name.strip(), name.strip()))
         self.assertEqual(self.label(name="12", piste__ref="8"), ("12", "8"))
         self.assertEqual(self.label(name="12", ref="8"), ("12", "8"))
 
