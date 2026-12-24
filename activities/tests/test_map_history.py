@@ -395,9 +395,9 @@ class PisteTests(HistoryTestCase):
 
     def test_a_short_piste_is_only_taken_for_drawn_again_close_by(self):
         for length, offset, expected in (
-            (200, 30, ["Beside"]),
-            (110, 30, ["Beside", "Gone"]),
-            (110, 10, ["Beside"]),
+            (132, 30, ["Beside"]),
+            (128, 30, ["Beside", "Gone"]),
+            (128, 10, ["Beside"]),
         ):
             with self.subTest(length=length, offset=offset):
                 PisteRide.objects.all().delete()

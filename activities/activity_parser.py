@@ -72,7 +72,7 @@ LIFT_GRAPH_FORMAT = 4
 REDRAWN_PISTE_METERS = 15
 NEWER_PISTE_METERS = 40
 # A shorter gone piste may be another run that near a newer one: only the nearer distance counts for it
-NEWER_PISTE_MIN_LENGTH = 150
+NEWER_PISTE_MIN_LENGTH = 130
 REDRAWN_PISTE_SHARE = 0.6
 
 # A run follows a piste way if its points near the way span more than this share of the way's length
@@ -88,6 +88,9 @@ EDGE_LIFT_METERS = 50
 # The guessed first lift: upper ends this much farther from the run than the nearest one's can be meant just as well,
 # as a recording is often started a few steps away from where the lift was left
 RIVAL_LIFT_METERS = 100
+# Upper ends whose distances from the run differ by no more than this are equally near: they are one station, or beside
+# each other
+EQUALLY_NEAR_METERS = 5
 # A rival this many times as long as the nearest is taken: it is the way up from below, the other an upper section or
 # a side lift
 LONGER_LIFT_FACTOR = 1.5
@@ -437,6 +440,11 @@ def _pick_lift(
     return min(zip(scores, candidates), key=lambda scored: (round(scored[0], 3), scored[1][0].id))[1]
 
 
+def _recording_order(activity: Activity) -> Tuple[datetime, timedelta, int]:
+    """The order of a day's recordings, whatever order they are imported in. The id only tells duplicates apart."""
+    return activity.start_time, activity.total_elapsed_time, activity.pk
+
+
 def _lift_lines(candidates: List[Tuple[Aerialway, Station, Station]]) -> List[List[Point]]:
     """
     The positions along each candidate's line, as lon/lat points.
@@ -489,7 +497,7 @@ class ActivityParser:
         self._absent_lifts: frozenset = frozenset()
         self._gone_limit: Optional[datetime] = None
         self._gone_pistes_expired_before: Optional[datetime] = None
-        # Other recordings of the day that lost a ride to the parsed one, see _drop_guessed_ride
+        # Other recordings of the day whose rides the parsed one changed, see _drop_rides_of_other_recordings
         self._changed_days: List[Activity] = []
         # Lines of lifts by id, for the fit of a climb: loaded once per day
         self._cached_lines: Dict[int, List[Point]] = {}
@@ -1783,43 +1791,55 @@ class ActivityParser:
         lifts = self._lifts_ending_near(lap.start_position, top=True)
         if _metres_between(first_sample, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
             return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream))
-        lift = self._guess_first_lift(activity_instance, lifts)
+        lift = self._guess_first_lift(lifts, self._has_earlier_recording(activity_instance))
         return [(lift, True)] if lift else []
 
     def _guess_first_lift(
-        self, activity_instance: Activity, lifts: List[Tuple[float, Aerialway, Station, Station]]
+        self, lifts: List[Tuple[float, Aerialway, Station, Station]], later_recording: bool
     ) -> Optional[Aerialway]:
         """
         Which of the lifts from ``_lifts_ending_near`` was taken, if nothing of the ride is recorded.
 
-        The nearest one, or a much longer one that ends about as near. Of twins the one that was in the map first.
-        In a later recording of a day the nearest one: the skier is up there already, not coming from the valley.
+        The nearest one, or a much longer one that ends about as near. Of equally near ones the longest counts as the
+        nearest. Of twins the one that was in the map first. In a later recording of a day the nearest one: the skier is
+        up there already, not coming from the valley.
         Beginners' lifts are never guessed.
         """
         lifts = [entry for entry in lifts if entry[1].aerialway not in LiftFilterConfig.DEFAULT_EXCLUDED_LIFT_TYPES]
         if not lifts:
             return None
         rivals = [entry for entry in lifts if entry[0] <= lifts[0][0] + RIVAL_LIFT_METERS]
-        if len(rivals) == 1 or self._has_earlier_recording(activity_instance):
+        if len(rivals) == 1:
             return lifts[0][1]
 
         lines = _lift_lines([(lift, end, other) for _, lift, end, other in rivals])
         lengths = [line_length_m(LineString([point.coords for point in points])) for points in lines]
+        equally_near = [i for i, entry in enumerate(rivals) if entry[0] <= rivals[0][0] + EQUALLY_NEAR_METERS]
+        nearest = max(equally_near, key=lambda i: lengths[i])
+        if later_recording:
+            return rivals[nearest][1]
         chosen = max(range(len(rivals)), key=lambda i: lengths[i])
-        if lengths[chosen] < LONGER_LIFT_FACTOR * lengths[0]:
-            chosen = 0
+        if lengths[chosen] < LONGER_LIFT_FACTOR * lengths[nearest]:
+            chosen = nearest
         bottom = rivals[chosen][3].node.geom
         twins = [
-            entry
+            (entry, length)
             for entry, length in zip(rivals, lengths)
             if abs(length - lengths[chosen]) <= TWIN_LENGTH_SHARE * lengths[chosen]
             and _metres_between(entry[3].node.geom, bottom) <= TWIN_BOTTOM_METERS
         ]
-        # The rivals are sorted by distance, which decides between lifts stored on one day
-        return min(twins, key=lambda entry: entry[1].created_on.date())[1]
+        # Stored on one day: the nearer one, of equally near ones the longer one
+        return min(
+            twins,
+            key=lambda twin: (
+                twin[0][1].created_on.date(),
+                max(0, twin[0][0] - rivals[0][0] - EQUALLY_NEAR_METERS),
+                -twin[1],
+            ),
+        )[0][1]
 
     def _has_earlier_recording(self, activity_instance: Activity) -> bool:
-        """Whether the user's day has a recording that began before this one."""
+        """Whether the user's day has a recording that comes before this one, see _recording_order."""
         began = activity_instance.start_time
         others = (
             Activity.objects.filter(
@@ -1827,10 +1847,11 @@ class ActivityParser:
             )
             .exclude(pk=activity_instance.pk)
             .select_related("user__userprofile")
-            .only("start_time", "timezone", "user", "user__userprofile__timezone")
+            .only("start_time", "total_elapsed_time", "timezone", "user", "user__userprofile__timezone")
         )
         day = local_date(activity_instance)
-        return any(local_date(other) == day for other in others if other.start_time < began)
+        order = _recording_order(activity_instance)
+        return any(local_date(other) == day for other in others if _recording_order(other) < order)
 
     def _lift_at_end(self, activity_streams: Dict[str, Any], lap: Lap) -> List[Tuple[Aerialway, bool]]:
         """The lift that starts at the end of the last run and that the samples after it follow, if any."""
@@ -1892,17 +1913,14 @@ class ActivityParser:
 
         The earlier recording holds it after its last run, the later one as the ride it starts on. It stays on the
         earlier one, which recorded the way up if the later one only guessed it. Else whichever of the two is parsed
-        second leaves it out. So the order of the imports and parsing one of them again do not matter.
+        second leaves it out. So the order of the imports and parsing one of them again do not matter. A later recording
+        that was parsed before this one existed also guessed its first lift as if it were the day's first one.
         """
         laps = list(activity_instance.laps.order_by("lap_index"))
-        if not laps:
-            return
         began = activity_instance.start_time
         ended = began + activity_instance.total_elapsed_time
-        first_ride = LiftRide.objects.filter(lap=laps[0], timestamp=began).order_by("id").first()
-        last_ride = self._ride_after_last_run(laps[-1])
-        if not first_ride and not last_ride:
-            return
+        first_ride = LiftRide.objects.filter(lap=laps[0], timestamp=began).order_by("id").first() if laps else None
+        last_ride = self._ride_after_last_run(laps[-1]) if laps else None
         first_point, last_point = (
             Point(lon, lat, srid=4326) for lat, lon in (activity_streams["latlng"].data[i] for i in (0, -1))
         )
@@ -1940,6 +1958,44 @@ class ActivityParser:
                     if not (guessed and self._drop_guessed_ride(other, held)):
                         last_ride.delete()
                         last_ride = None
+            if _recording_order(other) > _recording_order(activity_instance):
+                self._guess_again(other, other.first_point)
+
+    def _guess_again(self, other: Activity, first_point: Point) -> None:
+        """
+        Guess the first lift of a later recording of the day anew, now that an earlier one is there.
+
+        Only a ride that is the guess of a day's first recording is changed, to the one of a later recording.
+        """
+        lap = other.laps.order_by("lap_index").first()
+        if not lap or _metres_between(first_point, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
+            return
+        ride = LiftRide.objects.filter(lap=lap, timestamp=other.start_time).order_by("id").first()
+        if not ride:
+            return
+        lifts = self._lifts_ending_near(lap.start_position, top=True)
+        as_first = self._guess_first_lift(lifts, later_recording=False)
+        if not as_first or self.apply_exceptions(as_first).pk != ride.aerialway_id:
+            return
+        as_later = self.apply_exceptions(self._guess_first_lift(lifts, later_recording=True))
+        if as_later.pk == ride.aerialway_id:
+            return
+        day = self._lock_uncorrected_day(other)
+        if day is None:
+            return
+        ride.aerialway = as_later
+        ride.save(update_fields=["aerialway"])
+        self._changed_days.append(day)
+
+    @staticmethod
+    def _lock_uncorrected_day(activity: Activity) -> Optional[Activity]:
+        """Another recording of the day to change, None if it was corrected by hand or something else is changing it."""
+        # Not waiting for the lock: two parses of the day's recordings could wait for each other
+        return (
+            Activity.objects.select_for_update(skip_locked=True, no_key=True)
+            .filter(pk=activity.pk, manually_modified=False)
+            .first()
+        )
 
     def _drop_guessed_ride(self, other: Activity, ride: LiftRide) -> bool:
         """
@@ -1947,19 +2003,14 @@ class ActivityParser:
 
         False, with nothing changed, for a day that was corrected by hand or that something else is changing.
         """
-        # Not waiting for the lock: two parses of the day's recordings could wait for each other
-        day = (
-            Activity.objects.select_for_update(skip_locked=True, no_key=True)
-            .filter(pk=other.pk, manually_modified=False)
-            .first()
-        )
+        day = self._lock_uncorrected_day(other)
         if day is None or not LiftRide.objects.filter(pk=ride.pk).delete()[0]:
             return False
         self._changed_days.append(day)
         return True
 
     def _finish_changed_days(self, activity_instance: Activity) -> None:
-        """Bring the lift count and badges of the days that lost a ride up to date."""
+        """Bring the lift count and badges of the days whose rides changed up to date."""
         for day in self._changed_days:
             day.user = activity_instance.user
             day.version += 1

@@ -53,6 +53,7 @@ class ClientErrorIn(Schema):
         "/import",
         "/more",
         "/feedback",
+        "/settings",
         "*",
     ]
     # No "/": the name cannot leave the asset folder
