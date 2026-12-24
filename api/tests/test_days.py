@@ -184,9 +184,43 @@ class ParsedDays(DaysTestCase):
         legs += [tracks.pause(), tracks.run("Echo Run"), tracks.pause()]
         tracks.DAYS["chain"] = legs
         self.addCleanup(tracks.DAYS.pop, "chain")
-        data = self.day(self.ride(on(2026, 1, 15), "chain"))
+        activity = self.ride(on(2026, 1, 15), "chain")
+        data = self.day(activity)
         lifts = [(x["name"], x["recorded"]) for run in data["runs"] for x in run["lifts"]]
-        self.assertEqual(lifts, [("Bravo East", False), ("Echo Chair", False)])
+        self.assertEqual(lifts, [("Bravo East", False), ("Bravo East", False), ("Echo Chair", False)])
+
+        # The first one brought the skier to the first run: of the twins that end there, the one with the lower id
+        east = Aerialway.objects.get(name="Bravo East")
+        self.assertLess(east.pk, Aerialway.objects.get(name="Bravo West").pk)
+        first = {"lift_id": east.pk, "name": "Bravo East", "type": "chair_lift", "recorded": False}
+        self.assertEqual(data["runs"][0]["lifts"], [{**first, "is_new_ever": True, "is_new_season": True}])
+        self.assertEqual(data["runs"][0]["started_at"], data["started_at"])
+        ride = LiftRide.objects.filter(lap__activity=activity).order_by("timestamp").first()
+        self.assertEqual(ride.timestamp, activity.start_time)
+        # Nothing is added to the day for it
+        self.assertEqual(data["distance"], sum(Lap.objects.values_list("total_distance", flat=True)))
+        length = datetime.fromisoformat(data["ended_at"]) - datetime.fromisoformat(data["started_at"])
+        self.assertEqual(length, activity.total_elapsed_time)
+
+    def test_lifts_before_the_first_and_after_the_last_run(self):
+        down = tracks.run("Alpha Upper"), tracks.run("Alpha Valley")
+        legs = [tracks.pause(), *down, tracks.pause(), tracks.lift("Alpha Gondola"), tracks.pause()]
+        tracks.DAYS["edges"] = legs
+        self.addCleanup(tracks.DAYS.pop, "edges")
+        activity = self.ride(on(2026, 1, 15), "edges")
+
+        data = self.day(activity)
+
+        pistes = ["Alpha Upper", "Alpha Valley"]
+        self.assertEqual(summary(data), [(["Alpha Gondola"], pistes), (["Alpha Gondola"], [])])
+        self.assertEqual([x["recorded"] for run in data["runs"] for x in run["lifts"]], [False, True])
+        self.assertEqual(flags(data), [([True], [True, True]), ([False], [])])
+        self.assertEqual((data["lift_rides"], data["new"]["lifts"]), (2, 1))
+        self.assertEqual(data["runs"][0]["started_at"], data["started_at"])
+        self.assertGreater(data["runs"][1]["started_at"], data["runs"][0]["started_at"])
+        lap = Lap.objects.get(activity=activity)
+        self.assertEqual(datetime.fromisoformat(data["runs"][1]["started_at"]), lap.end_time)
+        self.assertEqual(data["distance"], lap.total_distance)
 
     def test_excluded_lift_type(self):
         UserProfile.objects.filter(user=self.user).update(excluded_lift_types=["chair_lift"])
