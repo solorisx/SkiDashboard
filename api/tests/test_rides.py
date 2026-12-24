@@ -326,6 +326,58 @@ class Writing(RideTestCase):
         self.assertIn("COMPLETENESS_100", badges)
 
 
+class AfterTheLastRun(RideTestCase):
+    """The second run ends at 00:35:17 UTC, 09:35:17 there, and the lift back up is taken from its end."""
+
+    def setUp(self):
+        super().setUp()
+        self.end = utc(15, 0, 35, 17)
+        Lap.objects.filter(pk=self.laps[1].pk).update(end_time=self.end)
+        Activity.objects.filter(pk=self.activity.pk).update(total_elapsed_time=timedelta(hours=2))
+        self.last = self.lift_ride(self.laps[1], self.end, self.other_lift)
+
+    def stored(self):
+        return LiftRide.objects.get(pk=self.last.pk)
+
+    def day_runs(self):
+        return [[lift["lift_id"] for lift in run["lifts"]] for run in self.get("")["runs"]]
+
+    def test_it_is_not_where_a_lift_is_added(self):
+        run = self.get()["runs"][1]
+        self.assertEqual(run["add_at"], run["from"])
+
+    def test_the_same_minute_keeps_the_seconds(self):
+        for change in ({"time": "09:35"}, {"time": "09:35", "lift_id": self.lift.pk}):
+            with self.subTest(change=change):
+                self.assertEqual(self.change(self.last, **change).status_code, 200)
+                self.assertEqual(self.stored().timestamp, self.end)
+        self.assertEqual(self.day_runs(), [[self.lift.pk], [self.lift.pk]])
+
+    def test_the_old_page_saving_it_unchanged_keeps_the_seconds(self):
+        body = {"aerialway": self.other_lift.pk, "lap": self.laps[1].pk, "timestamp": "09:35", "uphill": True}
+        response = self.client.patch(f"/api/lift-ride/{self.last.pk}/", json.dumps(body), "application/json")
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(self.stored().timestamp, self.end)
+
+    def test_another_time_after_the_run_is_taken(self):
+        self.assertEqual(self.change(self.last, time="09:50").status_code, 200)
+        self.assertEqual(self.stored().timestamp, utc(15, 0, 50))
+
+    def test_remove_and_add_again(self):
+        self.assertEqual(self.remove(self.last).status_code, 200)
+        self.assertFalse(LiftRide.objects.filter(pk=self.last.pk).exists())
+
+        response = self.add(time="09:35:17")
+
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(LiftRide.objects.get(pk=response.json()["ride_id"]).timestamp, self.end)
+        self.assertEqual(self.day_runs(), [[self.lift.pk], [self.other_lift.pk]])
+
+    def test_only_the_last_run_reaches_to_the_end_of_the_recording(self):
+        self.assert_error(self.add(run_id=self.laps[0].pk, time="09:20"), 422, "outside_run")
+
+
 class Times(RideTestCase):
     def test_places_far_from_utc(self):
         cases = (

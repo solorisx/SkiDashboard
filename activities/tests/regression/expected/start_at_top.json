@@ -5,7 +5,12 @@
       "index": 1,
       "start": 0,
       "end": 128,
-      "lift_rides": [],
+      "lift_rides": [
+        {
+          "name": "Alpha Gondola",
+          "uphill": true
+        }
+      ],
       "piste_rides": [
         "Alpha Upper",
         "Alpha Valley"

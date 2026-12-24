@@ -104,8 +104,10 @@ def _rides(request, activity):
             {**lift, "at": lift["started_at"], "corrected": lift["ride_id"] in corrected} for lift in ride["lifts"]
         ]
         add_at = start
-        if lifts:
-            after = lifts[-1]["at"] + timedelta(minutes=minutes[lifts[-1]["lift_id"]] or 1)
+        # A lift is added before the run: rides after it, at the end of the day, do not count here
+        before = [lift for lift in lifts if lift["at"] < ride_edits.lap_end(lap)]
+        if before:
+            after = before[-1]["at"] + timedelta(minutes=minutes[before[-1]["lift_id"]] or 1)
             add_at = max(start, min(after, lap.start_time))
         runs.append(
             {
