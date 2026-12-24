@@ -1,0 +1,311 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type DragEvent, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+
+import { ApiError } from "../api/client";
+import { type ImportRow, importsQuery, type Imports } from "../api/imports";
+import { meQuery } from "../api/me";
+import { action, Failed, Heading, Loading, Page } from "../app/ui";
+import { formatDate, formatNumber, formatTime } from "../format";
+import { t, tn } from "../messages/import";
+import { FileRows, type Row, Sign } from "./FileRows";
+import { add, forget, type Item, type Problem, remove, sendAgain, sendRest, useSending, watch } from "./send";
+import { WatchHelp } from "./WatchHelp";
+
+/** The heading of the list. */
+const FILES = "import-files";
+const LATE_MS = 10 * 60_000;
+/** The server lists no more; a file missing from a full list may only be further down. */
+const LISTED = 50;
+
+const PROBLEMS: Record<Problem, Parameters<typeof t>[0]> = {
+  wrong_format: "import.wrongFile",
+  wrong_type: "import.wrongFile",
+  zip: "import.zip",
+  no_track: "import.noTrack",
+  no_elevation: "import.noElevation",
+  too_large: "import.tooLarge",
+  storage_full: "import.storageFull",
+  known: "import.known",
+  deleted: "import.deleted",
+  busy: "import.offline",
+  offline: "import.offline",
+  failed: "import.failed",
+};
+
+const dayText = (day: NonNullable<ImportRow["day"]>) =>
+  t("import.done", { area: day.area ?? t("import.outside"), date: formatDate(day.date, "UTC") });
+
+function limitText(until: number | null, timeZone: string) {
+  if (!until) return t("import.limitLater");
+  const today = formatDate(new Date(), timeZone) === formatDate(new Date(until), timeZone);
+  return t(today ? "import.limit" : "import.limitTomorrow", { time: formatTime(new Date(until), timeZone) });
+}
+
+/** What the server's list says about a file. */
+function listed(file: ImportRow, sentAt: number): Pick<Row, "state" | "text" | "dayId"> {
+  const dayId = file.day?.id;
+  if (file.state === "done" && file.day) return { state: "done", text: dayText(file.day), dayId };
+  if (file.state === "done" || file.state === "attached") return { state: "known", text: t("import.known"), dayId };
+  if (file.state === "failed") return { state: "problem", text: t(PROBLEMS[file.reason ?? "failed"]) };
+  return { state: "pending", text: t(Date.now() - sentAt > LATE_MS ? "import.late" : "import.pending") };
+}
+
+/** The focus must not be lost with a button that goes away. */
+const toFiles = () =>
+  (document.getElementById(FILES) ?? document.querySelector<HTMLElement>("main h1"))?.focus({ preventScroll: true });
+
+const removal = (run: () => void) => ({ label: t("import.remove"), run });
+const again = (item: Item) => ({
+  label: t("app.retry"),
+  run: (row: HTMLElement) => {
+    row.focus({ preventScroll: true });
+    sendAgain(item.key);
+  },
+});
+
+/** The picker, and on a computer the place to drop files on. A drop beside it does nothing. */
+function Choose({ compact, choose }: { compact: boolean; choose: (files: File[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    // Or the browser would open the file in place of the app
+    const refuse = (event: globalThis.DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      if (!event.defaultPrevented) event.dataTransfer.dropEffect = "none";
+      event.preventDefault();
+    };
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
+
+  const drag = (event: DragEvent) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setOver(true);
+  };
+  return (
+    <div
+      data-drop
+      onDragEnter={drag}
+      onDragOver={drag}
+      onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setOver(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        if (event.dataTransfer.files.length) choose([...event.dataTransfer.files]);
+      }}
+      className={`mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed text-center ${over ? "border-link bg-bg-subtle" : "border-border-strong bg-bg-card"} ${compact ? "px-2 py-2" : "min-h-44 p-4"}`}
+    >
+      {!compact && (
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-8 fill-none stroke-current stroke-2 text-link" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3" />
+        </svg>
+      )}
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        className={
+          compact
+            ? "min-h-11 w-full rounded-lg px-4 font-semibold text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+            : `${action} py-2`
+        }
+      >
+        {t(compact ? "import.more" : "import.choose")}
+      </button>
+      {!compact && (
+        <p className="text-sm text-text-muted">
+          {t("import.types")}
+          <span className="hidden pointer-fine:block">{t("import.drop")}</span>
+        </p>
+      )}
+      {/* No `accept`: a phone may grey out FIT files with it, so the name is checked instead */}
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          // So that the same file can be chosen again
+          event.target.value = "";
+          if (files.length) choose(files);
+        }}
+      />
+    </div>
+  );
+}
+
+/** Reads out what has changed, once. The first list is not news. */
+function Announcer({ ready, rows, result }: { ready: boolean; rows: Row[]; result: string }) {
+  const known = useRef<Map<string, string> | null>(null);
+  const [news, setNews] = useState("");
+  useEffect(() => {
+    if (!ready) return;
+    const now = new Map(
+      rows.filter(({ state }) => state !== "waiting" && state !== "sending").map((row) => [row.key, `${row.name}: ${row.text}`]),
+    );
+    if (result) now.set("result", result);
+    const changed = known.current ? [...now].filter(([key, text]) => known.current!.get(key) !== text) : [];
+    known.current = now;
+    if (changed.length) setNews(changed.map(([, text]) => text).join(". "));
+  }, [ready, rows, result]);
+  return (
+    <output data-news className="sr-only">
+      {news}
+    </output>
+  );
+}
+
+export function ImportPage() {
+  const queryClient = useQueryClient();
+  const list = useQuery(importsQuery);
+  // Loaded before any screen shows
+  const me = useQuery(meQuery).data!;
+  const sending = useSending();
+  const [notice, setNotice] = useState("");
+  const data: (Imports & { asked: number }) | undefined = list.data;
+  const items = sending.owner === me.id ? sending.items : [];
+
+  // Files may still be in work from before a reload, or from another device
+  useEffect(() => {
+    if (data?.pending) watch(queryClient);
+  }, [data, queryClient]);
+
+  const drop = (id: number) => async () => {
+    setNotice("");
+    try {
+      await remove(id, queryClient);
+      toFiles();
+    } catch (error) {
+      const busy = error instanceof ApiError && error.code === "busy";
+      setNotice(t(busy ? "import.removeBusy" : "import.removeFailed"));
+      void queryClient.invalidateQueries({ queryKey: importsQuery.queryKey });
+    }
+  };
+  /** A file of this visit; none if the server's list shows that it has been removed. */
+  const sentNow = (item: Item): Row | undefined => {
+    const row = { key: `l${item.key}`, name: item.name };
+    const forgetIt = removal(() => {
+      forget(item.key);
+      toFiles();
+    });
+    if (item.step === "waiting") return { ...row, state: "waiting", text: t("import.waiting") };
+    if (item.step === "sending") return { ...row, state: "sending", text: t("import.sending") };
+    if (item.step === "held") return { ...row, state: "held", text: limitText(sending.until, me.time_zone) };
+    if (item.step === "problem") {
+      return { ...row, state: "problem", text: t(PROBLEMS[item.problem!]), action: item.file ? again(item) : forgetIt };
+    }
+    const { id, day_id: dayId, result } = item.sent!;
+    // The server had the day before
+    if (result === "duplicate" && dayId !== null) return { ...row, state: "known", text: t("import.known"), dayId };
+    const file = data?.files.find((entry) => entry.id === id);
+    if (!file) {
+      if (id !== null && data && data.asked > item.askedBefore! && data.files.length < LISTED) return undefined;
+      return { ...row, state: "pending", text: t("import.pending") };
+    }
+    const found = { ...row, ...listed(file, item.sentAt!) };
+    if (file.state === "failed" && (file.reason === "failed" || file.reason === "busy")) return { ...found, action: again(item) };
+    if (file.state === "failed" || file.state === "pending") return { ...found, action: removal(drop(file.id)) };
+    return found;
+  };
+
+  const mine = items.map((item) => ({ item, row: sentNow(item) }));
+  const ids = new Set(items.map((item) => item.sent?.id));
+  // In the order they were sent, so that no row moves while it is followed
+  const others = (data?.files ?? [])
+    .filter((file) => !ids.has(file.id))
+    .toSorted((a, b) => b.sent_at.localeCompare(a.sent_at) || b.id - a.id)
+    .map((file): Row => {
+      const found = { key: `s${file.id}`, name: file.name, ...listed(file, Date.parse(file.sent_at)) };
+      // The file itself is gone with the page that chose it
+      if (file.state === "failed" && (file.reason === "failed" || file.reason === "busy")) found.text = t("import.failedAgain");
+      return file.state === "failed" || file.state === "pending" ? { ...found, action: removal(drop(file.id)) } : found;
+    });
+  const rows = [...mine.flatMap(({ row }) => row ?? []), ...others];
+
+  const inWork = mine.some(({ row }) => row && ["waiting", "sending", "pending", "held"].includes(row.state));
+  // Two recordings of one day are one day
+  const added = new Map(
+    mine.flatMap(({ item, row }) => {
+      const day = row?.state === "done" ? data?.files.find((file) => file.id === item.sent?.id)?.day : undefined;
+      return day ? [[day.id, day] as const] : [];
+    }),
+  );
+  const newest = [...added.values()].toSorted((a, b) => b.date.localeCompare(a.date) || b.id - a.id)[0];
+  const result = !inWork && newest ? tn("import.added", added.size, { count: formatNumber(added.size) }) : "";
+
+  const unsent = items.filter((item) => item.step === "held" || (item.problem === "offline" && item.file)).length;
+  const rest = unsent > 1 || items.some((item) => item.step === "held");
+
+  return (
+    <Page>
+      <Heading title={t("more.import")} className="text-2xl font-bold">
+        {t("more.import")}
+      </Heading>
+      <p className="text-sm text-text-muted">{t("import.intro")}</p>
+      <Choose
+        compact={rows.length > 0}
+        choose={(files) => {
+          setNotice("");
+          add(files, me.id, queryClient);
+        }}
+      />
+      {sending.leftOut > 0 && items.length > 0 && (
+        <output className="block pt-2 text-sm font-semibold text-warning-text">{tn("import.leftOut", sending.leftOut)}</output>
+      )}
+      {result && (
+        <section data-result className="mt-4 rounded-xl border border-border bg-bg-card p-4 shadow-lg">
+          <div className="flex flex-wrap items-center gap-3">
+            <Sign state="done" />
+            <div className="min-w-0 flex-1 basis-40">
+              <h2 className="text-2xl leading-tight font-extrabold tracking-tight">{result}</h2>
+              <p className="text-sm text-text-secondary">{dayText(newest!)}</p>
+            </div>
+          </div>
+          <Link to={`/days/${newest!.id}`} className={`${action} mt-3 w-full justify-center py-2 text-center`}>
+            {t("import.open")}
+          </Link>
+        </section>
+      )}
+      {rows.length > 0 && (
+        <>
+          <h2 id={FILES} tabIndex={-1} className="pt-5 pb-2 font-semibold text-text-secondary outline-hidden">
+            {t("import.files")}
+          </h2>
+          {notice && (
+            <p role="alert" className="pb-2 text-sm font-semibold text-danger-text">
+              {notice}
+            </p>
+          )}
+          {rest && (
+            <div className="pb-3">
+            <div data-rest className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-strong bg-bg-card px-4 py-3">
+              <p className="min-w-0 font-semibold">{tn("import.unsent", unsent)}</p>
+              <button
+                type="button"
+                className={`${action} py-2`}
+                onClick={() => {
+                  toFiles();
+                  sendRest();
+                }}
+              >
+                {t("import.rest")}
+              </button>
+            </div>
+            </div>
+          )}
+          <FileRows rows={rows} />
+        </>
+      )}
+      {!data && (list.isError ? <Failed error={list.error} retry={() => void list.refetch()} /> : <Loading />)}
+      <Announcer ready={list.data !== undefined || list.isError} rows={rows} result={result} />
+      <WatchHelp />
+    </Page>
+  );
+}

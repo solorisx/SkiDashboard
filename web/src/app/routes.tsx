@@ -5,6 +5,7 @@ import { LinePage } from "../areas/LinePage";
 import { AreasPage } from "../areas/AreasPage";
 import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
+import { ImportRoute } from "../import/ImportRoute";
 import { NextPage } from "../next/NextPage";
 import { PassesRoute } from "../passes/PassesRoute";
 import { App } from "./App";
@@ -25,6 +26,7 @@ export const routes: RouteObject[] = [
       { path: "passes", element: <PassesRoute /> },
       { path: "passes/without", element: <PassesRoute screen="TicketDaysPage" /> },
       { path: "passes/:id", element: <PassesRoute screen="PassPage" /> },
+      { path: "import", element: <ImportRoute /> },
       { path: "more", element: <MorePage /> },
       { path: "*", element: <NotFoundPage /> },
     ],

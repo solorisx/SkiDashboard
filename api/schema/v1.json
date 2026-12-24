@@ -188,6 +188,7 @@
               "/passes",
               "/passes/without",
               "/passes/:id",
+              "/import",
               "/more",
               "*"
             ],

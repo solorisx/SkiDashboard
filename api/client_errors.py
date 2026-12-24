@@ -47,6 +47,7 @@ class ClientErrorIn(Schema):
         "/passes",
         "/passes/without",
         "/passes/:id",
+        "/import",
         "/more",
         "*",
     ]
