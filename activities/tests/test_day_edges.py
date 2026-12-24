@@ -99,18 +99,6 @@ class FirstRunTests(EdgeTestCase):
                 self.stations.clear()
                 self.parser = ActivityParser()
 
-    def test_two_tops_equally_near_with_different_bottoms(self):
-        self.lift("west", bottom=(-300, 0), top=(-20, 1000))
-        self.lift("east", bottom=(300, 0), top=(30, 1000))
-
-        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [[]])
-
-    def test_a_top_at_least_50_m_farther_is_no_rival(self):
-        self.lift("far", bottom=(-300, 0), top=(-80, 1000))
-        self.lift("near", bottom=(300, 0), top=(10, 1000))
-
-        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [["near"]])
-
     def test_twins_count_once(self):
         first = self.lift("first")
         self.lift("second")
@@ -125,59 +113,123 @@ class FirstRunTests(EdgeTestCase):
         self.assertFalse(LiftRide.objects.exists())
 
 
-class TieTests(EdgeTestCase):
-    """The day starts at a top where lifts from different bottoms end; "west" is the nearer of those two."""
+class GuessRuleTests(EdgeTestCase):
+    """The day starts at a top, so nothing of the ride there is recorded. The first run starts at SUMMIT."""
 
-    WEST, EAST = (-300, 0, 1500), (300, 0, 1500)
+    def first_run(self):
+        self.parser = ActivityParser()  # it keeps the stations it has looked up
+        names = self.day_of(SUMMIT, VALLEY, AWAY)[0]
+        Activity.objects.all().delete()
+        return names
 
-    def setUp(self):
-        super().setUp()
+    def remove(self, lift):
+        """Without its top station, so that another lift of the same name can be built elsewhere."""
+        top = lift.station_nodes.get(station="top")
+        lift.delete()
+        for xy, station in list(self.stations.items()):
+            if station.pk == top.pk and not station.aerialways.exists():
+                del self.stations[xy]
+                station.delete()
+
+    def stored(self, lift, days_ago):
+        Aerialway.objects.filter(pk=lift.pk).update(created_on=START - timedelta(days=days_ago))
+
+    def test_the_lift_from_the_valley_beside_its_short_upper_section(self):
+        self.lift("upper section", bottom=(100, 600), top=SUMMIT[:2])
+        self.lift("from the valley", bottom=(0, -800), top=SUMMIT[:2])
+
+        self.assertEqual(self.first_run(), ["from the valley"])
+
+    def test_a_longer_one_has_to_be_one_and_a_half_times_as_long(self):
+        self.lift("near", bottom=(0, 0), top=(0, 1000))
+        for length, expected in ((1490, "near"), (1510, "longer")):
+            with self.subTest(length=length):
+                longer = self.lift("longer", bottom=(30, 1000 - length), top=(30, 1000))
+
+                self.assertEqual(self.first_run(), [expected])
+
+                self.remove(longer)
+
+    def test_a_longer_one_has_to_end_within_100_m_of_the_nearest(self):
+        # The nearest ends 40 m from the run
+        self.lift("near", bottom=(0, 0), top=(40, 1000))
+        for x, expected in ((-138, "longer"), (-142, "near")):
+            with self.subTest(x=x):
+                longer = self.lift("longer", bottom=(x, -1000), top=(x, 1000))
+
+                self.assertEqual(self.first_run(), [expected])
+
+                self.remove(longer)
+
+    def test_the_length_is_that_of_the_line(self):
+        self.lift("near", bottom=(0, 0), top=(0, 1000))
+        # Its stations are 1000 m apart too, its line is 1800 m long
+        self.lift("winding", bottom=(30, 0), top=(30, 1000), via=[(780, 500)])
+
+        self.assertEqual(self.first_run(), ["winding"])
+
+    def test_of_two_lifts_of_similar_length_the_nearer_is_taken(self):
         self.lift("east", bottom=(300, 0), top=(30, 1000))
         self.lift("west", bottom=(-300, 0), top=(-10, 1000))
 
-    def first_run(self, *ridden):
-        """The lifts before the first run, when the lifts from the ``ridden`` bottoms are taken after it."""
-        corners = [SUMMIT]
-        for bottom in ridden:
-            corners += [bottom, SUMMIT]
-        return self.day_of(*corners, VALLEY, AWAY)[0]
+        self.assertEqual(self.first_run(), ["west"])
 
-    def test_none_ridden_later(self):
-        self.assertEqual(self.first_run(), [])
+    def test_a_lift_ridden_later_does_not_decide(self):
+        self.lift("east", bottom=(300, 0), top=(30, 1000))
+        self.lift("west", bottom=(-300, 0), top=(-10, 1000))
 
-    def test_the_one_ridden_later(self):
-        for bottom, name in ((self.EAST, "east"), (self.WEST, "west")):
-            with self.subTest(name=name):
-                self.assertEqual(self.first_run(bottom), [name])
-                Activity.objects.all().delete()
+        laps = self.day_of(SUMMIT, (300, 0, 1500), SUMMIT, VALLEY, AWAY)
 
-    def test_the_nearer_one_if_both_are_ridden_later(self):
-        self.assertEqual(self.first_run(self.EAST, self.WEST), ["west"])
+        self.assertEqual(laps, [["west"], ["east"]])
 
-    def test_a_lift_50_m_farther_does_not_win_however_often_it_is_ridden(self):
-        self.lift("far", bottom=(600, 0), top=(80, 1000))
-        far = (600, 0, 1500)
+    def test_of_twins_the_one_stored_first_is_taken(self):
+        older = self.lift("older", bottom=(40, 0), top=(40, 1000))
+        newer = self.lift("newer", bottom=(10, 0), top=(10, 1000))
+        for older_days, newer_days, expected in ((10, 5, "older"), (5, 10, "newer"), (10, 10, "newer")):
+            with self.subTest(older_days=older_days, newer_days=newer_days):
+                self.stored(older, older_days)
+                self.stored(newer, newer_days)
 
-        self.assertEqual(self.first_run(far, far, far), [])
+                self.assertEqual(self.first_run(), [expected])
 
-    def test_the_one_ridden_after_the_only_run(self):
-        laps = self.lift_rides(track(SUMMIT, VALLEY, self.EAST, SUMMIT))
+    def test_twins_have_about_the_same_length_and_lower_end(self):
+        self.lift("nearer", bottom=(10, 0), top=(10, 1000))
+        # Lengths 4 and 6 % apart, lower ends 90 and 110 m apart
+        for bottom, expected in (
+            ((40, -40), "older"),
+            ((40, -62), "nearer"),
+            ((100, 0), "older"),
+            ((120, 0), "nearer"),
+        ):
+            with self.subTest(bottom=bottom):
+                other = self.lift("older", bottom=bottom, top=(40, 1000))
+                self.stored(other, 500)
 
-        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east", "east"]])
-        self.assertEqual(laps[0][0], ("east", True, START))
+                self.assertEqual(self.first_run(), [expected])
 
-    def test_the_ride_is_as_if_found_at_once(self):
-        laps = self.lift_rides(track(SUMMIT, self.EAST, SUMMIT, VALLEY, AWAY))
+                self.remove(other)
 
-        self.assertEqual(laps[0][0], ("east", True, START))
-        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east"], ["east"]])
+    def test_in_a_later_recording_of_the_day_the_nearest_is_taken(self):
+        self.lift("upper section", bottom=(100, 600), top=SUMMIT[:2])
+        self.lift("from the valley", bottom=(0, -800), top=SUMMIT[:2])
 
-    def test_a_twin_of_a_tied_lift_is_taken_if_it_is_the_one_ridden(self):
-        self.lift("east twin", bottom=(300, 0), top=(30, 1000), via=[(260, 500)])
+        for hours, expected in ((1, "upper section"), (30, "from the valley")):
+            with self.subTest(hours_before=hours):
+                start = START - timedelta(hours=hours)
+                Activity.objects.create(
+                    user=self.user,
+                    name="Earlier",
+                    timestamp=start,
+                    start_time=start,
+                    timezone="UTC",
+                    total_elapsed_time=timedelta(minutes=30),
+                    total_timer_time=timedelta(minutes=30),
+                    total_distance=0,
+                    start_position="SRID=4326;POINT(7.5 46.5)",
+                    sport_profile_name="AlpineSki",
+                )
 
-        laps = self.lift_rides(track(SUMMIT, self.EAST, (260, 500, 1700), SUMMIT, VALLEY, AWAY))
-
-        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east twin"], ["east twin"]])
+                self.assertEqual(self.first_run(), [expected])
 
 
 class EarlierRecordingTests(EdgeTestCase):
@@ -374,6 +426,13 @@ class RecordedRideTests(TwoRecordings, FallbackTestCase):
                     self.assertEqual(self.rides(later), ([], 0))
                     badges = ActivityBadge.objects.filter(badge__natural_key="LIFTS_5_DAY")
                     self.assertEqual(list(badges.values_list("activity", flat=True)), [earlier.pk])
+
+    def test_a_guess_of_another_lift_that_ends_there_gives_way_too(self):
+        self.lift("longer", bottom=(20, -800), top=(20, 1000))
+
+        for order, recordings, (earlier, later) in self.both_orders(self.EARLIER, self.LATER):
+            self.assertEqual(self.rides(earlier), (["lift", "lift"], 2))
+            self.assertEqual(self.rides(later), ([], 0))
 
     def test_the_other_rides_of_the_later_day_stay(self):
         for order, recordings, (earlier, later) in self.both_orders(

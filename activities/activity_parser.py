@@ -26,7 +26,7 @@ from osm.models import (
     Piste,
     WayNode,
 )
-from osm.geodesy import metric_buffer, utm_srid
+from osm.geodesy import line_length_m, metric_buffer, utm_srid
 from osm import history, topology
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
@@ -82,9 +82,19 @@ PISTE_FOLLOW_STEP_METERS = 10
 
 # Samples of a ride that are compared with the lines of the lifts it may have been on
 MAX_RIDE_SAMPLES = 30
-# A lift before the first or after the last run: the samples are this near its line on average, and another lift end
-# this much farther from the run is not a rival
+# A lift before the first or after the last run: the samples are this near its line on average. A later recording of
+# the day may begin this much farther from its first run than the earlier one stopped
 EDGE_LIFT_METERS = 50
+# The guessed first lift: upper ends this much farther from the run than the nearest one's can be meant just as well,
+# as a recording is often started a few steps away from where the lift was left
+RIVAL_LIFT_METERS = 100
+# A rival this many times as long as the nearest is taken: it is the way up from below, the other an upper section or
+# a side lift
+LONGER_LIFT_FACTOR = 1.5
+# Lifts whose lengths differ by no more than this share and whose lower ends are this near are twins: a track that
+# starts at the top can't tell them apart
+TWIN_LENGTH_SHARE = 0.05
+TWIN_BOTTOM_METERS = 100
 # A recording that starts this near to where an earlier one of the day ended goes on from it
 CONTINUED_RECORDING_METERS = 500
 
@@ -418,6 +428,26 @@ def _pick_lift(
     return min(zip(scores, candidates), key=lambda scored: (round(scored[0], 3), scored[1][0].id))[1]
 
 
+def _lift_lines(candidates: List[Tuple[Aerialway, Station, Station]]) -> List[List[Point]]:
+    """
+    The positions along each candidate's line, as lon/lat points.
+
+    A lift without a line goes straight from one of the two stations to the other.
+    """
+    # Not Way.constructed_geom: it costs 2 queries per lift, and is a polygon for a closed way
+    prefetch_related_objects(
+        [lift for lift, _, _ in candidates],
+        Prefetch("way__waynode_set", WayNode.objects.select_related("node").order_by("sequence", "id")),
+    )
+    lines = []
+    for lift, start_station, end_station in candidates:
+        nodes = [way_node.node for way_node in lift.way.waynode_set.all()] if lift.way else []
+        if len(nodes) < 2:
+            nodes = [start_station.node, end_station.node]
+        lines.append([node.geom for node in nodes])
+    return lines
+
+
 def _line_distances(
     candidates: List[Tuple[Aerialway, Station, Station]], ride: List[Tuple[float, float]], srid: int
 ) -> List[float]:
@@ -426,18 +456,10 @@ def _line_distances(
 
     A lift without a line is measured from the straight line between the two stations.
     """
-    # Not Way.constructed_geom: it costs 2 queries per lift, and is a polygon for a closed way
-    prefetch_related_objects(
-        [lift for lift, _, _ in candidates],
-        Prefetch("way__waynode_set", WayNode.objects.select_related("node").order_by("sequence", "id")),
-    )
     samples = _project(MultiPoint([Point(sample) for sample in ride]), srid)
     distances = []
-    for lift, start_station, end_station in candidates:
-        nodes = [way_node.node for way_node in lift.way.waynode_set.all()] if lift.way else []
-        if len(nodes) < 2:
-            nodes = [start_station.node, end_station.node]
-        line = _project(LineString([node.geom.coords for node in nodes]), srid)
+    for points in _lift_lines(candidates):
+        line = _project(LineString([point.coords for point in points]), srid)
         distances.append(sum(line.distance(sample) for sample in samples) / len(samples))
     return distances
 
@@ -1641,7 +1663,6 @@ class ActivityParser:
         """Process and create lift ride instances for each lap, and for the way after the last one."""
         self.profiler.start_operation("process_lift_rides")
         self._changed_days = []
-        tied = []  # lifts that may equally have brought the skier to the first run
 
         for lap in activity_instance.laps.all():
             logger.debug(f"Processing Lap: {lap.lap_index}")
@@ -1681,7 +1702,7 @@ class ActivityParser:
                 if altitude[-1] - min(altitude) < self.config.TURNING_POINT_PROMINENCE:
                     logger.debug("The recording starts with a run")
                     # No gap before the run: the parts beside one that is no climb are matched above
-                    lift_rides, tied = self._lift_before_first_run(activity_streams, lap)
+                    lift_rides = self._lift_before_first_run(activity_instance, activity_streams, lap)
                     self._create_lift_rides(lap, lift_rides, activity_instance.start_time)
                     continue
                 lat, lon = activity_streams["latlng"].data[0]
@@ -1695,7 +1716,7 @@ class ActivityParser:
                 lift_start_pos, lift_end_pos, start_activity=activity_instance.start_position, ride=ride
             )
             if not lift_rides and not prev_lap and len(parts) == 1:
-                lift_rides, tied = self._lift_before_first_run(activity_streams, lap)
+                lift_rides = self._lift_before_first_run(activity_instance, activity_streams, lap)
                 if not lift_rides:
                     # The track may start away from the lift, at a car park for example: the lift nearest to its top
                     track = activity_streams["latlng"].data[: lap.start_index_stream + 1]
@@ -1710,8 +1731,6 @@ class ActivityParser:
         last_lap = activity_instance.laps.order_by("lap_index").last()
         if last_lap:
             self._process_lift_after_last_run(activity_instance, activity_streams, last_lap)
-        if tied:
-            self._take_lift_ridden_again(activity_instance, tied)
         self._drop_rides_of_other_recordings(activity_instance, activity_streams)
 
         self.profiler.end_operation("process_lift_rides")
@@ -1737,56 +1756,67 @@ class ActivityParser:
         self._create_lift_rides(lap, lift_rides or [], lap.end_time)
 
     def _lift_before_first_run(
-        self, activity_streams: Dict[str, Any], lap: Lap
-    ) -> Tuple[List[Tuple[Aerialway, bool]], List[Aerialway]]:
+        self, activity_instance: Activity, activity_streams: Dict[str, Any], lap: Lap
+    ) -> List[Tuple[Aerialway, bool]]:
         """
         The lift that brought the skier to the first run, where matching the ends of the way to it finds none.
 
         It ends at the start of the run. If part of the ride is recorded, it is the one along the samples. Otherwise it
-        is the only one that can be meant. Where several can, none is returned but, second, the tied lifts, nearest
-        first: what is ridden later in the day decides.
+        is guessed.
         """
         lat, lon = activity_streams["latlng"].data[0]
         first_sample = Point(lon, lat, srid=4326)
         lifts = self._lifts_ending_near(lap.start_position, top=True)
-        if not lifts:
-            return [], []
         if _metres_between(first_sample, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
-            return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream)), []
-        return self._guess_first_lift(lifts)
+            return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream))
+        lift = self._guess_first_lift(activity_instance, lifts)
+        return [(lift, True)] if lift else []
 
     def _guess_first_lift(
-        self, lifts: List[Tuple[float, Aerialway, Station, Station]]
-    ) -> Tuple[List[Tuple[Aerialway, bool]], List[Aerialway]]:
+        self, activity_instance: Activity, lifts: List[Tuple[float, Aerialway, Station, Station]]
+    ) -> Optional[Aerialway]:
         """
         Which of the lifts from ``_lifts_ending_near`` was taken, if nothing of the ride is recorded.
 
-        As ``_lift_before_first_run`` returns it. Beginners' lifts are never guessed.
+        The nearest one, or a much longer one that ends about as near. Of twins the one that was in the map first.
+        In a later recording of a day the nearest one: the skier is up there already, not coming from the valley.
+        Beginners' lifts are never guessed.
         """
         lifts = [entry for entry in lifts if entry[1].aerialway not in LiftFilterConfig.DEFAULT_EXCLUDED_LIFT_TYPES]
         if not lifts:
-            return [], []
-        nearest_distance, nearest, _, nearest_bottom = lifts[0]
-        close = [entry for entry in lifts if entry[0] < nearest_distance + EDGE_LIFT_METERS]
-        # Lifts that start at the same station count as one
-        if all(bottom == nearest_bottom for _, _, _, bottom in close):
-            return [(nearest, True)], []
-        return [], [lift for _, lift, _, _ in close]
+            return None
+        rivals = [entry for entry in lifts if entry[0] <= lifts[0][0] + RIVAL_LIFT_METERS]
+        if len(rivals) == 1 or self._has_earlier_recording(activity_instance):
+            return lifts[0][1]
 
-    def _take_lift_ridden_again(self, activity_instance: Activity, tied: List[Aerialway]) -> None:
-        """
-        Of the tied lifts for the first run, take the nearest one that is ridden again after it in the recording.
+        lines = _lift_lines([(lift, end, other) for _, lift, end, other in rivals])
+        lengths = [line_length_m(LineString([point.coords for point in points])) for points in lines]
+        chosen = max(range(len(rivals)), key=lambda i: lengths[i])
+        if lengths[chosen] < LONGER_LIFT_FACTOR * lengths[0]:
+            chosen = 0
+        bottom = rivals[chosen][3].node.geom
+        twins = [
+            entry
+            for entry, length in zip(rivals, lengths)
+            if abs(length - lengths[chosen]) <= TWIN_LENGTH_SHARE * lengths[chosen]
+            and _metres_between(entry[3].node.geom, bottom) <= TWIN_BOTTOM_METERS
+        ]
+        # The rivals are sorted by distance, which decides between lifts stored on one day
+        return min(twins, key=lambda entry: entry[1].created_on.date())[1]
 
-        It replaces what else was found for the start of the recording. Without one, nothing changes.
-        """
-        lap = activity_instance.laps.order_by("lap_index").first()
-        later = LiftRide.objects.filter(lap__activity=activity_instance, timestamp__gte=lap.end_time)
-        ridden = set(later.values_list("aerialway_id", flat=True))
-        lift = next((lift for lift in tied if self.apply_exceptions(lift).pk in ridden), None)
-        if lift is None:
-            return
-        LiftRide.objects.filter(lap=lap, timestamp=activity_instance.start_time).delete()
-        self._create_lift_rides(lap, [(lift, True)], activity_instance.start_time)
+    def _has_earlier_recording(self, activity_instance: Activity) -> bool:
+        """Whether the user's day has a recording that began before this one."""
+        began = activity_instance.start_time
+        others = (
+            Activity.objects.filter(
+                user_id=activity_instance.user_id, start_time__range=(began - timedelta(days=2), began)
+            )
+            .exclude(pk=activity_instance.pk)
+            .select_related("user__userprofile")
+            .only("start_time", "timezone", "user", "user__userprofile__timezone")
+        )
+        day = local_date(activity_instance)
+        return any(local_date(other) == day for other in others if other.start_time < began)
 
     def _lift_at_end(self, activity_streams: Dict[str, Any], lap: Lap) -> List[Tuple[Aerialway, bool]]:
         """The lift that starts at the end of the last run and that the samples after it follow, if any."""
