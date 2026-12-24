@@ -135,8 +135,8 @@ test.each([204, 404])("answered %i it leads to the days, says so once, and keeps
   // The season card is on the list again, so it has new figures
   for (const key of STALE.slice(1).filter((stale) => stale[1] !== "season")) expect(client.getQueryData(key)).toBeUndefined();
   expect(await screen.findByText(tn("season.soFar", 1))).toBeDefined();
-  // The day isn't asked for again on the way out
-  expect(sent.slice(sent.indexOf("DELETE /api/v1/days/7") + 1).toSorted()).toEqual(["GET /api/v1/days", "GET /api/v1/season"]);
+  // The day isn't asked for again on the way out (/me is the list's, for its one-time note)
+  expect(sent.slice(sent.indexOf("DELETE /api/v1/days/7") + 1).toSorted()).toEqual(["GET /api/v1/days", "GET /api/v1/me", "GET /api/v1/season"]);
   expect(text()).toContain("3 Jan 2026");
   await vi.waitFor(() => expect(router.state.location.state).toBeNull());
   // Back doesn't show the day
