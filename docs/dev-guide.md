@@ -486,6 +486,9 @@ python3 manage.py parse planet_pistes-osmium.osm
 
 In the app, staff start the import on `/osm/admin/`; it runs as `osm.tasks.parse_osm_file_task`. A cache lock lets only one import run at a time: a second one logs a warning and stops. The task has a soft limit of 2 h, which records the run as failed ("time limit"), and a hard limit 10 minutes later. A killed run can't release the lock, so it blocks new imports until the lock expires, 2 h 20 min after the start. The same page shows the last run and the last successful run: state, phase and progress, duration, counts and the worker's peak memory (the maximum since the worker process started, not of that run alone). The commands above take no lock and record no run.
 
+No row of a lift or piste is deleted. After the last way the import sets `verified_on` of all lifts and pistes in the file to one time; those with an older one are gone from OSM (`osm/history.py`). An aborted run changes no date. If the file holds less than 80 % of the lifts that are not gone, nothing is confirmed and the worker logs a warning `No lifts or pistes confirmed` with both numbers, although the run shows as done.
+A way retagged `disused`, `abandoned` or similar does not change a stored lift of another type: its type, name and stations stay for old days, and it counts as gone.
+
 ### Update Piste Segments
 
 ```bash
@@ -604,6 +607,8 @@ python3 manage.py shell
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on
 - `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them; invalid entries are dropped, empty means nobody
+- `NEW_CLIENT_WORKER` — `off` switches off the client's service worker (`/app/sw.js`, `core/templates/pwa/app-sw.js`), as `NEW_CLIENT_ENABLED` off does. Set it on the web service and restart. The address then answers with a worker that deletes the client's caches and unregisters itself, at each device's next start with a signal. Keep the address: a 404 would leave the old worker on the devices
+  - Before a rollback to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` on the current version and leave it on for a while (a device is cleaned at its next `/app/` start), then redeploy the older one. Afterwards deploy a changed client build
 
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)
