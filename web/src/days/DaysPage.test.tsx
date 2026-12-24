@@ -22,11 +22,15 @@ const row = (id: number, change: Partial<DayRow> = {}): DayRow => ({
 });
 
 type Answer = (page: number) => Response;
+/** No card: these tests are about the list, and the card has its own. */
+const noSeason = () => Response.json({ now: { days: 0 }, before: null });
+const isSeason = (request: Request) => request.url.endsWith("/api/v1/season");
 let client = createQueryClient();
 
 /** Answers each request with the next answer, which sees the page asked for. */
 function show(...answers: Answer[]) {
   const fetch = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+    if (isSeason(request)) return noSeason();
     const asked = Number(new URL(request.url).searchParams.get("page"));
     return answers.shift()?.(asked) ?? Response.error();
   });
@@ -41,6 +45,8 @@ function show(...answers: Answer[]) {
   return fetch;
 }
 
+/** The requests for the list */
+const listed = (fetch: ReturnType<typeof show>) => fetch.mock.calls.filter(([request]) => !isSeason(request));
 const list = (items: DayRow[]) => () => Response.json({ items, count: items.length });
 /** A list longer than one page: each page has its own days. */
 const paged = (pages: DayRow[][]) => (asked: number) => Response.json({ items: pages[asked - 1] ?? [], count: 51 });
@@ -48,6 +54,35 @@ const failure = () => Response.json({}, { status: 400 });
 const rowOf = async (name: string) => (await screen.findByText(name)).closest("a") as HTMLAnchorElement;
 
 afterEach(cleanup);
+
+test("the season is asked for together with the list, and its card stands above it", async () => {
+  const season = {
+    season: "2025-2026",
+    today: 100,
+    until: "2025-03-20",
+    first_before: null,
+    now: { days: 5, descent: 100, new: { lifts: 0, pistes: 0 } },
+    before: null,
+    line: { now: [{ day: 90, descent: 100 }], before: [] },
+  };
+  const asked: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  vi.stubGlobal("fetch", async (request: Request) => {
+    asked.push(new URL(request.url).pathname);
+    await held;
+    return isSeason(request) ? Response.json(season) : list([row(1)])();
+  });
+  shownWith(createQueryClient());
+  // Both out before either is answered
+  await vi.waitFor(() => expect(asked.toSorted()).toEqual(["/api/v1/days", "/api/v1/season"]));
+  release();
+  await rowOf("Area 1");
+  expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+    t("season.title"),
+    "Season 2025/2026",
+  ]);
+});
 
 test("groups by season and links each day", async () => {
   show(list([row(1), row(2, { date: "2025-02-08", season: "2024-2025" })]));
@@ -126,6 +161,7 @@ test.each([
   const held = new Promise<void>((resolve) => (release = resolve));
   vi.stubGlobal("fetch", async (request: Request) => {
     await held;
+    if (isSeason(request)) return noSeason();
     expect(request.url).toContain("/days");
     return answer();
   });
@@ -152,7 +188,7 @@ test("the welcome stays when a later request fails", async () => {
 test("with days, only the days are asked for", async () => {
   const fetch = show(list([row(1)]));
   await rowOf("Area 1");
-  expect(fetch.mock.calls.map(([request]) => new URL(request.url).pathname)).toEqual(["/api/v1/days"]);
+  expect(listed(fetch).map(([request]) => new URL(request.url).pathname)).toEqual(["/api/v1/days"]);
 });
 
 test("loads older days and keeps each day once", async () => {
@@ -161,7 +197,7 @@ test("loads older days and keeps each day once", async () => {
   fireEvent.click(await screen.findByRole("button", { name: t("days.more") }));
   await screen.findByText("Area 3");
   expect(screen.getAllByRole("link")).toHaveLength(3);
-  expect(fetch.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+  expect(listed(fetch).map(([request]) => new URL(request.url).search)).toEqual([
     "?page=1&page_size=50",
     "?page=2&page_size=50",
   ]);
@@ -179,7 +215,7 @@ test("a failed further page keeps the list and retries that page", async () => {
   expect(screen.queryByRole("button", { name: t("days.more") })).toBeNull();
   fireEvent.click(retry);
   expect(await screen.findByText("Area 2")).toBeDefined();
-  expect(fetch.mock.calls.map(([request]) => new URL(request.url).searchParams.get("page"))).toEqual(["1", "2", "2"]);
+  expect(listed(fetch).map(([request]) => new URL(request.url).searchParams.get("page"))).toEqual(["1", "2", "2"]);
 });
 
 test("a failed first page has the message as heading and offers a retry", async () => {

@@ -3169,3 +3169,90 @@ test("first run: the day of the one file opens, and Back stays on the import scr
   await expect(page.getByRole("link", { name: "Open your newest day" })).toBeVisible();
   await expect(page).toHaveURL(/\/app\/import$/);
 });
+
+const SEASON = "**/api/v1/season";
+
+/** A season up to day 262 (20 March), against the one before; `now` and `before` are the days with a ski day */
+const seasonAnswer = (now: number[], before: number[] | null, change = {}) => {
+  const line = (days: number[]) => days.map((day, i) => ({ day, descent: 3000 + (i % 4) * 1700 }));
+  const sum = (days: number[]) => line(days).reduce((total, entry) => total + entry.descent, 0);
+  const byThen = before?.filter((day) => day <= 262) ?? [];
+  return {
+    season: "2025-2026",
+    today: 262,
+    until: "2025-03-20",
+    first_before: before ? "2024-12-12" : null,
+    now: { days: now.length, descent: sum(now), new: { lifts: now.length && 7, pistes: now.length && 12 } },
+    before: before && { days: byThen.length, descent: sum(byThen) },
+    line: { now: line(now), before: line(before ?? []) },
+    ...change,
+  };
+};
+
+const every = (from: number, step: number, count: number) => Array.from({ length: count }, (_, i) => from + i * step);
+const SEASONS = {
+  ahead: [seasonAnswer(every(160, 4, 22), every(165, 7, 18)), "more than last season by 20 Mar"],
+  behind: [seasonAnswer(every(180, 20, 4), every(165, 7, 18)), "fewer than last season by 20 Mar"],
+  "none-by-then": [seasonAnswer(every(170, 9, 5), every(280, 5, 3)), "Last season you had no ski day by 20 Mar yet"],
+  first: [seasonAnswer(every(170, 9, 5), null), "5 ski days so far"],
+  "early-season": [seasonAnswer([], every(160, 6, 15), { today: 150, until: "2025-11-28" }), "your first was on 12 Dec"],
+  "between-seasons": [seasonAnswer([], every(165, 7, 18)), "No ski day yet. Last season you had 14 by 20 Mar."],
+} as const;
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, this season`, () => {
+    test.use({ theme });
+    test.slow();
+
+    for (const [state, [json, headline]] of Object.entries(SEASONS)) {
+      test(`season-${state}`, async ({ page, checkScreen }, info) => {
+        await page.route(SEASON, (route) => route.fulfill({ json }));
+        await page.goto("/app/");
+        await expect(page.getByRole("main")).toContainText(headline);
+        const phone = info.project.name === "phone";
+        if (phone) {
+          // The newest day is above the bar without scrolling, at 360 x 740
+          const [row, bar] = [(await page.locator("main li").first().boundingBox())!, (await nav(page).boundingBox())!];
+          expect(row.y + row.height).toBeLessThanOrEqual(bar.y);
+        }
+        await checkScreen(`season-${state}`);
+        if (!phone) return;
+        await page.setViewportSize({ width: 320, height: 640 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+        await checkScreen(`season-${state}-320`);
+      });
+    }
+  });
+}
+
+test("this season: the card keeps its room while loading, and nothing below it moves much", async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(SEASON, async (route) => {
+    await held;
+    await route.fulfill({ json: SEASONS.ahead[0] });
+  });
+  await page.goto("/app/");
+  const list = page.getByRole("heading", { level: 2 }).last();
+  await expect(page.locator("main li").first()).toBeVisible();
+  const before = (await page.locator("main li").first().boundingBox())!.y;
+  release();
+  await expect(list).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Metres down/ })).toBeVisible();
+  const after = (await page.locator("main li").first().boundingBox())!.y;
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(24);
+});
+
+test("this season: at 200 % text nothing scrolls sideways, and a failure leaves the list", async ({ page, checkScreen }) => {
+  await page.route(SEASON, (route) => route.fulfill({ json: SEASONS.ahead[0] }));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/app/");
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  await expect(page.getByRole("img", { name: /^Metres down/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await checkScreen("season-large-text");
+  await page.route(SEASON, (route) => route.fulfill({ status: 400, json: {} }));
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("The season can't be shown.");
+  await expect(page.locator("main li").first()).toBeVisible();
+});

@@ -31,12 +31,13 @@ export function steps(days: Days, [start, end]: [number, number]): [number, numb
   return points;
 }
 
+const total = (points: [number, number][] | null) => points?.at(-1)?.[1] ?? 0;
+
 export function SeasonLine({ season }: { season: Season }) {
   const bounds = range(season);
   const [start, end] = bounds;
   const now = season.line.now.length ? steps(season.line.now, bounds) : null;
   const before = season.before ? steps(season.line.before, bounds) : null;
-  const total = (points: [number, number][] | null) => points?.at(-1)?.[1] ?? 0;
   const top = Math.max(total(now), total(before), 1);
   const path = (points: [number, number][]) =>
     points

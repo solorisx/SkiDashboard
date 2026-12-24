@@ -91,11 +91,13 @@ class Season(SeasonTestCase):
 
     def test_the_persons_date_and_each_days_own(self):
         # 00:30 on 25 December in Zurich; 24 December where it was skied
-        self.day(2025, 12, 24, 23, 30)
+        self.day(2025, 12, 24, 23, 30, descent=2000)
         self.day(2025, 12, 25, 1, timezone="America/Denver")
         self.day(2026, 12, 1)
 
-        self.assertEqual(self.season()["before"]["days"], 1)
+        data = self.season()
+        self.assertEqual(data["before"]["days"], 1)
+        self.assertEqual(data["line"]["before"], [{"day": 176, "descent": 1000.0}, {"day": 177, "descent": 2000.0}])
 
         self.today(on(2026, 12, 24, 23, 30))  # already the 25th in Zurich
         data = self.season()
@@ -104,13 +106,14 @@ class Season(SeasonTestCase):
     def test_season_start_on_29_february(self):
         UserProfile.objects.filter(user=self.user).update(season_start_month=2, season_start_day=29)
         self.today(on(2028, 2, 28))
-        # Last season ended on 27 February: today's recordings aren't part of it
-        self.day(2027, 3, 5)
-        self.day(2028, 2, 28)
+        # The season before ended on 27 February 2027: the running one's first day isn't part of it
+        self.day(2026, 5, 5)
+        self.day(2027, 2, 28)
 
         data = self.season()
 
-        self.assertEqual((data["season"], data["now"]["days"], data["before"]["days"]), ("2028-2029", 1, 0))
+        self.assertEqual((data["season"], data["until"]), ("2027-2028", "2027-02-28"))
+        self.assertEqual((data["now"]["days"], data["before"]["days"]), (1, 1))
 
     def test_every_plan_sees_last_season_and_the_figures_are_the_dashboards(self):
         for when in ((2025, 12, 1), (2025, 12, 24), (2026, 1, 1), (2026, 12, 1), (2026, 12, 2)):
@@ -145,14 +148,17 @@ class Season(SeasonTestCase):
         lift, piste = make_lift(area), make_piste(area)
         for when in (on(2025, 12, 1), on(2026, 12, 1)):
             ride(self.user, area, [lift, piste], when)
-        with CaptureQueriesContext(connection) as captured:
-            self.season()
-        one = len(captured)  # read now: the next request empties the log
+
+        def queries():
+            self.season()  # the first request after a change also fills the caches
+            with CaptureQueriesContext(connection) as captured:
+                self.season()
+            return len(captured)  # read now: the next request empties the log
+
+        one = queries()
         for n in range(1, 60):
             for when in (on(2025, 9, 1), on(2026, 9, 1)):
                 ride(self.user, area, [lift, piste], when + timedelta(days=n))
         self.assertEqual(Activity.objects.count(), 120)
-        with CaptureQueriesContext(connection) as many:
-            self.season()
 
-        self.assertEqual(len(many), one)
+        self.assertEqual(queries(), one)

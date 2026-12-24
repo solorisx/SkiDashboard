@@ -1,13 +1,14 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { Link } from "react-router";
 
-import { type DayRow, daysQuery } from "../api/days";
+import { type DayRow, daysQuery, seasonQuery } from "../api/days";
 import { action, Failed, Heading, Loading, Page } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages";
 import { newText } from "./newText";
+import { SeasonCard } from "./SeasonCard";
 
 function Row({ day }: { day: DayRow }) {
   const isNew = newText(day.new);
@@ -95,6 +96,8 @@ export function DaysPage() {
   // "No days" is only believed once asked for here: an import may have changed it since the list was last shown
   const query = useInfiniteQuery({ ...daysQuery, refetchOnMount: ({ state }) => (hasDays(state.data) ? true : "always") });
   const none = !!query.data && !hasDays(query.data);
+  // Asked here, so that it goes out with the list
+  const season = useQuery(seasonQuery);
   // Once shown, the welcome stays when a later request fails
   const [welcomed, setWelcomed] = useState(false);
   if (none && query.isFetchedAfterMount && !query.isError && !welcomed) setWelcomed(true);
@@ -114,6 +117,7 @@ export function DaysPage() {
       <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
         {t("days.title")}
       </Heading>
+      <SeasonCard query={season} />
       <DayList query={query} />
     </Page>
   );
