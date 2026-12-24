@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+
 import { t } from "../messages";
 import { Mark } from "./Mark";
 import { Heading, Page } from "./ui";
@@ -31,6 +33,11 @@ export function MorePage() {
         ))}
       </ul>
       <ul className="mt-6 rounded-xl border border-border bg-bg-card">
+        <li className="border-b border-border">
+          <Link className={row} to="/feedback">
+            {t("feedback.title")}
+          </Link>
+        </li>
         <li>
           <a className={row} href="/accounts/logout/">
             {t("more.signOut")}

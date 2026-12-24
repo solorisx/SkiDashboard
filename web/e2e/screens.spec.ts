@@ -414,6 +414,7 @@ const SCREENS: Screen[] = [
   { name: "without-none", path: "/app/passes/without", ready: "was without a pass this season", mock: { url: WITHOUT, json: ticketDays() } },
   { name: "without-error", path: "/app/passes/without", ready: "Something went wrong.", mock: { url: WITHOUT, status: 400, json: {} } },
   { name: "more", path: "/app/more", ready: "In the current app" },
+  { name: "feedback", path: "/app/feedback", ready: "Sent with it" },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
   {
@@ -527,6 +528,82 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+const FEEDBACK = "**/api/v1/feedback";
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, feedback`, () => {
+    test.use({ theme });
+    test("feedback: too long, then not mailed", async ({ page, checkScreen }) => {
+      const error = { code: "mail_failed", message: "", fields: [] };
+      await page.route(FEEDBACK, (route) => route.fulfill({ status: 503, json: { error } }));
+      await page.goto("/app/feedback");
+      const box = page.getByRole("textbox", { name: "What happened, or what would you like?" });
+      await box.fill("Too much. ".repeat(420));
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByText("Too long to send.")).toBeVisible();
+      await expect(box).toBeFocused();
+      await checkScreen("feedback-long");
+      await box.fill(`The lift ${"Panoramaabfahrt".repeat(8)} is missing.`);
+      await page.getByText("Sent with it:").click();
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("link", { name: "contact@slopelog.com" })).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("feedback-failed");
+    });
+  });
+}
+
+// The real server, from the link to "Sent", by keyboard
+test("feedback from a page is taken by the server", async ({ page, checkScreen }) => {
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: "Something wrong or missing? Tell us" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.locator("dd").filter({ hasText: "/areas" })).toBeAttached();
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("A lift is missing");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Send" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Sent. Thank you.")).toBeFocused();
+  await checkScreen("feedback-sent");
+  await page.getByRole("button", { name: "Back to the page" }).click();
+  await expect(page).toHaveURL(/\/app\/areas$/);
+});
+
+test("Send is in sight on an empty form", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "360 x 740");
+  await page.goto("/app/feedback");
+  const send = (await page.getByRole("button", { name: "Send" }).boundingBox())!;
+  expect(send.y + send.height).toBeLessThanOrEqual((await page.getByRole("navigation").boundingBox())!.y);
+});
+
+test("the feedback link ends a short page above the tab bar, also with large text", async ({ page, checkScreen }, info) => {
+  await page.goto("/app/nope");
+  const link = page.getByRole("link", { name: "Something wrong or missing? Tell us" });
+  const height = page.viewportSize()!.height;
+  const bar = info.project.name === "phone" ? (await page.getByRole("navigation").boundingBox())!.y : height;
+  const short = (await link.boundingBox())!;
+  // At the bottom, not under the text
+  expect(short.y + short.height).toBeLessThanOrEqual(bar);
+  expect(short.y + short.height).toBeGreaterThan(bar - 24);
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  for (const path of ["more", "feedback"]) {
+    await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+    if (path === "feedback") await page.getByRole("link", { name: "Send feedback" }).click();
+    const last = path === "more" ? link : page.getByRole("button", { name: "Send" });
+    // The screen is there before the window is moved to its end
+    await expect(page.getByRole("heading", { level: 1, name: path === "more" ? "More" : "Send feedback" })).toBeFocused();
+    await expect(last).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const box = (await last.boundingBox())!;
+    const top = info.project.name === "phone" ? (await page.getByRole("navigation").boundingBox())!.y : height;
+    expect(box.y + box.height).toBeLessThanOrEqual(top);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await checkScreen(`${path}-large-text`);
+  }
+});
 
 /** 150 areas, and the lines of a large one for whichever is first. */
 const mockNext = async (page: Page) => {
@@ -1668,7 +1745,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(6);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);

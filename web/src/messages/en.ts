@@ -72,6 +72,8 @@ export const en = {
   "more.settings": "Settings",
   "more.home": "Dashboard",
   "more.signOut": "Sign out",
+  "feedback.title": "Send feedback",
+  "feedback.link": "Something wrong or missing? Tell us",
   "list.separator": ", ",
   "new.lifts.one": "{count} new lift",
   "new.lifts.other": "{count} new lifts",

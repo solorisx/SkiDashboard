@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, expect, test } from "vitest";
 
 import { t } from "../messages";
@@ -7,25 +8,38 @@ import { MorePage } from "./MorePage";
 afterEach(cleanup);
 
 test("leads to the screens of the current app, and to signing out", () => {
-  render(<MorePage />);
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     [t("more.trips"), "/trips/"],
     [t("more.import"), "/activities/upload/"],
     [t("more.settings"), "/accounts/profile/"],
     [t("more.home"), "/home/"],
+    [t("feedback.title"), "/feedback"],
     [t("more.signOut"), "/accounts/logout/"],
   ]);
 });
 
 test("is named and takes the focus", async () => {
-  render(<MorePage />);
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
   const heading = screen.getByRole("heading", { level: 1, name: t("nav.more") });
   await expect.poll(() => document.activeElement).toBe(heading);
   expect(document.title).toBe("More – Slopelog");
 });
 
 test("ends with the mark and the name, the picture silent", () => {
-  render(<MorePage />);
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
   const end = screen.getByText(t("app.name")).parentElement!;
   expect(end.nextElementSibling).toBeNull();
   expect([...end.querySelectorAll("img")].map((mark) => mark.getAttribute("alt"))).toEqual(["", ""]);
