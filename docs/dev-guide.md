@@ -744,7 +744,7 @@ ENABLE_SILK=True  # in .env
 |-----|--------------|
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
 | Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) and `node web/scripts/audit.mjs`: the npm lockfile fails on any advisory in a shipped package and on high or worse in the tools. Exceptions (advisory, reason, planning issue) are listed in the script |
-| Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test` against a PostGIS 16-3.4 service |
+| Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
 | Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
 | Client (not yet required) | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
 | Screens (not yet required) | On `ubuntu-24.04`: the browser tests (see "New client"), a summary of changed screenshots and retried tests, and an artifact with the screenshots (`screens-main` from a passing push to `main` is the baseline) |
