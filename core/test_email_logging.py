@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest import mock
 
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.account.models import EmailAddress
 from anymail.exceptions import AnymailAPIError, AnymailRecipientsRefused
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
@@ -174,8 +175,8 @@ class AdapterLoggingTests(LogAssertionsMixin, TestCase):
         self.assertTrue(any("ConnectionError" in r.getMessage() for r in cm.records))
 
     def test_confirm_email_logs_user_id(self):
-        email_address = mock.Mock(user=self.user)
-        with mock.patch.object(DefaultAccountAdapter, "confirm_email"):
+        email_address = EmailAddress.objects.create(user=self.user, email=ADDR)
+        with mock.patch.object(DefaultAccountAdapter, "confirm_email", return_value=True):
             with mock.patch("core.tasks.send_email_async.delay"):
                 with self.assertLogs("core", level="DEBUG") as cm:
                     AsyncEmailAccountAdapter().confirm_email(None, email_address)

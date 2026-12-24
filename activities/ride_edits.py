@@ -130,8 +130,9 @@ def _correction(user, activity_id, seen):
             with connection.cursor() as cursor:
                 cursor.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
             # The user before the day: the badges of one day write rows that point at the user's other days
-            User.objects.select_for_update(no_key=True).get(pk=user.pk)
-            activity = _lock_activity(activity_id, user)
+            owner = User.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+            # None for both when the account or the day was deleted while this waited
+            activity = owner and _lock_activity(activity_id, user)
             if activity is None:
                 raise Gone("activity")
             if seen is not None:

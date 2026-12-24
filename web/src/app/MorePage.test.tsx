@@ -9,7 +9,6 @@ afterEach(cleanup);
 test("leads to the screens of the current app, and to signing out", () => {
   render(<MorePage />);
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
-    [t("more.passes"), "/cost/"],
     [t("more.trips"), "/trips/"],
     [t("more.import"), "/activities/upload/"],
     [t("more.settings"), "/accounts/profile/"],

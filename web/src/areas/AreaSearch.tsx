@@ -15,7 +15,7 @@ const WAIT_MS = 300;
 const LIMIT = 25;
 
 /** Covered areas by name, ridden or not, with the figures of the season, or of all time when `season` is empty. */
-const searchQuery = (q: string, season: string) =>
+export const searchQuery = (q: string, season: string) =>
   queryOptions({
     queryKey: ["areas", "search", season, q],
     queryFn: async ({ signal }) => {
