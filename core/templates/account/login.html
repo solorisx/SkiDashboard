@@ -1,37 +1,17 @@
-{% extends "base/base.html" %}
-{% load i18n account socialaccount %}
+{% extends "base/account.html" %}
+{% load i18n socialaccount %}
 
-{% block content %}
-<div class="container mt-5 text-center" style="max-width: 560px;">
-  <h3 class="fw-bold">{% trans "Welcome back!" %} ⛷️</h3>
+{% block title %}{% trans "Sign in" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Sign in" %}{% endblock %}
+{% block action %} action="{% url 'account_login' %}"{% endblock %}
+{# The password's help text is the "Forgot your password?" link #}
+{% block button %}{% trans "Sign in" %}{% endblock %}
 
-  <div class="mt-4 p-4 bg-light rounded shadow-sm">
-    <h1 class="text-primary fw-bold">{% trans "Sign in to Slopelog" %}</h1>
-    <p class="lead text-muted">{% trans "Track your skiing activities and monitor your progress." %}</p>
-  </div>
-
-  <div class="mt-4 p-4 bg-white rounded shadow-sm text-start">
-    <form method="post" action="{% url 'account_login' %}">
-      {% csrf_token %}
-      {{ form.as_p }}
-      {% if redirect_field_value %}
-        <input type="hidden" name="{{ redirect_field_name }}" value="{{ redirect_field_value }}">
-      {% endif %}
-      <button class="btn btn-primary w-100 fw-bold">{% trans "Sign in" %}</button>
-    </form>
-
-    <div class="mt-3 d-flex justify-content-between">
-      <a href="{% url 'account_reset_password' %}" class="text-muted">{% trans "Forgot password?" %}</a>
-      <a href="{% url 'account_signup' %}" class="text-muted">{% trans "Create account →" %}</a>
-    </div>
-  </div>
-
+{% block below %}
   {% get_providers as socialproviders %}
   {% if socialproviders %}
-    <div class="mt-4 p-4 bg-white rounded shadow-sm">
-      <p class="text-center text-secondary mb-3">{% trans "Or continue with" %}</p>
-      {% include "socialaccount/snippets/provider_list.html" with process="login" %}
-    </div>
+    <p class="or">{% trans "or" %}</p>
+    {% include "socialaccount/snippets/provider_list.html" with process="login" %}
   {% endif %}
-</div>
+  <p class="quiet">{% trans "New here?" %} <a href="{{ signup_url }}">{% trans "Create account" %}</a></p>
 {% endblock %}

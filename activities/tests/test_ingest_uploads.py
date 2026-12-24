@@ -1,5 +1,7 @@
 import gzip
 import hashlib
+import random
+import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -35,6 +37,23 @@ def make_gpx(start=START, minutes=100, name="Run"):
         '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="test">'
         f"<trk><name>{name}</name><trkseg>{points}</trkseg></trk></gpx>"
     ).encode()
+
+
+def random_ab(size):
+    """``size`` random bytes of ``a`` and ``b``: slow to compress at high levels, quick to make."""
+    return random.Random(1).randbytes(size).translate(bytes(ord("a") + i % 2 for i in range(256)))
+
+
+def without_time(packed):
+    """A gzip stream without the time in its header."""
+    return packed[:4] + packed[8:]
+
+
+def gzip_of_size(content, size):
+    """A gzip stream of exactly ``size`` bytes: the file name in its header fills it up."""
+    packed = gzip.compress(content)
+    name = b"n" * (size - len(packed) - 1)
+    return packed[:3] + b"\x08" + packed[4:10] + name + b"\0" + packed[10:]
 
 
 def make_activity(user, start=START, minutes=100, **kwargs):
@@ -166,6 +185,67 @@ class StoreUploadTests(UploadTestCase):
         self.assertEqual((result.status, result.message), ("rejected", files.MSG_TOO_LARGE))
         self.assertEqual(UploadedFile.objects.count(), 0)
 
+    def test_stored_at_level_4(self):
+        data = random_ab(100_000)
+        stored = bytes(self.store(data).upload.data)
+
+        self.assertEqual(uploads.COMPRESS_LEVEL, 4)
+        self.assertEqual(without_time(stored), without_time(gzip.compress(data, 4)))
+        self.assertNotEqual(without_time(stored), without_time(gzip.compress(data, 9)))
+        self.assertEqual(gzip.decompress(stored), data)
+
+    def test_cap_counts_the_stored_bytes(self):
+        data = random_ab(100_000)
+        stored = len(gzip.compress(data, uploads.COMPRESS_LEVEL))
+        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", stored - 1):
+            self.assertEqual(self.store(data).message, uploads.MSG_STORAGE_FULL)
+        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", stored):
+            upload = self.store(data).upload
+        self.assertEqual(upload.compressed_bytes, stored)
+
+    def test_a_large_file_is_stored_quickly(self):
+        data = random_ab(files.MAX_FILE_BYTES)
+        other = User.objects.create_user("b", "b@example.com")
+        for user, sent in ((self.user, data), (other, gzip.compress(data, 4))):
+            with self.subTest(gzipped=sent is not data):
+                started = time.process_time()
+                result = self.store(sent, user=user)
+                # About a second here; level 9 takes about two minutes
+                self.assertLess(time.process_time() - started, 5)
+                self.assertEqual(result.status, "queued")
+
+    def test_gzip_over_the_limit_is_not_unpacked(self):
+        sent = gzip_of_size(make_gpx(), uploads.MAX_GZIP_BYTES + 1)
+        with patch.object(uploads, "gunzip_capped", wraps=files.gunzip_capped) as unpack:
+            result = self.store(sent, filename="day.gpx.gz")
+
+        self.assertEqual((result.status, result.message), ("rejected", files.MSG_TOO_LARGE))
+        unpack.assert_not_called()
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+    def test_gzip_at_the_limit_is_read(self):
+        self.assertEqual(uploads.MAX_GZIP_BYTES, 5 * 1024 * 1024)
+        data = make_gpx()
+        result = self.store(gzip_of_size(data, uploads.MAX_GZIP_BYTES), filename="day.gpx.gz")
+
+        self.assertEqual(result.status, "queued")
+        self.assertEqual(gzip.decompress(bytes(result.upload.data)), data)
+
+    def test_plain_file_over_the_gzip_limit(self):
+        data = make_gpx() + b" " * uploads.MAX_GZIP_BYTES
+        self.assertEqual(self.store(data).status, "queued")
+
+    def test_file_stored_at_level_9_is_known(self):
+        data = make_gpx()
+        with patch.object(uploads, "COMPRESS_LEVEL", 9):
+            first = self.store(data).upload
+
+        for sent in (data, gzip.compress(data)):
+            result = self.store(sent)
+            self.assertEqual((result.status, result.upload), ("duplicate", first))
+        self.assertEqual(UploadedFile.objects.count(), 1)
+        self.assertEqual(gzip.decompress(bytes(first.data)), data)
+
     def test_locks(self):
         with CaptureQueriesContext(connection) as queries:
             self.store()
@@ -178,7 +258,7 @@ class StoreUploadTests(UploadTestCase):
         stale = self.store().upload
         self.age(stale)
         other = make_gpx(name="Another")
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", len(gzip.compress(other))):
+        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", len(gzip.compress(other, uploads.COMPRESS_LEVEL))):
             result = self.store(other)  # fits only if the stale row no longer counts
 
         self.assertEqual(result.status, "queued")

@@ -18,7 +18,7 @@ from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 
 from activities.activity_parser import ProfileManager
-from activities.ingest import uploads
+from activities.ingest import files, uploads
 from activities.ingest.bulk import REMOVED, cancel_waiting, progress, remove_upload
 from activities.ingest.uploads import BulkDetails, import_upload, store_upload
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
@@ -134,6 +134,13 @@ class GzipTests(BulkTestCase):
                 with self.subTest(name):
                     result = self.store(data)
                     self.assertEqual((result.status, result.message), ("rejected", uploads.MSG_BAD_GZIP))
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+    def test_gzip_over_the_limit_of_an_import_is_rejected(self):
+        with patch.object(uploads, "MAX_GZIP_BYTES", 100):
+            result = self.store_bulk(gzip.compress(make_gpx()), filename="day.gpx.gz")
+
+        self.assertEqual((result.status, result.message), ("rejected", files.MSG_TOO_LARGE))
         self.assertEqual(UploadedFile.objects.count(), 0)
 
 

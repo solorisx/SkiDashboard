@@ -111,7 +111,7 @@ class ActivityDetailQueryCountTests(QueryCountBase):
         self.assertEqual(len(response.context["piste_rides"]), 10)
         self.assertEqual(len(response.context["badges"]), 3)
         self.assertEqual(small, big)
-        self.assertLessEqual(big, 21)
+        self.assertLessEqual(big, 22)  # one of them reads which lifts are gone from the map
 
     def test_piste_list_and_lengths(self):
         self.client.force_login(self.user)
@@ -151,7 +151,7 @@ class AvailablePistesQueryCountTests(QueryCountBase):
         ten, pistes = self.count_queries(self.available)
         self.assertEqual(len(pistes), 10)
         self.assertEqual(one, ten)
-        self.assertLessEqual(ten, 7)
+        self.assertLessEqual(ten, 8)  # one of them reads which pistes are gone from the map
 
 
 @override_settings(CACHES=LOCMEM)
