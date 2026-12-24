@@ -478,7 +478,7 @@ ownSession("asked without a signal: files that weren't sent are named, staying c
   await context.setOffline(true);
   await page.getByRole("link", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Stay signed in" })).toBeFocused();
-  await expect(page.getByText("2 files weren't sent and are lost, also in other tabs.")).toBeVisible();
+  await expect(page.getByText("2 files weren't sent. They will be lost.")).toBeVisible();
   await fits();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("link", { name: "Sign out" })).toBeFocused();

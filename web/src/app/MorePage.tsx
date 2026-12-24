@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import { navigation } from "../api/client";
@@ -34,6 +34,8 @@ const row =
  */
 function SignOut() {
   const [asked, setAsked] = useState<ReactNode>();
+  // Already now: an old page may not get it any more by the time of the tap
+  useEffect(() => void signedOut().catch(() => {}), []);
   function ask(event: MouseEvent) {
     // In another tab
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;

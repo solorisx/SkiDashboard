@@ -96,7 +96,7 @@ test.each([
   await tapSignOut();
   expect(question()).not.toBeNull();
   expect(document.activeElement).toBe(button(t("signOut.stay")));
-  expect(screen.queryByText(/lost/)).toBeNull();
+  expect(screen.queryByText(/will be lost/)).toBeNull();
   fireEvent.click(button(t("signOut.stay")));
   expect(question()).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("link", { name: t("more.signOut") }));
@@ -122,7 +122,7 @@ test("yes: the mark first, then everything goes, with what was loaded and the fi
   client.setQueryData(["days"], ["a day"]);
   send.add([new File(["x"], "a.gpx"), new File(["x"], "b.gpx")], 1, client);
   await tapSignOut();
-  expect(screen.getByText(tn("signOut.unsent", 2)).textContent).toBe("2 files weren't sent and are lost, also in other tabs.");
+  expect(screen.getByText(tn("signOut.unsent", 2)).textContent).toBe("2 files weren't sent. They will be lost.");
   const order: string[] = [];
   const [set, remove] = [Storage.prototype.setItem, Storage.prototype.removeItem];
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
