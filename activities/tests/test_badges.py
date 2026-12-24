@@ -199,14 +199,15 @@ class LiftVarietyTests(BadgeTestCase):
 
     def test_lifts_outside_the_area_count(self):
         inside, outside = self.more_lifts(17), self.more_lifts(6)
-        self.map_lifts(inside)
+        # The area has six more that were not ridden: 17 of 23
+        self.map_lifts(inside + self.more_lifts(6))
         activity = self.day(inside + outside)
 
         assign_badges(activity)
 
         self.assertEqual(self.variety(activity), {"LIFT_VARIETY_20"})
         self.assertEqual(BADGE_CONFIGS["LIFT_VARIETY_20"]["description"], "You used 20 different lifts in one day!")
-        self.assertEqual(self._keys(activity, "DAILY_"), {"DAILY_COMPLETENESS_100"})
+        self.assertEqual(self._keys(activity, "DAILY_"), {"DAILY_COMPLETENESS_50"})
 
     def test_excluded_types_count(self):
         chairs, tow = self.more_lifts(4), self.more_lifts(1, "rope_tow")
