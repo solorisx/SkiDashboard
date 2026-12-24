@@ -84,7 +84,8 @@ def _run_line(lap):
 
 def _match_run(parser, lap, line):
     """Make the run's piste rides those the parser finds on it; a ride that is found again stays as it is."""
-    _, found = parser._pistes_of_run(lap, line, line)
+    # As a fresh parse does: the stored line has to cover a piste, the whole run to follow it
+    _, found = parser._pistes_of_run(lap, lap.geom, line)
     stored = list(PisteRide.objects.filter(lap=lap))
     wanted = {piste.pk for piste in found}
     PisteRide.objects.filter(pk__in=[ride.pk for ride in stored if ride.piste_id not in wanted]).delete()

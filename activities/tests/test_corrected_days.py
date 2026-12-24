@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from itertools import count
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -11,6 +12,7 @@ from django.test import TransactionTestCase
 from django.utils import timezone as django_timezone
 
 from activities import corrected_days, ride_edits
+from activities.activity_parser import ActivityParser
 from activities.models import Activity, Lap, LiftRide, PisteRide, RideCorrection
 from osm.models import Piste, Way
 from core.tests_account_deletion import Worker, after, blocked_backends
@@ -111,14 +113,43 @@ class CorrectedDayTests(DayMixin, HistoryTestCase):
         # The run is within 50 m of Bottom from 45 % of its way on
         self.assertAlmostEqual((added.timestamp - lap.start_time).total_seconds(), 45, delta=3)
 
-    def test_the_end_of_the_run_counts_though_the_stored_line_stops_short_of_it(self):
+    def short_line(self, activity, stops_at=60):
+        """A run from y = 200 to 0 whose stored line ends ``stops_at`` m before its last sample."""
+        lap = self.run_(activity, start=(0, 200))
+        line = LineString([lonlat(0, y) for y in range(200, stops_at - 1, -20)], srid=4326)
+        Lap.objects.filter(pk=lap.pk).update(geom=line)
+        lap.refresh_from_db()
+        return lap
+
+    def test_the_end_of_the_run_counts_for_following_a_piste(self):
+        # The stored line covers 90 % of it but goes along only 40 %
+        self.piste("End", (0, 100), (0, 0))
+        self.import_done()
+        activity = self.day()
+        lap = self.short_line(activity)
+        self.reprocess(activity)
+        self.assertEqual(self.rides(lap), ["End"])
+
+    def test_the_result_is_that_of_a_fresh_parse(self):
+        self.piste("End", (0, 100), (0, 0))
+        # The stored line covers only 75 % of it, the whole run all of it
         self.piste("Last", (0, 40), (0, 0))
         self.import_done()
         activity = self.day()
-        lap = self.run_(activity, start=(0, 200))
-        Lap.objects.filter(pk=lap.pk).update(geom=LineString([lonlat(0, y) for y in range(200, 59, -20)], srid=4326))
+        lap = self.short_line(activity)
+        points = along((0, 200), (0, 0))
+        Lap.objects.filter(pk=lap.pk).update(start_index_stream=0, end_index_stream=len(points) - 1)
+        streams = {
+            "time": SimpleNamespace(data=[2 * i for i in range(len(points))]),
+            "latlng": SimpleNamespace(data=[list(reversed(lonlat(*point))) for point in points]),
+        }
+        ActivityParser()._process_piste_rides(activity, streams)
+        fresh = self.rides(lap)
+        PisteRide.objects.all().delete()
+
         self.reprocess(activity)
-        self.assertEqual(self.rides(lap), ["Last"])
+
+        self.assertEqual((fresh, self.rides(lap)), (["End"], ["End"]))
 
     def test_a_run_on_which_a_person_changed_a_piste_stays_as_it_is(self):
         self.piste("Blue", (0, 1000), (0, 0))
