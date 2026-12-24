@@ -856,7 +856,8 @@ for (const theme of ["light", "dark"] as const) {
         await mockDays(page, 2);
         await page.goto(`/app/areas/1${path}`);
         await expect(page.getByRole("main")).toContainText(text);
-        await expect(page.locator("[data-ready]")).toBeVisible();
+        // A piste's page has no map
+        if (name.startsWith("area-")) await expect(page.locator("[data-ready]")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         await checkScreen(name);
       });
