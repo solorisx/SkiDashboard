@@ -18,7 +18,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path, re_path
 from . import views
-from .client_shell import client_manifest, client_shell, client_worker
+from .client_shell import client_manifest, client_share, client_shell, client_worker
 from activities.views.api import lift_ride_api, piste_ride_api
 from cost.views import SeasonPassAPI
 import os
@@ -37,6 +37,7 @@ urlpatterns = [
     path("manifest.webmanifest", views.web_manifest, name="web_manifest"),
     path("app/sw.js", client_worker, name="client_worker"),  # before the client's own paths
     path("app/manifest.webmanifest", client_manifest, name="client_manifest"),  # likewise
+    path("app/share", client_share, name="client_share"),  # likewise
     re_path(r"^app/", client_shell, name="client_shell"),
     # Custom Strava OAuth URLs must come BEFORE allauth.urls
     path("accounts/strava/login/", include("core.strava_urls")),

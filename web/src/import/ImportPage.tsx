@@ -14,6 +14,7 @@ import { ExportCard, ExportHelp, FolderButton } from "./ExportCard";
 import { FileRows, type Row, Sign } from "./FileRows";
 import { chosen, end, useFirstDay } from "./firstRun";
 import { add, forget, type Item, MAX_FILES, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
+import { SharedFiles, useShared } from "./SharedFiles";
 import { StravaCard } from "./StravaCard";
 import { WatchHelp } from "./WatchHelp";
 
@@ -207,6 +208,7 @@ export function ImportPage() {
   // While an export is sent, no file is sent on its own: the two never send at once
   const running = bulk.phase === "running";
   const user = me?.id;
+  const shared = useShared(user);
 
   useEffect(() => {
     if (user !== undefined) recall(user);
@@ -300,18 +302,23 @@ export function ImportPage() {
   const singles = items.some((item) => item.step === "waiting" || item.step === "sending");
   // What waits on the server beyond the files sent one by one here
   const queued = bulkOn ? data!.pending - mine.filter(({ row }) => row?.state === "pending").length : 0;
-  const choose = (files: File[], folder = false) => {
+  /** `settled`: the files were shared by another app, and this tells that one is done with (shared.ts). */
+  const choose = (files: File[], folder = false, settled?: (file: File) => void) => {
     setNotice("");
-    const many = folder || files.length > MAX_FILES || files.some((file) => /\.zip$/i.test(file.name));
-    const oneByOne = () => chosen(me!.id, add(files, me!.id, queryClient));
+    // Shared together with other files, a ZIP is refused like any file and the others are sent
+    const zip = files.some((file) => /\.zip$/i.test(file.name)) && (!settled || files.length === 1);
+    const many = folder || files.length > MAX_FILES || zip;
+    const oneByOne = () => chosen(me!.id, add(files, me!.id, queryClient, settled));
+    const whole = () => {
+      // The export is read from here on, not from what waits on the device
+      if (settled) files.forEach(settled);
+      void pick(files, folder, me!.id);
+    };
     // While an export is sent, a choice can only be its files anew
-    if (bulkOn && (running || many)) return void pick(files, folder, me!.id);
+    if (bulkOn && (running || many)) return whole();
     // Whether an export can be taken is said with the list, which may still be on its way
     if (!data && many) {
-      return void queryClient.ensureQueryData(importsQuery).then(
-        ({ bulk: on }) => (on ? void pick(files, folder, me!.id) : oneByOne()),
-        oneByOne,
-      );
+      return void queryClient.ensureQueryData(importsQuery).then(({ bulk: on }) => (on ? whole() : oneByOne()), oneByOne);
     }
     if (!running) oneByOne();
   };
@@ -335,7 +342,22 @@ export function ImportPage() {
         {t("more.import")}
       </Heading>
       <p className="text-sm text-text-muted">{t("import.intro")}</p>
-      <Choose compact={rows.length > 0 || bulk.phase !== "idle"} bulk={bulkOn} off={running} choose={choose} />
+      {/* What was just shared is asked about first; the chooser and an export under way follow */}
+      <SharedFiles
+        files={shared.files}
+        name={me.display_name}
+        off={running}
+        take={() => {
+          end();
+          choose(shared.files.map(({ file }) => file), false, shared.take());
+          toFiles();
+        }}
+        refuse={() => {
+          shared.refuse();
+          toFiles();
+        }}
+      />
+      <Choose compact={rows.length > 0 || bulk.phase !== "idle" || shared.files.length > 0} bulk={bulkOn} off={running} choose={choose} />
       {(bulkOn || bulk.phase !== "idle") && bulk.owner === me.id && (
         <ExportCard busy={singles} timeZone={me.time_zone} choose={choose} />
       )}

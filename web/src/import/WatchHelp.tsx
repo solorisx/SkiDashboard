@@ -23,12 +23,17 @@ const SOURCES = [
   { name: "help.strava", steps: ["help.strava.1", "help.strava.2"], page: undefined },
 ] as const;
 
+/** Where other apps offer Slopelog when they share a file: the installed app on Android. */
+const canBeSharedTo = () =>
+  /Android/.test(navigator.userAgent) && window.matchMedia?.("(display-mode: standalone)").matches;
+
 /** How to get a GPX or FIT file out of each watch or app, all closed until asked for. */
 export function WatchHelp() {
   return (
     <section id="help" className="pt-7">
       <h2 className="font-semibold text-text-secondary">{t("help.title")}</h2>
       <p className="pb-2 text-sm text-text-muted">{t("help.intro")}</p>
+      {canBeSharedTo() && <p className="pb-2 text-sm text-text-muted">{t("shared.help")}</p>}
       <div className="rounded-xl border border-border bg-bg-card">
         {SOURCES.map(({ name, steps, page }) => (
           <details key={name} className="group border-b border-border last:border-0">

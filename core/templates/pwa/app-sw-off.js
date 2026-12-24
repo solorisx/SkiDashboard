@@ -6,7 +6,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((names) => names.filter((name) => name.startsWith("slopelog-app-") || name.startsWith("slopelog-data-")))
+      .then((names) => names.filter((name) => /^slopelog-(app-|data-|share$)/.test(name)))
       .then((names) => Promise.all(names.map((name) => caches.delete(name))))
       .then(() => self.registration.unregister()),
   );

@@ -1,5 +1,6 @@
 // The worker of the new client, served at /app/sw.js with scope /app/. It stores program files only: never an answer
 // of /api/, never a page with user data, never a map tile. core/client_shell.py fills in the three values.
+// It also takes the files another app shares: they wait in a cache of their own for a tap (web/src/import/shared.ts).
 const CACHE = {{ cache }}; // one per build
 const SHELL = {{ shell }}; // the page as the build wrote it, the same for everyone
 const ASSETS = {{ assets }};
@@ -63,9 +64,83 @@ self.addEventListener("message", (event) => {
   event.ports[0]?.postMessage({ mine });
 });
 
+const SHARED = "slopelog-share";
+const KEPT_MS = 24 * 3600 * 1000;
+const MAX_FILES = 20;
+const MAX_BYTES = 100 * 1024 * 1024;
+
+/** A name too long for the card is cut in the middle, so that its ending stays. By letters: half a one can't be kept. */
+function short(name) {
+  const letters = Array.from(name);
+  return letters.length > 120 ? `${letters.slice(0, 100).join("")}…${letters.slice(-12).join("")}` : name;
+}
+
+/** Keeps what there is room for, and returns how many files there wasn't room for. */
+async function keep(files, owner) {
+  const cache = await caches.open(SHARED);
+  let count = 0;
+  let bytes = 0;
+  for (const key of await cache.keys()) {
+    const { headers } = await cache.match(key);
+    const theirs = headers.get("X-Owner");
+    if ((owner && theirs && theirs !== owner) || Date.now() - headers.get("X-Time") >= KEPT_MS) await cache.delete(key);
+    else {
+      count += 1;
+      bytes += Number(headers.get("X-Size"));
+    }
+  }
+  let left = 0;
+  for (const file of files) {
+    // The limits are for all that waits, so that posting again and again can't fill the device
+    if (count >= MAX_FILES || bytes + file.size > MAX_BYTES) {
+      left += 1;
+      continue;
+    }
+    count += 1;
+    bytes += file.size;
+    const headers = {
+      "X-Name": encodeURIComponent(short(file.name)),
+      "X-Owner": owner,
+      "X-Time": String(Date.now()),
+      "X-Size": String(file.size),
+    };
+    await cache.put(`/app/shared/${crypto.randomUUID()}`, new Response(file, { headers }));
+  }
+  return left;
+}
+
+const redirect = (address) => Response.redirect(new URL(address, self.location.origin).href, 303);
+
+/**
+ * Any site can post a form here, so nothing is done with the files but to keep them on the device. They are the
+ * signed-in user's; without an answer of who that is, or with nobody signed in, of whoever signs in next.
+ */
+async function receive(request) {
+  try {
+    const files = (await request.formData()).getAll("files").filter((file) => typeof file !== "string");
+    if (!files.length) return redirect("/app/import?shared=0");
+    const me = await fetch("/api/v1/me", { cache: "no-store", signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    // The client isn't for this user
+    if (me?.status === 404) return redirect("/app/");
+    const owner = me?.status === 200 ? String((await me.json()).id) : "";
+
+    // One post after the other, or each would find the same room
+    const left = await navigator.locks.request(SHARED, () => keep(files, owner));
+    const address = `/app/import?shared=1${left ? `&left=${left}` : ""}`;
+    // Signed out: not by way of /app/, whose redirect clears the device
+    return redirect(me?.status === 401 ? `/accounts/login/?next=${encodeURIComponent(address)}` : address);
+  } catch {
+    return redirect("/app/import?shared=0");
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const { origin, pathname } = new URL(request.url);
+  if (request.method === "POST" && origin === self.location.origin && pathname === "/app/share") {
+    event.respondWith(receive(request));
+    return;
+  }
   if (request.method !== "GET" || origin !== self.location.origin) return;
   if (request.mode === "navigate") {
     if (!pathname.startsWith("/app/")) return;

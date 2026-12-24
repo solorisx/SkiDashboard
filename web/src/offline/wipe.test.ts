@@ -19,7 +19,12 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   names = new Set(PROGRAM);
-  vi.stubGlobal("caches", { keys: async () => [...names], delete: async (name: string) => names.delete(name) });
+  vi.stubGlobal("caches", {
+    has: async (name: string) => names.has(name),
+    open: async () => ({ keys: async () => [] }),
+    keys: async () => [...names],
+    delete: async (name: string) => names.delete(name),
+  });
   sessionStorage.setItem("import-unsent:1", "2");
   sessionStorage.setItem("import-unsent:11", "2");
 });
@@ -151,6 +156,16 @@ test("an answer to somebody who has signed out here names no owner, and never co
   expect(localStorage.getItem("slopelog-owner")).toBe("1");
 });
 
+test("shared files go with a sign-out or a deleted account, and wait through a session's end", async () => {
+  keep(1);
+  names.add("slopelog-share");
+  await wipe(BUT_NOTES);
+  await claim(1, false);
+  expect([...names]).toContain("slopelog-share");
+  await wipe();
+  expect([...names]).toEqual(PROGRAM);
+});
+
 const both = async () => [await wipe(), await claim(1, false)];
 
 test("never throws: no caches, caches that fail, no storage", async () => {
@@ -206,6 +221,12 @@ test("nothing is kept that isn't known here", () => {
       "const cache = await caches.open(name);",
       "if (holder() !== user) await caches.delete(name);",
       "const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
+    ],
+    // The cache `slopelog-share` (SHARED of wipe.ts): deleted by wipe(), and file by file here
+    "../import/shared.ts": [
+      "if (!(await caches.has(SHARED))) return [];",
+      "const cache = await caches.open(SHARED);",
+      "if (await caches.has(SHARED)) await (await caches.open(SHARED)).delete(key);",
     ],
     // `slopelog-install`, so it goes with the rest
     "../install/prompt.ts": [
