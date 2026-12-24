@@ -113,7 +113,7 @@ The server's clock starts at `E2E_NOW` (`scripts/e2e-fixture.ts`); PostgreSQL ke
 - Without a build, `/app/` answers 503. Django tests don't need one.
 - `web/src/generated/` (API types from `api/schema/v1.json`, Tailwind theme from `static/css/design-tokens.css`) and `static/app/` are not committed.
 - Colours come from the design tokens and texts from `web/src/messages/`; `scripts/check-source.mjs` and oxlint fail otherwise.
-- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker (`scripts/check-bundle.mjs`).
+- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker, and 700 kB for what the service worker stores at install: every file in `static/app/assets/` and the two marks (`scripts/check-bundle.mjs`).
 - The Day page's map (MapLibre, needs WebGL2) takes its base layer from `GET /api/v1/map-config` and is loaded on that page only.
 
 ## Project Structure
