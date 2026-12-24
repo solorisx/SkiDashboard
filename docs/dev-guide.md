@@ -113,7 +113,7 @@ The server's clock starts at `E2E_NOW` (`scripts/e2e-fixture.ts`); PostgreSQL ke
 - Without a build, `/app/` answers 503. Django tests don't need one.
 - `web/src/generated/` (API types from `api/schema/v1.json`, Tailwind theme from `static/css/design-tokens.css`) and `static/app/` are not committed.
 - Colours come from the design tokens and texts from `web/src/messages/`; `scripts/check-source.mjs` and oxlint fail otherwise.
-- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker (`scripts/check-bundle.mjs`).
+- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker, and 700 kB for what the service worker stores at install: every file in `static/app/assets/` and the two marks (`scripts/check-bundle.mjs`).
 - The Day page's map (MapLibre, needs WebGL2) takes its base layer from `GET /api/v1/map-config` and is loaded on that page only.
 
 ## Project Structure
@@ -279,6 +279,8 @@ SkiDashboard/
 - `GET /api/v1/imports` — `bulk` (the setting), counts and `newest_day_id` over the files that wait or finished in the last 48 h, and at most 50 `files`, failed and attached first: `{id, name, state, reason, sent_at, day}`. A single file pending longer than `PENDING_STALE_MINUTES` is `failed`
 - `DELETE /api/v1/imports/<id>` — removes a file, never a day: 204, or 409 `busy` / `is_day`
 - `reason` is a code, never the stored text (`api/imports.py: MESSAGES`): `wrong_format`, `no_track`, `no_elevation`, `too_large`, `storage_full`, `known`, `deleted`, `busy`, `failed`
+- `GET /api/v1/strava` — `connected`, `can_connect` (a Strava app is set up), `first_import_days` (`FREE_TIER_MAX_SYNC_DAYS`; null with a daily allowance or active premium), `last_synced`, `sync: {state, total, ok, failed, skipped, reason, resume_at}` and `history`; never a token, Strava id or name, and no call to Strava
+- `POST /api/v1/strava/sync` — queues a sync of new activities: 204, 409 `not_connected`, 429 with `Retry-After` (`strava_sync`, shared with the current pages), 500 if it can't be queued (the allowance is given back)
 - `GET /api/v1/areas?q=&season=` — covered areas the user visited or holds a pass for, newest visit first, with ridden and total lifts and whole pistes (in the total with at least one counted way; ridden once more than half of the length of its counted ways was, counting each way once over all days of the period); without `season`, `on_pass` leaves out network members that left before today; with `q` (2–100 characters after trimming), the first 25 covered areas whose name has the text, ignoring case, accents and typographic apostrophes: names that begin with it first, then those with a word that does, by name inside
 - `GET /api/v1/areas/totals?season=` — ridden and total lifts and whole pistes over the areas of `/areas` (without `q`), each line once also where it lies in several areas (pistes of two areas that share a way are one), and `passes`: `[{name, area_ids, lifts, pistes}]` by name, one entry per network or single area on a pass; a pass without a covered area has 0 of 0
 - `GET /api/v1/areas/next?date=YYYY-MM-DD&season=` — by name, the areas that a pass covers on `date` (`SeasonPass.covers_day`), or the visited ones when `on_pass` is false, with the figures of `/areas` and `passes`: `[{name, max_days}]`; `upcoming` is the next pass that starts later, `unmapped` counts the areas left out (not covered, or no lift for this user); `season` only limits what counts as ridden and visited
@@ -486,8 +488,8 @@ python3 manage.py parse planet_pistes-osmium.osm
 
 In the app, staff start the import on `/osm/admin/`; it runs as `osm.tasks.parse_osm_file_task`. A cache lock lets only one import run at a time: a second one logs a warning and stops. The task has a soft limit of 2 h, which records the run as failed ("time limit"), and a hard limit 10 minutes later. A killed run can't release the lock, so it blocks new imports until the lock expires, 2 h 20 min after the start. The same page shows the last run and the last successful run: state, phase and progress, duration, counts and the worker's peak memory (the maximum since the worker process started, not of that run alone). The commands above take no lock and record no run.
 
-No row of a lift or piste is deleted. After the last way the import sets `verified_on` of all lifts and pistes in the file to one time; those with an older one are gone from OSM (`osm/history.py`). An aborted run changes no date. If the file holds less than 80 % of the lifts that are not gone, nothing is confirmed and the worker logs a warning `No lifts or pistes confirmed` with both numbers, although the run shows as done.
-A way retagged `disused`, `abandoned` or similar does not change a stored lift of another type: its type, name and stations stay for old days, and it counts as gone.
+No row of a lift or piste is deleted. After the last way the import sets `verified_on` of all lifts and pistes in the file to one time; those with an older one are gone from OSM (`osm/history.py`). An aborted run changes no date. If the file holds less than 80 % of the lifts or of the pistes that are not gone, nothing is confirmed: the worker logs a warning `No lifts or pistes confirmed` with the numbers of both, and the staff page shows `done (no lifts or pistes confirmed)`.
+A way retagged to a type that is never a ski lift (`disused`, `goods`, `no` and the others of `GLOBAL_EXCLUDED_LIFT_TYPES`) does not change a stored lift of another type: its type, name and stations stay for old days, and it counts as gone.
 
 ### Update Piste Segments
 
@@ -607,6 +609,8 @@ python3 manage.py shell
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on
 - `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them; invalid entries are dropped, empty means nobody
+- `NEW_CLIENT_WORKER` — `off` switches off the client's service worker (`/app/sw.js`, `core/templates/pwa/app-sw.js`), as `NEW_CLIENT_ENABLED` off does. Set it on the web service and restart. The address then answers with a worker that deletes the client's caches and unregisters itself, at each device's next start with a signal. Keep the address: a 404 would leave the old worker on the devices
+  - Before a rollback to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` on the current version and leave it on for a while (a device is cleaned at its next `/app/` start), then redeploy the older one. Afterwards deploy a changed client build
 
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)

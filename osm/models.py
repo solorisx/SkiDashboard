@@ -17,6 +17,7 @@ class LiftFilterConfig:
 
     # Global exclusions - ALWAYS excluded regardless of user settings
     # These are typically data errors or non-ski infrastructure
+    # The import never confirms a way of such a type, and it doesn't overwrite the type a stored lift had before
     GLOBAL_EXCLUDED_LIFT_TYPES = {
         "explosive",  # Explosive lifts (not ski lifts)
         "station",  # Station (not a lift)

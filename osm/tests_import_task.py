@@ -93,6 +93,27 @@ class ImportTaskTests(TestCase):
         self.followups.assert_called_once_with()
         self.assert_lock_free()
 
+    def test_a_refused_confirmation_is_shown_on_the_staff_page(self):
+        user = get_user_model().objects.create_user("staff", "staff@example.com", "x", is_staff=True)
+        self.client.force_login(user)
+
+        def refuse(*args, refused, **kwargs):
+            refused()
+            return COUNTS
+
+        self.parse.side_effect = refuse
+        self.run_task()
+
+        for run in (import_status.last_run(), import_status.last_success()):
+            self.assertEqual((run["state"], run["reason"]), (import_status.DONE, "no lifts or pistes confirmed"))
+        self.assertContains(self.client.get(reverse("sync_osm")), "done (no lifts or pistes confirmed)")
+
+        self.parse.side_effect = None
+        self.run_task()
+
+        self.assertIsNone(import_status.last_run()["reason"])
+        self.assertNotContains(self.client.get(reverse("sync_osm")), "no lifts or pistes confirmed")
+
     def test_status_keys_do_not_expire(self):
         with mock.patch.object(import_status.cache, "set") as cache_set:
             import_status.finish(import_status.start(), import_status.DONE)
@@ -173,7 +194,7 @@ class ImportTaskTests(TestCase):
         """The parser's per-item error handling can swallow the signal's exception."""
         clock = self.patch(tasks, "monotonic", return_value=0)
 
-        def parse(path, scope, progress):
+        def parse(path, scope, progress, **kwargs):
             clock.return_value = tasks.OSM_IMPORT_SOFT_TIME_LIMIT
             progress("ways", 1000)
             self.fail("not stopped")
@@ -188,7 +209,7 @@ class ImportTaskTests(TestCase):
     def test_swallowed_soft_time_limit_is_noticed_at_the_end(self):
         clock = self.patch(tasks, "monotonic", return_value=0)
 
-        def parse(path, scope, progress):
+        def parse(path, scope, progress, **kwargs):
             clock.return_value = tasks.OSM_IMPORT_SOFT_TIME_LIMIT
             return COUNTS
 
@@ -204,7 +225,7 @@ class ImportTaskTests(TestCase):
         clock = self.patch(import_status.time, "monotonic", return_value=1000.0)
         seen = []
 
-        def parse(path, scope, progress):
+        def parse(path, scope, progress, **kwargs):
             for seconds, phase, count in ((0, "nodes", 1000), (59, "ways", 1000), (60, "ways", 2000)):
                 clock.return_value = 1000.0 + seconds
                 progress(phase, count)
