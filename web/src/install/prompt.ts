@@ -4,6 +4,8 @@
  */
 import { createElement, useState, useSyncExternalStore } from "react";
 
+import { marked } from "../offline/wipe";
+
 /** Chrome's offer, kept for the tap. */
 export type Offer = Event & { prompt: () => Promise<unknown>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 /** `first`: the day of the first use. `shown`: the days the card was on the screen. Once over, only that is kept. */
@@ -39,10 +41,13 @@ export function way(): "offer" | "iphone" | "menu" | null {
   return /iPhone.*Safari\//.test(navigator.userAgent) ? "iphone" : null;
 }
 
-/** Keeps the day of the first use. Without storage nothing is kept, and then nothing is ever shown. */
+/**
+ * Keeps the day of the first use. Without storage nothing is kept, and then nothing is ever shown. Nothing either while
+ * signed out here (offline/signOut.ts): the device has been cleared.
+ */
 function record() {
   try {
-    if (!localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify({ first: new Date().toDateString(), shown: [] }));
+    if (!marked() && !localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify({ first: new Date().toDateString(), shown: [] }));
   } catch {
     // As above
   }

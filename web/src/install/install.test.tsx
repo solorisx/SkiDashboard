@@ -66,6 +66,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test("signed out here without a signal: a start writes nothing back onto the cleared device", async () => {
+  document.cookie = "csrftoken=one";
+  localStorage.setItem("slopelog-signing-out", "one");
+  await start();
+  expect(Object.keys(localStorage)).toEqual(["slopelog-signing-out"]);
+  document.cookie = "csrftoken=; max-age=0";
+});
+
 test("no card on the first day, one on the second", async () => {
   await days(offer);
   expect(card()).toBeNull();
