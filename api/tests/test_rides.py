@@ -394,7 +394,9 @@ class Refusals(RideTestCase):
             for ride in (other_ride, foreign_ride, LiftRide(pk=10**9), LiftRide(pk=2**70)):
                 self.assert_error(self.change(ride, revision=revision, uphill=False), 404, "not_found")
                 self.assert_error(self.remove(ride, revision=revision), 404, "not_found")
-            self.assert_error(self.add(lift_id=10**9, revision=revision), 404, "not_found")
+            for huge in (10**9, 2**70):
+                self.assert_error(self.add(lift_id=huge, revision=revision), 404, "not_found")
+                self.assert_error(self.remove_piste(Aerialway(pk=huge), revision=revision), 404, "not_found")
             self.assert_error(self.change(self.ride, lift_id=10**9, revision=revision), 404, "not_found")
             self.assert_error(self.remove_piste(make_piste(self.area), revision=revision), 404, "not_found")
             for activity in (foreign, Activity(pk=10**9)):
