@@ -54,7 +54,7 @@ const card = "mb-1 rounded-xl border border-border bg-bg-card p-4";
 export function SeasonCard({ query }: { query: UseQueryResult<Season> }) {
   const season = query.data;
   // The room of the card, so that the list doesn't jump
-  if (query.isPending) return <div data-season="loading" className={`${card} h-72`} aria-hidden="true" />;
+  if (query.isPending) return <div data-season="loading" className={`${card} h-72 sm:h-62`} aria-hidden="true" />;
   if (!season) {
     return (
       <div role="alert" className={card}>
@@ -71,7 +71,7 @@ export function SeasonCard({ query }: { query: UseQueryResult<Season> }) {
       <h2 id="season-title" className="text-sm font-semibold text-text-secondary">
         {t("season.title")}
       </h2>
-      <p className="pt-1 text-lg leading-snug font-semibold">
+      <p className="pt-1 text-lg leading-snug font-semibold text-balance">
         {headline(season)}
       </p>
       <SeasonLine season={season} />

@@ -3195,7 +3195,7 @@ const SEASONS = {
   behind: [seasonAnswer(every(180, 20, 4), every(165, 7, 18)), "fewer than last season by 20 Mar"],
   "none-by-then": [seasonAnswer(every(170, 9, 5), every(280, 5, 3)), "Last season you had no ski day by 20 Mar yet"],
   first: [seasonAnswer(every(170, 9, 5), null), "5 ski days so far"],
-  "early-season": [seasonAnswer([], every(160, 6, 15), { today: 150, until: "2025-11-28" }), "your first was on 12 Dec"],
+  "early-season": [seasonAnswer([], every(160, 6, 15), { today: 150, until: "2025-11-28", before: { days: 0, descent: 0 } }), "your first was on 12 Dec"],
   "between-seasons": [seasonAnswer([], every(165, 7, 18)), "No ski day yet. Last season you had 14 by 20 Mar."],
 } as const;
 
