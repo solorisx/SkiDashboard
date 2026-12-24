@@ -28,7 +28,7 @@ from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
-from . import history_import, reprocess_campaign, strava_quota, sync_status
+from . import corrected_days, history_import, reprocess_campaign, ride_edits, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity, load_activity_streams
 
 User = get_user_model()
@@ -808,6 +808,32 @@ def reprocess_uploaded_activity_task(activity_id, force=False, *, notify_admin=T
     except Exception:
         # Caught outside the transaction, which has rolled back by now. No retry.
         logger.error("Reprocess of activity %s failed", activity_id)
+
+
+@shared_task(
+    bind=True,
+    ignore_result=True,
+    max_retries=5,
+    default_retry_delay=60,
+    soft_time_limit=UPLOAD_SOFT_TIME_LIMIT,
+    time_limit=UPLOAD_TIME_LIMIT,
+)
+def reprocess_corrected_day_task(self, activity_id):
+    """The campaign's turn for a manually corrected day. Waits while someone else writes the day."""
+    before = reprocess_campaign.marker()
+    if before is None:
+        return
+    try:
+        corrected_days.reprocess(activity_id, before)
+    except ride_edits.Busy:
+        if self.request.retries >= self.max_retries:
+            logger.warning("Reprocess of corrected activity %s: given up, the day was busy", activity_id)
+            return
+        raise self.retry()
+    except SoftTimeLimitExceeded:
+        logger.warning("Reprocess of corrected activity %s took too long", activity_id)
+    except Exception as exc:
+        logger.error("Reprocess of corrected activity %s failed: %s", activity_id, type(exc).__name__)
 
 
 @shared_task(ignore_result=True, soft_time_limit=HISTORY_SOFT_TIME_LIMIT, time_limit=HISTORY_TIME_LIMIT)
