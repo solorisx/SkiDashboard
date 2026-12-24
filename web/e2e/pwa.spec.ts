@@ -364,8 +364,9 @@ ownSession("signing out without a signal: this tab, another, a restart; then the
 
 ownSession("signed out without a signal, a page of the server opened next: the session ends before it shows anything", async ({ page, context }) => {
   await signOutOffline(page);
-  // Left while still offline: else that screen itself, closing as the signal comes back, ends the session
-  await page.goto("/coverage/").catch(() => {});
+  // That screen would end the session itself: as it is left, the browser tells it that the signal is back
+  await page.evaluate(() => void (window.fetch = () => new Promise(() => {})));
+  await page.goto("about:blank");
   // Held for a while, to look at the page meanwhile; the first pages get no answer, so that the next has it to do again
   let answers = false;
   await context.route("**/accounts/logout/", async (route) => {
