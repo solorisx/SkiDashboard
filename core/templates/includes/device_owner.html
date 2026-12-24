@@ -7,7 +7,10 @@
             var MARK = 'slopelog-signing-out';
             function drop(storage, prefix, keep) {
                 Object.keys(storage).forEach(function (key) {
-                    if (key.indexOf(prefix) === 0 && key !== keep) storage.removeItem(key);
+                    // "over" is that the hint about installing is over: it says nothing about a person and outlasts
+                    // a session's end, but not somebody leaving
+                    var stays = !leaving && storage.getItem(key) === 'over';
+                    if (key.indexOf(prefix) === 0 && key !== keep && !stays) storage.removeItem(key);
                 });
             }
             function counts(mark) {

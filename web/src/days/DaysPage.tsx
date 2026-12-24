@@ -6,6 +6,7 @@ import { type DayRow, daysQuery, seasonQuery } from "../api/days";
 import { action, Failed, Heading, Loading, Page } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
+import { InstallCard } from "../install/prompt";
 import { t, tn } from "../messages";
 import { newText } from "./newText";
 import { SeasonCard } from "./SeasonCard";
@@ -118,6 +119,7 @@ export function DaysPage() {
         {t("days.title")}
       </Heading>
       <SeasonCard query={season} />
+      <InstallCard />
       <DayList query={query} />
     </Page>
   );
