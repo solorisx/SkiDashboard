@@ -17,7 +17,7 @@ import { Stats } from "./Stats";
 /** One ride up and what followed, with the signs of the lifts and pistes. */
 function RunItem({ run, timeZone }: { run: Run; timeZone: string }) {
   return (
-    <li className="grid grid-cols-[2.75rem_1fr] gap-x-3 border-b border-border py-3 last:border-0">
+    <li className="grid grid-cols-[2.75rem_1fr] gap-x-3 border-b border-border py-3 last:border-0 @max-[14rem]:grid-cols-1 @max-[14rem]:gap-y-2">
       <time dateTime={run.started_at} className="pt-0.5 text-sm text-text-muted tabular-nums">
         {formatTime(run.started_at, timeZone)}
       </time>
@@ -115,7 +115,7 @@ function DayView({ id }: { id: number }) {
         {!day.runs.length && mapFailed}
         <Medals badges={day.badges} />
         {day.runs.length > 0 && (
-          <section aria-labelledby="runs">
+          <section aria-labelledby="runs" className="@container">
             <h2 id="runs" className="pt-8 pb-1 text-xl font-bold">
               {t("day.runs")}
             </h2>
