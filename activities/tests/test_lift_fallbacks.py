@@ -87,12 +87,12 @@ class FirstLapTests(FallbackTestCase):
 
         self.assertEqual([[ride[:2] for ride in rides] for rides in laps], [[("east", True)]])
 
-    def test_day_starting_at_the_top_has_no_first_lift(self):
+    def test_day_starting_at_the_top_has_the_first_lift(self):
         self.lift("lift")
 
         laps = self.lift_rides(track((0, 1000, 1900), (0, 0, 1500), (0, 1000, 1900), (0, 0, 1500)))
 
-        self.assertEqual([[ride[:2] for ride in rides] for rides in laps], [[], [("lift", True)]])
+        self.assertEqual([[ride[:2] for ride in rides] for rides in laps], [[("lift", True)], [("lift", True)]])
 
     def test_recording_that_starts_on_the_lift(self):
         # 500 m from both stations, with a tower nearby
