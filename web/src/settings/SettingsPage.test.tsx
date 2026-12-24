@@ -367,7 +367,12 @@ test("what is changed while a save is on its way stays", async () => {
   expect(save(dates()).getAttribute("aria-disabled")).toBeNull();
 });
 
-test("leads to the rest of the settings in the current app", async () => {
+test("leads to the account pages, deletion last", async () => {
   await show();
-  expect(screen.getByRole("link", { name: t("settings.moreLink") }).getAttribute("href")).toBe("/accounts/profile/");
+  expect(card(t("settings.account")).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    [t("settings.email"), "/accounts/email/"],
+    [t("settings.password"), "/accounts/password/change/"],
+    [t("settings.export"), "/accounts/export/"],
+    [t("settings.delete"), "/accounts/delete/"],
+  ]);
 });

@@ -15,6 +15,7 @@ from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from django.contrib.auth.models import AnonymousUser, User
+from django.contrib.gis.geos import Point
 from django.core.cache import cache
 from django.db import connection, connections
 from django.template.loader import render_to_string
@@ -22,6 +23,7 @@ from django.test import TransactionTestCase, RequestFactory, TestCase, override_
 from django.urls import reverse
 
 from activities import strava_link, sync_status
+from activities.models import Activity
 from core.models import UserProfile
 from core.tests_account_deletion import StravaStub
 from core.ratelimit import hit
@@ -104,9 +106,8 @@ WRITE = "read,activity:read,activity:write"
 ATHLETE = 987654321
 
 
-@override_settings(NEW_CLIENT_ENABLED=True)
-class GrantedPermissionTests(TestCase):
-    """The real login and callback views; every request to Strava is faked."""
+class FakedStrava:
+    """The real login and callback views with a signed-up user; every request to Strava is faked."""
 
     def setUp(self):
         cache.clear()
@@ -190,6 +191,11 @@ class GrantedPermissionTests(TestCase):
 
     def missing(self):
         return self.client.session.get("strava_missing")
+
+
+@override_settings(NEW_CLIENT_ENABLED=True)
+class GrantedPermissionTests(FakedStrava, TestCase):
+    """What Strava grants, and what follows from it."""
 
     def test_asked_and_granted_switches_on(self):
         self.client.force_login(self.user)
@@ -415,6 +421,239 @@ class GrantedPermissionTests(TestCase):
         self.assertTrue(records)  # the adapter's own lines, so the handler was heard
         for secret in ("activity:read_marker", "access-value", "refresh-value", str(ATHLETE)):
             self.assertNotIn(secret, "\n".join(records))
+
+
+ANOTHER = 123456789
+ASK_PAGES = ("account_reauthenticate", "account_request_reauthentication_code")
+
+
+@override_settings(NEW_CLIENT_ENABLED=True)
+class AnotherAthleteTests(FakedStrava, TestCase):
+    """Connecting a Strava account new to a user who has days asks first (core/confirm_first.py)."""
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in(self.user)
+
+    def sign_in(self, user):
+        self.client.force_login(user, backend="allauth.account.auth_backends.AuthenticationBackend")
+
+    def day(self):
+        start = datetime(2026, 1, 10, 9, tzinfo=timezone.utc)
+        Activity.objects.create(
+            user=self.user,
+            name="Invented",
+            timestamp=start,
+            start_time=start,
+            start_position=Point(7.0, 46.0),
+            total_elapsed_time=timedelta(hours=1),
+            total_timer_time=timedelta(hours=1),
+            total_distance=1000,
+            sport_profile_name="AlpineSki",
+        )
+
+    def confirm(self):
+        response = self.client.post(reverse("account_reauthenticate"), {"password": "pw-not-a-secret"})
+        self.assertEqual(response.status_code, 302)
+
+    def press_connect(self, came_from="/app/settings/strava", **more):
+        query = {"process": "connect", **({"next": came_from} if came_from else {}), **more}
+        return self.client.get(reverse("strava_login"), query)
+
+    def from_strava(self, state, athlete=ANOTHER, scope=READ):
+        """The way back from Strava for ``state``."""
+        token = {"access_token": "access-value", "refresh_token": "refresh-value", "expires_in": 3600}
+        replies = [self.reply(token), self.reply({"id": athlete, "firstname": "Probe", "lastname": "Person"})]
+        with mock.patch("requests.Session.request", side_effect=replies):
+            return self.client.get(reverse("strava_callback"), {"code": "x", "state": state, "scope": scope})
+
+    def set_out(self, came_from="/app/settings/strava"):
+        away = self.press_connect(came_from)
+        self.assertEqual(urlsplit(away["Location"]).netloc, "www.strava.com")
+        return parse_qs(urlsplit(away["Location"]).query)["state"][0]
+
+    def assert_asked(self, response, back="/app/settings/strava"):
+        self.assertEqual(response.status_code, 302)
+        target = urlsplit(response["Location"])
+        self.assertIn(target.path, [reverse(name) for name in ASK_PAGES])
+        self.assertEqual((target.netloc, parse_qs(target.query)), ("", {"next": [back]}))
+
+    def assert_nothing_stored(self, athletes=()):
+        self.assertEqual(list(SocialAccount.objects.values_list("uid", flat=True)), [str(a) for a in athletes])
+        self.assertFalse(SocialToken.objects.exists())
+        self.queue.assert_not_called()
+
+    def test_without_a_link_asked_before_strava_and_linked_after_the_answer(self):
+        self.day()
+        self.assert_asked(self.press_connect())
+        self.assert_nothing_stored()
+        self.confirm()
+        self.assert_nothing_stored()
+        self.from_strava(self.set_out(), athlete=ATHLETE)
+        self.assertEqual(SocialAccount.objects.get().uid, str(ATHLETE))
+        self.assertEqual(self.held(), "access-value")
+        self.queue.assert_called_once()
+
+    def test_with_a_link_asked_after_strava(self):
+        self.day()
+        self.link(self.user)
+        self.assert_asked(self.from_strava(self.set_out()))
+        self.assert_nothing_stored([ATHLETE])
+        self.confirm()
+        self.assert_nothing_stored([ATHLETE])
+        self.from_strava(self.set_out())
+        self.assertEqual(sorted(SocialAccount.objects.values_list("uid", flat=True)), [str(ANOTHER), str(ATHLETE)])
+        self.queue.assert_called_once()
+
+    def test_asked_after_strava_when_the_way_there_was_free(self):
+        """No days at the start, or the answer too old by the time Strava sends back."""
+        state = self.set_out()
+        self.day()
+        self.assert_asked(self.from_strava(state))
+        self.assert_nothing_stored()
+
+    def test_without_days_no_question(self):
+        self.from_strava(self.set_out())
+        self.assertEqual(SocialAccount.objects.get().uid, str(ANOTHER))
+        self.queue.assert_called_once()
+
+    def test_another_users_days_do_not_count(self):
+        self.day()
+        self.sign_in(self.make_user("other"))
+        self.set_out()
+
+    def test_the_athlete_already_linked_is_not_asked_about(self):
+        self.day()
+        self.link(self.user)
+        self.ask_to_write()
+        self.from_strava(self.set_out(), athlete=ATHLETE, scope=WRITE)
+        self.assertTrue(self.writes())
+        self.assertEqual(self.held(), "access-value")
+
+    def test_an_athlete_linked_to_someone_else(self):
+        self.day()
+        other = self.make_user("other")
+        self.link(other)
+        self.link(self.user, athlete=ANOTHER)
+        response = self.from_strava(self.set_out(), athlete=ATHLETE)
+        self.assertNotIn(urlsplit(response["Location"]).path, [reverse(name) for name in ASK_PAGES])
+        self.assertEqual(SocialAccount.objects.get(uid=str(ATHLETE)).user, other)
+        self.assertEqual(SocialAccount.objects.filter(user=self.user).count(), 1)
+
+    def test_the_own_athlete_after_unlinking_is_new(self):
+        self.day()
+        self.link(self.user)
+        SocialAccount.objects.all().delete()
+        self.assert_asked(self.press_connect())
+        User.objects.filter(pk=self.user.pk).update(password="!unusable")
+        self.sign_in(User.objects.get(pk=self.user.pk))
+        self.assertContains(self.press_connect(), "Confirm your email address first", status_code=403)
+        self.assert_nothing_stored()
+
+    def test_nothing_to_ask_for_is_refused_after_strava_too(self):
+        User.objects.filter(pk=self.user.pk).update(password="!unusable")
+        self.sign_in(User.objects.get(pk=self.user.pk))
+        state = self.set_out()
+        self.day()
+        self.assertContains(self.from_strava(state), "Confirm your email address first", status_code=403)
+        self.assert_nothing_stored()
+
+    def test_back_to_the_page_it_began_on(self):
+        self.day()
+        old = reverse("strava-connection")
+        for came_from, back in (
+            ("/app/settings/strava", "/app/settings/strava"),
+            ("/app/import", "/app/import"),
+            (old, old),
+            ("/app/days", old),
+            ("/app/import?x=1", old),
+            ("https://elsewhere.invalid/app/import", old),
+            (None, old),
+        ):
+            with self.subTest(came_from=came_from):
+                response = self.press_connect(came_from)
+                self.assert_asked(response, back)
+                self.assertContains(self.client.get(response["Location"]), "then connect again")
+
+    def test_back_to_the_page_it_began_on_after_strava(self):
+        self.link(self.user)
+        for came_from in ("/app/settings/strava", "/app/import", "/home/"):
+            with self.subTest(came_from=came_from):
+                Activity.objects.all().delete()
+                state = self.set_out(came_from)
+                self.day()
+                back = came_from if came_from.startswith("/app/") else reverse("strava-connection")
+                self.assert_asked(self.from_strava(state), back)
+
+    def test_the_other_pages_of_the_question_say_it_too(self):
+        response = self.client.get(reverse("account_reauthenticate") + "?next=/accounts/email/")
+        self.assertNotContains(response, "connect again")
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True, primary=True)
+        url = reverse("account_request_reauthentication_code")
+        self.assertContains(self.client.get(url + "?next=/app/import"), "then connect again")
+        sent = self.client.post(url, {"recipient": self.user.email, "next": "/app/import"})
+        self.assertContains(self.client.get(sent["Location"]), "then connect again")
+
+    def test_signing_in_and_signing_up_are_not_asked_about(self):
+        self.day()
+        self.link(self.user)
+        for signed_in in (True, False):
+            with self.subTest(signed_in=signed_in):
+                if not signed_in:
+                    self.client.logout()
+                response = self.back_from_login(athlete=ATHLETE)
+                self.assertNotIn(urlsplit(response["Location"]).path, [reverse(name) for name in ASK_PAGES])
+        self.client.logout()
+        response = self.back_from_login(athlete=ANOTHER)
+        # Strava gives no address: on to the form that asks for one
+        self.assertEqual(urlsplit(response["Location"]).path, reverse("socialaccount_signup"))
+
+    def back_from_login(self, athlete):
+        away = self.client.get(reverse("strava_login"), {"process": "login"})
+        return self.from_strava(parse_qs(urlsplit(away["Location"]).query)["state"][0], athlete=athlete)
+
+    def test_a_wish_to_write_is_gone_after_the_question(self):
+        """core.strava_adapter drops it before the question is asked: connect without writing, then switch it on."""
+        self.link(self.user)
+        self.ask_to_write()
+        state = self.set_out()
+        self.day()
+        self.assert_asked(self.from_strava(state, scope=WRITE))
+        self.assertIsNone(self.mark())
+        self.confirm()
+        self.from_strava(self.set_out(), scope=WRITE)
+        self.assertFalse(self.writes())
+
+    def test_a_wish_to_write_outlives_the_question_before_strava(self):
+        self.day()
+        self.ask_to_write()
+        self.assert_asked(self.press_connect())
+        self.assertTrue(self.mark())
+
+    def mark(self):
+        return self.client.session.get("strava_reauth_write_scope")
+
+    def test_no_athlete_code_or_token_in_a_log_or_an_address(self):
+        self.day()
+        self.link(self.user)
+        records = []
+        handler = logging.Handler(logging.DEBUG)
+        handler.emit = lambda record: records.append(record.getMessage())
+        loggers = [logging.getLogger(name) for name in ("", "activities", "core", "allauth", "django")]
+        levels = [logger.level for logger in loggers]
+        for logger in loggers:
+            logger.addHandler(handler)
+            logger.setLevel(logging.DEBUG)
+        try:
+            response = self.from_strava(self.set_out())
+        finally:
+            for logger, level in zip(loggers, levels):
+                logger.removeHandler(handler)
+                logger.setLevel(level)
+        self.assert_asked(response)
+        self.assertTrue(records)
+        for secret in (str(ANOTHER), "access-value", "refresh-value"):
+            self.assertNotIn(secret, "\n".join(records) + response["Location"])
 
 
 class TokenBeingRefreshedTests(TransactionTestCase):

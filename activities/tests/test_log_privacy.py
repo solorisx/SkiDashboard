@@ -35,6 +35,7 @@ from activities.tasks import (
 )
 from activities.tests.helpers import make_activity
 from activities.trips import cluster_activities_into_trips
+from core.tests_account_deletion import confirmed
 from core.forms import UserProfileForm
 from core.models import UserProfile
 from core.tasks import send_email_async
@@ -271,6 +272,7 @@ class LogPrivacyTests(TestCase):
     def test_delete_account_with_failing_strava_call(self):
         self.make_token()
         self.client.force_login(self.user)
+        confirmed(self.client)
         user_id = self.user.id
         error = RuntimeError(f"{TYPED} {USERNAME}")
         with (

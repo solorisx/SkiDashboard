@@ -15,10 +15,13 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from allauth.account.views import PasswordResetView, email, password_set
 from django.contrib import admin
 from django.urls import include, path, re_path
 from . import views
 from .client_shell import client_manifest, client_share, client_shell, client_worker
+from .confirm_first import changes, confirm_first, has_no_password, only_sends_the_confirmation
+from .password_reset import ConfirmedFirstResetPasswordForm
 from activities.views.api import lift_ride_api, piste_ride_api
 from cost.views import SeasonPassAPI
 import os
@@ -42,8 +45,28 @@ urlpatterns = [
     # Custom Strava OAuth URLs must come BEFORE allauth.urls
     path("accounts/strava/login/", include("core.strava_urls")),
     path("accounts/logout/", views.SignOutView.as_view(), name="account_logout"),  # before allauth's
+    # Before allauth's: these ask the user to confirm first
+    path(
+        "accounts/password/set/",
+        confirm_first("account_set_password", asked=has_no_password)(password_set),
+        name="account_set_password",
+    ),
+    path(
+        "accounts/email/",
+        confirm_first("account_email", asked=changes, allow_without=only_sends_the_confirmation)(email),
+        name="account_email",
+    ),
+    path(  # before allauth's
+        "accounts/password/reset/",
+        PasswordResetView.as_view(form_class=ConfirmedFirstResetPasswordForm),
+        name="account_reset_password",
+    ),
     path("accounts/", include("allauth.urls")),
-    path("accounts/delete/", views.UserDeleteView.as_view(), name="account_delete"),
+    path(  # a deletion gives nobody access: with nothing to ask for, no question
+        "accounts/delete/",
+        confirm_first("account_delete", allow_without=lambda request: True)(views.UserDeleteView.as_view()),
+        name="account_delete",
+    ),
     path("accounts/profile/", views.profile_management, name="profile_management"),
     path("accounts/export/", views.data_export, name="data_export"),
     path("accounts/strava/connection/", views.strava_connection_view, name="strava-connection"),

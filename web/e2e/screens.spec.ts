@@ -629,6 +629,73 @@ for (const width of [320, 360]) {
   });
 }
 
+async function confirmByPassword(page: Page) {
+  await expect(page.getByRole("heading", { level: 1, name: "Confirm it's you" })).toBeVisible();
+  await page
+    .locator('input[name="password"]')
+    .fill(process.env.DEMO_PASSWORD!)
+    .catch(() => {
+      throw new Error("could not fill in the password");
+    });
+  await page.getByRole("button", { name: "Confirm" }).click();
+}
+
+test.describe("the account pages", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  // A sign-in of its own, so that no other test sees the question answered
+  test.beforeEach(async ({ page, context }, info) => {
+    // By request: the sign-in page asks other hosts for its scripts
+    await page.request.get("/accounts/login/");
+    const csrfmiddlewaretoken = (await context.cookies()).find((cookie) => cookie.name === "csrftoken")!.value;
+    const form = { csrfmiddlewaretoken, login: "demo@slopelog.invalid", password: process.env.DEMO_PASSWORD! };
+    // Playwright's error would print the typed value
+    await page.request.post("/accounts/login/", { form, headers: { Referer: new URL("/", info.project.use.baseURL).href } }).catch(() => {
+      throw new Error("could not sign in");
+    });
+  });
+
+  test("from the settings to each page and back, deletion after the question", async ({ page }) => {
+    await mockSettings(page);
+    const pages: [string, string][] = [
+      ["Email address", "Email addresses"],
+      ["Password", "Change password"],
+      ["Download my data", "Download my data"],
+      ["Delete account", "Delete account"],
+    ];
+    for (const [row, heading] of pages) {
+      await page.goto("/app/settings");
+      await page.getByRole("region", { name: "Account" }).getByRole("link", { name: row }).click();
+      if (row === "Delete account") await confirmByPassword(page);
+      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await page.getByRole("link", { name: "Back to settings" }).click();
+      await expect(page).toHaveURL(/\/app\/settings$/);
+    }
+  });
+
+  test("two quick taps on delete send one request", async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "one project is enough");
+    await page.goto("/accounts/delete/");
+    await confirmByPassword(page);
+    // Nothing is deleted: the request never reaches the server, and "no content" keeps the page as it is
+    let sent = 0;
+    await page.route("**/accounts/delete/", (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      sent++;
+      return route.fulfill({ status: 204 });
+    });
+    await page.getByRole("textbox").fill("DELETE");
+    const button = page.getByRole("button", { name: "Delete my account" });
+    await button.click({ noWaitAfter: true });
+    await expect(button).toBeDisabled();
+    await page.getByRole("textbox").press("Enter");
+    await expect.poll(() => sent).toBe(1);
+    await page.waitForTimeout(500);
+    expect(sent).toBe(1);
+  });
+});
+
 // Strava's answers are made up, and no test follows a link to Strava
 const permissions = {
   "settings-strava": stravaAnswer(),

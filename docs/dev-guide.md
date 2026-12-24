@@ -679,6 +679,16 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Static files served via WhiteNoise (no separate static server needed)
 - Railway production services deploy the `production` branch (see Git Workflow)
 
+## Support
+
+### A user without access to their mailbox
+
+Setting a first password, changing the email addresses and similar changes ask the user to confirm with their password or a code by email (`core/confirm_first.py`). Someone who signed up through Strava and lost the mailbox can't pass that and writes to support:
+
+1. Write to the old address of the account that a change was asked for.
+2. Wait 7 days for an objection.
+3. Without one, change the address in the admin (`Email addresses`: the new one verified and primary, the old one removed).
+
 ## Logging
 
 **Configuration:** `LOG_FORMATTER=json` or `LOG_FORMATTER=verbose`
