@@ -425,8 +425,8 @@ class FewSamplesTests(ClimbTestCase):
     BOTTOM_, TOP_ = (0, 0, 1000), (0, 2000, 1800)
 
     def rides_beside(self, bottom_offset=0, middle_beside=55):
-        """A climb with one sample in the middle, on a lift C ``bottom_offset`` metres longer at each end."""
-        self.lift("C", bottom=(0, -bottom_offset), top=(0, 2000 + bottom_offset))
+        """A climb with one sample in the middle, on a lift C that starts ``bottom_offset`` metres below it."""
+        self.lift("C", bottom=(0, -bottom_offset), top=(0, 2000))
         middle = (middle_beside, 1000, 1400)
         return self.rides((self.TOP_, self.BOTTOM_, self.BOTTOM_), (middle,), (self.TOP_, self.BOTTOM_))[1]
 
