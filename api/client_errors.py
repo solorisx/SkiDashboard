@@ -54,6 +54,7 @@ class ClientErrorIn(Schema):
         "/more",
         "/feedback",
         "/settings",
+        "/settings/deleted-days",
         "/settings/strava",
         "*",
     ]

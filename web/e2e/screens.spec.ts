@@ -763,6 +763,64 @@ test("the theme: applied at once, kept over a reload and on the server's pages, 
   await expect(html).not.toHaveClass(dark);
 });
 
+const DELETED = "**/api/v1/deleted-days";
+const deletedDays = {
+  connected: true,
+  total: 14,
+  items: ["2026-01-14", "2026-01-02", "2025-12-20"].map((date, i) => ({
+    id: i + 1,
+    strava_url: `https://www.strava.com/activities/${i + 1}`,
+    deleted_on: `${date}T12:00:00Z`,
+  })),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, deleted days`, () => {
+    test.use({ theme });
+    test("deleted days: from the settings, one restored, one too soon", async ({ page, checkScreen }) => {
+      await mockSettings(page);
+      await page.route(DELETED, (route) => route.fulfill({ json: deletedDays }));
+      await page.route(`${DELETED}/*/restore`, (route) =>
+        route.request().url().endsWith("/1/restore")
+          ? route.fulfill({ json: { result: "importing" } })
+          : route.fulfill({ status: 429, headers: { "Retry-After": "600" }, json: { error: { code: "rate_limited", message: "", fields: [] } } }),
+      );
+      await page.goto("/app/settings");
+      await page.getByRole("link", { name: "Deleted days (14)" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Deleted days" })).toBeFocused();
+      await expect(page.getByText("11 older ones aren't shown.")).toBeVisible();
+      await checkScreen("deleted-days");
+      const first = page.getByRole("button", { name: "Restore, deleted on 14 Jan 2026" });
+      await first.press("Enter");
+      await expect(page.getByText("Being imported.")).toBeVisible();
+      await expect(first).toBeFocused();
+      await page.getByRole("button", { name: "Restore, deleted on 2 Jan 2026" }).click();
+      await expect(page.getByText("You can try again at")).toBeVisible();
+      await checkScreen("deleted-days-restored");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`deleted days: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await page.route(DELETED, (route) => route.fulfill({ json: deletedDays }));
+    await page.route(`${DELETED}/*/restore`, (route) => route.fulfill({ json: { result: "unblocked" } }));
+    await page.goto("/app/settings/deleted-days");
+    await page.getByRole("button", { name: "Restore, deleted on 14 Jan 2026" }).click();
+    await expect(page.getByText("Free again.")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main button, main a").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await page.screenshot({ path: `e2e-results/screens/deleted-days-${width}-large-text.png`, fullPage: true });
+  });
+}
+
 const FEEDBACK = "**/api/v1/feedback";
 
 for (const theme of ["light", "dark"] as const) {

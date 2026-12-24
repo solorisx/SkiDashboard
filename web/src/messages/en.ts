@@ -72,6 +72,7 @@ export const en = {
   "more.trips": "Trips",
   "more.import": "Import ski days",
   "more.settings": "Settings",
+  "deleted.title": "Deleted days",
   "more.home": "Dashboard",
   "more.signOut": "Sign out",
   "more.coverage": "Covered areas",
