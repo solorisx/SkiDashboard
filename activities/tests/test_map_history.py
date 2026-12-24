@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from itertools import count
 from types import SimpleNamespace
+from unittest import mock
 
 from django.contrib.gis.geos import LineString
 from django.core.cache import cache
@@ -13,12 +14,12 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.activity_parser import ActivityParser
 from activities.ingest.track import track_to_streams
-from activities.models import LiftRide, PisteRide
+from activities.models import Activity, LiftRide, PisteRide
 from osm import history, topology
-from osm.models import Aerialway, Piste, Way, WayNode
+from osm.models import Aerialway, Piste, SkiArea, Way, WayNode
 
 from .regression.resort import lonlat
-from .test_lift_fallbacks import START, FallbackTestCase, track
+from .test_lift_fallbacks import REPLACED_OSM_ID, REPLACEMENT_OSM_ID, START, FallbackTestCase, track
 
 # The gone rows were last seen in SEEN; the newest import is later than any of the days
 SEEN = datetime(2025, 10, 1, 12, 0, tzinfo=timezone.utc)
@@ -70,6 +71,30 @@ class HistoryTestCase(FallbackTestCase):
         shift = start - START
         points = [replace(point, time=point.time + shift) for point in recorded.points]
         return replace(recorded, points=points, external_id=str(next(self.recordings)), timezone=zone)
+
+    def strava_import(self, day, corners, parser=None):
+        recorded = self.recording(day, corners)
+        detail = SimpleNamespace(
+            type="AlpineSki",
+            name="Day",
+            start_date=recorded.start_time,
+            start_date_local=recorded.start_time.replace(tzinfo=None),
+            timezone="(GMT+00:00) UTC",
+            map=SimpleNamespace(summary_polyline=None),
+            elapsed_time=int(recorded.duration.total_seconds()),
+            moving_time=int(recorded.duration.total_seconds()),
+            max_speed=None,
+            calories=None,
+            average_heartrate=None,
+            max_heartrate=None,
+            device_name=None,
+        )
+        return (parser or ActivityParser()).sync_strava_activity(
+            self.user,
+            recorded.external_id,
+            write_back=False,
+            prefetched=(detail, track_to_streams(recorded)),
+        )
 
     def parse(self, day, *corners, parser=None, **kwargs):
         return (parser or ActivityParser()).process_track(self.user, self.recording(day, corners, **kwargs))
@@ -127,7 +152,7 @@ class LiftTests(HistoryTestCase):
         again = self.lift("drawn again", bottom=(60, 0), top=(60, 1000))
         for way_node in again.way.waynode_set.all():
             WayNode.objects.filter(pk=way_node.pk).update(sequence=1 - way_node.sequence)
-        self.stored(again, SEEN + timedelta(days=1))
+        self.stored(again, SEEN + timedelta(days=2))
         self.import_done()
 
         # The ride follows the former line
@@ -137,7 +162,7 @@ class LiftTests(HistoryTestCase):
 
     def test_one_end_more_than_100_m_off_is_another_lift(self):
         self.gone(self.lift("former"))
-        self.stored(self.lift("elsewhere", bottom=(20, 0), top=(130, 1000)), SEEN + timedelta(days=1))
+        self.stored(self.lift("elsewhere", bottom=(20, 0), top=(130, 1000)), SEEN + timedelta(days=2))
         self.import_done()
 
         self.assertEqual(self.lifts(self.parse(OLD_DAY, *UP_AND_DOWN)), ["former"])
@@ -146,7 +171,7 @@ class LiftTests(HistoryTestCase):
         # 20 m apart, on the two sides of 46.51 degrees north, where the search changes cells
         for up, at in (("former", 1100), ("again", 1120)):
             row = self.lift(up, bottom=(0, at), top=(0, at + 900))
-            self.gone(row) if up == "former" else self.stored(row, SEEN + timedelta(days=1))
+            self.gone(row) if up == "former" else self.stored(row, SEEN + timedelta(days=2))
         self.import_done()
 
         absent = history.absent_lifts(OLD_DAY, (7.0, 46.0, 8.0, 47.0))
@@ -156,10 +181,26 @@ class LiftTests(HistoryTestCase):
     def test_a_lift_of_an_excluded_type_hides_no_other(self):
         # The import never dates it, so it looks gone beside a lift that was stored later
         self.gone(self.lift("material", kind="goods"))
-        self.stored(self.lift("chair", bottom=(20, 0), top=(20, 1000)), SEEN + timedelta(days=1))
+        self.stored(self.lift("chair", bottom=(20, 0), top=(20, 1000)), SEEN + timedelta(days=2))
         self.import_done()
 
         self.assertEqual(self.lifts(self.parse(OLD_DAY, *UP_AND_DOWN)), ["chair"])
+
+    def test_lifts_first_stored_by_one_import_do_not_replace_each_other(self):
+        # An import dated its lifts when it started and stored them after that
+        for kind in ("chair_lift", "t-bar"):
+            with self.subTest(neighbour=kind):
+                LiftRide.objects.all().delete()
+                Aerialway.objects.filter(name__in=("gone since", "neighbour")).delete()
+                self.stored(self.gone(self.lift("gone since", via=[(0, 500)])), SEEN + timedelta(hours=2))
+                other = self.lift("neighbour", bottom=(60, 0), top=(60, 1000), kind=kind)
+                self.stored(other, SEEN + timedelta(hours=3))
+                self.import_done()
+
+                old = self.parse(OLD_DAY, *UP_AND_DOWN)
+                beside = self.parse(OLD_DAY + timedelta(days=1), (60, 0, 1500), (60, 1000, 1900), (60, 0, 1500), AWAY)
+
+                self.assertEqual((self.lifts(old), self.lifts(beside)), (["gone since"], ["neighbour"]))
 
     def test_of_two_that_were_both_in_the_map_the_ridden_one_is_taken(self):
         self.gone(self.lift("gone since", via=[(0, 500)]))
@@ -200,28 +241,52 @@ class LiftTests(HistoryTestCase):
         self.gone(self.lift("Drag"))
         self.import_done()
 
-        for number, (day, expected) in enumerate(((OLD_DAY, ["Drag"]), (NEW_DAY, [])), 1):
+        for day, expected in ((OLD_DAY, ["Drag"]), (NEW_DAY, [])):
             with self.subTest(day=day):
-                recorded = self.recording(day, UP_AND_DOWN)
-                detail = SimpleNamespace(
-                    type="AlpineSki",
-                    name="Day",
-                    start_date=recorded.start_time,
-                    start_date_local=recorded.start_time.replace(tzinfo=None),
-                    timezone="(GMT+00:00) UTC",
-                    map=SimpleNamespace(summary_polyline=None),
-                    elapsed_time=int(recorded.duration.total_seconds()),
-                    moving_time=int(recorded.duration.total_seconds()),
-                    max_speed=None,
-                    calories=None,
-                    average_heartrate=None,
-                    max_heartrate=None,
-                    device_name=None,
-                )
-                activity = ActivityParser().sync_strava_activity(
-                    self.user, str(number), write_back=False, prefetched=(detail, track_to_streams(recorded))
-                )
-                self.assertEqual(self.lifts(activity), expected)
+                self.assertEqual(self.lifts(self.strava_import(day, UP_AND_DOWN)), expected)
+
+    def test_a_lift_drawn_again_does_not_keep_one_of_another_type_away(self):
+        # A T-bar drawn again, with a chair stored beside it later: the chair was not put in the T-bar's place
+        self.gone(self.lift("former T-bar", kind="t-bar"))
+        self.stored(self.lift("T-bar", bottom=(-60, 0), top=(-60, 1000), kind="t-bar"), SEEN + timedelta(days=2))
+        self.stored(self.lift("chair", bottom=(60, 0), top=(60, 1000)), SEEN + timedelta(days=2))
+        self.import_done()
+
+        day = self.parse(OLD_DAY, (60, 0, 1500), (60, 1000, 1900), (60, 0, 1500), AWAY)
+
+        self.assertEqual(self.lifts(day), ["chair"])
+
+    def test_the_ski_area_is_looked_up_among_all_lifts_after_another_day(self):
+        # The area has no outline: it is found by the lift near the start
+        lift = self.gone(self.lift("Drag"))
+        with mock.patch("osm.models.get_country_code", return_value=None):  # it asks an outside service
+            area = SkiArea.objects.create(osm_id=next(self.osm_ids), name="Area")
+        area.ways.add(lift.way)
+        self.import_done()
+
+        for name, parse in (
+            ("file", lambda day, parser: self.parse(day, *UP_AND_DOWN, parser=parser)),
+            ("strava", lambda day, parser: self.strava_import(day, UP_AND_DOWN, parser=parser)),
+        ):
+            with self.subTest(source=name):
+                parser = ActivityParser()
+                parse(NEW_DAY, parser).delete()
+
+                self.assertEqual(parse(OLD_DAY, parser).ski_area, area)
+                Activity.objects.all().delete()
+
+    def test_a_replacement_that_did_not_exist_is_not_taken(self):
+        # A known fault of the map is mended by taking the neighbour of one lift
+        original = self.lift("original")
+        replacement = self.lift("replacement", bottom=(3000, 0), top=(3000, 1000))
+        for lift, osm_id in ((original, REPLACED_OSM_ID), (replacement, REPLACEMENT_OSM_ID)):
+            Way.objects.filter(pk=lift.way_id).update(osm_id=osm_id)
+        self.gone(replacement)
+        self.import_done()
+
+        old, new = self.parse(OLD_DAY, *UP_AND_DOWN), self.parse(NEW_DAY, *UP_AND_DOWN)
+
+        self.assertEqual((self.lifts(old), self.lifts(new)), (["replacement"], ["original"]))
 
 
 class GraphTests(HistoryTestCase):
@@ -286,6 +351,12 @@ class PisteTests(HistoryTestCase):
                 self.import_done()
 
                 self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *DOWN))), expected)
+
+    def test_a_living_one_that_was_beside_it_30_m_away_does_not_replace_it(self):
+        self.gone(self.piste("Gone", (0, 1000), (0, 0)))
+        self.stored(self.piste("Beside", (0, 1000), (0, 0), offset=30), SEEN - timedelta(days=500))
+
+        self.assertEqual(sorted(self.both_days(*DOWN)[0]), ["Beside", "Gone"])
 
     def test_a_living_one_that_was_not_ridden_does_not_replace_it(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))

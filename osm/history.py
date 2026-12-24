@@ -102,8 +102,9 @@ def absent_lifts(day, box, limit=None):
     nearby = _by_end(living)
     for old in gone:
         for new in _with_an_end_near(old, nearby):
-            # Both in the map at the same time: they are two lifts
-            if new.created_on <= old.verified_on or not _same_ends(old, new):
+            # Both in the map at the same time: they are two lifts. An import could store rows up to SPREAD after the
+            # time it dated them with
+            if new.created_on <= old.verified_on + SPREAD or not _same_ends(old, new):
                 continue
             if new.aerialway == old.aerialway:
                 redrawn.add(old.id)
