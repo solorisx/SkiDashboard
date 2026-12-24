@@ -175,6 +175,15 @@ class GrantedPermissionTests(TestCase):
                 self.assertEqual(self.missing(), missing)
                 self.assertNotIn("activity:write", self.start()[0])
 
+    def test_cancelled_at_strava_switches_nothing_on(self):
+        self.client.force_login(self.user)
+        self.link(self.user)
+        self.ask_to_write()
+        state = self.start()[1]
+        response = self.client.get(reverse("strava_callback"), {"error": "access_denied", "state": state})
+        self.assertRedirects(response, reverse("socialaccount_login_cancelled"))
+        self.assertFalse(self.writes())
+
     def test_granted_without_having_asked_changes_nothing(self):
         self.client.force_login(self.user)
         self.link(self.user)
