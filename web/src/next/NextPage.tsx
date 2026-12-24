@@ -70,7 +70,7 @@ function passText(area: Ranked, several: boolean) {
   return limit ? tn("next.limit", limit) : "";
 }
 
-const lineRow = "flex h-8 items-center gap-3";
+const lineRow = "flex h-8 items-center gap-3 @max-[14rem]:h-auto @max-[14rem]:flex-col @max-[14rem]:items-start @max-[14rem]:gap-1 @max-[14rem]:py-1";
 
 /** Four of the lines left in the area, by name. Their room is kept while they load; if that fails they are left out. */
 function Lines({ id, season }: { id: number; season: string }) {
@@ -100,11 +100,11 @@ function Lines({ id, season }: { id: number; season: string }) {
   return (
     <>
       <h3 className="sr-only">{t("next.lines")}</h3>
-      <ul data-lines className="pt-3">
+      <ul data-lines className="@container pt-3">
         {lines.map((line) => (
           <li key={`${"lift" in line}-${line.id}`} className={lineRow}>
             {"lift" in line ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}
-            <span className="min-w-0 truncate font-semibold">
+            <span className="min-w-0 truncate font-semibold @max-[14rem]:whitespace-normal">
               <span className="sr-only">{what(line)} </span>
               {lineName(line)}
             </span>

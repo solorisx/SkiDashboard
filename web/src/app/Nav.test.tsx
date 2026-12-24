@@ -53,6 +53,7 @@ test.each([
   ["/areasx", []],
   ["/next", ["Next"]],
   ["/settings", ["More"]],
+  ["/settings/deleted-days", ["More"]],
   ["/next/", ["Next"]],
   ["/nextx", []],
   ["/passes", ["Passes"]],
