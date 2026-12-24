@@ -10,7 +10,7 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
-from activities.models import LiftRide, PisteRide
+from activities.models import Lap, LiftRide, PisteRide
 from core.models import UserProfile
 from cost.models import SeasonPass
 from osm import history
@@ -50,6 +50,12 @@ def make_piste(area, kind="downhill"):
     way = Way.objects.create(osm_id=next(_ids))
     geom = LineString((x + 0.02, y + 0.02), (x + 0.03, y + 0.03), srid=4326)
     return Piste.objects.create(way=way, geom=geom, piste_type=kind)
+
+
+def name_apart(*pistes):
+    """Unnamed pistes that touch are one: these are to be several."""
+    for piste in pistes:
+        Piste.objects.filter(pk=piste.pk).update(name=f"Piste {piste.pk}")
 
 
 def ride(user, area, lines, start=NOON, **fields):
@@ -393,7 +399,8 @@ class Totals(AreasTestCase):
         area = make_covered_area()
         twin = self.twin(area, "Twin")
         lift, _ = make_lift(area), make_lift(area)
-        piste, _ = make_piste(area), make_piste(area)
+        piste, other = make_piste(area), make_piste(area)
+        name_apart(piste, other)
         ride(self.user, area, [lift, piste])
         make_pass(self.user, skiarea_network=self.network("Net", area, twin))
         self.assertEqual([row["lifts"] for row in self.areas()], [of(1, 2)] * 2)
@@ -450,6 +457,7 @@ class Totals(AreasTestCase):
     def test_one_area_on_one_pass_matches_its_row(self):
         area = make_covered_area()
         lines = [make_lift(area), make_lift(area), make_piste(area), make_piste(area)]
+        name_apart(*lines[2:])
         ride(self.user, area, lines[1:3])
         make_pass(self.user, skiarea=area)
         [row], found = self.areas(), self.totals()
@@ -613,7 +621,9 @@ class HalfOfThePiste(AreasTestCase):
 
     def test_a_piste_without_a_name_counts_as_ridden_and_is_not_new(self):
         area = self.area()
-        inside, _ = self.two_ways(area, 600, 400, name=None)
+        inside, far = self.two_ways(area, 600, 400, name=None)
+        x, y = _corner(area)
+        Piste.objects.filter(pk=far.pk).update(geom=LineString((x + 0.06, y + 0.06), (x + 0.07, y + 0.07), srid=4326))
         activity = ride(self.user, area, [inside])
         self.assertEqual(self.lines(area), [whole(inside, "2026-01-10")])
         self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 2})
@@ -623,6 +633,33 @@ class HalfOfThePiste(AreasTestCase):
             self.assertEqual(found["new"], {"lifts": 0, "pistes": 0})
         self.assertEqual(day["new_in_season"], {"lifts": 0, "pistes": 0})
         self.assertEqual([x["piste_ids"] for x in day["runs"][0]["pistes"]], [[inside.pk]])
+
+    def test_an_unlabelled_end_is_part_of_the_piste(self):
+        from .test_gone import import_without  # which imports from here
+
+        area = self.area()
+        x, y = _corner(area)
+        ways = [make_piste(area), make_piste(area), make_piste(area)]
+        for way, (south, north), name, metres in zip(
+            ways, ((20, 23), (23, 24), (24, 25)), ("Red 4", None, None), (300, 150, 120)
+        ):
+            line = LineString((x + 0.05, y + south / 1000), (x + 0.05, y + north / 1000), srid=4326)
+            Piste.objects.filter(pk=way.pk).update(geom=line, name=name, length=metres)
+        activity = ride(self.user, area, ways[1:])
+        self.assertEqual(self.lines(area), [whole(ways[0], None, started="2026-01-10", share=47)])
+        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 0, "total": 1})
+        self.assert_consistent(area)
+        PisteRide.objects.create(lap=Lap.objects.get(activity=activity), piste=ways[0], timestamp=activity.start_time)
+        self.assertEqual(self.lines(area), [whole(ways[0], "2026-01-10")])
+        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
+        day = self.get(f"/api/v1/days/{activity.pk}")
+        self.assertEqual([x["name"] for x in day["runs"][0]["pistes"]], ["Red 4"])
+        self.assertEqual(day["new"]["pistes"], 1)
+        # The same once something is gone from the map, which takes the area page another way
+        PisteRide.objects.filter(piste=ways[0]).delete()
+        import_without(make_piste(make_covered_area("Elsewhere")))
+        cache.clear()
+        self.assertEqual(self.lines(area), [whole(ways[0], None, started="2026-01-10", share=47)])
 
     # Holds for pistes with a name or number: the others count in the totals and are never new
     def test_new_pistes_of_all_days_are_the_ridden_ones(self):

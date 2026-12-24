@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, Point
 from django.db import connection
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 
 from activities import days
 from activities.models import LiftRide, PisteRide
@@ -181,7 +182,7 @@ class NewRides(DayRidesTestCase):
                 self.assertEqual(item["piste_ids"], [part.pk for part in parts])
 
     def test_a_name_of_only_spaces_is_no_name(self):
-        parts = [make_piste(" "), make_piste(" "), make_piste("  ", kind="connection")]
+        parts = [make_piste(" "), make_piste(" ", north=1), make_piste("  ", kind="connection", north=2)]
         activity = self.ride(at(2026, 1, 10), *parts)
         items = self.day(activity)[1]
         # Two pistes of their own; the connection without a name is left out
@@ -209,13 +210,13 @@ class NewRides(DayRidesTestCase):
         (item,) = self.day(self.ride(at(2026, 1, 10), *parts))[1]
         self.assertEqual((item["name"], item["ref"]), ("Run", "4"))
 
-    def test_unnamed_pistes_stay_single_and_uncounted_ones_are_left_out(self):
-        counted = [make_piste(), make_piste()]
+    def test_unnamed_pistes_apart_stay_single_and_uncounted_ones_are_left_out(self):
+        counted = [make_piste(), make_piste(north=1)]
         uncounted = [
-            make_piste(length=80),
-            make_piste(kind="connection"),
-            make_piste(difficulty="freeride"),
-            make_piste(grooming="backcountry"),
+            make_piste(length=80, north=2),
+            make_piste(kind="connection", north=3),
+            make_piste(difficulty="freeride", north=4),
+            make_piste(grooming="backcountry", north=5),
         ]
         activity = self.ride(at(2026, 1, 10), *counted, *uncounted)
         self.assertEqual([x["piste_ids"] for x in self.day(activity)[1]], [[p.pk] for p in counted])
@@ -255,6 +256,80 @@ class UnlabelledPistes(DayRidesTestCase):
     def test_a_number_or_a_name_is_enough(self):
         activity = self.ride(at(2026, 1, 10), make_piste(ref="5"), make_piste("Run"))
         self.assertEqual([(x["is_new_ever"], x["is_new_season"]) for x in self.day(activity)[1]], [(True, True)] * 2)
+
+
+class UnlabelledParts(DayRidesTestCase):
+    def red4(self):
+        """Red 4: 300 m with a name and 150 m without, which touch."""
+        main = make_piste("Red 4", "4", length=300, line=((7.0, 46.0), (7.0, 46.003)))
+        first = make_piste(length=80, line=((7.0, 46.003), (7.0, 46.004)))
+        second = make_piste(length=70, line=((7.0, 46.004), (7.0, 46.005)))
+        return main, first, second
+
+    def test_the_ends_alone_show_the_piste_and_count_their_length(self):
+        _, first, second = self.red4()
+        activity = self.ride(at(2026, 1, 10), first, second)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["ref"]), ("Red 4", "4"))
+        self.assertEqual(item["piste_ids"], [first.pk, second.pk])
+        # Both are too short to count, so nothing is ridden yet
+        self.assertEqual(days.piste_progress(self.scope.mine(PisteRide)), {})
+
+    def test_a_counted_end_adds_to_the_share_and_can_be_new(self):
+        main = make_piste("Red 4", length=110, line=((7.0, 46.0), (7.0, 46.001)))
+        end = make_piste(length=150, line=((7.0, 46.001), (7.0, 46.002)))
+        activity = self.ride(at(2026, 1, 10), end)
+        (progress,) = days.piste_progress(self.scope.mine(PisteRide)).values()
+        self.assertAlmostEqual(progress.share, 150 / 260)
+        self.assertEqual(progress.ways, {main.pk, end.pk})
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["is_new_ever"], item["is_new_season"]), ("Red 4", True, True))
+
+    def test_the_label_is_that_of_the_longest_part_then_of_the_lowest_id(self):
+        make_piste("Red 4", "4", length=200, line=((7.0, 46.0), (7.0, 46.001)))
+        make_piste(None, "4", length=300, line=((7.0, 46.001), (7.0, 46.002)))
+        last = make_piste("Red 4", "4b", length=300, line=((7.0, 46.002), (7.0, 46.003)))
+        end = make_piste(length=150, line=((7.0, 46.003), (7.0, 46.004)))
+        activity = self.ride(at(2026, 1, 10), end)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["ref"]), (None, "4"))
+        Piste.objects.filter(pk=last.pk).update(length=301)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["ref"]), ("Red 4", "4b"))
+
+    def test_one_more_query_only_for_a_ridden_part_without_a_label(self):
+        main, first, _ = self.red4()
+        lone = make_piste(length=150, north=1)
+        queries = {}
+        for name, line in (("named", main), ("end", first), ("lone", lone)):
+            activity = self.ride(at(2026, 1, 10), line)
+            bounds = days.season_of(activity)[1]
+            days.day_rides(self.scope, self.user, [activity.pk], bounds)  # what is read once
+            with CaptureQueriesContext(connection) as found:
+                days.day_rides(self.scope, self.user, [activity.pk], bounds)
+            queries[name] = len(found)
+        self.assertEqual((queries["end"], queries["lone"]), (queries["named"] + 1, queries["named"]))
+
+    def test_a_neighbour_that_only_decides_has_no_line_and_no_share(self):
+        red = make_piste("Red", length=300, line=((7.0, 46.0), (7.0, 46.003)))
+        between = make_piste(length=150, line=((7.0, 46.003), (7.0, 46.004)))
+        # Blue is two ways; the walk sees the one that touches, which alone would be all of it
+        near = make_piste("Blue", length=200, line=((7.0, 46.004), (7.0, 46.005)))
+        make_piste("Blue", length=500, line=((7.0, 46.006), (7.0, 46.01)))
+        self.ride(at(2026, 1, 10), near, red)
+        whole = days._whole_pistes([red.pk])
+        self.assertEqual(set(whole), {red.pk, between.pk})
+        self.assertEqual(set(days.piste_progress(self.scope.mine(PisteRide), whole)), {red.pk})
+
+    def test_a_gone_way_joins_nothing_by_touching(self):
+        main, first, _ = self.red4()
+        cutoff = at(2025, 6, 1)
+        for gone in (main, first):
+            with self.subTest(gone=gone.pk):
+                Piste.objects.update(verified_on=at(2025, 12, 1))
+                Piste.objects.filter(pk=gone.pk).update(verified_on=at(2025, 1, 1))
+                found = days._whole_pistes([main.pk, first.pk], cutoff)
+                self.assertNotEqual(found[main.pk], found[first.pk])
 
 
 class HalfOfThePiste(DayRidesTestCase):

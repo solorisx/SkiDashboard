@@ -23,7 +23,7 @@ from osm.nearby import along, gone_parts, pistes_near
 from .activity_parser import NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE
 from .badges import assign_badges, schedule_badge_refresh
 from .corrections import record, snapshot
-from .days import _counted_q, _day_piste_rides, _label_keys, _text, _whole_pistes
+from .days import _counted_q, _day_piste_rides, _text, _whole_pistes
 from .models import Activity, Lap, LiftRide, PisteRide, RideCorrection
 from .utils import completeness_cache
 from .utils.seasons import activity_timezone, local_date
@@ -76,16 +76,13 @@ def lap_end(lap):
 def piste_rides_of(lap, piste_id):
     """The rides of the lap on any way of the whole piste that the way ``piste_id`` is part of."""
     rides = list(PisteRide.objects.filter(lap=lap).select_related("lap", "piste__way").order_by("timestamp", "id"))
-    # As on the Day page: an unnamed piste is its own
-    named = {ride.piste_id for ride in rides if (ride.piste.name or "").strip() or (ride.piste.ref or "").strip()}
+    ways = {ride.piste_id for ride in rides} | {piste_id}
     cutoff = history.cutoff()
     if cutoff:
         # From the same ways as there: gone ones join only if the user rode them, on this day or another
         mine = PisteRide.objects.filter(lap__activity__user=lap.activity.user_id)
-        _, named = _day_piste_rides(mine, [lap.activity_id], cutoff)
-    elif named:
-        named.add(piste_id)
-    whole = _whole_pistes(named, cutoff) if named else {}
+        _, ways = _day_piste_rides(mine, [lap.activity_id], cutoff)
+    whole = _whole_pistes(ways, cutoff)
     wanted = whole.get(piste_id, piste_id)
     return [ride for ride in rides if whole.get(ride.piste_id, ride.piste_id) == wanted]
 
@@ -96,10 +93,6 @@ def _ridden_gone(user_id, cutoff):
         return set()
     mine = PisteRide.objects.filter(lap__activity__user=user_id, piste__verified_on__lt=cutoff)
     return set(mine.values_list("piste_id", flat=True))
-
-
-def _labels(piste):
-    return _label_keys({"piste__name": piste.name, "piste__ref": piste.ref})
 
 
 def nearby_pistes(activity, lap):
@@ -117,7 +110,7 @@ def nearby_pistes(activity, lap):
     found = pistes_near(lap.geom, lap.start_position, day, redrawn, on_day)
     counted = Piste.objects.filter(_counted_q())
     near = list(counted.filter(pk__in=list(found)))
-    ids = {piste.pk for piste in near if _labels(piste)}
+    ids = {piste.pk for piste in near}
     if cutoff:
         # Other parts of a piste that is gone, further from the run, existed with it
         names = [piste.name for piste in near if piste.name]
@@ -178,8 +171,6 @@ def _check_one_piste(user, activity, lap, pistes, ridden):
             raise NotOnePiste
     if len(pistes) == 1:
         return
-    if not all(map(_labels, pistes)):
-        raise NotOnePiste
     cutoff = history.cutoff()
     whole = _whole_pistes({piste.pk for piste in pistes} | _ridden_gone(user.pk, cutoff), cutoff)
     if len({whole.get(piste.pk, piste.pk) for piste in pistes}) != 1:

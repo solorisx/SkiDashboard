@@ -196,9 +196,9 @@ def _parts_with_gone(scope, rides, counted, cutoff):
     ways = list(scope.shared(Piste).filter(Q(pk__in=counted) | Q(pk__in=gone)).values("pk", "name", "ref"))
     keys = {way["pk"]: days._label_keys(way, ("name", "ref")) for way in ways}
     wanted = set().union(*(found for pk, found in keys.items() if pk in counted))
-    pistes = days._whole_pistes([pk for pk, found in keys.items() if found & wanted], cutoff)
+    pistes = days._whole_pistes([pk for pk, found in keys.items() if found & wanted or pk in counted], cutoff)
     for pk in counted:
-        pistes.setdefault(pk, pk)  # a way without a label is its own
+        pistes.setdefault(pk, pk)  # not of a type that has parts
     return pistes
 
 
