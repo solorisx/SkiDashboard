@@ -133,7 +133,7 @@ test.each([204, 404])("answered %i it leads to the days, says so once, and keeps
   expect(router.state.location.pathname).toBe("/");
   expect(client.getQueryData(["days", 7])).toBeUndefined();
   // The season card is on the list again, so it has new figures
-  for (const key of STALE.slice(1)) if (key[1] !== "season") expect(client.getQueryData(key)).toBeUndefined();
+  for (const key of STALE.slice(1).filter((stale) => stale[1] !== "season")) expect(client.getQueryData(key)).toBeUndefined();
   expect(await screen.findByText(tn("season.soFar", 1))).toBeDefined();
   // The day isn't asked for again on the way out
   expect(sent.slice(sent.indexOf("DELETE /api/v1/days/7") + 1).toSorted()).toEqual(["GET /api/v1/days", "GET /api/v1/season"]);
