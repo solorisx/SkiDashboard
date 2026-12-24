@@ -61,11 +61,20 @@ class Badges(GoneBadgeTestCase):
         reassign_all_badges(self.user)
         self.assertEqual(self.of(activity), before)
 
-    def test_in_every_order_of_import_and_new_days(self):
+    def reparse(self, activity):
+        """As a re-parse does: the rides are stored anew, then the badges are assigned."""
+        lap = activity.laps.get()
+        lift_ids = list(LiftRide.objects.filter(lap=lap).values_list("aerialway", flat=True))
+        LiftRide.objects.filter(lap=lap).delete()
+        for lift_id in lift_ids:
+            LiftRide.objects.create(lap=lap, aerialway_id=lift_id, timestamp=activity.start_time)
+        self.assign(activity)
+
+    def test_in_every_order_of_import_new_day_reparse_and_correction(self):
         lifts = self.lifts(5)
         gone = lifts[4]
         old = (self.day(at(2026, 1, 10), lifts[:2]), self.day(at(2026, 1, 11), [gone]))
-        for order in permutations(("import", "new day", "refresh", "reassign")):
+        for order in permutations(("import", "new day", "reparse", "correction")):
             with self.subTest(order=order):
                 ActivityBadge.objects.all().delete()
                 Activity.objects.filter(start_time__gte=at(2026, 12, 1)).delete()
@@ -78,11 +87,17 @@ class Badges(GoneBadgeTestCase):
                         import_without(gone)
                     elif step == "new day":
                         self.assign(self.day(at(2026, 12, 5), lifts[2:3]))
-                    elif step == "refresh":
-                        first = old[0]
-                        refresh_badges(self.user.pk, [[first.start_time.isoformat(), "", [self.area.pk]]])
-                    else:
-                        reassign_all_badges(self.user)
+                    elif step == "reparse":
+                        for activity in old:
+                            self.reparse(activity)
+                    else:  # a correction of the ride on the lift that the import removes
+                        ride_edits.edit_lift_ride(
+                            self.user, old[1].pk, LiftRide.objects.get(lap__activity=old[1]).pk, uphill=False
+                        )
+                    self.assertLessEqual(before, self.held(), step)
+                    refresh_badges(self.user.pk, [[old[0].start_time.isoformat(), "", [self.area.pk]]])
+                    self.assertLessEqual(before, self.held(), step)
+                    reassign_all_badges(self.user)
                     self.assertLessEqual(before, self.held(), step)
 
     def test_a_daily_badge_survives_an_older_day_on_a_gone_lift(self):

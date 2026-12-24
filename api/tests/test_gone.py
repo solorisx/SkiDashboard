@@ -226,6 +226,17 @@ class WholePistes(GoneTestCase):
         self.assertEqual(line, {"id": living.pk, "share": 100, "started": "2026-01-05", "first_ridden": "2026-01-05"})
         self.assertEqual(self.row()["pistes"], {"ridden": 1, "total": 1})
 
+    def test_a_gone_part_of_an_earlier_season_does_not_lower_this_one(self):
+        living = run(self.area, "Blue Run", (0, 0), (0, 10))
+        gone = run(self.area, "Blue Run", (0, 10), (0, 40))
+        ride(self.user, self.area, [gone], at(2025, 1, 5))
+        later = ride(self.user, self.area, [living], at(2026, 12, 5))
+        import_without(gone, seen=at(2025, 3, 1))
+        day = self.day(later)
+        self.assertEqual((day["new"]["pistes"], day["new_in_season"]["pistes"]), (0, 1))
+        (line,) = self.ridden(self.area, season="2026-2027")["pistes"]
+        self.assertEqual((line["share"], line["first_ridden"]), (100, "2026-12-05"))
+
     def test_only_the_gone_part_ridden(self):
         living = run(self.area, "Blue Run", (0, 0), (0, 30))
         gone = run(self.area, "Blue Run", (0, 30), (0, 40))
