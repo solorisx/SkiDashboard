@@ -10,6 +10,7 @@ import {
   strava as stravaAnswer,
   stravaSync,
 } from "../src/import/fixtures";
+import { strava as stravaExport } from "../src/import/zipFixture";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "../scripts/e2e-fixture";
@@ -3142,6 +3143,70 @@ for (const theme of ["light", "dark"] as const) {
       for (const summary of await page.locator("#help summary").all()) await summary.click();
       await expect(page.getByText("Export All Health Data")).toBeVisible();
       await checkImport(page, checkScreen, "import-help", info.project.name === "phone");
+    });
+  });
+}
+
+/** The bulk import on: what the server knows is nothing, and the file number `held` doesn't come back until released. */
+async function mockExport(page: Page, held = 0) {
+  const { held: answered, release } = gate();
+  let sentFiles = 0;
+  // A clock that runs: the queue leaves a gap between files, which never passes while the time stands still
+  await page.clock.install({ time: new Date("2026-03-20T12:00:00Z") });
+  await page.route(IMPORTS, (route) => route.fulfill({ json: { ...imports([]), bulk: true } }));
+  await page.route("**/api/v1/imports/known", (route) => route.fulfill({ json: { imported: [], deleted: [] } }));
+  await page.route(SEND, async (route) => {
+    const id = ++sentFiles;
+    if (id === held) await answered;
+    await route.fulfill({
+      json: id === 2 ? sentAnswer({ result: "rejected", reason: "no_track", id: null }) : sentAnswer({ id }),
+    });
+  });
+  return { release, count: () => sentFiles };
+}
+
+const pickExport = (page: Page, days: number) =>
+  page.locator("input[type=file]:not([webkitdirectory])").setInputFiles({
+    name: "export.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(stravaExport({ days })),
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, import of an export`, () => {
+    test.use({ theme });
+    test.slow();
+
+    test("import-export-preview", async ({ page, checkScreen }, info) => {
+      await mockExport(page);
+      await page.goto("/app/import");
+      await expect(page.getByText("GPX, FIT or a Strava export (ZIP)")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Choose a folder" })).toBeVisible({ visible: info.project.name === "desktop" });
+      await pickExport(page, 214);
+      await expect(page.getByRole("heading", { name: "214 ski days found" })).toBeVisible();
+      await page.getByText("Count other types as skiing").click();
+      await page.getByText("How to get your Strava export").click();
+      await checkImport(page, checkScreen, "import-export-preview", info.project.name === "phone");
+    });
+
+    test("import-export-running", async ({ page, checkScreen }, info) => {
+      const { release } = await mockExport(page, 12);
+      await page.goto("/app/import");
+      await pickExport(page, 40);
+      await page.getByRole("button", { name: "Start import" }).click();
+      await expect(page.getByText("11 of 40 sent").first()).toBeVisible();
+      await checkImport(page, checkScreen, "import-export-running", info.project.name === "phone");
+      release();
+    });
+
+    test("import-export-result", async ({ page, checkScreen }, info) => {
+      const { count } = await mockExport(page);
+      await page.goto("/app/import");
+      await pickExport(page, 8);
+      await page.getByRole("button", { name: "Start import" }).click();
+      await expect(page.getByRole("heading", { name: "Sending finished." })).toBeFocused();
+      expect(count()).toBe(8);
+      await checkImport(page, checkScreen, "import-export-result", info.project.name === "phone");
     });
   });
 }

@@ -325,6 +325,11 @@ def with_upload(owner, shared):
     return {}
 
 
+def with_bulk_upload(owner, shared):
+    UploadedFile.objects.filter(pk=own_upload(owner, shared)["path.upload_id"]).update(bulk=True)
+    return {}
+
+
 # Every operation of the real API needs a case here
 CASES = {
     ("GET", "/api/v1/me"): Case(),
@@ -381,7 +386,18 @@ CASES = {
     ("PUT", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(amount="60", currency="CHF"),
     ("DELETE", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(),
     ("GET", "/api/v1/imports"): Case(make=with_upload),
-    ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
+    ("POST", "/api/v1/imports/files"): Case(
+        make=with_upload,
+        plain={
+            "body.file": ("day.gpx", b"<gpx/>"),
+            "body.bulk": True,
+            "body.strava_activity": "5",
+            "body.title": "Morning",
+            "body.sport_type": "Snowboard",
+        },
+    ),
+    ("POST", "/api/v1/imports/known"): Case(make=with_bulk_upload, plain={"body.strava_activities[]": "5"}),
+    ("POST", "/api/v1/imports/cancel"): Case(make=with_bulk_upload),
     ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
     ("GET", "/api/v1/settings"): Case(),
     ("PATCH", "/api/v1/settings"): Case(
@@ -412,6 +428,7 @@ SHARED_OPERATIONS = frozenset(
 NO_USER_DATA = frozenset({("GET", "/api/v1/me"), ("GET", "/api/v1/settings")})
 
 
+@override_settings(BULK_IMPORT_ENABLED=True)
 class RealApiWalk(TestCase):
     def setUp(self):
         # A lift type to choose in the settings; the walk's few lifts offer none
