@@ -1,16 +1,16 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import type { components } from "../generated/api";
-import { api, ApiError } from "./client";
+import { api, ApiError, live } from "./client";
 
 export type Imports = components["schemas"]["ImportsOut"];
 export type ImportRow = components["schemas"]["ImportRow"];
 export type Sent = components["schemas"]["SentOut"];
 export type Reason = NonNullable<ImportRow["reason"]>;
 
-/** The id of the user who is signed in now. */
+/** The id of the user who is signed in now, as the server says. */
 export async function signedInAs(signal: AbortSignal) {
-  const { data } = await api.GET("/api/v1/me", { signal });
+  const { data } = await api.GET("/api/v1/me", { signal, fetch: live });
   return data?.id;
 }
 

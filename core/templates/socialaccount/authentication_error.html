@@ -1,12 +1,14 @@
 {% extends "base/account.html" %}
-{% load i18n %}
+{% load i18n nav_tags %}
 
 {% block title %}{% trans "Sign-in failed" %} - Slopelog{% endblock %}
 {% block heading %}{% trans "Sign-in failed" %}{% endblock %}
 
 {% block card %}
   <p>{% trans "The sign-in with Strava did not work. Please try again." %}</p>
-  {% if user.is_authenticated %}
+  {% if user|has_new_client %}
+    <a class="button" href="/app/settings/strava">{% trans "Back to your Strava settings" %}</a>
+  {% elif user.is_authenticated %}
     <a class="button" href="{% url 'strava-connection' %}">{% trans "Back to Strava connection" %}</a>
   {% else %}
     {% url 'account_login' as plain_url %}

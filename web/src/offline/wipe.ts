@@ -41,6 +41,25 @@ let user: string | null = null;
 /** Another tab has signed out or signed somebody else in. */
 export const isOther = () => localStorage.getItem(OWNER) !== user;
 
+/** An answer about somebody else than this page's user. */
+export const isAnother = (id: string | null) => !!id && !!user && id !== user;
+
+const DATA = "slopelog-data-";
+const build = document.querySelector<HTMLScriptElement>('script[type="module"]')?.src.split("/").pop();
+/** The stored answers of a user (store.ts), for this build only: another one may expect them in another shape. */
+export const cacheOf = (id: string) => `${DATA}${id}-${build}`;
+
+/** Whose answers may be stored and read now: the device's user, if this page is theirs too. Before `/me`, the last one. */
+export function holder(): string | null {
+  const owner = localStorage.getItem(OWNER);
+  return owner && (!user || owner === user) && !marked() ? owner : null;
+}
+
+/** Deletes the stored answers of everybody and every build, but one cache. */
+export async function dropAnswers(but?: string) {
+  for (const name of await caches.keys()) if (name.startsWith(DATA) && name !== but) await caches.delete(name);
+}
+
 /** Deletes everything of the user, but not the mark: of this tab's keys those that `gone` matches, and unless `!all` the device's. */
 export async function wipe(gone = EVERYTHING, all = true): Promise<void> {
   try {
@@ -52,17 +71,21 @@ export async function wipe(gone = EVERYTHING, all = true): Promise<void> {
       const stays = key === MARK || (gone !== EVERYTHING && localStorage.getItem(key) === "over");
       if (key.startsWith("slopelog-") && !stays) localStorage.removeItem(key);
     }
-    for (const name of await caches.keys()) if (name.startsWith("slopelog-data-")) await caches.delete(name);
+    await dropAnswers();
   } catch {
     // Without storage nothing is kept
   }
 }
 
 /** The server has said who is signed in: what anybody else left goes, and only then something may be shown. */
-export async function claim(id: number): Promise<void> {
+export async function claim(id: number, stored: boolean): Promise<void> {
   user = `${id}`;
   try {
+    // Not a sign-in: who left meanwhile isn't brought back, and this page starts again by itself (App.tsx)
+    if (stored && isOther()) return await new Promise<never>(() => {});
     await wipe(new RegExp(`^import-unsent:(?!${id}$)`), isOther());
+    // Those of older builds
+    await dropAnswers(cacheOf(user)).catch(() => {});
     // An answer to somebody who has signed out here meanwhile: nothing of it may show
     if (marked()) return await new Promise<never>(() => {});
     localStorage.setItem(OWNER, user);

@@ -90,6 +90,11 @@ def _user_timezone(user=None):
     return timezone.get_current_timezone()
 
 
+def user_today(user=None):
+    """Today's date in the user's time zone: what decides on the current season and on a season pass."""
+    return timezone.localdate(timezone=_user_timezone(user))
+
+
 def get_season_dates(current=True, user=None):
     """Get start and end dates for current or previous season.
 
@@ -97,7 +102,7 @@ def get_season_dates(current=True, user=None):
         current: If True, get current season dates, otherwise previous season
         user: Optional user object to use custom season boundaries
     """
-    season_start, season_end = get_season_dates_containing(timezone.localdate(), user)
+    season_start, season_end = get_season_dates_containing(user_today(user), user)
     if current:
         return season_start, season_end
     return get_season_dates_containing(season_start.date() - timedelta(days=1), user)
@@ -111,7 +116,7 @@ def last_season_until(user, season_start):
     season's first day it counts as that day. None once the season is over: all of the season before counts.
     """
     first_day, end = (value.date() for value in get_season_dates_containing(season_start, user))
-    today = timezone.localtime(timezone.now(), _user_timezone(user)).date()
+    today = user_today(user)
     if today > end:
         return None
     today = max(today, first_day)

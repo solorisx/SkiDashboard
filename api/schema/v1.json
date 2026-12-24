@@ -301,6 +301,7 @@
               "/feedback",
               "/settings",
               "/settings/deleted-days",
+              "/settings/strava",
               "*"
             ],
             "title": "Route",
@@ -1302,6 +1303,24 @@
           "is_new_season"
         ],
         "title": "LiftRideOut",
+        "type": "object"
+      },
+      "LineDay": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "integer"
+          },
+          "descent": {
+            "title": "Descent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "descent"
+        ],
+        "title": "LineDay",
         "type": "object"
       },
       "LineStringOut": {
@@ -2506,6 +2525,131 @@
         "title": "RunPisteOut",
         "type": "object"
       },
+      "SeasonBefore": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "descent": {
+            "title": "Descent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "days",
+          "descent"
+        ],
+        "title": "SeasonBefore",
+        "type": "object"
+      },
+      "SeasonLines": {
+        "properties": {
+          "before": {
+            "items": {
+              "$ref": "#/components/schemas/LineDay"
+            },
+            "title": "Before",
+            "type": "array"
+          },
+          "before_until": {
+            "title": "Before Until",
+            "type": "integer"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "now": {
+            "items": {
+              "$ref": "#/components/schemas/LineDay"
+            },
+            "title": "Now",
+            "type": "array"
+          }
+        },
+        "required": [
+          "now",
+          "before",
+          "end",
+          "before_until"
+        ],
+        "title": "SeasonLines",
+        "type": "object"
+      },
+      "SeasonNow": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "descent": {
+            "title": "Descent",
+            "type": "number"
+          },
+          "new": {
+            "$ref": "#/components/schemas/NewCounts"
+          }
+        },
+        "required": [
+          "days",
+          "descent",
+          "new"
+        ],
+        "title": "SeasonNow",
+        "type": "object"
+      },
+      "SeasonOut": {
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SeasonBefore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_before": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Before"
+          },
+          "line": {
+            "$ref": "#/components/schemas/SeasonLines"
+          },
+          "now": {
+            "$ref": "#/components/schemas/SeasonNow"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "season",
+          "until",
+          "first_before",
+          "now",
+          "before",
+          "line"
+        ],
+        "title": "SeasonOut",
+        "type": "object"
+      },
       "SeasonPassDetailOut": {
         "properties": {
           "area_id": {
@@ -2875,6 +3019,20 @@
         "title": "StartPoint",
         "type": "object"
       },
+      "StravaIn": {
+        "additionalProperties": false,
+        "properties": {
+          "may_write": {
+            "title": "May Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "may_write"
+        ],
+        "title": "StravaIn",
+        "type": "object"
+      },
       "StravaOut": {
         "properties": {
           "can_connect": {
@@ -2918,6 +3076,21 @@
             ],
             "title": "Last Synced"
           },
+          "may_write": {
+            "title": "May Write",
+            "type": "boolean"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
           "sync": {
             "$ref": "#/components/schemas/SyncState"
           }
@@ -2928,7 +3101,9 @@
           "first_import_days",
           "last_synced",
           "sync",
-          "history"
+          "history",
+          "may_write",
+          "missing"
         ],
         "title": "StravaOut",
         "type": "object"
@@ -4160,6 +4335,112 @@
       }
     },
     "/api/v1/days/{day_id}": {
+      "delete": {
+        "description": "Delete the user's day; no sync imports it again. Also a day of a season outside the plan. 409 ``day_busy``.",
+        "operationId": "remove_day",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "day_id",
+            "required": true,
+            "schema": {
+              "title": "Day Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Remove Day"
+      },
       "get": {
         "operationId": "get_day",
         "parameters": [
@@ -7187,6 +7468,101 @@
         "summary": "Put Pass"
       }
     },
+    "/api/v1/season": {
+      "get": {
+        "description": "The season that holds today in the user's time zone. The one before is shown in every plan.\n\n``until``: the last day of the season before that counts in ``before``. ``before``: None without a ski day in that\nseason. ``line``: days counted from the first day of their own season, 0 for that day. ``end``: the day of this\nseason at which the line ends: today, or a later day of ``now``, which can be dated ahead of the person's zone.\n``before_until``: ``until`` counted that way, the last day of ``line.before`` that is in ``before``.",
+        "operationId": "get_season",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Season"
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "operationId": "get_settings",
@@ -7580,6 +7956,112 @@
           }
         ],
         "summary": "Strava"
+      },
+      "patch": {
+        "description": "Switch writing to Strava off, or ask for it: the client then sends the user to Strava, whose answer decides.\n\n409 ``not_connected`` if asked for without a link.",
+        "operationId": "change_strava",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StravaIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Change Strava"
       }
     },
     "/api/v1/strava/sync": {

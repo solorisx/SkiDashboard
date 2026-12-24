@@ -5,7 +5,6 @@ from django.views import View
 from django.http import JsonResponse
 from django.core.paginator import Paginator
 from django.core.serializers import serialize
-from django.db import transaction
 from django.contrib.gis.geos import LineString, Point
 from django.db.models import F
 from django.db.models.functions import Round
@@ -13,6 +12,7 @@ from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
 from django.http import Http404, HttpResponse
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.http import content_disposition_header
 from itertools import groupby
 from operator import attrgetter
 import os
@@ -41,7 +41,8 @@ from core.premium import get_current_season_label, is_premium_user, is_valid_sea
 from core.ratelimit import hit, refund, wait_text
 
 from ..models import Activity
-from ..sources import ignore_strava_ids, lock_user_imports
+from ..delete_day import delete_day
+from ..ride_edits import Busy
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import get_seasons, parse_season_string
 
@@ -61,6 +62,8 @@ def activity_list(request):
     # Get filter parameters
     ski_area_filter = request.GET.get("ski_area")
     season_filter = request.GET.get("season")
+    if not is_valid_season_label(season_filter):
+        season_filter = None  # an unreadable season counts as none, also for premium users
     group_by_ski_area = request.GET.get("group_by") == "ski_area"
     group_sort = request.GET.get("group_sort", "name")  # 'name' or 'visits'
 
@@ -70,13 +73,11 @@ def activity_list(request):
     current_season_label = None
     if not is_premium:
         current_season_label = get_current_season_label(request.user)
-        if season_filter and is_valid_season_label(season_filter) and season_filter != current_season_label:
+        if season_filter and season_filter != current_season_label:
             messages.warning(request, "Upgrade to Premium to view past seasons.")
             return redirect("premium_info")
-        # No season or a malformed one: fall back to the current season
+        # No season: the current one
         effective_season = current_season_label
-        if season_filter != current_season_label:
-            season_filter = None
 
     activities = get_user_activities_base_query(request.user).order_by("-timestamp")
 
@@ -576,18 +577,12 @@ class ActivityAPI(LoginRequiredMixin, View):
 
     def delete(self, request, activity_id):
         """Handle DELETE requests to delete an activity."""
-        with transaction.atomic():
-            # Under the import lock, so an import cannot slip in between recording the ids and deleting
-            lock_user_imports(request.user.id)
-            # Locked before its rides are deleted, as a ride edit does, so the two cannot deadlock
-            activity = get_object_or_404(Activity.objects.select_for_update(), id=activity_id, user=request.user)
-            skiarea_id = activity.ski_area.id if activity.ski_area else None
-            ignore_strava_ids(activity)
-            activity.delete()
-        from activities.tasks import recalculate_completeness_task
-
-        recalculate_completeness_task.delay(user_id=request.user.id, skiarea_id=skiarea_id)
-        logging.getLogger(__name__).info(f"Activity deleted (ID: {activity_id}) by user {request.user.id}")
+        try:
+            found = delete_day(request.user, activity_id)
+        except Busy:
+            return JsonResponse({"error": "Your days are being updated. Please try again in a moment."}, status=409)
+        if not found:
+            raise Http404
         return HttpResponse(status=204)
 
 
@@ -616,12 +611,12 @@ def generate_share_image(request, activity_id):
         img_bytes = generate_activity_share_image_bytes(activity)
 
         # Create filename
-        activity_name_slug = activity.name.replace(" ", "_")[:30] if activity.name else "activity"
+        activity_name_slug = "_".join(activity.name.split())[:30] if activity.name else "activity"
         filename = f"{activity_name_slug}_{activity_id}_share.png"
 
         # Return as downloadable PNG
         response = HttpResponse(img_bytes.read(), content_type="image/png")
-        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Content-Disposition"] = content_disposition_header(as_attachment=True, filename=filename)
 
         logger.info(f"Generated share image for activity {activity_id} by user {request.user.id}")
         return response

@@ -7,7 +7,7 @@ from django.db.models import prefetch_related_objects
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from typing import NamedTuple
 from activities.models import Activity
-from activities.utils.seasons import local_date
+from activities.utils.seasons import local_date, user_today
 
 
 class TicketPrice(models.Model):
@@ -70,7 +70,7 @@ class SeasonPass(models.Model):
 
     @property
     def is_active(self):
-        today = datetime.now().date()
+        today = user_today(self.user)
         return self.valid_from <= today <= self.valid_until
 
     def covers(self, activity):

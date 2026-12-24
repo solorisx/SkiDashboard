@@ -10,6 +10,7 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
@@ -144,6 +145,14 @@ def days_case(param):
 def own_day(owner, shared):
     area = make_covered_area()
     return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
+
+
+def two_seasons(owner, shared):
+    """A day in the season that holds today and one in the season before."""
+    for start in (timezone.now(), timezone.now() - timedelta(days=365)):
+        # A descent, so that a second run adds to the figures
+        make_activity(owner, start_time=start, timestamp=start, total_descent=1000)
+    return {}
 
 
 def passes_case(b=None):
@@ -352,6 +361,7 @@ CASES = {
     ("GET", "/api/v1/networks"): Case(make=on_network, shared_setup=networks_setup),
     ("POST", "/api/v1/passes"): pass_write_case("POST"),
     ("PUT", "/api/v1/passes/{pass_id}"): pass_write_case("PUT"),
+    ("DELETE", "/api/v1/days/{day_id}"): Case(make=owned("path.day_id"), owned=frozenset({"path.day_id"})),
     ("DELETE", "/api/v1/passes/{pass_id}"): pass_write_case("DELETE"),
     ("GET", "/api/v1/passes/{pass_id}"): pass_case(),
     ("GET", "/api/v1/ticket-days"): ticket_days_case(),
@@ -364,6 +374,7 @@ CASES = {
         shared=frozenset({"path.area_id"}),
         plain={"query.season": ""},
     ),
+    ("GET", "/api/v1/season"): Case(make=two_seasons),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
@@ -429,6 +440,7 @@ CASES = {
     ),
     ("POST", "/api/v1/settings/detected-time-zone"): Case(make=plain_make, plain={"body.time_zone": "Europe/Zurich"}),
     ("GET", "/api/v1/strava"): Case(make=with_strava, shared_setup=none_linked),
+    ("PATCH", "/api/v1/strava"): Case(make=with_strava, shared_setup=all_linked, plain={"body.may_write": False}),
     ("POST", "/api/v1/strava/sync"): Case(make=with_strava, shared_setup=all_linked),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
