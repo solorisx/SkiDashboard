@@ -1,7 +1,8 @@
 """One-time background reprocess of every activity, after a parser change has reached production.
 
-Applying the migration ``MIGRATION`` starts it. ``scheduled_strava_sync`` calls ``kick()`` on every tick, which queues
-a chain of steps. Each step queues a small batch and then the next step, and waits while Strava usage is high.
+Off while ``MIGRATION`` is None. Once it names a migration, applying that migration starts it.
+``scheduled_strava_sync`` calls ``kick()`` on every tick, which queues a chain of steps. Each step queues a small batch
+and then the next step, and waits while Strava usage is high.
 
 An activity is pending until it was processed after the marker: the time of the migration plus ``ROLLOUT_SECONDS``,
 by when all workers should run the new code. Workers that import during the rollout may still run the old code, so
@@ -28,7 +29,8 @@ from .reprocess import reprocess_provider
 
 logger = logging.getLogger(__name__)
 
-MIGRATION = "0031_reprocess_parser_chain"
+# No reprocess is planned. To start one, set this to the name of a new, empty migration in this app
+MIGRATION: Optional[str] = None
 ROLLOUT_SECONDS = 600
 
 # "zz-" keys are culled last (see core/ratelimit.py)
@@ -46,7 +48,7 @@ USAGE_WAIT_SECONDS = 900
 
 
 def marker() -> Optional[datetime]:
-    """Activities processed before this time are redone. None if the migration is not applied."""
+    """Activities processed before this time are redone. None if no migration is named or it is not applied."""
     applied = (
         MigrationRecorder(connection)
         .migration_qs.filter(app="activities", name=MIGRATION)

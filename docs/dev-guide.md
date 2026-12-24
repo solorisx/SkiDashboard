@@ -323,7 +323,7 @@ python3 manage.py reprocess <user_id>              # Re-sync all of a user's act
 python3 manage.py reprocess <user_id> --segments   # Only recalculate their piste segments
 ```
 
-**Background reprocess of every activity** (`activities/reprocess_campaign.py`): applying `activities` 0031 starts it once, about 10 minutes later, on a tick of `scheduled_strava_sync`. No manual step is needed.
+**Background reprocess of every activity** (`activities/reprocess_campaign.py`): off, as `MIGRATION` there is `None` (applying `activities` 0031 no longer starts it). To start one, ship a new, empty `activities` migration and put its name in `MIGRATION`: it then starts once, about 10 minutes after that migration is applied, on a tick of `scheduled_strava_sync`, with no manual step. What follows describes a running one.
 
 - It redoes every activity last processed before the migration time plus 10 minutes. Manually corrected activities and those without a source are skipped. Activities that workers import during those 10 minutes are synced a second time; that costs quota but is harmless.
 - Strava activities are queued a minute apart. It waits while Strava usage is at 50 % of the 15-minute limit or 60 % of the daily limit. It never updates Strava descriptions. Failures are logged and not retried.
@@ -475,7 +475,7 @@ To measure on production, use the background reprocess after a promotion as the 
 4. In a shell on a production service: `python3 manage.py measure_import_cost --split <time from step 2>`.
 5. Post the three readings and the output on the planning issue.
 
-If no reprocess follows the promotion, upload 50 files on an idle day and use them as the batch.
+If no reprocess follows the promotion (none does while `MIGRATION` is `None`), upload 50 files on an idle day and use them as the batch.
 
 ### Download OSM Data
 

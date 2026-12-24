@@ -31,12 +31,16 @@ from .regression.tracks import day
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "reprocess-campaign"}}
 LOGGERS = ("activities.reprocess_campaign", "activities.tasks")
+STARTED_BY = "0031_reprocess_parser_chain"  # any applied migration would do
 
 
 @override_settings(CACHES=LOCMEM, DEBUG=False, STRAVA_FANOUT_STAGGER_SECONDS=60)
 class CampaignTestCase(TestCase):
+    migration = STARTED_BY  # what MIGRATION names during the test
+
     def setUp(self):
         cache.clear()
+        self.start_patch("activities.reprocess_campaign.MIGRATION", new=self.migration)
         self.now = timezone.now()
         self.applied(self.now - timedelta(hours=1))
         self.toggles = StravaSyncSettings.objects.create(enable_scheduled_sync=True, enable_webhook_sync=False)
@@ -55,7 +59,7 @@ class CampaignTestCase(TestCase):
 
     def applied(self, when):
         """The time the migration was applied."""
-        MigrationRecorder.Migration.objects.filter(app="activities", name=campaign.MIGRATION).update(applied=when)
+        MigrationRecorder.Migration.objects.filter(app="activities", name=STARTED_BY).update(applied=when)
         self.marker = when + timedelta(seconds=600)
 
     def activity(self, strava_id=None, provider=None, processed_on=None, **fields):
@@ -81,12 +85,70 @@ class CampaignTestCase(TestCase):
         return [c.kwargs["args"][0] for c in self.strava.call_args_list], [c.args[0] for c in self.files.call_args_list]
 
 
+class HeldBackTests(CampaignTestCase):
+    """With the shipped MIGRATION, whatever was applied and whenever."""
+
+    migration = campaign.MIGRATION
+
+    def setUp(self):
+        super().setUp()
+        self.day = self.activity(1, "strava", processed_on=self.now - timedelta(days=30))
+        self.file_day = self.activity(None, "file")
+        StravaSyncSettings.objects.update(enable_webhook_sync=True)
+
+    def test_nothing_is_queued_or_marked_as_done(self):
+        left_over = {
+            "fresh": {},
+            "cursor": {campaign.CURSOR_KEY: self.day.pk - 1},
+            "done": {campaign.DONE_KEY: True},
+            "lease": {campaign.LEASE_KEY: True},
+        }
+        for applied in (self.now - timedelta(hours=1), self.now - timedelta(days=365)):
+            self.applied(applied)
+            for name, values in left_over.items():
+                for call in (campaign.kick, campaign.step):
+                    with self.subTest(name, call=call.__name__, applied=applied):
+                        cache.clear()
+                        cache.set_many(values)
+                        for queue in (self.steps, self.strava, self.files):
+                            queue.reset_mock()
+                        call()
+
+                        self.assertEqual(self.queued(), ([], []))
+                        self.steps.assert_not_called()
+                        self.assertEqual(cache.get(campaign.DONE_KEY), values.get(campaign.DONE_KEY))
+
+    def test_a_task_still_queued_does_not_call_strava(self):
+        detail = self.start_patch("activities.tasks.load_activity")
+        tasks.reprocess_strava_activity_task(self.day.pk)
+
+        detail.assert_not_called()
+
+
+class LaterStartTests(CampaignTestCase):
+    migration = "9999_later_start"
+
+    def test_every_day_processed_before_it_is_pending(self):
+        MigrationRecorder(connection).record_applied("activities", self.migration)
+        later = campaign.marker()
+        processed = (None, self.marker - timedelta(days=30), self.marker + timedelta(minutes=1), self.now)
+        days = [self.activity(n, "strava", processed_on=when) for n, when in enumerate(processed, start=1)]
+        self.activity(5, "strava", processed_on=self.now, manually_modified=True)
+        self.activity(6, "strava", processed_on=later)
+
+        with patch.object(campaign.timezone, "now", return_value=later):
+            campaign.kick()
+        campaign.step()
+
+        self.assertEqual(self.queued()[0], [activity.pk for activity in days])
+
+
 class MarkerTests(CampaignTestCase):
     def test_ten_minutes_after_the_migration(self):
         self.assertEqual(campaign.marker(), self.marker)
 
     def test_none_without_the_migration(self):
-        MigrationRecorder(connection).migration_qs.filter(app="activities", name=campaign.MIGRATION).delete()
+        MigrationRecorder(connection).migration_qs.filter(app="activities", name=STARTED_BY).delete()
 
         self.assertIsNone(campaign.marker())
         campaign.kick()
@@ -524,9 +586,12 @@ class FileReprocessTests(ReprocessTestCase):
 
     def test_the_campaign_sends_none(self):
         applied = timezone.now() - timedelta(hours=1)
-        MigrationRecorder.Migration.objects.filter(app="activities", name=campaign.MIGRATION).update(applied=applied)
+        MigrationRecorder.Migration.objects.filter(app="activities", name=STARTED_BY).update(applied=applied)
         StravaSyncSettings.objects.create(enable_scheduled_sync=True)
-        with patch("activities.tasks.reprocess_campaign_step_task.apply_async"):
+        with (
+            patch.object(campaign, "MIGRATION", STARTED_BY),
+            patch("activities.tasks.reprocess_campaign_step_task.apply_async"),
+        ):
             self.reprocess(campaign.step)
 
         self.assertEqual(mail.outbox, [])
