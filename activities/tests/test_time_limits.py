@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import LineString
 from django.test import TestCase
 
+from activities import days
 from activities.activity_parser import ActivityParser, ProfileManager, process_track
 from activities.badges import _available_lift_ids
 from activities.models import Activity
@@ -14,7 +15,7 @@ from activities.signals import _flush_trip_reclusters, _local
 from activities.tasks import send_activity_summary_email_task
 from activities.utils import completeness
 from core.models import UserProfile
-from osm.models import Piste, SkiArea, Way
+from osm.models import Piste, Way
 
 from .test_process_track import make_track
 
@@ -57,8 +58,7 @@ class SoftTimeLimitTests(TestCase):
 
     def test_from_summary_email(self):
         UserProfile.objects.create(user=self.user, opt_in_summary_email=True)
-        self.patch(completeness, "calculate_activity_completeness")
-        patcher = patch("django.template.loader.render_to_string", side_effect=SoftTimeLimitExceeded())
+        patcher = patch("activities.summary_mail.render_to_string", side_effect=SoftTimeLimitExceeded())
         render = patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -66,11 +66,10 @@ class SoftTimeLimitTests(TestCase):
         self.assert_propagates(send_activity_summary_email_task, activity.id)
         render.assert_called_once()
 
-    def test_from_summary_email_completeness(self):
+    def test_from_summary_email_rides(self):
         UserProfile.objects.create(user=self.user, opt_in_summary_email=True)
         activity = process_track(self.user, make_track(), notify=False)
-        activity.ski_area = SkiArea.objects.create(name="Area", osm_id=1)
-        self.patch(completeness, "calculate_activity_completeness", side_effect=SoftTimeLimitExceeded())
+        self.patch(days, "day_rides", side_effect=SoftTimeLimitExceeded())
 
         self.assert_propagates(ActivityParser().send_activity_summary_email, activity)
 

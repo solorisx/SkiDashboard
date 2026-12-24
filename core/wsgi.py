@@ -6,7 +6,8 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "core.settings")
 
 django_application = get_wsgi_application()
 
-from django.core.handlers.wsgi import get_str_from_wsgi  # noqa: E402
+from django.core.exceptions import BadRequest  # noqa: E402
+from django.core.handlers.wsgi import WSGIRequest, get_str_from_wsgi  # noqa: E402
 from django.http.cookie import parse_cookie  # noqa: E402
 from django.utils.http import parse_header_parameters  # noqa: E402
 
@@ -14,6 +15,26 @@ from django.utils.http import parse_header_parameters  # noqa: E402
 CHARSETS = {"utf-8", "utf8", "us-ascii", "iso-8859-1"}
 # For URL-encoded forms
 FORM_CHARSETS = {"utf-8"}
+
+
+class Request(WSGIRequest):
+    """Django's request: forms and queries are UTF-8, and a form that can't be read is one kind of error."""
+
+    def _set_content_type_params(self, meta):
+        # Django's version also takes the encoding from the charset
+        self.content_type, self.content_params = parse_header_parameters(meta.get("CONTENT_TYPE", ""))
+
+    def _load_post_and_files(self):
+        try:
+            super()._load_post_and_files()
+        except Exception as error:
+            self._mark_post_parse_error()  # Error pages see an empty form
+            if isinstance(error, (TypeError, ValueError, LookupError, AttributeError)):
+                raise BadRequest("Unreadable form") from None
+            raise
+
+
+django_application.request_class = Request
 
 
 def headers_are_readable(environ):
