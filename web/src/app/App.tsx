@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 
@@ -10,6 +10,7 @@ import { isOther } from "../offline/wipe";
 import { Mark } from "./Mark";
 import { Nav } from "./Nav";
 import { NewVersion } from "./NewVersion";
+import { followedTheme, useTheme } from "./theme";
 import { action, Heading, link, Loading, message } from "./ui";
 import { navigation, rememberTheme } from "./worker";
 
@@ -38,7 +39,12 @@ window.addEventListener("pageshow", ({ persisted }) => persisted && restart(isOt
 /** Loads the user once, applies the theme, then shows the screen. */
 export function App() {
   const me = useQuery(meQuery);
-  const theme = me.data?.theme;
+  const theme = useTheme();
+  const client = useQueryClient();
+  // A marked device tells the account what it shows, at the start and when it switches; not sent, the next start does
+  useEffect(() => {
+    if (theme && followedTheme()) void import("./sendTheme").then((sender) => sender.tell(client)).catch(() => {});
+  }, [theme, client]);
   const { pathname } = useLocation();
 
   // Somebody else has signed in, and the screens still have what they loaded before: gone before the next paint
@@ -49,7 +55,8 @@ export function App() {
     before.current = id;
   }, [id]);
 
-  useEffect(() => {
+  // Before the paint: the first screen has the right theme
+  useLayoutEffect(() => {
     // The shell view already set the class; this follows a later change
     if (!theme) return;
     document.documentElement.classList.toggle("dark", theme === "dark");

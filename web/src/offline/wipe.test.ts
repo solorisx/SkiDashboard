@@ -167,7 +167,14 @@ test("nothing is kept that isn't known here", () => {
   }
   expect(found).toEqual({
     "../app/App.tsx": ["if (left) sessionStorage.clear();"],
-    "../app/worker.ts": ["localStorage.setItem(THEME, theme);", 'if (localStorage.getItem(THEME) === "dark") root.classList.add("dark");'],
+    "../app/worker.ts": ["localStorage.setItem(THEME, theme);", 'if ((followedTheme() ?? localStorage.getItem(THEME)) === "dark") root.classList.add("dark");'],
+    "../app/sendTheme.ts": [
+      "if (choice === \"device\") localStorage.setItem(MARK, \"1\");",
+      "else localStorage.removeItem(MARK);",
+      "localStorage.setItem(`${MARK}-probe`, \"1\");",
+      "localStorage.removeItem(`${MARK}-probe`);",
+    ],
+    "../app/theme.ts": ['if (localStorage.getItem(MARK)) return device()?.matches ? "dark" : "light";'],
     "../import/send.ts": [
       "if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));",
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",
