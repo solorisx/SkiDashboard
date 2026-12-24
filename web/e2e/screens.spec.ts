@@ -3172,10 +3172,11 @@ test("first run: the day of the one file opens, and Back stays on the import scr
 
 const SEASON = "**/api/v1/season";
 
+const seasonLine = (days: number[]) => days.map((day, i) => ({ day, descent: 3000 + (i % 4) * 1700 }));
+
 /** A season up to day 262 (20 March), against the one before; `now` and `before` are the days with a ski day */
 const seasonAnswer = (now: number[], before: number[] | null, change = {}) => {
-  const line = (days: number[]) => days.map((day, i) => ({ day, descent: 3000 + (i % 4) * 1700 }));
-  const sum = (days: number[]) => line(days).reduce((total, entry) => total + entry.descent, 0);
+  const sum = (days: number[]) => seasonLine(days).reduce((total, entry) => total + entry.descent, 0);
   const byThen = before?.filter((day) => day <= 262) ?? [];
   return {
     season: "2025-2026",
@@ -3184,7 +3185,7 @@ const seasonAnswer = (now: number[], before: number[] | null, change = {}) => {
     first_before: before ? "2024-12-12" : null,
     now: { days: now.length, descent: sum(now), new: { lifts: now.length && 7, pistes: now.length && 12 } },
     before: before && { days: byThen.length, descent: sum(byThen) },
-    line: { now: line(now), before: line(before ?? []) },
+    line: { now: seasonLine(now), before: seasonLine(before ?? []) },
     ...change,
   };
 };
