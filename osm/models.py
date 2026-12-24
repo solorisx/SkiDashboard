@@ -35,6 +35,10 @@ class LiftFilterConfig:
         "razed",  # razed lift (not existing)
     }
 
+    # Types OSM gives a lift that no longer runs or doesn't yet: the import never confirms such a way, and it doesn't
+    # overwrite the type a stored lift had before
+    RETIRED_LIFT_TYPES = {"disused", "abandoned", "razed", "construction", "proposed", "planned"}
+
     # Default user exclusions - can be overridden by user preferences
     # These are often excluded but users might want to include them
     DEFAULT_EXCLUDED_LIFT_TYPES = {
