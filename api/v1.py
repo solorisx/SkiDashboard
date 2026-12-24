@@ -2,7 +2,21 @@
 
 from django.urls import path
 
-from . import areas, client_errors, days, feedback, imports, maps, me, passes, rides, season, settings, strava
+from . import (
+    areas,
+    client_errors,
+    days,
+    deleted_days,
+    feedback,
+    imports,
+    maps,
+    me,
+    passes,
+    rides,
+    season,
+    settings,
+    strava,
+)
 from .base import V1Api
 
 api = V1Api()
@@ -18,5 +32,6 @@ api.add_router("", strava.router)
 api.add_router("", client_errors.router)
 api.add_router("", feedback.router)
 api.add_router("", settings.router)
+api.add_router("", deleted_days.router)
 
 urlpatterns = [path("", api.urls)]

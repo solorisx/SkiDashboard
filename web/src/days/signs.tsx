@@ -25,9 +25,9 @@ export function NewList({ day }: { day: Day }) {
   const shown = items.length > SHOWN ? items.slice(0, SHOWN - 1) : items;
   if (!items.length) return null;
   return (
-    <ul className="grid grid-cols-2 gap-x-4 gap-y-3 pt-4">
+    <ul className="@container grid grid-cols-2 gap-x-4 gap-y-3 pt-4">
       {shown.map(({ sign, name, kind }, index) => (
-        <li key={index} className="flex min-w-0 items-center gap-2.5 leading-tight">
+        <li key={index} className="flex min-w-0 items-center gap-2.5 leading-tight @max-[14rem]:col-span-2">
           {sign}
           <span className="min-w-0">
             <span className="line-clamp-2 text-[0.9375rem] font-semibold">{name}</span>
@@ -36,7 +36,7 @@ export function NewList({ day }: { day: Day }) {
         </li>
       ))}
       {shown.length < items.length && (
-        <li className="self-center text-text-muted">{t("day.moreNew", { count: items.length - shown.length })}</li>
+        <li className="self-center text-text-muted @max-[14rem]:col-span-2">{t("day.moreNew", { count: items.length - shown.length })}</li>
       )}
     </ul>
   );

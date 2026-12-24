@@ -4,14 +4,16 @@ import gzip
 import json
 from datetime import datetime, timedelta, timezone
 from itertools import count
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
-from django.contrib.gis.geos import LineString, Point
+from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
+from activities import days
 from activities.models import Activity, LiftRide, PisteRide
 from core.views import _covered_areas
 from osm import area_map, history, topology
@@ -175,12 +177,13 @@ class Totals(GoneTestCase):
         )
         locmem = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "gone"}}
         with override_settings(CACHES=locmem):
-            import_without()
+            self.assertIsNone(history.cutoff())  # no line has a date yet
             before = {url: self.count_queries(url) for url in urls}
             import_without(self.gone_lift, self.gone_piste)
             self.assertIsNotNone(history.cutoff())
             for url in urls:
-                self.assertEqual(self.count_queries(url), before[url], url)
+                # The area page reads the names of its ways and of the gone ones that the user rode
+                self.assertEqual(self.count_queries(url), before[url] + url.endswith("/ridden"), url)
 
     def count_queries(self, url):
         cache.clear()
@@ -314,6 +317,108 @@ class WholePistes(GoneTestCase):
         self.assertEqual(listed(low), [upper.pk, lower.pk, old.pk])
         self.assertEqual(listed(between), [upper.pk, lower.pk, old.pk])
         self.assertEqual(listed(other), [side.pk])
+
+
+class AreaPageParts(GoneTestCase):
+    """Which ways the area page searches the parts of, with a gone way in the database."""
+
+    def setUp(self):
+        super().setUp()
+        make_lift(self.area)  # the cutoff is read from the lifts
+
+    def line(self, **params):
+        (line,) = self.ridden(self.area, **params)["pistes"]
+        return line
+
+    def test_other_areas_pistes_are_not_searched(self):
+        other = make_covered_area("Beta")
+        here = run(self.area, "Blue Run", (0, 0), (0, 10))
+        there = run(other, "Far Run", (0, 0), (0, 10))
+        gone_there = run(other, "Far Run", (0, 10), (0, 20))
+        ride(self.user, self.area, [here, there, gone_there], at(2026, 1, 5))
+        import_without(gone_there)
+        with patch.object(days, "_whole_pistes", wraps=days._whole_pistes) as parts:
+            self.assertEqual(self.line()["id"], here.pk)
+        (call,) = parts.call_args_list
+        self.assertEqual(list(call.args[0]), [here.pk])
+
+    def test_a_gone_part_with_only_the_number_counts(self):
+        living = run(self.area, "Blue Run", (0, 0), (0, 10), ref="7")
+        gone = run(self.area, "", (0, 10), (0, 40), ref=" 7")
+        ride(self.user, self.area, [gone], at(2026, 1, 5))
+        ride(self.user, self.area, [living], at(2026, 12, 5))
+        import_without(gone)
+        self.assertEqual((self.line()["share"], self.line()["started"]), (100, "2026-01-05"))
+
+    def test_a_gone_way_of_another_season_does_not_count(self):
+        living = run(self.area, "Blue Run", (0, 0), (0, 10))
+        gone = run(self.area, "Blue Run", (0, 10), (0, 40))
+        ride(self.user, self.area, [gone], at(2026, 1, 5))
+        ride(self.user, self.area, [living], at(2026, 12, 5))
+        import_without(gone)
+        line = self.line(season="2026-2027")
+        self.assertEqual((line["share"], line["started"]), (100, "2026-12-05"))
+        self.assertEqual(self.line(season="2025-2026")["started"], "2026-01-05")
+
+    def test_a_gone_way_of_another_season_joins_nothing(self):
+        # 3 km apart, so only the way between them joins them
+        low = run(self.area, "Long Run", (0, 0), (0, 5))
+        high = run(self.area, "Long Run", (0, 35), (0, 40))
+        between = run(self.area, "Long Run", (0, 5), (0, 35))
+        ride(self.user, self.area, [between], at(2026, 1, 5))
+        ride(self.user, self.area, [low], at(2026, 12, 5))
+        import_without(between)
+        found = self.ridden(self.area, season="2026-2027")["pistes"]
+        self.assertEqual([(line["id"], line["share"]) for line in found], [(low.pk, 100)])
+        self.assertEqual([line["id"] for line in self.ridden(self.area)["pistes"]], [low.pk, high.pk])
+
+    def test_another_users_gone_way_changes_nothing(self):
+        living = run(self.area, "Blue Run", (0, 0), (0, 10))
+        gone = run(self.area, "Blue Run", (0, 10), (0, 40))
+        ride(self.user, self.area, [living], at(2026, 12, 5))
+        import_without(gone)
+        before = self.ridden(self.area)
+        ride(User.objects.create_user("other"), self.area, [gone, living], at(2026, 1, 5))
+        with patch.object(days, "_whole_pistes", wraps=days._whole_pistes) as parts:
+            self.assertEqual(self.ridden(self.area), before)
+        self.assertEqual(list(parts.call_args.args[0]), [living.pk])
+
+    def test_a_way_without_a_label_has_its_own_share(self):
+        bare = run(self.area, "", (0, 0), (0, 10))
+        named = run(self.area, "Blue Run", (20, 0), (20, 10))
+        gone = run(self.area, "", (0, 10), (0, 40))
+        ride(self.user, self.area, [bare, gone], at(2026, 1, 5))
+        import_without(gone)
+        found = self.ridden(self.area)["pistes"]
+        self.assertEqual([(line["id"], line["share"]) for line in found], [(bare.pk, 100)])
+        self.assertNotIn(named.pk, [line["id"] for line in found])
+
+    def test_a_ride_on_a_part_outside_the_area_counts(self):
+        inside = run(self.area, "Blue Run", (0, 0), (0, 10))
+        x, y = _corner(self.area)
+        top = self.area.geom.extent[3]
+        # A part that starts where the inside one ends, with the boundary moved between them
+        self.area.geom = MultiPolygon(Polygon.from_bbox((x, y, self.area.geom.extent[2], y + 0.0301)), srid=4326)
+        self.area.save()
+        outside = run(self.area, "Blue Run", (0, 11), (0, 31))
+        self.assertLess(self.area.geom.extent[3], top)
+        other = run(self.area, "Blue Run", (20, 40), (20, 50))  # any gone way, for the cutoff
+        ride(self.user, self.area, [outside], at(2026, 12, 5))
+        import_without(other)
+        line = self.line()
+        self.assertEqual((line["id"], line["share"]), (inside.pk, 66))
+
+    def test_nothing_to_show(self):
+        gone = run(self.area, "Blue Run", (0, 0), (0, 10))
+        import_without(gone)
+        self.assertEqual(self.ridden(self.area), {"lifts": [], "pistes": [], "excluded_lift_types": ANY})
+        run(self.area, "Blue Run", (0, 10), (0, 20))
+        import_without(gone)
+        self.assertEqual(self.ridden(self.area)["pistes"], [])
+        ride(self.user, self.area, [gone], at(2026, 1, 5))
+        self.assertEqual(len(self.ridden(self.area)["pistes"]), 1)
+        empty = make_covered_area("Empty")
+        self.assertEqual(self.ridden(empty)["pistes"], [])
 
 
 class CoverageList(GoneTestCase):
