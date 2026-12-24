@@ -36,6 +36,9 @@ test("after one visit the app starts without a signal, and the worker stores onl
   for (const path of ["/app/areas", "/app/passes", "/app/more", "/app/"]) {
     await page.goto(path);
     await expect(page.locator("main h1")).toBeVisible();
+    // The heading is there before the answers are
+    if (path === "/app/areas") for (const answer of ["/api/v1/areas", "/api/v1/areas/totals"]) await expect.poll(() => answers(page)).toContain(answer);
+    if (path === "/app/") await expect.poll(() => answers(page)).toContain("/api/v1/days");
   }
 
   const caches = await stored(page);
@@ -566,13 +569,13 @@ ownSession("somebody else's session in this browser: the days of the one before 
 });
 
 const offlineLine = (page: Page) => page.locator("p", { has: page.getByRole("status") }).filter({ hasText: /^(Offline|Can't reach Slopelog)/ });
-/** The addresses of the answers stored for `user`. */
-const answers = (page: Page, user: string) =>
-  page.evaluate(async (prefix) => {
-    const names = (await caches.keys()).filter((name) => name.startsWith(prefix));
+/** The addresses of the answers stored for `user`, or for anybody. */
+const answers = (page: Page, user = "\\d+") =>
+  page.evaluate(async (pattern) => {
+    const names = (await caches.keys()).filter((name) => new RegExp(pattern).test(name));
     const keys = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
     return keys.flat().map(({ url }) => new URL(url).pathname);
-  }, `slopelog-data-${user}-`);
+  }, `^slopelog-data-${user}-`);
 
 ownSession("what was opened opens again without a signal, says how old it is, and is fresh once the signal is back", async ({ page, context, owner }) => {
   // Longer than the list and the day are thought fresh
@@ -637,7 +640,7 @@ ownSession("an answer that arrives after the sign-out, or is about somebody else
   await expect(other).toHaveURL(/:8001\/$/);
   release!();
   await page.waitForTimeout(1000);
-  expect(await answers(other, "")).toEqual([]);
+  expect(await answers(other)).toEqual([]);
   expect((await kept(other)).filter((name) => name.includes("data"))).toEqual([]);
 });
 
@@ -722,5 +725,5 @@ ownSession("without the part that signs out when there is no signal, nothing is 
   await page.goto("/app/");
   await expect(page.getByRole("link", { name: DAY })).toBeVisible();
   await page.waitForTimeout(1000);
-  expect(await answers(page, "")).toEqual([]);
+  expect(await answers(page)).toEqual([]);
 });
