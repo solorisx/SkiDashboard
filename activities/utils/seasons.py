@@ -103,6 +103,34 @@ def get_season_dates(current=True, user=None):
     return get_season_dates_containing(season_start.date() - timedelta(days=1), user)
 
 
+def last_season_until(user, season_start):
+    """The last day of the season before ``season_start``'s that the season starting then is compared with.
+
+    While the season runs, that is the same calendar day a year earlier (29 February: 28 February), never before
+    the first day of the season before. "Today" is the date in the user's time zone, and it counts; before the
+    season's first day it counts as that day. None once the season is over: all of the season before counts.
+    """
+    first_day, end = (value.date() for value in get_season_dates_containing(season_start, user))
+    today = timezone.localtime(timezone.now(), _user_timezone(user)).date()
+    if today > end:
+        return None
+    today = max(today, first_day)
+    day = 28 if (today.month, today.day) == (2, 29) else today.day
+    previous_first_day = get_season_dates_containing(first_day - timedelta(days=1), user)[0].date()
+    return max(today.replace(year=today.year - 1, day=day), previous_first_day)
+
+
+def until_day(activities, day):
+    """The activities whose ``local_date`` is not after ``day``; all of them if ``day`` is None.
+
+    One query to find them, when ``day`` is given.
+    """
+    if day is None:
+        return activities
+    dates = local_dates(activities.order_by().values("pk"))
+    return activities.filter(pk__in=[pk for pk, when in dates.items() if when <= day])
+
+
 def parse_season_string(season, user=None):
     """Parse season string (e.g., '2023-2024') into start and end dates."""
     if not season:
