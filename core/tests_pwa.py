@@ -55,6 +55,11 @@ class ServiceWorkerViewTests(TestCase):
         urls = [quoted or "/static/pwa/offline.html" for quoted, _ in urls]
         self.assertEqual(urls, ["/static/pwa/offline.html"] + [f"/static/pwa/{i}" for i in ICON_FILES_ORDERED])
 
+    def test_leaves_the_client_and_its_caches_alone(self):
+        body = self.client.get("/sw.js").content.decode()
+        self.assertIn('path.startsWith("/app/")', body)
+        self.assertIn('keys.filter((key) => key.startsWith("slopelog-shell-") && key !== CACHE_NAME)', body)
+
     def test_worker_policy(self):
         body = self.client.get("/sw.js").content.decode()
         self.assertIn("CACHE_VERSION", body)
@@ -65,7 +70,7 @@ class ServiceWorkerViewTests(TestCase):
         # only navigations are answered; non-GET and other paths are left to the browser
         self.assertIn('request.method !== "GET"', body)
         self.assertEqual(body.count("respondWith("), 1)
-        for prefix in ("/api/", "/admin/", "/accounts/", "/static/"):
+        for prefix in ("/app/", "/api/", "/admin/", "/accounts/", "/static/"):
             self.assertIn(prefix, body)
         # nothing is ever written to the cache at runtime
         self.assertNotIn("cache.put", body)

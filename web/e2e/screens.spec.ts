@@ -2,7 +2,14 @@ import { gunzipSync } from "node:zlib";
 import type { Page } from "@playwright/test";
 
 import type { ImportRow } from "../src/api/imports";
-import { day as importDay, importRow, imports, sent as sentAnswer } from "../src/import/fixtures";
+import {
+  day as importDay,
+  importRow,
+  imports,
+  sent as sentAnswer,
+  strava as stravaAnswer,
+  stravaSync,
+} from "../src/import/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "../scripts/e2e-fixture";
@@ -853,6 +860,90 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+const openFix = async (page: Page, date: string) => {
+  await page.goto("/app/");
+  await page.getByRole("link", { name: date }).click();
+  await page.getByRole("link", { name: "Fix this day" }).click();
+  await expect(page.locator("[data-run]").first()).toBeVisible();
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, fix a day`, () => {
+    test.use({ theme });
+    test("fix: the runs, then the lifts nearby", async ({ page, checkScreen }) => {
+      await openFix(page, "7 Mar 2026");
+      await checkScreen("fix");
+      await page.getByRole("button", { name: /^Add a lift/ }).first().click();
+      await expect(page.locator("[data-lifts] button").first()).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("fix-add");
+    });
+  });
+}
+
+// Writes to the seeded account: once, not in both sizes at a time, on a day that no other test opens
+test("fix: a lift added and undone on the server, also after a reload", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "8 Feb 2025");
+  const rows = page.locator("[data-ride]");
+  const before = await rows.count();
+  await page.getByRole("button", { name: /^Add a lift/ }).first().click();
+  await page.locator("[data-lifts] button").first().click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("[data-outcome]")).toContainText("Lift added");
+  await expect(rows).toHaveCount(before + 1);
+  // The bar is in the page, above the tab bar
+  const bar = (await page.locator("[data-bar]").boundingBox())!;
+  expect(bar.y + bar.height).toBeLessThanOrEqual((await page.getByRole("navigation").boundingBox())!.y);
+  // A tap right after the answer counts as part of the one before
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator("[data-outcome]")).toHaveText("Undone.");
+  await expect(rows).toHaveCount(before);
+  await page.reload();
+  await expect(rows).toHaveCount(before);
+});
+
+// The first run takes a lift from the start of the recording, the last one up to its end: both ends of what is allowed
+test("fix: a lift at the start of the first run and at the end of the last", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "8 Feb 2025");
+  const rows = page.locator("[data-ride]");
+  const before = await rows.count();
+  const outcome = page.locator("[data-outcome]");
+  // A tap right after an answer, on the same spot, counts as part of the one before
+  const pause = () => page.waitForTimeout(500);
+  for (const end of ["first", "last"] as const) {
+    await page.getByRole("button", { name: /^Add a lift/ })[end]().click();
+    // Not the nearest: the day has that one already at these times
+    const lift = page.locator("[data-lifts] button").nth(1);
+    const name = await lift.locator("span span span").first().innerText();
+    await lift.click();
+    await page.getByLabel("Time").fill("23:00");
+    await page.getByRole("button", { name: "Save" }).click();
+    const refused = page.locator("form [role=alert]");
+    await expect(refused).toContainText("Choose one from");
+    const [from, until] = (await refused.innerText()).match(/\d\d:\d\d/g)!;
+    await page.getByLabel("Time").fill(end === "first" ? from! : until!);
+    await pause();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(outcome).toContainText("Lift added");
+    await expect(rows).toHaveCount(before + 1);
+    const card = page.locator("[data-run]")[end]().locator("li");
+    const added = card.filter({ hasText: name }).filter({ hasText: (end === "first" ? from : until)! });
+    await pause();
+    await added.getByRole("button", { name: /^Remove/ }).click();
+    await expect(outcome).toContainText("Lift removed");
+    await pause();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(outcome).toHaveText("Undone.");
+    await expect(rows).toHaveCount(before + 1);
+    await pause();
+    await added.getByRole("button", { name: /^Remove/ }).click();
+    await expect(rows).toHaveCount(before);
+  }
+});
 
 test("Back from a line returns to the list with its filters and place", async ({ page }) => {
   await mockLargeArea(page);
@@ -2852,6 +2943,55 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+// Strava's answers are made up here, and no test follows a link to Strava
+const STRAVA = "**/api/v1/strava";
+const stravaStates = {
+  connect: stravaAnswer({ connected: false, last_synced: null }),
+  running: stravaAnswer({ sync: stravaSync({ state: "importing", total: 40, ok: 12 }) }),
+  waiting: stravaAnswer({ sync: stravaSync({ state: "waiting", resume_at: "2026-03-20T13:05:00Z" }) }),
+  done: stravaAnswer({
+    sync: stravaSync({ state: "done", total: 14, ok: 12, failed: 2, skipped: { not_ski: 31, deleted: 1, already_imported: 4 } }),
+    history: { state: "waiting", resume_at: "2026-03-21T00:00:00Z" },
+  }),
+  failed: stravaAnswer({ sync: stravaSync({ state: "failed", reason: "reconnect" }) }),
+  // What the server answers once "Connect again" is through
+  reconnected: stravaAnswer(),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, import with Strava`, () => {
+    test.use({ theme });
+    test.slow();
+
+    for (const [state, json] of Object.entries(stravaStates)) {
+      test(`import-strava-${state}`, async ({ page, checkScreen }, info) => {
+        await page.route(STRAVA, (route) => route.fulfill({ json }));
+        await page.goto("/app/import");
+        await expect(page.locator("[data-strava]")).toBeVisible();
+        await expect(page.getByText("Loading…")).toHaveCount(0);
+        await checkImport(page, checkScreen, `import-strava-${state}`, info.project.name === "phone");
+      });
+    }
+  });
+}
+
+test("import: Sync now twice starts one sync and then says when the next may start", async ({ page }) => {
+  let posts = 0;
+  await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer() }));
+  await page.route("**/api/v1/strava/sync", (route) =>
+    ++posts === 1
+      ? route.fulfill({ status: 204 })
+      : route.fulfill({ status: 429, headers: { "Retry-After": "600" }, json: { error: { code: "rate_limited", message: "", fields: [] } } }),
+  );
+  await page.goto("/app/import");
+  const sync = page.getByRole("button", { name: "Sync now" });
+  await sync.click();
+  await expect(page.getByRole("heading", { name: "Strava is connected" })).toBeFocused();
+  await sync.click();
+  // 12:00 UTC, the tests' time, is 13:00 in Zurich
+  await expect(page.getByText("You can sync again at 13:10.")).toBeVisible();
+});
 
 test("import: a 5 MB day goes out as gzip under its own name, and Days has it without a reload", async ({ page }) => {
   const bodies: Buffer[] = [];

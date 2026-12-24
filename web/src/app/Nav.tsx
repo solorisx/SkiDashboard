@@ -27,7 +27,7 @@ function Icon({ stroke, children }: { stroke: string; children: ReactNode }) {
 }
 
 /** The link stays where it is when its own screen is tapped, so the focus is moved as on any other tap. */
-const focusHeading = () => document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
+export const focusHeading = () => document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
 
 /** "/more/" shows the same screen as "/more". */
 const isShown = (pathname: string, to: string) => (pathname.replace(/\/$/, "") || "/") === to;

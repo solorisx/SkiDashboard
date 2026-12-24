@@ -6,6 +6,7 @@ import { AreasPage } from "../areas/AreasPage";
 import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
 import { FeedbackRoute } from "../feedback/FeedbackRoute";
+import { FixRoute } from "../fix/FixRoute";
 import { ImportRoute } from "../import/ImportRoute";
 import { NextPage } from "../next/NextPage";
 import { PassesRoute } from "../passes/PassesRoute";
@@ -20,6 +21,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <DaysPage /> },
       { path: "days/:id", element: <DayPage /> },
+      { path: "days/:id/fix", element: <FixRoute /> },
       { path: "areas", element: <AreasPage /> },
       { path: "areas/:id", element: <AreaPage /> },
       { path: "areas/:id/lifts/:line", element: <LinePage kind="lift" /> },

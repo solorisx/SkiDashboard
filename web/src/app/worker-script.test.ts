@@ -1,0 +1,253 @@
+// @vitest-environment node
+/** The three service workers Django serves, run with a fake `self`, `caches` and `fetch`. */
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const ORIGIN = "https://slopelog.invalid";
+const ENTRY = "/static/app/assets/index-a1.js";
+const SHELL = `<!doctype html><html lang="en"><script type="module" crossorigin src="${ENTRY}"></script></html>`;
+const BUILT_IN = SHELL.replace('<html lang="en">', '<html lang="en" data-stored>');
+const ASSETS = [ENTRY, "/static/app/assets/screens-b2.js", "/static/brand/mark.svg"];
+const MINE = "slopelog-app-new";
+
+const VALUES: Record<string, unknown> = { cache: MINE, shell: SHELL, assets: ASSETS };
+
+type Listener = (event: unknown) => void;
+
+/** Runs a worker's script; `store` is the names of the caches and the addresses in each. */
+function load(name: "app-sw" | "app-sw-off" | "sw", store = new Map<string, Set<string>>(), missing: string[] = []) {
+  const source = readFileSync(`../core/templates/pwa/${name}.js`, "utf8").replace(/\{\{ (\w+) \}\}/g, (_, key: string) =>
+    JSON.stringify(VALUES[key]),
+  );
+  const listeners: Record<string, Listener> = {};
+  const self = {
+    location: { origin: ORIGIN },
+    addEventListener: (type: string, listener: Listener) => (listeners[type] = listener),
+    skipWaiting: vi.fn<() => Promise<void>>(async () => {}),
+    clients: { claim: vi.fn<() => Promise<void>>(async () => {}) },
+    registration: { unregister: vi.fn<() => Promise<boolean>>(async () => true) },
+  };
+  const caches = {
+    keys: async () => [...store.keys()],
+    delete: async (key: string) => store.delete(key),
+    open: async (key: string) => {
+      const entries = store.get(key) ?? new Set<string>();
+      store.set(key, entries);
+      return {
+        // As the real one: all or nothing
+        addAll: async (paths: string[]) => {
+          if (paths.some((path) => missing.includes(path))) throw new TypeError("Request failed");
+          paths.forEach((path) => entries.add(path));
+        },
+      };
+    },
+    // A stored answer may vary on a header the page's request differs in
+    match: async (path: string, { cacheName, ignoreVary }: { cacheName: string; ignoreVary?: boolean }) =>
+      ignoreVary && store.get(cacheName)?.has(path) ? new Response(`cached ${path}`) : undefined,
+  };
+  const fetch = vi.fn<(request: unknown) => Promise<Response>>(async () => new Response("live"));
+  // The worker's own script, from this repository
+  new Function("self", "caches", "fetch", source)(self, caches, fetch);
+
+  /** Dispatches and waits for `waitUntil`. */
+  const run = async (type: string) => {
+    let done: unknown;
+    listeners[type]?.({ waitUntil: (promise: unknown) => (done = promise) });
+    await done;
+  };
+  const pending: unknown[] = [];
+  /** The answer of the fetch listener; undefined if it leaves the request to the browser. */
+  const get = (path: string, init: { mode?: string; method?: string } = {}) => {
+    let answer: Promise<Response> | undefined;
+    const request = { url: new URL(path, ORIGIN).href, method: "GET", mode: "no-cors", ...init };
+    listeners.fetch?.({
+      request,
+      respondWith: (promise: Promise<Response>) => (answer = promise),
+      waitUntil: (promise: unknown) => pending.push(promise),
+    });
+    return answer;
+  };
+  const tell = (data: object) => {
+    const port = { postMessage: vi.fn<(answer: { mine: boolean }) => void>() };
+    listeners.message?.({ data, ports: [port] });
+    return port.postMessage;
+  };
+  return { self, fetch, listeners, store, run, get, tell, settled: () => Promise.all(pending) };
+}
+
+const filled = (...names: string[]) => new Map(names.map((name) => [name, new Set<string>()]));
+const open = (worker: ReturnType<typeof load>, path = "/app/areas") => worker.get(path, { mode: "navigate" })!;
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+test("install stores the program files and nothing else, and waits its turn", async () => {
+  const worker = load("app-sw");
+  await worker.run("install");
+  expect([...worker.store]).toEqual([[MINE, new Set(ASSETS)]]);
+  expect(worker.self.skipWaiting).not.toHaveBeenCalled();
+});
+
+test("a missing file fails the install and the old worker's cache stays", async () => {
+  const old = new Set([ENTRY]);
+  const worker = load("app-sw", new Map([["slopelog-app-old", old]]), [ASSETS[1]!]);
+  await expect(worker.run("install")).rejects.toThrow("Request failed");
+  expect(worker.store.get("slopelog-app-old")).toBe(old);
+  expect(worker.store.get(MINE)?.size).toBe(0);
+});
+
+test("activate deletes the client's caches of other builds, no others", async () => {
+  const worker = load("app-sw", filled(MINE, "slopelog-app-old", "slopelog-data-1", "slopelog-shell-v3", "other"));
+  await worker.run("activate");
+  expect([...worker.store.keys()]).toEqual([MINE, "slopelog-data-1", "slopelog-shell-v3", "other"]);
+  expect(worker.self.clients.claim).toHaveBeenCalled();
+});
+
+test("the old site's worker leaves the client's caches and pages alone", async () => {
+  const worker = load("sw", filled("slopelog-shell-v2", "slopelog-shell-v3", "slopelog-app-x", "slopelog-data-1"));
+  await worker.run("activate");
+  expect([...worker.store.keys()]).toEqual(["slopelog-shell-v3", "slopelog-app-x", "slopelog-data-1"]);
+  expect(worker.get("/app/", { mode: "navigate" })).toBeUndefined();
+  expect(worker.get("/app/areas", { mode: "navigate" })).toBeUndefined();
+  expect(worker.get("/home/", { mode: "navigate" })).toBeDefined();
+});
+
+test("switched off it deletes what the client stored and itself", async () => {
+  const worker = load("app-sw-off", filled(MINE, "slopelog-data-1", "slopelog-shell-v3"));
+  await worker.run("install");
+  await worker.run("activate");
+  expect([...worker.store.keys()]).toEqual(["slopelog-shell-v3"]);
+  expect(worker.self.skipWaiting).toHaveBeenCalled();
+  expect(worker.self.registration.unregister).toHaveBeenCalled();
+  expect(Object.keys(worker.listeners)).toEqual(["install", "activate"]);
+});
+
+test("a page comes from the server while it answers, also a redirect or a 404", async () => {
+  const worker = load("app-sw");
+  await worker.run("install");
+  for (const status of [200, 302, 404, 500, 501, 505]) {
+    const live = new Response(null, { status });
+    worker.fetch.mockResolvedValueOnce(live);
+    await expect(open(worker)).resolves.toBe(live);
+  }
+});
+
+/** A worker whose install has stored everything. */
+async function installed() {
+  const worker = load("app-sw");
+  await worker.run("install");
+  return worker;
+}
+
+test.each([502, 503, 504])("a %i gets the built-in page, with the headers of the live one", async (status) => {
+  const worker = await installed();
+  worker.fetch.mockResolvedValueOnce(new Response("proxy", { status }));
+  const response = await open(worker);
+  expect(await response.text()).toBe(BUILT_IN);
+  expect(Object.fromEntries(response.headers)).toEqual({
+    "content-type": "text/html; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "referrer-policy": "same-origin",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+  });
+});
+
+test("without a network: the built-in page", async () => {
+  const worker = await installed();
+  worker.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  expect(await (await open(worker, "/app/")).text()).toBe(BUILT_IN);
+});
+
+test("a silent server: the built-in page after 3 seconds, not before", async () => {
+  const worker = await installed();
+  worker.fetch.mockReturnValueOnce(new Promise(() => {}));
+  const answer = vi.fn<(response: Response) => void>();
+  void open(worker).then(answer);
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(answer).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await answer.mock.calls[0]![0].text()).toBe(BUILT_IN);
+});
+
+const GONE: [string, (store: Map<string, Set<string>>) => void][] = [
+  ["the cache", (store) => void store.clear()],
+  ["one file", (store) => void store.get(MINE)!.delete(ASSETS[1]!)],
+];
+
+test.each(GONE)("with %s gone, what the server says is passed on", async (_, lose) => {
+  const worker = await installed();
+  lose(worker.store);
+  const proxy = new Response("proxy", { status: 502 });
+  worker.fetch.mockResolvedValueOnce(proxy);
+  await expect(open(worker)).resolves.toBe(proxy);
+
+  let answerLate!: (response: Response) => void;
+  worker.fetch.mockReturnValueOnce(new Promise((resolve) => (answerLate = resolve)));
+  const answer = vi.fn<(response: Response) => void>();
+  void open(worker).then(answer);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(answer).not.toHaveBeenCalled();
+  const live = new Response("at last", { status: 500 });
+  answerLate(live);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(answer).toHaveBeenCalledWith(live);
+});
+
+test.each([0, 5000])("with nothing stored and no network after %i ms: a note with a way to try again", async (after) => {
+  const worker = load("app-sw");
+  worker.fetch.mockReturnValueOnce(new Promise((_, reject) => setTimeout(() => reject(new TypeError("offline")), after)));
+  const answer = open(worker);
+  await vi.advanceTimersByTimeAsync(after);
+  const note = await (await answer).text();
+  expect(note).toContain("Slopelog couldn't load");
+  expect(note).toContain('<a href=""');
+});
+
+test("files gone are stored again once the server has this build, and not from another build's page", async () => {
+  const worker = await installed();
+  for (const live of [new Response("<script src='index-old.js'>"), new Response(SHELL, { status: 404 })]) {
+    worker.store.clear();
+    worker.fetch.mockResolvedValueOnce(live);
+    await open(worker);
+    await worker.settled();
+    expect(worker.store.size).toBe(0);
+  }
+  worker.fetch.mockResolvedValueOnce(new Response(SHELL));
+  // The page still reads its answer
+  expect(await (await open(worker)).text()).toBe(SHELL);
+  await worker.settled();
+  expect(worker.store.get(MINE)).toEqual(new Set(ASSETS));
+});
+
+test("a stored file comes from the cache, one that is gone from it from the network", async () => {
+  const worker = load("app-sw");
+  await worker.run("install");
+  expect(await (await worker.get(ASSETS[1]!)!).text()).toBe(`cached ${ASSETS[1]}`);
+  worker.store.clear();
+  expect(await (await worker.get(ASSETS[1]!)!).text()).toBe("live");
+});
+
+test("it never answers for the API, tiles, other pages or writes", () => {
+  const worker = load("app-sw");
+  for (const path of ["/api/v1/me", "/api/v1/days", "/static/css/design-tokens.css", "https://tiles.invalid/1/1/1.png"]) {
+    expect(worker.get(path)).toBeUndefined();
+  }
+  expect(worker.get(`https://tiles.invalid${ENTRY}`)).toBeUndefined();
+  expect(worker.get(ENTRY, { method: "POST" })).toBeUndefined();
+  for (const path of ["/accounts/login/?next=/app/", "/home/", "/api/v1/me"]) {
+    expect(worker.get(path, { mode: "navigate" })).toBeUndefined();
+  }
+  expect(worker.get("/app/", { mode: "navigate", method: "POST" })).toBeUndefined();
+});
+
+test("a page of the same build lets it take over, one of another build is told so", () => {
+  const worker = load("app-sw");
+  expect(worker.tell({ entry: "/static/app/assets/index-old.js" })).toHaveBeenCalledWith({ mine: false });
+  expect(worker.tell({})).toHaveBeenCalledWith({ mine: false });
+  expect(worker.self.skipWaiting).not.toHaveBeenCalled();
+  expect(worker.tell({ entry: ENTRY })).toHaveBeenCalledWith({ mine: true });
+  expect(worker.self.skipWaiting).toHaveBeenCalledTimes(1);
+  worker.tell({ type: "activate" });
+  expect(worker.self.skipWaiting).toHaveBeenCalledTimes(2);
+});

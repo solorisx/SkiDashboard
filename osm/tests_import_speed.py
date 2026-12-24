@@ -251,7 +251,7 @@ class StoredRowsTests(TestCase):
             SHARED_NODES: ([2, 2], WAYS[SHARED_NODES][1] | {"name": "Not stored"}),  # now skipped
             LIFT: ([12, 11], {"aerialway": "gondola", "name": "Moon gondola"}),
             NO_STATIONS: ([20, 22, 23], {"aerialway": "drag_lift", "name": "Drag"}),
-            GOODS: ([22, 23], {"aerialway": "station"}),
+            GOODS: ([22, 23], {"aerialway": "station"}),  # one excluded type to another: the lift stays
         }
         run_import(ways, nodes)
 
@@ -289,7 +289,7 @@ class StoredRowsTests(TestCase):
                     "top_station": 23,
                     "station_nodes": [20, 23],
                 },
-                GOODS: {**expected_lifts[GOODS], "aerialway": "station"},
+                GOODS: expected_lifts[GOODS],
             },
         )
         # The line of a piste with a changed node list is only marked; the segment update rebuilds it
@@ -315,7 +315,7 @@ class StoredRowsTests(TestCase):
                     # Skipped, but in the file: only confirmed
                     self.assertEqual(after[osm_id], {**row, "verified_on": after[osm_id]["verified_on"]})
                     self.assertGreater(after[osm_id]["verified_on"], row["verified_on"])
-                elif osm_id in (10, 21):
+                elif osm_id in (10, 21, GOODS):
                     self.assertEqual(after[osm_id], row)
                 else:
                     self.assertGreater(after[osm_id]["modified_on"], row["modified_on"])
