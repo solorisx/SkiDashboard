@@ -304,11 +304,11 @@ def _metres(a, b):
     return math.hypot((a[0] - b[0]) * lon, a[1] - b[1]) * METRES_PER_DEGREE
 
 
-def unrecorded_lifts(activity, laps, lift_ids_by_lap):
+def unrecorded_lifts(activity, laps, lift_ids_by_lap, after_run=False):
     """{(lap id, lift id)} of the rides without a recorded point near the lift.
 
     Such a ride follows from what came before and after. ``Activity.geom`` has one point per sample, so the
-    laps' stream indexes also index its points.
+    laps' stream indexes also index its points. With ``after_run`` the rides are those after their lap's run.
     """
     if not activity.geom:
         return set()
@@ -328,8 +328,11 @@ def unrecorded_lifts(activity, laps, lift_ids_by_lap):
         start, end = lap["start_index_stream"], lap["end_index_stream"]
         if start is None or end is None:
             continue
-        # The lifts of a lap are on the track between the run before and this one
-        track = points[before : start + 1] if start < len(points) else ()
+        # The lifts of a lap are on the track between the run before and this one, or after its run
+        if after_run:
+            track = points[end:]
+        else:
+            track = points[before : start + 1] if start < len(points) else ()
         # Without such a track nothing is known, and the rides count as recorded
         for lift_id in lift_ids_by_lap.get(lap["id"], ()) if track else ():
             marks = _marks(lines[lift_id])
