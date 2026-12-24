@@ -46,5 +46,7 @@ export const strava = (answer: Partial<Strava> = {}): Strava => ({
   history: null,
   may_write: false,
   missing: [],
+  has_password: true,
+  can_sign_in: true,
   ...answer,
 });

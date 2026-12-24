@@ -50,6 +50,12 @@ class StravaOut(Schema):
     history: History | None
     may_write: bool
     missing: list[Literal["read", "write"]]
+    has_password: bool
+    can_sign_in: bool
+
+
+class Disconnected(Schema):
+    revoked: bool | None
 
 
 class StravaIn(Schema):
@@ -74,6 +80,23 @@ def change_strava(request, body: StravaIn):
         raise ApiError(409, "not_connected")
     strava_link.set_write(request, body.may_write)
     return Status(204, None)
+
+
+@router.delete("/strava", response={200: Disconnected, 409: ErrorOut, 503: ErrorOut})
+def disconnect_strava(request):
+    """Remove the Strava link and revoke its access. Days stay.
+
+    ``revoked``: false if Strava may not have heard of it, null if nothing was linked. 409 ``no_way_in`` without a
+    confirmed address, 503 ``busy`` if the link is in use; both change nothing.
+    """
+    try:
+        revoked = strava_link.disconnect(request.user)
+    except strava_link.NoWayIn:
+        raise ApiError(409, "no_way_in")
+    except strava_link.Busy:
+        raise ApiError(503, "busy")
+    strava_link.forget_marks(request)
+    return {"revoked": revoked}
 
 
 @router.post("/strava/sync", response={204: None, 409: ErrorOut})

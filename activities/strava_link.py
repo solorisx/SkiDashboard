@@ -1,19 +1,22 @@
 """A user's Strava link: what there is to say about it, and starting a sync.
 
-Nothing returned names the athlete or holds an id or a token. The one call to Strava made here is a refresh at a
-sign-in, to see whether the token held so far still works (``keeps_old_token``).
+Nothing returned names the athlete or holds an id or a token. Strava is called only at a sign-in, to see whether the
+token held so far still works (``keeps_old_token``), and to revoke at a disconnect (``disconnect``).
 
 What Strava granted is read from the address it sends the browser back to (``note_granted``); ``opt_in_strava_write``
 is only switched on by that, never by asking for it.
 """
 
 import logging
+from time import monotonic
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from django.conf import settings
-from django.db import OperationalError, transaction
+from django.db import OperationalError, connection, transaction
 
+from core.account_deletion import LOCK_TIMEOUT, StravaLink, disconnect_strava, is_busy
 from core.models import UserProfile
 from core.ratelimit import refund
 
@@ -36,12 +39,61 @@ LOCKED = "55P03"
 SETTINGS_PATH = "/app/settings/strava"
 
 
+class NoWayIn(Exception):
+    """Without a confirmed address, Strava may be the only way into the account."""
+
+
+class Busy(Exception):
+    """Somebody else holds the link's rows: nothing changed."""
+
+
 def _account(user):
     return SocialAccount.objects.filter(user=user, provider="strava")
 
 
 def connected(user):
     return _account(user).exists()
+
+
+def can_sign_in(user):
+    """Whether there is a way in without Strava: a confirmed address takes a password or a reset."""
+    return EmailAddress.objects.filter(user=user, verified=True).exists()
+
+
+def disconnect(user):
+    """Remove every Strava link of ``user``, then revoke the access at Strava. Imported days stay.
+
+    True if revoked, False if Strava may not have heard of it, None if there was no link. Raises ``NoWayIn`` or
+    ``Busy``, having changed nothing. Don't call it inside a transaction: the revoke comes after the commit.
+    """
+    started = monotonic()
+    if not can_sign_in(user):
+        raise NoWayIn
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+            # Tokens first, then accounts, as the deauthorisation task takes them
+            tokens = SocialToken.objects.select_for_update(of=("self",)).select_related("app")
+            tokens = list(tokens.filter(account__user=user, account__provider="strava").order_by("pk"))
+            accounts = list(_account(user).select_for_update().order_by("pk"))
+            if not accounts:
+                return None
+            UserProfile.objects.filter(user=user).update(opt_in_strava_write=False)
+            logger.info("Deleting Strava SocialAccount and SocialToken for user %s", user.pk)
+            for account in accounts:
+                account.delete()  # takes its tokens with it
+    except OperationalError as exc:
+        if not is_busy(exc):
+            raise
+        raise Busy from exc
+    return disconnect_strava(user.pk, StravaLink(linked=True, tokens=tokens), started)
+
+
+def forget_marks(request):
+    """Drop what the session holds about a link that is gone."""
+    for mark in (REAUTH, ASK_WRITE, MISSING):
+        request.session.pop(mark, None)
 
 
 def _current_sync(user_id, account):
@@ -51,8 +103,11 @@ def _current_sync(user_id, account):
     token), so ``last_login`` tells. Decided here, so that it holds in every tab and after a reload.
     """
     sync = sync_status.get(user_id)
+    if account is None:
+        # What a sync was at when the link went is over
+        return {**sync, "state": sync_status.IDLE, "reason": None, "resume_at": None}
     access = (sync_status.RECONNECT, sync_status.NOT_CONNECTED)
-    if sync["state"] != sync_status.FAILED or sync["reason"] not in access or account is None:
+    if sync["state"] != sync_status.FAILED or sync["reason"] not in access:
         return sync
     if account.last_login.timestamp() <= sync.get("updated_at", 0):
         return sync
@@ -192,6 +247,8 @@ def state(request):
         "history": history_import.status(user.id),
         "may_write": bool(profile and profile.opt_in_strava_write),
         "missing": request.session.get(MISSING, []) if account else [],
+        "has_password": user.has_usable_password(),
+        "can_sign_in": can_sign_in(user),
     }
 
 
