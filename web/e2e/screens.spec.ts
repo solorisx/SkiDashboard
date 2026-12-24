@@ -1293,8 +1293,11 @@ test.describe("navigation", () => {
 
   test("a failed load of the areas: title with the focus, offline it stays in the app, back online it works", async ({ page, context }) => {
     await page.route(AREAS_PART, (route) => route.abort());
+    // The early load has failed before the tap: none is left to arrive once the part can be had again
+    const early = page.waitForEvent("requestfailed", (request) => request.url().includes("/assets/areaScreens-"));
     await page.goto("/app/");
     await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
+    await early;
     await nav(page).getByRole("link", { name: "Areas" }).tap();
     await expect(page.getByRole("alert")).toContainText("Something went wrong.");
     await expect(page.getByRole("heading", { level: 1, name: "Your ski areas" })).toBeFocused();
