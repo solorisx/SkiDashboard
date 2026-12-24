@@ -2,12 +2,14 @@
 
 import json
 import logging
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import requests
-from allauth.socialaccount.models import SocialAccount, SocialApp
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
+from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from django.contrib.auth.models import AnonymousUser, User
 from django.core.cache import cache
 from django.template.loader import render_to_string
@@ -135,23 +137,49 @@ class GrantedPermissionTests(TestCase):
         asked = parse_qs(urlsplit(response["Location"]).query)
         return asked["scope"][0].split(","), asked["state"][0]
 
-    def back(self, scope, process="connect", athlete=ATHLETE):
-        """Out to Strava and back, granting ``scope`` (None: the address carries none)."""
+    def token(self, user=None, expires_in=timedelta(hours=-1)):
+        """The token held for the user's link, its access part expired as after some hours."""
+        return SocialToken.objects.create(
+            account=SocialAccount.objects.get(user=user or self.user),
+            app=SocialApp.objects.get(),
+            token="old-access",
+            token_secret="old-refresh",
+            expires_at=datetime.now(timezone.utc) + expires_in,
+        )
+
+    def held(self, user=None):
+        return SocialToken.objects.get(account__user=user or self.user).token
+
+    def back(self, scope, process="connect", athlete=ATHLETE, refresh=None):
+        """Out to Strava and back, granting ``scope`` (None: the address carries none).
+
+        ``refresh`` answers the request after the profile's: a status, or an exception. Returns how many requests
+        Strava got.
+        """
         state = self.start(process)[1]
         replies = []
         for payload in (
             {"access_token": "access-value", "refresh_token": "refresh-value", "expires_in": 3600},
             {"id": athlete, "firstname": "Probe", "lastname": "Person"},
         ):
-            reply = requests.Response()
-            reply.status_code = 200
-            reply.headers["content-type"] = "application/json"
-            reply._content = json.dumps(payload).encode()
-            replies.append(reply)
+            replies.append(self.reply(payload))
+        if isinstance(refresh, int):
+            fresh = {"access_token": "fresh-access", "refresh_token": "fresh-refresh", "expires_at": 2_000_000_000}
+            replies.append(self.reply(fresh if refresh == 200 else {"message": "Bad Request"}, refresh))
+        elif refresh:
+            replies.append(refresh)
         query = {"code": "x", "state": state, **({} if scope is None else {"scope": scope})}
-        with mock.patch("requests.Session.request", side_effect=replies):
+        with mock.patch("requests.Session.request", side_effect=replies) as strava:
             response = self.client.get(reverse("strava_callback"), query)
         self.assertEqual(response.status_code, 302)
+        return strava.call_count
+
+    def reply(self, payload, status=200):
+        reply = requests.Response()
+        reply.status_code = status
+        reply.headers["content-type"] = "application/json"
+        reply._content = json.dumps(payload).encode()
+        return reply
 
     def missing(self):
         return self.client.session.get("strava_missing")
@@ -168,7 +196,7 @@ class GrantedPermissionTests(TestCase):
     def test_not_granted_is_off_and_not_asked_again(self):
         self.client.force_login(self.user)
         self.link(self.user)
-        for scope, missing in ((READ, ["write"]), (None, ["write"]), ("read", ["read", "write"])):
+        for scope, missing in ((READ, ["write"]), ("read", ["read", "write"])):
             with self.subTest(scope=scope):
                 UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
                 self.ask_to_write()
@@ -176,6 +204,122 @@ class GrantedPermissionTests(TestCase):
                 self.assertFalse(self.writes())
                 self.assertEqual(self.missing(), missing)
                 self.assertNotIn("activity:write", self.start()[0])
+
+    def test_without_a_scope_the_setting_stays(self):
+        self.client.force_login(self.user)
+        self.link(self.user)
+        for writes, missing in ((True, None), (False, ["write"])):
+            with self.subTest(writes=writes):
+                UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=writes)
+                self.ask_to_write()
+                self.back(None)
+                self.assertEqual(self.writes(), writes)
+                self.assertEqual(self.missing(), missing)
+
+    def test_writing_without_reading_is_off(self):
+        self.client.force_login(self.user)
+        self.link(self.user)
+        self.ask_to_write()
+        self.back("read,activity:write")
+        self.assertFalse(self.writes())
+        self.assertEqual(self.missing(), ["read"])
+
+    def signed_out_writer(self, **token):
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+        self.link(self.user)
+        self.token(**token)
+
+    def test_a_sign_in_keeps_the_token_that_writes(self):
+        self.signed_out_writer()
+        for scope in (READ, "read", None):
+            with self.subTest(scope=scope):
+                self.client.logout()
+                self.assertEqual(self.back(scope, process="login", refresh=200), 3)
+                # Refreshed, which shows that Strava still takes it
+                self.assertEqual(self.held(), "fresh-access")
+                self.assertTrue(self.writes())
+                self.assertIsNone(self.missing())
+
+    def test_a_token_that_is_not_expired_is_tried_too(self):
+        self.signed_out_writer(expires_in=timedelta(hours=5))
+        self.assertEqual(self.back(READ, process="login", refresh=200), 3)
+        self.assertEqual(self.held(), "fresh-access")
+
+    def test_a_token_that_does_not_refresh_is_replaced(self):
+        self.signed_out_writer()
+        for refresh in (400, 401, 500, requests.ConnectionError("gone")):
+            with self.subTest(refresh=refresh):
+                self.client.logout()
+                SocialToken.objects.update(token="old-access")
+                UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+                self.back(READ, process="login", refresh=refresh)
+                self.assertEqual(self.held(), "access-value")
+                self.assertFalse(self.writes())
+
+    def test_without_an_old_token_the_new_one_is_stored(self):
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+        self.link(self.user)
+        self.assertEqual(self.back(READ, process="login"), 2)
+        self.assertEqual(self.held(), "access-value")
+        self.assertFalse(self.writes())
+
+    def test_a_token_that_may_not_write_is_replaced(self):
+        self.link(self.user)
+        self.token()
+        self.assertEqual(self.back(READ, process="login"), 2)
+        self.assertEqual(self.held(), "access-value")
+
+    def test_a_connect_and_a_granted_sign_in_store_the_new_token(self):
+        self.signed_out_writer()
+        self.assertEqual(self.back(WRITE, process="login"), 2)
+        self.assertEqual(self.held(), "access-value")
+        self.client.force_login(self.user)
+        for process in ("connect", "login"):
+            with self.subTest(process=process):
+                self.client.force_login(self.user)
+                SocialToken.objects.update(token="old-access")
+                UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+                self.assertEqual(self.back(READ, process=process), 2)
+                self.assertEqual(self.held(), "access-value")
+                self.assertFalse(self.writes())
+
+    def test_a_sign_up_without_reading_is_told(self):
+        self.back("read", process="login", athlete=123)
+        self.assertEqual(self.missing(), ["read"])
+
+    def test_a_sign_up_with_reading_is_not(self):
+        self.back(READ, process="login", athlete=123)
+        self.assertIsNone(self.missing())
+
+    def mark(self):
+        return self.client.session.get("strava_reauth_write_scope")
+
+    def test_the_wish_ends_where_another_way_starts(self):
+        self.client.force_login(self.user)
+        self.ask_to_write()
+        response = self.client.get(reverse("strava_login"), {"process": "connect", "next": "/app/settings/strava"})
+        self.assertIn("activity%3Awrite", response["Location"])
+        self.assertTrue(self.mark())
+        response = self.client.get(reverse("strava_login"), {"process": "connect", "next": "/app/import"})
+        self.assertNotIn("activity%3Awrite", response["Location"])
+        self.assertIsNone(self.mark())
+
+    def test_the_current_apps_reconnect_keeps_its_wish(self):
+        self.client.force_login(self.user)
+        session = self.client.session
+        session.update({"strava_reauth_needed": True, "strava_reauth_write_scope": True})
+        session.save()
+        self.assertIn("activity:write", self.start()[0])
+        self.assertTrue(self.mark())
+
+    def test_other_providers_are_left_alone(self):
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+        request = RequestFactory().get("/", {"scope": "read"})
+        request.user, request.session = AnonymousUser(), {}
+        login = SimpleNamespace(account=SimpleNamespace(provider="google", user=self.user), user=self.user)
+        for signal in (pre_social_login, social_account_added, social_account_updated):
+            signal.send(sender=User, request=request, sociallogin=login)
+        self.assertEqual((self.writes(), request.session), (True, {}))
 
     def test_cancelled_at_strava_switches_nothing_on(self):
         self.client.force_login(self.user)
@@ -185,6 +329,7 @@ class GrantedPermissionTests(TestCase):
         response = self.client.get(reverse("strava_callback"), {"error": "access_denied", "state": state})
         self.assertRedirects(response, reverse("socialaccount_login_cancelled"))
         self.assertFalse(self.writes())
+        self.assertIsNone(self.mark())
 
     def test_granted_without_having_asked_changes_nothing(self):
         self.client.force_login(self.user)

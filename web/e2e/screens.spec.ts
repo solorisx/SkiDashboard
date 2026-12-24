@@ -714,6 +714,55 @@ test("settings are stored by the server", async ({ page }, info) => {
   }
 });
 
+// The real server. One project only: the theme is the account's, and it is put back
+test("the theme: applied at once, kept over a reload and on the server's pages, or like the device", async ({ page, context }, info) => {
+  test.skip(info.project.name !== "desktop", "changes the account");
+  const html = page.locator("html");
+  const dark = /(^| )dark( |$)/;
+  const sent: unknown[] = [];
+  page.on("request", (request) => request.method() === "PATCH" && sent.push(request.postDataJSON()));
+  const stored = () => page.waitForResponse((response) => response.request().method() === "PATCH");
+  const choose = async (name: string) => {
+    const answer = stored();
+    await page.getByRole("radio", { name }).click();
+    expect((await answer).status()).toBe(200);
+  };
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/app/settings");
+  await choose("Dark");
+  await expect(html).toHaveClass(dark);
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
+  await expect(html).toHaveClass(dark);
+  // Read as sent: the current app's pages ask other hosts for their scripts
+  expect(await (await page.request.get("/accounts/profile/")).text()).toMatch(/<html[^>]*class="[^"]*dark/);
+
+  await choose("Like this device");
+  await expect(html).not.toHaveClass(dark);
+  sent.length = 0;
+  const answer = stored();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveClass(dark);
+  await answer;
+  expect(sent).toEqual([{ theme: "dark" }]);
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Like this device" })).toBeChecked();
+  await expect(html).toHaveClass(dark);
+
+  // Another device of the same account: it follows the account, not its own theme
+  const other = await context.browser()!.newContext({ storageState: await context.storageState(), colorScheme: "light" });
+  await other.addInitScript(() => localStorage.removeItem("slopelog-theme-device"));
+  const second = await other.newPage();
+  await second.goto(new URL("/app/settings", page.url()).href);
+  await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
+  await other.close();
+
+  await choose("Light");
+  await expect(html).not.toHaveClass(dark);
+  await page.reload();
+  await expect(html).not.toHaveClass(dark);
+});
+
 const FEEDBACK = "**/api/v1/feedback";
 
 for (const theme of ["light", "dark"] as const) {
@@ -937,9 +986,18 @@ for (const theme of ["light", "dark"] as const) {
       await openFix(page, "7 Mar 2026");
       await checkScreen("fix");
       await page.getByRole("button", { name: /^Add a lift/ }).first().click();
-      await expect(page.locator("[data-lifts] button").first()).toBeVisible();
+      await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await checkScreen("fix-add");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.waitForTimeout(500);
+      await page.getByRole("button", { name: /^Add a piste/ }).first().click();
+      await expect(page.locator("[data-choices] button").first()).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("fix-add-piste");
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fix-add-piste-200-${test.info().project.name}-${theme}.png`, fullPage: true });
     });
   });
 }
@@ -951,7 +1009,7 @@ test("fix: a lift added and undone on the server, also after a reload", async ({
   const rows = page.locator("[data-ride]");
   const before = await rows.count();
   await page.getByRole("button", { name: /^Add a lift/ }).first().click();
-  await page.locator("[data-lifts] button").first().click();
+  await page.locator("[data-choices] button").first().click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.locator("[data-outcome]")).toContainText("Lift added");
   await expect(rows).toHaveCount(before + 1);
@@ -967,6 +1025,62 @@ test("fix: a lift added and undone on the server, also after a reload", async ({
   await expect(rows).toHaveCount(before);
 });
 
+// Writes too: adds, changes and removes a piste, and takes each back
+test("fix: a piste added, changed and removed, each undone on the server", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "18 Jan 2025");
+  const run = page.locator("[data-run]").first();
+  const names = () => run.locator("[data-piste] .font-semibold").allInnerTexts();
+  const before = await names();
+  const outcome = page.locator("[data-outcome]");
+  // A tap right after an answer, on the same spot, counts as part of the one before
+  const pause = () => page.waitForTimeout(500);
+  const choose = async () => {
+    // One that the run doesn't have
+    const choices = page.locator("[data-choices] button");
+    await expect(choices.first()).toBeVisible();
+    for (const [index, name] of (await choices.locator("span span span:first-child").allInnerTexts()).entries()) {
+      if (before.includes(name)) continue;
+      await pause();
+      await choices.nth(index).click();
+      return name;
+    }
+    throw new Error("No other piste nearby");
+  };
+  const undo = async () => {
+    await pause();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(outcome).toHaveText("Undone.");
+    expect((await names()).toSorted()).toEqual(before.toSorted());
+  };
+
+  await run.getByRole("button", { name: /^Add a piste/ }).click();
+  const added = await choose();
+  await pause();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(outcome).toContainText("Piste added");
+  expect(await names()).toContain(added);
+  await undo();
+
+  await pause();
+  await run.locator("[data-piste]").first().getByRole("button", { name: /^Change/ }).click();
+  await page.getByRole("button", { name: "Change the piste" }).click();
+  const other = await choose();
+  await pause();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(outcome).toContainText("Piste changed");
+  expect(await names()).toContain(other);
+  await undo();
+
+  await pause();
+  await run.locator("[data-piste]").first().getByRole("button", { name: /^Remove/ }).click();
+  await expect(outcome).toContainText("Removed:");
+  await expect(run.locator("[data-piste]")).toHaveCount(before.length - 1);
+  await undo();
+  await page.reload();
+  await expect(run.locator("[data-piste]")).toHaveCount(before.length);
+});
+
 // The first run takes a lift from the start of the recording, the last one up to its end: both ends of what is allowed
 test("fix: a lift at the start of the first run and at the end of the last", async ({ page }, info) => {
   test.skip(info.project.name !== "phone", "one writer");
@@ -979,7 +1093,7 @@ test("fix: a lift at the start of the first run and at the end of the last", asy
   for (const end of ["first", "last"] as const) {
     await page.getByRole("button", { name: /^Add a lift/ })[end]().click();
     // Not the nearest: the day has that one already at these times
-    const lift = page.locator("[data-lifts] button").nth(1);
+    const lift = page.locator("[data-choices] button").nth(1);
     const name = await lift.locator("span span span").first().innerText();
     await lift.click();
     await page.getByLabel("Time").fill("23:00");

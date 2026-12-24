@@ -1,26 +1,35 @@
 """A user's Strava link: what there is to say about it, and starting a sync.
 
-Nothing here calls Strava, and nothing returned names the athlete or holds an id or a token.
+Nothing returned names the athlete or holds an id or a token. The one call to Strava made here is a refresh at a
+sign-in, to see whether the token held so far still works (``keeps_old_token``).
 
 What Strava granted is read from the address it sends the browser back to (``note_granted``); ``opt_in_strava_write``
 is only switched on by that, never by asking for it.
 """
 
+import logging
+
 from allauth.socialaccount.adapter import get_adapter
-from allauth.socialaccount.models import SocialAccount
+from allauth.socialaccount.models import SocialAccount, SocialToken
 from django.conf import settings
+from django.db import transaction
 
 from core.models import UserProfile
 from core.ratelimit import refund
 
 from . import history_import, sync_status
+from .strava_interface import refresh_strava_token
 from .tasks import sync_user_activities_task
+
+logger = logging.getLogger(__name__)
 
 # Session keys. The marks are read by core.strava_adapter: the second adds writing to what is asked at Strava
 REAUTH = "strava_reauth_needed"
 ASK_WRITE = "strava_reauth_write_scope"
 # What was asked of Strava, or is needed, and was not granted: a list of "read" and "write"
 MISSING = "strava_missing"
+# Where the client's own way to Strava comes back to
+SETTINGS_PATH = "/app/settings/strava"
 
 
 def _account(user):
@@ -59,29 +68,86 @@ def first_import_days(profile):
 
 
 def note_granted(request, sociallogin):
-    """Act on what Strava granted at a sign-in or connect. Without ``scope`` in the address, nothing was."""
+    """Act on what Strava granted at a sign-in or connect.
+
+    Without ``scope`` in the address nothing counts as granted, but the setting stays as it is: a write that Strava
+    refuses switches it off.
+    """
+    if keeps_old_token(request, sociallogin):
+        # Not stored: the token held so far stays, and with it what it may do
+        sociallogin.token = None
+        return
     owner = sociallogin.account.user
     granted = request.GET.get("scope", "").split(",")
     writes = "activity:write" in granted
     asked = bool(request.session.get(ASK_WRITE))
     own = request.user.is_authenticated and request.user.pk == owner.pk
     profile = UserProfile.objects.filter(user=owner)
-    if not writes:
-        profile.update(opt_in_strava_write=False)
-    elif asked and own:
-        profile.update(opt_in_strava_write=True)
+    if "scope" in request.GET:
+        # Writing is no use without reading: a ride is read before it is written to
+        if not (writes and "activity:read" in granted):
+            profile.update(opt_in_strava_write=False)
+        elif asked and own:
+            profile.update(opt_in_strava_write=True)
     # Another account's link that someone tried to connect: nothing to tell them about their own
     if not (own or request.user.is_anonymous):
         return
     missing = []
     if "scope" in request.GET and "activity:read" not in granted:
         missing.append("read")
-    if asked and not writes:
+    if asked and not writes and not profile.filter(opt_in_strava_write=True).exists():
         missing.append("write")
+    _set_missing(request, missing)
+
+
+def note_unread_signup(request, sociallogin):
+    """A sign-up through Strava sends neither "added" nor "updated": note here that reading was not granted."""
+    if sociallogin.is_existing or not request.user.is_anonymous or "scope" not in request.GET:
+        return
+    if "activity:read" not in request.GET["scope"].split(","):
+        _set_missing(request, ["read"])
+
+
+def _set_missing(request, missing):
     if missing:
         request.session[MISSING] = missing
     else:
         request.session.pop(MISSING, None)
+
+
+def keeps_old_token(request, sociallogin):
+    """Whether a sign-in's new token is to be dropped in favour of the one held for the account.
+
+    A signed-out sign-in asks for reading only, so its token could replace one that may write. The old one stays if
+    the account's owner has writing on and Strava still refreshes it. Anything else, also no answer, takes the new one.
+    """
+    if not request.user.is_anonymous or sociallogin.state.get("process") != "login":
+        return False
+    if "activity:write" in request.GET.get("scope", "").split(","):
+        return False
+    owner = sociallogin.account.user
+    if not UserProfile.objects.filter(user=owner, opt_in_strava_write=True).exists():
+        return False
+    try:
+        with transaction.atomic():
+            # Locked as in get_access_token, so that only one caller refreshes
+            tokens = SocialToken.objects.select_for_update(of=("self",)).select_related("app")
+            token = tokens.get(account=sociallogin.account)
+            refresh_strava_token(owner, token, token.app)
+    except Exception as exc:
+        # The type only: Strava's text can quote the request
+        logger.info("Old Strava token of user %s not kept: %s", owner.pk, type(exc).__name__)
+        return False
+    return True
+
+
+def end_write_wish(request):
+    """Forget that writing was asked for in the client: its way to Strava was cancelled, or another one starts.
+
+    Not where the current app's own reconnect asked (``REAUTH``).
+    """
+    if not request.session.get(REAUTH):
+        request.session.pop(ASK_WRITE, None)
 
 
 def set_write(request, wanted):

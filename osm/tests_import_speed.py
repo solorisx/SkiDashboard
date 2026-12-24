@@ -201,7 +201,7 @@ class StoredRowsTests(TestCase):
                 oneway=True,
                 piste_difficulty="easy",
                 piste_grooming="classic",
-                ref="7",
+                ref="8",
             ),
             CLOSED: piste_row(geom=line(1, 2, 3, 1), length=None, name="Loop"),
             SHARED_NODES: piste_row(geom=line(3, 2), length=length(SHARED_NODES), ref="9"),
@@ -348,7 +348,7 @@ class StoredRowsTests(TestCase):
         bad_piste, bad_lift, bad_station = 110, 210, 211
         nodes = {**NODES, 30: (7.03, 46.03, {**BOTTOM, "name": "S" * 256})}
         bad = {
-            bad_piste: ([1, 2], {"piste:type": "downhill", "ref": "R" * 256}),
+            bad_piste: ([1, 2], {"piste:type": "downhill", "piste:difficulty": "D" * 256}),
             bad_lift: ([10, 12], {"aerialway": "A" * 256}),
             bad_station: ([30, 12], {"aerialway": "t-bar"}),
         }

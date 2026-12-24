@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
+import { fakeDevice } from "../app/fakeDevice";
 import { createQueryClient } from "../app/queryClient";
 import type { Settings } from "../api/settings";
 import { t } from "../messages/settings";
@@ -33,13 +34,16 @@ async function show(write: (body: object) => Response | Promise<Response> = merg
   sent = [];
   read = () => Response.json(stored);
   vi.stubGlobal("fetch", async (request: Request) => {
+    // Who is signed in is never read again here, so that what a change invalidates stays marked
+    if (request.url.endsWith("/api/v1/me")) return new Promise<Response>(() => {});
     if (request.method === "GET") return read();
     const body = (await request.json()) as object;
     sent.push(body);
     return write(body);
   });
   client = createQueryClient();
-  for (const key of ["me", "days", "rides", "areas", "passes"]) client.setQueryData([key], {});
+  for (const key of ["days", "rides", "areas", "passes"]) client.setQueryData([key], {});
+  client.setQueryData(["me"], { theme: stored.theme });
   render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
@@ -52,6 +56,7 @@ async function show(write: (body: object) => Response | Promise<Response> = merg
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   onlineManager.setOnline(true);
 });
 
@@ -74,6 +79,55 @@ const save = (of: ReturnType<typeof card>) => of.getByRole("button", { name: t("
 const counted = () => ({
   me: client.getQueryState(["me"])?.isInvalidated,
   others: ["days", "rides", "areas", "passes"].filter((key) => client.getQueryData([key]) !== undefined),
+});
+
+const appearance = () => card(t("settings.appearance"));
+const themes = () =>
+  appearance()
+    .getAllByRole("radio")
+    .map((radio) => [radio.closest("label")!.textContent, (radio as HTMLInputElement).checked]);
+const pick = (name: string) => fireEvent.click(appearance().getByRole("radio", { name }));
+
+test("the appearance comes first: three choices in a named group, saved on tap, the drawn samples silent", async () => {
+  fakeDevice(true);
+  await show();
+  expect(screen.getAllByRole("region")[0]).toBe(screen.getByRole("region", { name: t("settings.appearance") }));
+  expect(appearance().getByRole("group", { name: t("settings.appearance") })).toBeDefined();
+  expect(themes()).toEqual([
+    [t("settings.light"), true],
+    [t("settings.dark"), false],
+    [t("settings.device"), false],
+  ]);
+  expect(new Set(appearance().getAllByRole("radio").map((radio) => (radio as HTMLInputElement).name)).size).toBe(1);
+  expect(appearance().queryByRole("button")).toBeNull();
+  expect(appearance().queryByRole("img")).toBeNull();
+  pick(t("settings.device"));
+  await vi.waitFor(() => expect(sent).toEqual([{ theme: "dark" }]));
+  expect(localStorage.getItem("slopelog-theme-device")).not.toBeNull();
+  expect(themes()[2]).toEqual([t("settings.device"), true]);
+  pick(t("settings.light"));
+  await vi.waitFor(() => expect(sent).toEqual([{ theme: "dark" }, { theme: "light" }]));
+  expect(localStorage.getItem("slopelog-theme-device")).toBeNull();
+  expect(themes()[0]).toEqual([t("settings.light"), true]);
+});
+
+test("a theme that can't be saved stays chosen, says so and can be tried again", async () => {
+  await show(lost);
+  pick(t("settings.dark"));
+  await vi.waitFor(() => expect(appearance().getByRole("alert").textContent).toBe(t("settings.themeFailed")));
+  expect(themes()[1]).toEqual([t("settings.dark"), true]);
+  fireEvent.click(appearance().getByRole("button", { name: t("app.retry") }));
+  await vi.waitFor(() => expect(sent).toEqual([{ theme: "dark" }, { theme: "dark" }]));
+});
+
+test("without storage the device isn't offered", async () => {
+  fakeDevice(true);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("no storage");
+  });
+  await show();
+  expect(themes().map(([name]) => name)).toEqual([t("settings.light"), t("settings.dark")]);
+  vi.restoreAllMocks();
 });
 
 test("shows what is stored, the zones by region and the time there", async () => {

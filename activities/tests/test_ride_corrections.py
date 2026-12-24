@@ -16,6 +16,7 @@ from django.urls import reverse
 from activities import ride_edits
 from activities.activity_parser import process_track
 from activities.ingest.track import Track, TrackPoint
+from activities.corrections import record
 from activities.models import Activity, Lap, LiftRide, PisteRide, RideCorrection
 from osm.models import Aerialway, Way
 
@@ -294,6 +295,15 @@ class CorrectionsCsvTests(CorrectionFixtureMixin, TestCase):
         self.assertIs(json.loads(rows[0]["after"])["uphill"], False)
         for private in ("alice", "@", "Ski day"):
             self.assertNotIn(private, text)
+
+    def test_piste_kinds(self):
+        for kind in (RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT):
+            record(self.alice_act_1, kind, 7, None, {"piste": self.piste.pk})
+        self.make_staff()
+
+        rows = list(csv.DictReader(io.StringIO(self.download()[1])))
+
+        self.assertEqual([row["kind"] for row in rows], ["piste_add", "piste_edit"])
 
     def test_query_count_is_constant(self):
         self.make_staff()
