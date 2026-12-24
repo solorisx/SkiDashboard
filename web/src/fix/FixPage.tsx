@@ -13,7 +13,7 @@ import { type Entries, LiftForm } from "./LiftForm";
 import { liftLabel } from "./LiftPicker";
 import { type ChosenPiste, PisteForm } from "./PisteForm";
 import type { FormError } from "./RideForm";
-import { type Action, type Answer, type Failure, isThere, outcome, rideIds, useFix, written } from "./useFix";
+import { type Action, type Answer, type Failure, isThere, outcome, type PisteAction, pisteUndo, rideIds, sameWays, useFix, waysOf, written } from "./useFix";
 
 /** "09:47:12", as the API takes a time: what was removed comes back at its second. */
 export function timeWithSeconds(instant: string, timeZone: string): string {
@@ -45,7 +45,8 @@ type Open = Form | PisteOpen | null;
 /** A write as it was sent, and what to do once it is done. */
 type Attempt = { key: string; action: Action; known: number[]; finish: (answer: Answer) => void };
 /** Where the last change can be taken back to, and what has the focus after that. */
-type Back = { write: Action; focus: string };
+/** `ways`: what a run had before a piste write, to tell whether its Undo gave that. */
+type Back = { write: Action; focus: string; ways?: { runId: number; ids: number[] } };
 
 const FAILURES = {
   there: "fix.there",
@@ -336,11 +337,9 @@ export function FixPage({ id }: { id: number }) {
     if (item && chosen === item) return cancel();
     const way = item?.piste_ids[0];
     const ids = chosen.piste_ids;
-    // What the run has of the chosen piste already: a whole piste is one item
-    const had = run.pistes.find((piste) => piste !== item && piste.piste_ids.some((other) => ids.includes(other)));
     const name = pisteName(chosen);
     const target = way === undefined ? addPisteId(run.id) : pisteId(run.id, way);
-    const action: Action =
+    const action: PisteAction =
       way === undefined
         ? { type: "addPiste", body: { run_id: run.id, piste_ids: ids, revision: rides.revision } }
         : { type: "swapPiste", runId: run.id, pisteId: way, body: { piste_ids: ids, revision: rides.revision } };
@@ -348,17 +347,11 @@ export function FixPage({ id }: { id: number }) {
       key: `piste ${run.id} ${way} ${ids.join()}`,
       action,
       known: [],
-      finish: ({ revision }) => {
-        const swapTo = (from: number, to: number[]): Action => ({ type: "swapPiste", runId: run.id, pisteId: from, body: { piste_ids: to, revision } });
-        let write: Action | null;
-        if (item) {
-          // Put together with rides the run had of it, one write can't part them again
-          write = had ? null : swapTo(ids[0]!, item.piste_ids);
-        } else {
-          write = had ? swapTo(had.piste_ids[0]!, had.piste_ids) : { type: "piste", runId: run.id, pisteId: ids[0]!, revision };
-        }
-        keepUndo(write && { write, focus: target });
-        say(t(item ? "fix.pisteChanged" : "fix.pisteAdded", { name }), true);
+      finish: (answer) => {
+        const write = pisteUndo(action, rides, answer);
+        keepUndo(write && { write, focus: target, ways: { runId: run.id, ids: waysOf(rides, run.id) } });
+        const done = t(item ? "fix.pisteChanged" : "fix.pisteAdded", { name });
+        say(write ? done : `${done} ${t("fix.noUndo")}`, true);
         close(item ? pisteId(run.id, ids[0]!) : target);
       },
     });
@@ -374,13 +367,14 @@ export function FixPage({ id }: { id: number }) {
     if (!rides || busy) return;
     const first = piste.piste_ids[0]!;
     if (open?.kind === "piste" && open.item?.piste_ids[0] === first) setOpen(null);
+    const action: PisteAction = { type: "piste", runId: run.id, pisteId: first, revision: rides.revision };
     const failure = await attempt({
       key: `removePiste ${run.id} ${first}`,
-      action: { type: "piste", runId: run.id, pisteId: first, revision: rides.revision },
+      action,
       known: [],
-      finish: ({ revision }) => {
-        const body = { run_id: run.id, piste_ids: piste.piste_ids, revision };
-        keepUndo({ write: { type: "addPiste", body }, focus: pisteId(run.id, first) });
+      finish: (answer) => {
+        const write = pisteUndo(action, rides, answer)!;
+        keepUndo({ write, focus: pisteId(run.id, first), ways: { runId: run.id, ids: waysOf(rides, run.id) } });
         say(t("fix.pisteRemoved", { name: pisteName(piste) }), true);
         setFocus(UNDO_ID);
       },
@@ -390,7 +384,7 @@ export function FixPage({ id }: { id: number }) {
 
   const takeBack = async () => {
     if (!undo || !rides || busy) return;
-    const { write, focus: target } = undo;
+    const { write, focus: target, ways } = undo;
     const key = `undo ${JSON.stringify(write)}`;
     const failure = await attempt({
       key,
@@ -399,7 +393,7 @@ export function FixPage({ id }: { id: number }) {
       finish: (answer) => {
         keepUndo(null);
         // Never "Undone" over a day that shows something else
-        const wanted = outcome(write, answer, timeOf, []);
+        const wanted = outcome(write, answer, timeOf, []) && (!ways || sameWays(waysOf(answer, ways.runId), ways.ids));
         say(t(wanted ? "fix.undone" : "fix.notUndone"));
         setFocus(answer.ride_id === undefined ? target : changeId(answer.ride_id));
       },

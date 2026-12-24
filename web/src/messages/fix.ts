@@ -33,6 +33,7 @@ export const { t, tn } = translator({
   "fix.noPiste": "Choose a piste.",
   "fix.pisteAdded": "Piste added: {name}.",
   "fix.pisteChanged": "Piste changed: {name}.",
+  "fix.noUndo": "No Undo: the run had a part of this piste already.",
   "fix.pisteThere": "This piste is already on this run.",
   "fix.notOne": "The map has changed. Choose the piste again.",
   "fix.which": "Which lift?",

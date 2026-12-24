@@ -47,7 +47,8 @@ function apply({ method, path, query, body }: Sent): Response {
     const elsewhere = target.pistes.filter((p) => p !== swapped).flatMap((p) => p.piste_ids);
     if (piste_ids.every((id) => elsewhere.includes(id)) || (swapped && sameIds(swapped.piste_ids, piste_ids))) return refusal(422, "already_in_run");
     const known = pistes.find((p) => piste_ids.some((id) => p.piste_ids.includes(id)));
-    const merged = target.pistes.find((p) => p !== swapped && p.piste_ids.some((id) => piste_ids.includes(id)));
+    // As the server, which puts ways of one name into one item
+    const merged = target.pistes.find((p) => p !== swapped && (p.piste_ids.some((id) => piste_ids.includes(id)) || (known?.name && p.name === known.name)));
     const item: RunPiste = runPiste({
       piste_ids: [...new Set([...(merged?.piste_ids ?? []), ...piste_ids])].toSorted((a, b) => a - b),
       name: known ? known.name : null,
@@ -337,8 +338,37 @@ test("changing into a piste that the run has in part offers no Undo", async () =
   press(t("fix.changePiste"));
   await choosePiste();
   press(t("fix.save"));
-  await saying("Piste changed: Long Run.");
+  await saying(`Piste changed: Long Run. ${t("fix.noUndo")}`);
   expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+});
+
+test("Undo of an addition that a connection of the same name joined keeps the connection", async () => {
+  state = rides({ runs: [run({ pistes: [runPiste({ piste_ids: [7], name: "Long Run", ref: "8" })] })] });
+  show();
+  await loaded();
+  press(ADD_PISTE);
+  await choosePiste();
+  press(t("fix.save"));
+  await saying("Piste added: Long Run.");
+  press(t("fix.undo"));
+  await saying(t("fix.undone"));
+  expect(sent[1]).toEqual(write389("PUT", "runs/100/pistes/8", { piste_ids: [7], revision: "1-1" }));
+});
+
+test("Undone is not said over a run that has not its ways of before", async () => {
+  show();
+  await loaded();
+  press(ADD_PISTE);
+  await choosePiste();
+  press(t("fix.save"));
+  await saying("Piste added: Long Run.");
+  write = (request) => {
+    state = { revision: revised(), runs: state.runs.map((r) => ({ ...r, pistes: [] })) };
+    return Response.json(state, { status: request.method === "PUT" ? 200 : 201 });
+  };
+  press(t("fix.undo"));
+  await saying(t("fix.notUndone"));
+  expect(sent).toHaveLength(2);
 });
 
 test("saving a piste as it was writes nothing, and one that is there already is told", async () => {

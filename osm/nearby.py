@@ -89,7 +89,7 @@ PISTES_NEAR_SQL = f"""
     FROM (SELECT ST_GeomFromEWKT(%(run)s) AS geom) run
     JOIN osm_piste piste ON piste.geom && ST_Expand(
         run.geom,
-        %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_PointN(ST_Points(run.geom), 1)))), 0.1)),
+        %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(run.geom)))), 0.1)),
         %(metres)s / 100000.0
     )
     WHERE piste.piste_type = 'downhill'
@@ -97,8 +97,15 @@ PISTES_NEAR_SQL = f"""
         AND {_PISTE_ON_DAY_SQL}
 """
 
+# Only around the run: a name or number as "1" is on gone ways everywhere
 GONE_PARTS_SQL = f"""
-    SELECT piste.id FROM osm_piste piste
+    SELECT piste.id
+    FROM (SELECT ST_GeomFromEWKT(%(run)s) AS geom) run
+    JOIN osm_piste piste ON piste.geom && ST_Expand(
+        run.geom,
+        %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(run.geom)))), 0.1)),
+        %(metres)s / 100000.0
+    )
     WHERE piste.verified_on < %(cutoff)s::timestamptz
         AND (piste.name = ANY(%(names)s) OR piste.ref = ANY(%(refs)s))
         AND {_PISTE_ON_DAY_SQL}
@@ -144,13 +151,14 @@ def pistes_near(line, start, day, redrawn, on_day=()):
         return dict(cursor.fetchall())
 
 
-def gone_parts(names, refs, day, redrawn):
-    """Ids of the gone ways with one of the names or refs that existed on ``day``, however far they are."""
+def gone_parts(line, start, names, refs, day, redrawn):
+    """Ids of the gone ways with one of the names or refs that existed on ``day``, up to ``NEAR_M`` from the run."""
     params = _day_params(day, (), redrawn)
     if not params["cutoff"]:
         return []
     with connection.cursor() as cursor:
-        cursor.execute(GONE_PARTS_SQL, params | {"names": list(names), "refs": list(refs)})
+        params |= {"run": (line or start).ewkt, "metres": NEAR_M, "names": list(names), "refs": list(refs)}
+        cursor.execute(GONE_PARTS_SQL, params)
         return [row[0] for row in cursor.fetchall()]
 
 

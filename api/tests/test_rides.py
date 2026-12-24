@@ -1,8 +1,10 @@
 """Correcting a day's rides over the API: what is read, what a change writes, and changes at the same moment."""
 
 import json
+import random
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from itertools import count
@@ -22,6 +24,7 @@ from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide,
 from activities.utils import completeness_cache
 from core.models import UserProfile
 from osm import topology
+from osm.nearby import gone_parts
 from osm.models import Aerialway, Node, Piste, Station, Way, WayNode
 
 from .support import make_activity, make_lap
@@ -606,6 +609,11 @@ class PisteWays(Days):
         url = self.url(f"/runs/{(run or self.run).pk}/pistes/{piste.pk}", activity)
         return (client or self.client).put(url, json.dumps(body), content_type="application/json")
 
+    def get_rides(self):
+        response = self.client.get(self.url("/rides"))
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
     def on_run(self, run=None):
         """[(way, seconds after the start of the run)] of the piste rides."""
         run = run or self.run
@@ -690,6 +698,18 @@ class NearbyPistes(PisteTestCase):
         [found] = self.near()
         self.assertEqual(found["piste_ids"], [way.pk for way in ways])
         self.assertEqual(self.add_piste(ways).status_code, 201)
+
+    def test_gone_ways_elsewhere_are_not_looked_at(self):
+        self.gone(self.lift, utc(1, 0))
+        near = self.chain("1", 2)
+        far = [self.way("1", (0.5 + i * 0.01, 0), (0.5 + i * 0.01, 0.01)) for i in range(20)]  # from 48 km
+        for way in (*near, *far):
+            self.gone(way, utc(1, 0, month=12, year=2025))
+        topology.bump()
+        self.run.refresh_from_db()
+        redrawn = (40, 0.6)
+        found = gone_parts(self.run.geom, self.run.start_position, ["1"], [], self.run.start_time.date(), redrawn)
+        self.assertEqual(sorted(found), [way.pk for way in near])
 
     def test_a_piste_drawn_again_is_offered_once(self):
         self.gone(self.lift, utc(1, 0))
@@ -892,6 +912,81 @@ class PisteWrites(PisteTestCase):
         for call in calls:
             self.assert_code(call(self.client), 409, "day_busy")
         self.assertEqual(self.state(), before)
+
+    def test_a_parse_after_a_piste_write_keeps_the_correction(self):
+        self.assertEqual(self.add_piste(self.chain("Down", 2)).status_code, 201)
+        before = self.state()
+        points = [
+            TrackPoint(lat=46.0 + i * 0.0001, lon=7.0, time=utc(14, 23, 30) + timedelta(seconds=10 * i), altitude=1500)
+            for i in range(30)
+        ]
+        track = Track(provider="file", external_id="again", points=points)
+        process_track(self.user, track, activity=self.activity, notify=False, notify_admin=False)
+        self.assertEqual(self.state(), before)
+        # A forced parse replaces the rides; what was corrected stays on record
+        process_track(self.user, track, activity=self.activity, force=True, notify=False, notify_admin=False)
+        self.assertEqual(list(RideCorrection.objects.values_list("kind", flat=True)), ["piste_add"] * 2)
+
+    def test_random_writes_and_their_undo(self):
+        """The inverse writes that the screen sends (``pisteUndo`` in the client) give the ways of before."""
+        downs = {name: self.chain(name, 3, east=east) for east, name in enumerate(("Down", "Other", "Third"))}
+        extra = [
+            self.way("Down", (0, 0.01), (0, 0.012), kind="connection"),
+            self.way("Down", (0, 0.012), (0, 0.0125)),  # under 100 m: not offered
+            self.way("Other", (1, 0.01), (1, 0.012), kind="connection"),
+        ]
+        ways = [way for group in downs.values() for way in group] + extra
+        by_id = {way.pk: way for way in ways}
+        dice = random.Random(389)
+
+        def items():
+            (run,) = [run for run in self.get_rides()["runs"] if run["id"] == self.run.pk]
+            return [item["piste_ids"] for item in run["pistes"]]
+
+        def ridden():
+            return sorted(way for way, _ in self.on_run())
+
+        def item_with(way):
+            return next(item for item in items() if way in item)
+
+        def send(response):
+            self.assertLess(response.status_code, 300, response.content)
+
+        undone = Counter()
+        for step in range(60):
+            if step % 12 == 0:
+                PisteRide.objects.filter(lap=self.run).delete()
+                for way in dice.sample(ways, dice.randint(0, 5)):
+                    PisteRide.objects.create(lap=self.run, piste=way, timestamp=self.run.start_time)
+            had, before = items(), ridden()
+            chosen = dice.choice(list(downs.values()))
+            kind = dice.choice(["add", "swap", "remove"] if had else ["add"])
+            old = dice.choice(had) if had else []
+            if kind == "remove":
+                send(self.remove_piste(by_id[old[0]], run=self.run))
+                send(self.add_piste([by_id[way] for way in old]))
+            else:
+                if kind == "add":
+                    response = self.add_piste(chosen)
+                else:
+                    response = self.swap(by_id[old[0]], chosen)
+                if response.status_code == 422:
+                    self.assertEqual(ridden(), before)
+                    continue
+                send(response)
+                now = item_with(chosen[0].pk)
+                kept = [way for way in now if way in before]
+                if kind == "add" and not kept:
+                    send(self.remove_piste(chosen[0], run=self.run))
+                elif kind == "add":
+                    send(self.swap(chosen[0], [by_id[way] for way in kept]))
+                elif set(kept) <= set(old):
+                    send(self.swap(chosen[0], [by_id[way] for way in old]))
+                else:
+                    continue  # no Undo offered
+            self.assertEqual(ridden(), before, (step, kind))
+            undone[kind] += 1
+        self.assertGreater(min(undone[kind] for kind in ("add", "swap", "remove")), 5, undone)
 
     def test_one_of_two_writes_with_one_revision(self):
         ways, other = self.chain("Down", 2), self.chain("Other", 1, east=0.001)

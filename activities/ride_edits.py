@@ -122,7 +122,11 @@ def nearby_pistes(activity, lap):
         # Other parts of a piste that is gone, further from the run, existed with it
         names = [piste.name for piste in near if piste.name]
         refs = [piste.ref for piste in near if piste.ref]
-        ids |= set(counted.filter(pk__in=gone_parts(names, refs, day, redrawn)).values_list("pk", flat=True))
+        ids |= set(
+            counted.filter(pk__in=gone_parts(lap.geom, lap.start_position, names, refs, day, redrawn)).values_list(
+                "pk", flat=True
+            )
+        )
     whole = _whole_pistes(ids, cutoff)
     keys = {whole.get(piste.pk, piste.pk) for piste in near}
     parts = {part for part, key in whole.items() if key in keys} | {piste.pk for piste in near}

@@ -115,6 +115,41 @@ export function written(action: Action, rides: Rides) {
   return rides.revision !== sent && rides.revision.split("-")[0] === sent.split("-")[0];
 }
 
+/** The ids of all ways ridden on a run, ascending. */
+export const waysOf = (rides: Rides, runId: number) =>
+  (rides.runs.find(({ id }) => id === runId)?.pistes.flatMap((piste) => piste.piste_ids) ?? []).toSorted((a, b) => a - b);
+
+export const sameWays = (a: number[], b: number[]) => a.length === b.length && a.every((id, index) => id === b[index]);
+
+export type PisteAction = Extract<Action, { type: "piste" | "addPiste" | "swapPiste" }>;
+
+/**
+ * The write that gives the run back the ways it had, from the day before `action` and its answer; null when one write
+ * can't. The answer tells what the action did: the server puts ways of the same name, which the picker doesn't offer,
+ * into the same item.
+ */
+export function pisteUndo(action: PisteAction, before: Rides, after: Rides): Action | null {
+  const runId = action.type === "addPiste" ? action.body.run_id : action.runId;
+  const had = before.runs.find(({ id }) => id === runId)?.pistes ?? [];
+  const itemOf = (way: number) => had.find((piste) => piste.piste_ids.includes(way))?.piste_ids ?? [];
+  const { revision } = after;
+  if (action.type === "piste") {
+    return { type: "addPiste", body: { run_id: runId, piste_ids: itemOf(action.pisteId), revision } };
+  }
+  const way = action.body.piste_ids[0]!;
+  const now = after.runs.find(({ id }) => id === runId)?.pistes.find((piste) => piste.piste_ids.includes(way));
+  if (!now) return null;
+  const ways = waysOf(before, runId);
+  const kept = now.piste_ids.filter((id) => ways.includes(id));
+  const swapBack = (to: number[]): Action => ({ type: "swapPiste", runId, pisteId: way, body: { piste_ids: to, revision } });
+  if (action.type === "addPiste") {
+    return kept.length ? swapBack(kept) : { type: "piste", runId, pisteId: way, revision };
+  }
+  const old = itemOf(action.pisteId);
+  // Put together with rides the run had elsewhere, one write can't part them again
+  return kept.every((id) => old.includes(id)) ? swapBack(old) : null;
+}
+
 /** The writes of one day: one at a time, never repeated by itself, and the way back from the last one. */
 export function useFix(dayId: number, timeOf: (instant: string) => string) {
   const client = useQueryClient();
