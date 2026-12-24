@@ -132,6 +132,29 @@ test("light or dark removes the mark, is shown at once and stored; the device fo
   expect(meTheme()).toBe("dark");
 });
 
+const CHOICES = ["light", "dark", "device"] as const;
+const CHANGES = CHOICES.flatMap((from) =>
+  CHOICES.flatMap((to) =>
+    [false, true].flatMap((dark) => (["light", "dark"] as const).map((account) => ({ from, to, dark, account }))),
+  ),
+);
+
+test.each(CHANGES)(
+  "from $from to $to, the device dark: $dark, with $account on the account: the page follows the choice at once",
+  async ({ from, to, dark, account }) => {
+    device.set(dark);
+    render(draw(app));
+    act(() => chooseTheme(client, from));
+    await settle();
+    // As another device leaves it
+    act(() => void client.setQueryData(["me"], { id: 1, theme: account }));
+    await settle();
+    act(() => chooseTheme(client, to));
+    await settle();
+    expect(seen()).toBe(to === "device" ? (dark ? "dark" : "light") : to);
+  },
+);
+
 test("choices one after the other are sent in order, and one overtaken before it left isn't sent", async () => {
   let release!: () => void;
   write = () => new Promise((resolve) => (release = () => resolve(Response.json({}))));

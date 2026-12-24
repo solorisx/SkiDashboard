@@ -13,11 +13,18 @@ export const MARK = "slopelog-theme-device";
 
 const device = () => window.matchMedia?.("(prefers-color-scheme: dark)");
 
-/** Calls back when the device switches. */
+/**
+ * Calls back when the device switches, or the mark does: the theme in use can change with nothing else. `storage` is what
+ * another tab's change sends, and this page sends it for its own (sendTheme.ts).
+ */
 export function subscribe(listener: () => void) {
   const query = device();
   query?.addEventListener("change", listener);
-  return () => query?.removeEventListener("change", listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    query?.removeEventListener("change", listener);
+    window.removeEventListener("storage", listener);
+  };
 }
 
 /** The device's theme where it is followed. */

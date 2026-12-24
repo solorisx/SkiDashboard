@@ -69,6 +69,7 @@ export function chooseTheme(client: QueryClient, choice: Theme | "device") {
   } catch {
     // Without storage there is no mark, and "device" isn't offered
   }
+  window.dispatchEvent(new Event("storage"));
   send(client, choice === "device" ? followedTheme()! : choice);
 }
 
