@@ -78,11 +78,13 @@ def _token_fields(response):
     raise Fault("Strava's token response is not usable")
 
 
-def refresh_strava_token(user, token, app):
+def refresh_strava_token(user, token, app, timeout=None):
     """
     Refreshes the Strava access token using the refresh token.
+
+    ``timeout`` is for a caller that has less time than ``TOKEN_REFRESH_TIMEOUT`` allows.
     """
-    client = _client(requests_session=_TokenRefreshSession())
+    client = _client(requests_session=_TimeoutSession(timeout) if timeout else _TokenRefreshSession())
     try:
         refresh_response = client.refresh_access_token(
             client_id=app.client_id, client_secret=app.secret, refresh_token=token.token_secret
