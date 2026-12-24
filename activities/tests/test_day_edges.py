@@ -192,6 +192,11 @@ class GuessRuleTests(EdgeTestCase):
 
                 self.assertEqual(self.first_run(), [expected])
 
+        # Stored in one day's import, the one a few seconds earlier: the nearer one
+        self.stored(older, 10)
+        Aerialway.objects.filter(pk=newer.pk).update(created_on=START - timedelta(days=10) + timedelta(seconds=5))
+        self.assertEqual(self.first_run(), ["newer"])
+
     def test_twins_have_about_the_same_length_and_lower_end(self):
         self.lift("nearer", bottom=(10, 0), top=(10, 1000))
         # Lengths 4 and 6 % apart, lower ends 90 and 110 m apart
