@@ -46,6 +46,7 @@ let reads = 0;
 // Somebody signs in after the script has looked `answer.looks` times
 globalThis.document = {
   documentElement,
+  body: { style: {} },
   get cookie() { return (reads += 1) > answer.looks ? "csrftoken=two" : cookie; },
 };
 globalThis.location = { pathname: "/home/", search: "?a=1", replace: (address) => page.went.push(address) };

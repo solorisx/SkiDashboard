@@ -24,9 +24,10 @@
                 function failed() {
                     if (over) return;
                     over = true;
-                    root.innerHTML = '<head><title>Slopelog</title></head><body style="margin: 2rem 1rem; text-align: center; font: 1.125rem/1.5 system-ui, sans-serif">' +
-                        '<p id="text">You signed out here, but Slopelog didn\'t answer.</p>' +
-                        '<button aria-describedby="text" style="min-height: 2.75rem; padding: 0 1.5rem; font: inherit">Try again</button></body>';
+                    root.innerHTML = '<p id="text">You signed out here, but Slopelog didn\'t answer.</p>' +
+                        '<button aria-describedby="text" style="min-height: 2.75rem; padding: 0 1.5rem; font: inherit">Try again</button>';
+                    document.title = 'Slopelog';
+                    document.body.style.cssText = 'margin: 2rem 1rem; text-align: center; font: 1.125rem/1.5 system-ui, sans-serif';
                     root.style.colorScheme = 'light dark';
                     root.style.display = '';
                     var button = root.querySelector('button');
