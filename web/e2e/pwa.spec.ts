@@ -309,11 +309,14 @@ ownSession("brought back by the browser as it was, the page shows nothing before
 async function chooseFiles(page: Page) {
   await page.route("**/api/v1/imports/files", () => {});
   await page.goto("/app/import");
+  // "Sending…" shows before the upload is out: the tests mean the state in which it is
+  const upload = page.waitForRequest("**/api/v1/imports/files");
   await page.locator('input[type="file"]').setInputFiles(
     ["a.gpx", "b.gpx"].map((name) => ({ name, mimeType: "application/gpx+xml", buffer: Buffer.from("<gpx/>") })),
   );
   await expect(page.getByText("Sending…")).toBeVisible();
   await expect(page.getByText("Waiting")).toBeVisible();
+  await upload;
 }
 
 const MARK = "slopelog-signing-out";
