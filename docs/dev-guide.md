@@ -65,7 +65,7 @@ React and TypeScript client on `/api/v1/`, served at `/app/` ([ADR-0012](adr/001
 python3 manage.py shell -c "from django.contrib.auth.models import User; print(list(User.objects.values_list('id', 'email')))"
 ```
 
-For browser tests and screenshots, `seed_demo_account` puts a synthetic user (`demo@slopelog.invalid`, seasons 2024/25 and 2025/26) and a fictional resort into an empty database. It refuses on a cloud deployment and in a database that already has ski areas. Its last output line is the user id for `NEW_CLIENT_USER_IDS`; a second run changes nothing. To sign in, set `DEMO_PASSWORD` (without it, a new account has no password).
+For browser tests and screenshots, `seed_demo_account` puts a synthetic user (`demo@slopelog.invalid`, seasons 2024/25 and 2025/26) and a fictional resort into an empty database. It refuses on a cloud deployment and in a database that already has ski areas. A second account without days (`theme@slopelog.invalid`) is for the test that changes settings. Its last output line is both user ids, for `NEW_CLIENT_USER_IDS`; a second run changes nothing. To sign in, set `DEMO_PASSWORD` (without it, a new account has no password).
 
 ```bash
 createdb skidashboard_demo
