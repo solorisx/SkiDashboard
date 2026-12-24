@@ -119,3 +119,28 @@ test("the address of the areas opens the list, and its tab is there", async () =
   expect(await screen.findByRole("heading", { level: 1, name: t("areas.title") })).toBeDefined();
   expect(screen.getByRole("link", { name: t("nav.areas") }).getAttribute("aria-current")).toBe("page");
 });
+
+test("without an answer there is still the navigation, and it leads on", async () => {
+  vi.stubGlobal("fetch", async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: ["/areas"] })} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("alert", undefined, { timeout: 5000 })).toBeDefined();
+  expect(screen.getByRole("navigation", { name: t("nav.title") })).toBeDefined();
+}, 10_000);
+
+test("an account off the list gets no navigation", async () => {
+  show(404, { error: { code: "not_found", message: "Not found", fields: [] } });
+  expect(await screen.findByRole("heading", { name: t("app.unavailable") })).toBeDefined();
+  expect(screen.queryByRole("navigation")).toBeNull();
+});
+
+test("keeps the theme for the worker's built-in page", async () => {
+  show(200, me);
+  await screen.findByRole("heading", { name: t("days.title") });
+  expect(localStorage.getItem("slopelog-theme")).toBe("dark");
+});
