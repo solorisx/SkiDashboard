@@ -2,10 +2,11 @@ import logging
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.db.models import Count, Min
+from django.db.models import Count, Min, Q
 
 from activities.models import LiftRide, PisteRide
 from activities.utils import completeness_cache
+from osm import history
 from osm.models import Aerialway, SkiArea, LiftFilterConfig, Piste
 
 logger = logging.getLogger(__name__)
@@ -62,11 +63,28 @@ def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None, rais
         return Aerialway.objects.none()
 
 
-def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback=True, raise_errors=False):
+def _without_gone(lines, keep_gone=None):
+    """The lifts or pistes without those that are gone from OSM, apart from the ids in ``keep_gone``.
+
+    ``keep_gone`` are those ridden where the result is used: a percentage must not fall because a ridden one is gone.
+    """
+    limit = history.cutoff()
+    if limit is None:
+        return lines
+    gone = Q(verified_on__lt=limit)
+    if keep_gone is not None:
+        gone &= ~Q(pk__in=keep_gone)
+    return lines.exclude(gone)
+
+
+def get_available_lifts_in_ski_area(
+    ski_area, user=None, include_ridden_fallback=True, raise_errors=False, keep_gone=None
+):
     """Get all available lifts in a ski area, respecting user exclusions.
 
     With ``include_ridden_fallback``, an area without mapped lifts counts the lifts any user has ridden there.
     A failed lookup returns no lifts; with ``raise_errors`` it raises, so it can be told apart from an unmapped area.
+    Lifts that are gone from OSM are left out, apart from those in ``keep_gone``.
     """
     try:
         lifts = Aerialway.objects.none()
@@ -146,7 +164,7 @@ def get_available_lifts_in_ski_area(ski_area, user=None, include_ridden_fallback
                     f"Found {lifts.count()} lifts from actual ride data for ski area {ski_area.id} (after filtering)"
                 )
 
-        return lifts
+        return _without_gone(lifts, keep_gone)
     except SoftTimeLimitExceeded:
         raise
     except Exception as e:
@@ -332,7 +350,8 @@ def calculate_activity_completeness(activity):
         return cached_result
 
     # Get all available lifts in the ski area (with user exclusions)
-    available_lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user)
+    ridden_today = LiftRide.objects.filter(lap__activity=activity).values("aerialway")
+    available_lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user, keep_gone=ridden_today)
     available_lift_ids = set(available_lifts.values_list("id", flat=True))
     total_available = len(available_lift_ids)
 
@@ -395,10 +414,10 @@ def calculate_batch_activity_completeness(activities, user):
         if activity.ski_area:
             activities_by_ski_area[activity.ski_area.id].append(activity)
 
-    # Pre-calculate available lifts for each unique ski area
+    # Pre-calculate available lifts for each unique ski area: (living, gone ones the user has ridden there)
     ski_area_lifts_cache = {}
     for ski_area_id in activities_by_ski_area.keys():
-        cache_key = completeness_cache.key("ski_area_lifts", user.id, ski_area_id)
+        cache_key = completeness_cache.key("ski_area_lift_sets", user.id, ski_area_id)
         cached_lifts = cache.get(cache_key)
 
         if cached_lifts is not None:
@@ -406,11 +425,15 @@ def calculate_batch_activity_completeness(activities, user):
         else:
             # Get ski area and calculate lifts
             ski_area = activities_by_ski_area[ski_area_id][0].ski_area
-            available_lifts = get_available_lifts_in_ski_area(ski_area, user=user)
-            available_lift_ids = set(available_lifts.values_list("id", flat=True))
-            ski_area_lifts_cache[ski_area_id] = available_lift_ids
+            ridden = LiftRide.objects.filter(lap__activity__user=user, lap__activity__ski_area=ski_area)
+            available_lifts = get_available_lifts_in_ski_area(ski_area, user=user, keep_gone=ridden.values("aerialway"))
+            limit = history.cutoff()
+            living, gone = set(), set()
+            for lift_id, verified_on in available_lifts.values_list("id", "verified_on"):
+                (gone if limit and verified_on and verified_on < limit else living).add(lift_id)
+            ski_area_lifts_cache[ski_area_id] = living, gone
             # Cache for 30 minutes
-            cache.set(cache_key, available_lift_ids, 1800)
+            cache.set(cache_key, ski_area_lifts_cache[ski_area_id], 1800)
 
     # Get all lift rides for all activities in batch
     activity_ids = [a.id for a in activities]
@@ -457,7 +480,9 @@ def calculate_batch_activity_completeness(activities, user):
 
         try:
             # Get pre-calculated data
-            available_lift_ids = ski_area_lifts_cache.get(activity.ski_area.id, set())
+            living, gone = ski_area_lifts_cache.get(activity.ski_area.id, (set(), set()))
+            # A gone lift belongs to the total of the days on which it was ridden
+            available_lift_ids = living | (gone & activity_lifts.get(activity.id, set()))
             activity_lift_ids = activity_lifts.get(activity.id, set()) & available_lift_ids
             previous_lift_ids = {
                 lift_id
@@ -546,13 +571,14 @@ def get_lift_statistics(user, ski_area=None):
 # ============================================================================
 
 
-def get_available_pistes_in_ski_area(ski_area, user=None):
+def get_available_pistes_in_ski_area(ski_area, user=None, keep_gone=None):
     """
     Get all available downhill, line-based pistes in a ski area.
 
     Args:
         ski_area: SkiArea object
         user: User object (currently unused, reserved for future filtering)
+        keep_gone: ids of the pistes to include although they are gone from OSM; other gone ones are left out
 
     Returns:
         QuerySet of Piste objects (downhill, line-based only, with cached length)
@@ -562,7 +588,7 @@ def get_available_pistes_in_ski_area(ski_area, user=None):
     cached_piste_ids = cache.get(cache_key)
     if cached_piste_ids:
         logger.debug(f"Using cached available pistes for ski area {ski_area.id}")
-        return Piste.objects.filter(id__in=cached_piste_ids)
+        return _without_gone(Piste.objects.filter(id__in=cached_piste_ids), keep_gone)
 
     try:
         pistes = Piste.objects.none()
@@ -643,7 +669,8 @@ def get_available_pistes_in_ski_area(ski_area, user=None):
         # Cache the result for 30 minutes
         cache.set(cache_key, line_piste_ids, 1800)
 
-        return Piste.objects.filter(id__in=line_piste_ids)
+        # The cache holds all of them: what is gone can change with an import
+        return _without_gone(Piste.objects.filter(id__in=line_piste_ids), keep_gone)
 
     except SoftTimeLimitExceeded:
         raise
@@ -789,7 +816,9 @@ def calculate_activity_piste_completeness(activity):
     activity_piste_ids = set(PisteRide.objects.filter(lap__activity=activity).values_list("piste", flat=True))
 
     # Total, distances and counts all come from this one set of available, line-based pistes
-    available_pistes = list(get_available_pistes_in_ski_area(activity.ski_area, user=activity.user))
+    available_pistes = list(
+        get_available_pistes_in_ski_area(activity.ski_area, user=activity.user, keep_gone=list(activity_piste_ids))
+    )
     total_distance_available = sum(p.length for p in available_pistes if p.length)
     activity_pistes = [p for p in available_pistes if p.id in activity_piste_ids]
     distance_skied_today = sum(p.length for p in activity_pistes if p.length)

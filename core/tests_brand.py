@@ -110,7 +110,7 @@ class MarkOnPagesTests(TestCase):
         return re.search(rf"<{tag}\b.*?</{tag}>", html, re.S).group(0)
 
     def test_public_header(self):
-        for url in ("/", "/accounts/login/", "/accounts/signup/"):
+        for url in ("/", "/terms/"):
             with self.subTest(url=url):
                 header = self.part(self.page(url), "header")
                 self.assertEqual(

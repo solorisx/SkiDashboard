@@ -14,9 +14,11 @@ from django.core.cache import caches
 from django.core.cache.backends.db import DatabaseCache
 from django.db import OperationalError, connection, transaction
 
+from osm import history
+
 from .badges import assign_badges, schedule_badge_refresh
 from .corrections import record, snapshot
-from .days import _whole_pistes
+from .days import _day_piste_rides, _whole_pistes
 from .models import Activity, Lap, LiftRide, PisteRide, RideCorrection
 from .utils import completeness_cache
 from .utils.seasons import activity_timezone
@@ -63,7 +65,14 @@ def piste_rides_of(lap, piste_id):
     rides = list(PisteRide.objects.filter(lap=lap).select_related("lap", "piste__way").order_by("timestamp", "id"))
     # As on the Day page: an unnamed piste is its own
     named = {ride.piste_id for ride in rides if (ride.piste.name or "").strip() or (ride.piste.ref or "").strip()}
-    whole = _whole_pistes(named | {piste_id}) if named else {}
+    cutoff = history.cutoff()
+    if cutoff:
+        # From the same ways as there: gone ones join only if the user rode them, on this day or another
+        mine = PisteRide.objects.filter(lap__activity__user=lap.activity.user_id)
+        _, named = _day_piste_rides(mine, [lap.activity_id], cutoff)
+    elif named:
+        named.add(piste_id)
+    whole = _whole_pistes(named, cutoff) if named else {}
     wanted = whole.get(piste_id, piste_id)
     return [ride for ride in rides if whole.get(ride.piste_id, ride.piste_id) == wanted]
 

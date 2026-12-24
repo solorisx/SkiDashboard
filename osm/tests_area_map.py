@@ -144,7 +144,7 @@ class Membership(ResortTestCase):
     def test_members_of_many_areas_in_two_queries(self):
         far = SkiArea.objects.get(name="Fictive Far")
         with self.assertNumQueries(2):
-            found = area_map.members([self.area.pk, far.pk])
+            found = area_map.members([self.area.pk, far.pk], cutoff=None)  # already read
         self.assertEqual(list(found.lifts[far.pk].values()), ["chair_lift"])
         self.assertEqual(len(found.lifts[self.area.pk]), 5)
         self.assertEqual(list(found.pistes[far.pk].values()), [True])
@@ -301,7 +301,7 @@ class WholePistes(TestCase):
         shared.save()
         other = self.piste(east, 1100, 1300)
         with self.assertNumQueries(1):
-            found = area_map.whole_pistes([west.pk, east.pk, 0])
+            found = area_map.whole_pistes([west.pk, east.pk, 0], cutoff=None)  # already read
         self.assertEqual(found[0], {})
         self.assertEqual(found[west.pk], {first.pk: first.pk, shared.pk: first.pk})
         self.assertEqual(found[east.pk], {shared.pk: shared.pk, other.pk: shared.pk})
