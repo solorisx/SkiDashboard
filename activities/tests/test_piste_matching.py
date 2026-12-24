@@ -441,6 +441,10 @@ class PisteBesideTests(PisteCase):
         self.piste("Below", (35, 400), (35, -300))
         self.assertEqual(self.ride((35, 1000), (35, -300)), ["Below", "Long"])
 
+    def test_a_piste_takes_no_place_if_it_does_not_fit_itself(self):
+        # Beside both, 30 m from Blue 1 and 45 m from Red 2: neither is within 25 m of the run
+        self.assertEqual(self.two((-30, 1000), (-30, 0), x=15), ["Blue 1", "Red 2"])
+
     def test_the_other_is_at_least_half_as_long(self):
         for length, expected in ((90, ["Long", "Short"]), (110, ["Short"])):
             with self.subTest(length=length):
