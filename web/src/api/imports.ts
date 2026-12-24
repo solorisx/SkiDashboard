@@ -67,3 +67,10 @@ export async function removeFile(id: number) {
     if (!(error instanceof ApiError && error.status === 404)) throw error;
   }
 }
+
+/** Drops the bulk files that still wait for their import, and says how many. Days stay. */
+export async function cancelWaiting() {
+  const { data } = await api.POST("/api/v1/imports/cancel");
+  if (!data) throw new Error("Empty response");
+  return data.cancelled;
+}

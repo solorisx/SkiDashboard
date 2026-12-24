@@ -5,6 +5,7 @@ from typing import Literal
 from django.middleware.csrf import get_token
 from ninja import Schema
 
+from activities.reprocess_campaign import read_again
 from core.models import UserProfile
 from core.premium import get_current_season_label
 
@@ -24,6 +25,7 @@ class MeOut(Schema):
     time_zone: str
     current_season: str  # YYYY-YYYY, by the profile's season start
     flags: Flags
+    read_again: bool  # tell the user once that older days were read again
 
 
 def _display_name(user):
@@ -44,4 +46,5 @@ def me(request):
         "time_zone": profile.timezone,
         "current_season": get_current_season_label(user),
         "flags": {"beta_tester": profile.beta_tester},
+        "read_again": read_again(user),
     }

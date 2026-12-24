@@ -232,6 +232,19 @@
         "title": "BadgeOut",
         "type": "object"
       },
+      "CancelOut": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "title": "CancelOut",
+        "type": "object"
+      },
       "ClientErrorIn": {
         "additionalProperties": false,
         "properties": {
@@ -1113,6 +1126,47 @@
         "title": "Input",
         "type": "object"
       },
+      "KnownIn": {
+        "properties": {
+          "strava_activities": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "title": "Strava Activities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strava_activities"
+        ],
+        "title": "KnownIn",
+        "type": "object"
+      },
+      "KnownOut": {
+        "properties": {
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "imported": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Imported",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imported",
+          "deleted"
+        ],
+        "title": "KnownOut",
+        "type": "object"
+      },
       "LiftCollection": {
         "properties": {
           "features": {
@@ -1373,6 +1427,10 @@
             "title": "Id",
             "type": "integer"
           },
+          "read_again": {
+            "title": "Read Again",
+            "type": "boolean"
+          },
           "theme": {
             "enum": [
               "light",
@@ -1392,7 +1450,8 @@
           "theme",
           "time_zone",
           "current_season",
-          "flags"
+          "flags",
+          "read_again"
         ],
         "title": "MeOut",
         "type": "object"
@@ -2805,7 +2864,9 @@
             "enum": [
               "queued",
               "duplicate",
-              "rejected"
+              "rejected",
+              "deleted",
+              "busy"
             ],
             "title": "Result",
             "type": "string"
@@ -4279,6 +4340,112 @@
       }
     },
     "/api/v1/days/{day_id}": {
+      "delete": {
+        "description": "Delete the user's day; no sync imports it again. Also a day of a season outside the plan. 409 ``day_busy``.",
+        "operationId": "remove_day",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "day_id",
+            "required": true,
+            "schema": {
+              "title": "Day Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Remove Day"
+      },
       "get": {
         "operationId": "get_day",
         "parameters": [
@@ -6036,9 +6203,104 @@
         "summary": "Imports"
       }
     },
+    "/api/v1/imports/cancel": {
+      "post": {
+        "description": "Drop the bulk files that still wait for their import. Days stay.",
+        "operationId": "cancel_imports",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Cancel Imports"
+      }
+    },
     "/api/v1/imports/files": {
       "post": {
-        "description": "Store one file and queue its import. A request is limited to 2.5 MiB: send a large file gzipped.",
+        "description": "Store one file and queue its import. A request is limited to 2.5 MiB: send a large file gzipped.\n\n``bulk``: the file waits for its turn, with what the export says about it. Only while the bulk import is on.",
         "operationId": "send_file",
         "parameters": [],
         "requestBody": {
@@ -6046,16 +6308,54 @@
             "multipart/form-data": {
               "schema": {
                 "properties": {
+                  "bulk": {
+                    "default": false,
+                    "title": "Bulk",
+                    "type": "boolean"
+                  },
                   "file": {
                     "format": "binary",
                     "title": "File",
                     "type": "string"
+                  },
+                  "sport_type": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Sport Type"
+                  },
+                  "strava_activity": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Strava Activity"
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Title"
                   }
                 },
                 "required": [
                   "file"
                 ],
-                "title": "FileParams",
+                "title": "MultiPartBodyParams",
                 "type": "object"
               }
             }
@@ -6150,6 +6450,111 @@
           }
         ],
         "summary": "Send File"
+      }
+    },
+    "/api/v1/imports/known": {
+      "post": {
+        "description": "Which of these Strava activities are already imported, and which the user deleted.",
+        "operationId": "known_activities",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnownIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnownOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Known Activities"
       }
     },
     "/api/v1/imports/{upload_id}": {

@@ -10,6 +10,7 @@ import {
   strava as stravaAnswer,
   stravaSync,
 } from "../src/import/fixtures";
+import { strava as stravaExport } from "../src/import/zipFixture";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
@@ -900,6 +901,80 @@ for (const width of [320, 360]) {
       }
     }
     await page.screenshot({ path: `e2e-results/screens/deleted-days-${width}-large-text.png`, fullPage: true });
+  });
+}
+
+// The day is mocked, so that nothing of the seeded account is ever deleted
+const gone = async (page: Page, strava = true) => {
+  await mockDay(page, { ...busy(16), strava_url: strava ? "https://www.strava.com/activities/1" : null });
+  await page.route("**/api/v1/days/1", async (route) =>
+    route.request().method() === "DELETE" ? route.fulfill({ status: 204 }) : route.fallback(),
+  );
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, delete a day`, () => {
+    test.use({ theme });
+    test("delete a day: asked first, by keyboard, then the days", async ({ page, checkScreen }) => {
+      await gone(page);
+      await page.goto("/app/days/1");
+      const open = page.getByRole("button", { name: "Delete this day" });
+      await expect(page.getByRole("link", { name: "Save as picture" })).toBeVisible();
+      await open.press("Enter");
+      await expect(page.getByRole("button", { name: "Keep it" })).toBeFocused();
+      await expect(page.getByText("It stays on Strava")).toBeVisible();
+      await checkScreen("day-delete");
+      await page.keyboard.press("Escape");
+      await expect(open).toBeFocused();
+      await open.press("Enter");
+      await page.getByRole("button", { name: "Delete day" }).press("Enter");
+      await expect(page).toHaveURL(/\/app\/$/);
+      await expect(page.getByText("Day deleted")).toBeVisible();
+      await checkScreen("day-deleted");
+    });
+  });
+}
+
+test("delete a day: without a signal the question stays, and the picture says why not", async ({ page, context }, info) => {
+  await gone(page, false);
+  // A mocked route answers also offline, so the deletion is made to fail as it does there
+  await page.route("**/api/v1/days/1", (route) =>
+    route.request().method() === "DELETE" ? route.abort("internetdisconnected") : route.fallback(),
+  );
+  await page.goto("/app/days/1");
+  await page.getByRole("button", { name: "Delete this day" }).click();
+  await expect(page.getByText("Any file you added for it is deleted too.")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Delete day" }).click();
+  await expect(page.getByRole("alert")).toContainText("Couldn't be deleted. Try again.");
+  await page.getByRole("link", { name: "Save as picture" }).click();
+  await expect(page.getByText("The picture needs a signal.")).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/days\/1$/);
+  await page.screenshot({ path: `e2e-results/screens/day-delete-offline-${info.project.name}.png`, fullPage: true });
+});
+
+// The real server makes the picture
+test("a day is saved as a picture", async ({ page }) => {
+  await page.goto("/app/");
+  await page.locator('main li a[href^="/app/days/"]').first().click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Save as picture" }).click();
+  expect((await download).suggestedFilename()).toMatch(/_share\.png$/);
+});
+
+for (const width of [320, 360]) {
+  test(`delete a day: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await gone(page);
+    await page.goto("/app/days/1");
+    await page.getByRole("button", { name: "Delete this day" }).click();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    for (const target of await page.locator("footer section button, footer a[href$='share-image/']").all()) {
+      expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    }
+    await page.locator("footer").screenshot({ path: `e2e-results/screens/day-delete-${width}-large-text.png` });
   });
 }
 
@@ -3350,6 +3425,90 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+/** The bulk import on: what the server knows is nothing, and the file number `held` doesn't come back until released. */
+async function mockExport(page: Page, held = 0) {
+  const { held: answered, release } = gate();
+  let sentFiles = 0;
+  // A clock that runs: the queue leaves a gap between files, which never passes while the time stands still
+  await page.clock.install({ time: new Date("2026-03-20T12:00:00Z") });
+  await page.route(IMPORTS, (route) => route.fulfill({ json: { ...imports([]), bulk: true } }));
+  await page.route("**/api/v1/imports/known", (route) => route.fulfill({ json: { imported: [], deleted: [] } }));
+  await page.route(SEND, async (route) => {
+    const id = ++sentFiles;
+    if (id === held) await answered;
+    await route.fulfill({
+      json: id === 2 ? sentAnswer({ result: "rejected", reason: "no_track", id: null }) : sentAnswer({ id }),
+    });
+  });
+  return { release, count: () => sentFiles };
+}
+
+const pickExport = (page: Page, days: number) =>
+  page.locator("input[type=file]:not([webkitdirectory])").setInputFiles({
+    name: "export.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(stravaExport({ days })),
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, import of an export`, () => {
+    test.use({ theme });
+    test.slow();
+
+    test("import-export-preview", async ({ page, checkScreen }, info) => {
+      await mockExport(page);
+      await page.goto("/app/import");
+      await expect(page.getByText("GPX, FIT or a Strava export (ZIP)")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Choose a folder" })).toBeVisible({ visible: info.project.name === "desktop" });
+      await pickExport(page, 214);
+      await expect(page.getByRole("heading", { name: "214 ski days found" })).toBeVisible();
+      await page.getByText("Count other types as skiing").click();
+      await page.getByText("How to get your Strava export").click();
+      await checkImport(page, checkScreen, "import-export-preview", info.project.name === "phone");
+    });
+
+    test("import-shared-and-export", async ({ page, checkScreen }, info) => {
+      await mockExport(page);
+      await page.goto("/app/import");
+      await expect(page.getByText("GPX, FIT or a Strava export (ZIP)")).toBeVisible();
+      // As the worker leaves what another app shares (core/templates/pwa/app-sw.js)
+      await page.evaluate(async () => {
+        const { id } = await (await fetch("/api/v1/me")).json();
+        const cache = await caches.open("slopelog-share");
+        for (const name of ["morning.gpx", "afternoon.gpx"]) {
+          const headers = { "X-Name": name, "X-Owner": String(id), "X-Time": String(Date.parse("2026-03-20T11:00:00Z")) };
+          await cache.put(`/app/shared/${name}`, new Response("<gpx/>", { headers }));
+        }
+      });
+      await page.goto("/app/import?shared=1");
+      await expect(page.locator("[data-shared] li")).toHaveText(["morning.gpx", "afternoon.gpx"]);
+      await pickExport(page, 214);
+      await expect(page.getByRole("heading", { name: "214 ski days found" })).toBeVisible();
+      await checkImport(page, checkScreen, "import-shared-and-export", info.project.name === "phone");
+    });
+
+    test("import-export-running", async ({ page, checkScreen }, info) => {
+      const { release } = await mockExport(page, 12);
+      await page.goto("/app/import");
+      await pickExport(page, 40);
+      await page.getByRole("button", { name: "Start import" }).click();
+      await expect(page.getByText("11 of 40 sent").first()).toBeVisible();
+      await checkImport(page, checkScreen, "import-export-running", info.project.name === "phone");
+      release();
+    });
+
+    test("import-export-result", async ({ page, checkScreen }, info) => {
+      const { count } = await mockExport(page);
+      await page.goto("/app/import");
+      await pickExport(page, 8);
+      await page.getByRole("button", { name: "Start import" }).click();
+      await expect(page.getByRole("heading", { name: "Sending finished." })).toBeFocused();
+      expect(count()).toBe(8);
+      await checkImport(page, checkScreen, "import-export-result", info.project.name === "phone");
+    });
+  });
+}
+
 // Strava's answers are made up here, and no test follows a link to Strava
 const STRAVA = "**/api/v1/strava";
 const stravaStates = {
@@ -3688,3 +3847,35 @@ test("this season: at 200 % text nothing scrolls sideways, and a failure leaves 
   await expect(page.getByRole("alert")).toContainText("The season can't be shown.");
   await expect(page.locator("main li").first()).toBeVisible();
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, days read again`, () => {
+    test.use({ theme });
+
+    test("read-again: told above the list until closed, also after a reload", async ({ page, checkScreen }, info) => {
+      await page.route("**/api/v1/me", async (route) => {
+        const response = await route.fetch().catch(() => {
+          throw new Error("could not fetch /api/v1/me");
+        });
+        await route.fulfill({ response, json: { ...(await response.json()), theme, read_again: true } });
+      });
+      await page.goto("/app/");
+      const close = page.getByRole("button", { name: "Close" });
+      await expect(close).toBeVisible();
+      await expect(page.locator("main li").first()).toBeVisible();
+      const { width, height } = (await close.boundingBox())!;
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+      await checkScreen("read-again");
+      if (info.project.name === "phone") {
+        await page.setViewportSize({ width: 320, height: 640 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen("read-again-320-large");
+      }
+      await close.click();
+      await page.reload();
+      await expect(page.locator("main li").first()).toBeVisible();
+      await expect(page.locator("[data-read-again]")).toHaveCount(0);
+    });
+  });
+}
