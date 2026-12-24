@@ -5,7 +5,6 @@ from django.views import View
 from django.http import JsonResponse
 from django.core.paginator import Paginator
 from django.core.serializers import serialize
-from django.db import transaction
 from django.contrib.gis.geos import LineString, Point
 from django.db.models import F
 from django.db.models.functions import Round
@@ -41,7 +40,7 @@ from core.premium import get_current_season_label, is_premium_user, is_valid_sea
 from core.ratelimit import hit, refund, wait_text
 
 from ..models import Activity
-from ..sources import ignore_strava_ids, lock_user_imports
+from ..delete_day import delete_day
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import get_seasons, parse_season_string
 
@@ -576,18 +575,8 @@ class ActivityAPI(LoginRequiredMixin, View):
 
     def delete(self, request, activity_id):
         """Handle DELETE requests to delete an activity."""
-        with transaction.atomic():
-            # Under the import lock, so an import cannot slip in between recording the ids and deleting
-            lock_user_imports(request.user.id)
-            # Locked before its rides are deleted, as a ride edit does, so the two cannot deadlock
-            activity = get_object_or_404(Activity.objects.select_for_update(), id=activity_id, user=request.user)
-            skiarea_id = activity.ski_area.id if activity.ski_area else None
-            ignore_strava_ids(activity)
-            activity.delete()
-        from activities.tasks import recalculate_completeness_task
-
-        recalculate_completeness_task.delay(user_id=request.user.id, skiarea_id=skiarea_id)
-        logging.getLogger(__name__).info(f"Activity deleted (ID: {activity_id}) by user {request.user.id}")
+        if not delete_day(request.user, activity_id):
+            raise Http404
         return HttpResponse(status=204)
 
 

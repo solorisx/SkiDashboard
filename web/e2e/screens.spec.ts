@@ -759,6 +759,80 @@ for (const width of [320, 360]) {
   });
 }
 
+// The day is mocked, so that nothing of the seeded account is ever deleted
+const gone = async (page: Page, strava = true) => {
+  await mockDay(page, { ...busy(16), strava_url: strava ? "https://www.strava.com/activities/1" : null });
+  await page.route("**/api/v1/days/1", async (route) =>
+    route.request().method() === "DELETE" ? route.fulfill({ status: 204 }) : route.fallback(),
+  );
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, delete a day`, () => {
+    test.use({ theme });
+    test("delete a day: asked first, by keyboard, then the days", async ({ page, checkScreen }) => {
+      await gone(page);
+      await page.goto("/app/days/1");
+      const open = page.getByRole("button", { name: "Delete this day" });
+      await expect(page.getByRole("link", { name: "Save as picture" })).toBeVisible();
+      await open.press("Enter");
+      await expect(page.getByRole("button", { name: "Keep it" })).toBeFocused();
+      await expect(page.getByText("It stays on Strava")).toBeVisible();
+      await checkScreen("day-delete");
+      await page.keyboard.press("Escape");
+      await expect(open).toBeFocused();
+      await open.press("Enter");
+      await page.getByRole("button", { name: "Delete day" }).press("Enter");
+      await expect(page).toHaveURL(/\/app\/$/);
+      await expect(page.getByText("Day deleted")).toBeVisible();
+      await checkScreen("day-deleted");
+    });
+  });
+}
+
+test("delete a day: without a signal the question stays, and the picture says why not", async ({ page, context }, info) => {
+  await gone(page, false);
+  // A mocked route answers also offline, so the deletion is made to fail as it does there
+  await page.route("**/api/v1/days/1", (route) =>
+    route.request().method() === "DELETE" ? route.abort("internetdisconnected") : route.fallback(),
+  );
+  await page.goto("/app/days/1");
+  await page.getByRole("button", { name: "Delete this day" }).click();
+  await expect(page.getByText("A file you added it from is deleted too.")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Delete day" }).click();
+  await expect(page.getByRole("alert")).toContainText("Couldn't be deleted. Try again.");
+  await page.getByRole("link", { name: "Save as picture" }).click();
+  await expect(page.getByText("The picture needs a signal.")).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/days\/1$/);
+  await page.screenshot({ path: `e2e-results/screens/day-delete-offline-${info.project.name}.png`, fullPage: true });
+});
+
+// The real server makes the picture
+test("a day is saved as a picture", async ({ page }) => {
+  await page.goto("/app/");
+  await page.locator('main li a[href^="/app/days/"]').first().click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Save as picture" }).click();
+  expect((await download).suggestedFilename()).toMatch(/_share\.png$/);
+});
+
+for (const width of [320, 360]) {
+  test(`delete a day: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await gone(page);
+    await page.goto("/app/days/1");
+    await page.getByRole("button", { name: "Delete this day" }).click();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    for (const target of await page.locator("footer section button, footer a[href$='share-image/']").all()) {
+      expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    }
+    await page.locator("footer").screenshot({ path: `e2e-results/screens/day-delete-${width}-large-text.png` });
+  });
+}
+
 const FEEDBACK = "**/api/v1/feedback";
 
 for (const theme of ["light", "dark"] as const) {

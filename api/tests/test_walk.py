@@ -347,6 +347,7 @@ CASES = {
     ("GET", "/api/v1/networks"): Case(make=on_network, shared_setup=networks_setup),
     ("POST", "/api/v1/passes"): pass_write_case("POST"),
     ("PUT", "/api/v1/passes/{pass_id}"): pass_write_case("PUT"),
+    ("DELETE", "/api/v1/days/{day_id}"): Case(make=owned("path.day_id"), owned=frozenset({"path.day_id"})),
     ("DELETE", "/api/v1/passes/{pass_id}"): pass_write_case("DELETE"),
     ("GET", "/api/v1/passes/{pass_id}"): pass_case(),
     ("GET", "/api/v1/ticket-days"): ticket_days_case(),
