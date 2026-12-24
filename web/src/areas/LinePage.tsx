@@ -11,7 +11,8 @@ import { DayList, useDayList } from "../days/DaysPage";
 import { formatDate } from "../format";
 import { beside, gradeOf, LiftSign, liftType, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
-import { isGone, MapFoot, NotCovered } from "./AreaPage";
+import { isGone, NotCovered } from "./AreaPage";
+import { MapFoot, useOsm } from "./MapProblem";
 import { joinLines, type Line, middle } from "./pistes";
 
 type Kind = "lift" | "piste";
@@ -68,6 +69,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   const current = useQuery(meQuery).data?.current_season;
   const map = useQuery(areaMapQuery(areaId));
   const all = useQuery(allRiddenQuery(areaId));
+  useOsm();
   // A limited plan shows this season, as the list does
   const limited = all.data === null;
   const season = useQuery({ ...seasonRiddenQuery(areaId, current ?? ""), enabled: limited && current !== undefined });

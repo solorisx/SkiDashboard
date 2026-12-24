@@ -2,6 +2,7 @@
 
 import logging
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.account.models import EmailAddress
 from django.template.loader import render_to_string
 from django.conf import settings
 
@@ -108,18 +109,24 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
 
     def confirm_email(self, request, email_address):
         """
-        Called after email is confirmed. Send a welcome email.
+        Confirm the address. The account's first confirmed address also gets the welcome email.
         """
-        # Call the parent method first
-        super().confirm_email(request, email_address)
-
-        # Send welcome email
         user = email_address.user
-        logger.info(f"Sending welcome email to user {user.pk}")
+        # Ask before the parent runs: when an address is changed, allauth removes the old one
+        first = not EmailAddress.objects.filter(user=user, verified=True).exclude(pk=email_address.pk).exists()
 
-        # Use send_mail to send welcome email asynchronously
-        context = {
-            "user": user,
-            "request": request,
-        }
-        self.send_mail("account/email/welcome", user.email, context)
+        confirmed = super().confirm_email(request, email_address)
+
+        if confirmed and first:
+            logger.info(f"Sending welcome email to user {user.pk}")
+            context = {
+                "user": user,
+                "request": request,
+            }
+            # The address is confirmed at this point; a mail problem must not fail the page
+            try:
+                self.send_mail("account/email/welcome", email_address.email, context)
+            except Exception as e:
+                logger.warning(f"Welcome email not sent to user {user.pk}: {type(e).__name__}")
+
+        return confirmed

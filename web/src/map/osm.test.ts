@@ -31,14 +31,14 @@ test("of several ways the longest, in metres rather than degrees", () => {
   // At 60 degrees north a degree of longitude is half as long as one of latitude
   const east = part(11, [8, 60], [8.15, 60]);
   const north = part(12, [8, 60], [8, 60.1]);
-  expect(placeOf([east, north])).toMatchObject({ way: 12, parts: 2 });
-  expect(placeOf([north, east])).toMatchObject({ way: 12, parts: 2 });
+  expect(placeOf([east, north])).toMatchObject({ way: 12 });
+  expect(placeOf([north, east])).toMatchObject({ way: 12 });
 });
 
 test("without a way there is only the place, also in a document from before the way ids", () => {
   for (const none of [null, undefined]) {
-    expect(placeOf([part(none, [8, 47], [8, 47.2])])).toEqual({ way: none, at: [8, expect.closeTo(47.1, 6)], parts: 1 });
+    expect(placeOf([part(none, [8, 47], [8, 47.2])])).toEqual({ way: none, at: [8, expect.closeTo(47.1, 6)] });
   }
   // A part with a way wins over a longer one without
-  expect(placeOf([part(null, [8, 47], [8, 48]), part(5, [8, 47], [8, 47.1])])).toMatchObject({ way: 5, parts: 2 });
+  expect(placeOf([part(null, [8, 47], [8, 48]), part(5, [8, 47], [8, 47.1])])).toMatchObject({ way: 5 });
 });

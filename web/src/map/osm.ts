@@ -38,5 +38,5 @@ export function placeOf(parts: Way[]) {
   const rank = ({ geometry, properties }: Way) => walk(geometry.coordinates).length + (properties.osm_way ? 1000 : 0);
   const { geometry, properties } = parts.toSorted((a, b) => rank(b) - rank(a))[0]!;
   const line = geometry.coordinates;
-  return { way: properties.osm_way, at: walk(line, walk(line).length / 2).point, parts: parts.length };
+  return { way: properties.osm_way, at: walk(line, walk(line).length / 2).point };
 }

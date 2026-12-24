@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ComponentType, lazy, Suspense, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigationType, useParams, useSearchParams } from "react-router";
 
 import { allRiddenQuery, areaMapQuery, seasonRiddenQuery } from "../api/areas";
@@ -12,26 +12,12 @@ import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
 import { AreaMap } from "./AreaMap";
-import type { Props as ProblemProps } from "./MapProblem";
+import { MapFoot, useOsm } from "./MapProblem";
 import { groupOf, joinLines, keyOf, LIFT_GROUPS, type Line, middle } from "./pistes";
 import { SeasonSwitch } from "./SeasonSwitch";
 
 type Scheme = ReturnType<typeof schemeAt>;
 type Show = "left" | "ridden";
-
-// Fetched as the app starts, but no part of its first load. Should that fail, there are only the credits
-const loading: Promise<{ default: ComponentType<ProblemProps> }> = import("./MapProblem").catch(() => ({ default: () => null }));
-const MapProblem = lazy(() => loading);
-
-/** The foot of the page of an area or a line: where to report what is wrong on the map, above the credits. */
-export function MapFoot({ problem }: { problem: ProblemProps | false }) {
-  return (
-    <footer className="mt-8 border-t border-border pt-4 text-sm text-text-muted">
-      <Suspense>{problem && <MapProblem {...problem} />}</Suspense>
-      <p>{t("day.osm")}</p>
-    </footer>
-  );
-}
 
 // The order of the grades in the list and the filter; the lift types come first
 const GRADE_GROUPS = ["green", "blue", "red", "black", "freeride", "unknown"] as const;
@@ -347,6 +333,7 @@ function AreaView({ id }: { id: number }) {
   const current = useQuery(meQuery).data?.current_season;
   const map = useQuery(areaMapQuery(id));
   const all = useQuery(allRiddenQuery(id));
+  useOsm();
   const limited = all.data === null;
   const thisSeason = asked || limited;
   const season = useQuery({ ...seasonRiddenQuery(id, current ?? ""), enabled: thisSeason && current !== undefined });
@@ -437,7 +424,10 @@ function AreaView({ id }: { id: number }) {
           lines.length ? (
             <>
               <Figures lines={lines} scheme={scheme} thisSeason={shownSeason} />
-              <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />
+              {/* The filter stays at the top only as far as the list goes, and never over the foot of the page */}
+              <div>
+                <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />
+              </div>
             </>
           ) : (
             <p className="pt-4">{t("areas.nothingMapped")}</p>
