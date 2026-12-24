@@ -14,11 +14,21 @@ const CONNECT = "/accounts/strava/login/?process=connect&next=/app/settings/stra
 
 let sent: object[] = [];
 
+/** What a DELETE answers, and how often one was sent. */
+let removal: () => Response | Promise<Response>;
+let removals = 0;
+
 /** `write` answers a change; by default the server takes it. */
 function show(data: Strava, write: () => Response | Promise<Response> = () => new Response(null, { status: 204 }), page = <StravaPage />) {
   sent = [];
+  removals = 0;
   vi.stubGlobal("fetch", async (request: Request) => {
-    if (request.method === "GET") return Response.json(data);
+    if (request.method === "GET") return Response.json(removals > 0 ? { ...data, connected: false } : data);
+    if (request.method === "DELETE") {
+      const answer = await removal();
+      if (answer.ok) removals += 1;
+      return answer;
+    }
     sent.push((await request.json()) as object);
     return write();
   });
@@ -96,4 +106,57 @@ test.each([
   show(strava({ connected }), undefined, <StravaRow />);
   await screen.findByText(t(key));
   expect(screen.getByRole("link").getAttribute("href")).toBe("/settings/strava");
+});
+
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const open = async () => fireEvent.click(await screen.findByRole("button", { name: t("strava.disconnect") }));
+
+test("disconnecting is asked twice, with the safe answer focused", async () => {
+  removal = () => Response.json({ revoked: true });
+  show(strava());
+  await open();
+  expect(document.activeElement?.textContent).toBe(t("strava.keep"));
+  expect(screen.getByText(t("strava.disconnectText"))).toBeDefined();
+  press(t("strava.keep"));
+  expect(screen.queryByText(t("strava.disconnectText"))).toBeNull();
+  expect(document.activeElement?.textContent).toBe(t("strava.disconnect"));
+  expect(removals).toBe(0);
+});
+
+test.each([
+  [true, "strava.gone"],
+  [false, "strava.notRevoked"],
+  [null, "strava.alreadyGone"],
+] as const)("says what came of it: revoked %s", async (revoked, key) => {
+  removal = () => Response.json({ revoked });
+  show(strava());
+  await open();
+  press(t("strava.disconnectYes"));
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe(t(key)));
+  expect(screen.getByText(t("strava.off"))).toBeDefined();
+  expect(removals).toBe(1);
+});
+
+test("a busy link says to try again, and stays", async () => {
+  removal = () => Response.json({ error: { code: "busy", message: "", fields: [] } }, { status: 503 });
+  show(strava());
+  await open();
+  press(t("strava.disconnectYes"));
+  await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toBe(t("strava.busy")));
+  expect(screen.getByRole("button", { name: t("strava.disconnectYes") })).toBeDefined();
+  expect(screen.queryByText(t("strava.off"))).toBeNull();
+});
+
+test("without a confirmed address there is no button, only the way to confirm one", async () => {
+  show(strava({ can_sign_in: false }));
+  expect((await screen.findByRole("link", { name: t("strava.confirmFirst") })).getAttribute("href")).toBe("/accounts/email/");
+  expect(screen.queryByRole("button", { name: t("strava.disconnect") })).toBeNull();
+  expect(screen.queryByText(t("strava.thenEmail"))).toBeNull();
+});
+
+test("without a password it says how to sign in afterwards", async () => {
+  show(strava({ has_password: false }));
+  await screen.findByText(t("strava.thenEmail"));
+  expect(screen.getByRole("link", { name: t("strava.setPassword") }).getAttribute("href")).toBe("/accounts/password/set/");
+  expect(screen.getByRole("button", { name: t("strava.disconnect") })).toBeDefined();
 });

@@ -2,12 +2,16 @@
 
 import json
 import logging
+import os
+import threading
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
+from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import requests
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from django.contrib.auth.models import AnonymousUser, User
@@ -19,6 +23,7 @@ from django.urls import reverse
 
 from activities import strava_link, sync_status
 from core.models import UserProfile
+from core.tests_account_deletion import StravaStub
 from core.ratelimit import hit
 
 SYNCED = datetime(2026, 1, 10, 12, tzinfo=timezone.utc)
@@ -467,3 +472,115 @@ class WayBackFromStravaTests(TestCase):
             for page in self.pages(AnonymousUser()):
                 self.assertNotIn("/app/", page)
                 self.assertIn("Back to sign in", page)
+
+
+class DisconnectTests(TransactionTestCase):
+    """Committed rows: the revoke must come after the commit. Strava is a server on this computer."""
+
+    def setUp(self):
+        cache.clear()
+        self.app = SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
+        self.user = self.make_user("skier", ["first", "second"])
+        self.other = self.make_user("other", ["theirs"])
+        environment = mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def make_user(self, name, tokens):
+        user = User.objects.create_user(name, f"{name}@example.test")
+        UserProfile.objects.create(user=user, opt_in_strava_write=True)
+        EmailAddress.objects.create(user=user, email=user.email, verified=True)
+        for value in tokens:
+            account = SocialAccount.objects.create(user=user, provider="strava", uid=f"athlete-{value}")
+            SocialToken.objects.create(
+                account=account,
+                app=self.app,
+                token=f"{value}-access",
+                token_secret=f"{value}-refresh",
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=3),
+            )
+        return user
+
+    def strava(self, status=200, on_request=lambda: None):
+        """A stand-in on a local port. ``seen`` lists what was asked of it."""
+        server = ThreadingHTTPServer(("127.0.0.1", 0), StravaStub)
+        server.seen, server.statuses, server.on_request = [], {"/oauth/deauthorize": status}, on_request
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def resolve_url(protocol, url):
+            path = url.split("/api/v3/")[-1].split("strava.com/")[-1].lstrip("/")
+            return f"http://127.0.0.1:{server.server_port}/{path}"
+
+        patcher = mock.patch("stravalib.protocol.ApiV3.resolve_url", new=resolve_url)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return server
+
+    def links(self, user):
+        return (
+            SocialAccount.objects.filter(user=user).count(),
+            SocialToken.objects.filter(account__user=user).count(),
+            UserProfile.objects.get(user=user).opt_in_strava_write,
+        )
+
+    def test_every_link_goes_and_is_revoked_after_the_commit(self):
+        seen = []
+        server = self.strava(on_request=lambda: seen.append(self.links(self.user)) or connection.close())
+        self.assertIs(strava_link.disconnect(self.user), True)
+        self.assertEqual([auth.split()[-1] for _, auth in server.seen], ["first-access", "second-access"], server.seen)
+        self.assertEqual(seen, [(0, 0, False)] * 2)
+        self.assertEqual(self.links(self.other), (1, 1, True))
+        self.assertIsNone(strava_link.disconnect(self.user))
+        self.assertEqual(len(server.seen), 2)
+
+    def test_what_strava_answers(self):
+        for status, revoked in ((500, False), (401, True)):
+            with self.subTest(status=status):
+                user = self.make_user(f"user{status}", [f"t{status}"])
+                self.strava(status)
+                self.assertIs(strava_link.disconnect(user), revoked)
+                self.assertEqual(self.links(user), (0, 0, False))
+
+    def test_two_at_once_revoke_once(self):
+        server = self.strava()
+        SocialAccount.objects.filter(uid="athlete-second").delete()
+        together = threading.Barrier(2, timeout=10)
+        results = []
+
+        def run():
+            together.wait()
+            try:
+                results.append(strava_link.disconnect(self.user))
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertCountEqual(results, [True, None])
+        self.assertEqual(len(server.seen), 1)
+
+    def test_a_locked_row_changes_nothing(self):
+        server = self.strava()
+        worker = connections.create_connection("default")
+        self.addCleanup(worker.close)
+        worker.set_autocommit(False)
+        self.addCleanup(worker.rollback)
+        with worker.cursor() as cursor:
+            cursor.execute("SELECT id FROM socialaccount_socialtoken WHERE token = %s FOR UPDATE", ["second-access"])
+        with mock.patch("activities.strava_link.LOCK_TIMEOUT", "200ms"), self.assertRaises(strava_link.Busy):
+            strava_link.disconnect(self.user)
+        self.assertEqual(self.links(self.user), (2, 2, True))
+        self.assertEqual(server.seen, [])
+
+    def test_without_a_confirmed_address(self):
+        server = self.strava()
+        EmailAddress.objects.filter(user=self.user).update(verified=False)
+        with self.assertRaises(strava_link.NoWayIn):
+            strava_link.disconnect(self.user)
+        self.assertEqual(self.links(self.user), (2, 2, True))
+        self.assertEqual(server.seen, [])

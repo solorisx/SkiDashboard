@@ -1,19 +1,24 @@
 /**
  * What Slopelog may do at Strava. Writing is only asked for here: the server marks the session, Strava asks the user,
- * and what it then grants decides the switch. Connecting and disconnecting are Strava's and the current app's pages.
+ * and what it then grants decides the switch. Connecting is Strava's page. Disconnecting is asked twice, and not offered
+ * to an account that has no other way in.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { ApiError, navigation } from "../api/client";
-import { setStravaWrite, type Strava, stravaQuery } from "../api/strava";
+import { disconnectStrava, setStravaWrite, type Strava, stravaQuery } from "../api/strava";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { t } from "../messages/settings";
 
 const CONNECT = "/accounts/strava/login/?process=connect&next=/app/settings/strava";
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
 const warning = "pt-1 text-sm font-semibold text-warning-text";
+const secondary =
+  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+// Styles, not classes: classes would load with the app
+const danger = { color: "var(--sl-danger-text)", borderColor: "var(--sl-danger-text)" };
 
 /** The row in the settings that leads here. */
 export function StravaRow() {
@@ -121,19 +126,158 @@ function Writing({ data }: { data: Strava }) {
   );
 }
 
-function Permissions({ data }: { data: Strava }) {
-  if (!data.connected) {
+function useDisconnect() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: disconnectStrava,
+    // Offline it fails at once instead of waiting for a connection
+    networkMode: "always",
+    onSuccess: async () => {
+      await client.cancelQueries({ queryKey: stravaQuery.queryKey });
+      // Gone from the page at once, whether or not it can be asked again
+      client.setQueryData(
+        stravaQuery.queryKey,
+        (before) => before && { ...before, connected: false, may_write: false, missing: [], history: null },
+      );
+      void client.invalidateQueries({ queryKey: stravaQuery.queryKey });
+    },
+    // The way in may have changed meanwhile
+    onError: () => client.invalidateQueries({ queryKey: stravaQuery.queryKey }),
+  });
+}
+
+type Removal = ReturnType<typeof useDisconnect>;
+
+const reason = (error: Error) => {
+  if (!(error instanceof ApiError)) return t("settings.offline");
+  if (error.code === "busy") return t("strava.busy");
+  // The hint that the page now shows says why
+  return error.code === "no_way_in" ? "" : t("settings.failed");
+};
+
+/** The last thing on the page: the button, then the question. */
+function Disconnect({ data, remove }: { data: Strava; remove: Removal }) {
+  const [asking, setAsking] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  const opened = useRef(false);
+  const question = useRef<HTMLElement>(null);
+  const id = useId();
+  const busy = remove.isPending || remove.isSuccess;
+  useEffect(() => {
+    if (asking) {
+      opened.current = true;
+      // The safe answer has the focus
+      keep.current?.focus();
+    } else if (opened.current) opener.current?.focus();
+  }, [asking]);
+  const close = () => {
+    if (busy) return;
+    remove.reset();
+    setAsking(false);
+  };
+  useEffect(() => {
+    const node = question.current;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    node?.addEventListener("keydown", escape);
+    return () => node?.removeEventListener("keydown", escape);
+  });
+  const failed = remove.error ? reason(remove.error) : "";
+  const password = !data.has_password && (
+    <div className="pb-2 text-sm">
+      <p>{t("strava.thenEmail")}</p>
+      <a href="/accounts/password/set/" className={link}>
+        {t("strava.setPassword")}
+      </a>
+      <p className="text-text-muted">{t("strava.orForgot")}</p>
+    </div>
+  );
+
+  if (!data.can_sign_in) {
     return (
       <section className={card}>
-        <p className="font-bold">{t("strava.off")}</p>
-        {data.can_connect ? (
-          <Link to="/import" className={link}>
-            {t("strava.connectThere")}
-          </Link>
-        ) : (
-          <p className="pt-1 text-sm text-text-muted">{t("strava.noApp")}</p>
-        )}
+        {password}
+        <a href="/accounts/email/" className={link}>
+          {t("strava.confirmFirst")}
+        </a>
       </section>
+    );
+  }
+  if (!asking) {
+    return (
+      <section className={card}>
+        {password}
+        <button ref={opener} type="button" className={secondary} style={danger} onClick={() => setAsking(true)}>
+          {t("strava.disconnect")}
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section ref={question} aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`} className={card} style={danger}>
+      <div className="text-text-primary">
+        {password}
+        <p id={`${id}-title`} className="font-bold">
+          {t("strava.disconnectTitle")}
+        </p>
+        <p id={`${id}-text`} className="pt-2 text-sm">
+          {t("strava.disconnectText")}
+        </p>
+        <p role="alert" className={failed ? "pt-2 text-sm font-semibold text-danger-text" : "sr-only"}>
+          {failed}
+        </p>
+        <div className="flex flex-wrap items-center gap-2 pt-3">
+          <button
+            type="button"
+            aria-disabled={busy || undefined}
+            className={`${secondary} ${busy ? "opacity-60" : ""}`}
+            style={danger}
+            onClick={() => {
+              if (!busy) remove.mutate();
+            }}
+          >
+            {t(busy ? "strava.disconnecting" : "strava.disconnectYes")}
+          </button>
+          <button ref={keep} type="button" aria-disabled={busy || undefined} className={`${secondary} ${busy ? "opacity-60" : ""}`} onClick={close}>
+            {t("strava.keep")}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** What came of a disconnect. It takes the focus, as what had it is gone. */
+function Outcome({ revoked }: { revoked: boolean | null }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  const key = revoked === null ? "strava.alreadyGone" : revoked ? "strava.gone" : "strava.notRevoked";
+  return (
+    <p ref={ref} tabIndex={-1} className={`${card} font-semibold outline-hidden`}>
+      {t(key)}
+    </p>
+  );
+}
+
+function Permissions({ data }: { data: Strava }) {
+  const remove = useDisconnect();
+  if (!data.connected) {
+    return (
+      <>
+        {remove.isSuccess && <Outcome revoked={remove.data} />}
+        <section className={card}>
+          <p className="font-bold">{t("strava.off")}</p>
+          {data.can_connect ? (
+            <Link to="/import" className={link}>
+              {t("strava.connectThere")}
+            </Link>
+          ) : (
+            <p className="pt-1 text-sm text-text-muted">{t("strava.noApp")}</p>
+          )}
+        </section>
+      </>
     );
   }
   return (
@@ -153,9 +297,7 @@ function Permissions({ data }: { data: Strava }) {
         )}
       </section>
       <Writing data={data} />
-      <a href="/accounts/strava/connection/" className={`${link} mt-3 text-sm`}>
-        {t("strava.disconnect")}
-      </a>
+      <Disconnect data={data} remove={remove} />
     </>
   );
 }

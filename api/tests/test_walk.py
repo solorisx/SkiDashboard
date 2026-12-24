@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Polygon
@@ -320,6 +321,14 @@ def all_linked():
     return {}
 
 
+def all_disconnectable():
+    """A disconnect needs a link and a confirmed address."""
+    for user in User.objects.all():
+        link_strava(user)
+        EmailAddress.objects.get_or_create(user=user, email=f"walk-{user.pk}@example.test", defaults={"verified": True})
+    return {}
+
+
 ASSET = "walk.js"
 
 
@@ -414,6 +423,7 @@ CASES = {
     ("POST", "/api/v1/settings/detected-time-zone"): Case(make=plain_make, plain={"body.time_zone": "Europe/Zurich"}),
     ("GET", "/api/v1/strava"): Case(make=with_strava, shared_setup=none_linked),
     ("PATCH", "/api/v1/strava"): Case(make=with_strava, shared_setup=all_linked, plain={"body.may_write": False}),
+    ("DELETE", "/api/v1/strava"): Case(make=with_strava, shared_setup=all_disconnectable),
     ("POST", "/api/v1/strava/sync"): Case(make=with_strava, shared_setup=all_linked),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
@@ -438,6 +448,10 @@ class RealApiWalk(TestCase):
         queue = patch("activities.strava_link.sync_user_activities_task.delay")
         queue.start()
         self.addCleanup(queue.stop)
+        # A disconnect revokes nothing: there is no token, and no way out
+        revoke = patch("activities.strava_link.disconnect_strava", return_value=True)
+        revoke.start()
+        self.addCleanup(revoke.stop)
         # A client build with the one asset that the error report names
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
