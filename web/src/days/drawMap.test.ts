@@ -167,6 +167,7 @@ const piste = (piste_ids: number[], difficulty: string | null, is_new_ever: bool
   difficulty,
   is_new_ever,
   is_new_season: is_new_ever,
+  listed: true,
 });
 const lift = (lift_id: number, is_new_ever: boolean) => ({ lift_id, name: "L", type: "chair_lift", recorded: true, is_new_ever, is_new_season: is_new_ever });
 // A new piste of two parts, one without grade, an old one, and the first again on a later run

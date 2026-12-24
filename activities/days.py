@@ -11,13 +11,15 @@ from django.contrib.gis.geos import LineString
 from django.db import connection, transaction
 from django.db.models import Q
 
-from activities.models import Activity, LiftRide, PisteRide
+from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from activities.utils.seasons import get_season_bounds, local_date
 from osm import area_map, history
 from osm.models import LiftFilterConfig, Piste, WayNode
 
 MIN_COUNTED_PISTE_M = 100  # as in osm.area_map.PISTE_MEMBERS_SQL
 NEAR_LIFT_M = 75
+SHORT_UNLABELLED_M = 250  # a shorter piece without a name and number is short
+SHORT_CONNECTION_M = 100  # so is a shorter connection, with them or without
 GAP_M = 500  # a longer step between two points is a gap in the recording, not a way
 METRES_PER_DEGREE = 111_200
 
@@ -293,8 +295,28 @@ def _borrowed_labels(rides, pistes):
     return found
 
 
-def _piste_items(rides, pistes, borrowed, ever, season):
+def _is_short(labelled, rides, changed):
+    """Whether what a lap rode of one piste is only a short piece of it. Never one with a ride changed by hand."""
+    lengths = {ride["piste_id"]: ride["piste__length"] for ride in rides}
+    if None in lengths.values() or any(ride["id"] in changed for ride in rides):
+        return False
+    total = sum(lengths.values())
+    if not labelled and total < SHORT_UNLABELLED_M:
+        return True
+    return total < SHORT_CONNECTION_M and all(ride["piste__piste_type"] == "connection" for ride in rides)
+
+
+def _list_pistes(items):
+    """Sets ``listed`` on the (item, is short) of one lap: a short one is left out beside one that is not."""
+    all_short = all(short for _, short in items)
+    for item, short in items:
+        item["listed"] = all_short or not short
+    return [item for item, _ in items]
+
+
+def _piste_items(rides, pistes, borrowed, ever, season, changed):
     """One item per whole piste of a lap. ``borrowed`` are the labels of ``_borrowed_labels``."""
+    items = []
     groups = defaultdict(list)
     for ride in rides:
         groups[pistes[ride["piste_id"]]].append(ride)
@@ -306,11 +328,12 @@ def _piste_items(rides, pistes, borrowed, ever, season):
         # Without either there is nothing to tell about it: it is never new, though it counts in the totals, and only
         # its counted ways are shown
         labelled = bool(name or ref)
+        short = _is_short(labelled, parts, changed)  # by all the ways ridden, also those that are not shown
         if not labelled:
             parts = [ride for ride in parts if _counted(ride)]
             if not parts:
                 continue
-        yield {
+        item = {
             "piste_ids": sorted({ride["piste_id"] for ride in parts}),
             "ride_ids": [ride["id"] for ride in parts],
             "name": name,
@@ -320,6 +343,8 @@ def _piste_items(rides, pistes, borrowed, ever, season):
             "is_new_ever": labelled and any(ride["id"] in ever for ride in parts),
             "is_new_season": labelled and any(ride["id"] in season for ride in parts),
         }
+        items.append((item, short))
+    return _list_pistes(items)
 
 
 def day_rides(scope, user, activity_ids, bounds=None):
@@ -366,11 +391,19 @@ def day_rides(scope, user, activity_ids, bounds=None):
             }
         )
     borrowed = _borrowed_labels(piste_rides, pistes)
+    changed = set(
+        RideCorrection.objects.filter(
+            activity__in=activity_ids,
+            activity__user=user,
+            kind__in=(RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT),
+        ).values_list("ride_id", flat=True)
+    )
     by_lap = defaultdict(list)
     for ride in piste_rides:
         by_lap[ride["lap__activity_id"], ride["lap_id"]].append(ride)
     for (activity_id, lap_id), rides in by_lap.items():
-        days[activity_id][lap_id]["pistes"] = list(_piste_items(rides, pistes, borrowed, pistes_ever, pistes_season))
+        items = _piste_items(rides, pistes, borrowed, pistes_ever, pistes_season, changed)
+        days[activity_id][lap_id]["pistes"] = items
     return days
 
 

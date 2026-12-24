@@ -10,7 +10,7 @@ from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from activities import days
-from activities.models import LiftRide, PisteRide
+from activities.models import LiftRide, PisteRide, RideCorrection
 from api.base import Scope
 from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
@@ -256,6 +256,79 @@ class UnlabelledPistes(DayRidesTestCase):
     def test_a_number_or_a_name_is_enough(self):
         activity = self.ride(at(2026, 1, 10), make_piste(ref="5"), make_piste("Run"))
         self.assertEqual([(x["is_new_ever"], x["is_new_season"]) for x in self.day(activity)[1]], [(True, True)] * 2)
+
+
+class ShortPieces(DayRidesTestCase):
+    """A short piece is not listed if the run has another piste."""
+
+    def listed(self, *lines):
+        """``listed`` of the given pistes, ridden in one run, in the given order."""
+        items = self.day(self.ride(at(2026, 1, 10), *lines))[1]
+        found = {pk: item["listed"] for item in items for pk in item["piste_ids"]}
+        return [found.get(line.pk) for line in lines]
+
+    def test_without_a_name_and_number_under_250_m(self):
+        for length, listed in ((249, False), (250, True)):
+            with self.subTest(length=length):
+                self.assertEqual(self.listed(make_piste("Run"), make_piste(length=length, north=1)), [True, listed])
+
+    def test_a_connection_under_100_m(self):
+        for name, ref in ((None, "7"), ("Link", None), ("Link", "7")):
+            for length, listed in ((99, False), (100, True)):
+                with self.subTest(name=name, ref=ref, length=length):
+                    link = make_piste(name, ref, kind="connection", length=length, north=1)
+                    self.assertEqual(self.listed(make_piste("Run"), link), [True, listed])
+        # Without a name or number it is not even an item, as it doesn't count
+        self.assertEqual(self.listed(make_piste("Run"), make_piste(kind="connection", length=99, north=2))[1], None)
+
+    def test_a_short_downhill_piste_with_a_name_or_number_is_listed(self):
+        for name, ref in (("Short", None), (None, "9")):
+            with self.subTest(name=name, ref=ref):
+                self.assertEqual(
+                    self.listed(make_piste("Run"), make_piste(name, ref, length=40, north=1)), [True, True]
+                )
+
+    def test_a_run_with_only_short_pieces_lists_all(self):
+        link = make_piste("Link", kind="connection", length=50)
+        self.assertEqual(self.listed(link, make_piste(length=200, north=1)), [True, True])
+
+    def test_a_way_without_a_length_is_not_short(self):
+        unknown = make_piste(kind="connection", ref="7", length=None, north=1)
+        self.assertEqual(self.listed(make_piste("Run"), unknown), [True, True])
+
+    def test_the_length_is_that_of_the_ways_ridden_in_the_run(self):
+        first = make_piste("Link", kind="connection", length=60, line=((7.0, 46.0), (7.0, 46.001)))
+        second = make_piste("Link", kind="connection", length=60, line=((7.0, 46.001), (7.0, 46.002)))
+        run = make_piste("Run", north=1)
+        self.assertEqual(self.listed(run, first), [True, False])
+        self.assertEqual(self.listed(run, first, second), [True, True, True])
+
+    def test_a_piece_added_or_changed_by_hand_is_listed(self):
+        run, piece = make_piste("Run"), make_piste(length=150, north=1)
+        activity = self.ride(at(2026, 1, 10), run, piece)
+        ride = PisteRide.objects.get(lap__activity=activity, piste=piece)
+        other = self.ride(at(2026, 1, 11), user=User.objects.create_user("o"))
+        kinds = RideCorrection.Kind
+        for day, kind, listed in (
+            (activity, kinds.PISTE_ADD, True),
+            (activity, kinds.PISTE_EDIT, True),
+            (activity, kinds.PISTE_DELETE, False),  # ids of different tables: only the piste kinds that keep a ride
+            (activity, kinds.LIFT_ADD, False),
+            (other, kinds.PISTE_ADD, False),
+        ):
+            with self.subTest(kind=kind, own=day == activity):
+                RideCorrection.objects.all().delete()
+                RideCorrection.objects.create(activity=day, kind=kind, ride_id=ride.pk, activity_version=1)
+                found = {tuple(x["piste_ids"]): x["listed"] for x in self.day(activity)[1]}
+                self.assertEqual(found[(piece.pk,)], listed)
+
+    def test_an_unlisted_piece_changes_no_count(self):
+        activity = self.ride(
+            at(2026, 1, 10), make_piste("Run"), make_piste("Link", kind="connection", length=50, north=1)
+        )
+        self.assertEqual([x["listed"] for x in self.day(activity)[1]], [True, False])
+        for flag in ("is_new_ever", "is_new_season"):
+            self.assertEqual(self.counts(activity, flag), {"lifts": 0, "pistes": 1})
 
 
 class UnlabelledParts(DayRidesTestCase):

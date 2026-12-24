@@ -49,6 +49,7 @@ export const runPiste = (change: Partial<RunPiste> = {}): RunPiste => ({
   difficulty: "intermediate",
   is_new_ever: false,
   is_new_season: false,
+  listed: true,
   ...change,
 });
 

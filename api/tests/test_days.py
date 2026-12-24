@@ -281,6 +281,22 @@ class ParsedDays(DaysTestCase):
         self.assertEqual([x["id"] for x in self.get("/days", area_id=area.pk)["items"]], [without_lifts.pk])
         self.assertEqual([x["id"] for x in self.get("/days", page_size=1, page=2)["items"]], [uncovered.pk])
 
+    def test_a_short_piece_is_not_listed_and_still_drawn(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        lap = activity.laps.order_by("lap_index").first()
+        geom = Piste.objects.get(name="Ridge Traverse").geom
+        way = Way.objects.create(osm_id=3)
+        piece = Piste.objects.create(way=way, geom=geom, piste_type="downhill")
+        Piste.objects.filter(pk=piece.pk).update(length=150)
+        PisteRide.objects.create(lap=lap, piste=piece, timestamp=lap.start_time)
+
+        pistes = self.day(activity)["runs"][0]["pistes"]
+
+        self.assertEqual({x["name"]: x["listed"] for x in pistes}, {"Ridge Traverse": True, None: False})
+        self.assertIn(piece.pk, {x["id"] for x in self.get(f"/days/{activity.pk}/map")["pistes"]})
+        rides = self.get(f"/days/{activity.pk}/rides")["runs"][0]["pistes"]
+        self.assertIn([piece.pk], [x["piste_ids"] for x in rides])
+
     def test_device_in_the_list_and_on_the_day(self):
         activity = make_activity(self.user, device_name="garmin edge_530", processed_on=on(2026, 1, 10))
         unknown = make_activity(self.user, start_time=on(2026, 1, 9), device_name="StravaGPX")

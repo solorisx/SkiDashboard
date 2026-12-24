@@ -71,6 +71,7 @@ class PisteRideOut(Schema):
     difficulty: str | None
     is_new_ever: bool
     is_new_season: bool
+    listed: bool  # false: a short piece beside another piste, drawn on the map but not named on the day
 
 
 class RunOut(Schema):

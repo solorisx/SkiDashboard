@@ -2050,6 +2050,10 @@
             "title": "Is New Season",
             "type": "boolean"
           },
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          },
           "name": {
             "anyOf": [
               {
@@ -2086,7 +2090,8 @@
           "ref",
           "difficulty",
           "is_new_ever",
-          "is_new_season"
+          "is_new_season",
+          "listed"
         ],
         "title": "PisteRideOut",
         "type": "object"
@@ -2335,6 +2340,10 @@
             "title": "Is New Season",
             "type": "boolean"
           },
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          },
           "name": {
             "anyOf": [
               {
@@ -2379,6 +2388,7 @@
           "difficulty",
           "is_new_ever",
           "is_new_season",
+          "listed",
           "ride_ids"
         ],
         "title": "RunPisteOut",
