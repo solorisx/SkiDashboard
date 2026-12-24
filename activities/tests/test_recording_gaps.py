@@ -441,6 +441,30 @@ class FewSamplesTests(ClimbTestCase):
         self.assertEqual(laps[1], ["short"])
 
 
+class WayEndTests(ClimbTestCase):
+    """Walking to B from the bottom of A is shorter than riding A, but the climb started there."""
+
+    BOTTOM_, TOP_ = (0, 0, 1000), (0, 2000, 1800)
+
+    def rides_via(self, middle):
+        return self.rides((self.TOP_, self.BOTTOM_, self.BOTTOM_), (middle,), (self.TOP_, self.BOTTOM_))[1]
+
+    def setUp(self):
+        super().setUp()
+        self.lift("B", bottom=(0, 450), top=(0, 2000))
+
+    def test_a_whole_that_begins_away_from_the_climb_gives_way_to_the_chain(self):
+        self.lift("A", bottom=(0, 0), top=(120, 420))
+
+        self.assertEqual(self.rides_via((0, 600, 1250)), ["A", "B"])
+
+    def test_it_stays_if_the_parts_find_nothing(self):
+        # Its station at the bottom is what the walk to B starts from
+        self.lift("elsewhere", bottom=(0, 0), top=(900, 0))
+
+        self.assertEqual(self.rides_via((0, 1000, 1400)), ["B"])
+
+
 class UncutTests(ClimbTestCase):
     def test_a_way_whose_climbs_match_nothing_is_matched_as_a_whole(self):
         self.lift("long", bottom=(0, 0), top=(0, 2500))
