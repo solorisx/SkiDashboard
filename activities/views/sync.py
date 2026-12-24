@@ -13,7 +13,7 @@ from django.views.decorators.http import require_GET, require_POST
 from core.models import UserProfile
 from core.ratelimit import hit, refund, wait_text
 
-from .. import history_import, sync_status as sync_state
+from .. import history_import, strava_link, sync_status as sync_state
 from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
 from ..models import Activity, ActivitySource, IgnoredSource
@@ -118,7 +118,7 @@ def sync_strava_admin(request):
 def sync_strava(request):
     """Queue a sync of new Strava activities for the current user."""
     back = SYNC_RETURN_TO.get(request.POST.get("return_to"), "home")
-    if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
+    if not strava_link.connected(request.user):
         messages.error(request, "Connect your Strava account first.")
         return redirect(back)
     limit = hit("strava_sync", request.user)
@@ -129,13 +129,9 @@ def sync_strava(request):
             "New activities also arrive automatically.",
         )
         return redirect(back)
-    # Before the task is queued, so that a fast sync is not reported as queued again
-    sync_state.start(request.user.id, sync_state.QUEUED)
     try:
-        sync_user_new_activities_task.delay(request.user.id, all=False, update=False)
+        strava_link.queue_sync(request.user.id, limit, sync_user_new_activities_task.delay)
     except Exception as e:
-        refund(limit)
-        sync_state.fail(request.user.id, sync_state.STRAVA_ERROR)
         logger.error(f"Failed to queue Strava sync for user {request.user.id}: {e}", exc_info=True)
         messages.error(request, "Could not start the Strava sync. Please try again later.")
         return redirect(back)
