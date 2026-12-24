@@ -375,7 +375,7 @@ class WholePistes(TestCase):
 
         with connection.execute_wrapper(watch):
             found = _whole_pistes([named[0].pk])
-        self.assertEqual({b for _, b, _ in rows}, {named[0].pk, bare[0].pk, named[1].pk})
+        self.assertEqual({b for _, b, *_ in rows}, {named[0].pk, bare[0].pk, named[1].pk})
         # Between two pistes: its own. The neighbour only decided that, so none of its parts is in the result
         self.assertEqual(found, {named[0].pk: named[0].pk, bare[0].pk: bare[0].pk})
 
@@ -398,6 +398,45 @@ class WholePistes(TestCase):
                     {other for other, piste in found.items() if piste == found[way.pk]},
                     set(next(group for group in (a, lone, b) if way.pk in group)),
                 )
+
+    def joined(self, longitude, ways):
+        """Whether ``ways``, as (south, north, name, ref, fields) in one column of their own area, are one piste."""
+        area = self.make_area(longitude=longitude)
+        made = [self.piste(area, south, north, name, ref=ref, **more) for south, north, name, ref, more in ways]
+        groups = self.groups(area)
+        of_these = [group for group in groups if group & {way.pk for way in made}]
+        return len(of_these) == 1
+
+    def test_one_number_and_two_names_are_one_piste_if_they_touch(self):
+        upper, lower = (0, 200, "Upper Glade", "5", {}), (200, 400, "Lower Glade", "5", {})
+        cases = {
+            "touching": ([upper, lower], True),
+            "6 m apart": ([upper, (206, 400, "Lower Glade", "5", {})], False),
+            "another grade": ([upper, (200, 400, "Lower Glade", "5", {"piste_difficulty": "advanced"})], False),
+            "three names in a row": ([upper, lower, (400, 600, "Glade End", "5", {})], True),
+            "letters before the digit": ([(0, 200, "One", "B3", {}), (200, 400, "Two", "b 3", {})], False),
+            "B3": ([(0, 200, "One", "B3", {}), (200, 400, "Two", "B3", {})], True),
+            "S 06": ([(0, 200, "One", "S 06", {}), (200, 400, "Two", "S 06", {})], False),
+            "a fun park": ([(0, 200, "Glade", "5", {}), (200, 400, "Glade Fun Park", "5", {})], False),
+            "a timed track": ([(0, 200, "Glade", "5", {}), (200, 400, "Speed Check", "5", {})], False),
+            "a link": ([(0, 200, "Glade", "5", {}), (200, 400, "Link to Glade", "5", {})], True),
+            # Far from the two that touch, but of the same piste by its name
+            "a second number": ([upper, lower, (1000, 1200, "Lower Glade", "6", {})], False),
+        }
+        for number, (name, (ways, expected)) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.assertEqual(self.joined(7.0 + number / 2, ways), expected)
+
+    def test_unlabelled_groups_see_the_pistes_joined_by_number(self):
+        area = self.make_area()
+        ways = [
+            self.piste(area, 0, 200, "Upper", ref="5"),
+            self.piste(area, 200, 300, None),
+            self.piste(area, 300, 500, "Lower", ref="5"),
+            self.piste(area, 500, 600, None),
+            self.piste(area, 200, 500, "Upper", ref="5"),
+        ]
+        self.assertEqual(self.groups(area), [{way.pk for way in ways}])
 
     def test_same_groups_as_the_day_page(self):
         area = self.make_area()
@@ -423,6 +462,14 @@ class WholePistes(TestCase):
             (0, 200, "Four", {"east": 6000}),
             (200, 300, None, {"east": 6000}),
             (300, 500, "Tour", {"east": 6000, "piste_grooming": "backcountry"}),
+            # One number: two names that touch, a third further up the row, a fun park, and a piste with a second number
+            (0, 200, "Upper", {"east": 7000, "ref": "5"}),
+            (200, 400, "Lower", {"east": 7000, "ref": "5"}),
+            (400, 600, "Last", {"east": 7000, "ref": "5"}),
+            (600, 800, "Funpark", {"east": 7000, "ref": "5"}),
+            (0, 200, "Left", {"east": 8000, "ref": "8"}),
+            (200, 400, "Right", {"east": 8000, "ref": "8"}),
+            (2000, 2200, "Right", {"east": 8000, "ref": "9"}),
         ):
             self.piste(area, south, north, name, **fields)
         ids = set(Piste.objects.values_list("pk", flat=True))
@@ -431,7 +478,7 @@ class WholePistes(TestCase):
         for way, piste in _whole_pistes(ids).items():
             days.setdefault(piste, set()).add(way)
         self.assertEqual(self.groups(area), sorted((ways for ways in days.values() if ways - off_map), key=min))
-        self.assertEqual(len(days), 14)
+        self.assertEqual(len(days), 18)
 
     def test_a_ref_only_part_joins_a_named_one_within_50_metres(self):
         for latitude in (0.0, 46.0, 69.0):
@@ -455,7 +502,7 @@ class WholePistes(TestCase):
             self.piste(area, 0, 200, "Run"),  # no ref of its own
             self.piste(area, 200, 400, None, ref="7"),
             self.piste(area, 1000, 1200, "One", ref="1"),
-            self.piste(area, 1200, 1400, "Two", ref="1"),
+            self.piste(area, 1210, 1400, "Two", ref="1"),
             self.piste(area, 2000, 2200, "Red", ref="2"),
             self.piste(area, 2200, 2400, None, ref="2", piste_difficulty="advanced"),
         ]
@@ -494,7 +541,7 @@ class WholePistes(TestCase):
                     area,
                     north,
                     north + length,
-                    rng.choice((None, None, " ", "Run", "run", "Far")),
+                    rng.choice((None, None, " ", "Run", "run", "Far", "Far Funpark")),
                     ref=rng.choice((None, "7", "7", "7 a", "7A")),
                     piste_difficulty=rng.choice(("easy", "easy", "Easy", "advanced", None)),
                     piste_type=rng.choice(("downhill", "connection")),

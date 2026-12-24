@@ -19,7 +19,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 6  # raise when the document changes
+FORMAT = 7  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
@@ -40,6 +40,11 @@ SAME_REF_M = 50
 # Ways with neither name nor ref that touch (at most TOUCH_M apart) and have the same grade form a group, which is part
 # of the piste it touches if the labelled ways of that grade it touches are all of one piste (``join_pistes``).
 TOUCH_M = 5
+# Two pistes become one if ways of them touch that have the same number and grade and different names
+# (``same_number_sql``) and each whole piste has no other number (``join_pistes``). A number starts with a digit, after
+# at most two letters. A fun park or a timed track beside a piste stays its own.
+NUMBER_PATTERN = r"^\s*[A-Za-z]{0,2}[0-9]"
+OWN_PISTE_PATTERN = "funpark|snowpark|funslope|speedcheck|zeitmess|chrono"
 
 # Lifts and pistes that are gone from OSM (osm.history) belong to no area. Each "%s::timestamptz" below takes the
 # cutoff; without one it is NULL and the condition holds for every row.
@@ -79,6 +84,14 @@ def piste_keys_sql(alias):
     )
 
 
+def same_number_sql(a, b):
+    """Whether the rows ``a`` and ``b``, with ``name_key``, ``ref_key`` and ``ref``, can join their pistes by number."""
+    each = " AND ".join(
+        f"{row}.ref ~ '{NUMBER_PATTERN}' AND COALESCE({row}.name_key, '') !~ '{OWN_PISTE_PATTERN}'" for row in (a, b)
+    )
+    return f"{a}.ref_key = {b}.ref_key AND {a}.name_key IS DISTINCT FROM {b}.name_key AND {each}"
+
+
 # "counted" is the rule of completeness.get_available_pistes_in_ski_area
 PISTE_MEMBERS_SQL = f"""
     SELECT area.id, piste.id, COALESCE(piste.piste_type = 'downhill' AND piste.length > 100, false)
@@ -86,10 +99,11 @@ PISTE_MEMBERS_SQL = f"""
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
     WHERE area.id = ANY(%s) AND {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
 """
-# The pistes of each area, by the rules at SAME_PISTE_M and TOUCH_M, in four kinds of rows (area, first, second,
-# kind): a labelled way and its group, chained by label (minpoints 1); two groups that a part with only a ref joins to
-# a named one; an unlabelled way, twice; an unlabelled way and a way it touches. The members are filtered before the
-# window functions.
+# The pistes of each area, by the rules at SAME_PISTE_M, TOUCH_M and NUMBER_PATTERN, in five kinds of rows (area,
+# first, second, kind, number): a labelled way and its group, chained by label (minpoints 1), with its number; two
+# groups that a part with only a ref joins to a named one; an unlabelled way, twice; an unlabelled way and a way it
+# touches; two touching ways that can join their pistes by number. The members are filtered before the window
+# functions.
 # Mercator metres times the cosine of the area's latitude are about true metres.
 # An area ignores parts outside its boundary or groomed "backcountry", so it can show as two a piste that the Day page
 # chains through such a part. Accepted: reading the surroundings too takes up to 4 times as long.
@@ -97,7 +111,7 @@ WHOLE_PISTES_SQL = f"""
     WITH area AS MATERIALIZED (
         SELECT id, geom, cos(radians(ST_Y(ST_Centroid(geom)))) AS k FROM osm_skiarea WHERE id = ANY(%s)
     ), part AS MATERIALIZED (
-        SELECT area.id AS area_id, piste.id, {piste_keys_sql("piste")}, piste.geom,
+        SELECT area.id AS area_id, piste.id, {piste_keys_sql("piste")}, piste.ref, piste.geom,
             ST_Scale(ST_Transform(piste.geom, 3857), area.k, area.k) AS line
         FROM area JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
         WHERE {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
@@ -110,15 +124,15 @@ WHOLE_PISTES_SQL = f"""
             min(id) OVER (PARTITION BY area_id, label, grade, chain) AS group_id
         FROM chained
     )
-    SELECT area_id, id, group_id, 0 FROM grouped
+    SELECT area_id, id, group_id, 0, ref_key FROM grouped
     UNION ALL
-    SELECT named.area_id, named.group_id, bare.group_id, 1
+    SELECT named.area_id, named.group_id, bare.group_id, 1, NULL
     FROM grouped named JOIN grouped bare USING (area_id, grade, ref_key)
     WHERE named.name_key IS NOT NULL AND bare.name_key IS NULL AND ST_DWithin(named.line, bare.line, %s)
     UNION ALL
-    SELECT area_id, id, id, 2 FROM part WHERE COALESCE(name_key, ref_key) IS NULL
+    SELECT area_id, id, id, 2, NULL FROM part WHERE COALESCE(name_key, ref_key) IS NULL
     UNION ALL
-    SELECT pair.area_id, pair.id, other.id, 3
+    SELECT pair.area_id, pair.id, other.id, 3, NULL
     FROM (
         SELECT bare.area_id, bare.id, bare.grade, bare.line, near.id AS near_id
         FROM part bare
@@ -129,6 +143,10 @@ WHOLE_PISTES_SQL = f"""
     ) pair
     JOIN part other ON other.area_id = pair.area_id AND other.id = pair.near_id
     WHERE other.grade = pair.grade AND ST_DWithin(pair.line, other.line, %s)
+    UNION ALL
+    SELECT area_id, one.id, two.id, 4, NULL
+    FROM part one JOIN part two USING (area_id, ref_key, grade)
+    WHERE one.id < two.id AND {same_number_sql("one", "two")} AND ST_DWithin(one.line, two.line, %s)
 """
 # A line with fewer than two points has no geometry to draw and is left out
 # "osm_way" is OSM's id of the way, read with the line: an import may run between two queries
@@ -203,13 +221,25 @@ def join_parts(links):
     return {part: root(part) for part in list(parent)}
 
 
-def join_pistes(label_links, unlabelled, touching):
-    """{way: lowest way of its piste}: first the links by label, then the groups of unlabelled ways, by ``TOUCH_M``.
+def join_pistes(label_links, unlabelled, touching, same_number, numbers):
+    """{way: lowest way of its piste}: the links by label, then by number, then the groups of unlabelled ways.
 
-    ``label_links`` name every labelled way, ``touching`` are (unlabelled way, way of the same grade it touches). A
-    group joins the piste it touches, but only if that is one: it never connects two pistes.
+    ``label_links`` name every labelled way, ``numbers`` is {way: its ref as compared} of those that have one, and
+    ``same_number`` are the pairs of ``same_number_sql`` that touch. ``touching`` are (unlabelled way, way of the same
+    grade it touches). A group joins the piste it touches, but only if that is one: it never connects two pistes.
     """
     piste_of = join_parts(label_links)
+    of_piste = defaultdict(set)
+    for way, number in numbers.items():
+        if number and way in piste_of:
+            of_piste[piste_of[way]].add(number)
+    # All pairs are judged on the pistes as the labels made them, so their order doesn't matter
+    by_number = [
+        (piste_of[a], piste_of[b])
+        for a, b in same_number
+        if len(of_piste[piste_of[a]]) == 1 and len(of_piste[piste_of[b]]) == 1
+    ]
+    piste_of = join_parts([*piste_of.items(), *by_number])
     groups = [(way, way) for way in unlabelled] + [(a, b) for a, b in touching if b in unlabelled]
     group_of = join_parts(groups)
     around = defaultdict(set)
@@ -229,17 +259,21 @@ def whole_pistes(area_ids, cutoff=_READ):
     if cutoff is _READ:
         cutoff = history.cutoff()
     area_ids = list(area_ids)
-    rows = {area_id: ([], set(), []) for area_id in area_ids}  # as the arguments of join_pistes
+    rows = {area_id: ([], set(), [], [], {}) for area_id in area_ids}  # as the arguments of join_pistes
     with connection.cursor() as cursor:
-        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M, TOUCH_M])
-        for area_id, first, second, kind in cursor.fetchall():
-            label_links, unlabelled, touching = rows[area_id]
+        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M, TOUCH_M, TOUCH_M])
+        for area_id, first, second, kind, number in cursor.fetchall():
+            label_links, unlabelled, touching, same_number, numbers = rows[area_id]
+            if kind == 0:
+                numbers[first] = number
             if kind < 2:
                 label_links.append((first, second))
             elif kind == 2:
                 unlabelled.add(first)
-            else:
+            elif kind == 3:
                 touching.append((first, second))
+            else:
+                same_number.append((first, second))
     return {area_id: join_pistes(*found) for area_id, found in rows.items()}
 
 
