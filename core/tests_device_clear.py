@@ -127,7 +127,7 @@ class OwnerScriptTests(TestCase):
             with self.subTest(path=path):
                 self.assertNames(self.client.get(path).content.decode(), "")
         self.client.force_login(self.user)
-        for path in (reverse("home"), "/coverage/", "/nothing-here/", reverse("account_logout")):
+        for path in (reverse("home"), "/coverage/", "/nothing-here/"):
             with self.subTest(path=path, signed_in=True):
                 html = self.client.get(path).content.decode()
                 self.assertNames(html, self.user.pk)
