@@ -232,6 +232,8 @@ def ride_case(*owned, shared=(), **plain):
     def setup():
         area = make_covered_area("Rides")
         values = {"body.lift_id": make_lift(area).pk, "path.piste_id": make_piste(area).pk}
+        # Not ridden yet, to add or to swap to
+        values["body.piste_ids[]"] = make_piste(area).pk
         return {name: values[name] for name in shared}
 
     def make(user, shared_values):
@@ -368,6 +370,13 @@ CASES = {
     ),
     ("DELETE", "/api/v1/days/{day_id}/runs/{run_id}/pistes/{piste_id}"): ride_case(
         "path.day_id", "path.run_id", shared=("path.piste_id",), **{"query.revision": "1-0"}
+    ),
+    ("GET", "/api/v1/days/{day_id}/runs/{run_id}/pistes"): ride_case("path.day_id", "path.run_id"),
+    ("POST", "/api/v1/days/{day_id}/rides/pistes"): ride_case(
+        "path.day_id", "body.run_id", shared=("body.piste_ids[]",), **{"body.revision": "1-0"}
+    ),
+    ("PUT", "/api/v1/days/{day_id}/runs/{run_id}/pistes/{piste_id}"): ride_case(
+        "path.day_id", "path.run_id", shared=("path.piste_id", "body.piste_ids[]"), **{"body.revision": "1-0"}
     ),
     ("PUT", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(amount="60", currency="CHF"),
     ("DELETE", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(),
