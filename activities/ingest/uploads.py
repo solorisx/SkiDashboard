@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 USER_STORAGE_CAP_BYTES = 200 * 1024 * 1024  # compressed, non-failed uploads
 PENDING_STALE_MINUTES = 30
+COMPRESS_LEVEL = 4  # fast, and on recordings close in size to higher levels
+MAX_GZIP_BYTES = 5 * 1024 * 1024  # a gzipped file, as sent
 
 # Fixed, user-safe messages
 MSG_QUEUED = "The file was uploaded and will be processed shortly."
@@ -99,11 +101,13 @@ def _clean_name(filename: str) -> str:
 def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkDetails] = None) -> UploadResult:
     """Store a file for ``user``; without ``bulk``, queue its import once the transaction commits.
 
-    A gzipped file is unpacked first. With ``bulk``, the row waits for its turn (see ``ingest/bulk.py``).
+    A gzipped file may have at most ``MAX_GZIP_BYTES`` and is unpacked first.
+    With ``bulk``, the row waits for its turn (see ``ingest/bulk.py``).
     A ``BUSY`` answer keeps a note of the Strava id (see ``_update_busy_note``).
     """
-    error = MSG_TOO_LARGE if len(data) > MAX_FILE_BYTES else None
-    if error is None and data.startswith(GZIP_MAGIC):
+    gzipped = data.startswith(GZIP_MAGIC)
+    error = MSG_TOO_LARGE if len(data) > (MAX_GZIP_BYTES if gzipped else MAX_FILE_BYTES) else None
+    if error is None and gzipped:
         data = _gunzip(data)
         if data is None:
             error = MSG_BAD_GZIP
@@ -112,7 +116,7 @@ def store_upload(user: User, filename: str, data: bytes, *, bulk: Optional[BulkD
         sha256 = hashlib.sha256(data).hexdigest()
         # Looked up without a lock, so that a known file costs no compression
         if not _is_known(user, sha256, bulk):
-            compressed = gzip.compress(data)
+            compressed = gzip.compress(data, COMPRESS_LEVEL)
 
     with transaction.atomic():
         # Serializes the cap and dedup checks. no_key: doesn't block inserts that reference the user
@@ -135,7 +139,7 @@ def _store_new(
     if known:
         return known
     if compressed is None:
-        compressed = gzip.compress(data)
+        compressed = gzip.compress(data, COMPRESS_LEVEL)
 
     used = (
         UploadedFile.objects.filter(user=user)
