@@ -1,0 +1,58 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { ApiError } from "../api/client";
+import { meQuery } from "../api/me";
+import { createQueryClient } from "../app/queryClient";
+import { Failed } from "../app/ui";
+import { t } from "../messages";
+import OfflineLine from "./OfflineLine";
+import { offline } from "./state";
+
+beforeEach(() => void vi.useFakeTimers({ now: new Date("2026-03-13T20:00:00Z") }));
+afterEach(() => {
+  cleanup();
+  act(() => offline.set({ down: null, oldest: {} }));
+  vi.useRealTimers();
+});
+
+function show() {
+  const client = createQueryClient();
+  client.setQueryData(meQuery.queryKey, { id: 1, display_name: "Lea", theme: "light", time_zone: "Asia/Tokyo", current_season: "2025-2026", flags: { beta_tester: false } });
+  const router = createMemoryRouter([{ path: "*", element: <OfflineLine /> }]);
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { container, router };
+}
+
+test("says since when, in the user's time zone, and only once that there is no signal", async () => {
+  // In Tokyo it is 14 March, 05:00
+  const oldest = { "/": Date.parse("2026-03-13T16:05:00Z"), "/areas": Date.parse("2026-03-12T05:05:00Z") };
+  offline.set({ down: "offline", oldest });
+  const { container, router } = show();
+  expect(container.textContent).toBe("Offline · data from 01:05");
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("Offline");
+  await act(() => router.navigate("/areas"));
+  expect(container.textContent).toBe("Offline · data from 12 Mar, 14:05");
+  expect(screen.getByRole("status")).toBe(status);
+  await act(() => router.navigate("/passes"));
+  expect(container.textContent).toBe("Offline");
+  act(() => offline.set({ down: "server", oldest }));
+  await act(() => router.navigate("/"));
+  expect(container.textContent).toBe("Can't reach Slopelog · data from 01:05");
+});
+
+test.each([
+  ["offline", t("app.offline")],
+  ["server", t("app.unreachable")],
+])("a page that isn't stored says so: %s", (code, text) => {
+  const error = new ApiError(0, { code, message: code, fields: [] });
+  render(<Failed error={error} retry={() => {}} />);
+  expect(screen.getByRole("alert").textContent).toBe(text + t("app.retry"));
+});

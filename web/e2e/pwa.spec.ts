@@ -156,7 +156,9 @@ test("the same build: no prompt, also when closed and started again", async ({ p
 /** What the browser keeps of a user: on the device and in this tab. Not the program's files, nor scroll positions. */
 const kept = (page: Page) =>
   page.evaluate(async () => {
-    const names = (await caches.keys()).filter((name) => !/^slopelog-(app-[0-9a-f]{16}|shell-v3)$/.test(name));
+    const names = (await caches.keys())
+      .filter((name) => !/^slopelog-(app-[0-9a-f]{16}|shell-v3)$/.test(name))
+      .map((name) => name.replace(/(-data-\d+)-index-[\w-]+\.js$/, "$1"));
     const keys = [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((key) => key !== "react-router-scroll-positions");
     return [...names, ...keys].toSorted();
   });
@@ -189,7 +191,7 @@ const ownSession = signIn.extend<{ signedIn: void; owner: string }>({
   owner: async ({ page }, provide) => provide((await page.evaluate(() => localStorage.getItem("slopelog-owner")))!),
 });
 
-/** As the stored answers of user `owner` will be, with every other key there is. */
+/** As if older builds had stored answers of user `owner`, and with every other key there is. */
 const store = (page: Page, owner: string) =>
   page.evaluate(async (user) => {
     for (const name of [`slopelog-data-${user}-a.js`, `slopelog-data-${user}-b.js`]) {
@@ -214,12 +216,12 @@ async function signInOn(page: Page) {
 
 const DAY = /10 Jan 2026/;
 
-ownSession("the client keeps nothing of the user that isn't known", async ({ page, context }) => {
+ownSession("the client keeps nothing of the user that isn't known", async ({ page, context, owner }) => {
   for (const path of ["areas", "next", "passes", "import", "feedback", "more", ""]) {
     await page.goto(`/app/${path}`);
     await expect(page.locator("main h1")).toBeVisible();
   }
-  expect(await kept(page)).toEqual(["slopelog-owner", "slopelog-theme"]);
+  expect(await kept(page)).toEqual([`slopelog-data-${owner}`, "slopelog-owner", "slopelog-theme"]);
   expect(await page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
   // Django's own, which only the server deletes: the client reads the first, the others are closed to scripts
   const cookies = (await context.cookies()).filter(({ httpOnly }) => !httpOnly);
@@ -231,7 +233,7 @@ ownSession("signing out in the client clears the device, also for another tab an
   const other = await context.newPage();
   await other.goto("/app/");
   await expect(other.getByRole("link", { name: DAY })).toBeVisible();
-  expect(await kept(page)).toHaveLength(7);
+  expect(await kept(page)).toHaveLength(6);
 
   await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
   await page.getByRole("link", { name: "Sign out" }).click();
@@ -259,7 +261,7 @@ ownSession("signing out on a page of the current app does the same", async ({ pa
   await other.goto("/app/days/1");
   await expect(other.locator("main h1")).toBeVisible();
   await page.goto("/accounts/logout/");
-  expect(await kept(page)).toHaveLength(7);
+  expect(await kept(page)).toHaveLength(6);
   await page.locator('form[action="/accounts/logout/"] button').click();
   await expect(other).toHaveURL(/\/accounts\/login\//);
   await expect.poll(() => kept(page)).toEqual([]);
@@ -281,14 +283,15 @@ ownSession("a page of another user, or a start of theirs, deletes what is there;
   for (const path of ["/coverage/", "/nothing-here/", "/home/", "/app/"]) {
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
-    expect((await kept(page)).filter((name) => name !== "timezoneSent")).toHaveLength(7);
+    // The client itself drops the answers of the two older builds
+    expect((await kept(page)).filter((name) => name !== "timezoneSent")).toHaveLength(path === "/app/" ? 6 : 8);
   }
   for (const path of ["/nothing-here/", "/app/"]) {
     await store(page, "999999");
     await page.evaluate((user) => sessionStorage.removeItem(`import-unsent:${user}`), owner);
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
-    const own = path === "/app/" ? ["slopelog-owner", "slopelog-theme"] : [];
+    const own = path === "/app/" ? [`slopelog-data-${owner}`, "slopelog-owner", "slopelog-theme"] : [];
     await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual(own);
   }
 });
@@ -543,4 +546,133 @@ ownSession("somebody else's session in this browser: the days of the one before 
   await expect(page.getByRole("alert")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(DAY)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("slopelog-owner"))).toBe(String(Number(owner) + 1));
+});
+
+const offlineLine = (page: Page) => page.getByText(/^(Offline|Can't reach Slopelog)( · data from \d\d:\d\d)?$/);
+/** The addresses of the answers stored for `user`. */
+const answers = (page: Page, user: string) =>
+  page.evaluate(async (prefix) => {
+    const names = (await caches.keys()).filter((name) => name.startsWith(prefix));
+    const keys = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
+    return keys.flat().map(({ url }) => new URL(url).pathname);
+  }, `slopelog-data-${user}-`);
+
+ownSession("what was opened opens again without a signal, says how old it is, and is fresh once the signal is back", async ({ page, context, owner }) => {
+  // Longer than the list and the day are thought fresh
+  ownSession.setTimeout(60_000);
+  await page.getByRole("link", { name: DAY }).click();
+  await expect(page.getByRole("heading", { name: "Your day" })).toBeVisible();
+  const day = new URL(page.url()).pathname;
+  const headline = await page.locator("main h1").innerText();
+  await page.goto("/app/areas");
+  const area = page.locator('main a[href^="/app/areas/"]').first();
+  const areaName = await area.innerText();
+  await area.click();
+  await expect(page).toHaveURL(/\/app\/areas\/\d+/);
+  const areaPath = new URL(page.url()).pathname;
+  await expect.poll(() => answers(page, owner)).toContain(`/api/v1${areaPath.slice(4)}/ridden`);
+  const areaTitle = await page.locator("main h1").innerText();
+
+  await context.setOffline(true);
+  await page.goto("/app/");
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  await expect(offlineLine(page)).toHaveText(/^Offline · data from \d\d:\d\d$/);
+  await page.goto(day);
+  await expect(page.locator("main h1")).toHaveText(headline);
+  await expect(offlineLine(page)).toHaveText(/data from/);
+  await page.goto(areaPath);
+  await expect(page.locator("main h1")).toHaveText(areaTitle);
+  await expect(offlineLine(page)).toHaveText(/data from/);
+  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await expect(page.locator('main a[href^="/app/areas/"]').first()).toHaveText(areaName);
+  await page.goto("/app/days/999999");
+  await expect(page.getByText("You're offline, and this page isn't stored on this device yet.")).toBeVisible();
+
+  await page.goto("/app/");
+  await expect(offlineLine(page)).toBeVisible();
+  const fresh = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/days" && response.ok());
+  await context.setOffline(false);
+  await fresh;
+  await expect(offlineLine(page)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+});
+
+ownSession("an answer that arrives after the sign-out, or is about somebody else, isn't kept or shown", async ({ page, context, owner }) => {
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/areas", async (route) => {
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch the areas");
+    });
+    await held;
+    await route.fulfill({ response });
+  });
+  // Without the restart that the sign-out in another tab brings: the answer meets a page that knows nothing yet
+  await page.evaluate(() => window.addEventListener("storage", (event) => event.stopImmediatePropagation(), { capture: true }));
+  const asked = page.waitForRequest("**/api/v1/areas");
+  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await asked;
+  const other = await context.newPage();
+  await other.goto("/accounts/logout/");
+  await other.locator('form[action="/accounts/logout/"] button').click();
+  await expect(other).toHaveURL(/:8001\/$/);
+  release!();
+  await page.waitForTimeout(1000);
+  expect(await answers(other, "")).toEqual([]);
+  expect((await kept(other)).filter((name) => name.includes("data"))).toEqual([]);
+});
+
+ownSession("the session has changed in another tab: the page starts again, and nothing of either is kept", async ({ page, owner }) => {
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
+  const theirs = String(Number(owner) + 1);
+  await page.route("**/api/v1/areas", async (route) => {
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch the areas");
+    });
+    await route.fulfill({ response, headers: { ...response.headers(), "x-slopelog-user": theirs } });
+  });
+  // The page starts again before anything of the answer is there: its next request has to go through
+  const again = page.waitForEvent("load");
+  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await again;
+  await page.unroute("**/api/v1/areas");
+  expect(await answers(page, theirs)).toEqual([]);
+  await expect.poll(() => answers(page, owner)).not.toContain("/api/v1/days");
+});
+
+ownSession("a silent server: the stored days after 5 seconds, the next page at once", async ({ page, context, owner }) => {
+  await page.goto("/app/areas");
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/areas/totals");
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
+  await context.route("**/api/v1/**", () => {});
+  await page.goto("/app/");
+  await page.waitForTimeout(3000);
+  await expect(page.getByText(DAY)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible({ timeout: 4000 });
+  await expect(offlineLine(page)).toHaveText(/^Can't reach Slopelog · data from \d\d:\d\d$/);
+  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await expect(page.locator('main a[href^="/app/areas/"]').first()).toBeVisible({ timeout: 1500 });
+});
+
+ownSession("the offline line: accessible, on every width and with large text", async ({ page, context, owner }) => {
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
+  await context.setOffline(true);
+  await page.goto("/app/");
+  await expect(offlineLine(page)).toBeVisible();
+  for (const [dark, width, size] of [[false, 360, ""], [true, 360, "200%"], [true, 1280, ""], [false, 320, "200%"]] as const) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.evaluate(([on, text]) => {
+      document.documentElement.classList.toggle("dark", on);
+      document.documentElement.style.fontSize = text;
+    }, [dark, size] as const);
+    const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const box = (await offlineLine(page).locator("..").boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(36);
+    // First on the page, and beside the rail on a wide window
+    expect(box.y).toBe(0);
+    if (width === 1280) expect(box.x).toBeGreaterThan(96);
+  }
 });

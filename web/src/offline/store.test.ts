@@ -1,0 +1,322 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { api, type ApiError, live, session } from "../api/client";
+import { offline } from "./state";
+import { ASK_MS, keep, LIMIT, WAIT_MS } from "./store";
+import { cacheOf, claim, MARK } from "./wipe";
+
+/** The browser's caches, in memory. `onPut` runs in the middle of a write. */
+class FakeCache {
+  entries = new Map<string, Response>();
+  async put(url: string, response: Response) {
+    await onPut();
+    this.entries.set(url, response);
+  }
+  async match(url: string) {
+    return this.entries.get(url)?.clone();
+  }
+  async matchAll() {
+    return [...this.entries.values()].map((entry) => entry.clone());
+  }
+  async delete(url: string) {
+    return this.entries.delete(url);
+  }
+}
+let all: Map<string, FakeCache>;
+let onPut: () => void | Promise<void>;
+let server: (request: Request) => Promise<Response>;
+const asked: string[] = [];
+const back = vi.fn<() => void>();
+
+const DAYS = "/api/v1/days";
+const at = (path: string) => window.location.origin + path;
+const storedPaths = () => [...all.values()].flatMap((cache) => [...cache.entries.keys()]).map((url) => url.slice(window.location.origin.length));
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+/** As the server answers user `id`; shared answers name nobody. */
+const answerOf = (id: number | null, body: unknown, status = 200) =>
+  Response.json(body, { status, headers: id ? { "X-Slopelog-User": String(id) } : {} });
+const online = (id: number, text: string) => async (request: Request) =>
+  request.url.endsWith("/me") ? answerOf(id, { id }) : answerOf(id, [text]);
+const noNetwork = () => Promise.reject(new TypeError("Failed to fetch"));
+const refuse = () => Promise.reject(new DOMException("refused", "SecurityError"));
+const silent = () => new Promise<Response>(() => {});
+
+const read = async (path: "/api/v1/days" | "/api/v1/areas" = DAYS) => (await api.GET(path)).data as unknown;
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date("2026-03-12T13:05:00Z") });
+  localStorage.clear();
+  sessionStorage.clear();
+  document.cookie = "csrftoken=one";
+  window.history.replaceState(null, "", "/app/");
+  all = new Map();
+  onPut = () => {};
+  asked.length = 0;
+  vi.stubGlobal("caches", {
+    open: async (name: string) => all.get(name) ?? all.set(name, new FakeCache()).get(name)!,
+    match: async (url: string, { cacheName }: { cacheName: string }) => all.get(cacheName)?.match(url),
+    keys: async () => [...all.keys()],
+    delete: async (name: string) => all.delete(name),
+  });
+  vi.stubGlobal("fetch", (request: Request) => {
+    asked.push(new URL(request.url).pathname);
+    return Promise.race([
+      server(request),
+      new Promise<never>((_resolve, reject) => request.signal.addEventListener("abort", () => reject(request.signal.reason))),
+    ]);
+  });
+  offline.back = back;
+  back.mockClear();
+  server = online(1, "live");
+  await claim(1, false);
+});
+afterEach(async () => {
+  localStorage.removeItem(MARK);
+  // Back online, so that nothing goes on asking
+  server = online(1, "live");
+  if (offline.now().down) await api.GET("/api/v1/me").catch(() => {});
+  await settle();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+test("what is stored, and what isn't", async () => {
+  const yes = ["me", "map-config", "season", "days", "days?page=1&page_size=50", "days/7", "days/7/map", "areas", "areas?season=2025-2026"];
+  yes.push("areas/totals", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026");
+  const no = ["settings", "passes", "imports", "strava", "days/7/rides", "days/7/runs/2/lifts", "areas/next?date=2026-03-12", "areas?q=peak"];
+  no.push("areas?season=2025-2026&q=peak", "networks", "meadow");
+  server = async (request) => answerOf(/config|3\/map/.test(request.url) ? null : 1, { id: 1 });
+  for (const path of [...yes, ...no]) await api.GET(`/api/v1/${path}` as typeof DAYS);
+  await settle();
+  expect(storedPaths().toSorted()).toEqual(yes.map((path) => `/api/v1/${path}`).toSorted());
+  expect([...all.keys()]).toEqual([cacheOf("1")]);
+});
+
+test.each([400, 401, 403, 404, 500, 502])("a %i isn't stored, and but for 502 not replaced", async (status) => {
+  await read();
+  await settle();
+  server = async () => answerOf(1, { error: { code: "no", message: "no", fields: [] } }, status);
+  const result = await read().catch((error: ApiError) => error.status);
+  expect(result).toEqual(status === 502 ? ["live"] : status);
+  await settle();
+  const entry = await all.get(cacheOf("1"))?.match(at(DAYS));
+  // A 401 deletes everything
+  expect(await entry?.json()).toEqual(status === 401 ? undefined : ["live"]);
+});
+
+test("another's answer is neither stored nor shown: the device is cleared, and the page starts again", async () => {
+  await read();
+  await settle();
+  const other = vi.spyOn(session, "other").mockImplementation(() => {});
+  const through = vi.fn<() => void>();
+  for (const status of [200, 404]) {
+    localStorage.setItem("slopelog-owner", "1");
+    server = async () => answerOf(2, ["theirs"], status);
+    void read().then(through, through);
+    await settle();
+    expect([...all.keys()]).toEqual([]);
+    expect(localStorage.getItem("slopelog-owner")).toBeNull();
+  }
+  expect(other).toHaveBeenCalledTimes(2);
+  expect(through).not.toHaveBeenCalled();
+});
+
+test("an answer that names nobody doesn't start the page again, and isn't stored as somebody's", async () => {
+  const other = vi.spyOn(session, "other");
+  server = async () => answerOf(null, ["whose?"]);
+  expect(await read()).toEqual(["whose?"]);
+  await settle();
+  expect(other).not.toHaveBeenCalled();
+  expect(storedPaths()).toEqual([]);
+});
+
+test.each([
+  ["signed out", () => localStorage.removeItem("slopelog-owner")],
+  ["somebody else has signed in", () => localStorage.setItem("slopelog-owner", "2")],
+  ["signed out without a signal", () => localStorage.setItem(MARK, "one")],
+])("%s before or while it is written: nothing stays", async (_, leave) => {
+  onPut = leave;
+  await keep(at(DAYS), answerOf(1, ["late"]));
+  expect([...all.keys()]).toEqual([]);
+  onPut = () => {};
+  await keep(at(DAYS), answerOf(1, ["late"]));
+  expect([...all.keys()]).toEqual([]);
+});
+
+test("a write that fails while somebody leaves: nothing stays either", async () => {
+  onPut = () => {
+    localStorage.removeItem("slopelog-owner");
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  await keep(at(DAYS), answerOf(1, ["late"]));
+  expect([...all.keys()]).toEqual([]);
+});
+
+test("only this user's answers of this build are read", async () => {
+  for (const name of [cacheOf("2"), "slopelog-data-1-index-old.js"]) {
+    const cache = new FakeCache();
+    cache.entries.set(at(DAYS), Response.json(["theirs"], { headers: { "X-Stored-At": "1" } }));
+    all.set(name, cache);
+  }
+  server = noNetwork;
+  await expect(read()).rejects.toThrow("Failed to fetch");
+});
+
+test("signed out since: nothing stored is read", async () => {
+  await read();
+  await settle();
+  server = noNetwork;
+  localStorage.setItem(MARK, "one");
+  await expect(read()).rejects.toThrow("Failed to fetch");
+});
+
+test("no network: the stored answer, with its time; the next at once, and the page before keeps its own", async () => {
+  await read();
+  await settle();
+  vi.setSystemTime(new Date("2026-03-12T14:00:00Z"));
+  await read("/api/v1/areas");
+  await settle();
+  server = noNetwork;
+  window.history.replaceState(null, "", "/app/areas");
+  expect(await read("/api/v1/areas")).toEqual(["live"]);
+  expect(offline.now()).toEqual({ down: "offline", oldest: { "/areas": Date.parse("2026-03-12T14:00:00Z") } });
+  server = silent;
+  // The oldest of a page counts
+  expect(await read()).toEqual(["live"]);
+  await read("/api/v1/areas");
+  expect(offline.now().oldest).toEqual({ "/areas": Date.parse("2026-03-12T13:05:00Z") });
+  window.history.replaceState(null, "", "/app/");
+  await read("/api/v1/areas");
+  expect(offline.now().oldest["/"]).toBe(Date.parse("2026-03-12T14:00:00Z"));
+});
+
+test("the user and the map's settings have no age", async () => {
+  await api.GET("/api/v1/me");
+  await settle();
+  server = noNetwork;
+  await api.GET("/api/v1/me");
+  expect(offline.now()).toEqual({ down: "offline", oldest: {} });
+});
+
+test("a silent server: the stored answer after 5 seconds; the late one is stored for the next time", async () => {
+  await read();
+  await settle();
+  let release: ((response: Response) => void) | undefined;
+  server = () => new Promise((resolve) => (release = resolve));
+  const through = vi.fn<(data: unknown) => void>();
+  void read().then(through);
+  await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
+  expect(through).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(through).toHaveBeenCalledWith(["live"]);
+  expect(offline.now().down).toBe("server");
+  release!(answerOf(1, ["late"]));
+  await settle();
+  expect(await (await all.get(cacheOf("1"))!.match(at(DAYS)))!.json()).toEqual(["late"]);
+  // One slow request doesn't start everything again and again
+  expect(back).not.toHaveBeenCalled();
+});
+
+test("slow, and nothing is stored: it is waited for", async () => {
+  server = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20_000));
+    return answerOf(1, ["slow"]);
+  };
+  const result = read();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(await result).toEqual(["slow"]);
+  expect(offline.now().down).toBeNull();
+});
+
+test("nothing stored: fails as ever at first, then says so", async () => {
+  server = noNetwork;
+  await expect(read()).rejects.toThrow("Failed to fetch");
+  await expect(read()).rejects.toMatchObject({ status: 0, code: "offline" });
+  server = async () => new Response("", { status: 503 });
+  await expect(read()).rejects.toMatchObject({ status: 0, code: "server" });
+  server = silent;
+  const result = read().catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(WAIT_MS);
+  expect(await result).toMatchObject({ status: 0, code: "server" });
+});
+
+test("back: asked every 30 seconds while the page is seen, and when the network returns", async () => {
+  await api.GET("/api/v1/me");
+  await settle();
+  server = noNetwork;
+  await read().catch(() => {});
+  asked.length = 0;
+  await vi.advanceTimersByTimeAsync(ASK_MS);
+  expect(asked).toEqual(["/api/v1/me"]);
+  const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await vi.advanceTimersByTimeAsync(ASK_MS);
+  expect(asked).toHaveLength(1);
+  seen.mockReturnValue("visible");
+  expect(back).not.toHaveBeenCalled();
+  server = online(1, "fresh");
+  window.dispatchEvent(new Event("online"));
+  await settle();
+  expect(back).toHaveBeenCalledOnce();
+  expect(offline.now()).toEqual({ down: null, oldest: {} });
+  await vi.advanceTimersByTimeAsync(ASK_MS * 3);
+  expect(asked).toHaveLength(2);
+});
+
+test("a 401 in the background ends the state too, so that it is asked for and answered", async () => {
+  await read();
+  await settle();
+  server = noNetwork;
+  await read();
+  server = async () => answerOf(null, {}, 401);
+  await read();
+  await settle();
+  expect(back).toHaveBeenCalledOnce();
+});
+
+test("a request the screen gave up is no sign of a lost signal", async () => {
+  await read();
+  await settle();
+  server = silent;
+  const controller = new AbortController();
+  const result = api.GET(DAYS, { signal: controller.signal }).catch((error: unknown) => error);
+  await settle();
+  controller.abort(new Error("left"));
+  expect(await result).toEqual(new Error("left"));
+  expect(offline.now().down).toBeNull();
+});
+
+test("who is signed in now is never answered from the store", async () => {
+  await api.GET("/api/v1/me");
+  await settle();
+  server = noNetwork;
+  await expect(api.GET("/api/v1/me", { fetch: live })).rejects.toThrow("Failed to fetch");
+});
+
+test("no more than the limit: the oldest go, but not who it is about", async () => {
+  await keep(at("/api/v1/me"), answerOf(1, { id: 1 }));
+  const big = "x".repeat(LIMIT / 4);
+  for (const id of [1, 2, 3, 4]) {
+    vi.advanceTimersByTime(1000);
+    await keep(at(`/api/v1/days/${id}`), answerOf(1, big));
+  }
+  expect(storedPaths()).toEqual(["/api/v1/me", "/api/v1/days/2", "/api/v1/days/3", "/api/v1/days/4"]);
+  await keep(at("/api/v1/days/5"), answerOf(1, "x".repeat(LIMIT)));
+  expect(storedPaths()).toHaveLength(4);
+});
+
+test("full, refused or missing storage: works as without", async () => {
+  onPut = () => Promise.reject(new DOMException("full", "QuotaExceededError"));
+  expect(await read()).toEqual(["live"]);
+  await settle();
+  vi.stubGlobal("caches", { open: refuse, match: refuse, keys: refuse, delete: refuse });
+  expect(await read()).toEqual(["live"]);
+  server = noNetwork;
+  await expect(read()).rejects.toThrow("Failed to fetch");
+  vi.stubGlobal("caches", undefined);
+  Reflect.deleteProperty(window, "caches");
+  server = online(1, "live");
+  expect(await read()).toEqual(["live"]);
+});

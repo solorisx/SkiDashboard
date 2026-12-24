@@ -253,6 +253,9 @@ def _boundary(view):
         may_override = response.status_code < 400 and getattr(request, "_api_shared", False)
         if not (may_override and response.has_header("Cache-Control")):
             response["Cache-Control"] = "private, no-store"
+        # Whose answer it is: the client stores it for this user only (web/src/offline/store.ts)
+        if request.user.is_authenticated and not getattr(request, "_api_shared", False):
+            response["X-Slopelog-User"] = str(request.user.pk)
         return response
 
     inner.csrf_exempt = True  # ninja's cookie auth checks CSRF; Django's middleware would answer in HTML

@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 
 import { ApiError, session } from "../api/client";
 import { meQuery } from "../api/me";
 import { t } from "../messages";
+import { useOffline } from "../offline/state";
 import { isOther } from "../offline/wipe";
 import { Mark } from "./Mark";
 import { Nav } from "./Nav";
@@ -27,6 +28,7 @@ function restart(left: boolean) {
   if (left) sessionStorage.clear();
 }
 
+session.other = () => restart(true);
 // Without a key, the server had everything deleted: signed out. Else the session may have ended in another tab
 window.addEventListener("storage", ({ key }) => isOther() && restart(key === null));
 // The browser may keep the page as it is, and bring it back with "Back"
@@ -114,12 +116,17 @@ export function App() {
   );
 }
 
-/** The navigation and room for it, a bar or a rail; below the screen the card for a new version. */
+// Without the line the page still shows
+const OfflineLine = lazy(() => import("../offline/OfflineLine").catch(() => ({ default: (): ReactNode => null })));
+
+/** The navigation and room for it, a bar or a rail; above the screen the line without a signal, below the screen the card for a new version. */
 function Frame({ children }: { children: ReactNode }) {
+  const { down } = useOffline();
   return (
     <>
       <Nav />
       <div className="flex min-h-dvh flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] min-[992px]:pb-0 min-[992px]:pl-24">
+        <Suspense>{down && <OfflineLine />}</Suspense>
         {children}
         <NewVersion />
       </div>

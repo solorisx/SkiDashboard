@@ -99,6 +99,13 @@ class PrivacyPageTests(TestCase):
         self.assertIn("receives your address, the messages sent to you and the feedback you send.", text)
         self.assertIn("Server logs, any backups, feedback you sent and the operator's sign-up notice", text)
 
+    def test_storage_in_the_browser_is_stated(self):
+        self.assertIn(
+            "Your browser stores display choices and your account number. Your browser may keep copies of your ski days "
+            "and areas for offline use. Signing out deletes them.",
+            self.text(),
+        )
+
     def test_usage_counting_is_stated(self):
         self.assertIn(
             "This data shows your ski days, helps improve lift detection and is used to count how many people use "
@@ -152,7 +159,7 @@ class PrivacyPageTests(TestCase):
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 475)
+        self.assertLessEqual(len(text.split()), 493)
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")
