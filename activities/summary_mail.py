@@ -36,7 +36,7 @@ def _one_line(text):
 def _new_names(laps):
     """Names of what was new ever, pistes first."""
     pistes = [
-        _one_line(piste["name"]) or (f"Piste {_one_line(piste['ref'])}" if piste["ref"] else "Unnamed piste")
+        _one_line(piste["name"]) or f"Piste {_one_line(piste['ref'])}"
         for lap in laps
         for piste in lap["pistes"]
         if piste["is_new_ever"]

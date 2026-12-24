@@ -33,6 +33,13 @@ STREET_HIGHWAYS = {
     f"{kind}{suffix}" for kind in ("motorway", "trunk", "primary", "secondary", "tertiary") for suffix in ("", "_link")
 } | {"unclassified", "residential", "living_street", "pedestrian", "road"}
 
+# Tags that mark a lift or piste as out of use if they are "yes". On a road only the piste: ones count for a piste:
+# the others can mean the road
+OUT_OF_USE_KEYS = ("abandoned", "disused", "proposed", "construction", "removed")
+PISTE_OUT_OF_USE_KEYS = ("piste:abandoned", "piste:disused", "piste:proposed")
+# "closed" is left out: it may be for a day only
+PISTE_OUT_OF_USE_STATUS = {"abandoned", "disused", "proposed", "planned"}
+
 # Lifts and pistes are confirmed only if the file holds at least this share of each that is not gone
 MIN_SHARE = 0.8
 
@@ -520,10 +527,24 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict):
     Piste.objects.bulk_update(without_line, ["geom", "geom_updated_on", "length"])
 
 
+def _piste_out_of_use(tags):
+    keys = PISTE_OUT_OF_USE_KEYS if "highway" in tags else PISTE_OUT_OF_USE_KEYS + OUT_OF_USE_KEYS
+    return tags.get("piste:status") in PISTE_OUT_OF_USE_STATUS or any(tags.get(key) == "yes" for key in keys)
+
+
 def _lifts_and_pistes(ways):
-    """The ways that are lifts and those that are pistes."""
-    lift_ways = [way for way in ways if "aerialway" in way.get("tags", {})]
-    piste_ways = [way for way in ways if "piste:type" in way.get("tags", {}) and "aerialway" not in way["tags"]]
+    """The ways that are lifts and those that are pistes, without the ones out of use.
+
+    Those are neither written nor confirmed: a stored row keeps what it had and is gone (``osm.history``).
+    """
+    lift_ways, piste_ways = [], []
+    for way in ways:
+        tags = way.get("tags", {})
+        if "aerialway" in tags:
+            if not any(tags.get(key) == "yes" for key in OUT_OF_USE_KEYS):
+                lift_ways.append(way)
+        elif "piste:type" in tags and not _piste_out_of_use(tags):
+            piste_ways.append(way)
     return lift_ways, piste_ways
 
 

@@ -65,7 +65,7 @@ React and TypeScript client on `/api/v1/`, served at `/app/` ([ADR-0012](adr/001
 python3 manage.py shell -c "from django.contrib.auth.models import User; print(list(User.objects.values_list('id', 'email')))"
 ```
 
-For browser tests and screenshots, `seed_demo_account` puts a synthetic user (`demo@slopelog.invalid`, seasons 2024/25 and 2025/26) and a fictional resort into an empty database. It refuses on a cloud deployment and in a database that already has ski areas. Its last output line is the user id for `NEW_CLIENT_USER_IDS`; a second run changes nothing. To sign in, set `DEMO_PASSWORD` (without it, a new account has no password).
+For browser tests and screenshots, `seed_demo_account` puts a synthetic user (`demo@slopelog.invalid`, seasons 2024/25 and 2025/26) and a fictional resort into an empty database. It refuses on a cloud deployment and in a database that already has ski areas. A second account without days (`theme@slopelog.invalid`) is for the test that changes settings. Its last output line is both user ids, for `NEW_CLIENT_USER_IDS`; a second run changes nothing. To sign in, set `DEMO_PASSWORD` (without it, a new account has no password).
 
 ```bash
 createdb skidashboard_demo
@@ -297,7 +297,7 @@ SkiDashboard/
 - A day of `/passes/<id>` and `/ticket-days` has its `season`, and each area of it the known `price` for the date and whether it is the user's `own`
 - `PUT /api/v1/ticket-prices/<area_id>/<season>` `{"amount": "67.50", "currency": "CHF"}` and `DELETE` — the user's own full-day price of an area for a whole season, in any season whatever the plan; general prices and other users' rows never change. Own rows that reach beyond the season keep their days outside it; own prices inside it are replaced for good. 204 also when nothing changes; limit `cost_write`
 - One assignment (`api/passes.py: SkiDays`) serves these, `/passes` and `season_pass`/`season_pass_id` of `/days/<id>`. A date counts for one pass, whole: activities there in an area another pass could also take stand with it. The one ticket of a date without a pass is the CHF one if there is one, else the first currency by code
-- A lift or piste is new on the day of the user's first ride on it, by the day's start time (not the import order), computed on each request. OSM piste parts with the same name (or ref) and difficulty within 2 km of each other are one piste, chained: a part close to two others joins them. The areas list and map follow the same rule, but only with the map pistes inside the area. A day's season is the one whose bounds (profile time zone) contain its start. Without premium features, another season's day is 403 `plan_limit`; the flags still use the whole history
+- A lift or piste is new on the day of the user's first ride on it, by the day's start time (not the import order), computed on each request; a piste with neither name nor number is never new, though it counts as ridden. OSM piste parts with the same name (or ref) and difficulty within 2 km of each other are one piste, chained: a part close to two others joins them. The areas list and map follow the same rule, but only with the map pistes inside the area. A day's season is the one whose bounds (profile time zone) contain its start. Without premium features, another season's day is 403 `plan_limit`; the flags still use the whole history
 
 ### OSM Admin
 - `POST /osm/admin/sync-osm-api/` — Sync from Overpass API

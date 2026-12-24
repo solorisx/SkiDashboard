@@ -19,6 +19,7 @@ from cost.tasks import recompute_activity_costs
 from osm.models import Piste, SkiArea
 
 EMAIL = "demo@slopelog.invalid"  # reserved domain: mail to it goes nowhere
+THEME_EMAIL = "theme@slopelog.invalid"  # no days: for the browser test that changes account settings
 
 # piste: number, grade. As in OSM, some have no number, others neither
 SIGNS = {
@@ -58,7 +59,7 @@ DAYS = (
 
 
 class Command(BaseCommand):
-    help = "Create the synthetic demo account and print its user id. A second run changes nothing."
+    help = "Create the synthetic demo accounts and print their user ids. A second run changes nothing."
 
     def handle(self, *args, **options):
         if settings.ON_CLOUD:
@@ -74,10 +75,20 @@ class Command(BaseCommand):
             except Exception as exc:
                 # The type only, as in compare_parse; _isolated() would otherwise leave no trace
                 raise CommandError(f"Seeding failed: {type(exc).__name__}") from exc
-        if password and not user.check_password(password):
-            user.set_password(password)
-            user.save(update_fields=["password"])
-        self.stdout.write(str(user.pk))
+        theme = get_user_model().objects.filter(email=THEME_EMAIL).first() or self.build_theme_account()
+        for account in (user, theme):
+            if password and not account.check_password(password):
+                account.set_password(password)
+                account.save(update_fields=["password"])
+        self.stdout.write(f"{user.pk},{theme.pk}")
+
+    def build_theme_account(self):
+        """A second account, so that a test changing its settings changes nothing the other tests see."""
+        with transaction.atomic():
+            user = get_user_model().objects.create_user("theme", THEME_EMAIL)
+            UserProfile.objects.create(user=user, profile_confirmed=True)
+            EmailAddress.objects.create(user=user, email=THEME_EMAIL, verified=True, primary=True)
+        return user
 
     def build(self):
         from activities.tests.regression.resort import build_resort

@@ -29,11 +29,11 @@ function Medal({ rarity }: { rarity: Badge["rarity"] }) {
 export function Medals({ badges }: { badges: Badge[] }) {
   if (!badges.length) return null;
   return (
-    <section aria-labelledby="badges">
+    <section aria-labelledby="badges" className="@container">
       <h2 id="badges" className="pt-8 pb-3 text-xl font-bold">
         {t("day.badges")}
       </h2>
-      <ul className="grid grid-cols-3 gap-x-3 gap-y-5">
+      <ul className="grid grid-cols-3 gap-x-3 gap-y-5 @max-[14rem]:grid-cols-1">
         {badges.map((badge, index) => (
           <li key={index} className="flex flex-col items-center text-center">
             <Medal rarity={badge.rarity} />

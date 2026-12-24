@@ -4,7 +4,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from core.models import UserProfile
@@ -145,3 +145,31 @@ class HeadMarkupTests(TestCase):
         response = self.client.get("/home/")
         self.assertEqual(response.status_code, 200)
         self.assert_pwa_markup(response.content.decode())
+
+
+class ClientManifestTests(TestCase):
+    """The new client's own manifest, so that it installs as an app beside the current one."""
+
+    def fetch(self):
+        response = self.client.get("/app/manifest.webmanifest")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/manifest+json")
+        self.assertEqual(response["Cache-Control"], "public, max-age=3600")
+        return json.loads(response.content)
+
+    def test_public_and_there_with_the_client_off(self):
+        with override_settings(NEW_CLIENT_ENABLED=False):
+            off = self.fetch()
+        self.client.force_login(make_user("m@example.test", True))
+        with override_settings(NEW_CLIENT_ENABLED=True):
+            self.assertEqual(self.fetch(), off)
+
+    def test_an_app_of_its_own_with_the_look_of_the_current_one(self):
+        new, old = self.fetch(), json.loads(self.client.get("/manifest.webmanifest").content)
+        self.assertEqual((new["id"], new["start_url"], new["scope"]), ("/app/", "/app/", "/"))
+        # The current app has no id, so the browser takes its start address
+        self.assertNotEqual(new["id"], old.get("id", old["start_url"]))
+        for key in ("name", "short_name", "display", "theme_color", "icons"):
+            self.assertEqual(new[key], old[key])
+        css = (Path(settings.BASE_DIR) / "static" / "css" / "design-tokens.css").read_text()
+        self.assertEqual(new["background_color"], re.search(r"--sl-bg-page:\s*(#[0-9a-f]{6})", css).group(1))
