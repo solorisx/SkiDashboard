@@ -4,6 +4,7 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.models import Count, Min, Q
 
+from activities.days import _text
 from activities.models import LiftRide, PisteRide
 from activities.utils import completeness_cache
 from osm import history
@@ -840,7 +841,8 @@ def calculate_activity_piste_completeness(activity):
     )
 
     previous_piste_ids = set(previous_piste_rides)
-    new_pistes = [p for p in activity_pistes if p.id not in previous_piste_ids]
+    # One without a name or number is never new, as on the Day page
+    new_pistes = [p for p in activity_pistes if p.id not in previous_piste_ids and (_text(p.name) or _text(p.ref))]
 
     new_distance_discovered = sum(p.length for p in new_pistes if p.length)
 

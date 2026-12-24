@@ -56,6 +56,23 @@ async function forget(url: string, cache: Cache) {
   for (const { url: other } of await cache.keys()) if (pathOf(other).startsWith(`${path}/`)) await cache.delete(other);
 }
 
+/** The lists and sums a day counts in. */
+const COUNTED = /\/(days|season|areas(\/totals|\/\d+\/ridden)?)$/;
+
+/** The user has deleted a day: it goes at once, and with it every list and sum that still has it. Never throws. */
+export async function dropDay(id: number): Promise<void> {
+  try {
+    const user = holder();
+    if (!user) return;
+    await change(user, async (cache) => {
+      await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
+      for (const { url } of await cache.keys()) if (COUNTED.test(pathOf(url))) await cache.delete(url);
+    });
+  } catch {
+    // Without storage nothing is stored
+  }
+}
+
 /** A good answer to a GET, or one that `isGone`. Never throws: a full or refused storage leaves the app as it is. */
 export async function keep(url: string, response: Response): Promise<void> {
   try {
