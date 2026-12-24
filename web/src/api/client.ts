@@ -1,7 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch";
 
 import type { components, paths } from "../generated/api";
-import { BUT_NOTES, claim, csrfToken, wipe } from "../offline/wipe";
+import { BUT_NOTES, claim, csrfToken, dropAnswers, isAnother, wipe } from "../offline/wipe";
 
 export { csrfToken };
 
@@ -32,21 +32,65 @@ export const navigation = {
   assign: (url: string) => window.location.assign(url),
 };
 
-/** `ended` is told of every 401, before the client leaves for sign-in. `left` puts its own screen in place of the app. */
-export const session = { ended: () => {}, left: () => {} };
+/**
+ * `ended` is told of every 401, before the client leaves for sign-in. `left` puts its own screen in place of the app.
+ * `other` starts the page again, as somebody else is signed in.
+ */
+export const session = { ended: () => {}, left: () => {}, other: () => {} };
+
+/** What is stored for reading without a signal (offline/store.ts). Not a search, nor what is changed on its page. */
+const KEPT = /\/api\/v1\/(me|map-config|season|days(\/\d+(\/map)?)?|areas(\/totals|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
+const isKept = ({ method, url }: Request) => method === "GET" && KEPT.test(url) && "caches" in window;
+const store = () => import("../offline/store");
+/** A day, or a part of it: deleted, corrected, or found to be gone while doing so. */
+const DAY = /\/api\/v1\/days\/(\d+)/;
+
+/** Only what the server says now. Looked up per call, so tests can replace it. */
+export const live = (request: Request) => globalThis.fetch(request);
+
+async function liveOrStored(request: Request): Promise<Response> {
+  const page = window.location.pathname.slice(4);
+  const answer = live(request);
+  if (!isKept(request)) return answer;
+  // Handled below, or by who asked
+  answer.catch(() => {});
+  const { answer: choose } = await store().catch(async () => {
+    // Without that file signing out may not work without a signal either: then there must be nothing to delete
+    await dropAnswers().catch(() => {});
+    return { answer: null };
+  });
+  return choose ? choose(request, answer, page) : answer;
+}
 
 const auth: Middleware = {
   onRequest({ request }) {
     if (!SAFE.has(request.method)) request.headers.set("X-CSRFToken", csrfToken());
     return request;
   },
-  async onResponse({ response, schemaPath }) {
+  async onResponse({ request, response, schemaPath }) {
     const me = schemaPath === "/api/v1/me";
+    // The session has changed: nothing of the answer is stored or shown
+    if (isAnother(response.headers.get("X-Slopelog-User"))) {
+      await wipe();
+      session.other();
+      return await new Promise<never>(() => {});
+    }
+    const day = !SAFE.has(request.method) && (response.ok || response.status === 404) && DAY.exec(request.url)?.[1];
+    // Before the screen goes on and asks again
+    if (day) await store().then(({ dropDay }) => dropDay(day)).catch(() => {});
+    const stored = response.headers.has("X-Stored-At");
+    const copy = !stored && isKept(request) ? response.clone() : null;
+    // Which of them stay or go: offline/store.ts
+    const remember = () => {
+      if (copy) void store().then(({ keep }) => keep(request.url, copy)).catch(() => {});
+    };
     if (response.ok) {
       // Before anything of the answer is shown
-      if (me) await claim(((await response.clone().json()) as components["schemas"]["MeOut"]).id);
+      if (me) await claim(((await response.clone().json()) as components["schemas"]["MeOut"]).id, stored);
+      remember();
       return;
     }
+    remember();
     if (response.status === 401) {
       session.ended();
       await wipe(BUT_NOTES);
@@ -63,8 +107,7 @@ const auth: Middleware = {
 export const api = createClient<paths>({
   baseUrl: window.location.origin,
   credentials: "same-origin",
-  // Looked up per call, so tests can replace it
-  fetch: (request) => globalThis.fetch(request),
+  fetch: liveOrStored,
 });
 api.use(auth);
 
@@ -73,7 +116,7 @@ api.use(auth);
  * Only once the server answers, as offline a reload would leave the app for the browser's error page.
  */
 export const reloadOnceAnswered = () =>
-  api.GET("/api/v1/me").then(
+  api.GET("/api/v1/me", { fetch: live }).then(
     () => navigation.assign(window.location.href),
     () => undefined,
   );

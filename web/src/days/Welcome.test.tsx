@@ -32,6 +32,7 @@ async function server(request: Request) {
   const { pathname } = new URL(request.url);
   asked.push(pathname);
   if (pathname === "/api/v1/days") return Response.json({ items: days, count: days.length });
+  if (pathname === "/api/v1/season") return Response.json({ now: { days: 0 }, before: null });
   if (pathname === "/api/v1/strava") return Response.json(sync);
   return filesFail ? Response.json({}, { status: 400 }) : Response.json(imports(files));
 }

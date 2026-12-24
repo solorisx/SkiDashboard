@@ -52,7 +52,10 @@ export function Failed({
 }) {
   const gone = error instanceof ApiError && error.status === 404 ? texts.gone : undefined;
   const plan = error instanceof ApiError && error.code === "plan_limit" ? texts.plan : undefined;
-  const text = gone ?? plan ?? t("app.error");
+  // From offline/store.ts: neither the server nor the device has an answer
+  const code = error instanceof ApiError && error.status === 0 ? error.code : "";
+  const none = code === "offline" ? t("app.offline") : code && t("app.unreachable");
+  const text = gone ?? plan ?? (none || t("app.error"));
   return (
     <div role="alert" className="py-4">
       {page ? (

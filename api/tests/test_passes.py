@@ -10,11 +10,11 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.models import Activity
 from core.models import UserProfile
-from cost.models import TicketPrice
+from cost.models import SeasonPass, TicketPrice
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import make_activity
-from .test_areas import AreasTestCase, at, make_covered_area, make_pass, ride
+from .test_areas import AreasTestCase, at, make_covered_area, make_lift, make_pass, ride
 
 
 class Passes(AreasTestCase):
@@ -259,3 +259,48 @@ class Passes(AreasTestCase):
         self.assertEqual(sum(p["verdict"]["days"] for p in self.passes()), 1001)
         self.assertEqual(len(self.passes()), 10)
         self.assertEqual(self.queries(), one)
+
+
+class UsersDay(AreasTestCase):
+    """A pass is valid through the date in the user's time zone."""
+
+    # Each moment with the date it is there; the UTC date differs
+    ZONES = (
+        ("Pacific/Auckland", at(2026, 6, 30, 13), date(2026, 7, 1)),
+        ("Pacific/Honolulu", at(2026, 7, 1, 5), date(2026, 6, 30)),
+    )
+
+    def test_on_pass_the_verdict_and_is_active_agree(self):
+        area = make_covered_area("Fictive Alps")
+        make_lift(area)
+        ride(self.user, area, [], at(2026, 5, 1))  # listed also without a pass
+        # One cheap ticket, so that a pass is judged by whether it has ended
+        TicketPrice.objects.create(skiarea=area, price=1, valid_from=date(2020, 1, 1), valid_until=date(2030, 1, 1))
+        UserProfile.objects.get_or_create(user=self.user)
+        for zone, now, today in self.ZONES:
+            UserProfile.objects.filter(user=self.user).update(timezone=zone)
+            for last_day, valid in ((today - timedelta(days=1), False), (today, True)):
+                with self.subTest(zone=zone, valid_until=last_day):
+                    season_pass = make_pass(self.user, date(2026, 4, 1), last_day, skiarea=area)
+                    with mock.patch("django.utils.timezone.now", return_value=now):
+                        [listed] = self.areas()
+                        [judged] = self.get("/api/v1/passes")
+                        is_active = SeasonPass.objects.get(pk=season_pass.pk).is_active
+
+                    self.assertEqual(listed["on_pass"], valid)
+                    self.assertEqual(judged["verdict"]["state"] != "not_paid_off", valid)
+                    self.assertEqual(is_active, valid)
+                    season_pass.delete()
+
+    def test_networks_count_members_of_the_users_day(self):
+        area = make_covered_area("Fictive Alps")
+        network = SkiAreaNetwork.objects.create(name="Fictive Card")
+        SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area, valid_to=date(2026, 6, 30))
+        UserProfile.objects.get_or_create(user=self.user)
+        for zone, now, today in self.ZONES:
+            with self.subTest(zone=zone):
+                UserProfile.objects.filter(user=self.user).update(timezone=zone)
+                with mock.patch("django.utils.timezone.now", return_value=now):
+                    [found] = self.get("/api/v1/networks")
+
+                self.assertEqual(found["areas"], 1 if today <= date(2026, 6, 30) else 0)

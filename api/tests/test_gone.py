@@ -182,8 +182,8 @@ class Totals(GoneTestCase):
             import_without(self.gone_lift, self.gone_piste)
             self.assertIsNotNone(history.cutoff())
             for url in urls:
-                # The area page reads the names of its ways and of the gone ones that the user rode
-                self.assertEqual(self.count_queries(url), before[url] + url.endswith("/ridden"), url)
+                # The area page reads the gone ways that the user rode, then the names of those and of its own
+                self.assertEqual(self.count_queries(url), before[url] + 2 * url.endswith("/ridden"), url)
 
     def count_queries(self, url):
         cache.clear()
@@ -371,6 +371,21 @@ class AreaPageParts(GoneTestCase):
         found = self.ridden(self.area, season="2026-2027")["pistes"]
         self.assertEqual([(line["id"], line["share"]) for line in found], [(low.pk, 100)])
         self.assertEqual([line["id"] for line in self.ridden(self.area)["pistes"]], [low.pk, high.pk])
+
+    def test_a_gone_way_that_does_not_count_joins_nothing(self):
+        # 3 km apart, so only a way between them could join them
+        low = run(self.area, "Long Run", (0, 0), (0, 5))
+        high = run(self.area, "Long Run", (0, 35), (0, 40))
+        others = [
+            run(self.area, "Long Run", (0, 5), (0, 35), **fields)
+            for fields in ({"piste_type": "sled"}, {"piste_difficulty": "freeride"}, {"piste_grooming": "backcountry"})
+        ]
+        ride(self.user, self.area, others, at(2026, 1, 5))
+        ride(self.user, self.area, [low], at(2026, 12, 5))
+        import_without(*others)
+        with patch.object(days, "_whole_pistes", wraps=days._whole_pistes) as parts:
+            self.assertEqual([line["id"] for line in self.ridden(self.area)["pistes"]], [low.pk])
+        self.assertEqual(sorted(parts.call_args.args[0]), [low.pk, high.pk])
 
     def test_another_users_gone_way_changes_nothing(self):
         living = run(self.area, "Blue Run", (0, 0), (0, 10))
