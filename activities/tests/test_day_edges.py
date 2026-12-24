@@ -1,0 +1,408 @@
+"""The lift before the first run of a recording and the one after its last run."""
+
+from dataclasses import replace
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.contrib.gis.geos import LineString
+from django.core.cache import cache
+
+from activities.activity_parser import ActivityParser, process_track
+from activities.ingest.track import Track
+from activities.models import Activity, Lap, LiftRide
+from osm.models import Aerialway, Station
+
+from .regression.resort import build_resort, lonlat
+from .regression.tracks import DAYS, _samples, day, gap, lift, pause, run
+from .test_lift_fallbacks import START, FallbackTestCase, track
+from .test_lift_ranking import BOTTOM, TOP
+
+VALLEY, SUMMIT = (0, 0, 1500), (0, 1000, 1900)
+# A climb on foot away from every lift: without a turning point there is no run
+AWAY = (0, -400, 1560)
+
+
+class EdgeTestCase(FallbackTestCase):
+    def day_of(self, *corners, timezone_name="UTC"):
+        """[lift names] per run of a day through (x, y, altitude) corners."""
+        a_day = track(*corners)
+        a_day.timezone = timezone_name
+        return [[ride[0] for ride in rides] for rides in self.lift_rides(a_day)]
+
+
+class FirstRunTests(EdgeTestCase):
+    def test_a_station_tagged_bottom_is_no_upper_end(self):
+        # Both ends tagged so: the altitudes would still call this one the upper end
+        self.lift("lift")
+        Station.objects.filter(pk=self.stations[TOP].pk).update(station="bottom", altitude=1900)
+        Station.objects.filter(pk=self.stations[BOTTOM].pk).update(altitude=1500)
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [[]])
+
+    def test_one_station_without_a_tag_tells_no_direction(self):
+        lift_ = self.lift("lift")
+        lift_.station_nodes.remove(self.stations[BOTTOM])
+        Station.objects.filter(pk=self.stations[TOP].pk).update(station="")
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [[]])
+
+    def test_start_at_the_top(self):
+        self.lift("lift")
+
+        self.assertEqual(self.lift_rides(track(SUMMIT, VALLEY, AWAY)), [[("lift", True, START)]])
+
+    def test_start_shortly_before_the_top(self):
+        self.lift("lift")
+
+        # 100 m and 160 m before it: with 40 m and 64 m still to climb
+        for corner in ((0, 900, 1860), (0, 840, 1836)):
+            with self.subTest(corner=corner):
+                self.assertEqual(self.day_of(corner, SUMMIT, VALLEY, AWAY), [["lift"]])
+                Activity.objects.all().delete()
+
+    def test_start_during_the_ride_takes_the_lift_along_the_samples(self):
+        self.lift("ridden")
+        # Its top is at the start of the run, so it was the one taken before: the nearest station of all
+        self.lift("other", bottom=(300, 0), top=(20, 1040))
+
+        self.assertEqual(self.day_of((0, 600, 1740), (20, 1040, 1900), VALLEY, AWAY), [["ridden"]])
+
+    def test_no_lift_that_ends_there(self):
+        # One starts where the run starts, one ends out of reach
+        self.lift("from here", bottom=TOP, top=(0, 2000))
+        self.lift("far", bottom=(900, 0), top=(400, 1000))
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [[]])
+
+    def test_start_at_a_bottom_station(self):
+        self.lift("from here", bottom=TOP, top=(0, 2000))
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [[]])
+
+    def test_without_tags_the_altitudes_tell_the_upper_end(self):
+        for top_altitude, expected in ((1900, [["lift"]]), (1200, [[]])):
+            with self.subTest(top_altitude=top_altitude):
+                self.lift("lift")
+                Station.objects.filter(node__geom__dwithin=(self.stations[TOP].node.geom, 0.0001)).update(
+                    station="", altitude=top_altitude
+                )
+                Station.objects.filter(pk=self.stations[BOTTOM].pk).update(station="", altitude=1500)
+
+                self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), expected)
+
+                Activity.objects.all().delete()
+                Aerialway.objects.all().delete()
+                Station.objects.all().delete()
+                self.stations.clear()
+                self.parser = ActivityParser()
+
+    def test_two_tops_equally_near_with_different_bottoms(self):
+        self.lift("west", bottom=(-300, 0), top=(-20, 1000))
+        self.lift("east", bottom=(300, 0), top=(30, 1000))
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [[]])
+
+    def test_a_top_at_least_50_m_farther_is_no_rival(self):
+        self.lift("far", bottom=(-300, 0), top=(-80, 1000))
+        self.lift("near", bottom=(300, 0), top=(10, 1000))
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [["near"]])
+
+    def test_twins_count_once(self):
+        first = self.lift("first")
+        self.lift("second")
+        Aerialway.objects.filter(pk=first.pk).update(name="first")  # moves the row behind the second one
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [["first"]])
+
+    def test_a_day_without_a_run_is_left_alone(self):
+        self.lift("lift")
+
+        self.assertEqual(self.day_of(VALLEY, SUMMIT), [])
+        self.assertFalse(LiftRide.objects.exists())
+
+
+class TieTests(EdgeTestCase):
+    """The day starts at a top where lifts from different bottoms end; "west" is the nearer of those two."""
+
+    WEST, EAST = (-300, 0, 1500), (300, 0, 1500)
+
+    def setUp(self):
+        super().setUp()
+        self.lift("east", bottom=(300, 0), top=(30, 1000))
+        self.lift("west", bottom=(-300, 0), top=(-10, 1000))
+
+    def first_run(self, *ridden):
+        """The lifts before the first run, when the lifts from the ``ridden`` bottoms are taken after it."""
+        corners = [SUMMIT]
+        for bottom in ridden:
+            corners += [bottom, SUMMIT]
+        return self.day_of(*corners, VALLEY, AWAY)[0]
+
+    def test_none_ridden_later(self):
+        self.assertEqual(self.first_run(), [])
+
+    def test_the_one_ridden_later(self):
+        for bottom, name in ((self.EAST, "east"), (self.WEST, "west")):
+            with self.subTest(name=name):
+                self.assertEqual(self.first_run(bottom), [name])
+                Activity.objects.all().delete()
+
+    def test_the_nearer_one_if_both_are_ridden_later(self):
+        self.assertEqual(self.first_run(self.EAST, self.WEST), ["west"])
+
+    def test_a_lift_50_m_farther_does_not_win_however_often_it_is_ridden(self):
+        self.lift("far", bottom=(600, 0), top=(80, 1000))
+        far = (600, 0, 1500)
+
+        self.assertEqual(self.first_run(far, far, far), [])
+
+    def test_the_ride_is_as_if_found_at_once(self):
+        laps = self.lift_rides(track(SUMMIT, self.EAST, SUMMIT, VALLEY, AWAY))
+
+        self.assertEqual(laps[0][0], ("east", True, START))
+        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east"], ["east"]])
+
+    def test_a_twin_of_a_tied_lift_is_taken_if_it_is_the_one_ridden(self):
+        self.lift("east twin", bottom=(300, 0), top=(30, 1000), via=[(260, 500)])
+
+        laps = self.lift_rides(track(SUMMIT, self.EAST, (260, 500, 1700), SUMMIT, VALLEY, AWAY))
+
+        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east twin"], ["east twin"]])
+
+
+class EarlierRecordingTests(EdgeTestCase):
+    """The day here begins at the top at 08:00 UTC."""
+
+    def setUp(self):
+        super().setUp()
+        self.lift("lift")
+
+    def recording(self, hours_before, end=(0, 1000), user=None, zone="UTC", lasting=timedelta(minutes=30), held="lift"):
+        """An earlier recording, which holds a ride on the lift ``held`` after its run."""
+        start = START - timedelta(hours=hours_before)
+        activity = Activity.objects.create(
+            user=user or self.user,
+            name="Earlier",
+            timestamp=start,
+            start_time=start,
+            timezone=zone,
+            total_elapsed_time=lasting,
+            total_timer_time=lasting,
+            total_distance=0,
+            start_position="SRID=4326;POINT(7.5 46.5)",
+            geom=LineString(lonlat(0, 0), lonlat(*end), srid=4326),
+            sport_profile_name="AlpineSki",
+        )
+        if held:
+            run_end = start + timedelta(minutes=10)
+            lap = Lap.objects.create(
+                activity=activity,
+                lap_index=1,
+                timestamp=start,
+                start_time=start,
+                end_time=run_end,
+                start_position="SRID=4326;POINT(7.5 46.5)",
+                end_position="SRID=4326;POINT(7.5 46.5)",
+                total_elapsed_time=run_end - start,
+                total_timer_time=run_end - start,
+                total_distance=0,
+            )
+            aerialway = Aerialway.objects.get(name=held)
+            LiftRide.objects.create(lap=lap, aerialway=aerialway, uphill=True, timestamp=run_end)
+
+    def lifts(self, timezone_name="UTC"):
+        rides = self.day_of(SUMMIT, VALLEY, AWAY, timezone_name=timezone_name)
+        return rides[-1]
+
+    def test_the_earlier_one_stopped_within_500_m(self):
+        for end, expected in (((0, 1450), []), ((0, 550), []), ((0, 1550), ["lift"]), ((0, 450), ["lift"])):
+            with self.subTest(end=end):
+                self.recording(1, end=end)
+                self.assertEqual(self.lifts(), expected)
+                Activity.objects.all().delete()
+
+    def test_starting_farther_down_the_lift_was_ridden_again(self):
+        self.lift("short", bottom=(0, 600), top=(20, 1000))
+        self.recording(1, held="short")
+
+        self.assertEqual(self.day_of((0, 600, 1740), (20, 1000, 1900), VALLEY, AWAY), [["short"]])
+
+    def test_the_earlier_one_holds_no_ride(self):
+        self.recording(1, held=None)
+
+        self.assertEqual(self.lifts(), ["lift"])
+
+    def test_the_earlier_one_holds_a_ride_on_another_lift(self):
+        self.lift("elsewhere", bottom=(900, 0), top=(900, 1000))
+        self.recording(1, held="elsewhere")
+
+        self.assertEqual(self.lifts(), ["lift"])
+
+    def test_a_twin_of_the_held_lift_is_the_same_ride(self):
+        self.lift("twin")
+        self.recording(1, held="twin")
+
+        self.assertEqual(self.lifts(), [])
+
+    def test_another_users_recording_does_not_count(self):
+        self.recording(1, user=get_user_model().objects.create_user("other", "other@example.com"))
+
+        self.assertEqual(self.lifts(), ["lift"])
+
+    def test_a_recording_that_ended_later_does_not_count(self):
+        self.recording(1, lasting=timedelta(hours=2))
+
+        self.assertEqual(self.lifts(), ["lift"])
+
+    def test_the_same_local_date_on_another_utc_date(self):
+        # 21:00 on 15 January there, the earlier one at 01:00
+        self.recording(20, zone="Pacific/Auckland")
+
+        self.assertEqual(self.lifts("Pacific/Auckland"), [])
+
+    def test_the_same_utc_date_on_another_local_date(self):
+        # 00:00 on 15 January there, the earlier one at 23:00 the day before
+        self.recording(1, zone="Pacific/Pitcairn")
+
+        self.assertEqual(self.lifts("Pacific/Pitcairn"), ["lift"])
+
+
+class AfterTheLastRunTests(EdgeTestCase):
+    def test_the_ride_belongs_to_the_last_lap_at_its_end(self):
+        self.lift("lift")
+
+        laps = self.lift_rides(track(VALLEY, SUMMIT, VALLEY, SUMMIT))
+
+        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["lift", "lift"]])
+        self.assertEqual(laps[0][1][2], Lap.objects.get().end_time)
+
+    def test_end_during_the_ride(self):
+        self.lift("ridden")
+        self.lift("other", bottom=(20, -30), top=(600, 900))
+
+        self.assertEqual(self.day_of(VALLEY, SUMMIT, VALLEY, (0, 600, 1740)), [["ridden", "ridden"]])
+
+    def test_nothing_is_guessed_for_a_short_way_up_after_the_run(self):
+        self.lift("lift")
+
+        # 150 m along the line: too short a way to match, and too short to tell a ride
+        self.assertEqual(self.day_of(VALLEY, SUMMIT, VALLEY, (0, 150, 1560)), [["lift"]])
+
+    def test_climb_on_foot_at_the_end(self):
+        self.lift("lift")
+
+        self.assertEqual(self.day_of(VALLEY, SUMMIT, VALLEY, (600, 0, 1580)), [["lift"]])
+
+    def test_a_lift_that_ends_there_is_not_taken(self):
+        self.lift("lift")
+        self.lift("down here", bottom=(0, -1000), top=(10, -10))
+
+        self.assertEqual(self.day_of(VALLEY, SUMMIT, VALLEY, (0, -600, 1580)), [["lift"]])
+
+
+class ResortDayTests(EdgeTestCase):
+    """Whole days on the regression resort, with noise."""
+
+    def setUp(self):
+        super().setUp()
+        build_resort()
+
+    def rides(self, *legs):
+        with patch.dict(DAYS, {"edge": list(legs)}):
+            return [[ride[0] for ride in rides] for rides in self.lift_rides(day("edge"))]
+
+    def test_end_at_the_top(self):
+        up = lift("Alpha Gondola")
+        down = run("Alpha Upper"), run("Alpha Valley")
+
+        self.assertEqual(
+            self.rides(pause(), up, pause(), *down, pause(), up, pause()), [["Alpha Gondola", "Alpha Gondola"]]
+        )
+
+    def test_a_recording_gap_on_the_last_lift_leaves_one_ride(self):
+        down = run("Alpha Upper"), run("Alpha Valley")
+        lower, upper = lift("Alpha Gondola", leave="alpha_mid"), lift("Alpha Gondola", board="alpha_mid")
+
+        self.assertEqual(
+            self.rides(pause(), *down, pause(), lower, gap(600), upper, pause()), [["Alpha Gondola", "Alpha Gondola"]]
+        )
+
+    def test_two_rides_after_the_last_run_with_a_gap_between(self):
+        down = run("Alpha Upper"), run("Alpha Valley")
+        up = lift("Alpha Gondola")
+
+        # The way down between them is not recorded
+        rides = self.rides(pause(), *down, pause(), up, gap(900), up, pause())
+
+        self.assertEqual(rides, [["Alpha Gondola"] * 3])
+
+    def test_at_most_two_more_searches_on_a_long_day(self):
+        up = lift("Alpha Gondola"), pause()
+        down = run("Alpha Upper"), run("Alpha Valley"), pause()
+        legs = [pause(), *[leg for _ in range(5) for leg in (*down, *up)]]
+        counts = {}
+        for name in ("get_aerialways", "_lifts_ending_near"):
+            original = getattr(ActivityParser, name)
+            patcher = patch.object(ActivityParser, name, autospec=True, side_effect=original)
+            counts[name] = patcher.start()
+            self.addCleanup(patcher.stop)
+
+        self.assertEqual(self.rides(*legs), [["Alpha Gondola"]] * 4 + [["Alpha Gondola"] * 2])
+        # Four ways between runs, one after the last, and one look for the lift before the first run
+        self.assertEqual(counts["get_aerialways"].call_count, 5)
+        self.assertEqual(counts["_lifts_ending_near"].call_count, 1)
+
+
+class SplitRecordingTests(FallbackTestCase):
+    """One day, up and down twice, recorded in two parts."""
+
+    DOWN = run("Alpha Upper"), run("Alpha Valley")
+    UP = lift("Alpha Gondola")
+
+    def setUp(self):
+        super().setUp()
+        build_resort()
+
+    def parts(self, share, lost=30):
+        """The recording stops after ``share`` of the second ride up, and the next one begins ``lost`` samples on."""
+        before = [pause(), *self.DOWN, pause()]
+        with patch.dict(DAYS, {"whole": [*before, self.UP, pause(), *self.DOWN, pause()]}):
+            whole = day("whole")
+        cut = len(list(_samples(before))) + round(share * (len(list(_samples([self.UP])))))
+        return [
+            Track(provider="file", external_id=name, points=points, timezone="Europe/Zurich")
+            for name, points in (("one", whole.points[:cut]), ("two", whole.points[cut + lost :]))
+        ]
+
+    def parse(self, track, activity=None):
+        return process_track(self.user, track, activity=activity, notify=False, notify_admin=False)
+
+    def rides(self):
+        return LiftRide.objects.count()
+
+    def test_the_ride_counts_once_in_either_order_and_after_parsing_again(self):
+        for share in (0.3, 0.5, 0.7, 1.05):
+            one, two = self.parts(share)
+            for order in ((one, two), (two, one)):
+                with self.subTest(share=share, first=order[0].external_id):
+                    cache.clear()
+                    parsed = {track.external_id: self.parse(track) for track in order}
+                    self.assertEqual(self.rides(), 2)
+                    for again in (one, two, one):
+                        self.parse(again, activity=parsed[again.external_id])
+                        self.assertEqual(self.rides(), 2)
+                    Activity.objects.all().delete()
+
+    def test_the_first_part_is_only_the_way_up(self):
+        later_legs = [pause(), *self.DOWN, pause(), self.UP, pause(), *self.DOWN, pause()]
+        with patch.dict(DAYS, {"up": [pause(), self.UP, pause()], "down": later_legs}):
+            up, down = day("up"), day("down")
+        later = up.duration + timedelta(minutes=10)
+        points = [replace(point, time=point.time + later) for point in down.points]
+        self.parse(up)
+        self.parse(Track(provider="file", external_id="down", points=points, timezone="Europe/Zurich"))
+
+        # The first one has no run and so holds no ride: the lift before the second one's first run counts
+        self.assertEqual(self.rides(), 2)
