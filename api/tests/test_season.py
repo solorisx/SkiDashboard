@@ -84,6 +84,8 @@ class Season(SeasonTestCase):
     def test_new_is_new_ever(self):
         area = make_covered_area()
         old, fresh, piste = make_lift(area), make_lift(area), make_piste(area)
+        piste.name = "Fictive Run"  # an unnamed piste is never new
+        piste.save()
         ride(self.user, area, [old], on(2026, 1, 5))
         ride(self.user, area, [old, fresh, piste], on(2026, 12, 2))
         ride(self.user, area, [fresh, piste], on(2026, 12, 3))
