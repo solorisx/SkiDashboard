@@ -203,7 +203,7 @@ test("of two windows only one asks", async () => {
 });
 
 test("a failed request ends the round, and no screen is told", async () => {
-  answer = (path) => (path === "/api/v1/areas" ? refusal(500) : byDefault(path));
+  answer = (path) => (path === "/api/v1/areas" ? refusal(503) : byDefault(path));
   await startApp();
   await settle(DELAY_MS * 3);
   expect(asked.at(-1)).toBe("/api/v1/areas");
@@ -211,6 +211,16 @@ test("a failed request ends the round, and no screen is told", async () => {
   await startApp();
   expect(asked).toHaveLength(1);
   expect((await import("./state")).offline.now()).toEqual({ down: null, oldest: {} });
+});
+
+test("a day or an area whose answer always fails doesn't keep the others from coming, and isn't forgotten", async () => {
+  localStorage.setItem("slopelog-areas", "[7,3]");
+  answer = (path) => (/areas\/7\/map$|days\/100\/map$/.test(path) ? refusal(500) : byDefault(path));
+  await startApp();
+  await settle(DELAY_MS);
+  expect(asked).toContain("/api/v1/days/98/map");
+  expect(asked).toContain("/api/v1/areas/3/map");
+  expect(localStorage.getItem("slopelog-areas")).toBe("[7,3]");
 });
 
 test("a plan without all time: this season only, and the refusal is asked for once", async () => {

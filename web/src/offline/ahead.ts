@@ -31,7 +31,7 @@ const mayRun = () =>
   !offline.now().down &&
   !(navigator as Connection).connection?.saveData;
 
-/** The round of one user. Each step is a request at most; `null` where the answer is a refusal of just this address. */
+/** The round of one user. Each step is a request at most; `null` where the answer is a refusal of just this address, "" where it fails. */
 async function round(user: string, signal: AbortSignal) {
   let size = 0;
   let limited = false;
@@ -49,9 +49,9 @@ async function round(user: string, signal: AbortSignal) {
       size += text.length;
       return text;
     } catch (error) {
-      if (!(error instanceof ApiError) || ![403, 404].includes(error.status)) throw error;
+      if (!(error instanceof ApiError) || ![403, 404, 500].includes(error.status)) throw error;
       limited ||= error.code === "plan_limit";
-      return null;
+      return error.status === 500 ? "" : null;
     }
   };
   /** All time, which a limited plan doesn't include, and this season. */
@@ -71,9 +71,10 @@ async function round(user: string, signal: AbortSignal) {
     if (await get(`/api/v1/days/${id}`)) await get(`/api/v1/days/${id}/map`);
   }
   for (const id of openedAreas()) {
-    if (await get(`/api/v1/areas/${id}/map`)) await both(`/api/v1/areas/${id}/ridden`);
+    const map = await get(`/api/v1/areas/${id}/map`);
+    if (map) await both(`/api/v1/areas/${id}/ridden`);
     // No longer an area of the app
-    else forgetArea(id);
+    else if (map === null) forgetArea(id);
   }
 }
 
