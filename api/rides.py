@@ -12,7 +12,7 @@ from activities import days, ride_edits
 from activities.models import Lap, LiftRide
 from activities.utils.seasons import local_date
 from osm import area_map as area_maps
-from osm.models import Aerialway, LiftFilterConfig
+from osm.models import Aerialway, LiftFilterConfig, Piste
 from osm.nearby import lifts_near
 
 from .base import ScopedRouter
@@ -24,6 +24,7 @@ router = ScopedRouter()
 
 TimeOfDay = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$")]
 Revision = Annotated[str, Field(max_length=40)]
+PisteIds = Annotated[list[int], Field(min_length=1, max_length=100)]
 
 
 class RideOut(Schema):
@@ -88,6 +89,29 @@ class EditRideIn(Schema):
     revision: Revision
 
 
+class NearbyPisteOut(Schema):
+    piste_ids: list[int]
+    name: str | None
+    ref: str | None
+    difficulty: str | None
+    metres: int
+
+
+class AddPisteIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: int
+    piste_ids: PisteIds
+    revision: Revision
+
+
+class SwapPisteIn(Schema):
+    model_config = ConfigDict(extra="forbid")
+
+    piste_ids: PisteIds
+    revision: Revision
+
+
 def _rides(request, activity):
     """Every run of the day with its rides, and the revision to send with a change of them."""
     # Read before the rides: a change in between makes the revision old, never the rides
@@ -135,6 +159,10 @@ def _refusals():
         raise ApiError(409, "day_changed") from None
     except ride_edits.OutsideRun:
         raise ApiError(422, "outside_run") from None
+    except ride_edits.NotOnePiste:
+        raise ApiError(422, "not_one_piste") from None
+    except ride_edits.AlreadyInRun:
+        raise ApiError(422, "already_in_run") from None
     except ride_edits.Gone:
         raise Http404 from None
 
@@ -145,6 +173,15 @@ def _time(value):
 
 def _run(request, activity, run_id):
     return request.scope.get(Lap, pk=run_id, activity=activity)
+
+
+def _ways(request, piste_ids):
+    """The pistes of the ids, or 404 if one of them is none."""
+    ids = set(piste_ids)
+    pistes = list(request.scope.shared(Piste).filter(pk__in=ids).select_related("way"))
+    if len(pistes) != len(ids):
+        raise Http404
+    return pistes
 
 
 @router.get("/days/{day_id}/rides", response=RidesOut, by_alias=True)
@@ -212,6 +249,39 @@ def remove_lift_ride(request, day_id: int, ride_id: int, revision: Revision):
     ride = request.scope.get(LiftRide, pk=ride_id, lap__activity=activity)
     with _refusals():
         ride_edits.delete_lift_ride(request.user, activity.pk, ride.pk, seen=revision)
+    return _rides(request, _day(request, day_id))
+
+
+@router.get("/days/{day_id}/runs/{run_id}/pistes", response=list[NearbyPisteOut])
+def list_nearby_pistes(request, day_id: int, run_id: int):
+    """The whole pistes near the run, the best match first. ``metres``: how far the piste is from the run."""
+    # Pistes that are gone from the map are offered for the days on which they still existed
+    activity = _day(request, day_id)
+    lap = _run(request, activity, run_id)
+    return [{**item, "metres": round(item["metres"])} for item in ride_edits.nearby_pistes(activity, lap)]
+
+
+@router.post("/days/{day_id}/rides/pistes", response={201: RidesOut, 409: ErrorOut}, by_alias=True)
+def add_piste_ride(request, day_id: int, data: AddPisteIn):
+    """One ride on each way of one piste, from the start of the run."""
+    activity = _day(request, day_id)
+    lap = _run(request, activity, data.run_id)
+    pistes = _ways(request, data.piste_ids)
+    with _refusals():
+        ride_edits.add_piste(request.user, activity.pk, lap.pk, pistes, seen=data.revision)
+    return Status(201, _rides(request, _day(request, day_id)))
+
+
+@router.put("/days/{day_id}/runs/{run_id}/pistes/{piste_id}", response={200: RidesOut, 409: ErrorOut}, by_alias=True)
+def swap_piste_ride(request, day_id: int, run_id: int, piste_id: int, data: SwapPisteIn):
+    """Put another piste in place of the one that ``piste_id`` is part of."""
+    activity = _day(request, day_id)
+    lap = _run(request, activity, run_id)
+    if not ride_edits.piste_rides_of(lap, piste_id):
+        raise Http404
+    pistes = _ways(request, data.piste_ids)
+    with _refusals():
+        ride_edits.swap_piste(request.user, activity.pk, lap.pk, piste_id, pistes, seen=data.revision)
     return _rides(request, _day(request, day_id))
 
 

@@ -92,7 +92,8 @@ def send_email_async(self, subject, body, from_email, to_emails, html_body=None)
         )
         if not _is_mail_error(exc):
             message += "\n" + "".join(traceback.format_tb(exc.__traceback__))
-        logger.error(message)
+        # Another attempt follows until the last one: only then is the mail lost
+        logger.log(logging.ERROR if self.request.retries >= self.max_retries else logging.WARNING, message)
         error = RedactedEmailError(_describe_email_error(exc))
 
     # Outside the except block, so that the original exception is not chained to the one Celery logs
