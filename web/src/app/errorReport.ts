@@ -41,6 +41,7 @@ const PATTERNS: Record<string, Report["route"]> = {
   import: "/import",
   more: "/more",
   feedback: "/feedback",
+  settings: "/settings",
 };
 
 const sent = new Set<string>();

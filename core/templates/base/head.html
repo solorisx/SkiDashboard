@@ -3,6 +3,7 @@
 {% if user.is_authenticated and user.userprofile.dark_mode %}<html lang="en" class="dark" data-bs-theme="dark">{% else %}<html lang="en" data-bs-theme="light">{% endif %}
 <head>
     <meta charset="UTF-8">
+    {% include "includes/device_owner.html" %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0{% if user.is_authenticated %}, viewport-fit=cover{% endif %}">
 
     <!-- PWA -->

@@ -17,6 +17,7 @@ export const PARTS = {
   feedback: () => import("../feedback/FeedbackPage"),
   import: () => import("../import/ImportPage"),
   fix: () => import("../fix/FixPage"),
+  settings: () => import("../settings/SettingsPage"),
 };
 
 type Name = keyof typeof PARTS;
