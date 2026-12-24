@@ -480,3 +480,9 @@ test("a short piece beside another piste is not named", async () => {
   expect(screen.getByText("Long Run")).toBeTruthy();
   expect(screen.queryByText("Short Link")).toBeNull();
 });
+
+test("an answer of an older server hides no piste", async () => {
+  show(day({ runs: [run([], [piste("Long Run", { listed: undefined })])] }));
+  await heading();
+  expect(screen.getByText("Long Run")).toBeTruthy();
+});

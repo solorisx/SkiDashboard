@@ -25,7 +25,7 @@ function RunItem({ run, timeZone }: { run: Run; timeZone: string }) {
         {run.lifts.map((lift, index) => (
           <LiftRow key={index} lift={lift} />
         ))}
-        {run.pistes.filter((piste) => piste.listed).map((piste, index) => (
+        {run.pistes.filter((piste) => piste.listed !== false).map((piste, index) => (
           <PisteRow key={index} piste={piste} timeZone={timeZone} />
         ))}
       </ul>
