@@ -12,26 +12,13 @@ import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
 import { AreaMap } from "./AreaMap";
-import { groupOf, joinLines, keyOf, type Line, middle } from "./pistes";
+import { groupOf, joinLines, keyOf, LIFT_GROUPS, type Line, middle } from "./pistes";
 import { SeasonSwitch } from "./SeasonSwitch";
 
 type Scheme = ReturnType<typeof schemeAt>;
 type Show = "left" | "ridden";
 
-// The order of the list's groups and of the filter
-const LIFT_GROUPS = [
-  "gondola",
-  "cable_car",
-  "mixed_lift",
-  "chair_lift",
-  "t-bar",
-  "j-bar",
-  "platter",
-  "drag_lift",
-  "rope_tow",
-  "magic_carpet",
-  "other",
-] as const;
+// The order of the grades in the list and the filter; the lift types come first
 const GRADE_GROUPS = ["green", "blue", "red", "black", "freeride", "unknown"] as const;
 const GROUPS = [...LIFT_GROUPS, ...GRADE_GROUPS];
 

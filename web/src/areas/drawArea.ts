@@ -30,8 +30,8 @@ function coloursOf(line: Line, scheme: AreaData["scheme"], dark: boolean) {
   const colour = token(name);
   if (!dark) return { colour, edge: colour };
   const light = lighten(colour, LIGHTEN[key]);
-  // The grey of a piste without a grade is as dark as the ground
-  return { colour: key === "unknown" ? light : colour, edge: light };
+  // The grey of a freeride piste and of one without a grade is as dark as the ground
+  return { colour: name === "neutral-bg" ? light : colour, edge: light };
 }
 
 /** A tap this near a line, in pixels, means it. */
