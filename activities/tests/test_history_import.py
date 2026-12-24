@@ -490,9 +490,13 @@ class FailureTests(HistoryBase):
 
     def test_a_404_or_an_unexpected_error_drops_the_day_and_goes_on(self):
         a = self.add_user("a", days_ago=[100, 200, 300])
-        self.import_errors = {1: [ObjectNotFound("gone")], 2: [KeyError("x")]}
-        with self.assertLogs("activities.tasks", "WARNING"):
+        self.import_errors = {1: [ObjectNotFound("gone")], 2: [KeyError("secret-text")]}
+        with self.assertLogs("activities.history_import", "ERROR") as logs:
             self.run_chain()
+        # The unexpected error only, by its class
+        (line,) = logs.output
+        self.assertIn(f"activity 2 of user {a.id}: other (KeyError)", line)
+        self.assertNotIn("secret-text", line)
         self.assertEqual(self.ids(), [3])
         self.assertIsNone(self.state(a)["aside_until"])
         self.assertTrue(self.state(a)["done"])
