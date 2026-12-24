@@ -56,14 +56,14 @@ class StravaSignInTests(TestCase):
         state = self.start()["state"]
         response, output = self.callback(error="access_denied", error_description=PROBE, state=state)
         self.assertRedirects(response, reverse("socialaccount_login_cancelled"))
-        self.assertTemplateUsed(self.client.get(response["Location"]), "base/base.html")
+        self.assertTemplateUsed(self.client.get(response["Location"]), "base/account.html")
         self.assert_logged(output, "cancelled")
 
     def test_wrong_state(self):
         self.start()
         response, output = self.callback(code="x", state="unknown-state")
         self.assertContains(response, "Sign-in failed", status_code=401)
-        self.assertTemplateUsed(response, "base/base.html")
+        self.assertTemplateUsed(response, "base/account.html")
         self.assert_logged(output, "unknown")
 
     def test_token_error(self):

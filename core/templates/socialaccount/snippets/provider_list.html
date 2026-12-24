@@ -1,22 +1,19 @@
-{% load static allauth socialaccount %}
+{% load static socialaccount nav_tags %}
 
 {% get_providers as socialaccount_providers %}
-{% if socialaccount_providers %}
-{# Renders a vertical list of provider buttons with Bootstrap styles #}
 {% for provider in socialaccount_providers %}
-  {# Build the login/signup URL for each provider #}
-  {% provider_login_url provider.id process=process as auth_url %}
-
-  {# Custom styling per provider (example for Strava) #}
-  {% if provider.id == "strava" %}
-  <a href="{{ auth_url }}" class="d-block mb-2">
-    <img src="{% static 'img/btn_strava_connect_with_orange.svg' %}" 
-         alt="Connect with Strava" class="img-fluid">
-  </a>
+  {# The tag would copy any "next" of the address into the link: only one of our own goes in, else none #}
+  {% if redirect_field_value|own_url == redirect_field_value %}
+    {% provider_login_url provider.id process=process next=redirect_field_value as auth_url %}
   {% else %}
-    <a href="{{ auth_url }}" class="btn btn-outline-secondary w-100 fw-bold">
-      Continue with {{ provider.name }}
+    {% provider_login_url provider.id process=process next="" as auth_url %}
+  {% endif %}
+
+  {% if provider.id == "strava" %}
+    <a class="provider" href="{{ auth_url }}">
+      <img src="{% static 'img/btn_strava_connect_with_orange.svg' %}" alt="Connect with Strava" width="237" height="48">
     </a>
+  {% else %}
+    <a class="button" href="{{ auth_url }}">Continue with {{ provider.name }}</a>
   {% endif %}
 {% endfor %}
-{% endif %}

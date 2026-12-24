@@ -1,11 +1,9 @@
-{% extends 'base/base.html' %}
+{% extends "base/account.html" %}
 
-{% block title %}Unsubscribed — Slopelog{% endblock %}
+{% block title %}Unsubscribed - Slopelog{% endblock %}
+{% block heading %}You're unsubscribed{% endblock %}
 
-{% block content %}
-<div class="container py-5 text-center">
-    <h1 class="h3 mb-3">You're unsubscribed</h1>
-    <p class="mb-4">You won't receive activity summary emails any more.</p>
-    <a class="btn btn-primary" href="{% url 'profile_management' %}">Email settings</a>
-</div>
+{% block card %}
+  <p>You won't receive activity summary emails any more.</p>
+  <a class="button" href="{% url 'profile_management' %}">Email settings</a>
 {% endblock %}

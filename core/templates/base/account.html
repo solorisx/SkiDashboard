@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+{% load i18n static %}
+{# Signing in, signing up and the pages around them: the look of the new client, nothing from other hosts. #}
+<html lang="en"{% if user.is_authenticated and user.userprofile.dark_mode %} class="dark"{% endif %}>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {# Signed out there is no setting, so the device decides #}
+    {% if not user.is_authenticated %}<script>if (window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");</script>{% endif %}
+    <title>{% block title %}Slopelog{% endblock %}</title>
+
+    <link rel="manifest" href="{% url 'web_manifest' %}">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Slopelog">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="apple-touch-icon" href="{% static 'pwa/apple-touch-icon.png' %}">
+    <link rel="icon" href="{% static 'brand/tab-48.png' %}" sizes="48x48">
+    <link rel="icon" href="{% static 'brand/tab.svg' %}" type="image/svg+xml" sizes="any">
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register("{% url 'service_worker' %}", { scope: '/' }).catch(function () {});
+            });
+        }
+    </script>
+
+    <link rel="stylesheet" href="{% static 'css/design-tokens.css' %}">
+    <link rel="stylesheet" href="{% static 'css/account.css' %}">
+    {{ form.media }}
+</head>
+<body>
+<div class="page">
+    <header>
+        <a class="brand" href="/">
+            <img class="mark-light" src="{% static 'brand/mark.svg' %}" alt="" width="48" height="48">
+            <img class="mark-dark" src="{% static 'brand/mark-dark.svg' %}" alt="" width="48" height="48">
+            Slopelog
+        </a>
+    </header>
+
+    <main>
+        {% if messages %}
+            <div role="status">
+                {% for message in messages %}<p class="notice">{{ message }}</p>{% endfor %}
+            </div>
+        {% endif %}
+
+        <section class="card">
+            <h1>{% block heading %}{% endblock %}</h1>
+            {% block card %}
+                <form method="post"{% block action %}{% endblock %}>
+                    {% csrf_token %}
+                    {% block next %}
+                        {% if redirect_field_value %}<input type="hidden" name="{{ redirect_field_name }}" value="{{ redirect_field_value }}">{% endif %}
+                    {% endblock %}
+                    {% if form.non_field_errors %}
+                        <div class="errors" role="alert">{{ form.non_field_errors }}</div>
+                    {% endif %}
+                    {% for field in form %}
+                        {% if field.name == "website" %}
+                            {# The honeypot: out of sight and out of reach, and it must not make the page scroll sideways #}
+                            <div class="aside" aria-hidden="true">{{ field }}</div>
+                        {% elif field.is_hidden %}
+                            {{ field }}
+                        {% elif field.widget_type == "checkbox" %}
+                            <label class="check">{{ field }} {{ field.label }}</label>
+                        {% else %}
+                            <div class="field">
+                                <label for="{{ field.auto_id }}">{{ field.label }}</label>
+                                {{ field }}
+                                {% if field.help_text %}<div class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text|safe }}</div>{% endif %}
+                                {% if field.errors %}<div class="errors">{{ field.errors }}</div>{% endif %}
+                            </div>
+                        {% endif %}
+                    {% endfor %}
+                    {% block extra %}{% endblock %}
+                    <button class="button" type="submit">{% block button %}{% endblock %}</button>
+                </form>
+                {% block after_form %}{% endblock %}
+            {% endblock %}
+        </section>
+        {% block below %}{% endblock %}
+    </main>
+
+    <footer>
+        <a href="{% url 'privacy_policy' %}">{% trans "Privacy" %}</a>
+        <a href="{% url 'terms_of_service' %}">{% trans "Terms" %}</a>
+    </footer>
+</div>
+</body>
+</html>
