@@ -4,6 +4,7 @@
 <html lang="en"{% if user.is_authenticated and user.userprofile.dark_mode %} class="dark"{% endif %}>
 <head>
     <meta charset="UTF-8">
+    {% include "includes/device_owner.html" %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {# Signed out there is no setting, so the device decides #}
     {% if not user.is_authenticated %}<script>if (window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");</script>{% endif %}

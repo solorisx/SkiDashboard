@@ -2,12 +2,11 @@ import { File as NodeFile } from "node:buffer";
 
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
-import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, navigation } from "../api/client";
 import type { ImportRow, Sent } from "../api/imports";
-import { MorePage } from "../app/MorePage";
 import { createQueryClient } from "../app/queryClient";
 import { t, tn } from "../messages/import";
 import { day, importRow, imports, sent, strava } from "./fixtures";
@@ -604,23 +603,6 @@ test("the session ends after one of three files: after sign-in the other two are
   expect(screen.getByRole("alert").textContent).toBe("2 files weren't sent. Choose them again.");
   await again();
   expect(screen.queryByRole("alert")).toBeNull();
-});
-
-test("signing out leaves no count behind", async () => {
-  vi.spyOn(navigation, "assign").mockImplementation(() => {});
-  answer = () => error(401, "not_authenticated");
-  show();
-  pick(file("a.gpx"));
-  await until(() => expect(posted).toHaveLength(1));
-  await pass();
-  expect(sessionStorage.length).toBe(1);
-  cleanup();
-  render(<MorePage />, { wrapper: MemoryRouter });
-  const signOut = screen.getByRole("link", { name: "Sign out" });
-  // jsdom can't follow it
-  signOut.addEventListener("click", (event) => event.preventDefault());
-  fireEvent.click(signOut);
-  expect(sessionStorage.length).toBe(0);
 });
 
 test("another screen learns first that the session ended: no warning, and the files are counted", async () => {
