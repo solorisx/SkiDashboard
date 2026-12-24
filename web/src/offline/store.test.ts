@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, type ApiError, live, session } from "../api/client";
 import { signedInAs } from "../api/imports";
 import { offline } from "./state";
-import { ASK_MS, keep, LIMIT, WAIT_MS } from "./store";
+import { ASK_MS, keep, LIMIT, MAX_AGE_MS, sweep, WAIT_MS } from "./store";
 import { cacheOf, claim, MARK } from "./wipe";
 
 /** The browser's caches, in memory. `onPut` runs in the middle of a write. */
@@ -18,6 +18,9 @@ class FakeCache {
   }
   async matchAll() {
     return [...this.entries.values()].map((entry) => entry.clone());
+  }
+  async keys() {
+    return [...this.entries.keys()].map((url) => ({ url }));
   }
   async delete(url: string) {
     return this.entries.delete(url);
@@ -96,7 +99,7 @@ test("what is stored, and what isn't", async () => {
   expect([...all.keys()]).toEqual([cacheOf("1")]);
 });
 
-test.each([400, 401, 403, 404, 500, 502])("a %i isn't stored, and but for 502 not replaced", async (status) => {
+test.each([400, 401, 403, 404, 500, 502])("a %i isn't stored, and but for 502 not replaced; what is refused or gone goes", async (status) => {
   await read();
   await settle();
   server = async () => answerOf(1, { error: { code: "no", message: "no", fields: [] } }, status);
@@ -105,7 +108,7 @@ test.each([400, 401, 403, 404, 500, 502])("a %i isn't stored, and but for 502 no
   await settle();
   const entry = await all.get(cacheOf("1"))?.match(at(DAYS));
   // A 401 deletes everything
-  expect(await entry?.json()).toEqual(status === 401 ? undefined : ["live"]);
+  expect(await entry?.json()).toEqual([401, 403, 404].includes(status) ? undefined : ["live"]);
 });
 
 test("another's answer is neither stored nor shown: the device is cleared, and the page starts again", async () => {
@@ -160,6 +163,66 @@ test.each([
   expect([...all.keys()]).toEqual([]);
   onPut = () => {};
   await keep(at(DAYS), answerOf(1, ["late"]));
+  expect([...all.keys()]).toEqual([]);
+});
+
+test("a late answer about somebody else isn't stored, and deletes nothing", async () => {
+  await keep(at(DAYS), answerOf(1, ["mine"]));
+  await keep(at(DAYS), answerOf(2, ["theirs"]));
+  await keep(at(DAYS), answerOf(2, {}, 404));
+  await keep(at("/api/v1/areas"), answerOf(2, ["theirs"]));
+  expect(storedPaths()).toEqual([DAYS]);
+  expect(await (await all.get(cacheOf("1"))!.match(at(DAYS)))!.json()).toEqual(["mine"]);
+});
+
+test("signed out while the stored answer is read: it isn't shown", async () => {
+  await read();
+  await settle();
+  server = noNetwork;
+  const cache = all.get(cacheOf("1"))!;
+  const match = cache.match.bind(cache);
+  cache.match = async (url) => {
+    const hit = await match(url);
+    localStorage.removeItem("slopelog-owner");
+    return hit;
+  };
+  await expect(read()).rejects.toThrow("Failed to fetch");
+});
+
+test("a day that is gone takes its map along, and no other day", async () => {
+  for (const path of ["days", "days/7", "days/7/map", "days/70", "days/70/map"]) await keep(at(`/api/v1/${path}`), answerOf(1, {}));
+  server = async () => answerOf(1, {}, 404);
+  await api.GET("/api/v1/days/7" as typeof DAYS).catch(() => {});
+  await settle();
+  expect(storedPaths()).toEqual(["/api/v1/days", "/api/v1/days/70", "/api/v1/days/70/map"]);
+});
+
+test("after 7 days without being loaded an answer is neither shown nor kept", async () => {
+  await keep(at(DAYS), answerOf(1, ["old"]));
+  await keep(at("/api/v1/areas"), answerOf(1, ["old"]));
+  vi.advanceTimersByTime(MAX_AGE_MS);
+  server = noNetwork;
+  expect(await read()).toEqual(["old"]);
+  vi.advanceTimersByTime(1);
+  await expect(read()).rejects.toMatchObject({ status: 0, code: "offline" });
+  expect(storedPaths()).toEqual(["/api/v1/areas"]);
+  // At the start, and with it all that isn't read any more
+  await keep(at(DAYS), answerOf(1, ["new"]));
+  all.set("slopelog-data-2-old.js", all.get(cacheOf("1"))!);
+  await sweep();
+  expect(storedPaths()).toEqual([DAYS]);
+  expect([...all.keys()]).toEqual([cacheOf("1")]);
+});
+
+test("deleting something old after a sign-out doesn't bring the cache back", async () => {
+  await keep(at(DAYS), answerOf(1, ["old"]));
+  const { open } = caches;
+  vi.spyOn(caches, "open").mockImplementation((name) => {
+    localStorage.removeItem("slopelog-owner");
+    all.clear();
+    return open(name);
+  });
+  await sweep();
   expect([...all.keys()]).toEqual([]);
 });
 
@@ -235,6 +298,31 @@ test("a silent server: the stored answer after 5 seconds; the late one is stored
   expect(await (await all.get(cacheOf("1"))!.match(at(DAYS)))!.json()).toEqual(["late"]);
   // One slow request doesn't start everything again and again
   expect(back).not.toHaveBeenCalled();
+});
+
+test("one slow address: its stored answer with its age, the server isn't called down, nothing is loaded again", async () => {
+  await read("/api/v1/areas");
+  await settle();
+  const quick = online(1, "live");
+  server = async (request) => {
+    if (request.url.endsWith("/areas")) await new Promise((resolve) => setTimeout(resolve, 6000));
+    return quick(request);
+  };
+  for (const round of [1, 2]) {
+    const result = read("/api/v1/areas");
+    await read();
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(await result).toEqual(["live"]);
+    expect(offline.now().down, `round ${round}`).toBeNull();
+    expect(offline.now().oldest["/"]).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(ASK_MS * 2);
+  }
+  expect(back).not.toHaveBeenCalled();
+  expect(asked.filter((path) => path.endsWith("/me"))).toEqual([]);
+  // In time again: no age
+  server = quick;
+  await read("/api/v1/areas");
+  expect(offline.now().oldest).toEqual({});
 });
 
 test("slow, and nothing is stored: it is waited for", async () => {

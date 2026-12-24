@@ -650,6 +650,19 @@ ownSession("a silent server: the stored days after 5 seconds, the next page at o
   await page.goto("/app/areas");
   await expect.poll(() => answers(page, owner)).toContain("/api/v1/areas/totals");
   await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
+  // Only one address is slow: its age is shown, and nothing is asked for again
+  const totals = "**/api/v1/areas/totals*";
+  await page.route(totals, () => {});
+  await page.reload();
+  const line = page.locator("p").filter({ hasText: /^Showing data from \d\d:\d\d$/ });
+  await expect(line).toBeVisible({ timeout: 8000 });
+  let requests = 0;
+  page.on("request", (request) => request.url().includes("/api/") && requests++);
+  await page.waitForTimeout(2000);
+  expect(requests).toBe(0);
+  await expect(line).toBeVisible();
+  await page.unroute(totals);
+
   await context.route("**/api/v1/**", () => {});
   await page.goto("/app/");
   await page.waitForTimeout(3000);

@@ -73,14 +73,19 @@ const auth: Middleware = {
       session.other();
       return await new Promise<never>(() => {});
     }
+    const stored = response.headers.has("X-Stored-At");
+    const copy = !stored && isKept(request) ? response.clone() : null;
+    // Which of them stay or go: offline/store.ts
+    const remember = () => {
+      if (copy) void store().then(({ keep }) => keep(request.url, copy)).catch(() => {});
+    };
     if (response.ok) {
-      const stored = response.headers.has("X-Stored-At");
-      const copy = response.clone();
       // Before anything of the answer is shown
       if (me) await claim(((await response.clone().json()) as components["schemas"]["MeOut"]).id, stored);
-      if (!stored && isKept(request)) void store().then(({ keep }) => keep(request.url, copy)).catch(() => {});
+      remember();
       return;
     }
+    remember();
     if (response.status === 401) {
       session.ended();
       await wipe(BUT_NOTES);

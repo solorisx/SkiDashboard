@@ -46,6 +46,8 @@ test("says since when, in the user's time zone, and only once that there is no s
   act(() => offline.set({ down: "server", oldest }));
   await act(() => router.navigate("/"));
   expect(container.textContent).toBe("Can't reach Slopelog · data from 01:05");
+  act(() => offline.set({ down: null, oldest }));
+  expect(container.textContent).toBe("Showing data from 01:05");
 });
 
 test.each([

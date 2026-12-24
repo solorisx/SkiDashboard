@@ -9,12 +9,14 @@ import { api, ApiError } from "../api/client";
 // Nothing is stored that couldn't be deleted: this file only loads together with signing out without a signal
 import "./SignedOut";
 import { offline, type State } from "./state";
-import { cacheOf, holder } from "./wipe";
+import { cacheOf, dropAnswers, holder } from "./wipe";
 
 /** An answer that takes longer is replaced by the stored one. */
 export const WAIT_MS = 5000;
 export const ASK_MS = 30_000;
 export const LIMIT = 20 * 1024 * 1024;
+/** Since it was last loaded. Later it is neither shown nor kept; while the app stays closed nothing can delete it. */
+export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The same for everyone: these answers name no user. */
 const SHARED = /\/(map-config|areas\/\d+\/map)$/;
@@ -23,13 +25,41 @@ const ME = /\/me$/;
 const AGELESS = /\/(me|map-config)$/;
 
 const pathOf = (url: string) => new URL(url).pathname;
+const timeOf = ({ headers }: Response) => Number(headers.get("X-Stored-At"));
+const isOld = (entry: Response) => Date.now() - timeOf(entry) > MAX_AGE_MS;
 
-/** Only a good answer to a GET, from client.ts. Never throws: a full or refused storage leaves the app as it is. */
+/**
+ * Every change of the stored answers. Opening a cache makes it, also one that a sign-out has just deleted: if the device
+ * is no longer the user's, it goes.
+ */
+async function change(user: string, by: (cache: Cache) => Promise<unknown>) {
+  const name = cacheOf(user);
+  const cache = await caches.open(name);
+  try {
+    await by(cache);
+  } finally {
+    if (holder() !== user) await caches.delete(name);
+  }
+}
+
+/** Gone, or no longer for this user: the stored answer goes too, and with a day or an area what belongs to it. */
+export const isGone = ({ status }: Response) => status === 403 || status === 404;
+
+async function forget(url: string, cache: Cache) {
+  const path = pathOf(url);
+  await cache.delete(url);
+  if (!/\d$/.test(path)) return;
+  for (const { url: other } of await cache.keys()) if (pathOf(other).startsWith(`${path}/`)) await cache.delete(other);
+}
+
+/** A good answer to a GET, or one that `isGone`. Never throws: a full or refused storage leaves the app as it is. */
 export async function keep(url: string, response: Response): Promise<void> {
   try {
     const user = holder();
     const about = response.headers.get("X-Slopelog-User");
     if (!user || (about ? about !== user : !SHARED.test(pathOf(url)))) return;
+    if (isGone(response)) return await change(user, (cache) => forget(url, cache));
+    if (!response.ok) return;
     const body = await response.arrayBuffer();
     if (body.byteLength > LIMIT) return;
     const headers = {
@@ -39,26 +69,23 @@ export async function keep(url: string, response: Response): Promise<void> {
       "X-Stored-Size": String(body.byteLength),
       "X-Stored-Url": url,
     };
-    const name = cacheOf(user);
-    const cache = await caches.open(name);
-    try {
+    await change(user, async (cache) => {
       await cache.put(url, new Response(body, { headers }));
-    } finally {
-      if (holder() !== user) await caches.delete(name);
-    }
-    await shrink(cache);
+      await shrink(cache);
+    });
   } catch {
     // Not kept
   }
 }
 
-/** Down to the limit, oldest first. Without `/me` nothing else could be shown, so that one stays. */
+/** What is too old goes, then the oldest down to the limit. Without `/me` nothing else could be shown, so that one stays. */
 async function shrink(cache: Cache) {
-  const entries = (await cache.matchAll()).map(({ headers }) => ({
-    url: headers.get("X-Stored-Url")!,
-    size: Number(headers.get("X-Stored-Size")),
-    at: Number(headers.get("X-Stored-At")),
-  }));
+  const entries = [];
+  for (const entry of await cache.matchAll()) {
+    const url = entry.headers.get("X-Stored-Url")!;
+    if (isOld(entry)) await cache.delete(url);
+    else entries.push({ url, size: Number(entry.headers.get("X-Stored-Size")), at: timeOf(entry) });
+  }
   let size = entries.reduce((sum, entry) => sum + entry.size, 0);
   for (const entry of entries.toSorted((a, b) => a.at - b.at)) {
     if (size <= LIMIT) return;
@@ -68,10 +95,27 @@ async function shrink(cache: Cache) {
   }
 }
 
+/** At the start of the app, which loads this file. */
+export async function sweep() {
+  try {
+    const user = holder();
+    // Those of others and of older builds aren't read any more
+    await dropAnswers(user ? cacheOf(user) : undefined);
+    if (user) await change(user, shrink);
+  } catch {
+    // Nothing can be read then either
+  }
+}
+void sweep();
+
 async function stored(url: string): Promise<Response | undefined> {
   try {
     const user = holder();
     const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;
+    if (hit && isOld(hit)) {
+      await change(user!, (cache) => cache.delete(url));
+      return undefined;
+    }
     // Somebody may have signed out meanwhile
     return holder() === user ? hit : undefined;
   } catch {
@@ -81,6 +125,11 @@ async function stored(url: string): Promise<Response | undefined> {
 
 /** From the proxy: Slopelog itself doesn't answer. */
 const isGateway = ({ status }: Response) => status >= 502 && status <= 504;
+
+/** Counts the answers of the server: one that comes while another is waited for says that it is there. */
+let answers = 0;
+/** What is shown from the store: page and address. */
+const shown = new Set<string>();
 
 let timer = 0;
 /** Asks whether the server answers again: the answer itself, not the stored one, ends the state (`answer`). */
@@ -100,6 +149,7 @@ function regain() {
   clearInterval(timer);
   timer = 0;
   window.removeEventListener("online", ask);
+  shown.clear();
   offline.set({ down: null, oldest: {} });
   offline.back();
 }
@@ -108,20 +158,31 @@ function regain() {
 function show(kept: Response, url: string, page: string): Response {
   if (!AGELESS.test(pathOf(url))) {
     const { down, oldest } = offline.now();
-    const at = Math.min(Number(kept.headers.get("X-Stored-At")), oldest[page] ?? Infinity);
+    shown.add(`${page} ${url}`);
+    const at = Math.min(timeOf(kept), oldest[page] ?? Infinity);
     if (oldest[page] !== at) offline.set({ down, oldest: { ...oldest, [page]: at } });
   }
   return kept;
+}
+
+/** Answered in time: without another stored answer the page has no age any more. */
+function showLive(url: string, page: string) {
+  if (!shown.delete(`${page} ${url}`) || [...shown].some((entry) => entry.startsWith(`${page} `))) return;
+  const { [page]: _, ...oldest } = offline.now().oldest;
+  offline.set({ ...offline.now(), oldest });
 }
 
 /**
  * What a GET is answered with. `live` is under way already. The server comes first; without a network, without the server
  * or after five seconds it is the stored answer. Once that has happened the stored one comes at once, and `live` only
  * tells whether the server is back. Any other answer, also a refusal, is a real one.
+ * If only this address is slow, its stored answer is shown with its age, but the server isn't called down.
  */
 export async function answer(request: Request, live: Promise<Response>, page: string): Promise<Response> {
   const { url, signal } = request;
   const wasDown = offline.now().down;
+  const before = answers;
+  live.then((response) => isGateway(response) || answers++).catch(() => {});
   if (wasDown) {
     live.then((response) => isGateway(response) || regain()).catch(() => {});
     const kept = await stored(url);
@@ -132,16 +193,19 @@ export async function answer(request: Request, live: Promise<Response>, page: st
   const silence = new Promise<"silent">((resolve) => (late = window.setTimeout(resolve, WAIT_MS, "silent")));
   const first = await Promise.race([live.catch((error: unknown) => ({ error })), silence]);
   clearTimeout(late);
-  if (first instanceof Response && !isGateway(first)) return first;
+  if (first instanceof Response && !isGateway(first)) {
+    showLive(url, page);
+    return first;
+  }
   // Given up by the screen itself
   if (signal.aborted) return live;
 
   const down = first === "silent" || first instanceof Response ? "server" : "offline";
   const kept = wasDown ? undefined : await stored(url);
   if (kept) {
-    lose(down);
+    if (first !== "silent" || answers === before) lose(down);
     // Too late for the screen, but newer than what is stored
-    if (first === "silent") live.then((response) => (response.ok ? keep(url, response) : undefined)).catch(() => {});
+    if (first === "silent") live.then((response) => keep(url, response)).catch(() => {});
     return show(kept, url, page);
   }
   // Slow, and there is nothing else

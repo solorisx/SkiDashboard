@@ -128,12 +128,13 @@ const OfflineLine = lazy(() => import("../offline/OfflineLine").catch(() => ({ d
 
 /** The navigation and room for it, a bar or a rail; above the screen the line without a signal, below the screen the card for a new version. */
 function Frame({ children }: { children: ReactNode }) {
-  const { down } = useOffline();
+  const { down, oldest } = useOffline();
+  const { pathname } = useLocation();
   return (
     <>
       <Nav />
       <div className="flex min-h-dvh flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] min-[992px]:pb-0 min-[992px]:pl-24">
-        <Suspense>{down && <OfflineLine />}</Suspense>
+        <Suspense>{(down || oldest[pathname]) && <OfflineLine />}</Suspense>
         {children}
         <NewVersion />
       </div>

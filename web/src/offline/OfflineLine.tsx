@@ -15,6 +15,7 @@ const { t } = translator({
   "offline.server": "Can't reach Slopelog",
   "offline.from": "data from {time}",
   "offline.fromDay": "data from {day}, {time}",
+  "offline.only": "Showing {age}",
 } as const);
 
 const deviceZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -28,7 +29,7 @@ function ageText(at: number, zone: string) {
 
 const separator = " · ";
 
-/** First on the page while there is no signal: says so, and how old the page is. */
+/** First on the page while there is no signal: says so, and how old the page is. Only the age where one address is slow. */
 export default function OfflineLine(): ReactNode {
   const { down, oldest } = useOffline();
   const zone = useQuery({ ...meQuery, enabled: false }).data?.time_zone ?? deviceZone;
@@ -43,7 +44,7 @@ export default function OfflineLine(): ReactNode {
         <p>
           {/* Only this is announced, once: the time is another on every page */}
           <output>{down && t(`offline.${down}`)}</output>
-          {at && separator + ageText(at, zone)}
+          {at && (down ? separator + ageText(at, zone) : t("offline.only", { age: ageText(at, zone) }))}
         </p>
       </div>
     </div>
