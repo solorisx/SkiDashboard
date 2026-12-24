@@ -1,14 +1,17 @@
 """Correcting a day's rides over the API: what is read, what a change writes, and changes at the same moment."""
 
 import json
+import random
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import Point
+from django.contrib.gis.geos import LineString, Point
 from django.core.cache import cache
 from django.db import connection, connections, transaction
 from django.test import Client, TestCase, TransactionTestCase, override_settings
@@ -20,7 +23,9 @@ from activities.ingest.track import Track, TrackPoint
 from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide, RideCorrection
 from activities.utils import completeness_cache
 from core.models import UserProfile
-from osm.models import Aerialway, Node, Station, Way
+from osm import topology
+from osm.nearby import gone_parts
+from osm.models import Aerialway, Node, Piste, Station, Way, WayNode
 
 from .support import make_activity, make_lap
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste
@@ -222,6 +227,33 @@ class Reading(RideTestCase):
         self.assertEqual(found[0], {"id": near.pk, "name": None, "type": "t-bar", "metres": metres[0], "counts": True})
         self.assertEqual((found[1]["name"], found[1]["counts"]), ("Tow", False))
         self.assertTrue(9800 < metres[-1] <= 10000, metres)
+
+    def test_a_lift_drawn_again_is_offered_once(self):
+        def lift(name, seen, created):
+            way = Way.objects.create(osm_id=10**8 + Way.objects.count())
+            made = Aerialway.objects.create(way=way, aerialway="chair_lift", name=name)
+            for sequence, lon in enumerate((7.001, 7.005)):
+                node = Node.objects.create(osm_id=10**8 + Node.objects.count(), geom=Point(lon, 46.0, srid=4326))
+                WayNode.objects.create(way=way, node=node, sequence=sequence)
+                made.station_nodes.add(Station.objects.create(node=node))
+            Aerialway.objects.filter(pk=made.pk).update(verified_on=seen, created_on=created)
+            return made
+
+        def names():
+            topology.bump()
+            return [item["name"] for item in self.get(f"/runs/{self.laps[0].pk}/lifts")]
+
+        self.lift.station_nodes.clear()
+        self.other_lift.station_nodes.clear()
+        Aerialway.objects.update(verified_on=utc(1, 0))
+        old = lift("Old", utc(1, 0, month=12, year=2025), utc(1, 0, year=2024))
+        again = lift("Again", utc(1, 0), utc(10, 0, month=12, year=2025))
+
+        self.assertEqual(names(), ["Again"])
+        # Ridden on the day, it stays
+        self.lift_ride(self.laps[0], utc(14, 23, 41), old)
+        self.assertEqual(names(), ["Old", "Again"])
+        self.assertTrue(again.pk)
 
 
 class Writing(RideTestCase):
@@ -535,6 +567,456 @@ class Refusals(RideTestCase):
             for call in (*calls, *reads):
                 self.assert_error(call(self.client), 403, "plan_limit")
         self.assertEqual(self.state(), before)
+
+
+class PisteWays(Days):
+    """A run that goes 1100 m north from (20, 30), and pistes drawn around it, in degrees east and north of there."""
+
+    def build(self):
+        super().build()
+        self.run = self.laps[1]
+        self.run.geom = LineString((20, 30), (20, 30.01), srid=4326)
+        self.run.start_position = Point(20, 30)
+        self.run.save()
+
+    def way(self, name, start, end, ref=None, difficulty="easy", kind="downhill", **fields):
+        way = Way.objects.create(osm_id=next(self.numbers))
+        geom = LineString((20 + start[0], 30 + start[1]), (20 + end[0], 30 + end[1]), srid=4326)
+        return Piste.objects.create(
+            way=way, geom=geom, name=name, ref=ref, piste_difficulty=difficulty, piste_type=kind, **fields
+        )
+
+    def chain(self, name, count, east=0.0, **fields):
+        step = 0.01 / count if count < 8 else 0.00125
+        return [self.way(name, (east, i * step), (east, (i + 1) * step), **fields) for i in range(count)]
+
+    def near(self, run=None):
+        response = self.client.get(self.url(f"/runs/{(run or self.run).pk}/pistes"))
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def add_piste(self, ways, client=None, revision=None, run=None, activity=None):
+        body = {
+            "run_id": (run or self.run).pk,
+            "piste_ids": [way.pk for way in ways],
+            "revision": revision or self.revision(),
+        }
+        url = self.url("/rides/pistes", activity)
+        return (client or self.client).post(url, json.dumps(body), content_type="application/json")
+
+    def swap(self, piste, ways, client=None, revision=None, run=None, activity=None):
+        body = {"piste_ids": [way.pk for way in ways], "revision": revision or self.revision()}
+        url = self.url(f"/runs/{(run or self.run).pk}/pistes/{piste.pk}", activity)
+        return (client or self.client).put(url, json.dumps(body), content_type="application/json")
+
+    def get_rides(self):
+        response = self.client.get(self.url("/rides"))
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def on_run(self, run=None):
+        """[(way, seconds after the start of the run)] of the piste rides."""
+        run = run or self.run
+        rides = PisteRide.objects.filter(lap=run).order_by("timestamp", "id")
+        return [(ride.piste_id, (ride.timestamp - run.start_time).total_seconds()) for ride in rides]
+
+
+class PisteTestCase(PisteWays, TestCase):
+    numbers = count(10**8)
+
+    def setUp(self):
+        self.build()
+        self.enable()
+
+    def assert_code(self, response, status, code):
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (status, code), response.content)
+
+
+class NearbyPistes(PisteTestCase):
+    def test_a_followed_piste_comes_before_a_crossed_one(self):
+        crossed = self.way("Across", (-0.004, 0.005), (0.004, 0.005))  # its middle is on the run
+        beside = self.way("Beside", (0.001, 0), (0.001, 0.01))  # 96 m away all along
+        away = self.way("Far", (0.006, 0), (0.006, 0.01))  # 580 m: not near
+        sled = self.way("Sled", (0, 0), (0, 0.01), kind="sled")
+        route = self.way("Route", (0, 0), (0, 0.01), difficulty="freeride")
+        found = self.near()
+        self.assertEqual([x["name"] for x in found], ["Beside", "Across"])
+        self.assertEqual(found[0]["piste_ids"], [beside.pk])
+        self.assertEqual((found[0]["difficulty"], found[0]["metres"]), ("easy", 96))
+        self.assertGreater(found[1]["metres"], 300)
+        self.assertNotIn(away.pk, [i for x in found for i in x["piste_ids"]])
+        self.assertTrue(crossed.pk and sled.pk and route.pk)
+
+    def test_without_a_line_it_is_near_the_start(self):
+        Lap.objects.filter(pk=self.run.pk).update(geom=None)
+        self.way("Near", (0.015, 0), (0.015, 0.001))  # 1.4 km from the start
+        self.way("Far", (0.025, 0), (0.025, 0.001))  # 2.4 km
+        self.assertEqual([x["name"] for x in self.near()], ["Near"])
+
+    def test_names(self):
+        one = self.way("Twin", (0, 0), (0, 0.002))
+        two = self.way("Twin", (0.001, 0.008), (0.001, 0.01), difficulty="advanced")
+        nameless = self.chain(None, 2, east=0.002)
+        long = self.chain("Long", 20, east=0.003)
+        found = {tuple(x["piste_ids"]): (x["name"], x["ref"]) for x in self.near()}
+        # Another grade is another piste; an unnamed way is its own
+        self.assertEqual(
+            found,
+            {
+                (one.pk,): ("Twin", None),
+                (two.pk,): ("Twin", None),
+                (nameless[0].pk,): (None, None),
+                (nameless[1].pk,): (None, None),
+                tuple(way.pk for way in long): ("Long", None),
+            },
+        )
+
+    def test_all_ways_of_a_piste_also_those_further_away(self):
+        ways = self.chain("Down", 3)
+        ways.append(self.way("Down", (0, 0.01), (0.02, 0.01)))  # leads away, 1.9 km
+        ways.append(self.way("Down", (0.02, 0.01), (0.03, 0.01)))  # not near at all
+        [found] = self.near()
+        self.assertEqual(found["piste_ids"], [way.pk for way in ways])
+
+    def test_400_pistes(self):
+        for i in range(400):
+            self.way(f"Run {i}", (0.00001 * i, 0), (0.00001 * i, 0.002))
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(len(self.near()), 400)
+        self.assertLess(len(queries), 30)
+
+    def gone(self, piste, seen):
+        type(piste).objects.filter(pk=piste.pk).update(verified_on=seen)
+
+    def test_all_ways_of_a_gone_piste(self):
+        self.gone(self.lift, utc(1, 0))
+        ways = [self.way("Old", (0, 0), (0, 0.01)), self.way("Old", (0, 0.01), (0.02, 0.01))]
+        ways.append(self.way("Old", (0.02, 0.01), (0.03, 0.01)))  # 2.9 km from the run
+        for way in ways:
+            self.gone(way, utc(1, 0, month=12, year=2025))
+        topology.bump()
+        [found] = self.near()
+        self.assertEqual(found["piste_ids"], [way.pk for way in ways])
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+
+    def test_gone_ways_elsewhere_are_not_looked_at(self):
+        self.gone(self.lift, utc(1, 0))
+        near = self.chain("1", 2)
+        far = [self.way("1", (0.5 + i * 0.01, 0), (0.5 + i * 0.01, 0.01)) for i in range(20)]  # from 48 km
+        for way in (*near, *far):
+            self.gone(way, utc(1, 0, month=12, year=2025))
+        topology.bump()
+        self.run.refresh_from_db()
+        redrawn = (40, 0.6)
+        found = gone_parts(self.run.geom, self.run.start_position, ["1"], [], self.run.start_time.date(), redrawn)
+        self.assertEqual(sorted(found), [way.pk for way in near])
+
+    def test_a_piste_drawn_again_is_offered_once(self):
+        self.gone(self.lift, utc(1, 0))
+        old = self.way("Old", (0, 0), (0, 0.01))
+        self.gone(old, utc(1, 0, month=12, year=2025))
+        new = self.way("Drawn again", (0.0003, 0), (0.0003, 0.01))  # 29 m beside it
+        self.gone(new, utc(1, 0))
+        for created, names in (
+            (utc(1, 0, year=2024), ["Old", "Drawn again"]),  # both were in the map
+            (utc(10, 0, month=12, year=2025), ["Drawn again"]),
+        ):
+            Piste.objects.filter(pk=new.pk).update(created_on=created)
+            topology.bump()
+            self.assertEqual([x["name"] for x in self.near()], names, created)
+        # Ridden on the day, it stays
+        PisteRide.objects.create(lap=self.laps[0], piste=old, timestamp=utc(15, 0))
+        self.assertEqual([x["name"] for x in self.near()], ["Old", "Drawn again"])
+
+    def test_a_piste_that_is_gone(self):
+        seen = utc(1, 0, month=1, year=2025)  # more than 180 days before the day
+        gone = self.way("Old", (0, 0), (0, 0.01))
+        new = self.way("New", (0.003, 0), (0.003, 0.01))
+        Piste.objects.filter(pk=gone.pk).update(verified_on=seen)
+        Piste.objects.filter(pk=new.pk).update(verified_on=utc(1, 0))
+        self.lift.__class__.objects.update(verified_on=utc(1, 0))
+        topology.bump()
+        self.assertEqual([x["name"] for x in self.near()], ["New"])
+        # Seen shortly before the day: it was there then
+        Piste.objects.filter(pk=gone.pk).update(verified_on=utc(1, 0, month=10, year=2025))
+        self.assertEqual([x["name"] for x in self.near()], ["Old", "New"])
+        # A ride of the day keeps it
+        Piste.objects.filter(pk=gone.pk).update(verified_on=seen)
+        PisteRide.objects.create(lap=self.laps[0], piste=gone, timestamp=utc(15, 0))
+        self.assertEqual([x["name"] for x in self.near()], ["Old", "New"])
+
+
+class PisteWrites(PisteTestCase):
+    def test_add(self):
+        ways = self.chain("Down", 3)
+        response = self.add_piste(ways[::-1])
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(self.on_run(), [(way.pk, i) for i, way in enumerate(ways)])
+        rows = RideCorrection.objects.order_by("pk")
+        self.assertEqual([(row.kind, row.before) for row in rows], [("piste_add", None)] * 3)
+        self.assertEqual([row.after["piste"] for row in rows], [way.pk for way in ways])
+        self.assertEqual(rows[0].after["lap_index"], 2)
+        activity = Activity.objects.get(pk=self.activity.pk)
+        self.assertTrue(activity.manually_modified)
+        data = response.json()
+        self.assertEqual(data["runs"][1]["pistes"][0]["piste_ids"], [way.pk for way in ways])
+        self.assertEqual(data["revision"], f"1-{rows.last().pk}")
+
+    def test_ways_on_the_run_already_are_skipped(self):
+        ways = self.chain("Down", 3)
+        PisteRide.objects.create(lap=self.run, piste=ways[1], timestamp=self.run.start_time)
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+        self.assertEqual(sorted(way for way, _ in self.on_run()), [way.pk for way in ways])
+        self.assertEqual(RideCorrection.objects.count(), 2)
+        before = self.state()
+        self.assert_code(self.add_piste(ways[:2]), 422, "already_in_run")
+        self.assertEqual(self.state(), before)
+
+    def test_it_counts_as_ridden_at_once(self):
+        def seen():
+            day = self.client.get(self.url()).json()
+            added = [x["piste_ids"] for run in day["runs"][1:] for x in run["pistes"]]
+            totals = self.client.get("/api/v1/areas/totals", {"season": "2025-2026"}).json()
+            ridden = self.client.get(f"/api/v1/areas/{self.area.pk}/ridden").json()["pistes"]
+            nearby = self.client.get("/api/v1/areas/next", {"date": "2026-01-20", "season": "2025-2026"}).json()
+            return (
+                (day["new"]["pistes"], added),
+                (totals["pistes"]["ridden"], len(ridden), [area["pistes"]["ridden"] for area in nearby["areas"]]),
+            )
+
+        make_pass(self.user, skiarea=self.area)
+        way = self.ways[0]
+        piste = Piste.objects.create(
+            way=Way.objects.create(osm_id=next(self.numbers)), geom=way.geom, name="Extra", piste_type="downhill"
+        )
+        (new, _), (ridden, listed, ahead) = seen()
+        self.assertEqual(self.add_piste([piste]).status_code, 201)
+        self.assertEqual(seen(), ((new + 1, [[piste.pk]]), (ridden + 1, listed + 1, [ahead[0] + 1])))
+
+    def test_swap(self):
+        ways, other = self.chain("Down", 3), self.chain("Other", 2, east=0.001)
+        PisteRide.objects.create(lap=self.run, piste=ways[0], timestamp=self.run.start_time + timedelta(seconds=40))
+        PisteRide.objects.create(lap=self.run, piste=ways[1], timestamp=self.run.start_time + timedelta(seconds=90))
+        first = list(PisteRide.objects.filter(lap=self.run).order_by("pk").values_list("pk", flat=True))
+        response = self.swap(ways[1], other)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.on_run(), [(other[0].pk, 40), (other[1].pk, 41)])
+        rows = RideCorrection.objects.order_by("pk")
+        self.assertEqual([(row.kind, row.ride_id) for row in rows], [("piste_edit", pk) for pk in first])
+        self.assertEqual([row.before["piste"] for row in rows], [ways[0].pk, ways[1].pk])
+        self.assertEqual([row.after["piste"] for row in rows], [way.pk for way in other])
+        self.assertTrue(Activity.objects.get(pk=self.activity.pk).manually_modified)
+
+    def test_swap_for_more_and_for_fewer_ways(self):
+        ways, other = self.chain("Down", 3), self.chain("Other", 1, east=0.001)
+        self.assertEqual(self.add_piste(other).status_code, 201)
+        self.assertEqual(self.swap(other[0], ways).status_code, 200)
+        self.assertEqual(self.on_run(), [(way.pk, i) for i, way in enumerate(ways)])
+        self.assertEqual(self.swap(ways[2], other).status_code, 200)
+        self.assertEqual(self.on_run(), [(other[0].pk, 0)])
+        kinds = list(RideCorrection.objects.order_by("pk").values_list("kind", flat=True))
+        self.assertEqual(
+            kinds, ["piste_add", "piste_edit", "piste_add", "piste_add", "piste_edit"] + ["piste_delete"] * 2
+        )
+
+    def test_swap_for_what_is_there(self):
+        ways, other = self.chain("Down", 3), self.chain("Other", 2, east=0.001)
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+        self.assertEqual(self.add_piste(other).status_code, 201)
+        before = self.state()
+        self.assert_code(self.swap(ways[0], ways), 422, "already_in_run")
+        self.assert_code(self.swap(ways[0], other), 422, "already_in_run")
+        self.assertEqual(self.state(), before)
+        # Some of its own ways: how an addition to a piste is taken back
+        self.assertEqual(self.swap(ways[0], ways[:1]).status_code, 200)
+        self.assertEqual(sorted(way for way, _ in self.on_run()), sorted(way.pk for way in [ways[0], *other]))
+
+    def test_undo_of_a_removal_restores_the_same_ways(self):
+        ways = self.chain("Down", 3)
+        for way in ways[:2]:
+            PisteRide.objects.create(lap=self.run, piste=way, timestamp=self.run.start_time)
+        self.assertEqual(self.remove_piste(ways[0], run=self.run).status_code, 200)
+        self.assertEqual(self.add_piste(ways[:2]).status_code, 201)
+        self.assertEqual([way for way, _ in self.on_run()], [ways[0].pk, ways[1].pk])
+
+    def test_what_cannot_be_added(self):
+        down = self.way("Down", (0, 0), (0, 0.01))
+        for name, ways in {
+            "two pistes": [down, self.way("Other", (0, 0), (0, 0.01))],
+            "two unnamed": [self.way(None, (0, 0), (0, 0.01)), self.way(None, (0, 0), (0, 0.01))],
+            "a connection": [self.way("Link", (0, 0), (0, 0.01), kind="connection")],
+            "a freeride route": [self.way("Route", (0, 0), (0, 0.01), difficulty="freeride")],
+            "backcountry": [self.way("Tour", (0, 0), (0, 0.01), piste_grooming="backcountry")],
+            "a lift track": [self.way("Sled", (0, 0), (0, 0.01), kind="sled")],
+        }.items():
+            with self.subTest(name):
+                before = self.state()
+                self.assert_code(self.add_piste(ways), 422, "not_one_piste")
+                self.assert_code(self.swap(self.side, ways, run=self.laps[0]), 422, "not_one_piste")
+                self.assertEqual(self.state(), before)
+
+    def test_what_was_taken_off_a_run_can_be_put_back_on_it(self):
+        link = self.way("Link", (0, 0), (0, 0.01), kind="connection")
+        route = self.way("Route", (0.001, 0), (0.001, 0.01), difficulty="freeride")
+        PisteRide.objects.create(lap=self.run, piste=link, timestamp=self.run.start_time)
+        self.assertEqual(self.remove_piste(link, run=self.run).status_code, 200)
+        # Only on the run it was on
+        self.assert_code(self.add_piste([link], run=self.laps[0]), 422, "not_one_piste")
+        self.assertEqual(self.add_piste([link]).status_code, 201)
+        other = self.way("Down", (0.002, 0), (0.002, 0.01))
+        PisteRide.objects.create(lap=self.run, piste=route, timestamp=self.run.start_time)
+        self.assertEqual(self.swap(route, [other]).status_code, 200)
+        self.assertEqual(self.swap(other, [route]).status_code, 200)
+
+    def test_ids(self):
+        ways = self.chain("Down", 2)
+        missing = Piste(pk=10**9)
+        before = self.state()
+        for bad in (missing, Piste(pk=2**70)):
+            self.assert_code(self.add_piste([ways[0], bad], revision="9-9"), 404, "not_found")
+            self.assert_code(self.swap(self.side, [bad], run=self.laps[0], revision="9-9"), 404, "not_found")
+            self.assert_code(self.swap(bad, ways, run=self.laps[0], revision="9-9"), 404, "not_found")
+        stranger = User.objects.create_user("v")
+        foreign, [foreign_lap] = self.day("Asia/Tokyo", utc(22, 23, 30), utc(23, 0), user=stranger)
+        PisteRide.objects.create(lap=foreign_lap, piste=self.side, timestamp=utc(23, 0))
+        before = self.state()
+        for lap in (foreign_lap, Lap(pk=10**9)):
+            self.assert_code(self.add_piste(ways, run=lap), 404, "not_found")
+            self.assert_code(self.swap(self.side, ways, run=lap), 404, "not_found")
+            self.assert_code(self.client.get(self.url(f"/runs/{lap.pk}/pistes")), 404, "not_found")
+        self.assert_code(self.add_piste(ways, activity=foreign, run=foreign_lap), 404, "not_found")
+        self.assert_code(self.swap(self.side, ways, activity=foreign, run=foreign_lap), 404, "not_found")
+        for count_ in (0, 101):
+            self.assert_code(self.add_piste(ways[:1] * count_), 422, "validation_error")
+        self.assertEqual(self.state(), before)
+
+    def test_refusals(self):
+        ways = self.chain("Down", 2)
+        calls = (
+            lambda c: self.add_piste(ways, client=c),
+            lambda c: self.swap(self.side, ways, client=c, run=self.laps[0]),
+        )
+        read = lambda c: c.get(self.url(f"/runs/{self.run.pk}/pistes"))
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        before = self.state()
+        for call in calls:
+            self.assert_code(call(client), 403, "csrf_failed")
+        for call in (*calls, read):
+            self.assert_code(call(Client()), 401, "not_authenticated")
+        with override_settings(PREMIUM_ENABLED=True):
+            Activity.objects.filter(pk=self.activity.pk).update(start_time=utc(15, 0, year=2020))
+            for call in (*calls, read):
+                self.assert_code(call(self.client), 403, "plan_limit")
+        Activity.objects.filter(pk=self.activity.pk).update(start_time=utc(14, 23, 30), processed_on=None)
+        for call in calls:
+            self.assert_code(call(self.client), 409, "day_busy")
+        self.assertEqual(self.state(), before)
+
+    def test_a_parse_after_a_piste_write_keeps_the_correction(self):
+        self.assertEqual(self.add_piste(self.chain("Down", 2)).status_code, 201)
+        before = self.state()
+        points = [
+            TrackPoint(lat=46.0 + i * 0.0001, lon=7.0, time=utc(14, 23, 30) + timedelta(seconds=10 * i), altitude=1500)
+            for i in range(30)
+        ]
+        track = Track(provider="file", external_id="again", points=points)
+        process_track(self.user, track, activity=self.activity, notify=False, notify_admin=False)
+        self.assertEqual(self.state(), before)
+        # A forced parse replaces the rides; what was corrected stays on record
+        process_track(self.user, track, activity=self.activity, force=True, notify=False, notify_admin=False)
+        self.assertEqual(list(RideCorrection.objects.values_list("kind", flat=True)), ["piste_add"] * 2)
+
+    def test_random_writes_and_their_undo(self):
+        """The inverse writes that the screen sends (``pisteUndo`` in the client) give the ways of before."""
+        downs = {name: self.chain(name, 3, east=east) for east, name in enumerate(("Down", "Other", "Third"))}
+        extra = [
+            self.way("Down", (0, 0.01), (0, 0.012), kind="connection"),
+            self.way("Down", (0, 0.012), (0, 0.0125)),  # under 100 m: not offered
+            self.way("Other", (1, 0.01), (1, 0.012), kind="connection"),
+        ]
+        ways = [way for group in downs.values() for way in group] + extra
+        by_id = {way.pk: way for way in ways}
+        dice = random.Random(389)
+
+        def items():
+            (run,) = [run for run in self.get_rides()["runs"] if run["id"] == self.run.pk]
+            return [item["piste_ids"] for item in run["pistes"]]
+
+        def ridden():
+            return sorted(way for way, _ in self.on_run())
+
+        def item_with(way):
+            return next(item for item in items() if way in item)
+
+        def send(response):
+            self.assertLess(response.status_code, 300, response.content)
+
+        undone = Counter()
+        for step in range(60):
+            if step % 12 == 0:
+                PisteRide.objects.filter(lap=self.run).delete()
+                for way in dice.sample(ways, dice.randint(0, 5)):
+                    PisteRide.objects.create(lap=self.run, piste=way, timestamp=self.run.start_time)
+            had, before = items(), ridden()
+            chosen = dice.choice(list(downs.values()))
+            kind = dice.choice(["add", "swap", "remove"] if had else ["add"])
+            old = dice.choice(had) if had else []
+            if kind == "remove":
+                send(self.remove_piste(by_id[old[0]], run=self.run))
+                send(self.add_piste([by_id[way] for way in old]))
+            else:
+                if kind == "add":
+                    response = self.add_piste(chosen)
+                else:
+                    response = self.swap(by_id[old[0]], chosen)
+                if response.status_code == 422:
+                    self.assertEqual(ridden(), before)
+                    continue
+                send(response)
+                now = item_with(chosen[0].pk)
+                kept = [way for way in now if way in before]
+                if kind == "add" and not kept:
+                    send(self.remove_piste(chosen[0], run=self.run))
+                elif kind == "add":
+                    send(self.swap(chosen[0], [by_id[way] for way in kept]))
+                elif set(kept) <= set(old):
+                    send(self.swap(chosen[0], [by_id[way] for way in old]))
+                else:
+                    continue  # no Undo offered
+            self.assertEqual(ridden(), before, (step, kind))
+            undone[kind] += 1
+        self.assertGreater(min(undone[kind] for kind in ("add", "swap", "remove")), 5, undone)
+
+    def test_one_of_two_writes_with_one_revision(self):
+        ways, other = self.chain("Down", 2), self.chain("Other", 1, east=0.001)
+        self.assertEqual(self.add_piste(ways, revision="1-0").status_code, 201)
+        self.assert_code(self.add_piste(other, revision="1-0"), 409, "day_changed")
+        self.assert_code(self.swap(ways[0], other, revision="1-0"), 409, "day_changed")
+        self.assertEqual(RideCorrection.objects.count(), 2)
+
+    def test_all_or_nothing(self):
+        ways, other = self.chain("Down", 2), self.chain("Other", 2, east=0.001)
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+        before = self.state()
+        for step in ("record", "assign_badges", "schedule_badge_refresh"):
+            for write in (lambda: self.add_piste(other), lambda: self.swap(ways[0], other)):
+                with self.subTest(step=step), patch(f"activities.ride_edits.{step}") as broken:
+                    broken.side_effect = RuntimeError
+                    with self.assertLogs("api.errors", "ERROR"):
+                        self.assertEqual(write().status_code, 500)
+                    self.assertEqual(self.state(), before)
+
+    def test_badges_follow(self):
+        ways, other = self.chain("Down", 2), self.chain("Other", 2, east=0.001)
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+        for write in (lambda: self.add_piste(other), lambda: self.swap(ways[0], other)):
+            with transaction.atomic():
+                with patch("activities.ride_edits.schedule_badge_refresh") as refresh:
+                    with patch("activities.ride_edits.assign_badges") as assign:
+                        self.assertLess(write().status_code, 300)
+                self.assertEqual((assign.call_count, refresh.call_count), (1, 1))
+                transaction.set_rollback(True)
 
 
 class AtOnce(Days, TransactionTestCase):
