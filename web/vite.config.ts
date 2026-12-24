@@ -10,7 +10,22 @@ export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss()],
   // Inline, so that no PostCSS config or package.json key is looked up
   css: { postcss: { plugins: [] } },
-  build: { outDir: "../static/app", emptyOutDir: true },
+  build: {
+    outDir: "../static/app",
+    emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // The map library in a file of its own, which keeps its name while only our code changes
+            { name: "maplibre", test: /node_modules[\\/]maplibre-gl[\\/]/ },
+            // What the first load needs stays one script; without this the bundler cuts it into several
+            { name: "app", tags: ["$initial"] },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     strictPort: true,

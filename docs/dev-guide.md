@@ -94,7 +94,7 @@ If the page says “The map can't be shown,” check WebGL2 in the browser conso
 
 After a client build, a local server with `DJANGO_DEBUG=False` needs `python3 manage.py collectstatic --noinput` from the project root and a server restart. With Docker Compose, `docker compose restart web` runs `collectstatic` during startup. Reload the page after the restart. A stale collection can leave the map worker missing even when the rest of the Day page loads.
 
-In the browser's Network tab, check that `createMap-*.js`, `createMap-*.css`, `drawMap-*.js` (on an area page `drawArea-*.js`), and `maplibre-gl-worker-*.mjs` return 200. The `.js` and `.mjs` responses need a JavaScript content type. Check `/api/v1/days/<id>/map` and `/api/v1/map-config` next. If the track draws and only the background is missing, check the raster tile requests for network or CORS errors.
+In the browser's Network tab, check that `createMap-*.js`, `maplibre-*.js`, `maplibre-*.css`, `drawMap-*.js` (on an area page `drawArea-*.js`), and `maplibre-gl-worker-*.mjs` return 200. The `.js` and `.mjs` responses need a JavaScript content type. Check `/api/v1/days/<id>/map` and `/api/v1/map-config` next. If the track draws and only the background is missing, check the raster tile requests for network or CORS errors.
 
 #### Browser tests (screenshots)
 
@@ -113,7 +113,7 @@ The server's clock starts at `E2E_NOW` (`scripts/e2e-fixture.ts`); PostgreSQL ke
 - Without a build, `/app/` answers 503. Django tests don't need one.
 - `web/src/generated/` (API types from `api/schema/v1.json`, Tailwind theme from `static/css/design-tokens.css`) and `static/app/` are not committed.
 - Colours come from the design tokens and texts from `web/src/messages/`; `scripts/check-source.mjs` and oxlint fail otherwise.
-- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker, and 700 kB for what the service worker stores at install: every file in `static/app/assets/` and the two marks (`scripts/check-bundle.mjs`).
+- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker, and 700 kB for what the service worker stores at install: every file in `static/app/assets/` and the two marks. The same script fails unless the map library is one `maplibre-*.js` that imports no other file, so that it keeps its name between releases (`scripts/check-bundle.mjs`).
 - The Day page's map (MapLibre, needs WebGL2) takes its base layer from `GET /api/v1/map-config` and is loaded on that page only.
 
 ## Project Structure
