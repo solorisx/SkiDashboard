@@ -59,7 +59,7 @@ def _find_lifts_by_constructed_geometry(ski_area, boundary_geom, user=None, rais
     except Exception as e:
         if raise_errors:
             raise
-        logger.warning(f"Error in constructed geometry search for ski area {ski_area.id}: {e}")
+        logger.error(f"Error in constructed geometry search for ski area {ski_area.id}: {type(e).__name__}")
         return Aerialway.objects.none()
 
 
@@ -170,7 +170,7 @@ def get_available_lifts_in_ski_area(
     except Exception as e:
         if raise_errors:
             raise
-        logger.warning(f"Error finding lifts in ski area {ski_area.id}: {e}")
+        logger.error(f"Error finding lifts in ski area {ski_area.id}: {type(e).__name__}")
         # Fallback to empty queryset
         return Aerialway.objects.none()
 
@@ -675,7 +675,7 @@ def get_available_pistes_in_ski_area(ski_area, user=None, keep_gone=None):
     except SoftTimeLimitExceeded:
         raise
     except Exception as e:
-        logger.warning(f"Error finding pistes in ski area {ski_area.id}: {e}")
+        logger.error(f"Error finding pistes in ski area {ski_area.id}: {type(e).__name__}")
         return Piste.objects.none()
 
 

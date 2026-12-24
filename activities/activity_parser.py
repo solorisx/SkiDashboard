@@ -215,7 +215,7 @@ class ProfileManager:
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
-            logger.error(f"Failed to send email notification: {e}", exc_info=True, stack_info=True)
+            logger.warning(f"Failed to send email notification: {e}", exc_info=True, stack_info=True)
 
     def persist_stats(self) -> None:
         """Persist profiling stats to the database."""
@@ -240,7 +240,7 @@ class ProfileManager:
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
-            logger.error(f"Failed to persist profiling stats: {e}", exc_info=True, stack_info=True)
+            logger.warning(f"Failed to persist profiling stats: {e}", exc_info=True, stack_info=True)
 
 
 def _lap_line(activity_streams: Dict[str, Any], start: int, end: int) -> Optional[LineString]:
@@ -1014,7 +1014,7 @@ class ActivityParser:
                     heapq.heappush(queue, (dist + weight, next(pushed), neighbor, path))
 
         duration = self.profiler.end_operation("dijkstra")
-        logger.warning("No path found in %s seconds", duration)
+        logger.debug("No path found in %s seconds", duration)
         return []  # No path found
 
     def get_aerialways(
@@ -1301,7 +1301,7 @@ class ActivityParser:
         elif activity.summary_polyline:
             coords = polyline.decode(activity.summary_polyline)
         else:
-            logger.error(f"No polyline found for activity: {activity.id}", exc_info=True, stack_info=True)
+            logger.info(f"No polyline found for activity: {activity.id}")
             self.profiler.end_operation("calc_line_geom")
             return
 
@@ -1416,7 +1416,7 @@ class ActivityParser:
             # Load Strava data
             activity = prefetched[0] if prefetched else load_activity(user, activity_id)
             if not activity:
-                logger.error(f"Strava activity {activity_id} not found", exc_info=True, stack_info=True)
+                logger.warning(f"Strava activity {activity_id} not found", exc_info=True, stack_info=True)
                 raise ValueError(f"Strava activity {activity_id} not found")
 
             if not is_imported_type(activity.type):
@@ -1455,10 +1455,10 @@ class ActivityParser:
             return activity_instance
 
         except DatabaseError as e:
-            logger.error(f"Error parsing Strava activity {activity_id}: {describe_database_error(e)}")
+            logger.warning(f"Error parsing Strava activity {activity_id}: {describe_database_error(e)}")
             raise without_database_message(e) from None
         except Exception as e:
-            logger.error(f"Error parsing Strava activity {activity_id}: {str(e)}", exc_info=True, stack_info=True)
+            logger.warning(f"Error parsing Strava activity {activity_id}: {str(e)}", exc_info=True, stack_info=True)
             raise
 
     def _find_ski_area(self, start_point: Point, reference: str) -> Optional[SkiArea]:
@@ -1467,7 +1467,7 @@ class ActivityParser:
         ski_area = self.get_ski_area(start_point)
 
         if not ski_area and start_lift:
-            logger.warning(f"No ski area found for activity: {reference}, searching relations")
+            logger.info(f"No ski area found for activity: {reference}, searching relations")
             ski_area = SkiArea.objects.filter(ways=start_lift.way).first()
             logger.debug(f"Found ski area from relation: {ski_area}")
         return ski_area
@@ -2263,7 +2263,7 @@ class ActivityParser:
 
             lap_geom = lap.geom
             if not lap_geom:
-                logger.warning(f"Lap {lap.lap_index} has no geometry, skipping piste ride processing")
+                logger.info(f"Lap {lap.lap_index} has no geometry, skipping piste ride processing")
                 continue
 
             # Buffer the lap geometry, and project it to measure coverage in metres

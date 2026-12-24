@@ -89,7 +89,9 @@ def refresh_strava_token(user, token, app):
         )
         access_token, refresh_token, expires_at = _token_fields(refresh_response)
     except Exception as e:
-        logger.error(f"Failed to refresh Strava token for user {user.id}: {e}", exc_info=True, stack_info=True)
+        logger.warning(
+            f"Failed to refresh Strava token for user {user.id}: {type(e).__name__}", exc_info=True, stack_info=True
+        )
         raise
 
     # Update token details
