@@ -20,7 +20,7 @@ const NOTE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Slopel
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <body style="font: 1.125rem/1.5 system-ui, sans-serif; margin: 2rem 1rem; text-align: center">
 <p>Slopelog couldn't load. Check your connection.</p>
-<p><a href="" style="display: inline-block; padding: 0.75rem 1.5rem">Try again</a></p>`;
+<p><a href="" style="display: inline-block; padding: 0.75rem 1.5rem; color: inherit">Try again</a></p>`;
 
 const match = (path) => caches.match(path, { cacheName: CACHE, ignoreVary: true });
 
