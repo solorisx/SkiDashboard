@@ -594,11 +594,13 @@ const osmLinks = () =>
     .filter((href) => href.startsWith("https://www.openstreetmap.org/"));
 
 test("something missing: a note at the middle of the area, once the list is there, and also when the rides fail", async () => {
-  const all = held();
-  show({ all: () => all.promise });
+  // Under a plan limit the page is up while this season's rides are still on their way
+  const season = held();
+  show({ all: planLimit, season: () => season.promise });
+  await screen.findByRole("heading", { level: 1 });
   await settle();
   expect(osmLinks()).toEqual([]);
-  all.release(Response.json(ALL));
+  season.release(Response.json(SEASON));
   await screen.findByText(t("osm.missing"));
   expect(osmLinks()).toEqual(["https://www.openstreetmap.org/note/new#map=14/47.05000/8.10000"]);
   cleanup();
