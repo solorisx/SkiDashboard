@@ -11,6 +11,7 @@ import { loadEarly } from "./app/onDemand";
 import { createQueryClient } from "./app/queryClient";
 import { routes } from "./app/routes";
 import { applyStoredTheme, startWorker } from "./app/worker";
+import { startInstall } from "./install/prompt";
 import { marked, signedOut } from "./offline/wipe";
 
 const root = document.getElementById("root");
@@ -18,6 +19,7 @@ if (!root) throw new Error("#root is missing");
 
 applyStoredTheme();
 startWorker();
+startInstall();
 
 const client = createQueryClient();
 const screen = createRoot(root, errorReporting());

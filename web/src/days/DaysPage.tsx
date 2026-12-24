@@ -6,6 +6,7 @@ import { type DayRow, daysQuery } from "../api/days";
 import { action, Failed, Heading, Loading, Page } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
+import { InstallCard } from "../install/prompt";
 import { t, tn } from "../messages";
 import { newText } from "./newText";
 
@@ -114,6 +115,7 @@ export function DaysPage() {
       <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
         {t("days.title")}
       </Heading>
+      <InstallCard />
       <DayList query={query} />
     </Page>
   );

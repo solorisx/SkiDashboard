@@ -1,5 +1,6 @@
 """The new client's page at /app/ (core/client_shell.py)."""
 
+import re
 import tempfile
 from pathlib import Path
 from unittest import mock
@@ -59,6 +60,24 @@ class ClientShellTests(TestCase):
         self.assertContains(self.client.get("/app/"), client_shell.HTML_TAG)
         UserProfile.objects.create(user=self.user, dark_mode=True)
         self.assertContains(self.client.get("/app/"), '<html lang="en" class="dark">')
+
+    def test_the_page_links_its_manifest_and_has_the_theme_colour(self):
+        self.client.force_login(self.user)
+        light = self.client.get("/app/").content.decode()
+        self.assertIn('<link rel="manifest" href="/app/manifest.webmanifest" />', light.split("</head>")[0])
+        self.assertIn('<meta name="theme-color" content="#f8fafc" />', light)
+        UserProfile.objects.create(user=self.user, dark_mode=True)
+        self.assertContains(self.client.get("/app/"), '<meta name="theme-color" content="#0f172a" />')
+
+    def test_the_worker_carries_the_same_page(self):
+        body = self.client.get("/app/sw.js").content.decode()
+        self.assertIn("manifest.webmanifest", body)
+        self.assertIn("theme-color", body)
+
+    def test_the_theme_colours_are_the_page_colours_of_the_tokens(self):
+        css = (Path(settings.BASE_DIR) / "static" / "css" / "design-tokens.css").read_text()
+        light, dark = re.findall(r"--sl-bg-page:\s*(#[0-9a-f]{6})", css)[:2]
+        self.assertEqual(client_shell.PAGE_COLOURS, {False: light, True: dark})
 
     def test_missing_build_is_503(self):
         self.client.force_login(self.user)
