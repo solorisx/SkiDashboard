@@ -12,7 +12,7 @@ import logging
 from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, transaction
 
 from core.models import UserProfile
 from core.ratelimit import refund
@@ -28,6 +28,10 @@ REAUTH = "strava_reauth_needed"
 ASK_WRITE = "strava_reauth_write_scope"
 # What was asked of Strava, or is needed, and was not granted: a list of "read" and "write"
 MISSING = "strava_missing"
+# (connect, read) of the refresh at a sign-in: with Strava's two answers before it, gunicorn's 30 s must not run out
+SIGN_IN_REFRESH_TIMEOUT = (3, 5)
+# PostgreSQL's "lock_not_available"
+LOCKED = "55P03"
 # Where the client's own way to Strava comes back to
 SETTINGS_PATH = "/app/settings/strava"
 
@@ -119,7 +123,8 @@ def keeps_old_token(request, sociallogin):
     """Whether a sign-in's new token is to be dropped in favour of the one held for the account.
 
     A signed-out sign-in asks for reading only, so its token could replace one that may write. The old one stays if
-    the account's owner has writing on and Strava still refreshes it. Anything else, also no answer, takes the new one.
+    the account's owner has writing on and Strava still refreshes it, or somebody else is refreshing it right now.
+    Anything else, also no answer, takes the new one.
     """
     if not request.user.is_anonymous or sociallogin.state.get("process") != "login":
         return False
@@ -130,11 +135,18 @@ def keeps_old_token(request, sociallogin):
         return False
     try:
         with transaction.atomic():
-            # Locked as in get_access_token, so that only one caller refreshes
-            tokens = SocialToken.objects.select_for_update(of=("self",)).select_related("app")
+            # Locked as in get_access_token, so that only one caller refreshes; a sign-in doesn't wait for another
+            tokens = SocialToken.objects.select_for_update(of=("self",), nowait=True).select_related("app")
             token = tokens.get(account=sociallogin.account)
-            refresh_strava_token(owner, token, token.app)
+            refresh_strava_token(owner, token, token.app, timeout=SIGN_IN_REFRESH_TIMEOUT)
     except Exception as exc:
+        cause = exc.__cause__
+        if isinstance(exc, OperationalError) and LOCKED in (
+            getattr(cause, "sqlstate", None),
+            getattr(cause, "pgcode", None),
+        ):
+            # A worker is at it, so the old access is in use
+            return True
         # The type only: Strava's text can quote the request
         logger.info("Old Strava token of user %s not kept: %s", owner.pk, type(exc).__name__)
         return False

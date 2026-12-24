@@ -12,8 +12,9 @@ from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from django.contrib.auth.models import AnonymousUser, User
 from django.core.cache import cache
+from django.db import connection, connections
 from django.template.loader import render_to_string
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import TransactionTestCase, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from activities import strava_link, sync_status
@@ -172,6 +173,7 @@ class GrantedPermissionTests(TestCase):
         with mock.patch("requests.Session.request", side_effect=replies) as strava:
             response = self.client.get(reverse("strava_callback"), query)
         self.assertEqual(response.status_code, 302)
+        self.timeouts = [call.kwargs.get("timeout") for call in strava.call_args_list]
         return strava.call_count
 
     def reply(self, payload, status=200):
@@ -237,6 +239,7 @@ class GrantedPermissionTests(TestCase):
                 self.assertEqual(self.back(scope, process="login", refresh=200), 3)
                 # Refreshed, which shows that Strava still takes it
                 self.assertEqual(self.held(), "fresh-access")
+                self.assertEqual(self.timeouts[-1], (3, 5))
                 self.assertTrue(self.writes())
                 self.assertIsNone(self.missing())
 
@@ -309,7 +312,8 @@ class GrantedPermissionTests(TestCase):
         session = self.client.session
         session.update({"strava_reauth_needed": True, "strava_reauth_write_scope": True})
         session.save()
-        self.assertIn("activity:write", self.start()[0])
+        response = self.client.get(reverse("strava_login"), {"process": "connect", "next": "/activities/"})
+        self.assertIn("activity%3Awrite", response["Location"])
         self.assertTrue(self.mark())
 
     def test_other_providers_are_left_alone(self):
@@ -406,6 +410,37 @@ class GrantedPermissionTests(TestCase):
         self.assertTrue(records)  # the adapter's own lines, so the handler was heard
         for secret in ("activity:read_marker", "access-value", "refresh-value", str(ATHLETE)):
             self.assertNotIn(secret, "\n".join(records))
+
+
+class TokenBeingRefreshedTests(TransactionTestCase):
+    """Committed rows, so that a second connection can hold the lock as a worker's refresh does."""
+
+    def test_a_sign_in_does_not_wait_and_keeps_the_old_token(self):
+        user = User.objects.create_user("skier")
+        UserProfile.objects.create(user=user, opt_in_strava_write=True)
+        account = SocialAccount.objects.create(user=user, provider="strava", uid=str(ATHLETE))
+        app = SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
+        token = SocialToken.objects.create(
+            account=account, app=app, token="old-access", token_secret="old-refresh", expires_at=SYNCED
+        )
+        request = RequestFactory().get("/", {"scope": READ})
+        request.user = AnonymousUser()
+        login = SimpleNamespace(account=account, state={"process": "login"})
+
+        worker = connections.create_connection("default")
+        self.addCleanup(worker.close)
+        worker.set_autocommit(False)
+        self.addCleanup(worker.rollback)
+        with worker.cursor() as cursor:
+            cursor.execute("SELECT id FROM socialaccount_socialtoken WHERE id = %s FOR UPDATE", [token.pk])
+        # A sign-in that waits is cancelled here, and then takes the new token
+        with connection.cursor() as cursor:
+            cursor.execute("SET statement_timeout = '5s'")
+        self.addCleanup(lambda: connection.cursor().execute("SET statement_timeout = 0"))
+
+        with mock.patch("requests.Session.request") as strava:
+            self.assertTrue(strava_link.keeps_old_token(request, login))
+        strava.assert_not_called()
 
 
 @override_settings(NEW_CLIENT_ENABLED=True)
