@@ -38,7 +38,7 @@ async function show(write: (body: object) => Response | Promise<Response> = merg
     return write(body);
   });
   client = createQueryClient();
-  for (const key of ["me", "days", "areas", "passes"]) client.setQueryData([key], {});
+  for (const key of ["me", "days", "rides", "areas", "passes"]) client.setQueryData([key], {});
   render(
     <QueryClientProvider client={client}>
       <SettingsPage />
@@ -70,7 +70,7 @@ const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInpu
 const save = (of: ReturnType<typeof card>) => of.getByRole("button", { name: t("settings.save") });
 const counted = () => ({
   me: client.getQueryState(["me"])?.isInvalidated,
-  others: ["days", "areas", "passes"].filter((key) => client.getQueryData([key]) !== undefined),
+  others: ["days", "rides", "areas", "passes"].filter((key) => client.getQueryData([key]) !== undefined),
 });
 
 test("shows what is stored, the zones by region and the time there", async () => {
@@ -130,7 +130,7 @@ test.each([
   expect([select(t("settings.day")).value, select(t("settings.month")).value]).toEqual(["31", "4"]);
   expect(save(dates()).getAttribute("aria-disabled")).toBeNull();
   expect(dates().queryByText(t("settings.saved"))).toBeNull();
-  expect(counted()).toEqual({ me: false, others: ["days", "areas", "passes"] });
+  expect(counted()).toEqual({ me: false, others: ["days", "rides", "areas", "passes"] });
 });
 
 test("the reason stands at the field the server names", async () => {
@@ -166,7 +166,7 @@ test("a mail is saved on tap, and nothing is counted again", async () => {
   await vi.waitFor(() => expect(sent).toEqual([{ summary_email: true }]));
   expect(box(t("settings.summary")).checked).toBe(true);
   expect(box(t("settings.newsletter")).checked).toBe(true);
-  expect(counted()).toEqual({ me: false, others: ["days", "areas", "passes"] });
+  expect(counted()).toEqual({ me: false, others: ["days", "rides", "areas", "passes"] });
 });
 
 test("a mail switch that fails goes back and says why", async () => {

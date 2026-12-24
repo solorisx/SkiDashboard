@@ -95,7 +95,7 @@ function useChange(after?: (client: QueryClient) => void) {
 function countAgain(client: QueryClient) {
   void client.invalidateQueries({ queryKey: meQuery.queryKey });
   // None of them is on this screen: each is fetched anew when next shown, without the old figures first
-  for (const key of ["days", "areas", "passes"]) client.removeQueries({ queryKey: [key] });
+  for (const key of ["days", "rides", "areas", "passes"]) client.removeQueries({ queryKey: [key] });
 }
 
 /** Why a change was refused: at the field the server names, else as a whole. */
