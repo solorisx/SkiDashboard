@@ -302,10 +302,12 @@ class OneStationLiftTests(LiftRankingTestCase):
 
     def test_a_line_of_one_node_has_no_far_end(self):
         lift = self.one_station("stub", self.START_, (0, 1000))
-        lift.way.waynode_set.filter(sequence__gt=0).delete()
-        self.lift("other", bottom=(900, 1000), top=(60, 1000))
+        lift.way.waynode_set.filter(sequence=0).delete()
 
-        self.assertEqual(self.found(self.START_, (0, 1000)), [])
+        graph = self.parser.build_lift_graph(point(self.START_))
+
+        self.assertEqual([station.pk for station in graph if station.pk < 0], [])
+        self.assertEqual(self.found(self.START_, (0, 1400)), [])
 
     def test_no_station_is_stored_and_a_cached_graph_gives_the_same(self):
         self.one_station("lift", self.START_, (0, 1000))
