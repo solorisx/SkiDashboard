@@ -229,7 +229,7 @@ class ProfileManager:
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
-            logger.error(f"Failed to send email notification: {e}", exc_info=True, stack_info=True)
+            logger.warning(f"Failed to send email notification: {e}", exc_info=True, stack_info=True)
 
     def persist_stats(self) -> None:
         """Persist profiling stats to the database."""
@@ -254,7 +254,7 @@ class ProfileManager:
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
-            logger.error(f"Failed to persist profiling stats: {e}", exc_info=True, stack_info=True)
+            logger.warning(f"Failed to persist profiling stats: {e}", exc_info=True, stack_info=True)
 
 
 def _lap_line(activity_streams: Dict[str, Any], start: int, end: int) -> Optional[LineString]:
@@ -1073,7 +1073,7 @@ class ActivityParser:
                     heapq.heappush(queue, (dist + weight, next(pushed), neighbor, path))
 
         duration = self.profiler.end_operation("dijkstra")
-        logger.warning("No path found in %s seconds", duration)
+        logger.debug("No path found in %s seconds", duration)
         return []  # No path found
 
     def get_aerialways(
@@ -1415,7 +1415,7 @@ class ActivityParser:
         elif activity.summary_polyline:
             coords = polyline.decode(activity.summary_polyline)
         else:
-            logger.error(f"No polyline found for activity: {activity.id}", exc_info=True, stack_info=True)
+            logger.info(f"No polyline found for activity: {activity.id}")
             self.profiler.end_operation("calc_line_geom")
             return
 
@@ -1504,6 +1504,7 @@ class ActivityParser:
                 logger.info(f"Strava activity {activity_id} already exists in the database.")
                 return Activity.objects.get(strava_id=activity_id)
 
+            current = None
             if update and not force:
                 # Row lock, so the flag cannot change before this import commits
                 current = Activity.objects.select_for_update().filter(strava_id=activity_id).first()
@@ -1530,7 +1531,7 @@ class ActivityParser:
             # Load Strava data
             activity = prefetched[0] if prefetched else load_activity(user, activity_id)
             if not activity:
-                logger.error(f"Strava activity {activity_id} not found", exc_info=True, stack_info=True)
+                logger.warning(f"Strava activity {activity_id} not found", exc_info=True, stack_info=True)
                 raise ValueError(f"Strava activity {activity_id} not found")
 
             if not is_imported_type(activity.type):
@@ -1549,7 +1550,7 @@ class ActivityParser:
 
             # Process the activity using the new structured approach
             activity_instance, was_created = self._process_strava_activity(
-                activity, activity_streams, user, activity_id, update
+                activity, activity_streams, user, activity_id, update and exists, stored=current, force=force
             )
 
             # Finalize processing
@@ -1569,10 +1570,10 @@ class ActivityParser:
             return activity_instance
 
         except DatabaseError as e:
-            logger.error(f"Error parsing Strava activity {activity_id}: {describe_database_error(e)}")
+            logger.warning(f"Error parsing Strava activity {activity_id}: {describe_database_error(e)}")
             raise without_database_message(e) from None
         except Exception as e:
-            logger.error(f"Error parsing Strava activity {activity_id}: {str(e)}", exc_info=True, stack_info=True)
+            logger.warning(f"Error parsing Strava activity {activity_id}: {str(e)}", exc_info=True, stack_info=True)
             raise
 
     def _find_ski_area(self, start_point: Point, reference: str) -> Optional[SkiArea]:
@@ -1581,10 +1582,18 @@ class ActivityParser:
         ski_area = self.get_ski_area(start_point)
 
         if not ski_area and start_lift:
-            logger.warning(f"No ski area found for activity: {reference}, searching relations")
+            logger.info(f"No ski area found for activity: {reference}, searching relations")
             ski_area = SkiArea.objects.filter(ways=start_lift.way).first()
             logger.debug(f"Found ski area from relation: {ski_area}")
         return ski_area
+
+    def _ski_area_of_day(
+        self, stored: Optional[Activity], force: bool, start_point: Point, reference: str
+    ) -> Optional[SkiArea]:
+        """The area of a day parsed again stays, unless it has none or the parse is forced."""
+        if stored is not None and stored.ski_area_id and not force:
+            return stored.ski_area
+        return self._find_ski_area(start_point, reference)
 
     @transaction.atomic
     def process_track(
@@ -1617,7 +1626,7 @@ class ActivityParser:
 
         # The ski area is looked up among all lifts, also if this parser has parsed another day
         self._use_history()
-        fields = self._activity_fields_from_track(user, track, streams, activity)
+        fields = self._activity_fields_from_track(user, track, streams, activity, force)
         if created:
             local_start = fields["start_time"].astimezone(self._resolve_timezone(fields["timezone"]) or pytz.UTC)
             sport = "Snowboard" if fields["type"] == SNOWBOARD else "Ski"
@@ -1658,7 +1667,12 @@ class ActivityParser:
             return None
 
     def _activity_fields_from_track(
-        self, user: User, track: Track, streams: Dict[str, Any], activity: Optional[Activity] = None
+        self,
+        user: User,
+        track: Track,
+        streams: Dict[str, Any],
+        activity: Optional[Activity] = None,
+        force: bool = False,
     ) -> Dict[str, Any]:
         """Activity field values (everything but user and name) derived from a track."""
         timezone_name = track.timezone if self._resolve_timezone(track.timezone) else None
@@ -1696,12 +1710,20 @@ class ActivityParser:
             "avg_heart_rate": round(sum(heart_rates) / len(heart_rates)) if heart_rates else None,
             "max_heart_rate": max(heart_rates) if heart_rates else None,
             "start_position": start_point,
-            "ski_area": self._find_ski_area(start_point, f"{track.provider}:{track.external_id}"),
+            "ski_area": self._ski_area_of_day(activity, force, start_point, f"{track.provider}:{track.external_id}"),
             "device_name": str(device_name)[:255] if device_name else None,
         }
 
     def _process_strava_activity(
-        self, activity, activity_streams, user: User, activity_id: str, update: bool
+        self,
+        activity,
+        activity_streams,
+        user: User,
+        activity_id: str,
+        update: bool,
+        *,
+        stored: Optional[Activity] = None,
+        force: bool = False,
     ) -> Tuple[Activity, bool]:
         """Process the core Strava activity data and create/update the Activity instance.
 
@@ -1715,7 +1737,10 @@ class ActivityParser:
         start_point = Point(lon, lat)
 
         self._use_history()
-        ski_area = self._find_ski_area(start_point, activity_id)
+        if update and stored is None and not force:
+            # A caller that holds no row yet (compare_parse)
+            stored = Activity.objects.select_for_update().filter(user=user, strava_id=activity_id).first()
+        ski_area = self._ski_area_of_day(stored, force, start_point, activity_id)
 
         # Create activity data structure
         logger.debug("Raw Strava activity data:")
@@ -2603,7 +2628,7 @@ class ActivityParser:
 
             lap_geom = lap.geom
             if not lap_geom:
-                logger.warning(f"Lap {lap.lap_index} has no geometry, skipping piste ride processing")
+                logger.info(f"Lap {lap.lap_index} has no geometry, skipping piste ride processing")
                 continue
 
             # Buffer the lap geometry, and project it to measure coverage in metres

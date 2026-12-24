@@ -10,14 +10,13 @@ from decimal import Decimal
 from typing import Literal
 
 from django.db.models import Count, Q
-from django.utils import timezone
 from django.http import Http404
 from ninja import Field, Schema, Status
 from pydantic import ConfigDict, model_validator
 from pydantic_core import PydanticCustomError
 
 from activities.models import Activity
-from activities.utils.seasons import _season_start_month_day, _user_timezone, local_date, season_start_datetime
+from activities.utils.seasons import _season_start_month_day, local_date, season_start_datetime, user_today
 from core.ratelimit import hit
 from cost.models import SeasonPass
 from cost.passes import add_pass, change_pass, delete_pass
@@ -227,7 +226,7 @@ class SkiDays:
 def _judge(request, passes, ski_days):
     """{pass pk: (Verdict, its ``pass_days``)} and the lookup of ticket prices."""
     price_of = ticket_prices(request.user, list(ski_days.names))
-    today = timezone.localdate(timezone=_user_timezone(request.user))
+    today = user_today(request.user)
     result = {}
     for season_pass in passes:
         days = pass_days(season_pass, ski_days.assignment.counted, price_of)
@@ -345,7 +344,7 @@ def _pass_values(request, body):
 @shared_data("the ski area networks")
 def networks(request):
     """All networks by name, with the number of areas that are members today or later."""
-    current = Q(members__valid_to__isnull=True) | Q(members__valid_to__gte=timezone.localdate())
+    current = Q(members__valid_to__isnull=True) | Q(members__valid_to__gte=user_today(request.user))
     return list(
         request.scope.shared(SkiAreaNetwork)
         .annotate(areas=Count("members", filter=current))

@@ -298,6 +298,14 @@ class RaceTests(AccountTestMixin, TransactionTestCase):
         self.assertEqual(deletion.status_code, 302)
         self.assert_account_gone()
 
+    def test_recluster_button_during_account_deletion(self):
+        self.stale_trip()
+        client = self.client_for(self.user)
+        cluster = lambda: client.post(reverse("recluster_trips"))  # noqa: E731
+        deletion, button = self.race(self.account_deletion(), cluster, self.RIDES_DELETED)
+        self.assertEqual((deletion.status_code, button.status_code), (302, 200))
+        self.assert_account_gone()
+
     def test_insert_referencing_the_user_during_account_deletion(self):
         # Nothing of the deletion's earlier locks stops this insert: only the final lock on the user row does
         def ignore():

@@ -215,7 +215,7 @@ class NothingConfirmedTests(HistoryTestCase):
         self.assert_unchanged()
 
     def test_empty_file(self):
-        with self.assertLogs("osm.osm_parser", "WARNING") as logs:
+        with self.assertLogs("osm.osm_parser", "ERROR") as logs:
             import_file({})
 
         self.assertIn("holds none", logs.output[0])
@@ -233,21 +233,21 @@ class NothingConfirmedTests(HistoryTestCase):
                 self.assert_unchanged()
 
     def test_much_smaller_file(self):
-        with self.assertLogs("osm.osm_parser", "WARNING") as logs:
+        with self.assertLogs("osm.osm_parser", "ERROR") as logs:
             import_file(ways(without=(107, 108, 109, *PISTES[1:])))
 
         self.assertIn("holds 7 of the 10 lifts and 1 of the 10 pistes", logs.output[0])
         self.assert_unchanged()
 
     def test_new_lifts_do_not_make_up_for_missing_ones(self):
-        with self.assertLogs("osm.osm_parser", "WARNING"):
+        with self.assertLogs("osm.osm_parser", "ERROR"):
             import_file({**ways(without=(107, 108, 109)), **{i: CHAIR for i in range(300, 330)}})
 
         self.assert_unchanged()
 
     def test_all_lifts_but_too_few_pistes(self):
         for held in (7, 0):
-            with self.subTest(held=held), self.assertLogs("osm.osm_parser", "WARNING") as logs:
+            with self.subTest(held=held), self.assertLogs("osm.osm_parser", "ERROR") as logs:
                 import_file(ways(without=PISTES[held:]))
 
             self.assertIn(f"holds 10 of the 10 lifts and {held} of the 10 pistes", logs.output[0])

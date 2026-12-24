@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 @premium_required
 def cost_home(request):
 
-    passes = SeasonPass.objects.filter(user=request.user).order_by("-valid_until")
+    passes = SeasonPass.objects.filter(user=request.user).select_related("user__userprofile").order_by("-valid_until")
     season_start, season_end = get_season_dates(user=request.user)
     top_areas = (
         Activity.objects.filter(user=request.user, ski_area__name__isnull=False)
