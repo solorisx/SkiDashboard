@@ -42,7 +42,12 @@ const documentElement = {
   set innerHTML(html) { page.body = html; },
   querySelector: () => button,
 };
-globalThis.document = { cookie, documentElement };
+let reads = 0;
+// Somebody signs in after the script has looked `answer.looks` times
+globalThis.document = {
+  documentElement,
+  get cookie() { return (reads += 1) > answer.looks ? "csrftoken=two" : cookie; },
+};
 globalThis.location = { pathname: "/home/", search: "?a=1", replace: (address) => page.went.push(address) };
 globalThis.window = { stop: () => (page.stopped += 1) };
 // Ten seconds are over at once
@@ -51,7 +56,6 @@ globalThis.setTimeout = (run, ms) => wait(run, ms === 10000 ? 10 : ms);
 globalThis.fetch = async (address, { headers, ...init }) => {
   // What there is while the session is being ended
   page.posts.push([address, headers["X-CSRFToken"], init, page.style.display, Object.keys(localStorage)]);
-  if (answer.cookie) document.cookie = answer.cookie;
   if (answer.fails) throw new TypeError("Failed to fetch");
   return answer.silent ? new Promise(() => {}) : answer;
 };
@@ -313,7 +317,7 @@ class SignedOutHereTests(ScriptRunner):
 
     def test_somebody_signs_in_meanwhile(self):
         # The mark is sent, not the cookie: the newer session refuses it
-        local, _, _, page = self.open(answer={"status": 403, "cookie": "csrftoken=two"})
+        local, _, _, page = self.open(answer={"status": 403, "looks": 2})
         self.assertEqual([post[1] for post in page["posts"]], ["one"])
         self.assertEqual(page["went"], ["/home/?a=1"])
         self.assertNotIn(self.MARK, local)

@@ -320,7 +320,7 @@ const SIGNED_OUT = "You're signed out on this device";
 const PERSONAL = /demo|10 Jan 2026/i;
 
 /** Signs out without a signal, through More. */
-async function signOutOffline(page: Page, loseSignal = () => page.context().setOffline(true)) {
+async function signOutOffline(page: Page, loseSignal: () => Promise<unknown> = () => page.context().setOffline(true)) {
   await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
   await loseSignal();
   await page.getByRole("link", { name: "Sign out" }).click();
@@ -441,7 +441,7 @@ for (const [name, status] of [["refused with the same cookie", 403], ["a server 
 }
 
 ownSession("an answer to /me that comes after signing out shows no day and names no owner", async ({ page, context }) => {
-  let release = () => {};
+  let release: (() => void) | undefined;
   const held = new Promise<void>((resolve) => (release = resolve));
   const late = await context.newPage();
   await late.route("**/api/v1/me", async (route) => {
@@ -456,7 +456,7 @@ ownSession("an answer to /me that comes after signing out shows no day and names
   // The server is there for that tab's question only
   await context.route("**/accounts/logout/", (route) => route.abort());
   await signOutOffline(page, () => page.route("**/api/v1/me", (route) => route.abort()));
-  release();
+  release!();
   await expect(late.getByRole("heading", { name: SIGNED_OUT })).toBeVisible();
   await expect(late.getByText(DAY)).toHaveCount(0);
   expect(await kept(page)).toEqual([MARK]);
