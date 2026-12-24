@@ -486,8 +486,8 @@ python3 manage.py parse planet_pistes-osmium.osm
 
 In the app, staff start the import on `/osm/admin/`; it runs as `osm.tasks.parse_osm_file_task`. A cache lock lets only one import run at a time: a second one logs a warning and stops. The task has a soft limit of 2 h, which records the run as failed ("time limit"), and a hard limit 10 minutes later. A killed run can't release the lock, so it blocks new imports until the lock expires, 2 h 20 min after the start. The same page shows the last run and the last successful run: state, phase and progress, duration, counts and the worker's peak memory (the maximum since the worker process started, not of that run alone). The commands above take no lock and record no run.
 
-No row of a lift or piste is deleted. After the last way the import sets `verified_on` of all lifts and pistes in the file to one time; those with an older one are gone from OSM (`osm/history.py`). An aborted run changes no date. If the file holds less than 80 % of the lifts that are not gone, nothing is confirmed and the worker logs a warning `No lifts or pistes confirmed` with both numbers, although the run shows as done.
-A way retagged `disused`, `abandoned` or similar does not change a stored lift of another type: its type, name and stations stay for old days, and it counts as gone.
+No row of a lift or piste is deleted. After the last way the import sets `verified_on` of all lifts and pistes in the file to one time; those with an older one are gone from OSM (`osm/history.py`). An aborted run changes no date. If the file holds less than 80 % of the lifts or of the pistes that are not gone, nothing is confirmed: the worker logs a warning `No lifts or pistes confirmed` with the numbers of both, and the staff page shows `done (no lifts or pistes confirmed)`.
+A way retagged to a type that is never a ski lift (`disused`, `goods`, `no` and the others of `GLOBAL_EXCLUDED_LIFT_TYPES`) does not change a stored lift of another type: its type, name and stations stay for old days, and it counts as gone.
 
 ### Update Piste Segments
 

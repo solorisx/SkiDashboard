@@ -17,6 +17,7 @@ class LiftFilterConfig:
 
     # Global exclusions - ALWAYS excluded regardless of user settings
     # These are typically data errors or non-ski infrastructure
+    # The import never confirms a way of such a type, and it doesn't overwrite the type a stored lift had before
     GLOBAL_EXCLUDED_LIFT_TYPES = {
         "explosive",  # Explosive lifts (not ski lifts)
         "station",  # Station (not a lift)
@@ -33,10 +34,6 @@ class LiftFilterConfig:
         #'unknown',          # unknown type
         "razed",  # razed lift (not existing)
     }
-
-    # Types OSM gives a lift that no longer runs or doesn't yet: the import never confirms such a way, and it doesn't
-    # overwrite the type a stored lift had before
-    RETIRED_LIFT_TYPES = {"disused", "abandoned", "razed", "construction", "proposed", "planned"}
 
     # Default user exclusions - can be overridden by user preferences
     # These are often excluded but users might want to include them
