@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { formatDate, formatDateTime, formatNumber, formatTime } from "./format";
+import { formatDate, formatDateTime, formatDayMonth, formatNumber, formatTime } from "./format";
 
 const NNBSP = "\u202f";
 const morning = "2026-12-21T09:30:00Z";
@@ -11,6 +11,7 @@ test("dates and times match the server's filters", () => {
   expect(formatDateTime("2026-01-09T23:30:00Z", "Asia/Tokyo")).toBe("10 Jan 2026, 08:30");
   expect(formatTime("2026-01-09T00:05:00Z", "UTC")).toBe("00:05");
   expect(formatDate("2026-09-01", "UTC")).toBe("1 Sep 2026");
+  expect(formatDayMonth("2026-09-01", "UTC")).toBe("1 Sep");
 });
 
 test("numbers match the server's num filter", () => {

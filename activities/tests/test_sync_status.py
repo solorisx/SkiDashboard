@@ -162,7 +162,7 @@ class ImportStateTests(SyncStatusBase):
         with mock.patch("activities.tasks.sync_strava_activity", side_effect=[None, ValueError(SECRET_TEXT), None]):
             sync_strava_activity_task(self.user.id, 1, track=True)
             self.assertEqual(self.state()["state"], "importing")
-            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "ERROR"):
+            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "WARNING"):
                 sync_strava_activity_task(self.user.id, 2, track=True)
             sync_strava_activity_task(self.user.id, 3, track=True)
 
@@ -180,7 +180,7 @@ class ImportStateTests(SyncStatusBase):
         before = self.state()
         with mock.patch("activities.tasks.sync_strava_activity", side_effect=[None, ValueError("x")]):
             sync_strava_activity_task(self.user.id, 1)
-            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "ERROR"):
+            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "WARNING"):
                 sync_strava_activity_task(self.user.id, 2)
         self.assertEqual(self.state(), before)
 
@@ -349,7 +349,7 @@ class AdvanceTransactionTests(SyncStatusBase):
                 raise ValueError("x")
 
         with mock.patch("activities.tasks.sync_strava_activity", side_effect=failing_import):
-            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "ERROR"):
+            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "WARNING"):
                 sync_strava_activity_task(self.user.id, 1, track=True)
         self.assertEqual(self.state()["failed"], 1)
 

@@ -12,7 +12,7 @@ def init_networks(request):
     """
 
     if not request.user.is_staff:
-        logger.error("Unauthorized attempt to initialize ski area networks.")
+        logger.warning("Unauthorized attempt to initialize ski area networks.")
         return
 
     topcard, created = SkiAreaNetwork.objects.get_or_create(name="Topcard", season_pass_price=1300)

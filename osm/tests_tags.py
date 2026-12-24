@@ -1,4 +1,6 @@
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 
 from osm.models import Aerialway, Piste
 from osm.osm_parser import OSMHandler, duration_to_minutes, process_nodes, process_ways
@@ -86,6 +88,7 @@ class PisteLabelTests(TestCase):
                 self.assertEqual(
                     self.label(name="Easy Mile", piste__name=empty, ref="8", piste__ref=empty), ("Easy Mile", "8")
                 )
+                Piste.objects.all().delete()  # a stored piste keeps its label
                 self.assertEqual(self.label(name=empty, ref=empty), (None, None))
 
     def test_the_name_of_a_street_is_not_used(self):
@@ -171,3 +174,94 @@ class SeveralUsesTests(TestCase):
         self.assertEqual((after.pk, after.piste_type), (piste.pk, "downhill"))
         self.assertIsNone(after.geom_updated_on)
         self.assertEqual(after.way.tags["piste:type"], "downhill;sled")
+
+
+class KeptPisteTagsTests(TestCase):
+    """What a stored piste keeps when OSM drops its tags."""
+
+    TAGS = {"piste:type": "downhill", "piste:name": "Easy Mile", "piste:ref": "8", "piste:difficulty": "easy"}
+
+    def stored(self):
+        piste = Piste.objects.get(way__osm_id=WAY)
+        return piste.name, piste.ref, piste.piste_difficulty
+
+    def then(self, first=TAGS, piste_type="downhill", **tags):
+        """Import ``first``, then a way of ``piste_type`` with only ``tags``; return (name, number, grade)."""
+        Piste.objects.all().delete()
+        run_import(first)
+        run_import({"piste:type": piste_type, **{key.replace("__", ":"): value for key, value in tags.items()}})
+        return self.stored()
+
+    def test_all_three_stay_also_at_later_imports(self):
+        self.assertEqual(self.then(), ("Easy Mile", "8", "easy"))
+        pk = Piste.objects.get().pk
+
+        run_import({"piste:type": "downhill", "piste:name": "  "})
+
+        self.assertEqual(self.stored(), ("Easy Mile", "8", "easy"))
+        self.assertEqual(Piste.objects.get().pk, pk)
+
+    def test_name_and_number_go_together(self):
+        self.assertEqual(self.then(piste__ref="8"), (None, "8", "easy"))
+        self.assertEqual(self.then(piste__name="Easy Mile"), ("Easy Mile", None, "easy"))
+        self.assertEqual(self.then(piste__name="Home Run"), ("Home Run", None, "easy"))
+
+    def test_a_new_grade_replaces_the_stored_one(self):
+        self.assertEqual(self.then(piste__difficulty="advanced"), ("Easy Mile", "8", "advanced"))
+
+    def test_only_a_piste_of_the_same_type_keeps_them(self):
+        self.assertEqual(self.then(piste_type="sled"), (None, None, None))
+
+    def test_the_stored_type_is_read_as_the_new_one(self):
+        run_import(self.TAGS)
+        Piste.objects.update(piste_type="downhill;sled")
+
+        run_import({"piste:type": "downhill;sled"})
+
+        self.assertEqual(self.stored(), ("Easy Mile", "8", "easy"))
+
+    def test_no_label_is_kept_on_a_street(self):
+        first = {"piste:type": "downhill", "name": "Station Street", "piste:difficulty": "easy"}
+        self.assertEqual(self.then(first=first, highway="residential"), (None, None, "easy"))
+        self.assertEqual(self.then(first=first, highway="track"), ("Station Street", None, "easy"))
+
+    def test_freeride_and_grooming_are_not_kept(self):
+        self.assertEqual(self.then(first={**self.TAGS, "piste:difficulty": "freeride"}), ("Easy Mile", "8", None))
+        self.then(first={**self.TAGS, "piste:grooming": "backcountry"})
+        self.assertIsNone(Piste.objects.get().piste_grooming)
+
+    def test_a_new_piste_without_tags_has_none(self):
+        run_import({"piste:type": "downhill"})
+
+        self.assertEqual(self.stored(), (None, None, None))
+
+    def test_one_query_for_a_batch_and_none_if_nothing_is_missing(self):
+        def queries(tags, count):
+            handler = OSMHandler((False, True, False, False))
+            handler.ways = [{"osm_id": 500 + i, "nodes": [1, 2, 3], "tags": tags} for i in range(count)]
+            process_ways(handler)  # the first import of these ways writes their lines
+            with CaptureQueriesContext(connection) as captured:
+                process_ways(handler)
+            return len(captured)
+
+        run_import(self.TAGS)
+        complete = queries(self.TAGS, 5)
+
+        self.assertEqual(queries({"piste:type": "downhill"}, 5), complete + 1)
+        self.assertEqual(queries({"piste:type": "downhill"}, 25), complete + 1)
+
+
+class KeptLiftNameTests(TestCase):
+    def name_after(self, first, then):
+        Aerialway.objects.all().delete()
+        run_import({"aerialway": "chair_lift", "name": "Sun Chair", **first})
+        run_import(then)
+        return Aerialway.objects.get(way__osm_id=WAY).name
+
+    def test_the_name_stays_for_the_same_type_of_lift(self):
+        self.assertEqual(self.name_after({}, {"aerialway": "chair_lift"}), "Sun Chair")
+        self.assertEqual(self.name_after({}, {"aerialway": "chair_lift", "name": " "}), "Sun Chair")
+
+    def test_a_new_name_or_type_replaces_it(self):
+        self.assertEqual(self.name_after({}, {"aerialway": "chair_lift", "name": "Moon Chair"}), "Moon Chair")
+        self.assertEqual(self.name_after({}, {"aerialway": "gondola"}), f"Unnamed aerialway {WAY}")

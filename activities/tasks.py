@@ -24,7 +24,7 @@ from django.db import DatabaseError, transaction
 from django.db.models import F
 from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount, SocialToken
-from stravalib.exc import AccessUnauthorized, Fault
+from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
@@ -65,6 +65,14 @@ SYNC_RECONCILE_OVERLAP = timedelta(days=3)
 # Deferrals have their own budget (the _deferrals kwarg), so the covered tasks set max_retries=None on the decorator:
 # Celery falls back to the task's own max_retries when retry() is given None, so it can't be passed there.
 MAX_STRAVA_DEFERRALS = 120  # more than a day of daily-limit deferrals
+
+
+def _strava_has_no_answer(exc):
+    """True if Strava is down or unreachable, or no longer has what was asked for."""
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)):
+        return True
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return isinstance(exc, ObjectNotFound) or (isinstance(exc, Fault) and (status or 0) >= 500)
 
 
 def _run_with_usage_backstop(task, deferrals, retry_kwargs, body, label, on_defer=None):
@@ -244,11 +252,23 @@ def sync_strava_activity_task(
         try:
             imported = import_activity(User.objects.get(id=user_id))
         except Exception as e:
+            # A queued import ends here while Strava is away or the day is gone: the next sync finds it again. A
+            # direct caller needs the exception to tell the cases apart
+            if not self.request.called_directly and _strava_has_no_answer(e):
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                logger.warning(
+                    f"Strava import of activity {activity_id} of user {user_id} given up: "
+                    f"{type(e).__name__}, status {status}"
+                )
+                if track:
+                    sync_status.advance(user_id, failed=1)
+                return
             if not strava_quota.is_rate_limited(e):
+                # Warnings: a queued task that fails is the ERROR of the task runner
                 if isinstance(e, DatabaseError):
-                    logger.error(f"Failed to sync Strava activity in task: {describe_database_error(e)}")
+                    logger.warning(f"Failed to sync Strava activity in task: {describe_database_error(e)}")
                 else:
-                    logger.error(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
+                    logger.warning(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
                 if track:
                     sync_status.advance(user_id, failed=1)
             if isinstance(e, DatabaseError):
