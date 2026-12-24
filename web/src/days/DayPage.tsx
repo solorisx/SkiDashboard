@@ -129,9 +129,11 @@ function DayView({ id }: { id: number }) {
         )}
         <footer className="mt-8 border-t border-border pt-4 text-sm text-text-muted">
           {day.season_pass_id !== null && (
-            <Link className={`${link} text-base`} to={`/passes/${day.season_pass_id}`}>
-              {t("day.pass", { name: day.season_pass || t("next.aPass") })}
-            </Link>
+            <p>
+              <Link className={`${link} text-base`} to={`/passes/${day.season_pass_id}`}>
+                {t("day.pass", { name: day.season_pass || t("next.aPass") })}
+              </Link>
+            </p>
           )}
           {day.corrected && <p>{t("day.corrected")}</p>}
           {day.processed && !day.uncovered_start && (
