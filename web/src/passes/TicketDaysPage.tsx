@@ -7,8 +7,9 @@ import { Failed, Heading, Loading, Page } from "../app/ui";
 import { SeasonSwitch } from "../areas/SeasonSwitch";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
-import { card, missingText, money, Note } from "./PassesPage";
+import { card, missingText, money, Note, totalsText } from "./PassesPage";
 import { list, TicketRow } from "./PassPage";
+import { useTicketEditor } from "./PriceForm";
 
 /** The day tickets in large figures, one line per currency. */
 function Sum({ days, totals, unpriced_days }: TicketDays) {
@@ -31,8 +32,21 @@ function Sum({ days, totals, unpriced_days }: TicketDays) {
   );
 }
 
+/** The new totals in one sentence, as said after a price. */
+function totalText({ totals, unpriced_days }: TicketDays) {
+  const amount = totalsText(totals);
+  return [
+    totals.length ? t(unpriced_days ? "price.atLeast" : "passes.inTickets", { amount }) : "",
+    unpriced_days ? missingText(unpriced_days) : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 function Found({ found, thisSeason }: { found: TicketDays; thisSeason: boolean }) {
   const { days, days_without_area } = found;
+  const editor = useTicketEditor();
+  const prices = { editor, days, summary: () => totalText(found) };
   return (
     <>
       {days.length > 0 ? (
@@ -40,7 +54,7 @@ function Found({ found, thisSeason }: { found: TicketDays; thisSeason: boolean }
           <Sum {...found} />
           <ul className={`mt-3 ${list}`}>
             {days.map((day) => (
-              <TicketRow key={day.date} day={day} date={formatDate(day.date, "UTC")} />
+              <TicketRow key={day.date} day={day} date={formatDate(day.date, "UTC")} prices={prices} />
             ))}
           </ul>
         </>
@@ -78,7 +92,7 @@ export function TicketDaysPage() {
         />
       </div>
       {query.data ? (
-        <Found found={query.data} thisSeason={thisSeason} />
+        <Found key={String(thisSeason)} found={query.data} thisSeason={thisSeason} />
       ) : query.isError ? (
         <Failed error={query.error} retry={() => void query.refetch()} texts={{}} />
       ) : (

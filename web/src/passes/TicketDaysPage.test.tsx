@@ -33,7 +33,13 @@ function show(answer: (season: string) => Response, path = "/passes/without") {
 
 const clean = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
 const main = () => clean(document.querySelector("main")!.textContent!);
-const texts = (selector: string) => [...document.querySelectorAll(selector)].map((found) => clean(found.textContent!));
+/** What shows: without what only a screen reader hears. */
+const texts = (selector: string) =>
+  [...document.querySelectorAll(selector)].map((found) => {
+    const shown = found.cloneNode(true) as Element;
+    for (const hidden of shown.querySelectorAll(".sr-only")) hidden.remove();
+    return clean(shown.textContent!);
+  });
 const eur = (amount: string) => ({ amount, currency: "EUR" });
 
 const mixed: TicketDays = ticketDays({

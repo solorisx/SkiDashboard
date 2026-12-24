@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
+import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "../scripts/e2e-fixture";
 
 // `ready`: text that only this screen shows
@@ -264,7 +264,7 @@ const allPasses = [
 const PASS = "**/api/v1/passes/1";
 const WITHOUT = "**/api/v1/ticket-days*";
 const eur = (amount: string) => ({ amount, currency: "EUR" });
-const FAR = { id: 2, name: "Fictive Glacier Arena and Far Side Panorama World" };
+const FAR = dayArea(2, "Fictive Glacier Arena and Far Side Panorama World");
 const dayOf = (i: number) => `2026-02-${String(28 - i).padStart(2, "0")}`;
 /** 18 days, paid off on the 15th; own price, two recordings in two areas, and a day of another pass. */
 const paidPass = passDetail({
@@ -272,7 +272,7 @@ const paidPass = passDetail({
     passDay({
       date: dayOf(i),
       day_ids: i === 1 ? [1, 2] : [i + 3],
-      areas: i === 1 ? [{ id: 1, name: "Fictive Alps" }, FAR] : [{ id: 1, name: "Fictive Alps" }],
+      areas: i === 1 ? [dayArea(1, "Fictive Alps"), FAR] : [dayArea(1, "Fictive Alps")],
       source: i % 5 === 2 ? "own" : "listed",
       pays_off: i === 3,
     }),
@@ -285,7 +285,7 @@ const gapPass = passDetail({
   name: FAR.name,
   price: chf("690.00"),
   days: Array.from({ length: 4 }, (_, i) =>
-    passDay({ date: dayOf(i), day_ids: [i + 1], areas: [FAR], ticket: null, source: null, other_ticket: i === 1 ? eur("60.00") : null }),
+    passDay({ date: dayOf(i), day_ids: [i + 1], areas: [{ ...FAR, price: i === 1 ? eur("60.00") : null }], ticket: null, source: null, other_ticket: i === 1 ? eur("60.00") : null }),
   ),
   verdict: {
     state: "unpriced",
@@ -1913,4 +1913,241 @@ for (const width of [320, 360]) {
       }
     });
   }
+}
+
+// The form of a day-ticket price
+
+const PRICES = "**/api/v1/ticket-prices/**";
+const LONE = dayArea(3, "Lone Peak", null);
+const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
+/** Two areas on a day, one without a price; own prices that differ; no price on the other days. */
+const pricePass = passDetail({
+  price: chf("690.00"),
+  days: [
+    passDay({ date: "2026-02-15", day_ids: [1, 2], areas: [LONE, HOME], ticket: chf("55.00"), source: "own" }),
+    passDay({ date: "2026-02-14", day_ids: [3], areas: [{ ...LONE, price: eur("60.00") }], ticket: null, other_ticket: eur("60.00") }),
+    passDay({ date: "2026-02-13", day_ids: [4], areas: [{ ...HOME, price: chf("59.00") }], ticket: chf("59.00"), source: "own" }),
+    passDay({ date: "2026-02-12", day_ids: [5], areas: [LONE], ticket: null, source: null }),
+  ],
+  verdict: { state: "unpriced", days: 4, unpriced_days: 2, break_even_ticket: chf("288.00"), tickets: null, saving: null, paid_off_on: null, paid_off_day: null },
+});
+
+/** The same after Lone Peak's price was saved: paid off. */
+const pricedPass = passDetail({
+  price: pricePass.price,
+  days: pricePass.days.map((day) => ({
+    ...day,
+    areas: day.areas.map((found) => (found.id === LONE.id ? { ...found, price: chf("62.50"), own: true } : found)),
+    ticket: day.ticket ?? chf("62.50"),
+    other_ticket: null,
+    source: "own",
+  })),
+  verdict: { days: 4, paid_off_day: 3, paid_off_on: "2026-02-14", saving: chf("12.50") },
+});
+
+type Outcome = "saved" | "saving" | "offline" | "422" | "429" | "500" | "stale";
+
+/** The pass, and a server that answers a price as `outcome` says. */
+async function mockPrice(page: Page, outcome: Outcome) {
+  let written = false;
+  await page.route(PASS, (route) =>
+    written && outcome === "stale" ? route.fulfill({ status: 400, json: {} }) : route.fulfill({ json: written ? pricedPass : pricePass }),
+  );
+  await page.route(PRICES, (route) => {
+    if (outcome === "saving") return;
+    if (outcome === "offline") return route.abort("internetdisconnected");
+    if (outcome === "422") {
+      const fields = [{ path: ["body", "body", "amount"], code: "string_pattern_mismatch" }];
+      return route.fulfill({ status: 422, json: { error: { code: "validation_error", message: "", fields } } });
+    }
+    if (outcome === "429" || outcome === "500") return route.fulfill({ status: Number(outcome), json: {} });
+    written = true;
+    return route.fulfill({ status: 204 });
+  });
+}
+
+const ticketButton = (page: Page, date: string) => page.getByRole("button", { name: new RegExp(`change the day ticket of ${date}$`) });
+const amountField = (page: Page) => page.getByLabel("Amount");
+
+/** Opens the row of 15 February and, but for "open", saves 62,50 there. */
+async function toState(page: Page, state: Outcome | "open") {
+  await mockPrice(page, state === "open" ? "saved" : state);
+  await page.goto("/app/passes/1");
+  await ticketButton(page, "15 Feb").click();
+  await expect(page.getByRole("radio", { name: /Lone Peak/ })).toBeFocused();
+  if (state === "open") return;
+  await amountField(page).fill("62,50");
+  await page.getByRole("button", { name: "Save" }).click();
+  const shown = {
+    saved: page.locator("[data-saved]").filter({ hasText: "Saved for 3 days. Paid off on 14 Feb, day 3" }),
+    stale: page.getByText("Saved. Figures not updated"),
+    saving: page.getByRole("button", { name: "Saving…" }),
+    offline: page.getByRole("alert").filter({ hasText: "can't be reached" }),
+    422: page.getByRole("alert").filter({ hasText: "Enter an amount" }),
+    429: page.getByRole("alert").filter({ hasText: "Too many changes" }),
+    500: page.getByRole("alert").filter({ hasText: "went wrong" }),
+  }[state];
+  await expect(shown).toBeVisible();
+}
+
+/** Nothing scrolls sideways, is cut or breaks an amount, and each target is 44 px. */
+async function fitsWhole(page: Page) {
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  const cut = await page.locator("main *").evaluateAll((all) =>
+    all
+      .filter((at) => !at.classList.contains("sr-only") && !at.matches("input, select, option") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1)
+      .map((at) => at.textContent),
+  );
+  expect(cut).toEqual([]);
+  expect(await splitWords(page)).toEqual([]);
+  const small = await page.locator("main a, main button, main select, main input:not([type=radio]), main label:has([type=radio])").evaluateAll((all) =>
+    all.filter((at) => !at.closest("h1, h2") && at.getBoundingClientRect().height < 43.5).map((at) => at.textContent),
+  );
+  expect(small).toEqual([]);
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day-ticket price`, () => {
+    test.use({ theme });
+    for (const state of ["open", "saving", "offline", "422", "429", "500", "saved", "stale"] as const) {
+      test(`price-${state}`, async ({ page, checkScreen }, info) => {
+        await toState(page, state);
+        await checkScreen(`price-${state}`);
+        for (const width of info.project.name === "phone" ? [360, 320] : [1280]) {
+          await page.setViewportSize({ width, height: info.project.name === "phone" ? 740 : 800 });
+          await fitsWhole(page);
+          if (width === 320) await checkScreen(`price-${state}-320`);
+          const style = await page.addStyleTag({ content: "html { font-size: 200% }" });
+          await fitsWhole(page);
+          if (width === 320) await checkScreen(`price-${state}-320-large`);
+          await style.evaluate((tag) => (tag as HTMLElement).remove());
+        }
+      });
+    }
+
+    test("price-without", async ({ page, checkScreen }) => {
+      let written = false;
+      await page.route(WITHOUT, (route) =>
+        route.fulfill({ json: written ? ticketDays({ days: [ticketDay({ areas: [dayArea(3, "Lone Peak", chf("62.50"), true)], ticket: chf("62.50"), source: "own" })], totals: [chf("62.50")] }) : ticketDays({ days: [ticketDay({ areas: [LONE], ticket: null, source: null })], unpriced_days: 1 }) }),
+      );
+      await page.route(PRICES, (route) => {
+        written = true;
+        return route.fulfill({ status: 204 });
+      });
+      await page.goto("/app/passes/without");
+      await ticketButton(page, "14 Feb 2026").click();
+      await expect(amountField(page)).toBeFocused();
+      await checkScreen("price-without-open");
+      await amountField(page).fill("62.5");
+      await page.keyboard.press("Enter");
+      await expect(page.locator("[data-saved]")).toContainText(/Saved for 1 day\. CHF.62\.50 in day tickets/);
+      await checkScreen("price-without-saved");
+    });
+  });
+}
+
+test("price: by keyboard from the day to its ticket and back, and the form stays above the tabs", async ({ page }) => {
+  await mockPrice(page, "saved");
+  await page.goto("/app/passes/1");
+  await page.getByRole("link", { name: /^12 Feb/ }).focus();
+  await page.keyboard.press("Tab");
+  const button = ticketButton(page, "12 Feb");
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(amountField(page)).toBeFocused();
+  const save = (await page.getByRole("button", { name: "Save" }).boundingBox())!;
+  const tabs = (await page.locator("nav").boundingBox())!;
+  if (tabs.y > 100) expect(save.y + save.height).toBeLessThanOrEqual(tabs.y);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("form")).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+test("price: the row still opens its day, and the card's button opens the first row without a price", async ({ page }) => {
+  await mockPrice(page, "saved");
+  await page.goto("/app/passes/1");
+  await page.getByRole("button", { name: "Enter a missing price" }).click();
+  await expect(ticketButton(page, "14 Feb")).toHaveAttribute("aria-expanded", "true");
+  await expect(amountField(page)).toBeFocused();
+  await expect(amountField(page)).toBeInViewport();
+  // Anywhere on the row but the ticket
+  await page.locator("[data-day]").last().click({ position: { x: 5, y: 20 } });
+  await expect(page).toHaveURL(/\/app\/days\/5$/);
+});
+
+test("price: offline the save fails at once, and works once back online", async ({ page, context }) => {
+  await page.route(PASS, (route) => route.fulfill({ json: pricePass }));
+  await page.goto("/app/passes/1");
+  await ticketButton(page, "12 Feb").click();
+  await amountField(page).fill("62");
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("can't be reached");
+  await expect(amountField(page)).toHaveValue("62");
+  await context.setOffline(false);
+});
+
+// The real server, writing nothing: a refused price, and the removal of one that isn't there
+test("price: the server's own refusal stands at its field, and it takes the removal", async ({ page }) => {
+  const areas = (await (await page.request.get("/api/v1/areas")).json()) as { id: number }[];
+  const own = { ...HOME, id: areas[0]!.id };
+  await page.route(PASS, (route) => route.fulfill({ json: passDetail({ days: [passDay({ areas: [own] })] }) }));
+  await page.goto("/app/passes/1");
+  await ticketButton(page, "14 Feb").click();
+  await amountField(page).fill("1.234");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Enter an amount");
+  await expect(amountField(page)).toBeFocused();
+  await page.getByLabel("Currency").selectOption("JPY");
+  await amountField(page).fill("500.5");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("JPY has no cents");
+  const removed = page.waitForResponse((response) => response.request().method() === "DELETE");
+  await page.getByRole("button", { name: "Remove your price" }).click();
+  expect((await removed).status()).toBe(204);
+  await expect(page.locator("[data-saved]")).toContainText("Removed for 1 day.");
+});
+
+/** Scrolls from the top to the end and says which taps on a tab would hit something else. */
+const coveredTaps = (page: Page) =>
+  page.evaluate(() => {
+    const tabs = [...document.querySelectorAll("nav a")];
+    const hit = new Set<string>();
+    const end = document.documentElement.scrollHeight - window.innerHeight;
+    for (let top = 0; top < end + 8; top += 8) {
+      window.scrollTo(0, top);
+      for (const tab of tabs) {
+        const { x, y, width, height } = tab.getBoundingClientRect();
+        for (const across of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          for (const down of [0.1, 0.5, 0.9]) {
+            const found = document.elementFromPoint(x + width * across, y + height * down);
+            if (!tab.contains(found)) hit.add(`${tab.textContent}: ${found?.textContent}`);
+          }
+        }
+      }
+    }
+    return { scrolled: end, hit: [...hit] };
+  });
+
+for (const [name, path, url, json] of [
+  ["a pass", "/app/passes/1", PASS, paidPass],
+  [
+    "the days without a pass",
+    "/app/passes/without",
+    WITHOUT,
+    ticketDays({ days: Array.from({ length: 20 }, (_, i) => ticketDay({ date: dayOf(i), day_ids: i === 1 ? [1, 2] : [i + 3] })), totals: [chf("1340.00")] }),
+  ],
+] as const) {
+  test(`price: on ${name} nothing of a row or its form covers a tab`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "the tabs lie over the list on a phone only");
+    await page.route(url, (route) => route.fulfill({ json }));
+    await page.goto(path);
+    await expect(page.locator("[data-day]").first()).toBeVisible();
+    for (const open of [false, true]) {
+      if (open) await page.locator("[data-day] button").nth(4).click();
+      const { scrolled, hit } = await coveredTaps(page);
+      expect(scrolled).toBeGreaterThan(300);
+      expect(hit).toEqual([]);
+    }
+  });
 }

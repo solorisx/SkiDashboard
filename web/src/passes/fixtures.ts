@@ -31,10 +31,13 @@ export function seasonPass({ verdict, ...change }: Change = {}): SeasonPass {
   };
 }
 
+export const area = (id: number, name: string, price: Money | null = chf("67.00"), own = false) => ({ id, name, price, own });
+
 export function ticketDay(change: Partial<TicketDay> = {}): TicketDay {
   return {
     date: "2026-02-14",
-    areas: [{ id: 1, name: "Fictive Alps" }],
+    season: "2025-2026",
+    areas: [area(1, "Fictive Alps")],
     day_ids: [11],
     ticket: chf("67.00"),
     other_ticket: null,

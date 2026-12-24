@@ -205,6 +205,24 @@ def ticket_days_case(season=""):
     return Case(make=make, shared_setup=setup, plain={"query.season": season})
 
 
+def price_case(**body):
+    """A write of the caller's own price in an area where the other user has one."""
+    made = {}
+
+    def setup():
+        made["area"] = make_area("Tickets")
+        return {"path.area_id": made["area"].pk}
+
+    def make(owner, shared):
+        TicketPrice.objects.create(
+            skiarea=made["area"], price=50, user=owner, valid_from=date(2020, 1, 1), valid_until=date(2030, 1, 1)
+        )
+        return {}
+
+    plain = {"path.season": "2025-2026", **{f"body.{name}": value for name, value in body.items()}}
+    return Case(make=make, shared_setup=setup, shared=frozenset({"path.area_id"}), plain=plain)
+
+
 ASSET = "walk.js"
 
 # Every operation of the real API needs a case here
@@ -229,6 +247,8 @@ CASES = {
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
+    ("PUT", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(amount="60", currency="CHF"),
+    ("DELETE", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,
         plain={"body.name": "TypeError", "body.route": "/", "body.asset": ASSET, "body.line": 1, "body.column": 1},

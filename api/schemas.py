@@ -2,9 +2,13 @@
 
 from decimal import Decimal
 
+from django.conf import settings
+from djmoney.money import Money
+from moneyed import CURRENCIES
 from ninja import Schema
 from ninja.pagination import PageNumberPagination, paginate
-from pydantic import AwareDatetime, Field, field_validator
+from pydantic import AwareDatetime, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 Instant = AwareDatetime  # a point in time; a naive datetime is rejected
 Metres = float
@@ -34,6 +38,31 @@ class MoneyOut(Schema):
     @classmethod
     def _currency(cls, value):
         return str(value)
+
+
+class MoneyIn(Schema):
+    """An amount as text, e.g. {"amount": "12.50", "currency": "CHF"}; never a JSON number."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    amount: str = Field(pattern=r"^[0-9]{1,7}(\.[0-9]{1,2})?$")
+    currency: str = Field(max_length=3)
+
+    @field_validator("currency")
+    @classmethod
+    def _known(cls, value):
+        if value not in settings.CURRENCIES:
+            raise PydanticCustomError("unknown_currency", "Unknown currency")
+        return value
+
+    @model_validator(mode="after")
+    def _whole(self):
+        if CURRENCIES[self.currency].sub_unit == 1 and Decimal(self.amount) % 1:
+            raise PydanticCustomError("whole_amount", "This currency has no cents")
+        return self
+
+    def money(self):
+        return Money(Decimal(self.amount), self.currency)
 
 
 class Paging(PageNumberPagination):

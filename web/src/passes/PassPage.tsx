@@ -5,10 +5,11 @@ import { Link, useParams } from "react-router";
 import { meQuery } from "../api/me";
 import { type PassDetail, passQuery, type TicketDay } from "../api/passes";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
-import { card, Chevron, datesOf, dayIn, money, name, Note, today, Verdict } from "./PassesPage";
+import { card, Chevron, datesOf, dayIn, headline, missing, money, name, Note, result, today, Verdict } from "./PassesPage";
+import { buttonId, Outcome, PriceForm, type Prices, useTicketEditor } from "./PriceForm";
 
 const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
 export const list = "rounded-xl border border-border bg-bg-card";
@@ -18,66 +19,92 @@ function Ticket({ day }: { day: TicketDay }) {
   const { ticket, other_ticket, source } = day;
   const other = other_ticket && money(other_ticket);
   return (
-    <span className="ml-auto max-w-36 text-right">
-      <span className={`block tabular-nums ${ticket ? "font-bold" : "text-sm text-text-muted"}`}>
+    <>
+      <span className={`block tabular-nums ${ticket ? "font-bold" : other ? "text-sm text-text-muted" : "text-sm font-semibold text-link"}`}>
         {ticket ? money(ticket) : (other ?? t("pass.noPrice"))}
       </span>
       {!ticket && other && <span className="block text-xs text-text-muted">{t("pass.notCompared")}</span>}
       {ticket && other && <span className="ml-auto block max-w-24 text-xs text-text-muted">{t("pass.alsoNotCounted", { amount: other })}</span>}
       {source === "own" && <span className="block text-xs text-text-muted">{t("pass.yourPrice")}</span>}
-    </span>
+    </>
   );
 }
 
-function What({ day, date }: { day: TicketDay; date: string }) {
+/** The ticket is a button that opens the form of its price. */
+function TicketButton({ day, date, prices }: { day: TicketDay; date: string; prices: Prices }) {
+  const { editor } = prices;
+  const open = editor.open === day.date;
   return (
-    // The ticket goes below where large text leaves no room beside
-    <span className="flex flex-wrap items-start justify-between gap-x-3">
-      <span className="min-w-0 flex-1 basis-32">
-        <span className="block font-bold">{date}</span>
-        <span className="block text-sm leading-tight text-text-muted">
-          {day.areas.map((area) => area.name).join(t("list.separator"))}
-        </span>
-      </span>
+    <button
+      type="button"
+      id={buttonId(day.date)}
+      aria-expanded={open}
+      aria-controls={open ? `form-${day.date}` : undefined}
+      onClick={() => (open ? editor.close() : editor.show(day.date))}
+      // Positioned and after the link that covers the row, so it lies above it. No z-index: it would cover the tab bar
+      className={`relative ml-auto min-h-11 max-w-full shrink-0 rounded-lg border border-border-strong px-3 py-1 text-right ${
+        day.ticket ? "" : "border-dashed"
+      } ${open ? "bg-bg-subtle" : "bg-bg-card"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}
+    >
       <Ticket day={day} />
-    </span>
+      <span className="sr-only">{t("price.edit", { date })}</span>
+    </button>
   );
 }
 
-/** A day opens with a tap on its row; with several recordings each has its link. */
-export function TicketRow({ day, date }: { day: TicketDay; date: string }) {
+const stretched =
+  "block min-h-11 after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-link";
+
+/** As wide as the sign, and nothing where the row is narrower than 12rem. Not a class: those load with the app. */
+const CHEVRON_ROOM = { width: "clamp(0px, (100% - 12rem) * 999, 1.25rem)", overflow: "hidden" };
+
+/** A day opens with a tap on its row, its price with a tap on the ticket; several recordings each have their link. */
+export function TicketRow({ day, date, prices }: { day: TicketDay; date: string; prices: Prices }) {
   const [first, ...more] = day.day_ids;
+  const what = (
+    <>
+      <span className="block font-bold">{date}</span>
+      <span className="block text-sm leading-tight text-text-muted">{day.areas.map((area) => area.name).join(t("list.separator"))}</span>
+    </>
+  );
   return (
     <li data-day className="border-b border-border last:border-0">
-      {more.length === 0 ? (
-        <Link to={`/days/${first}`} className={`flex min-h-11 items-center gap-[min(0.75rem,2vw)] px-[min(1rem,4vw)] py-2 ${focus}`}>
-          <span className="min-w-0 flex-1">
-            <What day={day} date={date} />
-          </span>
-          <Chevron />
-        </Link>
-      ) : (
-        <div className="px-[min(1rem,4vw)] pt-2">
-          <What day={day} date={date} />
-          <p className="flex flex-wrap gap-x-4">
-            {day.day_ids.map((id, index) => (
-              <Link
-                key={id}
-                to={`/days/${id}`}
-                aria-label={t("pass.recordingOf", { number: index + 1, date })}
-                className={link}
-              >
-                {t("pass.recording", { number: index + 1 })}
-              </Link>
-            ))}
-          </p>
+      <div className={`px-[min(1rem,4vw)] ${more.length ? "pt-2" : "relative py-2"}`}>
+        <div className="flex items-center gap-[min(0.75rem,2vw)]">
+          {/* The ticket goes below where large text leaves no room beside */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="min-w-0 flex-1 basis-32">
+              {more.length === 0 ? (
+                <Link to={`/days/${first}`} className={stretched}>
+                  {what}
+                </Link>
+              ) : (
+                what
+              )}
+            </div>
+            <TicketButton day={day} date={date} prices={prices} />
+          </div>
+          {/* Large text takes its room: the ticket's amount needs it to stay whole. Without a chevron the room is
+              kept, so that the tickets stand in one line */}
+          <span style={CHEVRON_ROOM}>{more.length === 0 && <Chevron />}</span>
         </div>
+      </div>
+      {more.length > 0 && (
+        <p className="flex flex-wrap gap-x-4 px-[min(1rem,4vw)]">
+          {day.day_ids.map((id, index) => (
+            <Link key={id} to={`/days/${id}`} aria-label={t("pass.recordingOf", { number: index + 1, date })} className={link}>
+              {t("pass.recording", { number: index + 1 })}
+            </Link>
+          ))}
+        </p>
       )}
+      {prices.editor.open === day.date && <PriceForm day={day} prices={prices} />}
+      <Outcome date={day.date} prices={prices} />
     </li>
   );
 }
 
-function Days({ pass }: { pass: PassDetail }) {
+function Days({ pass, prices }: { pass: PassDetail; prices: Prices }) {
   const { paid_off_day, at_latest } = pass.verdict;
   return (
     <>
@@ -93,7 +120,7 @@ function Days({ pass }: { pass: PassDetail }) {
                 <span>{t(at_latest ? "pass.paidHereBy" : "pass.paidHere")}</span>
               </li>
             )}
-            <TicketRow day={day} date={dayIn(pass, day.date)} />
+            <TicketRow day={day} date={dayIn(pass, day.date)} prices={prices} />
           </Fragment>
         ))}
       </ul>
@@ -121,6 +148,15 @@ function OtherDays({ pass }: { pass: PassDetail }) {
 
 function Detail({ pass, now }: { pass: PassDetail; now: string }) {
   const ended = pass.valid_until < now;
+  const editor = useTicketEditor();
+  const prices: Prices = {
+    editor,
+    days: pass.days,
+    passCurrency: pass.price.currency,
+    summary: () => (pass.verdict.state === "unpriced" ? missing(pass, ended) : ended ? result(pass) : headline(pass)),
+  };
+  // The newest day without a price, as listed
+  const gap = pass.verdict.state === "unpriced" ? pass.days.find((day) => !day.ticket) : undefined;
   return (
     <>
       <Heading title={name(pass)} className="text-2xl leading-tight font-bold">
@@ -129,13 +165,18 @@ function Detail({ pass, now }: { pass: PassDetail; now: string }) {
       <p className="text-sm text-text-muted">{[datesOf(pass), t("passes.price", { amount: money(pass.price) })].join(" · ")}</p>
       <section data-card className={card}>
         <Verdict pass={pass} ended={ended} />
+        {gap && (
+          <button type="button" className={`${action} mt-3 py-2`} onClick={() => prices.editor.show(gap.date)}>
+            {t("price.enterMissing")}
+          </button>
+        )}
       </section>
       {!ended && pass.name && (
         <Link to={`/areas?${new URLSearchParams({ pass: pass.name })}`} className={`${link} mt-2`}>
           {t("areas.onThisPass")}
         </Link>
       )}
-      {pass.days.length > 0 && <Days pass={pass} />}
+      {pass.days.length > 0 && <Days pass={pass} prices={prices} />}
       {pass.other_days.length > 0 && <OtherDays pass={pass} />}
       {!pass.days.length && !pass.other_days.length && (
         <Note>

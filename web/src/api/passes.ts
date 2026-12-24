@@ -42,3 +42,12 @@ export const ticketDaysQuery = (season: string) =>
     },
     refetchOnWindowFocus: "always",
   });
+
+export type PriceChange = { areaId: number; season: string; price: components["schemas"]["MoneyIn"] | null };
+
+/** The user's own day ticket of an area for a season; without a `price` it is removed. */
+export async function saveTicketPrice({ areaId, season, price }: PriceChange) {
+  const params = { path: { area_id: areaId, season } };
+  if (price) await api.PUT("/api/v1/ticket-prices/{area_id}/{season}", { params, body: price });
+  else await api.DELETE("/api/v1/ticket-prices/{area_id}/{season}", { params });
+}

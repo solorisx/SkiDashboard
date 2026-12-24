@@ -11,15 +11,19 @@ from typing import Literal
 
 from django.utils import timezone
 from django.http import Http404
-from ninja import Schema
+from ninja import Schema, Status
 
 from activities.models import Activity
-from activities.utils.seasons import _user_timezone, local_date
+from activities.utils.seasons import _season_start_month_day, _user_timezone, local_date, season_start_datetime
+from core.ratelimit import hit
 from cost.models import SeasonPass
+from cost.ticket_prices import clear_price, set_price
 from cost.verdict import assign, day_ticket, pass_days, pass_verdict, ticket_prices
+from osm.models import SkiArea
 
 from .base import ScopedRouter
-from .schemas import MoneyOut, NamedArea
+from .errors import ApiError
+from .schemas import MoneyIn, MoneyOut, NamedArea
 
 router = ScopedRouter()
 
@@ -48,9 +52,15 @@ class SeasonPassOut(Schema):
     verdict: VerdictOut
 
 
+class DayArea(NamedArea):
+    price: MoneyOut | None  # the full-day ticket known for the date, in its own currency
+    own: bool  # whether that price is the user's own
+
+
 class TicketDayOut(Schema):
     date: date
-    areas: list[NamedArea]
+    season: str  # of the date, as in /ticket-prices
+    areas: list[DayArea]
     day_ids: list[int]
     ticket: MoneyOut | None
     other_ticket: MoneyOut | None
@@ -101,6 +111,7 @@ class SkiDays:
     """
 
     def __init__(self, request, passes, over_passes=True):
+        self.season_start = _season_start_month_day(request.user)
         activities = (
             request.scope.mine(Activity)
             .select_related("user__userprofile", "ski_area")
@@ -146,12 +157,27 @@ class SkiDays:
             return None
         return next((pk for pk, days in self.assignment.counted.items() if day in days), None)
 
-    def row(self, day, area_ids, found):
+    def season(self, day):
+        """The label of the season that the date is in, by the user's season start."""
+        first = day.year if day >= season_start_datetime(day.year, *self.season_start).date() else day.year - 1
+        return f"{first:04d}-{first + 1:04d}"
+
+    def _area(self, day, area_id, price_of):
+        known = price_of(area_id, day)
+        return {
+            "id": area_id,
+            "name": self.names[area_id],
+            "price": known.price if known else None,
+            "own": known is not None and known.user_id is not None,
+        }
+
+    def row(self, day, area_ids, found, price_of):
         """A day of the response: the named areas, all their activities by start and the ``DayTicket``."""
         return {
             "date": day,
+            "season": self.season(day),
             "areas": sorted(
-                ({"id": a, "name": self.names[a]} for a in area_ids), key=lambda area: (area["name"], area["id"])
+                (self._area(day, a, price_of) for a in area_ids), key=lambda area: (area["name"], area["id"])
             ),
             "day_ids": sorted((i for a in area_ids for i in self.ids[day, a]), key=self.order.get),
             **found._asdict(),
@@ -203,14 +229,14 @@ def get_season_pass(request, pass_id: int):
     if season_pass is None:
         raise Http404
     ski_days = SkiDays(request, passes)
-    judged, _ = _judge(request, passes, ski_days)
+    judged, price_of = _judge(request, passes, ski_days)
     found, days = judged[pass_id]
     counted_for = {day: pk for pk, counted in ski_days.assignment.counted.items() for day in counted}
     names = {p.pk: _name(p) for p in passes}
     return {
         **_row(season_pass, found, ski_days),
         "days": [
-            {**ski_days.row(day, ski_days.held(day), ticket), "pays_off": day == found.paid_off_on}
+            {**ski_days.row(day, ski_days.held(day), ticket, price_of), "pays_off": day == found.paid_off_on}
             for day, ticket in reversed(days)
         ],
         "other_days": [
@@ -241,10 +267,37 @@ def ticket_days(request, season: str = ""):
             unpriced += 1
         else:
             totals[str(found.ticket.currency)] += found.ticket.amount
-        days.append(ski_days.row(day, areas, found))
+        days.append(ski_days.row(day, areas, found, price_of))
     return {
         "days": days,
         "totals": [{"amount": totals[code], "currency": code} for code in sorted(totals)],
         "unpriced_days": unpriced,
         "days_without_area": sum(first <= day <= last for day in ski_days.without_area),
     }
+
+
+def _price_season(request, area_id, season):
+    """The first and last date of a price to write, after all that can refuse it; counts towards the limit."""
+    # The plan limits what is shown, not the user's own prices
+    start, end = request.scope.season(season, any_plan=True)
+    request.scope.get(SkiArea, pk=area_id)
+    allowance = hit("cost_write", request.user)
+    if not allowance.allowed:
+        raise ApiError(429, headers={"Retry-After": str(allowance.retry_after)})
+    return start.date(), end.date()
+
+
+@router.put("/ticket-prices/{area_id}/{season}", response={204: None})
+def put_ticket_price(request, area_id: int, season: str, body: MoneyIn):
+    """Set the user's own full-day ticket price of the area for the season, replacing their own ones inside it."""
+    first, last = _price_season(request, area_id, season)
+    set_price(request.user, area_id, first, last, body.money())
+    return Status(204, None)
+
+
+@router.delete("/ticket-prices/{area_id}/{season}", response={204: None})
+def delete_ticket_price(request, area_id: int, season: str):
+    """Remove the user's own price of the area for the season; 204 also without one."""
+    first, last = _price_season(request, area_id, season)
+    clear_price(request.user, area_id, first, last)
+    return Status(204, None)
