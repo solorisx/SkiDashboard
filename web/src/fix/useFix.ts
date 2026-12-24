@@ -1,0 +1,188 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type MouseEvent, useRef, useState } from "react";
+
+import { ApiError } from "../api/client";
+import {
+  addRide,
+  type AddRide,
+  changeRide,
+  type ChangeRide,
+  removePiste,
+  removeRide,
+  type Rides,
+  ridesKey,
+  ridesQuery,
+} from "../api/rides";
+
+export type Action =
+  | { type: "add"; body: AddRide }
+  | { type: "change"; rideId: number; body: ChangeRide }
+  | { type: "remove"; rideId: number; revision: string }
+  | { type: "piste"; runId: number; pisteId: number; revision: string };
+
+/** The write that takes the last one back. It carries the revision of that one's answer. */
+export type Undo = Exclude<Action, { type: "piste" }>;
+
+export type Failure = "there" | "dayChanged" | "busy" | "outside" | "gone" | "offline" | "server" | "tooMany" | "refused" | "dayGone";
+
+/** A write's answer, or the day read afterwards when the answer got lost. */
+export type Answer = Rides & { ride_id?: number };
+
+/** The second tap of a double tap: this soon and this near the first, it wasn't aimed at what is there by now. */
+const DOUBLE_MS = 400;
+const DOUBLE_PX = 40;
+
+function send(dayId: number, action: Action): Promise<Rides> {
+  switch (action.type) {
+    case "add":
+      return addRide(dayId, action.body);
+    case "change":
+      return changeRide(dayId, action.rideId, action.body);
+    case "remove":
+      return removeRide(dayId, action.rideId, action.revision);
+    case "piste":
+      return removePiste(dayId, action.runId, action.pisteId, action.revision);
+  }
+}
+
+/** Whether the day has the ride that this body adds already, as after an answer that got lost. */
+export function isThere(rides: Rides, body: AddRide, timeOf: (instant: string) => string) {
+  const run = rides.runs.find(({ id }) => id === body.run_id);
+  return Boolean(run?.lifts.some((ride) => ride.lift_id === body.lift_id && timeOf(ride.at) === body.time.slice(0, 5)));
+}
+
+/** The ids of all lift rides of the day. */
+export const rideIds = (rides: Rides) => rides.runs.flatMap((run) => run.lifts.map((ride) => ride.ride_id));
+
+/**
+ * The day as the answer to `action`, if it shows what the action wanted, else null. For a day that was read after the
+ * action was sent. `known`: the rides that were there before an add.
+ */
+export function outcome(action: Action, rides: Rides, timeOf: (instant: string) => string, known: number[]): Answer | null {
+  const lifts = rides.runs.flatMap((run) => run.lifts);
+  switch (action.type) {
+    case "add": {
+      const { lift_id, time, uphill } = action.body;
+      const found = lifts.find(
+        (ride) => !known.includes(ride.ride_id) && ride.lift_id === lift_id && timeOf(ride.at) === time.slice(0, 5) && ride.uphill === uphill,
+      );
+      return found ? { ...rides, ride_id: found.ride_id } : null;
+    }
+    case "change": {
+      const { lift_id, time, uphill } = action.body;
+      const ride = lifts.find(({ ride_id }) => ride_id === action.rideId);
+      const held =
+        ride &&
+        (lift_id == null || ride.lift_id === lift_id) &&
+        (time == null || timeOf(ride.at) === time.slice(0, 5)) &&
+        (uphill == null || ride.uphill === uphill);
+      return held ? rides : null;
+    }
+    case "remove":
+      return lifts.some(({ ride_id }) => ride_id === action.rideId) ? null : rides;
+    case "piste": {
+      const run = rides.runs.find(({ id }) => id === action.runId);
+      return run && !run.pistes.some((piste) => piste.piste_ids.includes(action.pisteId)) ? rides : null;
+    }
+  }
+}
+
+/** Whether the day was written since `action` was sent, and not analysed anew, which replaces every ride. */
+export function written(action: Action, rides: Rides) {
+  const sent = action.type === "add" || action.type === "change" ? action.body.revision : action.revision;
+  return rides.revision !== sent && rides.revision.split("-")[0] === sent.split("-")[0];
+}
+
+/** The writes of one day: one at a time, never repeated by itself, and the way back from the last one. */
+export function useFix(dayId: number, timeOf: (instant: string) => string) {
+  const client = useQueryClient();
+  const [undo, setUndo] = useState<Undo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dayGone, setDayGone] = useState(false);
+  const lock = useRef(false);
+  const tapped = useRef<{ x: number; y: number; at: number; on: EventTarget } | null>(null);
+
+  /** The day and everything counted from it shows elsewhere. */
+  const outdate = () => {
+    void client.invalidateQueries({ queryKey: ["days"] });
+    void client.invalidateQueries({ queryKey: ["areas"] });
+  };
+  /** An older fetch that is under way must not overwrite what comes next. */
+  const stop = () => client.cancelQueries({ queryKey: ridesKey(dayId), exact: true });
+
+  const mutation = useMutation({
+    mutationFn: (action: Action) => send(dayId, action),
+    // Offline it fails at once, and a second send is a person's: it has to meet the revision
+    networkMode: "always",
+    retry: false,
+    // Here, not at the call: it runs also when the page was left meanwhile
+    onSuccess: async (answer) => {
+      await stop();
+      client.setQueryData(ridesKey(dayId), { revision: answer.revision, runs: answer.runs });
+      outdate();
+    },
+  });
+
+  /** The day as it is now, or null if it can't be read. */
+  async function reread() {
+    await stop();
+    try {
+      return await client.fetchQuery({ ...ridesQuery(dayId), staleTime: 0, retry: false });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) setDayGone(true);
+      return null;
+    }
+  }
+
+  async function explain(error: unknown, action: Action): Promise<{ failure: Failure; read?: Rides | null }> {
+    const status = error instanceof ApiError ? error.status : 0;
+    if (error instanceof ApiError && error.code === "day_busy") return { failure: "busy" };
+    if (status === 422 && (error as ApiError).code === "outside_run") return { failure: "outside" };
+    if (status === 409 || status === 404) {
+      // The ride, the run or the day was replaced: what there is to undo may be gone too
+      setUndo(null);
+      const rides = await reread();
+      outdate();
+      if (!rides) return { failure: "offline" };
+      if (status === 404) return { failure: "gone", read: rides };
+      return { failure: action.type === "add" && isThere(rides, action.body, timeOf) ? "there" : "dayChanged", read: rides };
+    }
+    if (status === 429) return { failure: "tooMany" };
+    if (status !== 0 && status < 500) return { failure: "refused" };
+    // The write may have arrived and only its answer got lost
+    const read = await reread();
+    return { failure: status === 0 ? "offline" : "server", read };
+  }
+
+  return {
+    busy,
+    dayGone,
+    undo,
+    setUndo,
+    /** Whether a click is the second tap of a double tap, on a button that has meanwhile come under the finger. */
+    stray(event: MouseEvent) {
+      // A keyboard has no place on the screen, and no double tap
+      if (!event.detail) return false;
+      const { clientX: x, clientY: y, currentTarget: on } = event;
+      const last = tapped.current;
+      const at = performance.now();
+      if (last && on !== last.on && at - last.at < DOUBLE_MS && Math.hypot(x - last.x, y - last.y) < DOUBLE_PX) return true;
+      tapped.current = { x, y, at, on };
+      return false;
+    },
+    /** Null while another write runs. */
+    async write(action: Action) {
+      if (lock.current) return null;
+      lock.current = true;
+      setBusy(true);
+      try {
+        return { answer: await mutation.mutateAsync(action) };
+      } catch (error) {
+        return await explain(error, action);
+      } finally {
+        lock.current = false;
+        setBusy(false);
+      }
+    },
+  };
+}

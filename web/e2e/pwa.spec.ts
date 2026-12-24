@@ -44,8 +44,13 @@ test("after one visit the app starts without a signal, and only program files ar
   for (const address of app!) expect(address).toMatch(/^\/static\/(app\/assets\/[^/]+\.(js|mjs|css)|brand\/mark(-dark)?\.svg)$/);
   for (const address of shell!) expect(address).toMatch(/^\/static\/pwa\/[^/]+\.(html|png)$/);
 
+  // The parts that are loaded when needed are stored with the rest, opened or not
+  for (const part of ["areaScreens", "NextPage", "screens", "FeedbackPage", "ImportPage", "FixPage"]) {
+    expect(app).toContainEqual(expect.stringContaining(`/assets/${part}-`));
+  }
+
   await context.setOffline(true);
-  for (const path of ["/app/", "/app/areas"]) {
+  for (const path of ["/app/", "/app/areas", "/app/next"]) {
     await page.goto(path);
     await expect(page.getByRole("navigation")).toBeVisible();
     await expect(page.getByRole("alert")).toContainText("Check your connection");
@@ -82,18 +87,27 @@ for (const theme of ["light", "dark"] as const) {
     test.use({ theme });
 
     test("another build: the prompt covers nothing, and Reload brings it", async ({ page, checkScreen }, info) => {
-      // The first page is that of an older build: its entry file has another name than the worker knows
+      // The first page is that of an older build: every script has another name than the worker knows, and imports
+      // the others under their old names. So the old app, with the parts it loads later, runs once
       let entry = "";
       await page.route("**/app/more", async (route) => {
         const response = await route.fetch();
         const html = await response.text();
-        entry = /src="(\/static\/app\/assets\/index-[^"]+\.js)"/.exec(html)![1]!;
-        await route.fulfill({ response, body: html.replace(entry, "/static/app/assets/index-old.js") });
+        entry = /src="\/static\/app\/assets\/(index-[^"]+\.js)"/.exec(html)![1]!;
+        await route.fulfill({ response, body: html.replace(entry, "index-old.js") });
       });
-      await page.route("**/assets/index-old.js", async (route) =>
-        route.fulfill({ response: await route.fetch({ url: new URL(entry, route.request().url()).href }) }),
-      );
+      await page.route(/\/assets\/(index-old|old-[^/]+)\.js$/, async (route) => {
+        const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+        const now = name === "index-old.js" ? entry : name.slice("old-".length);
+        const response = await route.fetch({ url: new URL(now, route.request().url()).href });
+        const body = (await response.text()).replace(/(\.\/|assets\/)([\w-]+\.js)/g, (_, folder: string, file: string) =>
+          file === entry ? `${folder}index-old.js` : `${folder}old-${file}`,
+        );
+        await route.fulfill({ response, body });
+      });
+      const early = ["old-areaScreens-", "old-NextPage-"].map((part) => page.waitForResponse((r) => r.url().includes(part)));
       await page.goto("/app/more");
+      await Promise.all(early);
 
       const prompt = page.locator("[aria-live]").filter({ hasText: "A new version is ready." });
       await expect(prompt).toBeVisible();

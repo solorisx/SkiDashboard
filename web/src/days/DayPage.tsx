@@ -134,9 +134,11 @@ function DayView({ id }: { id: number }) {
             </Link>
           )}
           {day.corrected && <p>{t("day.corrected")}</p>}
-          <a className={`${link} mr-4`} href={`/activities/${day.id}/`}>
-            {t("day.correct")}
-          </a>
+          {day.processed && !day.uncovered_start && (
+            <Link className={`${link} mr-4`} to={`/days/${day.id}/fix`}>
+              {t("day.correct")}
+            </Link>
+          )}
           {day.strava_url && (
             <a className={`${link} font-bold`} href={day.strava_url} target="_blank" rel="noopener noreferrer">
               {t("day.strava")}
