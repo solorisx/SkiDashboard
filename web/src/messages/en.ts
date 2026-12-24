@@ -88,7 +88,6 @@ export const en = {
   "days.season": "Season {season}",
   "days.processing": "Being analysed",
   "days.noLiftRides": "No lift rides",
-  "days.empty": "No ski days yet. Once you import one, you'll see here what was new on it.",
   "days.import": "Import a ski day in the current app",
   "days.more": "Show older days",
   "day.notFound": "This ski day doesn't exist.",

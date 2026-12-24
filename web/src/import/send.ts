@@ -8,6 +8,7 @@ import { useSyncExternalStore } from "react";
 
 import { ApiError, csrfToken, session } from "../api/client";
 import { importsQuery, lastAsked, type Reason, removeFile, sendFile, type Sent, signedInAs } from "../api/imports";
+import { beforeSending } from "./firstRun";
 
 /** The server unpacks no more than this, and calls a larger file a wrong format: it is checked here. */
 export const MAX_BYTES = 25 * 1024 * 1024;
@@ -135,6 +136,7 @@ function refusal(file: File): Problem | undefined {
   return undefined;
 }
 
+/** Returns the keys of the files that will be sent: those not refused here. */
 export function add(files: File[], owner: number, queryClient: QueryClient) {
   if (state.owner !== null && state.owner !== owner) reset();
   client = queryClient;
@@ -155,6 +157,7 @@ export function add(files: File[], owner: number, queryClient: QueryClient) {
     leftOut: fresh.length - added.length,
   });
   void run();
+  return added.flatMap((item) => (item.file ? [item.key] : []));
 }
 
 /** Every file that waits for the user to send it again. */
@@ -228,6 +231,9 @@ async function send(item: Item, mine: number, secondTry = false): Promise<void> 
   let status = 0;
   let retryAfter = 0;
   try {
+    // Listed as being sent meanwhile, so a reload warns
+    if (client) await beforeSending(state.owner!, client);
+    if (mine !== generation) return;
     // A file that can't be read, as one moved since it was chosen, is no matter of the connection
     const file = await packed(item.file!).catch(() => undefined);
     if (mine !== generation) return;
