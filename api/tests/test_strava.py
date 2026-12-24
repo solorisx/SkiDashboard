@@ -119,7 +119,7 @@ class StravaApiTests(TestCase):
         self.assertEqual(self.queue.call_count, 1)
 
     def reconnect(self):
-        """"Connect again" through the real login and callback views; every request to Strava is faked."""
+        """ "Connect again" through the real login and callback views; every request to Strava is faked."""
         response = self.client.get(reverse("strava_login"), {"process": "connect", "next": "/app/import"})
         state = parse_qs(urlsplit(response["Location"]).query)["state"][0]
         replies = []
@@ -144,7 +144,9 @@ class StravaApiTests(TestCase):
                 self.assertEqual(self.client.get(URL).json()["sync"]["reason"], reason)
                 self.reconnect()
                 found = self.client.get(URL).json()
-                self.assertEqual((found["connected"], found["sync"]["state"], found["sync"]["reason"]), (True, "idle", None))
+                self.assertEqual(
+                    (found["connected"], found["sync"]["state"], found["sync"]["reason"]), (True, "idle", None)
+                )
         # As on the current page, nothing is queued for an account that was linked all along
         self.queue.assert_not_called()
 
