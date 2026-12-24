@@ -163,6 +163,12 @@ class Completeness(GoneBadgeTestCase):
         batch = completeness.calculate_batch_activity_completeness(activities, self.user)
         single = {str(a.pk): completeness.calculate_activity_completeness(a) for a in activities}
         self.assertEqual(batch, single)
+        # The pistes are all as long as each other, so the database may list them in any order
+        for found, keys in (
+            (area, ("lifts_ridden", "lifts_not_ridden")),
+            (pistes, ("pistes_ridden", "pistes_not_ridden")),
+        ):
+            found.update({key: sorted(found[key], key=lambda line: line["id"]) for key in keys})
         return area, pistes, single, [completeness.calculate_activity_piste_completeness(a) for a in activities]
 
     def test_area_and_day_totals(self):
