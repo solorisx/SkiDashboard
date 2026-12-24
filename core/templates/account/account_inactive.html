@@ -1,0 +1,10 @@
+{% extends "base/account.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Account inactive" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Account inactive" %}{% endblock %}
+
+{% block card %}
+  <p>{% trans "This account is inactive." %}</p>
+  <a class="button" href="/">{% trans "Go to home" %}</a>
+{% endblock %}
