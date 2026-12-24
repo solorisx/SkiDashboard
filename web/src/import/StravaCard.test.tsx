@@ -339,3 +339,15 @@ test("a sync that ended while away marks them once", async () => {
   await show({ sync: stravaSync({ state: "done", total: 40, ok: 40 }) });
   expect(invalidated.mock.calls.map(([filter]) => filter!.queryKey![0])).toEqual(["days", "areas", "passes"]);
 });
+
+test("says that Strava didn't allow reading, with its button to connect again", async () => {
+  await show({ missing: ["read"] });
+  expect(text()).toContain("Slopelog can't read your days.");
+  expect(connect()).not.toBeNull();
+});
+
+test("says nothing about writing, which the import doesn't need", async () => {
+  await show({ missing: ["write"] });
+  expect(text()).not.toContain("Strava didn't allow");
+  expect(connect()).toBeNull();
+});

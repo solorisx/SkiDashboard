@@ -2,7 +2,7 @@ import logging
 import threading
 
 from allauth.account.signals import user_signed_up
-from allauth.socialaccount.signals import social_account_added
+from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
@@ -11,6 +11,7 @@ from django.dispatch import receiver
 
 from .badges import schedule_account_deletion, schedule_badge_refresh
 from .first_import import queue_first_import
+from .strava_link import note_granted, note_unread_signup
 from .models import Activity, LiftRide, PisteRide
 from .utils import completeness_cache
 
@@ -112,6 +113,20 @@ def invalidate_completeness_cache_on_ride_change(sender, instance, origin=None, 
 def import_history_on_strava_connect(sender, request, sociallogin, **kwargs):
     if sociallogin.account.provider == "strava":
         queue_first_import(sociallogin.user)
+
+
+# "updated" for an account that was linked already, "added" for a new link
+@receiver(social_account_added)
+@receiver(social_account_updated)
+def note_strava_permissions(sender, request, sociallogin, **kwargs):
+    if sociallogin.account.provider == "strava":
+        note_granted(request, sociallogin)
+
+
+@receiver(pre_social_login)
+def note_strava_signup_without_reading(sender, request, sociallogin, **kwargs):
+    if sociallogin.account.provider == "strava":
+        note_unread_signup(request, sociallogin)
 
 
 @receiver(user_signed_up)
