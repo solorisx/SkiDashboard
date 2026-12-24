@@ -225,7 +225,7 @@ export const en = {
   "rarity.legendary": "Legendary",
   "day.pass": "Counts for your pass: {name}",
   "day.corrected": "You corrected this day by hand.",
-  "day.correct": "Correct this day in the current app",
+  "day.correct": "Fix this day",
   "day.strava": "View on Strava",
   "map.title": "Map of this day. The list of lifts and pistes below holds the same as text.",
   "map.titleNoRuns": "Map of your track on this day",

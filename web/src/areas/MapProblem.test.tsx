@@ -106,3 +106,16 @@ test("a button press that fails again reloads the page once the server answers",
   vi.unstubAllGlobals();
   assign.mockRestore();
 });
+
+test("the retry button stays while it tries, so that the focus is not lost", async () => {
+  breakModule();
+  show({ ways: [way(42)] });
+  const button = await screen.findByRole("button", { name: t("osm.retry") });
+  button.focus();
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(button);
+  // Past the failed try
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByRole("button", { name: t("osm.retry") })).toBe(button);
+  expect(document.activeElement).toBe(button);
+});

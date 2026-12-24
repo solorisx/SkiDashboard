@@ -242,6 +242,7 @@
             "enum": [
               "/",
               "/days/:id",
+              "/days/:id/fix",
               "/areas",
               "/areas/:id",
               "/areas/:id/lifts/:line",
