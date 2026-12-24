@@ -51,7 +51,8 @@ function MapProblem({ problem }: { problem: Problem }) {
       <div className="relative flex flex-col items-start sm:flex-row sm:flex-wrap sm:gap-x-6">
         {hasWay && <External href={place?.way ? osm.data!.wayUrl(place.way) : undefined} text={t("osm.see")} />}
         <External href={place && osm.data!.noteUrl(place.at, line ? 17 : 14)} text={t("osm.note")} />
-        {osm.isError && (
+        {/* Also while it is tried again: gone meanwhile, it would drop the focus to the page */}
+        {!osm.data && osm.errorUpdateCount > 0 && (
           <button type="button" className={`${link} absolute top-0 left-0`} onClick={() => void retry()}>
             {t("osm.retry")}
           </button>
