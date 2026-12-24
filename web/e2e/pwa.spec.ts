@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test } from "../scripts/e2e-fixture";
+import { expect, test } from "./helpers";
 import type { Page } from "@playwright/test";
 
 test.use({ serviceWorkers: "allow" });

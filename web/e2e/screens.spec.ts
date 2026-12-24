@@ -12,7 +12,7 @@ import {
 } from "../src/import/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
-import { expect, test } from "../scripts/e2e-fixture";
+import { expect, test } from "./helpers";
 
 // `ready`: text that only this screen shows
 // `map`: the screen has a map; the picture waits until it is drawn
@@ -480,6 +480,8 @@ for (const theme of ["light", "dark"] as const) {
         }
         await expect(page.getByRole("main")).toContainText(ready);
         if (map) await expect(page.locator("[data-ready]")).toBeVisible();
+        // The loading placeholder of the lines goes once they are there
+        await expect(page.locator("div[data-room]")).toHaveCount(0);
         await checkScreen(name);
       });
     }
@@ -974,6 +976,8 @@ for (const theme of ["light", "dark"] as const) {
         await mockDays(page, 2);
         await page.goto(`/app/areas/1${path}`);
         await expect(page.getByRole("main")).toContainText(text);
+        // A piste's page has no map
+        if (name.startsWith("area-")) await expect(page.locator("[data-ready]")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         await checkScreen(name);
       });
