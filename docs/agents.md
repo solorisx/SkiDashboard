@@ -87,7 +87,7 @@ Issues, labels and milestones below live in the planning repo (see "Public and p
 3. **Reviewer** starts a fresh session after Copilot's first review (if Copilot reviews are on): `Review PR #M against issue #N and the linked ADRs.` Copilot's findings are input. Schema, migration, auth and webhook changes always get Opus. The full findings go to the planning issue; only the verdict goes on the public PR.
 4. One fix round on the same PR, then one delta check (Sonnet for tier 1, Opus for tier 2 or after a blocker; none for tier 0). A blocker still open after that goes to the owner. Anything out of scope becomes a new `needs-spec` issue.
 
-**Bundled PRs (fewer CI runs).** A tier 0/1 builder who touches no owned path runs the affected tests, pushes the branch and opens no PR. The review reads the branch and its verdict, pinned to the head SHA, stands on the planning issue. The orchestrator merges approved heads into `claude/batch-N` and opens one PR, where CI runs once. Tier 2 and owned paths stay PRs of their own.
+**Bundled PRs (fewer CI runs).** A tier 0/1 builder who touches no owned path runs the affected tests, pushes the branch and opens no PR. The review reads the branch and writes `Review: ready @<sha> (tier N), CI pending` on the planning issue. The orchestrator merges ready heads into `claude/batch-N` and opens one PR, where CI runs once; `approve` is given there, on its head with CI green. Tier 2 and owned paths stay PRs of their own.
 
 ## Saving usage
 

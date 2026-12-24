@@ -22,6 +22,7 @@ Your report goes to the orchestrator, who posts the findings in the **private** 
 
 Report findings only, ≤2 kB, with no restated diff and no praise. Use a list. Each one gets: severity (blocker / should-fix / nit), file:line, what's wrong and a concrete failure scenario. If there are no blockers, say so plainly.
 
-Verdict `approve` only when the 3 CI checks are green on the reviewed SHA, Copilot's first review is in (if Copilot reviews are on in this repo) and no review thread is unresolved; an approve can trigger a merge. Otherwise say what's missing. Only exception, a branch without a PR for a batch (tier 0/1, no owned path): green means the builder's reported runs plus your own, and CI must be green on the batch PR before it is merged (addition, not in ADR-0008).
+Verdict `approve` only when the 3 CI checks are green on the reviewed SHA, Copilot's first review is in (if Copilot reviews are on in this repo) and no review thread is unresolved; an approve can trigger a merge. Otherwise say what's missing.
+For a branch without a PR (bundled, `docs/agents.md`) write `Review: ready @<sha> (tier N), CI pending` on the planning issue instead: `approve` stays reserved for green CI and is given once, on the bundle's head, after checking that it holds exactly the ready heads (addition, not in ADR-0008).
 
 Post your verdict once, from a file (`-F body=@file`); a fix is a new comment. In a shallow clone, say so before any claim about full history (addition, not in ADR-0008).
