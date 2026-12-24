@@ -137,3 +137,150 @@ test("the same build: no prompt, also when closed and started again", async ({ p
   await page.evaluate(() => navigator.serviceWorker.getRegistration("/app/").then((r) => r!.update()));
   await expect(page.getByText("A new version is ready.")).toHaveCount(0);
 });
+
+/** What the browser keeps of a user: on the device and in this tab. Not the program's files, nor scroll positions. */
+const kept = (page: Page) =>
+  page.evaluate(async () => {
+    const names = (await caches.keys()).filter((name) => !/^slopelog-(app-[0-9a-f]{16}|shell-v3)$/.test(name));
+    const keys = [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((key) => key !== "react-router-scroll-positions");
+    return [...names, ...keys].toSorted();
+  });
+
+// Sessions of their own: the stored one is for the other tests, and has to last
+const ownSession = signIn.extend<{ signedIn: void; owner: string }>({
+  storageState: { cookies: [], origins: [] },
+  signedIn: [
+    async ({ context, page }, provide) => {
+      const address = "/accounts/login/";
+      const html = await (await context.request.get(address)).text();
+      const csrfmiddlewaretoken = /name="csrfmiddlewaretoken" value="([^"]+)"/.exec(html)![1]!;
+      const form = { csrfmiddlewaretoken, login: "demo@slopelog.invalid", password: process.env.DEMO_PASSWORD! };
+      // Playwright's error would print the form
+      const response = await context.request
+        .post(address, { form, headers: { Referer: `http://localhost:8001${address}` }, maxRedirects: 0 })
+        .catch(() => {
+          throw new Error("could not sign in");
+        });
+      expect(response.status()).toBe(302);
+      await page.goto("/app/");
+      await controlled(page);
+      await expect(page.locator("main h1")).toBeVisible();
+      await provide();
+    },
+    { auto: true },
+  ],
+  owner: async ({ page }, provide) => provide((await page.evaluate(() => localStorage.getItem("slopelog-owner")))!),
+});
+
+/** As the stored answers of user `owner` will be, with every other key there is. */
+const store = (page: Page, owner: string) =>
+  page.evaluate(async (user) => {
+    for (const name of [`slopelog-data-${user}-a.js`, `slopelog-data-${user}-b.js`]) {
+      await (await caches.open(name)).put("/api/v1/days", new Response("[]"));
+    }
+    for (const key of ["slopelog-areas", "slopelog-theme", "slopelog-theme-device"]) localStorage.setItem(key, "x");
+    sessionStorage.setItem(`import-unsent:${user}`, "2");
+    localStorage.setItem("slopelog-owner", user);
+  }, owner);
+
+const DAY = /10 Jan 2026/;
+
+ownSession("the client keeps nothing of the user that isn't known", async ({ page, context }) => {
+  for (const path of ["areas", "next", "passes", "import", "feedback", "more", ""]) {
+    await page.goto(`/app/${path}`);
+    await expect(page.locator("main h1")).toBeVisible();
+  }
+  expect(await kept(page)).toEqual(["slopelog-owner", "slopelog-theme"]);
+  expect(await page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
+  // Django's own, which only the server deletes: the client reads the first, the others are closed to scripts
+  const cookies = (await context.cookies()).filter(({ httpOnly }) => !httpOnly);
+  expect(cookies.map(({ name }) => name)).toEqual(["csrftoken"]);
+});
+
+ownSession("signing out in the client clears the device, also for another tab and an offline start", async ({ page, context, owner }) => {
+  await store(page, owner);
+  const other = await context.newPage();
+  await other.goto("/app/");
+  await expect(other.getByRole("link", { name: DAY })).toBeVisible();
+  expect(await kept(page)).toHaveLength(7);
+
+  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await page.getByRole("link", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/accounts\/logout\/$/);
+  // Before the question is answered
+  expect((await kept(page)).filter((name) => name.startsWith("slopelog-data-") || name === "slopelog-areas")).toEqual([]);
+  await page.locator('form[action="/accounts/logout/"] button').click();
+  await expect(page).toHaveURL(/:8001\/$/);
+  await expect(other).toHaveURL(/\/accounts\/login\//);
+  await expect.poll(() => kept(page)).toEqual([]);
+  expect(await kept(other)).toEqual([]);
+
+  // Back, over the question and More, to the days
+  await page.goBack();
+  await page.goBack().catch(() => {});
+  await expect(page).toHaveURL(/\/accounts\/login\//);
+  await expect(page.getByText(DAY)).toHaveCount(0);
+
+  await context.setOffline(true);
+  await page.goto("/app/").catch(() => {});
+  await expect(page.getByText(DAY)).toHaveCount(0);
+});
+
+ownSession("signing out on a page of the current app does the same", async ({ page, context, owner }) => {
+  await store(page, owner);
+  const other = await context.newPage();
+  await other.goto("/app/days/1");
+  await expect(other.locator("main h1")).toBeVisible();
+  await page.goto("/accounts/logout/");
+  expect(await kept(page)).toHaveLength(7);
+  await page.locator('form[action="/accounts/logout/"] button').click();
+  await expect(other).toHaveURL(/\/accounts\/login\//);
+  await expect.poll(() => kept(page)).toEqual([]);
+  expect(await kept(other)).toEqual([]);
+});
+
+ownSession("a session that has ended: nothing is left once somebody has signed in", async ({ page, context, owner }) => {
+  await store(page, owner);
+  await context.clearCookies({ name: "sessionid" });
+  await page.goto("/home/");
+  await expect(page).toHaveURL(/\/accounts\/login\//);
+  await page.locator('input[name="login"]').fill("demo@slopelog.invalid");
+  await page
+    .locator('input[name="password"]')
+    .fill(process.env.DEMO_PASSWORD!)
+    .catch(() => {
+      throw new Error("could not fill in the password");
+    });
+  await page.locator('input[name="password"]').press("Enter");
+  await expect(page).toHaveURL(/\/home\/$/);
+  await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual([]);
+});
+
+ownSession("a page of another user, or a start of theirs, deletes what is there; one's own don't", async ({ page, owner }) => {
+  await store(page, owner);
+  for (const path of ["/coverage/", "/nothing-here/", "/home/", "/app/"]) {
+    await page.goto(path);
+    await expect(page.locator("h1").first()).toBeVisible();
+    expect((await kept(page)).filter((name) => name !== "timezoneSent")).toHaveLength(7);
+  }
+  for (const path of ["/nothing-here/", "/app/"]) {
+    await store(page, "999999");
+    await page.evaluate((user) => sessionStorage.removeItem(`import-unsent:${user}`), owner);
+    await page.goto(path);
+    await expect(page.locator("h1").first()).toBeVisible();
+    const own = path === "/app/" ? ["slopelog-owner", "slopelog-theme"] : [];
+    await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual(own);
+  }
+});
+
+ownSession("brought back by the browser as it was, the page shows nothing before it has asked again", async ({ page, context }) => {
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  await context.clearCookies({ name: "sessionid" });
+  const shown = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    return getComputedStyle(document.querySelector("main h1")!).visibility;
+  });
+  expect(shown).toBe("hidden");
+  await expect(page).toHaveURL(/\/accounts\/login\//);
+});

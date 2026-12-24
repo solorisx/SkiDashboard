@@ -74,8 +74,9 @@ test("knows when another tab has changed the owner", async () => {
   expect(isOther()).toBe(true);
 });
 
+const both = async () => [await wipe(), await claim(1)];
+
 test("never throws: no caches, caches that fail, no storage", async () => {
-  const both = async () => [await wipe(), await claim(1)];
   vi.stubGlobal("caches", undefined);
   await expect(both()).resolves.toBeDefined();
   vi.stubGlobal("caches", { keys: () => Promise.reject(new Error("refused")) });
