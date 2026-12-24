@@ -573,11 +573,14 @@ python3 manage.py shell
 - `STRAVA_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS` (default 300), `STRAVA_WEBHOOK_MAX_EVENT_AGE_SECONDS` (default 86400)
 
 **Premium:**
-- `PREMIUM_ENABLED` (default `false`) — while off, every signed-in user has every feature, user-facing pages don't mention premium, `/premium/` redirects to home, the BMC webhook answers 404 and expiry reminders are a no-op. The one exception is the Strava history import, still limited to `FREE_TIER_MAX_SYNC_DAYS` for users without an active membership. Stored memberships and the staff page are unaffected. Each service reads the setting itself: set it for web, worker and beat, and restart all three
+- `PREMIUM_ENABLED` (default `false`) — while off, every signed-in user has every feature, user-facing pages don't mention premium, `/premium/` redirects to home, the BMC webhook answers 404 and expiry reminders are a no-op. The one exception is the Strava history import, still limited to `FREE_TIER_MAX_SYNC_DAYS` for users without an active membership (unless `HISTORY_IMPORT_DAILY_ALLOWANCE` is set). Stored memberships and the staff page are unaffected. Each service reads the setting itself: set it for web, worker and beat, and restart all three
 - `SUPPORT_URL` — support link in sidebar (while premium is off), footer and home page; empty hides the links
 
 **Bulk file import** ([ADR-0013](adr/0013-bulk-file-import.md)):
 - `BULK_IMPORT_ENABLED` (default `false`) — `true` switches on the import requests (`/activities/upload/known/`, `file/`, `status/`, `cancel/`, `<id>/remove/`) and the processing of bulk files. While off, those URLs answer 404 and waiting files stay until it is on again; single uploads are not affected. Each service reads the setting itself: set it for web, worker and beat, and restart all three
+
+**Strava history import** (`activities/history_import.py`):
+- `HISTORY_IMPORT_DAILY_ALLOWANCE` — unset (default): a full Strava import covers the last `FREE_TIER_MAX_SYNC_DAYS` days (premium: everything). A positive number N: no limit for anyone. A full import lists like a normal sync, and the older days arrive newest first, at most N a UTC day over all users, also for users linked earlier. Other imports don't count. Zero, a negative number or text stops the service at start-up. Each service reads the setting itself: set it for web, worker and beat, and restart all three. Unsetting it stops the import
 
 **Buy Me a Coffee webhook:**
 - `BUYMEACOFFEE_WEBHOOK_SECRET` — signing secret from the BMC webhook details page; with premium on, the endpoint fails closed (403) without it
@@ -610,6 +613,10 @@ python3 manage.py shell
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
+- **Strava history import** (`activities/history_import.py`, only with `HISTORY_IMPORT_DAILY_ALLOWANCE`): one chain of `history_import_step_task` on the normal queue, users in turn; each step lists one page or imports one activity, `STRAVA_FANOUT_STAGGER_SECONDS` apart (soft limit 600 s, hard 660 s). It sends no summary email and writes nothing to Strava
+  - The `scheduled_strava_sync` tick starts it, whether or not scheduled sync is on, and restarts a lost chain within about an hour (the lease). Without beat (local), only a full import starts it
+  - It waits while Strava usage is at the campaign's limits (50 % of 15 minutes, 60 % of the day) and after a 429. A user without a working link, or with another Strava error, is left alone until midnight UTC. An activity whose import fails twice for Strava or database trouble, or does not finish, is tried once more when the walk has ended; if it fails again, one error is logged per user. A 404 or another kind of error skips it at once. A full import (staff "sync all") walks the history again
+  - State, all in the cache: `zz-history:lease`, `zz-history:global` (today's count) and `zz-history:user:<id>`. Clearing the cache costs repeated listings and can allow up to N more imports that day; nothing is imported twice
 - **Bulk file imports** (`activities/ingest/bulk.py`, ADR-0013): pending `UploadedFile` rows with `bulk` set are imported one at a time across all users, users in turn. `import_bulk_file_task` imports one file and then queues itself again on the normal queue, so there is at most one bulk message and other tasks (webhooks, single uploads) wait for at most the current file. No extra queue or worker is needed
   - `store_upload(..., bulk=...)` starts the chain; the `scheduled_strava_sync` tick restarts it after a lost message, a killed worker or an unexpected error, within 20 minutes (lease of 15 minutes plus a tick). Without beat (local), an interrupted import waits for the next bulk upload
   - Nothing of this runs while `BULK_IMPORT_ENABLED` is off

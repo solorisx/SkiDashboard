@@ -534,10 +534,14 @@ def _positive_int_setting(name, default):
         value = int(raw) if raw else default
     except ValueError:
         raise ImproperlyConfigured(f"{name} must be an integer")
-    if value <= 0:
+    if value is not None and value <= 0:
         raise ImproperlyConfigured(f"{name} must be positive")
     return value
 
+
+# Unset: a full Strava import covers the last FREE_TIER_MAX_SYNC_DAYS (premium: everything). Set: no limit; older days
+# arrive newest first, at most this many a UTC day over all users (activities/history_import.py)
+HISTORY_IMPORT_DAILY_ALLOWANCE = _positive_int_setting("HISTORY_IMPORT_DAILY_ALLOWANCE", None)
 
 # Strava API usage. Background Strava work is deferred to the next window once the share of the 15-minute or
 # daily limit used reaches these fractions. The limits are only a fallback for when no usage headers have been seen.
