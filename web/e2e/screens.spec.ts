@@ -159,6 +159,14 @@ const shortPasses = {
   ],
 };
 
+/** A straight lift or a piste that winds down, spread over the large area by the number. */
+function course(i: number, bends: number) {
+  const spread = (step: number) => (i * step) % 1;
+  const [lon, lat] = [8.005 + spread(0.6180339887) * 0.185, 47.008 + spread(0.7548776662) * 0.08];
+  const [east, north] = [(spread(0.569840291) - 0.5) * 0.02, 0.006 + spread(0.4142135624) * 0.014];
+  return Array.from({ length: bends + 1 }, (_, n) => [lon + (east * n) / bends + (n % 2 && n < bends ? 0.0016 : 0), lat + (north * n) / bends]);
+}
+
 // An area of 200 lifts and 600 pistes: every group, long and unnamed ones, a third ridden
 const largeArea = {
   id: 1,
@@ -170,7 +178,7 @@ const largeArea = {
     features: Array.from({ length: 200 }, (_, i) => ({
       type: "Feature",
       id: i + 1,
-      geometry: { type: "LineString", coordinates: [[8, 47], [8.01, 47.01]] },
+      geometry: { type: "LineString", coordinates: course(i + 1, 1) },
       properties: { name: i % 9 === 4 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Lift ${i + 1}`, type: TYPES[i % 10] },
     })),
   },
@@ -179,7 +187,7 @@ const largeArea = {
     features: Array.from({ length: 600 }, (_, i) => ({
       type: "Feature",
       id: i + 1,
-      geometry: { type: "LineString", coordinates: [[8, 47], [8.01, 47.01]] },
+      geometry: { type: "LineString", coordinates: course(i + 201, 8) },
       properties: {
         name: i % 7 === 3 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Piste ${i + 1}`,
         ref: i % 4 === 0 ? String((i % 90) + 1) : i % 29 === 1 ? "A-12" : null,
@@ -245,10 +253,10 @@ const SCREENS: Screen[] = [
     mock: { url: "**/api/v1/areas*", json: manyAreas },
     totals: passTotals,
   },
-  { name: "area", path: "/app/areas", row: /^Fictive Peak/, ready: "lifts ridden" },
+  { name: "area", path: "/app/areas", row: /^Fictive Peak/, ready: "lifts ridden", map: true },
   { name: "line-lift", path: "/app/areas", row: /^Fictive Peak/, line: /^Alpha Gondola/, ready: "rides on 4 days" },
   { name: "line-piste", path: "/app/areas", row: /^Fictive Peak/, line: /^Bravo Red/, ready: "First ridden" },
-  { name: "area-all-ridden", path: "/app/areas", row: /^Fictive Far/, ready: "All ridden" },
+  { name: "area-all-ridden", path: "/app/areas", row: /^Fictive Far/, ready: "All ridden", map: true },
   { name: "area-not-covered", path: "/app/areas/999999", ready: "Slopelog has no lifts and pistes of this area here." },
   {
     name: "area-error",
@@ -376,6 +384,7 @@ for (const theme of ["light", "dark"] as const) {
       await mockLargeArea(page);
       await page.goto("/app/areas/1");
       await expect(page.getByRole("button", { name: "Left 533", exact: true })).toBeVisible();
+      await expect(page.locator("[data-ready]")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await checkScreen("area-large");
     });
@@ -647,7 +656,7 @@ test("the list loads nothing of the map, and the map zooms by button and keyboar
   await page.goto("/app/");
   await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  expect(requested.filter((url) => /drawMap|maplibre|\/map|tiles\.invalid/.test(url))).toEqual([]);
+  expect(requested.filter((url) => /drawMap|drawArea|createMap|maplibre|\/map|tiles\.invalid/.test(url))).toEqual([]);
 
   await page.getByRole("link", { name: "10 Jan 2026" }).click();
   await expect(page.locator("[data-ready]")).toBeVisible();
@@ -1193,7 +1202,8 @@ test.describe("navigation", () => {
     await mockLargeArea(page);
     await page.goto("/app/areas/1");
     await expect(page.locator("[data-row]").first()).toBeVisible();
-    for (const target of await page.locator("a, button, select").all()) {
+    // The map's controls are the library's, and its credits are links inside text
+    for (const target of await page.locator("main > div:last-child :is(a, button, select)").all()) {
       const size = await target.boundingBox();
       expect(size?.height).toBeGreaterThanOrEqual(44);
       expect(size?.width).toBeGreaterThanOrEqual(44);
@@ -1319,4 +1329,224 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("main > :last-child")).toHaveText("Slopelog");
     });
   });
+}
+
+// The map of an area, with lines at known places: a lift at the top, two pistes side by side in the middle, and at
+// the foot one piste of two ways. 0.02 degrees wide and 0.006 high
+const way = (lat: number, west = 8, east = 8.02) => ({ type: "LineString", coordinates: [[west, lat], [east, lat]] });
+const tapMap = {
+  ...largeArea,
+  name: "Fictive Peak",
+  lifts: {
+    type: "FeatureCollection",
+    features: [{ type: "Feature", id: 1, geometry: way(47.006), properties: { name: "Summit Chair", type: "chair_lift" } }],
+  },
+  pistes: {
+    type: "FeatureCollection",
+    features: [
+      [11, 11, "Long Way", "easy", way(47, 8, 8.01)],
+      [12, 11, "Long Way", "easy", way(47, 8.01, 8.02)],
+      [13, 13, "Upper Red", "intermediate", way(47.0035)],
+      [14, 14, "Lower Black", "advanced", way(47.0025)],
+    ].map(([id, piste, name, difficulty, geometry]) => ({
+      type: "Feature",
+      id,
+      geometry,
+      properties: { name, ref: null, difficulty, counted: true, piste },
+    })),
+  },
+};
+const tapRidden = {
+  lifts: [{ id: 1, first_ridden: "2025-01-02", rides: 3 }],
+  pistes: [{ id: 11, share: 100, started: "2025-02-03", first_ridden: "2025-02-03" }],
+  excluded_lift_types: [],
+};
+const tapSeason = { lifts: [{ id: 1, first_ridden: "2026-01-10", rides: 1 }], pistes: [], excluded_lift_types: [] };
+
+async function openTapMap(page: Page) {
+  await page.route("**/api/v1/areas/1/map", (route) => route.fulfill({ json: tapMap }));
+  await page.route("**/api/v1/areas/1/ridden*", (route) =>
+    route.fulfill({ json: route.request().url().includes("season=") ? tapSeason : tapRidden }),
+  );
+  await page.goto("/app/areas/1");
+  await expect(page.locator("[data-ready]")).toBeVisible();
+}
+
+/** Where a place of the area is on the page, in the view that fits all lines (`createMap`: its padding). */
+async function placeOf(page: Page, lon: number, lat: number) {
+  const frame = await box(page, ".hero");
+  const shrink = Math.cos((47.003 * Math.PI) / 180);
+  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 84) / (0.006 / shrink));
+  return {
+    x: frame.x + 28 + (frame.width - 96) / 2 + (lon - 8.01) * scale,
+    y: frame.y + 28 + (frame.height - 84) / 2 - ((lat - 47.003) * scale) / shrink,
+  };
+}
+/** Closes the card first: it lies over the foot of the map. */
+const tapAt = async (page: Page, lon: number, lat: number, dy = 0) => {
+  await page.keyboard.press("Escape");
+  const { x, y } = await placeOf(page, lon, lat);
+  await page.mouse.click(x, y + dy);
+};
+const card = (page: Page) => page.locator("main output").filter({ has: page.getByRole("button", { name: "Close" }) });
+
+test("a tap on a line of the area names it, and its card opens and closes by keyboard", async ({ page }) => {
+  await openTapMap(page);
+  await tapAt(page, 8.005, 47.006);
+  await expect(card(page)).toContainText("Summit ChairFirst ridden 2 Jan 2025");
+  // A piste of two ways, on each
+  for (const lon of [8.005, 8.015]) {
+    await tapAt(page, lon, 47, -5);
+    await expect(card(page)).toContainText("Long WayFirst ridden 3 Feb 2025");
+  }
+  // Two side by side: the nearer one
+  await tapAt(page, 8.01, 47.0035, -3);
+  await expect(card(page)).toContainText("Upper RedNot ridden yet");
+  await tapAt(page, 8.01, 47.0025, 3);
+  await expect(card(page)).toContainText("Lower BlackNot ridden yet");
+  // Beside all of them: the open card goes
+  const beside = await placeOf(page, 8.01, 47.00475);
+  await page.mouse.click(beside.x, beside.y);
+  await expect(card(page)).toHaveCount(0);
+
+  await tapAt(page, 8.005, 47.006);
+  await page.keyboard.press("Escape");
+  await expect(card(page)).toHaveCount(0);
+  await tapAt(page, 8.005, 47.006);
+  const close = page.getByRole("button", { name: "Close" });
+  expect((await close.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await close.press("Enter");
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.locator(".hero canvas")).toBeFocused();
+  await tapAt(page, 8.005, 47.006);
+  await card(page).getByRole("link").press("Enter");
+  await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+});
+
+test("filter and season change the lines on the same map, without a jump", async ({ page }) => {
+  await openTapMap(page);
+  await page.locator(".hero canvas").evaluate((canvas) => (canvas.dataset.first = ""));
+  await page.getByRole("combobox", { name: "Show" }).selectOption("lifts");
+  await page.getByRole("button", { name: "This season" }).click();
+  await expect(page.getByRole("heading", { name: "1 of 1 lift ridden this season" })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await tapAt(page, 8.005, 47.006);
+  await expect(card(page)).toContainText("First this season 10 Jan 2026");
+  await tapAt(page, 8.005, 47, -5);
+  await expect(card(page)).toContainText("Long WayNot ridden this season");
+  await expect(page.locator(".hero canvas[data-first]")).toHaveCount(1);
+});
+
+test("turning the phone keeps the area in view", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "sets its own window size");
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openTapMap(page);
+  for (const [width, height, map] of [
+    [640, 360, 208],
+    [390, 844, 388],
+    [360, 640, 280],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await box(page, ".hero")).height).toBeCloseTo(map, 0);
+    // The ends of the top and the bottom line are where the fitted view has them
+    await expect(async () => {
+      await tapAt(page, 8.0005, 47.006);
+      await expect(card(page)).toContainText("Summit Chair", { timeout: 500 });
+      await tapAt(page, 8.0195, 47);
+      await expect(card(page)).toContainText("Long Way", { timeout: 500 });
+    }).toPass();
+  }
+});
+
+test("one finger on the area's map scrolls the page", async ({ page, context }, info) => {
+  test.skip(info.project.name !== "phone", "touch only");
+  await openTapMap(page);
+  const frame = await box(page, "[data-ready]");
+  const session = await context.newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+    session.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: frame.x + 80, y }] });
+  await touch("touchStart", frame.y + 200);
+  for (const moved of [40, 100, 160]) await touch("touchMove", frame.y + 200 - moved);
+  await touch("touchEnd");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
+});
+
+for (const [part, pattern, answer] of [
+  ["script", "**/static/app/assets/drawArea-*.js", undefined],
+  ["worker", "**/static/app/assets/maplibre-gl-worker-*", undefined],
+  ["configuration", "**/api/v1/map-config", undefined],
+  ["WebGL2", undefined, undefined],
+  ["running worker", "**/static/app/assets/maplibre-gl-worker-*", script("throw new Error('broken')")],
+  ["answering worker", "**/static/app/assets/maplibre-gl-worker-*", script("")],
+] as const) {
+  test(`without the area map's ${part} the page is all there, and says so`, async ({ page }) => {
+    if (pattern) await page.route(pattern, (route) => (answer ? route.fulfill(answer) : route.abort()));
+    else await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
+    await mockLargeArea(page);
+    await page.goto("/app/areas/1");
+    await expect(page.getByText("The map can't be shown.")).toBeVisible({ timeout: 25_000 });
+    await expect(page.locator(".hero")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Left 533", exact: true })).toBeVisible();
+    await expect(page.getByText("Left to ride")).toHaveCount(0);
+    expect((await box(page, "main h1")).y).toBeLessThan(150);
+  });
+}
+
+test("a map of 800 lines is drawn, and answers a tap at once", async ({ page }) => {
+  await mockLargeArea(page);
+  let start = Date.now();
+  await page.goto("/app/areas/1");
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  const drawn = Date.now() - start;
+  const frame = await box(page, ".hero");
+  const took: number[] = [];
+  for (let i = 0; i < 20 && took.length < 5; i++) {
+    await page.keyboard.press("Escape");
+    start = Date.now();
+    await page.mouse.click(frame.x + 60 + i * 11, frame.y + frame.height / 2);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    if (await card(page).count()) took.push(Date.now() - start);
+  }
+  console.log(`800 lines: drawn after ${drawn} ms; taps answered in ms: ${took.join(" ")}`);
+  expect(took.length).toBeGreaterThan(0);
+});
+
+// The card lies over the map: it must cover neither the credits, however they wrap, nor the zoom buttons
+for (const width of [320, 360]) {
+  for (const [what, size] of [
+    ["", "100%"],
+    [" and twice the text size", "200%"],
+  ] as const) {
+    test(`at ${width} px${what} the card leaves the credits visible`, async ({ page }, info) => {
+      test.skip(info.project.name !== "phone", "sets its own window size");
+      await page.setViewportSize({ width, height: 640 });
+      const attribution = `<a href="https://tiles.invalid">${"A tile provider with a long name, ".repeat(3)}</a> and contributors`;
+      await page.route("**/api/v1/map-config", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), attribution } });
+      });
+      await openTapMap(page);
+      await page.evaluate((root) => (document.documentElement.style.fontSize = root), size);
+      await tapAt(page, 8.005, 47.006);
+      await expect(card(page)).toContainText("Summit Chair");
+      const credits = page.locator(".hero .maplibregl-ctrl-attrib");
+      const inner = card(page).locator("> div");
+      // Also in two lines; open, then closed to their button
+      expect((await box(page, ".hero .maplibregl-ctrl-attrib")).height).toBeGreaterThan(30);
+      for (const open of [true, false]) {
+        if (!open) await page.getByLabel("Toggle map credits").click();
+        await expect(credits).toHaveClass(open ? /compact-show/ : /^(?!.*compact-show)/);
+        await expect(async () => {
+          const [at, under] = [(await inner.boundingBox())!, (await credits.boundingBox())!];
+          expect(at.y + at.height).toBeLessThanOrEqual(under.y);
+          // Nor does the sheet lie over the credits
+          expect(under.y + under.height).toBeLessThanOrEqual((await box(page, "main > div:last-child")).y + 0.5);
+          const zoom = (await page.locator(".hero .maplibregl-ctrl-group").boundingBox())!;
+          expect(at.x + at.width <= zoom.x || at.y >= zoom.y + zoom.height).toBe(true);
+          // All of the card is on the map
+          expect(at.y).toBeGreaterThanOrEqual((await box(page, ".hero")).y);
+        }).toPass();
+      }
+    });
+  }
 }

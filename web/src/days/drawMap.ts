@@ -1,18 +1,10 @@
-import "maplibre-gl/dist/maplibre-gl.css";
-
-import { type LineLayerSpecification, LngLatBounds, type LngLatLike, Map, Marker, NavigationControl, setWorkerUrl } from "maplibre-gl";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import { type LineLayerSpecification, LngLatBounds, type LngLatLike, Marker } from "maplibre-gl";
 
 import type { Day, DayMapData, MapConfig } from "../api/days";
+import { gradeOf, type Lift, type Piste, schemeOf, signElement } from "../lines/signs";
+import { createMap, token } from "../map/createMap";
 import { t } from "../messages";
 import { newLines } from "./newLines";
-import { gradeOf, type Lift, type Piste, schemeOf, signElement } from "../lines/signs";
-
-// The library's own address doesn't exist after bundling
-setWorkerUrl(workerUrl);
-
-/** Colours come from the tokens; the canvas can't read CSS variables. */
-const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--sl-${name}`).trim();
 
 /** Where on a line a sign may sit: the middle first. */
 const SHARES = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9];
@@ -38,12 +30,6 @@ const layer = (id: string, key: string, value: string | boolean, paint: NonNulla
   layout: { "line-cap": "round" as const, "line-join": "round" as const },
   paint,
 });
-
-function tileUrls({ url, subdomains, apikey }: MapConfig): string[] {
-  const filled = url.replaceAll("{apikey}", encodeURIComponent(apikey)).replaceAll("{r}", devicePixelRatio > 1 ? "@2x" : "");
-  // `abc` as in the current app: a `{s}` left in the address would fail every tile
-  return filled.includes("{s}") ? [...(subdomains || "abc")].map((s) => filled.replaceAll("{s}", s)) : [filled];
-}
 
 /**
  * Draws into `container` and returns the clean-up. Throws without WebGL2; calls `fail` if the worker doesn't run,
@@ -75,63 +61,28 @@ export function drawMap(
   ];
   // Without lifts and pistes the track is all there is to see
   const bare = !lines.lifts.length && !lines.pistes.length;
-  const fit = { padding: { top: 28, bottom: 56, left: 28, right: 68 }, maxZoom: 15 };
-  const map = new Map({
-    container,
+  // The signs are placed once the map exists, and again after a refit
+  let place: (() => void) | undefined;
+  const { map, remove } = createMap(container, {
+    config,
+    dark,
+    title: t(runs.length ? "map.title" : "map.titleNoRuns"),
     bounds,
-    fitBoundsOptions: fit,
-    attributionControl: { compact: true }, // the library cleans the HTML of the attribution
-    cooperativeGestures: true, // one finger scrolls the page
-    trackResize: false,
-    dragRotate: false,
-    pitchWithRotate: false,
-    touchPitch: false,
-    locale: {
-      "Map.Title": t(runs.length ? "map.title" : "map.titleNoRuns"),
-      "AttributionControl.ToggleAttribution": t("map.attribution"),
-      "NavigationControl.ZoomIn": t("map.zoomIn"),
-      "NavigationControl.ZoomOut": t("map.zoomOut"),
-      "CooperativeGesturesHandler.WindowsHelpText": t("map.helpCtrl"),
-      "CooperativeGesturesHandler.MacHelpText": t("map.helpCmd"),
-      "CooperativeGesturesHandler.MobileHelpText": t("map.helpTouch"),
-    },
-    transformRequest: (url) => ({ url, referrerPolicy: config.referrer_policy as ReferrerPolicy }),
-    style: {
-      version: 8,
-      sources: {
-        tiles: { type: "raster", tiles: tileUrls(config), tileSize: 256, maxzoom: config.max_zoom, attribution: config.attribution },
-        day: { type: "geojson", data: { type: "FeatureCollection", features } },
-      },
-      layers: [
-        { id: "background", type: "background", paint: { "background-color": token("bg-subtle") } },
-        {
-          id: "tiles",
-          type: "raster",
-          source: "tiles",
-          // Dark: dimmed until the lines have a contrast of 3:1 even over white
-          paint: dark ? { "raster-brightness-max": 0.3, "raster-saturation": -0.5 } : { "raster-saturation": -0.25 },
-        },
-        // The marker pen lies under the lines
-        layer("new", "new", true, { "line-color": token("new"), "line-width": 17 }),
-        layer("track", "kind", "track", { "line-color": token("chart-6"), ...(bare ? { "line-width": 4 } : { "line-width": 1.5, "line-opacity": 0.55 }) }),
-        layer("lift-edge", "kind", "lift", { "line-color": token("on-primary"), "line-width": 5 }),
-        layer("lift", "kind", "lift", { "line-color": token("sign-black"), "line-width": 2 }),
-        layer("piste-edge", "kind", "piste", { "line-color": token("on-primary"), "line-width": 7.5 }),
-        layer("piste", "kind", "piste", { "line-color": ["get", "colour"], "line-width": 4 }),
-      ],
-    },
+    source: "day",
+    data: { type: "FeatureCollection", features },
+    layers: [
+      // The marker pen lies under the lines
+      layer("new", "new", true, { "line-color": token("new"), "line-width": 17 }),
+      layer("track", "kind", "track", { "line-color": token("chart-6"), ...(bare ? { "line-width": 4 } : { "line-width": 1.5, "line-opacity": 0.55 }) }),
+      layer("lift-edge", "kind", "lift", { "line-color": token("on-primary"), "line-width": 5 }),
+      layer("lift", "kind", "lift", { "line-color": token("sign-black"), "line-width": 2 }),
+      layer("piste-edge", "kind", "piste", { "line-color": token("on-primary"), "line-width": 7.5 }),
+      layer("piste", "kind", "piste", { "line-color": ["get", "colour"], "line-width": 4 }),
+    ],
+    fail,
+    drawn,
+    refit: () => place?.(),
   });
-  // Without its worker the map shows tiles and no lines. Other errors, such as a missing tile, leave it usable
-  map.on("error", ({ error }) => {
-    // MapLibre reports any later exception of the worker the same way: a map that was drawn stays
-    if (!("ready" in container.dataset) && error.message.startsWith("Worker failed")) fail();
-  });
-  map.on("sourcedata", (event) => event.sourceId === "day" && event.isSourceLoaded && drawn());
-  map.touchZoomRotate.disableRotation();
-  map.keyboard.disableRotation();
-  // Pinching needs a one-finger alternative (WCAG 2.5.1)
-  map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-  map.once("idle", () => (container.dataset.ready = ""));
   // Signs only on what was new: the map answers "where was that?"
   const signs: { marker: Marker; spots: [number, number][] }[] = [];
   const signed = new Set<Lift | Piste>();
@@ -151,7 +102,7 @@ export function drawMap(
   for (const { id, coordinates } of lines.pistes) sign(newPistes.get(id), coordinates);
   for (const { id, coordinates } of lines.lifts) sign(newLifts.get(id), coordinates);
   /** Each sign goes to the spot on its line with the most room to the signs before it. */
-  const place = () => {
+  place = () => {
     const taken: { x: number; y: number }[] = [];
     for (const { marker, spots } of signs) {
       const room = (spot: LngLatLike) => {
@@ -164,21 +115,5 @@ export function drawMap(
     }
   };
   place();
-  // Our own observer: the library ignores the first size change, which comes when the style sheet loads after the map.
-  // Until the user has moved the map, the whole day stays in view, also when the phone is turned.
-  let moved = false;
-  map.on("movestart", (event) => (moved ||= Boolean(event.originalEvent)));
-  const observer = new ResizeObserver(([entry]) => {
-    if (!entry?.contentRect.width) return;
-    map.resize();
-    if (moved) return;
-    map.fitBounds(bounds, { ...fit, animate: false });
-    place();
-  });
-  observer.observe(container);
-  return () => {
-    observer.disconnect();
-    map.remove();
-    delete container.dataset.ready;
-  };
+  return remove;
 }

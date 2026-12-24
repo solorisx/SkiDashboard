@@ -13,6 +13,9 @@ export type Line = {
   share?: number;
 } & ({ lift: { type: string } } | { piste: { name: string | null; ref: string | null; difficulty: string | null } });
 
+/** One name for a lift or a whole piste: their ids can be the same. */
+export const keyOf = (line: Line) => `${"lift" in line ? "lift" : "piste"}-${line.id}`;
+
 /** Lift types as `liftKind` names them, the ones that carry furthest first. */
 export const LIFT_GROUPS = [
   "gondola",

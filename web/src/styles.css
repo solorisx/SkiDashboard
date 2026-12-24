@@ -38,9 +38,9 @@
   outline: 2px solid var(--sl-link);
   outline-offset: -2px;
 }
-/* The sheet of the Day page covers the last 20 px of its map */
+/* The sheet of the Day and area pages covers the foot of its map: by 20 px, more with larger text */
 .hero .maplibregl-ctrl-bottom-right {
-  bottom: 20px;
+  bottom: 1.25rem;
 }
 html.dark .maplibregl-map :is(.maplibregl-ctrl-group, .maplibregl-ctrl-attrib) {
   background: var(--sl-bg-card);
