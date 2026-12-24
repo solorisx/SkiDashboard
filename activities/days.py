@@ -176,9 +176,9 @@ def _first_piste_rides(rides, pistes, bounds=None, cutoff=None):
     return {progress.ride for progress in piste_progress(rides, pistes, cutoff).values()} - {None}
 
 
-def _label_keys(ride):
+def _label_keys(ride, fields=("piste__name", "piste__ref")):
     """The texts by which a way can be a part of another's piste, about as ``area_map.piste_keys_sql`` compares them."""
-    keys = {(_text(ride[field]) or "").replace(" ", "").lower() for field in ("piste__name", "piste__ref")}
+    keys = {(_text(ride[field]) or "").replace(" ", "").lower() for field in fields}
     return keys - {""}
 
 
