@@ -1,4 +1,7 @@
-"""Before the ways to sign in change, a signed-in user confirms with the password or a code by email."""
+"""Before the ways to sign in change, a signed-in user confirms with the password or a code by email.
+
+That includes connecting a Strava account to an account that has days (``before_connecting``).
+"""
 
 from functools import wraps
 from urllib.parse import urlencode
@@ -10,7 +13,11 @@ from django.http import HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 
+from activities.models import Activity
+
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+# The client's pages with a "Connect" button; the current app's is the connection page. The question's pages name them
+CLIENT_CONNECT_PAGES = ("/app/settings/strava", "/app/import")
 
 
 def question(request, back, allow_without=False):
@@ -29,6 +36,17 @@ def question(request, back, allow_without=False):
     if not methods:
         return render(request, "account/confirm_first_refused.html", status=403)
     return HttpResponseRedirect(f"{methods[0]['url']}?{urlencode({REDIRECT_FIELD_NAME: back})}")
+
+
+def before_connecting(request, came_from):
+    """``question`` for a signed-in user about to connect a Strava account that is new to them; None without days.
+
+    ``came_from`` is the ``next`` of the way to Strava. Only the pages with a button are gone back to, never elsewhere.
+    """
+    if not Activity.objects.filter(user=request.user).exists():
+        return None
+    back = came_from if came_from in CLIENT_CONNECT_PAGES else reverse("strava-connection")
+    return question(request, back)
 
 
 def confirm_first(back, *, asked=lambda request: True, allow_without=lambda request: False):

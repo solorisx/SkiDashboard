@@ -5,7 +5,13 @@
 {% block heading %}{% trans "Confirm it's you" %}{% endblock %}
 
 {% block card %}
-  <p>{% trans "We email you a code. Enter it to go on, then do the step again." %}</p>
+  {% url 'strava-connection' as strava_page %}
+  {% if redirect_field_value == "/app/settings/strava" or redirect_field_value == "/app/import" or redirect_field_value == strava_page %}
+    <p>{% trans "Confirm it's you, then connect again." %}</p>
+    <p>{% trans "We email you a code." %}</p>
+  {% else %}
+    <p>{% trans "We email you a code. Enter it to go on, then do the step again." %}</p>
+  {% endif %}
   <form method="post" action="{% url 'account_request_reauthentication_code' %}">
     {% csrf_token %}
     {% if redirect_field_value %}<input type="hidden" name="{{ redirect_field_name }}" value="{{ redirect_field_value }}">{% endif %}

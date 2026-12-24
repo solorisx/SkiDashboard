@@ -5,6 +5,10 @@
 {% block heading %}{% trans "Enter the code" %}{% endblock %}
 
 {% block card %}
+  {% url 'strava-connection' as strava_page %}
+  {% if redirect_field_value == "/app/settings/strava" or redirect_field_value == "/app/import" or redirect_field_value == strava_page %}
+    <p>{% trans "Confirm it's you, then connect again." %}</p>
+  {% endif %}
   <p>{% blocktrans %}We sent a code to {{ email }}. It works for a few minutes.{% endblocktrans %}</p>
   {{ block.super }}
 {% endblock %}

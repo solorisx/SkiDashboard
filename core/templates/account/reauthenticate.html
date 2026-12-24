@@ -5,7 +5,12 @@
 {% block heading %}{% trans "Confirm it's you" %}{% endblock %}
 
 {% block card %}
-  <p>{% trans "Enter your password to go on. Then do the step again." %}</p>
+  {% url 'strava-connection' as strava_page %}
+  {% if redirect_field_value == "/app/settings/strava" or redirect_field_value == "/app/import" or redirect_field_value == strava_page %}
+    <p>{% trans "Confirm it's you, then connect again." %}</p>
+  {% else %}
+    <p>{% trans "Enter your password to go on. Then do the step again." %}</p>
+  {% endif %}
   {{ block.super }}
 {% endblock %}
 {% block action %} action="{% url 'account_reauthenticate' %}"{% endblock %}

@@ -1,9 +1,12 @@
 import logging
 from django.dispatch import receiver
 from allauth.account.signals import user_signed_up
+from allauth.core.exceptions import ImmediateHttpResponse
+from allauth.socialaccount.signals import pre_social_login
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
 from django.conf import settings
+from .confirm_first import before_connecting
 from .models import UserProfile
 
 logger = logging.getLogger(__name__)
@@ -70,3 +73,15 @@ Number of Users now: {User.objects.count()}
         logger.error(
             f"Failed to send admin notification for new user {user_id}: {str(e)}", exc_info=True, stack_info=True
         )
+
+
+@receiver(pre_social_login)
+def ask_before_another_athlete(sender, request, sociallogin, **kwargs):
+    """Back from Strava with an athlete linked to nobody, to be connected: ask first. Nothing is stored before."""
+    if sociallogin.account.provider != "strava" or sociallogin.state.get("process") != "connect":
+        return
+    # "Existing": linked already, to this user or to another one
+    if request.user.is_authenticated and not sociallogin.is_existing:
+        answer = before_connecting(request, sociallogin.state.get("next"))
+        if answer:
+            raise ImmediateHttpResponse(answer)
