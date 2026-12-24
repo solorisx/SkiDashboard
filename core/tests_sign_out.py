@@ -8,7 +8,7 @@ class SignOutCancelLinkTests(TestCase):
         self.client.force_login(User.objects.create_user(username="signout", email="signout@example.com"))
 
     def assertCancelLeadsTo(self, target, response):
-        self.assertContains(response, f'<a href="{target}" class="btn btn-link mt-2">Cancel</a>', count=1, html=True)
+        self.assertContains(response, f'<a href="{target}" class="more">Cancel</a>', count=1, html=True)
 
     def test_other_addresses_lead_to_the_start_page(self):
         addresses = [

@@ -12,7 +12,7 @@ class ThemeAttributeTests(TestCase):
         return html[start : html.index(">", start) + 1]
 
     def test_anonymous_is_light(self):
-        tag = self._html_tag(self.client.get(reverse("account_login")))
+        tag = self._html_tag(self.client.get(reverse("terms_of_service")))
         self.assertIn('data-bs-theme="light"', tag)
         self.assertNotIn("dark", tag)
 
