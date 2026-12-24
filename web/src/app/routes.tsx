@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router";
 
 import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
+import { FixRoute } from "../fix/FixRoute";
 import { t } from "../messages";
 import { App } from "./App";
 import { MorePage } from "./MorePage";
@@ -14,6 +15,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <DaysPage /> },
       { path: "days/:id", element: <DayPage /> },
+      { path: "days/:id/fix", element: <FixRoute part="fix" /> },
       { path: "areas", element: <OnDemand part="areas" title={t("areas.title")} show={(areas) => <areas.AreasPage />} /> },
       { path: "areas/:id", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.AreaPage />} /> },
       { path: "areas/:id/lifts/:line", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.LinePage kind="lift" />} /> },

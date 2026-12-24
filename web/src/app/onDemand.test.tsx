@@ -101,6 +101,7 @@ test.each([
   ["/passes/7/edit", ["passes"]],
   ["/feedback", ["feedback"]],
   ["/import", ["import"]],
+  ["/days/7/fix", ["fix"]],
   ["/", []],
   ["/days/7", []],
   ["/nope", []],

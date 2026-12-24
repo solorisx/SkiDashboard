@@ -45,7 +45,7 @@ test("after one visit the app starts without a signal, and only program files ar
   for (const address of shell!) expect(address).toMatch(/^\/static\/pwa\/[^/]+\.(html|png)$/);
 
   // The parts that are loaded when needed are stored with the rest, opened or not
-  for (const part of ["areaScreens", "NextPage", "screens", "FeedbackPage", "ImportPage"]) {
+  for (const part of ["areaScreens", "NextPage", "screens", "FeedbackPage", "ImportPage", "FixPage"]) {
     expect(app).toContainEqual(expect.stringContaining(`/assets/${part}-`));
   }
 

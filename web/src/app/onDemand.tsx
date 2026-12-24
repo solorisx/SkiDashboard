@@ -8,13 +8,15 @@ import { meQuery } from "../api/me";
 import { Failed, Heading, Loading, Page } from "./ui";
 
 // A new screen that isn't part of the first load: its import here, and in routes.tsx an `OnDemand` naming it as the
-// route's element itself (not inside another component), or a start on its address doesn't load it early
+// route's element itself (or an element with its name as `part`, as `FixRoute`), or a start on its address doesn't load it
+// early
 export const PARTS = {
   areas: () => import("../areas/areaScreens"),
   next: () => import("../next/NextPage"),
   passes: () => import("../passes/screens"),
   feedback: () => import("../feedback/FeedbackPage"),
   import: () => import("../import/ImportPage"),
+  fix: () => import("../fix/FixPage"),
 };
 
 type Name = keyof typeof PARTS;
