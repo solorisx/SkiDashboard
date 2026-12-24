@@ -1,0 +1,30 @@
+{% extends "base/account.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Confirm it's you" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Confirm it's you" %}{% endblock %}
+
+{% block card %}
+  <p>{% trans "We email you a code. Enter it to go on, then do the step again." %}</p>
+  <form method="post" action="{% url 'account_request_reauthentication_code' %}">
+    {% csrf_token %}
+    {% if redirect_field_value %}<input type="hidden" name="{{ redirect_field_name }}" value="{{ redirect_field_value }}">{% endif %}
+    {% if form.errors %}
+      <div class="errors summary" role="alert" tabindex="-1" autofocus>
+        {% for field in form %}{{ field.errors }}{% endfor %}{{ form.non_field_errors }}
+      </div>
+    {% endif %}
+    {# One button for each confirmed address #}
+    {% for address, label in form.recipient.field.choices %}
+      <p><button class="button" type="submit" name="recipient" value="{{ address }}">{% blocktrans %}Email a code to {{ address }}{% endblocktrans %}</button></p>
+    {% endfor %}
+  </form>
+  {% for way in reauthentication_alternatives %}
+    <a class="more" href="{{ way.url }}">{% trans "Use your password instead" %}</a>
+  {% endfor %}
+  <a class="more" href="/">{% trans "Cancel" %}</a>
+{% endblock %}
+
+{% block below %}
+  <p class="quiet">{% trans "No access to this address? Write to" %} <a href="mailto:contact@slopelog.com">contact@slopelog.com</a></p>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base/account.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Enter the code" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Enter the code" %}{% endblock %}
+
+{% block card %}
+  <p>{% blocktrans %}We sent a code to {{ email }}. It works for a few minutes.{% endblocktrans %}</p>
+  {{ block.super }}
+{% endblock %}
+{% block action %} action="{% url 'account_confirm_reauthentication_code' %}"{% endblock %}
+{% block button %}{% trans "Confirm" %}{% endblock %}
+{% block after_form %}
+  {% if can_resend %}
+    <form method="post" action="{% url 'account_confirm_reauthentication_code' %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="resend">
+      {% if redirect_field_value %}<input type="hidden" name="{{ redirect_field_name }}" value="{{ redirect_field_value }}">{% endif %}
+      <p><button class="button" type="submit">{% trans "Send a new code" %}</button></p>
+    </form>
+  {% endif %}
+  <a class="more" href="{{ cancel_url }}">{% trans "Back" %}</a>
+{% endblock %}
+
+{% block below %}
+  <p class="quiet">{% trans "No access to this address? Write to" %} <a href="mailto:contact@slopelog.com">contact@slopelog.com</a></p>
+{% endblock %}

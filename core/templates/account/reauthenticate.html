@@ -1,0 +1,22 @@
+{% extends "base/account.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Confirm it's you" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Confirm it's you" %}{% endblock %}
+
+{% block card %}
+  <p>{% trans "Enter your password to go on. Then do the step again." %}</p>
+  {{ block.super }}
+{% endblock %}
+{% block action %} action="{% url 'account_reauthenticate' %}"{% endblock %}
+{% block button %}{% trans "Confirm" %}{% endblock %}
+{% block after_form %}
+  {% for way in reauthentication_alternatives %}
+    <a class="more" href="{{ way.url }}">{% trans "Get a code by email instead" %}</a>
+  {% endfor %}
+  <a class="more" href="/">{% trans "Cancel" %}</a>
+{% endblock %}
+
+{% block below %}
+  <p class="quiet">{% trans "No access to this address? Write to" %} <a href="mailto:contact@slopelog.com">contact@slopelog.com</a></p>
+{% endblock %}
