@@ -1,5 +1,5 @@
 {% extends "base/base.html" %}
-{% load i18n %}
+{% load i18n nav_tags %}
 
 {% block content %}
 <div class="container mt-5 text-center" style="max-width: 560px;">
@@ -10,7 +10,7 @@
       {% csrf_token %}
       <button class="btn btn-danger w-100 fw-bold">{% trans "Sign out" %}</button>
     </form>
-    <a href="{{ redirect_field_value|default:'/' }}" class="btn btn-link mt-2">{% trans "Cancel" %}</a>
+    <a href="{{ redirect_field_value|own_url }}" class="btn btn-link mt-2">{% trans "Cancel" %}</a>
   </div>
 </div>
 {% endblock %}

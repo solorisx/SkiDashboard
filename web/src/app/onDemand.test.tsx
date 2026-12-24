@@ -138,6 +138,15 @@ test("nothing of Areas or Next while nobody is signed in", async () => {
   expect(asked()).toEqual([]);
 });
 
+test("with data saving on, nothing is asked for ahead", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", { connection: { saveData: true } });
+  loadEarly(client, routes);
+  client.setQueryData(["me"], { id: 1 });
+  await pass(5000);
+  expect(asked()).toEqual([]);
+});
+
 test("a request that starts shortly after `/me` is answered is waited for, however idle the browser", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("requestIdleCallback", (run: () => void) => void setTimeout(run));

@@ -218,19 +218,32 @@ def _other_areas(scope, activity):
 
 
 def _runs(activity, laps, rides):
-    """The laps with rides, in order."""
-    lift_ids = {lap_id: [lift["lift_id"] for lift in lap["lifts"]] for lap_id, lap in rides.items()}
-    unrecorded = days.unrecorded_lifts(activity, laps, lift_ids)
-    runs = []
+    """The laps with rides, in order. Lifts taken after a lap's run are an entry of their own, after it."""
+    before, after = {}, {}
     for lap in laps:
         ride = rides.get(lap["id"])
-        # A lap with nothing but unnamed pistes that don't count has no items
-        if not ride or not (ride["lifts"] or ride["pistes"]):
+        if not ride:
             continue
-        for lift in ride["lifts"]:
-            lift["recorded"] = (lap["id"], lift["lift_id"]) not in unrecorded
-        starts = [lift["started_at"] for lift in ride["lifts"]]
-        runs.append({"started_at": min(starts, default=lap["start_time"]), **ride})
+        end = lap["end_time"]
+        later = [lift for lift in ride["lifts"] if end and lift["started_at"] >= end]
+        before[lap["id"]] = {**ride, "lifts": [lift for lift in ride["lifts"] if lift not in later]}
+        if later:
+            after[lap["id"]] = {"lifts": later, "pistes": []}
+    for found, after_run in ((before, False), (after, True)):
+        if not found:
+            continue
+        lift_ids = {lap_id: [lift["lift_id"] for lift in ride["lifts"]] for lap_id, ride in found.items()}
+        unrecorded = days.unrecorded_lifts(activity, laps, lift_ids, after_run)
+        for lap_id, ride in found.items():
+            for lift in ride["lifts"]:
+                lift["recorded"] = (lap_id, lift["lift_id"]) not in unrecorded
+    runs = []
+    for lap in laps:
+        for ride in (before.get(lap["id"]), after.get(lap["id"])):
+            # A lap with nothing but unnamed pistes that don't count has no items
+            if ride and (ride["lifts"] or ride["pistes"]):
+                starts = [lift["started_at"] for lift in ride["lifts"]]
+                runs.append({"started_at": min(starts, default=lap["start_time"]), **ride})
     return runs
 
 
@@ -256,7 +269,7 @@ def get_day(request, day_id: int):
         scope.mine(Lap)
         .filter(activity=activity)
         .order_by("lap_index")
-        .values("id", "start_time", "start_index_stream", "end_index_stream", "total_distance")
+        .values("id", "start_time", "end_time", "start_index_stream", "end_index_stream", "total_distance")
     )
     # Areas show all time, which a limited plan doesn't include
     area = activity.ski_area_id if is_premium_user(request.user) else None

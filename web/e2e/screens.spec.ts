@@ -1246,6 +1246,25 @@ test.describe("navigation", () => {
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 
+  test("on a day, Areas and Next wait for the map's script", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(request.url()));
+    const parts = () => asked.flatMap((url) => PART.exec(url)?.[1] ?? []);
+    const slow = gate();
+    await page.route("**/static/app/assets/drawMap-*.js", async (route) => {
+      await slow.held;
+      await route.fallback();
+    });
+    const wanted = page.waitForRequest(/\/drawMap-/);
+    await page.goto("/app/days/1");
+    await wanted;
+    await expect(page.locator("main h1")).toBeVisible();
+    await page.waitForTimeout(2500);
+    expect(parts()).toEqual([]);
+    slow.release();
+    await expect.poll(() => parts().length).toBe(2);
+  });
+
   for (const [path, part] of [
     ["/app/areas", "areaScreens"],
     ["/app/areas/1", "areaScreens"],

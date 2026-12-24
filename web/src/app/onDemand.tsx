@@ -7,6 +7,8 @@ import { reloadOnceAnswered } from "../api/client";
 import { meQuery } from "../api/me";
 import { Failed, Heading, Loading, Page } from "./ui";
 
+// A new screen that isn't part of the first load: its import here, and in routes.tsx an `OnDemand` naming it as the
+// route's element itself (not inside another component), or a start on its address doesn't load it early
 export const PARTS = {
   areas: () => import("../areas/areaScreens"),
   next: () => import("../next/NextPage"),
@@ -79,6 +81,9 @@ export function loadEarly(client: QueryClient, routes: RouteObject[]) {
     const tab = target instanceof Element ? target.closest<HTMLAnchorElement>("nav a") : null;
     if (tab) load(partAt(tab.pathname));
   });
+
+  // Not asked for by a tap or an address, so not where the user saves data
+  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
 
   // The screen's requests come first: until `/me` is answered there are none to wait for
   const atRest = () => client.getQueryData(meQuery.queryKey) !== undefined && !client.isFetching();
