@@ -1,16 +1,18 @@
 import "./styles.css";
 
 import { QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 
+import { navigation, session } from "./api/client";
 import { errorReporting } from "./app/errorReport";
 import { loadEarly } from "./app/onDemand";
 import { createQueryClient } from "./app/queryClient";
 import { routes } from "./app/routes";
 import { applyStoredTheme, startWorker } from "./app/worker";
 import { startInstall } from "./install/prompt";
+import { marked, signedOut } from "./offline/wipe";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing");
@@ -20,14 +22,26 @@ startWorker();
 startInstall();
 
 const client = createQueryClient();
-// Before the first render: the part of this address needn't wait for `/me`
-loadEarly(client, routes);
+const screen = createRoot(root, errorReporting());
+const show = (content: ReactNode) =>
+  screen.render(
+    <StrictMode>
+      <QueryClientProvider client={client}>{content}</QueryClientProvider>
+    </StrictMode>,
+  );
 
-// The slash: the link to the days stays inside the scope of the worker
-createRoot(root, errorReporting()).render(
-  <StrictMode>
-    <QueryClientProvider client={client}>
-      <RouterProvider router={createBrowserRouter(routes, { basename: "/app/" })} />
-    </QueryClientProvider>
-  </StrictMode>,
-);
+/** After signing out without a signal: instead of the app. If this doesn't load, a page of the server does the rest. */
+session.left = () =>
+  void signedOut().then(
+    ({ SignedOut }) => show(<SignedOut />),
+    () => navigation.assign("/"),
+  );
+
+if (marked()) {
+  session.left();
+} else {
+  // Before the first render: the part of this address needn't wait for `/me`
+  loadEarly(client, routes);
+  // The slash: the link to the days stays inside the scope of the worker
+  show(<RouterProvider router={createBrowserRouter(routes, { basename: "/app/" })} />);
+}

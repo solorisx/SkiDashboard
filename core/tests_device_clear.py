@@ -8,6 +8,7 @@ import subprocess
 from unittest import mock
 
 from django.contrib.auth.models import AnonymousUser, User
+from django.contrib.gis.geos import LineString, MultiPolygon, Polygon
 from django.core.exceptions import SuspiciousOperation
 from django.db import OperationalError
 from django.template.loader import render_to_string
@@ -16,14 +17,16 @@ from django.urls import reverse
 from django.views import defaults
 
 from core.models import UserProfile
+from core.tests import make_activity
 from core.unsubscribe import make_token
+from osm.models import SkiArea
 
 HEADER = "Clear-Site-Data"
 SCRIPT = re.compile(r"<script>\s*(\(function \(user\).*?)</script>", re.S)
 
 # Runs the script with invented storage, and prints what is left
 HARNESS = """
-const { script, local, session, names } = JSON.parse(require("fs").readFileSync(0));
+const { script, local, session, names, cookie, answer, again } = JSON.parse(require("fs").readFileSync(0));
 const storage = (items) => Object.defineProperties({ ...items }, {
   getItem: { value(key) { return Object.hasOwn(this, key) ? this[key] : null; } },
   removeItem: { value(key) { delete this[key]; } },
@@ -32,8 +35,38 @@ globalThis.localStorage = storage(local);
 globalThis.sessionStorage = storage(session);
 const left = new Set(names);
 globalThis.caches = { keys: async () => [...left], delete: async (name) => left.delete(name) };
+const page = { posts: [], went: [], stopped: 0, style: {}, body: "" };
+const button = { focus() {} };
+const documentElement = {
+  style: page.style,
+  set innerHTML(html) { page.body = html; },
+  querySelector: () => button,
+};
+let reads = 0;
+// Somebody signs in after the script has looked `answer.looks` times
+globalThis.document = {
+  documentElement,
+  body: { style: {} },
+  get cookie() { return (reads += 1) > answer.looks ? "csrftoken=two" : cookie; },
+};
+globalThis.location = { pathname: "/home/", search: "?a=1", replace: (address) => page.went.push(address) };
+globalThis.window = { stop: () => (page.stopped += 1) };
+// Ten seconds are over at once
+const wait = setTimeout;
+globalThis.setTimeout = (run, ms) => wait(run, ms === 10000 ? 10 : ms);
+globalThis.fetch = async (address, { headers, ...init }) => {
+  // What there is while the session is being ended
+  page.posts.push([address, headers["X-CSRFToken"], init, page.style.display, Object.keys(localStorage)]);
+  if (answer.fails) throw new TypeError("Failed to fetch");
+  return answer.silent ? new Promise(() => {}) : answer;
+};
 new Function(script)();
-setTimeout(() => console.log(JSON.stringify([Object.keys(localStorage), Object.keys(sessionStorage), [...left]])), 20);
+const report = () => {
+  console.log(JSON.stringify([Object.keys(localStorage), Object.keys(sessionStorage), [...left], page]));
+  process.exit();
+};
+if (again) wait(() => button.onclick(), 40);
+wait(report, 80);
 """
 
 
@@ -154,6 +187,19 @@ class OwnerScriptTests(TestCase):
                         re.findall(r"<(\w+)", html[html.index("<head>") :])[:3], ["head", "meta", "script"]
                     )
 
+    def test_the_map_of_a_day(self):
+        square = Polygon(((7, 46), (7.1, 46), (7.1, 46.1), (7, 46.1), (7, 46)))
+        activity = make_activity(self.user)
+        activity.ski_area = SkiArea.objects.create(osm_id=424243, name="Invented", geom=MultiPolygon(square))
+        activity.geom = LineString((7, 46), (7.01, 46.01), srid=4326)
+        activity.save()
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("activity_map", args=[activity.pk]))
+        self.assertTemplateUsed(response, "segment_map.html")
+        html = response.content.decode()
+        self.assertNames(html, self.user.pk)
+        self.assertEqual(re.findall(r"<(\w+)", html[html.index("<head>") :])[:3], ["head", "meta", "script"])
+
     @override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset())
     def test_a_user_who_is_not_listed(self):
         self.client.force_login(self.user)
@@ -185,15 +231,19 @@ class OwnerScriptTests(TestCase):
                 self.assertNotIn("<script", render_to_string("includes/device_owner.html", context))
 
 
-class OwnerScriptRunTests(SimpleTestCase):
+class ScriptRunner(SimpleTestCase):
     KEYS = {"slopelog-owner": "1", "slopelog-areas": "x", "slopelog-theme": "dark", "slopelog-theme-device": "1"}
     OLD = {"sidebarCollapsed": "1"}
     NOTES = {"import-unsent:1": "2", "timezoneSent": "1"}
     DATA = ["slopelog-data-1-a.js", "slopelog-data-1-b.js"]
     PROGRAM = ["slopelog-app-0", "slopelog-shell-v3"]
 
-    def run_as(self, number, local=None, session=None):
+    def run_as(self, *args, **kwargs):
         """What is left in both storages and the caches after a page of user `number` (None: nobody)."""
+        return self.run_page(*args, **kwargs)[:3]
+
+    def run_page(self, number, local=None, session=None, cookie="", answer=None, again=False):
+        """As `run_as`, and what the page did."""
         node = shutil.which("node")
         if node is None:
             if os.environ.get("CI"):
@@ -206,6 +256,9 @@ class OwnerScriptRunTests(SimpleTestCase):
             "local": {**self.KEYS, **self.OLD} if local is None else local,
             "session": self.NOTES if session is None else session,
             "names": self.DATA + self.PROGRAM,
+            "cookie": cookie,
+            "answer": answer or {},
+            "again": again,
         }
         result = subprocess.run(
             [node, "-e", HARNESS], input=json.dumps(given), capture_output=True, text=True, timeout=60
@@ -213,6 +266,8 @@ class OwnerScriptRunTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+
+class OwnerScriptRunTests(ScriptRunner):
     def test_own_page_deletes_nothing(self):
         self.assertEqual(self.run_as(1), [[*self.KEYS, *self.OLD], list(self.NOTES), self.DATA + self.PROGRAM])
 
@@ -237,3 +292,63 @@ class OwnerScriptRunTests(SimpleTestCase):
         for number, left in ((None, True), (1, True), (2, False)):
             with self.subTest(number=number):
                 self.assertEqual("import-unsent:1" in self.run_as(number, local={})[1], left)
+
+
+class SignedOutHereTests(ScriptRunner):
+    """Somebody signed out on this device without a signal: the next page ends the session."""
+
+    MARK = "slopelog-signing-out"
+    REDIRECT = {"type": "opaqueredirect", "status": 0}
+
+    def open(self, number=1, cookie="a=b; csrftoken=one", **kwargs):
+        """The page, by default of the user who has left, on whose device is still something."""
+        return self.run_page(number, {**self.KEYS, **self.OLD, self.MARK: "one"}, cookie=cookie, **kwargs)
+
+    def test_the_choice_about_installing_goes_too(self):
+        local = {**self.KEYS, self.MARK: "one", "slopelog-install": "over"}
+        page = self.run_page(1, local, cookie="a=b; csrftoken=one", answer=self.REDIRECT)
+        self.assertEqual(page[0], [])
+
+    def test_ends_the_session_before_anything_is_shown(self):
+        local, session, names, page = self.open(answer=self.REDIRECT)
+        init = {"method": "POST", "redirect": "manual"}
+        # Everything but the mark has gone by the time it is asked for
+        self.assertEqual(page["posts"], [["/accounts/logout/", "one", init, "none", ["sidebarCollapsed", self.MARK]]])
+        self.assertEqual((page["stopped"], page["went"], page["body"]), (1, ["/"], ""))
+        self.assertEqual((local, session, names), (list(self.OLD), ["timezoneSent"], self.PROGRAM))
+
+    def test_somebody_has_signed_in_since(self):
+        for number in (1, 2):
+            with self.subTest(number=number):
+                local, _, _, page = self.open(number, cookie="csrftoken=two", answer=self.REDIRECT)
+                self.assertEqual((page["posts"], page["stopped"], page["went"]), ([], 0, []))
+                self.assertNotIn("display", page["style"])
+                self.assertNotIn(self.MARK, local)
+                # Their own things stay
+                self.assertEqual("slopelog-owner" in local, number == 1)
+
+    def test_somebody_signs_in_meanwhile(self):
+        # The mark is sent, not the cookie: the newer session refuses it
+        local, _, _, page = self.open(answer={"status": 403, "looks": 2})
+        self.assertEqual([post[1] for post in page["posts"]], ["one"])
+        self.assertEqual(page["went"], ["/home/?a=1"])
+        self.assertNotIn(self.MARK, local)
+
+    def test_no_answer(self):
+        for answer in ({"status": 403}, {"status": 500}, {"status": 200}, {"fails": True}, {"silent": True}):
+            with self.subTest(answer=answer):
+                local, _, _, page = self.open(answer=answer)
+                self.assertEqual((len(page["posts"]), page["went"]), (1, []))
+                self.assertIn(self.MARK, local)
+                self.assertEqual(page["style"]["display"], "")
+                self.assertIn("You signed out here, but Slopelog didn't answer.", page["body"])
+                self.assertIn("Try again</button>", page["body"])
+
+    def test_try_again(self):
+        _, _, _, page = self.open(answer={"status": 500}, again=True)
+        self.assertEqual((len(page["posts"]), page["went"]), (2, []))
+
+    def test_nobody_is_signed_in(self):
+        local, _, names, page = self.open(None, answer=self.REDIRECT)
+        self.assertEqual((page["posts"], page["stopped"], page["went"]), ([], 0, []))
+        self.assertEqual((local, names), (list(self.OLD), self.PROGRAM))

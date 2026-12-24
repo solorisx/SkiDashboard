@@ -652,6 +652,55 @@ test("settings are stored by the server", async ({ page }, info) => {
   }
 });
 
+// The real server. One project only: the theme is the account's, and it is put back
+test("the theme: applied at once, kept over a reload and on the server's pages, or like the device", async ({ page, context }, info) => {
+  test.skip(info.project.name !== "desktop", "changes the account");
+  const html = page.locator("html");
+  const dark = /(^| )dark( |$)/;
+  const sent: unknown[] = [];
+  page.on("request", (request) => request.method() === "PATCH" && sent.push(request.postDataJSON()));
+  const stored = () => page.waitForResponse((response) => response.request().method() === "PATCH");
+  const choose = async (name: string) => {
+    const answer = stored();
+    await page.getByRole("radio", { name }).click();
+    expect((await answer).status()).toBe(200);
+  };
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/app/settings");
+  await choose("Dark");
+  await expect(html).toHaveClass(dark);
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
+  await expect(html).toHaveClass(dark);
+  // Read as sent: the current app's pages ask other hosts for their scripts
+  expect(await (await page.request.get("/accounts/profile/")).text()).toMatch(/<html[^>]*class="[^"]*dark/);
+
+  await choose("Like this device");
+  await expect(html).not.toHaveClass(dark);
+  sent.length = 0;
+  const answer = stored();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveClass(dark);
+  await answer;
+  expect(sent).toEqual([{ theme: "dark" }]);
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Like this device" })).toBeChecked();
+  await expect(html).toHaveClass(dark);
+
+  // Another device of the same account: it follows the account, not its own theme
+  const other = await context.browser()!.newContext({ storageState: await context.storageState(), colorScheme: "light" });
+  await other.addInitScript(() => localStorage.removeItem("slopelog-theme-device"));
+  const second = await other.newPage();
+  await second.goto(new URL("/app/settings", page.url()).href);
+  await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
+  await other.close();
+
+  await choose("Light");
+  await expect(html).not.toHaveClass(dark);
+  await page.reload();
+  await expect(html).not.toHaveClass(dark);
+});
+
 const FEEDBACK = "**/api/v1/feedback";
 
 for (const theme of ["light", "dark"] as const) {

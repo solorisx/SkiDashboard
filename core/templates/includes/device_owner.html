@@ -1,19 +1,67 @@
 {# Deletes what the new client keeps on this device for anybody but this page's user (web/src/offline/wipe.ts). #}
+{# And ends the session of somebody who signed out here without a signal (web/src/offline/signOut.ts), before anything #}
+{# of the page is shown: the mark counts only until the next sign-in, which changes the cookie. #}
 {# An error page drawn before anybody asked who is signed in has no user: then nothing is deleted. #}
 {% if request.user %}<script>
         (function (user) {
+            var MARK = 'slopelog-signing-out';
             function drop(storage, prefix, keep) {
                 Object.keys(storage).forEach(function (key) {
-                    // "over" is that the hint about installing is over: it says nothing about a person
-                    if (key.indexOf(prefix) === 0 && key !== keep && storage.getItem(key) !== 'over') storage.removeItem(key);
+                    // "over" is that the hint about installing is over: it says nothing about a person and outlasts
+                    // a session's end, but not somebody leaving
+                    var stays = !leaving && storage.getItem(key) === 'over';
+                    if (key.indexOf(prefix) === 0 && key !== keep && !stays) storage.removeItem(key);
                 });
+            }
+            function counts(mark) {
+                return Boolean(mark) && mark === (/(?:^|;\s*)csrftoken=([^;]+)/.exec(document.cookie) || [])[1];
+            }
+            function signOut(mark) {
+                var root = document.documentElement;
+                var over = false;
+                function move(address) {
+                    over = true;
+                    localStorage.removeItem(MARK);
+                    location.replace(address);
+                }
+                function failed() {
+                    if (over) return;
+                    over = true;
+                    root.innerHTML = '<p id="text">You signed out here, but Slopelog didn\'t answer.</p>' +
+                        '<button aria-describedby="text" style="min-height: 2.75rem; padding: 0 1.5rem; font: inherit">Try again</button>';
+                    document.title = 'Slopelog';
+                    document.body.style.cssText = 'margin: 2rem 1rem; text-align: center; font: 1.125rem/1.5 system-ui, sans-serif';
+                    root.style.colorScheme = 'light dark';
+                    root.style.display = '';
+                    var button = root.querySelector('button');
+                    button.onclick = function () {
+                        button.disabled = true;
+                        signOut(mark);
+                    };
+                    button.focus();
+                }
+                if (!counts(mark)) return move(location.pathname + location.search);
+                setTimeout(failed, 10000);
+                // The mark, not the cookie: a newer session refuses it
+                fetch('/accounts/logout/', { method: 'POST', redirect: 'manual', headers: { 'X-CSRFToken': mark } }).then(function (response) {
+                    if (response.type === 'opaqueredirect') move('/');
+                    else if (response.status === 403 && !counts(mark)) move(location.pathname + location.search);
+                    else failed();
+                }).catch(failed);
             }
             try {
                 var owner = localStorage.getItem('slopelog-owner');
+                var mark = localStorage.getItem(MARK);
+                var leaving = user && counts(mark);
+                if (user && mark && !leaving) localStorage.removeItem(MARK);
                 // Nobody signed in and no owner: a session ended in the client, whose note is for the next sign-in
-                if (user || owner) drop(sessionStorage, 'import-unsent:', 'import-unsent:' + user);
-                if (user && owner === user) return;
-                drop(localStorage, 'slopelog-');
+                if (user || owner) drop(sessionStorage, 'import-unsent:', leaving ? '' : 'import-unsent:' + user);
+                if (leaving) {
+                    document.documentElement.style.display = 'none';
+                    window.stop();  // what follows this script isn't read
+                } else if (user && owner === user) return;
+                drop(localStorage, 'slopelog-', leaving ? MARK : '');
+                if (leaving) signOut(mark);
                 caches.keys().then(function (names) {
                     names.forEach(function (name) {
                         if (name.indexOf('slopelog-data-') === 0) caches.delete(name);
