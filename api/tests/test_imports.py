@@ -7,6 +7,7 @@ from datetime import timedelta
 from itertools import count
 from unittest.mock import patch
 
+from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
@@ -248,6 +249,51 @@ class SendTests(ImportsMixin, TestCase):
                 self.assertEqual(response.status_code, status)
             other.force_login(User.objects.get_or_create(username="c")[0])
         self.assertEqual(UploadedFile.objects.count(), 1)
+
+
+class AccountSwitchTests(TestCase):
+    """The client sends a file with the CSRF token from before it asked who is signed in."""
+
+    PASSWORD = "a-long-test-password-1"
+
+    def setUp(self):
+        cache.clear()
+        self.users = [User.objects.create_user(name, f"{name}@example.com", self.PASSWORD) for name in ("a", "b")]
+        for user in self.users:
+            EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        enabled = override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS={user.pk for user in self.users})
+        enabled.enable()
+        self.addCleanup(enabled.disable)
+        self.client = Client(enforce_csrf_checks=True)
+
+    def token(self):
+        return self.client.cookies[settings.CSRF_COOKIE_NAME].value
+
+    def sign_in(self, user):
+        """Through the sign-in form, as in a second tab."""
+        self.client.get("/accounts/login/")
+        response = self.client.post(
+            "/accounts/login/", {"login": user.email, "password": self.PASSWORD, "csrfmiddlewaretoken": self.token()}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.get("/api/v1/me").json()["id"], user.pk)
+
+    def send(self, token):
+        file = SimpleUploadedFile("day.gpx", make_gpx())
+        return self.client.post(SEND, {"file": file}, HTTP_X_CSRFTOKEN=token)
+
+    def test_a_token_from_before_another_sign_in_stores_nothing(self):
+        first, second = self.users
+        self.sign_in(first)
+        old = self.token()
+        self.client.post("/accounts/logout/", {"csrfmiddlewaretoken": old})
+        self.sign_in(second)
+
+        self.assertEqual(self.send(old).status_code, 403)
+        self.assertFalse(UploadedFile.objects.exists())
+        # The second user's own token is accepted
+        self.assertEqual(self.send(self.token()).status_code, 200)
+        self.assertEqual(UploadedFile.objects.get().user, second)
 
 
 class ReasonTests(TestCase):
