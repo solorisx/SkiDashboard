@@ -267,9 +267,12 @@ test("a double tap writes once, and the tap after the answer doesn't hit what mo
   later();
   const first = button(REMOVE);
   const second = button(t("fix.removeWhat", { name: "Second", time: "09:09" }));
+  // Both before the page is drawn again: nothing is dimmed yet
+  act(() => {
+    fireEvent.click(first, { detail: 1 });
+    fireEvent.click(second, { detail: 1 });
+  });
   fireEvent.click(first, { detail: 1 });
-  fireEvent.click(first, { detail: 1 });
-  fireEvent.click(second, { detail: 1 });
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   await saying(t("fix.saving"));
   await act(async () => held[0]!());
@@ -360,11 +363,11 @@ test("Undo after an edit elsewhere is refused, and nothing is overwritten", asyn
   await loaded();
   press(REMOVE);
   await saying("Lift removed: Sunny Chair, 09:05.");
-  state = { ...state, revision: "1-7" };
+  state = { revision: "1-7", runs: state.runs.map((r) => ({ ...r, pistes: [] })) };
   // Also when the page has seen the new revision by then
   await act(async () => void focusManager.setFocused(false));
   await act(async () => void focusManager.setFocused(true));
-  await vi.waitFor(() => expect(client.getQueryData<Rides>(["rides", 7])!.revision).toBe("1-7"));
+  await vi.waitFor(() => expect(screen.queryByText("Piste 5")).toBeNull());
   press(t("fix.undo"));
   await saying(t("fix.dayChanged"));
   expect(sent[1]!.body).toMatchObject({ revision: "1-1" });
