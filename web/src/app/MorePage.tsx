@@ -2,15 +2,26 @@ import { Link } from "react-router";
 
 import { t } from "../messages";
 import { Mark } from "./Mark";
-import { Heading, Page } from "./ui";
+import { Heading, link, Page } from "./ui";
 
 // Screens the client doesn't have yet. A line goes when its screen is built
 const CURRENT_APP = [
   { href: "/trips/", label: t("more.trips") },
   { href: "/activities/upload/", label: t("more.import") },
-  { href: "/accounts/profile/", label: t("more.settings") },
   { href: "/home/", label: t("more.home") },
 ];
+
+// Pages of the site, for everyone
+const ABOUT = [
+  ["/coverage/", t("more.coverage")],
+  ["/privacy/", t("more.privacy")],
+  ["/terms/", t("more.terms")],
+];
+// Screens of this app, above signing out
+const HERE = [
+  ["/settings", t("more.settings")],
+  ["/feedback", t("feedback.title")],
+] as const;
 
 const row =
   "flex min-h-14 items-center px-4 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
@@ -33,17 +44,26 @@ export function MorePage() {
         ))}
       </ul>
       <ul className="mt-6 rounded-xl border border-border bg-bg-card">
-        <li className="border-b border-border">
-          <Link className={row} to="/feedback">
-            {t("feedback.title")}
-          </Link>
-        </li>
+        {HERE.map(([to, label]) => (
+          <li key={to} className="border-b border-border">
+            <Link className={row} to={to}>
+              {label}
+            </Link>
+          </li>
+        ))}
         <li>
           <a className={row} href="/accounts/logout/">
             {t("more.signOut")}
           </a>
         </li>
       </ul>
+      <p className="flex flex-wrap justify-center gap-x-6 pt-2">
+        {ABOUT.map(([href, label]) => (
+          <a key={href} className={`${link} min-w-11 justify-center text-sm`} href={href}>
+            {label}
+          </a>
+        ))}
+      </p>
       {/* From 992 px the mark is in the rail */}
       <div className="flex items-center justify-center gap-2 pt-8 pb-2 min-[992px]:hidden">
         <Mark alt="" />

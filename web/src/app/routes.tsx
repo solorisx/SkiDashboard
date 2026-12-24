@@ -8,6 +8,7 @@ import { DaysPage } from "../days/DaysPage";
 import { FeedbackRoute } from "../feedback/FeedbackRoute";
 import { NextPage } from "../next/NextPage";
 import { PassesRoute } from "../passes/PassesRoute";
+import { SettingsRoute } from "../settings/SettingsRoute";
 import { App } from "./App";
 import { MorePage } from "./MorePage";
 import { NotFoundPage } from "./NotFoundPage";
@@ -30,6 +31,7 @@ export const routes: RouteObject[] = [
       { path: "passes/:id/edit", element: <PassesRoute screen="EditPassPage" /> },
       { path: "more", element: <MorePage /> },
       { path: "feedback", element: <FeedbackRoute /> },
+      { path: "settings", element: <SettingsRoute /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

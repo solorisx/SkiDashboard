@@ -39,6 +39,7 @@ const PATTERNS: Record<string, Report["route"]> = {
   "passes/:id/edit": "/passes/:id/edit",
   more: "/more",
   feedback: "/feedback",
+  settings: "/settings",
 };
 
 const sent = new Set<string>();
