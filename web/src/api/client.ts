@@ -1,7 +1,9 @@
 import createClient, { type Middleware } from "openapi-fetch";
 
 import type { components, paths } from "../generated/api";
-import { BUT_NOTES, claim, wipe } from "../offline/wipe";
+import { BUT_NOTES, claim, csrfToken, wipe } from "../offline/wipe";
+
+export { csrfToken };
 
 type ErrorBody = components["schemas"]["ErrorBody"];
 
@@ -21,10 +23,6 @@ export class ApiError extends Error {
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function csrfToken(): string {
-  return /(?:^|;\s*)csrftoken=([^;]+)/.exec(document.cookie)?.[1] ?? "";
-}
-
 export function signInUrl(): string {
   const { pathname, search } = window.location;
   return `/accounts/login/?next=${encodeURIComponent(pathname + search)}`;
@@ -34,8 +32,8 @@ export const navigation = {
   assign: (url: string) => window.location.assign(url),
 };
 
-/** Told of every 401, before the client leaves for sign-in. */
-export const session = { ended: () => {} };
+/** `ended` is told of every 401, before the client leaves for sign-in. `left` puts its own screen in place of the app. */
+export const session = { ended: () => {}, left: () => {} };
 
 const auth: Middleware = {
   onRequest({ request }) {

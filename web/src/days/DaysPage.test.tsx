@@ -99,10 +99,60 @@ test("names the device on a third line, in the rows that have one", async () => 
   expect(screen.getByRole("link", { name: /Area 1.*Garmin fēnix 6X/ })).toBeDefined();
 });
 
-test("an empty list links to the current app", async () => {
+test("without days: the welcome, loaded on demand", async () => {
   show(list([]));
-  expect(await screen.findByText(t("days.empty"))).toBeDefined();
-  expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/activities/");
+  expect(await screen.findByRole("heading", { level: 1, name: "Welcome to Slopelog" })).toBeDefined();
+  expect(screen.queryByText(t("days.title"))).toBeNull();
+});
+
+/** The list as an earlier screen left it: empty, though an import may have made a day since. */
+const remembered = () => {
+  const kept = createQueryClient();
+  kept.setQueryData(["days"], { pages: [{ items: [], count: 0 }], pageParams: [1] });
+  return kept;
+};
+const shownWith = (kept: ReturnType<typeof createQueryClient>) =>
+  render(
+    <QueryClientProvider client={kept}>
+      <RouterProvider router={createMemoryRouter([{ path: "/", element: <DaysPage /> }])} />
+    </QueryClientProvider>,
+  );
+
+test.each([
+  ["a day since", list([row(1)]), "Area 1"],
+  ["a failed request", failure, "Try again"],
+])("a remembered empty list is not believed: %s", async (_, answer, words) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  vi.stubGlobal("fetch", async (request: Request) => {
+    await held;
+    expect(request.url).toContain("/days");
+    return answer();
+  });
+  shownWith(remembered());
+  // Long enough for the welcome's part to load, were the empty list believed
+  await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(screen.getByText(t("app.loading"))).toBeDefined();
+  expect(screen.queryByRole("heading", { name: "Welcome to Slopelog" })).toBeNull();
+  release();
+  expect(await screen.findByText(words)).toBeDefined();
+  expect(screen.queryByRole("heading", { name: "Welcome to Slopelog" })).toBeNull();
+});
+
+test("the welcome stays when a later request fails", async () => {
+  show(list([]), failure);
+  await screen.findByRole("heading", { level: 1, name: "Welcome to Slopelog" });
+  await act(() => client.refetchQueries({ queryKey: ["days"] }));
+  expect(client.getQueryState(["days"])!.status).toBe("error");
+  // The screen hears of it a moment later
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Slopelog");
+});
+
+test("with days, only the days are asked for", async () => {
+  const fetch = show(list([row(1)]));
+  await rowOf("Area 1");
+  expect(fetch.mock.calls.map(([request]) => new URL(request.url).pathname)).toEqual(["/api/v1/days"]);
 });
 
 test("loads older days and keeps each day once", async () => {
