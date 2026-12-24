@@ -1,5 +1,5 @@
 import { onlineManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -192,8 +192,10 @@ test("an answer after the form was left doesn't bring the user back to it", asyn
   await chooseNetwork();
   save();
   await vi.waitFor(() => expect(sent).toHaveLength(1));
-  await router.navigate("/passes");
-  await screen.findByText(t("passes.title"));
+  // `act`: the form is unmounted and its effects are cleaned up. Its new page showing doesn't mean the latter yet, and
+  // until then the form still follows the answer
+  await act(() => router.navigate("/passes"));
+  screen.getByText(t("passes.title"));
   answer(added());
   // The figures are asked again all the same
   await vi.waitFor(() => expect(refetched).toHaveBeenCalledTimes(3));
