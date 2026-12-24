@@ -210,6 +210,8 @@ test("nothing is kept that isn't known here", () => {
     "../app/theme.ts": ['if (localStorage.getItem(MARK)) return device()?.matches ? "dark" : "light";'],
     // `import-unsent:*`, as send.ts
     "../import/bulk.ts": ["if (count) sessionStorage.setItem(note, String(count + Number(sessionStorage.getItem(note))));"],
+    // `slopelog-read-again`, so it goes with the rest
+    "../days/DaysPage.tsx": ['return localStorage.getItem(READ_AGAIN) === "closed";', 'localStorage.setItem(READ_AGAIN, "closed");'],
     "../import/send.ts": [
       "if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));",
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",
@@ -245,5 +247,6 @@ test("nothing is kept that isn't known here", () => {
   });
   expect(sources["../app/worker.ts"]).toContain('const THEME = "slopelog-theme";');
   expect(sources["../import/send.ts"]).toContain('const LOST = "import-unsent";');
+  expect(sources["../days/DaysPage.tsx"]).toContain('const READ_AGAIN = "slopelog-read-again";');
   expect(sources["../install/prompt.ts"]).toContain('const KEY = "slopelog-install";');
 });

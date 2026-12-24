@@ -3760,3 +3760,35 @@ test("this season: at 200 % text nothing scrolls sideways, and a failure leaves 
   await expect(page.getByRole("alert")).toContainText("The season can't be shown.");
   await expect(page.locator("main li").first()).toBeVisible();
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, days read again`, () => {
+    test.use({ theme });
+
+    test("read-again: told above the list until closed, also after a reload", async ({ page, checkScreen }, info) => {
+      await page.route("**/api/v1/me", async (route) => {
+        const response = await route.fetch().catch(() => {
+          throw new Error("could not fetch /api/v1/me");
+        });
+        await route.fulfill({ response, json: { ...(await response.json()), theme, read_again: true } });
+      });
+      await page.goto("/app/");
+      const close = page.getByRole("button", { name: "Close" });
+      await expect(close).toBeVisible();
+      await expect(page.locator("main li").first()).toBeVisible();
+      const { width, height } = (await close.boundingBox())!;
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+      await checkScreen("read-again");
+      if (info.project.name === "phone") {
+        await page.setViewportSize({ width: 320, height: 640 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen("read-again-320-large");
+      }
+      await close.click();
+      await page.reload();
+      await expect(page.locator("main li").first()).toBeVisible();
+      await expect(page.locator("[data-read-again]")).toHaveCount(0);
+    });
+  });
+}
