@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from activities.ingest import files, fit, uploads
 from activities.ingest.uploads import import_upload
-from activities.models import Activity, UploadedFile
+from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
 from activities.sources import ensure_source
 from activities.tasks import import_uploaded_file_task
 from activities.tests.test_ingest_uploads import START, make_fit, make_gpx
@@ -251,6 +251,146 @@ class SendTests(ImportsMixin, TestCase):
         self.assertEqual(UploadedFile.objects.count(), 1)
 
 
+KNOWN, CANCEL = f"{LIST}/known", f"{LIST}/cancel"
+
+
+@override_settings(BULK_IMPORT_ENABLED=True)
+class BulkTests(ImportsMixin, TestCase):
+    def setUp(self):
+        self.sign_in()
+
+    def bulk(self, data=None, name="day.gpx", client=None, **fields):
+        file = SimpleUploadedFile(name, make_gpx() if data is None else data)
+        return (client or self.client).post(SEND, {"file": file, "bulk": "true", **fields})
+
+    def known(self, ids):
+        return self.client.post(KNOWN, {"strava_activities": ids}, content_type="application/json")
+
+    def held(self, user, strava_id):
+        day = make_activity(user)
+        ensure_source(day, ActivitySource.Provider.STRAVA, strava_id)
+        return day
+
+    @override_settings(BULK_IMPORT_ENABLED=False)
+    def test_off_answers_404_and_takes_no_details(self):
+        waiting = make_file(self.user, bulk=True)
+        for response in (self.bulk(), self.known(["1"]), self.client.post(CANCEL)):
+            self.assertEqual(response.status_code, 404)
+        self.assertEqual(list(UploadedFile.objects.all()), [waiting])
+        self.assertEqual(self.used("file_import"), 0)
+        for field, value in (("strava_activity", "1"), ("title", "x"), ("title", ""), ("sport_type", "Snowboard")):
+            file = SimpleUploadedFile("day.gpx", make_gpx())
+            response = self.client.post(SEND, {"file": file, field: value})
+            self.assertEqual(response.status_code, 422, field)
+        response = self.client.post(SEND, {"file": SimpleUploadedFile("day.gpx", make_gpx()), "bulk": "false"})
+        self.assertEqual(response.json()["result"], "queued")
+
+    def test_a_file_waits_its_turn_with_what_the_export_says(self):
+        with patch("activities.ingest.bulk.kick") as kick, self.captureOnCommitCallbacks(execute=True):
+            response = self.bulk(strava_activity="77", title="  Morning\x00 ", sport_type="Snowboard")
+
+        upload = UploadedFile.objects.get()
+        self.assertEqual(response.json(), {"result": "queued", "reason": None, "id": upload.pk, "day_id": None})
+        stored = (upload.bulk, upload.strava_id, upload.title, upload.sport_type)
+        self.assertEqual(stored, (True, 77, "Morning", "Snowboard"))
+        kick.assert_called()
+        self.delay.assert_not_called()
+        self.assertEqual((self.used("file_import"), self.used("file_upload")), (1, 0))
+        self.assertEqual(self.used("file_import_request"), 1)
+
+    def test_loose_files_send_empty_details(self):
+        response = self.bulk(title="", sport_type="")
+
+        self.assertEqual(response.json()["result"], "queued")
+        self.assertIsNone(UploadedFile.objects.get().strava_id)
+
+    def test_bad_details_store_nothing(self):
+        cases = [{"strava_activity": value} for value in ("abc", "0", "-1", "+5", " 5", str(2**63))]
+        cases.append({"sport_type": "Hike"})
+        for fields in cases:
+            with self.subTest(fields):
+                response = self.bulk(**fields)
+                self.assertEqual((response.status_code, response.json()["error"]["code"]), (422, "validation_error"))
+        self.assertFalse(UploadedFile.objects.exists())
+        self.assertEqual(self.used("file_import"), 0)
+
+    def test_the_import_limit_is_its_own(self):
+        with override_settings(
+            USER_ACTION_RATE_LIMITS={**settings.USER_ACTION_RATE_LIMITS, "file_import": [(1, 3600)]}
+        ):
+            self.assertEqual(self.bulk().json()["result"], "queued")
+            # Already there, so it costs nothing and is refused only by the full window
+            refused = self.bulk(make_gpx(start=START + timedelta(days=1)))
+            self.assertEqual(refused.status_code, 429)
+            self.assertIn("Retry-After", refused)
+            self.assertEqual(self.send(make_gpx(start=START + timedelta(days=2))).json()["result"], "queued")
+
+    def test_deleted_and_busy_are_answers(self):
+        IgnoredSource.objects.create(user=self.user, provider="strava", external_id="5")
+        response = self.bulk(strava_activity="5")
+        self.assertEqual((response.json()["result"], response.json()["reason"]), ("deleted", "deleted"))
+
+        self.assertEqual(self.bulk(strava_activity="6").json()["result"], "queued")
+        response = self.bulk(strava_activity="7")
+        self.assertEqual((response.json()["result"], response.json()["reason"]), ("busy", "busy"))
+
+    def test_a_day_the_user_has_is_a_duplicate(self):
+        day = self.held(self.user, "8")
+
+        response = self.bulk(strava_activity="8")
+
+        self.assertEqual((response.json()["result"], response.json()["day_id"]), ("duplicate", day.pk))
+        self.assertEqual(self.used("file_import"), 0)
+
+    def test_known_answers_for_the_caller_only_and_each_id_once(self):
+        other = User.objects.create_user("b", "b@example.com")
+        self.held(self.user, "1")
+        self.held(other, "2")
+        IgnoredSource.objects.create(user=self.user, provider="strava", external_id="3")
+        IgnoredSource.objects.create(user=other, provider="strava", external_id="4")
+
+        response = self.known(["1", "1", "2", "3", "3", "4", "001"])
+
+        self.assertEqual(response.json(), {"imported": ["1"], "deleted": ["3"]})
+        self.assertEqual(self.used("file_import_request"), 1)
+
+    def test_known_takes_digits_only_and_at_most_2000(self):
+        for ids in (["x"], ["0"], ["-1"], [""], [5], [str(2**63)], ["1"] * 2001, "1", None):
+            with self.subTest(str(ids)[:20]):
+                self.assertEqual(self.known(ids).status_code, 422)
+        self.assertEqual(self.known([str(n) for n in range(1, 2001)]).status_code, 200)
+
+    def test_cancel_drops_the_caller_s_waiting_bulk_files_and_keeps_days(self):
+        other = User.objects.create_user("b", "b@example.com")
+        day = make_activity(self.user)
+        kept = [
+            make_file(self.user, Status.DONE, activity=day, bulk=True),
+            make_file(self.user),  # sent on its own: it has its task
+            make_file(other, bulk=True),
+        ]
+        make_file(self.user, bulk=True)
+        make_file(self.user, bulk=True)
+
+        response = self.client.post(CANCEL)
+
+        self.assertEqual(response.json(), {"cancelled": 2})
+        self.assertEqual(set(UploadedFile.objects.all()), set(kept))
+        self.assertTrue(Activity.objects.filter(pk=day.pk).exists())
+
+    def test_csrf_and_sign_in(self):
+        strict = Client(enforce_csrf_checks=True)
+        strict.force_login(self.user)
+        for response in (
+            self.bulk(client=strict),
+            strict.post(KNOWN, {"strava_activities": []}, content_type="application/json"),
+            strict.post(CANCEL),
+        ):
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "csrf_failed"))
+        for response in (self.bulk(client=Client()), Client().post(CANCEL)):
+            self.assertEqual(response.status_code, 401)
+        self.assertFalse(UploadedFile.objects.exists())
+
+
 class AccountSwitchTests(TestCase):
     """The client sends a file with the CSRF token from before it asked who is signed in."""
 
@@ -316,9 +456,9 @@ class ListTests(ImportsMixin, TestCase):
         area = make_area("Hill")
         older = make_activity(self.user, ski_area=area, start_time=START)
         newer = make_activity(self.user, start_time=START + timedelta(days=1))
-        lost = timedelta(minutes=31)
+        lost = timedelta(minutes=121)
         rows = {
-            "pending": make_file(self.user, age=timedelta(minutes=29)),
+            "pending": make_file(self.user, age=timedelta(minutes=119)),
             "bulk": make_file(self.user, bulk=True, age=timedelta(days=9)),
             "done": make_file(self.user, Status.DONE, activity=older),
             "attached": make_file(self.user, Status.ATTACHED, activity=newer, canonical=False, age=timedelta(hours=1)),

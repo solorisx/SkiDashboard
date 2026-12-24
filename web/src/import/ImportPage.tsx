@@ -3,15 +3,18 @@ import { type DragEvent, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 
 import { ApiError } from "../api/client";
-import { type ImportRow, importsQuery, type Imports } from "../api/imports";
+import { cancelWaiting, type ImportRow, importsQuery, type Imports } from "../api/imports";
 import { meQuery } from "../api/me";
 import { stravaQuery } from "../api/strava";
-import { action, Failed, Heading, Loading, Page } from "../app/ui";
+import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber, formatTime } from "../format";
-import { t, tn } from "../messages/import";
+import { PROBLEMS, t, tn } from "../messages/import";
+import { pick, reset as dropBulk, useBulk } from "./bulk";
+import { ExportCard, ExportHelp, FolderButton } from "./ExportCard";
 import { FileRows, type Row, Sign } from "./FileRows";
 import { chosen, end, useFirstDay } from "./firstRun";
-import { add, forget, type Item, type Problem, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
+import { add, forget, type Item, MAX_FILES, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
+import { SharedFiles, useShared } from "./SharedFiles";
 import { StravaCard } from "./StravaCard";
 import { WatchHelp } from "./WatchHelp";
 
@@ -20,21 +23,6 @@ const FILES = "import-files";
 const LATE_MS = 10 * 60_000;
 /** The server lists no more; a file missing from a full list may only be further down. */
 const LISTED = 50;
-
-const PROBLEMS: Record<Problem, Parameters<typeof t>[0]> = {
-  wrong_format: "import.wrongFile",
-  wrong_type: "import.wrongFile",
-  zip: "import.zip",
-  no_track: "import.noTrack",
-  no_elevation: "import.noElevation",
-  too_large: "import.tooLarge",
-  storage_full: "import.storageFull",
-  known: "import.known",
-  deleted: "import.deleted",
-  busy: "import.offline",
-  offline: "import.offline",
-  failed: "import.failed",
-};
 
 const dayText = (day: NonNullable<ImportRow["day"]>) =>
   t("import.done", { area: day.area ?? t("import.outside"), date: formatDate(day.date, "UTC") });
@@ -70,7 +58,19 @@ const again = (item: Item) => ({
 });
 
 /** The picker, and on a computer the place to drop files on. A drop beside it does nothing. */
-function Choose({ compact, choose }: { compact: boolean; choose: (files: File[]) => void }) {
+function Choose({
+  compact,
+  bulk,
+  off,
+  choose,
+}: {
+  compact: boolean;
+  /** The bulk import is on: an export and a folder can be chosen too. */
+  bulk: boolean;
+  /** While files of an export are being sent. */
+  off: boolean;
+  choose: (files: File[], folder?: boolean) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   useEffect(() => {
@@ -90,6 +90,7 @@ function Choose({ compact, choose }: { compact: boolean; choose: (files: File[])
 
   const drag = (event: DragEvent) => {
     if (!event.dataTransfer.types.includes("Files")) return;
+    if (off) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     setOver(true);
@@ -103,7 +104,7 @@ function Choose({ compact, choose }: { compact: boolean; choose: (files: File[])
       onDrop={(event) => {
         event.preventDefault();
         setOver(false);
-        if (event.dataTransfer.files.length) choose([...event.dataTransfer.files]);
+        if (!off && event.dataTransfer.files.length) choose([...event.dataTransfer.files]);
       }}
       className={`mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed text-center ${over ? "border-link bg-bg-subtle" : "border-border-strong bg-bg-card"} ${compact ? "px-2 py-2" : "p-4"}`}
       // Not a class: the style sheet is part of the first load
@@ -116,6 +117,7 @@ function Choose({ compact, choose }: { compact: boolean; choose: (files: File[])
       )}
       <button
         type="button"
+        disabled={off}
         onClick={() => {
           end();
           input.current?.click();
@@ -123,17 +125,18 @@ function Choose({ compact, choose }: { compact: boolean; choose: (files: File[])
         className={
           compact
             ? "min-h-11 w-full rounded-lg px-4 font-semibold text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-            : `${action} py-2`
+            : `${action} py-2 disabled:opacity-50`
         }
       >
         {t(compact ? "import.more" : "import.choose")}
       </button>
       {!compact && (
         <p className="text-sm text-text-muted">
-          {t("import.types")}
+          {t(bulk ? "bulk.types" : "import.types")}
           <span className="hidden pointer-fine:block">{t("import.drop")}</span>
         </p>
       )}
+      {bulk && <FolderButton off={off} choose={(files) => choose(files, true)} />}
       {/* No `accept`: a phone may grey out FIT files with it, so the name is checked instead */}
       <input
         ref={input}
@@ -152,7 +155,7 @@ function Choose({ compact, choose }: { compact: boolean; choose: (files: File[])
 }
 
 /** Reads out what has changed, once. The first list is not news. */
-function Announcer({ ready, rows, result }: { ready: boolean; rows: Row[]; result: string }) {
+function Announcer({ ready, rows, result, quiet }: { ready: boolean; rows: Row[]; result: string; quiet: boolean }) {
   const known = useRef<Map<string, string> | null>(null);
   const [news, setNews] = useState("");
   useEffect(() => {
@@ -163,12 +166,13 @@ function Announcer({ ready, rows, result }: { ready: boolean; rows: Row[]; resul
     if (result) now.set("result", result);
     const before = known.current;
     known.current = now;
-    if (!before) return;
+    // Hundreds of files of an export would be read out one after the other
+    if (!before || quiet) return;
     const changed = [...now].filter(([key, text]) => before.get(key) !== text);
     if (changed.length) setNews(changed.map(([, text]) => text).join(". "));
     // Emptied while a file is tried again, so that the same answer is read a second time
     else if ([...before.keys()].some((key) => !now.has(key))) setNews("");
-  }, [ready, rows, result]);
+  }, [ready, rows, result, quiet]);
   return (
     <output data-news className="sr-only">
       {news}
@@ -197,13 +201,22 @@ export function ImportPage() {
   const sending = useSending();
   const [notice, setNotice] = useState("");
   const strava = useQuery(stravaQuery);
+  const bulk = useBulk();
   const data: (Imports & { asked: number }) | undefined = list.data;
   const items = me && sending.owner === me.id ? sending.items : [];
+  const bulkOn = data?.bulk ?? false;
+  // While an export is sent, no file is sent on its own: the two never send at once
+  const running = bulk.phase === "running";
   const user = me?.id;
+  const shared = useShared(user);
 
   useEffect(() => {
     if (user !== undefined) recall(user);
   }, [user]);
+  // What somebody else chose is not shown
+  useEffect(() => {
+    if (user !== undefined && bulk.owner !== null && bulk.owner !== user) dropBulk();
+  }, [user, bulk.owner]);
 
   // Files may still be in work from before a reload, or from another device
   useEffect(() => {
@@ -232,7 +245,9 @@ export function ImportPage() {
     if (item.step === "sending") return { ...row, state: "sending", text: t("import.sending") };
     if (item.step === "held") return { ...row, state: "held", text: limitText(sending.until, me!.time_zone) };
     if (item.step === "problem") {
-      return { ...row, state: "problem", text: t(PROBLEMS[item.problem!]), action: item.file ? again(item) : forgetIt };
+      const found: Row = { ...row, state: "problem", text: t(PROBLEMS[item.problem!]) };
+      if (!item.file) return { ...found, action: forgetIt };
+      return running ? found : { ...found, action: again(item) };
     }
     const { id, day_id: dayId, result } = item.sent!;
     // The server had the day before
@@ -243,7 +258,9 @@ export function ImportPage() {
       return { ...row, state: "pending", text: t("import.pending") };
     }
     const found = { ...row, ...listed(file, item.sentAt!) };
-    if (file.state === "failed" && (file.reason === "failed" || file.reason === "busy")) return { ...found, action: again(item) };
+    if (file.state === "failed" && (file.reason === "failed" || file.reason === "busy")) {
+      return running ? found : { ...found, action: again(item) };
+    }
     if (file.state === "failed") return { ...found, action: removal(drop(file.id)) };
     return file.state === "pending" ? { ...found, action: cancel(drop(file.id)) } : found;
   };
@@ -275,12 +292,48 @@ export function ImportPage() {
   const result = !inWork && newest ? tn("import.added", added.size, { count: formatNumber(added.size) }) : "";
 
   const unsent = items.filter((item) => item.step === "held" || (item.problem === "offline" && item.file)).length;
-  const rest = unsent > 1 || items.some((item) => item.step === "held");
+  const rest = !running && (unsent > 1 || items.some((item) => item.step === "held"));
 
   // A day this file has made: neither one the server had before nor another file's
   const made = new Map(mine.flatMap(({ item, row }) => (row?.state === "done" ? [[item.key, row.dayId!] as const] : [])));
   useFirstDay(user, made);
   useHelpLink(!!me && !list.isPending && !strava.isPending);
+
+  const singles = items.some((item) => item.step === "waiting" || item.step === "sending");
+  // What waits on the server beyond the files sent one by one here
+  const queued = bulkOn ? data!.pending - mine.filter(({ row }) => row?.state === "pending").length : 0;
+  /** `settled`: the files were shared by another app, and this tells that one is done with (shared.ts). */
+  const choose = (files: File[], folder = false, settled?: (file: File) => void) => {
+    setNotice("");
+    // Shared together with other files, a ZIP is refused like any file and the others are sent
+    const zip = files.some((file) => /\.zip$/i.test(file.name)) && (!settled || files.length === 1);
+    const many = folder || files.length > MAX_FILES || zip;
+    const oneByOne = () => chosen(me!.id, add(files, me!.id, queryClient, settled));
+    const whole = () => {
+      // The export is read from here on, not from what waits on the device
+      if (settled) files.forEach(settled);
+      void pick(files, folder, me!.id);
+    };
+    // While an export is sent, a choice can only be its files anew
+    if (bulkOn && (running || many)) return whole();
+    // Whether an export can be taken is said with the list, which may still be on its way
+    if (!data && many) {
+      return void queryClient.ensureQueryData(importsQuery).then(({ bulk: on }) => (on ? whole() : oneByOne()), oneByOne);
+    }
+    if (!running) oneByOne();
+  };
+  const dropWaiting = async () => {
+    if (!window.confirm(t("bulk.cancelAsk"))) return;
+    setNotice("");
+    try {
+      const count = await cancelWaiting();
+      setNotice(tn("bulk.cancelled", count));
+      toFiles();
+    } catch {
+      setNotice(t("bulk.cancelFailed"));
+    }
+    void queryClient.invalidateQueries({ queryKey: importsQuery.queryKey });
+  };
 
   if (!me) return null;
   return (
@@ -289,13 +342,25 @@ export function ImportPage() {
         {t("more.import")}
       </Heading>
       <p className="text-sm text-text-muted">{t("import.intro")}</p>
-      <Choose
-        compact={rows.length > 0}
-        choose={(files) => {
-          setNotice("");
-          chosen(me.id, add(files, me.id, queryClient));
+      {/* What was just shared is asked about first; the chooser and an export under way follow */}
+      <SharedFiles
+        files={shared.files}
+        name={me.display_name}
+        off={running}
+        take={() => {
+          end();
+          choose(shared.files.map(({ file }) => file), false, shared.take());
+          toFiles();
+        }}
+        refuse={() => {
+          shared.refuse();
+          toFiles();
         }}
       />
+      <Choose compact={rows.length > 0 || bulk.phase !== "idle" || shared.files.length > 0} bulk={bulkOn} off={running} choose={choose} />
+      {(bulkOn || bulk.phase !== "idle") && bulk.owner === me.id && (
+        <ExportCard busy={singles} timeZone={me.time_zone} choose={choose} />
+      )}
       {sending.leftOut > 0 && items.length > 0 && (
         <output className="block pt-2 text-sm font-semibold text-warning-text">{tn("import.leftOut", sending.leftOut)}</output>
       )}
@@ -333,6 +398,23 @@ export function ImportPage() {
           <h2 id={FILES} tabIndex={-1} className="pt-5 pb-2 font-semibold text-text-secondary outline-hidden">
             {t("import.files")}
           </h2>
+          {bulkOn && (queued > 0 || bulk.phase === "result") && (
+            <div className="pb-3">
+              <p className="text-sm text-text-secondary">
+                {t("bulk.counted", {
+                  pending: formatNumber(data!.pending),
+                  done: formatNumber(data!.done),
+                  attached: formatNumber(data!.attached),
+                  failed: formatNumber(data!.failed),
+                })}
+              </p>
+              {queued > 0 && !running && (
+                <button type="button" className={link} onClick={() => void dropWaiting()}>
+                  {t("bulk.cancel")}
+                </button>
+              )}
+            </div>
+          )}
           {rest && (
             <div className="pb-3">
             <div data-rest className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-strong bg-bg-card px-4 py-3">
@@ -354,9 +436,15 @@ export function ImportPage() {
         </>
       )}
       {!data && (list.isError ? <Failed error={list.error} retry={() => void list.refetch()} /> : <Loading />)}
-      <Announcer ready={list.data !== undefined || list.isError} rows={rows} result={result} />
+      <Announcer
+        ready={list.data !== undefined || list.isError}
+        rows={rows}
+        result={result}
+        quiet={running || queued > 0}
+      />
       <StravaCard />
       <WatchHelp />
+      {bulkOn && <ExportHelp />}
     </Page>
   );
 }

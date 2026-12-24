@@ -5,16 +5,17 @@ Storing and removing are ``activities.ingest``'s, the same calls as the current 
 
 import logging
 from datetime import date, datetime, timedelta
-from typing import Literal
+from typing import Literal, Optional
 
 from django.conf import settings
 from django.db.models import Case, Count, F, IntegerField, Q, Value, When
 from django.http import Http404
 from django.utils import timezone
-from ninja import File, Schema, Status
+from ninja import Field, File, Form, Schema, Status
 from ninja.files import UploadedFile as SentFile
 
-from activities.ingest import bulk, files, fit, uploads
+from activities.ingest import bulk as bulk_import
+from activities.ingest import files, fit, uploads
 from activities.models import UploadedFile
 from activities.utils.seasons import local_date
 from core.ratelimit import hit, refund
@@ -62,10 +63,23 @@ Stored = UploadedFile.Status
 
 
 class SentOut(Schema):
-    result: Literal["queued", "duplicate", "rejected"]
+    result: Literal["queued", "duplicate", "rejected", "deleted", "busy"]
     reason: Reason | None
     id: int | None
     day_id: int | None
+
+
+class KnownIn(Schema):
+    strava_activities: list[str] = Field(..., max_length=bulk_import.MAX_KNOWN_IDS)
+
+
+class KnownOut(Schema):
+    imported: list[str]
+    deleted: list[str]
+
+
+class CancelOut(Schema):
+    cancelled: int
 
 
 class ImportDay(Schema):
@@ -100,15 +114,44 @@ def _limit(action, user):
     return found
 
 
-@router.post("/imports/files", response=SentOut)
-def send_file(request, file: SentFile = File(...)):
-    """Store one file and queue its import. A request is limited to 2.5 MiB: send a large file gzipped."""
-    _limit("file_import_request", request.user)
-    if not file.name.lower().endswith(bulk.FILE_EXTENSIONS):
-        raise ApiError(422, "wrong_type")
-    allowance = _limit("file_upload", request.user)
+def _bulk_only():
+    """404 while the bulk import is off."""
+    if not settings.BULK_IMPORT_ENABLED:
+        raise Http404
+
+
+def _details(strava_activity, title, sport_type):
     try:
-        result = uploads.store_upload(request.user, file.name, file.read())
+        strava_id = bulk_import.parse_strava_id(strava_activity) if strava_activity else None
+        return uploads.BulkDetails(strava_id=strava_id, title=title or "", sport_type=sport_type or "")
+    except ValueError:
+        raise ApiError(422, "validation_error")
+
+
+@router.post("/imports/files", response=SentOut)
+def send_file(
+    request,
+    file: SentFile = File(...),
+    bulk: bool = Form(False),
+    strava_activity: Optional[str] = Form(None),
+    title: Optional[str] = Form(None),
+    sport_type: Optional[str] = Form(None),
+):
+    """Store one file and queue its import. A request is limited to 2.5 MiB: send a large file gzipped.
+
+    ``bulk``: the file waits for its turn, with what the export says about it. Only while the bulk import is on.
+    """
+    if bulk:
+        _bulk_only()
+    elif (strava_activity, title, sport_type) != (None, None, None):
+        raise ApiError(422, "validation_error")
+    _limit("file_import_request", request.user)
+    if not file.name.lower().endswith(bulk_import.FILE_EXTENSIONS):
+        raise ApiError(422, "wrong_type")
+    details = _details(strava_activity, title, sport_type) if bulk else None
+    allowance = _limit("file_import" if bulk else "file_upload", request.user)
+    try:
+        result = uploads.store_upload(request.user, file.name, file.read(), bulk=details)
     except Exception as exc:
         refund(allowance)
         # Type only: exception texts can carry data from the upload
@@ -123,6 +166,27 @@ def send_file(request, file: SentFile = File(...)):
         "id": result.upload.pk if result.upload else None,
         "day_id": result.activity.pk if result.activity else None,
     }
+
+
+# Both before the path with an id, which would take their names for one
+@router.post("/imports/known", response=KnownOut)
+def known_activities(request, payload: KnownIn):
+    """Which of these Strava activities are already imported, and which the user deleted."""
+    _bulk_only()
+    _limit("file_import_request", request.user)
+    try:
+        strava_ids = [bulk_import.parse_strava_id(value) for value in payload.strava_activities]
+    except ValueError:
+        raise ApiError(422, "validation_error")
+    imported, deleted = bulk_import.known_ids(request.user, strava_ids)
+    return {"imported": imported, "deleted": deleted}
+
+
+@router.post("/imports/cancel", response=CancelOut)
+def cancel_imports(request):
+    """Drop the bulk files that still wait for their import. Days stay."""
+    _bulk_only()
+    return {"cancelled": bulk_import.cancel_waiting(request.user)}
 
 
 @router.get("/imports", response=ImportsOut)
@@ -193,9 +257,9 @@ def imports(request):
 @router.delete("/imports/{upload_id}", response={204: None, 409: ErrorOut})
 def remove_file(request, upload_id: int):
     """Remove an uploaded file, never a day. 409 ``busy`` while it is imported, ``is_day`` if a day was made from it."""
-    result = bulk.remove_upload(request.user, upload_id)
+    result = bulk_import.remove_upload(request.user, upload_id)
     if result is None:
         raise Http404
-    if result != bulk.REMOVED:
+    if result != bulk_import.REMOVED:
         raise ApiError(409, result)
     return Status(204, None)

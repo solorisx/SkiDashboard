@@ -99,7 +99,7 @@ class DeleteTests(TestCase):
 
     def test_delete_takes_the_user_lock(self):
         activity = make_activity(self.user, strava_id=42)
-        with mock.patch("activities.views.activity.lock_user_imports", wraps=lock_user_imports) as lock:
+        with mock.patch("activities.delete_day.lock_user_imports", wraps=lock_user_imports) as lock:
             self.delete(activity)
         lock.assert_called_once_with(self.user.id)
 

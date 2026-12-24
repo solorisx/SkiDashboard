@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
-import { Link } from "react-router";
+import { Fragment, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 
 import { type DayRow, daysQuery, seasonQuery } from "../api/days";
+import { meQuery } from "../api/me";
 import { action, Failed, Heading, Loading, Page } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
@@ -89,9 +90,69 @@ export function DayList({ query }: { query: DayListQuery }) {
   );
 }
 
+/** Also the current app's key (core/templates/includes/read_again.html): closed in one, closed in both. */
+const READ_AGAIN = "slopelog-read-again";
+
+function closedBefore() {
+  try {
+    return localStorage.getItem(READ_AGAIN) === "closed";
+  } catch {
+    return false;
+  }
+}
+
+/** Older days were read again, and figures and badges may differ. */
+function ReadAgain() {
+  const [closed, setClosed] = useState(closedBefore);
+  if (closed) return null;
+  const close = () => {
+    try {
+      localStorage.setItem(READ_AGAIN, "closed");
+    } catch {
+      // Without storage it shows again next time
+    }
+    document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
+    setClosed(true);
+  };
+  return (
+    <div data-read-again className="mb-3 flex items-start gap-1 rounded-xl border border-border-strong bg-bg-card pl-4">
+      <p className="min-w-0 flex-1 py-3 text-sm">{t("days.readAgain")}</p>
+      <button
+        type="button"
+        aria-label={t("days.readAgain.close")}
+        onClick={close}
+        className="flex size-11 shrink-0 items-center justify-center rounded-lg text-text-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 const welcome = (screen: typeof import("./Welcome")) => <screen.Welcome />;
 
 const hasDays = (data: DayListQuery["data"]) => data?.pages.some((page) => page.items.length);
+
+/** Said once after a day was deleted, which leads here. */
+function Deleted({ className }: { className: string }) {
+  const state = useLocation().state as { deleted?: boolean } | null;
+  const navigate = useNavigate();
+  const [deleted] = useState(!!state?.deleted);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    // Not again on Back or a reload
+    if (state?.deleted) void navigate(".", { replace: true, state: null });
+  }, [state, navigate]);
+  useEffect(() => {
+    // Set after the region is there, so that it is announced
+    const timer = deleted ? setTimeout(() => setSaid(t("day.deleted"))) : undefined;
+    return () => clearTimeout(timer);
+  }, [deleted]);
+  if (!deleted) return null;
+  return <output className={said ? `block font-semibold ${className}` : "sr-only"}>{said}</output>;
+}
 
 export function DaysPage() {
   // "No days" is only believed once asked for here: an import may have changed it since the list was last shown
@@ -99,6 +160,8 @@ export function DaysPage() {
   const none = !!query.data && !hasDays(query.data);
   // Asked here, so that it goes out with the list
   const season = useQuery(seasonQuery);
+  // An answer kept from before the field has none
+  const readAgain = useQuery(meQuery).data?.read_again === true;
   // Once shown, the welcome stays when a later request fails
   const [welcomed, setWelcomed] = useState(false);
   if (none && query.isFetchedAfterMount && !query.isError && !welcomed) setWelcomed(true);
@@ -111,13 +174,20 @@ export function DaysPage() {
     );
   }
   if (none) {
-    return <OnDemand part="welcome" title={t("app.name")} show={welcome} />;
+    return (
+      <>
+        <Deleted className="px-4 pt-3" />
+        <OnDemand part="welcome" title={t("app.name")} show={welcome} />
+      </>
+    );
   }
   return (
     <Page>
+      <Deleted className="pb-2" />
       <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
         {t("days.title")}
       </Heading>
+      {readAgain && <ReadAgain />}
       <SeasonCard query={season} />
       <InstallCard />
       <DayList query={query} />
