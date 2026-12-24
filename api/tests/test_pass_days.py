@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.models import Activity
 from cost.models import SeasonPass
+from osm import history
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import make_activity
@@ -389,6 +390,7 @@ class Queries(PassDays):
         first = self.activity(area, 1, month=2, year=2025)
         self.activity(other, 1, month=2, year=2025)
         urls = (f"/api/v1/passes/{season_pass.pk}", "/api/v1/ticket-days", f"/api/v1/days/{first.pk}")
+        history.cutoff()  # read once, then cached: as in every request but the first after an import
         counts = [self.count(url) for url in urls]
         for number in range(99):
             month, day = divmod(number, 27)
@@ -403,6 +405,7 @@ class Queries(PassDays):
         activity = self.activity(area, 10)
         ride(self.user, area, [], at(2026, 1, 11))
         url = f"/api/v1/days/{activity.pk}"
+        history.cutoff()  # read once, then cached: as in every request but the first after an import
         without = self.count(url)
         self.season_pass(area)
         self.assertGreater(self.count(url), without)

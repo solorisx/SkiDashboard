@@ -13,6 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from activities.models import LiftRide, PisteRide
 from core.models import UserProfile
 from cost.models import SeasonPass
+from osm import history
 from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Station, Way, WayNode
 
 from .support import NOON, make_activity, make_lap
@@ -839,6 +840,7 @@ class QueryCounts(AreasTestCase):
 
     def test_independent_of_the_number_of_areas_and_rides(self):
         area = self.add_area(1)
+        history.cutoff()  # read once, then cached: as in every request but the first after an import
         one = self.all_counts(area)
         for _ in range(4):
             self.add_area(1)

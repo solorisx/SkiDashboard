@@ -162,10 +162,17 @@ class _Rows:
 
 def _piste_rides(scope, piste_id):
     """The user's counted rides on any way of the whole piste that the way ``piste_id`` is part of."""
-    ways = days._whole_pistes([piste_id])
+    # The whole piste as the day's page joins it: a gone way is a part only if the user rode it
+    cutoff = days.cutoff_of(scope)
+    seeds = {piste_id}
+    if cutoff:
+        gone = scope.mine(PisteRide).filter(piste__verified_on__lt=cutoff)
+        seeds.update(gone.values_list("piste", flat=True).distinct())
+    whole = days._whole_pistes(seeds, cutoff)
+    ways = [way for way, piste in whole.items() if piste == whole.get(piste_id)]
     return (
         scope.mine(PisteRide)
-        .filter(piste__in=list(ways), piste__piste_type="downhill", piste__length__gt=days.MIN_COUNTED_PISTE_M)
+        .filter(piste__in=ways, piste__piste_type="downhill", piste__length__gt=days.MIN_COUNTED_PISTE_M)
         .exclude(piste__piste_difficulty="freeride")
         .exclude(piste__piste_grooming="backcountry")
     )

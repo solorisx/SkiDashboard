@@ -1,12 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { navigation } from "../api/client";
+import { navigation, session } from "../api/client";
 import { t } from "../messages";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
+import { navigation as page } from "./worker";
 
 vi.mock("../days/DayMap", () => ({ DayMap: () => null }));
 
@@ -39,7 +40,10 @@ const day = {
   uncovered_start: null,
 };
 
-function show(status: number, body: unknown, path = "/") {
+let client = createQueryClient();
+
+/** From now on this is what /me says. */
+function answerMe(body: unknown, status = 200) {
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname } = new URL(request.url);
     if (pathname === "/api/v1/days") return Response.json({ items: [row], count: 1 });
@@ -47,8 +51,13 @@ function show(status: number, body: unknown, path = "/") {
     if (pathname === "/api/v1/areas") return Response.json([]);
     return Response.json(body, { status });
   });
+}
+
+function show(status: number, body: unknown, path = "/") {
+  answerMe(body, status);
+  client = createQueryClient();
   render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
     </QueryClientProvider>,
   );
@@ -143,4 +152,88 @@ test("keeps the theme for the worker's built-in page", async () => {
   show(200, me);
   await screen.findByRole("heading", { name: t("days.title") });
   expect(localStorage.getItem("slopelog-theme")).toBe("dark");
+});
+
+/** Started again; the note of the files that weren't sent is kept for the next sign-in, or not. */
+const restarted = (note: boolean) => [1, 1, false, note ? "1" : null];
+const visible = () => document.documentElement.style.visibility !== "hidden";
+
+describe("the page starts again, with nothing on it", () => {
+  let reload: ReturnType<typeof vi.fn<() => void>>;
+  let ended: ReturnType<typeof vi.fn<() => void>>;
+
+  beforeEach(async () => {
+    reload = vi.spyOn(page, "reload").mockImplementation(() => {}) as typeof reload;
+    ended = vi.spyOn(session, "ended").mockImplementation(() => sessionStorage.setItem("import-unsent:1", "1")) as typeof ended;
+    show(200, me);
+    await screen.findByRole("heading", { name: t("days.title") });
+  });
+  afterEach(() => {
+    document.documentElement.style.visibility = "";
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  const state = () => [reload.mock.calls.length, ended.mock.calls.length, visible(), sessionStorage.getItem("import-unsent:1")];
+  const AS_BEFORE = [0, 0, true, null];
+
+  test("when the server had everything deleted", () => {
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(state()).toEqual(restarted(false));
+  });
+
+  test.each([null, "2"])("when another tab changed the owner to %s", (owner) => {
+    if (owner) localStorage.setItem("slopelog-owner", owner);
+    else localStorage.removeItem("slopelog-owner");
+    window.dispatchEvent(new StorageEvent("storage", { key: "slopelog-owner", newValue: owner }));
+    expect(state()).toEqual(restarted(true));
+  });
+
+  test("but not for other keys, nor when it is the same user", () => {
+    window.dispatchEvent(new StorageEvent("storage", { key: "sidebarCollapsed", newValue: "1" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "slopelog-owner", newValue: "1" }));
+    expect(state()).toEqual(AS_BEFORE);
+  });
+
+  test("when the browser brings back the page as it was, hidden since it was left", () => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(visible()).toBe(false);
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(state()).toEqual(restarted(true));
+  });
+
+  test("without the note when the user signed out before the browser brought it back", () => {
+    localStorage.clear();
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(state()).toEqual(restarted(false));
+  });
+
+  test("when /me names somebody else than the one whose days are shown", async () => {
+    await act(() => client.refetchQueries({ queryKey: ["me"] }));
+    expect(state()).toEqual(AS_BEFORE);
+    answerMe({ ...me, id: 2 });
+    void client.refetchQueries({ queryKey: ["me"] });
+    await vi.waitFor(() => expect(state()).toEqual(restarted(false)));
+  });
+
+  test("but not when everything loaded has been forgotten with the user", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal("fetch", async () => {
+      await held;
+      return Response.json({ ...me, id: 2 });
+    });
+    void client.resetQueries();
+    await screen.findByText(t("app.loading"));
+    answerMe({ ...me, id: 2 });
+    release();
+    await screen.findByRole("heading", { name: t("days.title") });
+    expect(state()).toEqual(AS_BEFORE);
+  });
+
+  test("but not at its first start", () => {
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    expect(state()).toEqual(AS_BEFORE);
+  });
 });

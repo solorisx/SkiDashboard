@@ -91,7 +91,7 @@ class MapTilePageTests(TestCase):
         MAP_TILE_ATTRIBUTION="<b>a&b</b>",
     )
     def test_key_only_in_json_script_and_escaped(self):
-        response = self.client.get(reverse("account_login"))
+        response = self.client.get(reverse("terms_of_service"))
         html = response.content.decode()
         self.assertEqual(html.count("k-secret-test"), 1)
         start = html.index('id="map-tile-config"')

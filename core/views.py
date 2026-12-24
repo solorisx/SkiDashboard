@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.db import OperationalError, connection
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
+from osm import history
 from osm.area_map import covered
 from osm.models import LiftFilterConfig
 
@@ -32,6 +33,7 @@ from django.urls import reverse
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
+from allauth.account.views import LogoutView
 from allauth.socialaccount.models import SocialAccount, SocialToken
 
 from . import profile_settings
@@ -80,7 +82,7 @@ LIFTS_PER_AREA_SQL = """
         JOIN osm_node node ON node.id = station.node_id
         JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
         JOIN osm_aerialway lift ON lift.id = link.aerialway_id
-        WHERE NOT (lift.aerialway = ANY(%s))
+        WHERE NOT (lift.aerialway = ANY(%s)) AND (lift.verified_on < %s::timestamptz) IS NOT TRUE
     )
     SELECT area.id, COUNT(DISTINCT lift_station.lift_id)
     FROM lift_station
@@ -94,7 +96,7 @@ def _covered_areas():
     areas = cache.get(COVERED_AREAS_CACHE_KEY)
     if areas is None:
         with connection.cursor() as cursor:
-            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types())])
+            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types()), history.cutoff()])
             lift_counts = dict(cursor.fetchall())
         areas = [
             {**area, "lift_count": lift_counts.get(area["id"], 0)}
@@ -137,6 +139,19 @@ def initialize_ski_area_networks(request):
     return HttpResponse("Ski area networks initialized.")
 
 
+def clear_device(response):
+    """Tell the browser to delete what the site has stored on the device: only for an answer that ended the session."""
+    response["Clear-Site-Data"] = '"storage"'
+    return response
+
+
+class SignOutView(LogoutView):
+    def post(self, *args, **kwargs):
+        signed_in = self.request.user.is_authenticated
+        response = super().post(*args, **kwargs)
+        return clear_device(response) if signed_in and not self.request.user.is_authenticated else response
+
+
 class UserDeleteView(LoginRequiredMixin, View):
     """
     Deletes the currently signed-in user and all associated data.
@@ -173,7 +188,7 @@ class UserDeleteView(LoginRequiredMixin, View):
             except Exception as exc:
                 logger.warning("Clean-up of user %s not queued: %s", user_id, type(exc).__name__)
         messages.success(request, "Account successfully deleted")
-        return redirect(reverse("home"))
+        return clear_device(redirect(reverse("home")))
 
 
 @login_required
