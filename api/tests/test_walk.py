@@ -3,7 +3,9 @@
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
+from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core.cache import cache
@@ -15,6 +17,7 @@ from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, Pis
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
+from core.models import UserProfile
 from cost.models import TicketPrice
 from osm.models import Aerialway, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
@@ -279,6 +282,31 @@ def on_network(owner, shared):
     return {}
 
 
+def link_strava(owner):
+    """A linked Strava account that has synced once. The account is no model of ``OWNERS``, so a day goes with it."""
+    SocialAccount.objects.get_or_create(user=owner, provider="strava", defaults={"uid": f"walk-{owner.pk}"})
+    UserProfile.objects.update_or_create(user=owner, defaults={"last_strava_sync": NOON})
+
+
+def with_strava(owner, shared):
+    make_activity(owner)
+    link_strava(owner)
+    return {}
+
+
+def none_linked():
+    """Some tests walk the same users twice: the link of the last time is dropped, so that A's answer changes."""
+    SocialAccount.objects.all().delete()
+    return {}
+
+
+def all_linked():
+    """For a write: the caller needs a link too, and a write gets no rows of its own from ``make``."""
+    for user in User.objects.all():
+        link_strava(user)
+    return {}
+
+
 ASSET = "walk.js"
 
 
@@ -346,6 +374,8 @@ CASES = {
     ("GET", "/api/v1/imports"): Case(make=with_upload),
     ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
     ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
+    ("GET", "/api/v1/strava"): Case(make=with_strava, shared_setup=none_linked),
+    ("POST", "/api/v1/strava/sync"): Case(make=with_strava, shared_setup=all_linked),
     ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,
@@ -361,6 +391,10 @@ NO_USER_DATA = frozenset({("GET", "/api/v1/me")})
 
 class RealApiWalk(TestCase):
     def setUp(self):
+        # Nothing is queued, so nothing ever calls Strava
+        queue = patch("activities.strava_link.sync_user_activities_task.delay")
+        queue.start()
+        self.addCleanup(queue.stop)
         # A client build with the one asset that the error report names
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
