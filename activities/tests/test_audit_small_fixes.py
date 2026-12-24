@@ -1,6 +1,8 @@
 """Navigation, labels and status codes."""
 
+import re
 from datetime import timedelta
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
@@ -10,9 +12,10 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.template.loader import render_to_string
-from django.test import SimpleTestCase, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 from activities.models import Activity
 from activities.tasks import recalculate_completeness_task
@@ -164,9 +167,11 @@ class ThemeToggleScriptTests(SimpleTestCase):
 class WelcomeEmailTests(SimpleTestCase):
     ADDRESS = "skier@example.com"
 
-    def render(self, **fields):
+    CONTACT = "contact@slopelog.com"
+
+    def render(self, request=None, **fields):
         user = User(email=self.ADDRESS, **fields)
-        context = {"user": user, "request": None, "current_site": {"domain": "example.com"}}
+        context = {"user": user, "request": request, "current_site": {"domain": "example.com"}}
         return [render_to_string(f"account/email/welcome_message.{ext}", context) for ext in ("html", "txt")]
 
     def test_greeting(self):
@@ -186,6 +191,55 @@ class WelcomeEmailTests(SimpleTestCase):
                 else:
                     self.assertIn("Hi there!", html)
                     self.assertIn("Hi there!", text)
+
+    def test_the_links_go_to_the_upload_and_strava_pages(self):
+        cases = [
+            (None, "http"),
+            (RequestFactory().get("/"), "http"),
+            (RequestFactory().get("/", secure=True), "https"),
+        ]
+        for request, scheme in cases:
+            with self.subTest(scheme=scheme, request=request):
+                html, text = self.render(request=request, username="rob")
+                upload = f"{scheme}://example.com{reverse('activity_upload')}"
+                strava = f"{scheme}://example.com{reverse('strava-connection')}"
+                links = {label: href for href, label in re.findall(r'<a href="([^"]*)"[^>]*>([^<]*)</a>', html)}
+                self.assertEqual(
+                    links,
+                    {"Import a ski day": upload, "Connect Strava": strava, self.CONTACT: f"mailto:{self.CONTACT}"},
+                )
+                self.assertIn(f"Import a ski day:\n{upload}\n", text)
+                self.assertIn(f"Connect Strava:\n{strava}\n", text)
+                self.assertEqual(re.findall(r"https?://\S+", text), [upload, strava])
+
+    def test_both_versions_hold_the_same_facts(self):
+        html, text = self.render(username="rob")
+        words = " ".join(unescape(strip_tags(html)).split())
+        for fact in (
+            "Your account is ready. One ski day is enough to see what Slopelog does with it.",
+            "Upload a recording: a GPX or FIT file from your watch or app.",
+            "Or connect Strava, and new days arrive by themselves.",
+            "the lifts and pistes you rode, by name",
+            "what is left to ride in each area",
+            "what your season pass has saved you",
+            f"Something wrong or missing? Write to {self.CONTACT}. A person reads it.",
+            "example.com",
+            "You get this mail because this address was confirmed for a Slopelog account.",
+        ):
+            with self.subTest(fact=fact):
+                self.assertIn(fact, words)
+                self.assertIn(fact, text)
+
+    def test_nothing_is_loaded_from_elsewhere(self):
+        html, _ = self.render(username="rob")
+        tags = {tag for tag, _ in Elements(html).elements}
+        self.assertFalse(tags & {"img", "script", "link", "style", "iframe"})
+        self.assertNotIn("url(", html)
+
+    def test_html_in_a_name_is_escaped(self):
+        html, _ = self.render(first_name="<b>Robin</b>")
+        self.assertIn("Hi <strong>&lt;b&gt;Robin&lt;/b&gt;</strong>!", html)
+        self.assertNotIn("<b>", html)
 
 
 class ActivityDeleteTests(TestCase):
