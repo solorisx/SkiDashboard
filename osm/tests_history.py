@@ -519,3 +519,96 @@ class DateUndatedOnEmptyDatabaseTests(TestCase):
         date_undated(apps, None)
 
         self.assertFalse(Aerialway.objects.exists() or Piste.objects.exists())
+
+
+LIFT_OUT_OF_USE = ("abandoned", "disused", "proposed", "construction", "removed")
+PISTE_OUT_OF_USE = (
+    *({key: "yes"} for key in LIFT_OUT_OF_USE),
+    *({key: "yes"} for key in ("piste:abandoned", "piste:disused", "piste:proposed")),
+    *({"piste:status": status} for status in ("abandoned", "disused", "proposed", "planned")),
+)
+
+
+class OutOfUseTests(HistoryTestCase):
+    """Ways that OSM keeps but marks as no longer, or not yet, in use."""
+
+    def stored(self):
+        lift, piste = Aerialway.objects.get(way__osm_id=103), Piste.objects.get(way__osm_id=204)
+        return (
+            (lift.pk, lift.name, lift.aerialway, lift.modified_on, sorted(lift.station_nodes.values_list("pk"))),
+            (piste.pk, piste.name, piste.piste_type, piste.modified_on),
+        )
+
+    def import_marked(self, lift_tags, piste_tags):
+        import_file(ways(w103={**CHAIR, "name": "New", **lift_tags}, w204={**RUN, "name": "New", **piste_tags}))
+        topology.bump()
+
+    def test_every_tag(self):
+        for index, piste_tags in enumerate(PISTE_OUT_OF_USE):
+            key = LIFT_OUT_OF_USE[index % len(LIFT_OUT_OF_USE)]
+            with self.subTest(piste=piste_tags, lift=key):
+                import_file(ways())
+                age()
+                before, dated = self.stored(), dates()
+
+                self.import_marked({key: "yes"}, piste_tags)
+
+                self.assertEqual((gone(Aerialway), gone(Piste)), ({103}, {204}))
+                self.assertEqual(self.stored(), before)
+                self.assertEqual(
+                    (dates()["Aerialway"][103], dates()["Piste"][204]), (dated["Aerialway"][103], dated["Piste"][204])
+                )
+
+    def test_other_values_and_tags_leave_them_living(self):
+        for lift_tags, piste_tags in (
+            ({"disused": "no"}, {"disused": "no"}),
+            ({"abandoned": "1990"}, {"piste:status": "closed"}),
+            ({"piste:disused": "yes"}, {"piste:disused": "no"}),
+            ({"piste:status": "abandoned"}, {"piste:status": "open"}),
+        ):
+            with self.subTest(lift=lift_tags, piste=piste_tags):
+                self.import_marked(lift_tags, piste_tags)
+
+                self.assertEqual((gone(Aerialway), gone(Piste)), (set(), set()))
+                self.assertEqual(Aerialway.objects.get(way__osm_id=103).name, "New")
+
+    def test_on_a_road_only_the_piste_tags_count_for_a_piste(self):
+        for key in LIFT_OUT_OF_USE:
+            with self.subTest(key=key):
+                self.import_marked({}, {"highway": "track", key: "yes"})
+
+                self.assertEqual(gone(Piste), set())
+
+        age()
+        self.import_marked({}, {"highway": "track", "piste:disused": "yes"})
+
+        self.assertEqual(gone(Piste), {204})
+
+    def test_a_new_way_out_of_use_is_neither_lift_nor_piste(self):
+        new = ways(w300={**CHAIR, "disused": "yes"}, w301={**RUN, "piste:status": "proposed"})
+
+        for _ in range(2):
+            import_file(new)
+
+            self.assertEqual(Way.objects.filter(osm_id__in=[300, 301]).count(), 2)
+            self.assertFalse(Aerialway.objects.filter(way__osm_id__in=[300, 301]).exists())
+            self.assertFalse(Piste.objects.filter(way__osm_id__in=[300, 301]).exists())
+
+    def test_in_use_again(self):
+        before = self.stored()
+        self.import_marked({"disused": "yes"}, {"disused": "yes"})
+
+        import_file(ways())
+        topology.bump()
+
+        self.assertEqual((gone(Aerialway), gone(Piste)), (set(), set()))
+        self.assertEqual((self.stored()[0][0], self.stored()[1][0]), (before[0][0], before[1][0]))
+
+    def test_they_count_as_missing_for_the_refusal(self):
+        marked = {f"w{i}": {**CHAIR, "disused": "yes"} for i in (107, 108, 109)}
+
+        with self.assertLogs("osm.osm_parser", "WARNING") as logs:
+            import_file(ways(**marked))
+
+        self.assertIn("holds 7 of the 10 lifts", logs.output[0])
+        self.assert_unchanged()
