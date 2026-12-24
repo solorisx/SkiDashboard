@@ -33,7 +33,7 @@ const main = () => document.querySelector("main")!.textContent!.replace(/[\u00a0
 
 async function shown(...passes: SeasonPass[]) {
   show(() => Response.json(passes));
-  await vi.waitFor(() => expect(main()).toContain(t("passes.change")));
+  await vi.waitFor(() => expect(main()).toContain(t("pass.add")));
 }
 
 const texts = (selector: string) =>
@@ -63,8 +63,9 @@ test("a paid off pass: when, the bar with its amounts, and the figures", async (
   expect(card()).toContain("18 days · CHF 54.44 a day · CHF 226 saved");
   // The price stands under the bar, not twice
   expect(card().match(/CHF 980/g)).toHaveLength(1);
-  const link = screen.getByRole("link", { name: t("passes.change") });
-  expect(link.getAttribute("href")).toBe("/cost/");
+  const link = screen.getByRole("link", { name: t("pass.add") });
+  expect(link.getAttribute("href")).toBe("/passes/new");
+  expect(document.querySelector("a[href^='/cost']")).toBeNull();
 });
 
 test.each([
@@ -194,7 +195,7 @@ test.each([
   ["Pacific/Auckland", "2026-03-20", 0],
 ])("in %s a paid off pass until %s is current: %i", async (zone, valid_until, cards) => {
   show(() => Response.json([seasonPass({ valid_until })]), zone);
-  await vi.waitFor(() => expect(main()).toContain(t("passes.change")));
+  await vi.waitFor(() => expect(main()).toContain(t("pass.add")));
   expect(document.querySelectorAll("[data-card]")).toHaveLength(cards);
   expect(rows()).toHaveLength(1 - cards);
 });
@@ -214,8 +215,8 @@ test("cards first, then the earlier ones, each in the order of the API; a pass w
 test("without a pass: what the tab shows, and the way to add one as a button", async () => {
   show(() => Response.json([]));
   expect(await screen.findByText(t("passes.empty"))).toBeDefined();
-  const links = screen.getAllByRole("link", { name: t("passes.change") });
-  expect(links.map((link) => link.getAttribute("href"))).toEqual(["/cost/"]);
+  const links = screen.getAllByRole("link", { name: t("pass.add") });
+  expect(links.map((link) => link.getAttribute("href"))).toEqual(["/passes/new"]);
   expect(links[0]!.className).toContain("bg-btn-primary-bg");
 });
 

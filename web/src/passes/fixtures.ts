@@ -9,6 +9,8 @@ export function seasonPass({ verdict, ...change }: Change = {}): SeasonPass {
   return {
     id: 1,
     name: "Fictive Alps",
+    area_id: 1,
+    network_id: null,
     price: chf("980.00"),
     valid_from: "2025-11-01",
     valid_until: "2026-04-30",

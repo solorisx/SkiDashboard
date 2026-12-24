@@ -9,23 +9,30 @@ from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from typing import Literal
 
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.http import Http404
-from ninja import Schema, Status
+from ninja import Field, Schema, Status
+from pydantic import ConfigDict, model_validator
+from pydantic_core import PydanticCustomError
 
 from activities.models import Activity
 from activities.utils.seasons import _season_start_month_day, _user_timezone, local_date, season_start_datetime
 from core.ratelimit import hit
 from cost.models import SeasonPass
+from cost.passes import add_pass, change_pass, delete_pass
 from cost.ticket_prices import clear_price, set_price
 from cost.verdict import assign, day_ticket, pass_days, pass_verdict, ticket_prices
-from osm.models import SkiArea
+from osm.models import SkiArea, SkiAreaNetwork
 
-from .base import ScopedRouter
+from .base import ScopedRouter, shared_data
 from .errors import ApiError
 from .schemas import MoneyIn, MoneyOut, NamedArea
 
 router = ScopedRouter()
+
+# The dates a pass can have
+FIRST_DATE, LAST_DATE = date(1990, 1, 1), date(2100, 12, 31)
 
 
 class VerdictOut(Schema):
@@ -46,10 +53,42 @@ class VerdictOut(Schema):
 class SeasonPassOut(Schema):
     id: int
     name: str
+    area_id: int | None  # the one ski area the pass is for, or
+    network_id: int | None  # the network
     price: MoneyOut
     valid_from: date
     valid_until: date
     verdict: VerdictOut
+
+
+class PassIn(Schema):
+    """A pass as the user enters it, for one ski area or one network."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    area_id: int | None = None
+    network_id: int | None = None
+    price: MoneyIn
+    valid_from: date = Field(ge=FIRST_DATE, le=LAST_DATE)
+    valid_until: date = Field(ge=FIRST_DATE, le=LAST_DATE)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if (self.area_id is None) == (self.network_id is None):
+            raise PydanticCustomError("one_target", "Choose one ski area or one network")
+        if self.valid_until < self.valid_from:
+            raise PydanticCustomError("end_before_start", "The pass ends before it starts")
+        return self
+
+
+class PassIdOut(Schema):
+    id: int
+
+
+class NetworkOut(Schema):
+    id: int
+    name: str
+    areas: int  # members today or later
 
 
 class DayArea(NamedArea):
@@ -199,6 +238,8 @@ def _row(season_pass, found, ski_days):
     return {
         "id": season_pass.pk,
         "name": _name(season_pass),
+        "area_id": season_pass.skiarea_id,
+        "network_id": season_pass.skiarea_network_id,
         "price": season_pass.price,
         "valid_from": season_pass.valid_from,
         "valid_until": season_pass.valid_until,
@@ -276,14 +317,72 @@ def ticket_days(request, season: str = ""):
     }
 
 
+def _count_write(request):
+    """Every write of a price or a pass counts towards one limit."""
+    allowance = hit("cost_write", request.user)
+    if not allowance.allowed:
+        raise ApiError(429, headers={"Retry-After": str(allowance.retry_after)})
+
+
+def _pass_values(request, body):
+    """The fields to write, after all that can refuse them."""
+    if body.area_id is None:
+        request.scope.get(SkiAreaNetwork, pk=body.network_id)
+    else:
+        request.scope.get(SkiArea, pk=body.area_id)
+    _count_write(request)
+    return {
+        "skiarea_id": body.area_id,
+        "skiarea_network_id": body.network_id,
+        "price": body.price.money(),
+        "valid_from": body.valid_from,
+        "valid_until": body.valid_until,
+    }
+
+
+@router.get("/networks", response=list[NetworkOut])
+@shared_data("the ski area networks")
+def networks(request):
+    """All networks by name, with the number of areas that are members today or later."""
+    current = Q(members__valid_to__isnull=True) | Q(members__valid_to__gte=timezone.localdate())
+    return list(
+        request.scope.shared(SkiAreaNetwork)
+        .annotate(areas=Count("members", filter=current))
+        .order_by("name", "pk")
+        .values("id", "name", "areas")
+    )
+
+
+@router.post("/passes", response={200: PassIdOut, 201: PassIdOut})
+def create_pass(request, body: PassIn):
+    """Add a pass: 201. Where the user has one with this target, dates and price already, its id: 200."""
+    season_pass, created = add_pass(request.user, _pass_values(request, body))
+    return Status(201 if created else 200, {"id": season_pass.pk})
+
+
+@router.put("/passes/{pass_id}", response={204: None})
+def put_pass(request, pass_id: int, body: PassIn):
+    """Replace the user's pass; nothing is recalculated if it is as sent. Another user's id is a 404."""
+    if not change_pass(request.user, pass_id, _pass_values(request, body)):
+        raise Http404
+    return Status(204, None)
+
+
+@router.delete("/passes/{pass_id}", response={204: None})
+def remove_pass(request, pass_id: int):
+    """Delete the user's pass; the ski days stay."""
+    _count_write(request)
+    if not delete_pass(request.user, pass_id):
+        raise Http404
+    return Status(204, None)
+
+
 def _price_season(request, area_id, season):
     """The first and last date of a price to write, after all that can refuse it; counts towards the limit."""
     # The plan limits what is shown, not the user's own prices
     start, end = request.scope.season(season, any_plan=True)
     request.scope.get(SkiArea, pk=area_id)
-    allowance = hit("cost_write", request.user)
-    if not allowance.allowed:
-        raise ApiError(429, headers={"Retry-After": str(allowance.retry_after)})
+    _count_write(request)
     return start.date(), end.date()
 
 

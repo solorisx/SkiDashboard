@@ -68,6 +68,8 @@ class Passes(AreasTestCase):
                     {
                         "id": season_pass.pk,
                         "name": "Fictive Alps",
+                        "area_id": area.pk,
+                        "network_id": None,
                         "price": chf("100.00"),
                         "valid_from": "2025-11-01",
                         "valid_until": "2026-04-30",

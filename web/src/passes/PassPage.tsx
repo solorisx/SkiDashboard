@@ -162,7 +162,12 @@ function Detail({ pass, now }: { pass: PassDetail; now: string }) {
       <Heading title={name(pass)} className="text-2xl leading-tight font-bold">
         {name(pass)}
       </Heading>
-      <p className="text-sm text-text-muted">{[datesOf(pass), t("passes.price", { amount: money(pass.price) })].join(" · ")}</p>
+      <div className="flex flex-wrap items-center gap-x-3">
+        <p className="text-sm text-text-muted">{[datesOf(pass), t("passes.price", { amount: money(pass.price) })].join(" · ")}</p>
+        <Link to={`/passes/${pass.id}/edit`} aria-label={t("pass.changeThis")} className={link}>
+          {t("pass.change")}
+        </Link>
+      </div>
       <section data-card className={card}>
         <Verdict pass={pass} ended={ended} />
         {gap && (

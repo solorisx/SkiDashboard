@@ -265,15 +265,19 @@ export function Note({ children }: { children: ReactNode }) {
   );
 }
 
+const add = (
+  <Link to="/passes/new" className={`${action} py-2`}>
+    {t("pass.add")}
+  </Link>
+);
+
 function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[]; timeZone: string; current: string }) {
   if (!passes.length) {
     return (
       <>
         <Note>
           <p className="pb-3">{t("passes.empty")}</p>
-          <a className={`${action} py-2`} href="/cost/">
-            {t("passes.change")}
-          </a>
+          {add}
         </Note>
         <Without season={thisSeason} />
       </>
@@ -293,10 +297,8 @@ function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[
         </Note>
       )}
       <Without season={thisSeason} />
+      <div className="pt-3">{add}</div>
       {earlier.length > 0 && <Earlier passes={earlier} />}
-      <a className={`${link} mt-4`} href="/cost/">
-        {t("passes.change")}
-      </a>
     </>
   );
 }
