@@ -445,6 +445,30 @@ function Appearance({ stored }: { stored: Settings["theme"] }) {
   );
 }
 
+// The server's own pages: plain links, so the browser loads them
+const PAGES = [
+  ["/accounts/email/", "settings.email"],
+  ["/accounts/password/change/", "settings.password"],
+  ["/accounts/export/", "settings.export"],
+  ["/accounts/delete/", "settings.delete"],
+] as const;
+
+function Account() {
+  return (
+    <Card title={t("settings.account")}>
+      <ul>
+        {PAGES.map(([href, label]) => (
+          <li key={href}>
+            <a className={link} style={href === "/accounts/delete/" ? { color: DANGER } : undefined} href={href}>
+              {t(label)}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function Cards({ settings }: { settings: Settings }) {
   return (
     <>
@@ -459,11 +483,7 @@ function Cards({ settings }: { settings: Settings }) {
       </Card>
       <DeletedDays />
       <StravaRow />
-      <Card title={t("settings.more")}>
-        <a className={link} href="/accounts/profile/">
-          {t("settings.moreLink")}
-        </a>
-      </Card>
+      <Account />
     </>
   );
 }

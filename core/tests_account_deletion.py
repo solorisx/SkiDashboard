@@ -11,8 +11,10 @@ import threading
 import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest import mock
 
+from allauth.account.internal.flows.login import record_authentication
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth.models import User
 from django.contrib.sessions.backends.db import SessionStore
@@ -94,6 +96,16 @@ def blocked_backends():
         return cursor.fetchone()[0]
 
 
+def confirmed(client, ago=0):
+    """As if ``client``'s user had given the password ``ago`` seconds ago, which a deletion asks for."""
+    session = client.session
+    user = User.objects.get(pk=session["_auth_user_id"])
+    request = SimpleNamespace(session=session)
+    with mock.patch("time.time", return_value=time.time() - ago):
+        record_authentication(request, user, method="password", reauthenticated=True)
+    session.save()
+
+
 class AccountTestMixin:
     def start_patch(self, target, **kwargs):
         patcher = mock.patch(target, **kwargs)
@@ -110,6 +122,7 @@ class AccountTestMixin:
     def client_for(self, user):
         client = self.client_class()
         client.force_login(user)
+        confirmed(client)
         return client
 
     def delete_account(self, client):
@@ -517,10 +530,14 @@ class DeletionViewTests(AccountTestMixin, TransactionTestCase):
     def setUp(self):
         self.patch_tasks()
         self.user = seed("skier", 1, 1)
-        self.client.force_login(self.user)
+        self.sign_in()
         environment = mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
         environment.start()
         self.addCleanup(environment.stop)
+
+    def sign_in(self):
+        self.client.force_login(self.user)
+        confirmed(self.client)
 
     def strava_at(self, port):
         def resolve_url(protocol, url):
@@ -582,7 +599,7 @@ class DeletionViewTests(AccountTestMixin, TransactionTestCase):
         ):
             with self.subTest(status=status):
                 self.user = seed(f"revoked{status}", 1, 1)
-                self.client.force_login(self.user)
+                self.sign_in()
                 self.link_strava(self.user, expires_in=expires)
                 bodies = {"/oauth/token": errors_body([{"resource": "RefreshToken"}])}
                 self.stub({path: status}, bodies=bodies)
@@ -591,7 +608,7 @@ class DeletionViewTests(AccountTestMixin, TransactionTestCase):
     def refused(self, name, path, status, body=b"", warned=True):
         """One deletion that Strava refuses at ``path``. Checks the page and the only line that is logged."""
         self.user = seed(name, 1, 1)
-        self.client.force_login(self.user)
+        self.sign_in()
         self.link_strava(self.user, expires_in=timedelta(hours=-1 if path == "/oauth/token" else 1))
         self.clean_up.reset_mock()
         self.stub({path: status}, bodies={path: body})
