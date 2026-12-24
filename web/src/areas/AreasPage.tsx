@@ -8,7 +8,7 @@ import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
 import { SeasonSwitch } from "./SeasonSwitch";
-import { AllRidden, Bar, ridden, share, total, Totals } from "./Totals";
+import { AllRidden, Bar, isVisited, share, total, Totals } from "./Totals";
 
 const byName = (a: Area, b: Area) => a.name.localeCompare(b.name, "en") || a.id - b.id;
 
@@ -74,9 +74,6 @@ function Group({ title, areas, search, unvisited = "" }: { title: string; areas:
     </>
   );
 }
-
-/** A line ridden from a day next door counts as a visit: the area is not one that is still to visit. */
-const isVisited = (area: Area) => area.last_visit !== null || ridden(area) > 0;
 
 /**
  * Visited areas first, then those a pass covers. One group alone has no heading of its own, so its rows say what they

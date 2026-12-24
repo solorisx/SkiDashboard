@@ -4,10 +4,14 @@ import { Link, useLocation } from "react-router";
 import { t } from "../messages";
 import { Mark } from "./Mark";
 
+export const SIGNPOST = "M12 3v2M12 11v2M12 19v2M9 21h6M6 5h11l3 3-3 3H6ZM18 13H7l-3 3 3 3h11Z";
+
 // A screen gets its place here in the change that builds it. `at`: the paths that belong to it
 const PLACES = [
   { to: "/", at: /^\/(days\/\d{1,15}\/?)?$/, label: t("nav.days"), stroke: "stroke-2", icon: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /> },
   { to: "/areas", at: /^\/areas(\/.*)?$/, label: t("nav.areas"), stroke: "stroke-2", icon: <path d="M3 19 9.5 7l4.5 8 2.5-4L21 19Z" /> },
+  // A signpost
+  { to: "/next", at: /^\/next\/?$/, label: t("nav.next"), stroke: "stroke-2", icon: <path d={SIGNPOST} /> },
   // Three dots, as thick as they are wide
   { to: "/more", at: /^\/more\/?$/, label: t("nav.more"), stroke: "stroke-[3.5]", icon: <path d="M5 12h.01M12 12h.01M19 12h.01" /> },
 ];

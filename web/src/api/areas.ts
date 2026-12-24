@@ -7,6 +7,7 @@ export type Area = components["schemas"]["AreaOut"];
 export type Totals = components["schemas"]["TotalsOut"];
 export type AreaMap = components["schemas"]["AreaMapOut"];
 export type Ridden = components["schemas"]["RiddenOut"];
+export type Next = components["schemas"]["NextOut"];
 
 /** The areas of one season, or of all time when `season` is empty. */
 async function fetchAreas(season: string, signal: AbortSignal) {
@@ -102,5 +103,35 @@ export const seasonRiddenQuery = (id: number, season: string) =>
   queryOptions({
     queryKey: ["areas", id, "ridden", "season", season],
     queryFn: ({ signal }) => fetchRidden(id, season, signal),
+    refetchOnWindowFocus: "always",
+  });
+
+/** Where to go on `date`: the areas a pass covers that day, else those visited. `season` empty is all time. */
+async function fetchNext(date: string, season: string, signal: AbortSignal) {
+  const query = season ? { date, season } : { date };
+  const { data } = await api.GET("/api/v1/areas/next", { params: { query }, signal });
+  if (!data) throw new Error("Empty response");
+  return data;
+}
+
+/** As `allAreasQuery`: `null` when the plan has no all time. */
+export const allNextQuery = (date: string) =>
+  queryOptions({
+    queryKey: ["areas", "next", date, "all"],
+    queryFn: async ({ signal }) => {
+      try {
+        return await fetchNext(date, "", signal);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "plan_limit") return null;
+        throw error;
+      }
+    },
+    refetchOnWindowFocus: "always",
+  });
+
+export const seasonNextQuery = (date: string, season: string) =>
+  queryOptions({
+    queryKey: ["areas", "next", date, "season", season],
+    queryFn: ({ signal }) => fetchNext(date, season, signal),
     refetchOnWindowFocus: "always",
   });

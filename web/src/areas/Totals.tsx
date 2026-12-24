@@ -10,6 +10,8 @@ type Pass = TotalsData["passes"][number];
 
 export const ridden = ({ lifts, pistes }: Figures) => lifts.ridden + pistes.ridden;
 export const total = ({ lifts, pistes }: Figures) => lifts.total + pistes.total;
+/** A line ridden from a day next door counts as a visit: the area is not one that is still to visit. */
+export const isVisited = (area: Figures & Pick<Area, "last_visit">) => area.last_visit !== null || ridden(area) > 0;
 /** Areas with nothing mapped come after those with nothing ridden. */
 export const share = (of: Figures) => (total(of) ? ridden(of) / total(of) : -1);
 
