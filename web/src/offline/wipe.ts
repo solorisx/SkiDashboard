@@ -10,6 +10,8 @@ const OWNER = "slopelog-owner";
 /** The number of files that a session's end left unsent (import/send.ts) is for the same user's next sign-in. */
 export const BUT_NOTES = /^(?!import-unsent:)/;
 const EVERYTHING = /./;
+/** Files another app shared, waiting for a tap (import/shared.ts). */
+export const SHARED = "slopelog-share";
 
 /**
  * Set when the user signed out without a signal: the session has still to be ended (offline/signOut.ts, and the pages of
@@ -72,6 +74,8 @@ export async function wipe(gone = EVERYTHING, all = true): Promise<void> {
       if (key.startsWith("slopelog-") && !stays) localStorage.removeItem(key);
     }
     await dropAnswers();
+    // Shared files wait through a session's end for their user, as the notes do
+    if (gone === EVERYTHING) await caches.delete(SHARED);
   } catch {
     // Without storage nothing is kept
   }
@@ -81,6 +85,7 @@ export async function wipe(gone = EVERYTHING, all = true): Promise<void> {
 export async function claim(id: number, stored: boolean): Promise<void> {
   user = `${id}`;
   try {
+    const before = localStorage.getItem(OWNER);
     // Not a sign-in: who left meanwhile isn't brought back, and this page starts again by itself (App.tsx)
     if (stored && isOther()) return await new Promise<never>(() => {});
     await wipe(new RegExp(`^import-unsent:(?!${id}$)`), isOther());
@@ -89,6 +94,11 @@ export async function claim(id: number, stored: boolean): Promise<void> {
     // An answer to somebody who has signed out here meanwhile: nothing of it may show
     if (marked()) return await new Promise<never>(() => {});
     localStorage.setItem(OWNER, user);
+    // What another user shared, or what has waited a day, goes unseen. If this fails, the import screen does it
+    if (await caches.has(SHARED)) {
+      // Straight after another user, a file without an owner is taken to be theirs
+      await import("../import/shared").then(({ waiting }) => waiting(id, before !== null && before !== user));
+    }
   } catch {
     // As above
   }

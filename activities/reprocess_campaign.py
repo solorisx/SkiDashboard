@@ -45,6 +45,8 @@ MIN_STEP_SECONDS = 30
 MAX_SHORT_USAGE = 0.5
 MAX_DAILY_USAGE = 0.6
 USAGE_WAIT_SECONDS = 900
+# How long people are told that their days were read again
+READ_AGAIN_DAYS = 30
 
 
 def marker() -> Optional[datetime]:
@@ -56,6 +58,16 @@ def marker() -> Optional[datetime]:
         .first()
     )
     return applied + timedelta(seconds=ROLLOUT_SECONDS) if applied else None
+
+
+def read_again(user) -> bool:
+    """Whether to tell ``user`` that older days of theirs were read again, for 30 days from the marker."""
+    if MIGRATION is None:
+        return False
+    before = marker()
+    if before is None or timezone.now() >= before + timedelta(days=READ_AGAIN_DAYS):
+        return False
+    return Activity.objects.filter(user=user, created_on__lt=before, processed_on__gte=before).exists()
 
 
 def usage_high() -> bool:

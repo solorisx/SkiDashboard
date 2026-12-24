@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 
 from core import client_shell
@@ -122,3 +123,40 @@ class ClientWorkerTests(TestCase):
         )
         self.client.force_login(unlisted)
         self.assertEqual(self.client.get("/app/areas").status_code, 404)
+
+
+SHARE = "/app/share"
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset())
+class ClientShareTests(TestCase):
+    """The share address without a worker: it reads and stores nothing, and never answers 403."""
+
+    def assert_goes(self, response, address):
+        self.assertEqual((response.status_code, response["Location"]), (303, address))
+
+    def post(self, client):
+        file = SimpleUploadedFile("day.gpx", b"<gpx/>")
+        return client.post(SHARE, {"files": file}, HTTP_ORIGIN="https://elsewhere.invalid")
+
+    def test_says_that_the_file_did_not_arrive(self):
+        user = User.objects.create_user("listed", password="pw-not-a-secret")
+        client = Client(enforce_csrf_checks=True)
+        self.assert_goes(self.post(client), "/app/import?shared=0")
+        client.force_login(user)
+        with override_settings(NEW_CLIENT_USER_IDS=frozenset([user.pk])):
+            self.assert_goes(self.post(client), "/app/import?shared=0")
+
+    def test_reads_nothing(self):
+        with mock.patch("django.core.handlers.wsgi.WSGIRequest._load_post_and_files") as read:
+            self.assert_goes(self.post(Client(enforce_csrf_checks=True)), "/app/import?shared=0")
+        read.assert_not_called()
+
+    def test_without_the_client_to_the_upload_page(self):
+        with override_settings(NEW_CLIENT_ENABLED=False):
+            self.assert_goes(self.post(Client(enforce_csrf_checks=True)), "/activities/upload/")
+        self.client.force_login(User.objects.create_user("unlisted", password="pw-not-a-secret"))
+        self.assert_goes(self.post(self.client), "/activities/upload/")
+
+    def test_a_visit_goes_to_the_import_screen(self):
+        self.assert_goes(self.client.get(SHARE), "/app/import")
