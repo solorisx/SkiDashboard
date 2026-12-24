@@ -16,14 +16,14 @@ export function Stats({ day }: { day: Day }) {
     [formatNumber(day.season_day), t("stat.seasonDay")],
   ].filter(([value]) => value);
   return (
-    <section aria-label={t("stat.title")} className="mt-7 flex items-center gap-5 border-y border-border py-4">
+    <section aria-label={t("stat.title")} className="@container mt-7 flex flex-wrap items-center gap-5 border-y border-border py-4">
       {descent > 0 && (
-        <p className="border-r border-border pr-5">
+        <p className="border-r border-border pr-5 @max-[14rem]:border-r-0">
           <strong className="block text-4xl leading-none font-extrabold tracking-tight tabular-nums">{formatNumber(descent)}</strong>
           <span className="block pt-1.5 text-sm text-text-muted">{t("stat.descent")}</span>
         </p>
       )}
-      <dl className="flex-1 space-y-1.5 text-sm">
+      <dl className="flex-1 space-y-1.5 text-sm @max-[14rem]:basis-full">
         {rest.map(([value, label]) => (
           <div key={label} className="flex items-baseline justify-between gap-3">
             <dt className="text-text-muted">{label}</dt>

@@ -15,20 +15,20 @@ function Row({ day }: { day: DayRow }) {
   // A row has no start point: the API calls a day uncovered when it is analysed and has neither area nor lift ride
   const uncovered = day.processed && !day.area && !day.lift_rides;
   return (
-    <li className="border-b border-border last:border-0">
+    <li className="@container border-b border-border last:border-0">
       <Link
         to={`/days/${day.id}`}
-        className="flex min-h-16 items-center justify-between gap-3 px-4 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+        className="flex min-h-16 items-center justify-between gap-3 px-4 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link @max-[14rem]:flex-col @max-[14rem]:items-start @max-[14rem]:justify-center @max-[14rem]:gap-1 @max-[14rem]:px-2"
       >
         <span className="min-w-0">
-          <span className="block truncate font-semibold">{day.area?.name ?? t(uncovered ? "day.uncoveredShort" : "days.noArea")}</span>
+          <span className="block truncate font-semibold @max-[14rem]:whitespace-normal">{day.area?.name ?? t(uncovered ? "day.uncoveredShort" : "days.noArea")}</span>
           <span className="block text-sm text-text-muted">
             {formatDate(day.date, "UTC")}
             {day.processed && Math.round(day.descent ?? 0) > 0 && ` · ${t("day.descent", { metres: formatNumber(day.descent) })}`}
           </span>
-          {day.device && <span className="block truncate text-sm text-text-muted">{day.device}</span>}
+          {day.device && <span className="block truncate text-sm text-text-muted @max-[14rem]:whitespace-normal">{day.device}</span>}
         </span>
-        <span className={`shrink-0 text-right text-sm ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>
+        <span className={`shrink-0 text-right text-sm @max-[14rem]:text-left ${isNew ? "font-semibold text-link" : "text-text-muted"}`}>
           {!day.processed ? (
             t("days.processing")
           ) : isNew ? (
@@ -49,8 +49,8 @@ function Row({ day }: { day: DayRow }) {
 function NewLines({ day }: { day: DayRow }) {
   return (
     <>
-      <span className="block">{newText({ pistes: day.new.pistes, lifts: 0 })}</span>
-      <span className="block">{newText({ pistes: 0, lifts: day.new.lifts })}</span>
+      <span className="block @max-[14rem]:mr-2 @max-[14rem]:inline-block">{newText({ pistes: day.new.pistes, lifts: 0 })}</span>
+      <span className="block @max-[14rem]:inline-block">{newText({ pistes: 0, lifts: day.new.lifts })}</span>
     </>
   );
 }
