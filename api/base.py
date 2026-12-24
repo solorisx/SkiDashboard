@@ -16,7 +16,16 @@ from ninja.errors import ConfigError
 from ninja.security import SessionAuth
 from ninja.utils import check_csrf
 
-from activities.models import Activity, ActivityBadge, ActivityPisteSegment, Lap, LiftRide, PisteRide, Trip
+from activities.models import (
+    Activity,
+    ActivityBadge,
+    ActivityPisteSegment,
+    Lap,
+    LiftRide,
+    PisteRide,
+    Trip,
+    UploadedFile,
+)
 from activities.utils.seasons import get_season_bounds
 from core.new_client import client_enabled_for
 from core.premium import filter_seasons_for_user, is_valid_season_label
@@ -30,6 +39,7 @@ OWNERS = {
     Activity: "user",
     Trip: "user",
     SeasonPass: "user",
+    UploadedFile: "user",
     Lap: "activity__user",
     ActivityBadge: "activity__user",
     ActivityPisteSegment: "activity__user",
