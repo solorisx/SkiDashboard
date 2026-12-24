@@ -186,14 +186,14 @@ def _ridden_lifts(request, lift_ids, period):
     return [{"id": pk, "first_ridden": dates[first[pk]], "rides": count[pk]} for pk in sorted(first)]
 
 
-def _parts_with_gone(rides, counted, cutoff):
+def _parts_with_gone(scope, rides, counted, cutoff):
     """{part id: piste key} of the ``counted`` ways of an area and their other parts, also gone ones in ``rides``.
 
     A gone way is looked at only if it shares a name or number with a counted way, as on the Day page: to find the
     parts of every piste the user ever rode takes too long.
     """
     gone = rides.filter(days._counted_q("piste__"), piste__verified_on__lt=cutoff).values("piste_id")
-    ways = list(Piste.objects.filter(Q(pk__in=counted) | Q(pk__in=gone)).values("pk", "name", "ref"))
+    ways = list(scope.shared(Piste).filter(Q(pk__in=counted) | Q(pk__in=gone)).values("pk", "name", "ref"))
     keys = {way["pk"]: days._label_keys(way, ("name", "ref")) for way in ways}
     wanted = set().union(*(found for pk, found in keys.items() if pk in counted))
     pistes = days._whole_pistes([pk for pk, found in keys.items() if found & wanted], cutoff)
@@ -212,7 +212,7 @@ def _started_pistes(request, area_id, ways, period):
     piste_of = area_maps.whole_pistes([area_id], cutoff)[area_id]
     rides = _rides(request, PisteRide, period)
     # With all parts of the area's pistes, so that a ride outside the area counts too
-    pistes = _parts_with_gone(rides, counted, cutoff) if cutoff else days._whole_pistes(counted)
+    pistes = _parts_with_gone(request.scope, rides, counted, cutoff) if cutoff else days._whole_pistes(counted)
     found = days.piste_progress(rides, pistes, cutoff).values()
     dates = local_dates({pk for piste in found for pk in (piste.started, piste.ridden) if pk})
     lines = {}
