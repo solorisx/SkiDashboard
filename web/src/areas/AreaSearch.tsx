@@ -1,26 +1,36 @@
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigationType } from "react-router";
 
-import { type Area, SEARCH_LIMIT } from "../api/areas";
+import { type Area, searched } from "../api/areas";
+import { api } from "../api/client";
 import { Failed, link, Loading } from "../app/ui";
-import { t } from "../messages";
+import { t, tn } from "../messages";
 
-/** From how many characters on there is a search, and how long it waits after the last key. */
-const MIN = 2;
+// Loaded when the areas page is first shown: not part of every page's first load
+
+/** How long a search waits after the last key. */
 const WAIT_MS = 300;
-const MAX = 100;
+/** The most areas a search answers with: `SEARCH_LIMIT` of the server. */
+const LIMIT = 25;
 
-/** What a typed text looks for: nothing below two characters. Counted as the server counts them. */
-export function searched(text: string): string {
-  const characters = [...text.trim()].slice(0, MAX);
-  return characters.length < MIN ? "" : characters.join("");
-}
+/** Covered areas by name, ridden or not, with the figures of the season, or of all time when `season` is empty. */
+const searchQuery = (q: string, season: string) =>
+  queryOptions({
+    queryKey: ["areas", "search", season, q],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/areas", { params: { query: season ? { q, season } : { q } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    refetchOnWindowFocus: "always",
+  });
 
 /**
  * The search field. `value` is what is searched for, from the address; `search` puts another one there, a moment after
  * the last key, or at once on the phone's search key and when the field is emptied.
  */
-export function SearchField({ value, search }: { value: string; search: (text: string) => void }) {
+function SearchField({ value, search }: { value: string; search: (text: string) => void }) {
   const [text, setText] = useState(value);
   const [seen, setSeen] = useState(value);
   // Back, Forward and links set the field. The search's own writes replace the entry: they never do, as more may have
@@ -59,7 +69,7 @@ export function SearchField({ value, search }: { value: string; search: (text: s
           type="search"
           enterKeyHint="search"
           autoComplete="off"
-          maxLength={MAX}
+          maxLength={100}
           aria-label={t("search.label")}
           placeholder={t("search.label")}
           value={text}
@@ -93,7 +103,7 @@ const card = "mt-4 rounded-xl border border-border bg-bg-card px-4 py-3";
  * What a search found, in place of the totals and the list. `found` is missing until there is an answer; while the next
  * text is asked for, it is the answer to the one before, and `busy`. `renderRows` draws the areas as the list does.
  */
-export function SearchResults({
+function SearchResults({
   found,
   busy,
   error,
@@ -130,7 +140,54 @@ export function SearchResults({
     // Dimmed while they answer the text before
     <div aria-busy={busy || undefined} className={busy ? "opacity-60" : ""}>
       {renderRows(found)}
-      {found.length >= SEARCH_LIMIT && <p className="px-4 pt-3 text-sm text-text-muted">{t("search.more", { count: SEARCH_LIMIT })}</p>}
+      {found.length >= LIMIT && <p className="px-4 pt-3 text-sm text-text-muted">{t("search.more", { count: LIMIT })}</p>}
     </div>
+  );
+}
+
+/**
+ * The field, and below it what a search found. `q` is what is searched for, from the address; `season` is the one of
+ * the figures, "" for all time, and missing while the plan isn't known.
+ */
+export default function AreaSearch({
+  q,
+  search,
+  season,
+  renderRows,
+}: {
+  q: string;
+  search: (text: string) => void;
+  season: string | undefined;
+  renderRows: (areas: Area[]) => ReactNode;
+}) {
+  const results = useQuery({
+    ...searchQuery(q, season ?? ""),
+    enabled: q !== "" && season !== undefined,
+    // The results for the text before stay until those for this one are there
+    placeholderData: keepPreviousData,
+  });
+  let found = "";
+  if (q && results.data && !results.isPlaceholderData) {
+    found = results.data.length ? tn("search.count", results.data.length) : t("search.none");
+  }
+  return (
+    <>
+      <div className="pb-3 max-sm:pb-2">
+        <SearchField value={q} search={search} />
+      </div>
+      {/* Says what a search brought, to screen readers only */}
+      <output data-found className="sr-only">
+        {found}
+      </output>
+      {q && (
+        <SearchResults
+          found={results.data}
+          busy={results.isPlaceholderData}
+          error={results.data ? null : results.error}
+          retry={() => void results.refetch()}
+          renderRows={renderRows}
+        />
+      )}
+    </>
   );
 }

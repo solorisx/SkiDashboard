@@ -38,20 +38,11 @@ export const seasonAreasQuery = (season: string) =>
     refetchOnWindowFocus: "always",
   });
 
-/** The most areas a search answers with: `SEARCH_LIMIT` of the server. */
-export const SEARCH_LIMIT = 25;
-
-/** Covered areas by name, ridden or not, with the figures of the season, or of all time when `season` is empty. */
-export const searchQuery = (q: string, season: string) =>
-  queryOptions({
-    queryKey: ["areas", "search", season, q],
-    queryFn: async ({ signal }) => {
-      const { data } = await api.GET("/api/v1/areas", { params: { query: season ? { q, season } : { q } }, signal });
-      if (!data) throw new Error("Empty response");
-      return data;
-    },
-    refetchOnWindowFocus: "always",
-  });
+/** What a typed text looks for: nothing below two characters. Counted as the server counts them. */
+export function searched(text: string): string {
+  const characters = [...text.trim()].slice(0, 100);
+  return characters.length < 2 ? "" : characters.join("");
+}
 
 async function fetchTotals(season: string, signal: AbortSignal) {
   const { data } = await api.GET("/api/v1/areas/totals", { params: { query: season ? { season } : {} }, signal });

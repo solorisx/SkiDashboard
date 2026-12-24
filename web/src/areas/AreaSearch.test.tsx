@@ -3,10 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { Area } from "../api/areas";
+import { type Area, searched } from "../api/areas";
 import { createQueryClient } from "../app/queryClient";
 import { t, tn } from "../messages";
-import { searched } from "./AreaSearch";
 import { AreasPage } from "./AreasPage";
 
 const area = (id: number, name: string, change: Partial<Area> = {}): Area => ({
@@ -62,9 +61,13 @@ const field = () => screen.getByRole<HTMLInputElement>("searchbox", { name: t("s
 const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
 const address = (router: ReturnType<typeof show>["router"]) => router.state.location.search;
 const rows = () => [...document.querySelectorAll("li a")].map((row) => row.textContent);
-const status = () => document.querySelector("output[data-count]")!.textContent;
+const status = () => document.querySelector("output[data-found]")!.textContent;
 const sleep = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
-const listed = () => screen.findByText("Home Hill");
+// The search comes in a chunk of its own, after the page
+const listed = async () => {
+  await screen.findByRole("searchbox", { name: t("search.label") });
+  await screen.findByText("Home Hill");
+};
 
 /** A response that arrives when the test says so. */
 function held() {

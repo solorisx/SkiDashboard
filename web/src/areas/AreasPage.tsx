@@ -1,15 +1,21 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 
-import { allAreasQuery, allTotalsQuery, type Area, searchQuery, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
+import { allAreasQuery, allTotalsQuery, type Area, searched, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
 import { meQuery } from "../api/me";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
-import { SearchField, searched, SearchResults } from "./AreaSearch";
 import { SeasonSwitch } from "./SeasonSwitch";
 import { AllRidden, Bar, isVisited, ridden, share, total, Totals } from "./Totals";
+
+/** Without it, as after a deploy while the page was open, the list still works. */
+const AreaSearch = lazy(() =>
+  import("./AreaSearch").catch((): typeof import("./AreaSearch") => ({
+    default: ({ q }: { q: string }) => <>{q && <Failed error={null} texts={{}} retry={() => window.location.reload()} />}</>,
+  })),
+);
 
 const byName = (a: Area, b: Area) => a.name.localeCompare(b.name, "en") || a.id - b.id;
 
@@ -159,15 +165,7 @@ export function AreasPage() {
   );
   const search = useCallback((text: string) => choose("q", text), [choose]);
 
-  // A search shows all time, or this season where the plan has no all time: not what the switch says
   const q = searched(params.get("q") ?? "");
-  const searchSeason = limited ? current : "";
-  const results = useQuery({
-    ...searchQuery(q, searchSeason ?? ""),
-    enabled: q !== "" && all.isFetched && searchSeason !== undefined,
-    // The results for the text before stay until those for this one are there
-    placeholderData: keepPreviousData,
-  });
 
   // The rows and totals of a period come as one: neither moves the other, and both are of the same period. Totals
   // that fail or take long don't hold the rows back
@@ -196,12 +194,8 @@ export function AreasPage() {
   const shown = chosenPass === null ? areas : areas?.filter((area) => onPass.has(area.id));
 
   let count = "";
-  if (q) {
-    if (results.data && !results.isPlaceholderData) {
-      count = results.data.length ? tn("search.count", results.data.length) : t("search.none");
-    }
-    // With a pass chosen, only its totals say which areas to count
-  } else if (ready && shown && wanted === choiceKey(thisSeason, pass) && (pass === null || (chosenTotals.isFetched && !pending))) {
+  // With a pass chosen, only its totals say which areas to count
+  if (!q && ready && shown && wanted === choiceKey(thisSeason, pass) && (pass === null || (chosenTotals.isFetched && !pending))) {
     count =
       chosenPass === null
         ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", shown.length)
@@ -213,26 +207,33 @@ export function AreasPage() {
         {t("areas.title")}
       </Heading>
       <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
-      <div className="pb-3 max-sm:pb-2">
-        <SearchField value={q} search={search} />
-      </div>
-      {/* Says what a search or a choice of the season or a pass brought, to screen readers only */}
-      <output data-count className="sr-only">
-        {count}
-      </output>
-      {/* Nothing until the plan is known: the switch would come and go */}
-      {!all.isFetched ? (
-        <Loading />
-      ) : q ? (
-        <SearchResults
-          found={results.data}
-          busy={results.isPlaceholderData}
-          error={results.data ? null : results.error}
-          retry={() => void results.refetch()}
+      {/* The room of the field while it loads, so that nothing moves when it comes */}
+      <Suspense
+        fallback={
+          <div className="pb-3 max-sm:pb-2">
+            <div className="border border-transparent">
+              <div className="min-h-11" />
+            </div>
+          </div>
+        }
+      >
+        <AreaSearch
+          q={q}
+          search={search}
+          // All time, or this season where the plan has no all time: not what the switch says
+          season={!all.isFetched ? undefined : limited ? current : ""}
           renderRows={(hits) => (
             <Group title="" areas={hits} search={limited ? "?season=this" : ""} unvisited={t(limited ? "areas.notVisitedSeason" : "areas.notVisited")} />
           )}
         />
+      </Suspense>
+      {/* Says what a choice of the season or a pass brought, to screen readers only */}
+      <output data-count className="sr-only">
+        {count}
+      </output>
+      {/* Nothing until the plan is known: the switch would come and go. A search takes the place of all of it */}
+      {q ? null : !all.isFetched ? (
+        <Loading />
       ) : (
         <>
           {/* On a phone in one row, where they fit: the list should start high up */}
