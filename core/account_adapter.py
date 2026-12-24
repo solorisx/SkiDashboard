@@ -103,6 +103,13 @@ class AsyncEmailAccountAdapter(DefaultAccountAdapter):
             request.META["HTTP_X_FORWARDED_FOR"] = x_forwarded_for.split(",")[-1].strip()
         return super().get_client_ip(request)
 
+    def is_safe_url(self, url):
+        """As allauth, and ``False`` for an address that can't be read."""
+        try:
+            return super().is_safe_url(url)
+        except ValueError:
+            return False
+
     def get_from_email(self):
         """Get the sender email address."""
         return getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@slopelog.com")
