@@ -567,3 +567,22 @@ test("only a row that isn't ridden shows how far it got", async () => {
   expect(rows()).toEqual(["Blue Run"]);
   expect(container.querySelector("[data-share]")).toBeNull();
 });
+
+test("a season that fails after the map was drawn keeps the map, and the page says what failed", async () => {
+  show({ season: () => error(400) });
+  await screen.findByRole("heading", { level: 1 });
+  await settle();
+  expect(given().queries).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  await screen.findByRole("alert");
+  // The map gets no new data and no failed request: it stays as it was
+  expect(given().queries).toHaveLength(1);
+  expect(given().data).toBeUndefined();
+  expect(screen.getByText(t("map.left"))).toBeDefined();
+});
+
+test("until the map was drawn, a failed request for the rides counts for it", async () => {
+  show({ all: () => error(400) });
+  await screen.findByRole("alert");
+  expect(given().queries).toHaveLength(2);
+});

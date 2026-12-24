@@ -305,7 +305,7 @@ function announcement(lines: Line[], scheme: Scheme, thisSeason: boolean, show: 
 /** Filled is ridden, empty is left, as on the map and in the boxes. */
 function Legend() {
   return (
-    <ul className="flex gap-4 text-sm text-text-muted">
+    <ul className="flex flex-wrap gap-x-4 text-sm whitespace-nowrap text-text-muted">
       <li className="flex items-center gap-2">
         <span aria-hidden="true" className="h-2 w-6 rounded-full bg-text-primary" />
         {t("map.ridden")}
@@ -371,6 +371,8 @@ function AreaView({ id }: { id: number }) {
     return { geometry: map.data, lines, matching: new Set([...left, ...done].map(keyOf)), scheme };
   }, [map.data, lines, scheme, kind]);
   const [noMap, setNoMap] = useState(false);
+  const [drawnOnce, setDrawnOnce] = useState(false);
+  if (drawn && !drawnOnce) setDrawnOnce(true);
 
   // The address follows a choice a moment later: a second choice builds on the first, not on the address still shown
   const pending = useRef<{ from: string; search: string; state: unknown }>(undefined);
@@ -408,10 +410,11 @@ function AreaView({ id }: { id: number }) {
   const mapped = !noMap && lines?.length !== 0;
   return (
     <main className="mx-auto max-w-2xl wrap-anywhere">
-      <AreaMap data={drawn} queries={[map, chosen]} thisSeason={shownSeason} onFail={setNoMap} />
+      {/* Once drawn, the map stays when the rides of the other period fail: the page says so below */}
+      <AreaMap data={drawn} queries={drawnOnce ? [map] : [map, chosen]} thisSeason={shownSeason} onFail={setNoMap} />
       {/* A sheet over the foot of the map */}
       <div className={`relative rounded-t-2xl bg-bg-page px-4 pb-12 ${mapped ? "pt-3" : "pt-4"}`}>
-        {mapped && lines && <Legend />}
+        {mapped && drawnOnce && <Legend />}
         {noMap && <p className="pb-1 text-sm text-text-muted">{t("map.failed")}</p>}
         <Heading title={map.data.name} className="pt-1 text-2xl leading-tight font-extrabold tracking-tight">
           {map.data.name}

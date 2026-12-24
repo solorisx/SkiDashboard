@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { meQuery } from "../api/me";
 import { createQueryClient } from "../app/queryClient";
 import { reportError } from "../app/errorReport";
 import { schemeAt } from "../lines/signs";
@@ -66,7 +67,7 @@ function show(first: Props = { data }, { configStatus = 200 } = {}) {
     </StrictMode>
   );
   const view = render(element(first));
-  return { ...view, show: (next: Props) => view.rerender(element(next)) };
+  return { ...view, client, show: (next: Props) => view.rerender(element(next)) };
 }
 
 const box = () => document.querySelector(".hero");
@@ -78,6 +79,7 @@ const webgl = (context: unknown) =>
 const open = () => vi.mocked(drawArea).mock.calls.length - handle.remove.mock.calls.length;
 const drawn = async () => vi.waitFor(() => expect(open()).toBe(1));
 const card = () => screen.getByRole("status");
+const bottom = () => document.querySelector("output")!.style.bottom;
 const touch = (key: string | null) => act(() => tap(key));
 
 beforeEach(() => {
@@ -214,4 +216,44 @@ test("after 15 s without lines the box goes", async () => {
   await wait(200);
   expect([box(), told()]).toEqual([null, true]);
   expect(open()).toBe(0);
+});
+
+test("a map made anew, as for another theme, lights the line of the open card", async () => {
+  const { client } = show();
+  await drawn();
+  await touch("lift-1");
+  const made = vi.mocked(drawArea).mock.calls.length;
+  handle.light.mockReset();
+  act(() => void client.setQueryData(meQuery.queryKey, { theme: "dark" } as never));
+  await vi.waitFor(() => expect(vi.mocked(drawArea).mock.calls.length).toBe(made + 1));
+  expect(handle.light).toHaveBeenCalledWith("lift-1");
+});
+
+test("the card stands above the credits, however high they are", async () => {
+  const observed: (() => void)[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        observed.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.mocked(drawArea).mockImplementation((container) => {
+    container.insertAdjacentHTML("beforeend", '<div class="maplibregl-ctrl-bottom-right"></div>');
+    return handle;
+  });
+  let top = 250;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return (this.classList.contains("maplibregl-ctrl-bottom-right") ? { top } : { bottom: 300 }) as unknown as DOMRect;
+  });
+  show();
+  await drawn();
+  observed.at(-1)!();
+  expect(bottom()).toBe("54px");
+  top = 220;
+  observed.at(-1)!();
+  expect(bottom()).toBe("84px");
 });

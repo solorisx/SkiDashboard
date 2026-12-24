@@ -1305,3 +1305,43 @@ test("a map of 800 lines is drawn, and answers a tap at once", async ({ page }) 
   console.log(`800 lines: drawn after ${drawn} ms; taps answered in ms: ${took.join(" ")}`);
   expect(took.length).toBeGreaterThan(0);
 });
+
+// The card lies over the map: it must cover neither the credits, however they wrap, nor the zoom buttons
+for (const width of [320, 360]) {
+  for (const [what, size] of [
+    ["", "100%"],
+    [" and twice the text size", "200%"],
+  ] as const) {
+    test(`at ${width} px${what} the card leaves the credits visible`, async ({ page }, info) => {
+      test.skip(info.project.name !== "phone", "sets its own window size");
+      await page.setViewportSize({ width, height: 640 });
+      const attribution = `<a href="https://tiles.invalid">${"A tile provider with a long name, ".repeat(3)}</a> and contributors`;
+      await page.route("**/api/v1/map-config", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), attribution } });
+      });
+      await openTapMap(page);
+      await page.evaluate((root) => (document.documentElement.style.fontSize = root), size);
+      await tapAt(page, 8.005, 47.006);
+      await expect(card(page)).toContainText("Summit Chair");
+      const credits = page.locator(".hero .maplibregl-ctrl-attrib");
+      const inner = card(page).locator("> div");
+      // Also in two lines; open, then closed to their button
+      expect((await box(page, ".hero .maplibregl-ctrl-attrib")).height).toBeGreaterThan(30);
+      for (const open of [true, false]) {
+        if (!open) await page.getByLabel("Toggle map credits").click();
+        await expect(credits).toHaveClass(open ? /compact-show/ : /^(?!.*compact-show)/);
+        await expect(async () => {
+          const [at, under] = [(await inner.boundingBox())!, (await credits.boundingBox())!];
+          expect(at.y + at.height).toBeLessThanOrEqual(under.y);
+          // Nor does the sheet lie over the credits
+          expect(under.y + under.height).toBeLessThanOrEqual((await box(page, "main > div:last-child")).y + 0.5);
+          const zoom = (await page.locator(".hero .maplibregl-ctrl-group").boundingBox())!;
+          expect(at.x + at.width <= zoom.x || at.y >= zoom.y + zoom.height).toBe(true);
+          // All of the card is on the map
+          expect(at.y).toBeGreaterThanOrEqual((await box(page, ".hero")).y);
+        }).toPass();
+      }
+    });
+  }
+}

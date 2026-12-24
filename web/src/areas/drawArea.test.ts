@@ -74,7 +74,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  for (const name of ["sign-green", "sign-blue", "sign-red", "sign-black", "neutral-bg"]) {
+  for (const name of ["sign-green", "sign-blue", "sign-red", "sign-black", "neutral-bg", "on-primary", "slope"]) {
     document.documentElement.style.setProperty(`--sl-${name}`, name);
   }
 });
@@ -193,6 +193,9 @@ test("ridden lies on top of left, filled and empty by their layers, and the view
   const paint = (id: string) => layers.find((layer) => layer.id === id)!.paint;
   expect(paint("piste")["line-width"]).toEqual(["interpolate", ["linear"], ["zoom"], 11, 2.6, 14, 4.5]);
   expect(paint("piste-left-edge")["line-color"]).toEqual(["get", "colour"]);
+  // A ridden lift is black on white; the halo under the tapped line is the slope's blue
+  expect([paint("lift")["line-color"], paint("lift-edge")["line-color"]]).toEqual(["sign-black", "on-primary"]);
+  expect(paint("lit")["line-color"]).toBe("slope");
   expect(paint("lift-left")["line-opacity"]).toEqual(["case", ["get", "dim"], 0.2, 1]);
   // Not the carpet at 300 pixels, which is not drawn
   expect(map.bounds.some(([, lat]) => lat === 47 - 300 / SCALE)).toBe(false);
