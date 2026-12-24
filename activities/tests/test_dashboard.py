@@ -98,6 +98,10 @@ class DashboardSkiAreaTests(TestCase):
 
 class DashboardRedesignTests(TestCase):
     def setUp(self):
+        # Late in a season, so last season's days are before the same day of this one
+        today = mock.patch("django.utils.timezone.now", return_value=datetime(2026, 5, 15, 12, tzinfo=dt_timezone.utc))
+        today.start()
+        self.addCleanup(today.stop)
         self.user = User.objects.create_user("skier", "skier@example.com", "pw")
         UserProfile.objects.create(user=self.user, profile_confirmed=True)
         self.client.force_login(self.user)
@@ -166,16 +170,16 @@ class DashboardRedesignTests(TestCase):
     def test_deltas_are_not_colour_only(self):
         self.add_days(current=2, previous=1)
         main = self.main()
-        self.assertIn("up vs last season:", main)
+        self.assertIn("up vs last season by 15 May:", main)
         self.assertIn('<i class="bi bi-arrow-up" aria-hidden="true"></i>', main)
 
     def test_lower_and_equal_deltas(self):
         self.add_days(current=1, previous=2)
         main = self.main()
-        self.assertIn("down vs last season:", main)
+        self.assertIn("down vs last season by 15 May:", main)
         self.assertIn('<i class="bi bi-arrow-down" aria-hidden="true"></i>', main)
         # one ski area in both seasons
-        self.assertIn("no change vs last season:", main)
+        self.assertIn("no change vs last season by 15 May:", main)
 
     def test_user_strings_are_escaped(self):
         name = "</script><img src=x onerror=alert(1)>"
