@@ -182,15 +182,17 @@ def _label_keys(ride):
     return keys - {""}
 
 
-def _day_piste_rides(scope, activity_ids, cutoff):
-    """(the piste rides of the activities, the ids of the named ways to find their whole pistes from)."""
+def _day_piste_rides(mine, activity_ids, cutoff):
+    """(the piste rides of the activities, the ids of the named ways to find their whole pistes from).
+
+    ``mine`` are the piste rides of the activities' user.
+    """
     wanted = Q(lap__activity__in=activity_ids)
     if cutoff:
         # In the same query: the user's rides on gone ways, which count as parts although the database lost them
         wanted |= Q(piste__verified_on__lt=cutoff)
     rows = list(
-        scope.mine(PisteRide)
-        .filter(wanted)
+        mine.filter(wanted)
         .order_by("lap__lap_index", "timestamp", "id")
         .values(
             "id", "lap_id", "lap__activity_id", "piste_id", "piste__name", "piste__ref", "piste__piste_difficulty",
@@ -247,7 +249,7 @@ def day_rides(scope, user, activity_ids, bounds=None):
         )  # fmt: skip
     )
     cutoff = cutoff_of(scope)
-    piste_rides, named = _day_piste_rides(scope, activity_ids, cutoff)
+    piste_rides, named = _day_piste_rides(scope.mine(PisteRide), activity_ids, cutoff)
     lift_ids = {ride["aerialway_id"] for ride in lift_rides}
     pistes = _whole_pistes(named, cutoff)
     for ride in piste_rides:

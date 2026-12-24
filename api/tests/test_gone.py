@@ -12,7 +12,8 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
-from activities.models import Activity, LiftRide
+from activities.models import Activity, LiftRide, PisteRide
+from core.views import _covered_areas
 from osm import area_map, history, topology
 from osm.models import Aerialway, Piste, Way
 from osm.nearby import lifts_near
@@ -264,6 +265,70 @@ class WholePistes(GoneTestCase):
         import_without(between)
         self.assertEqual(len(self.day(activity)["runs"][0]["pistes"]), 2)
         self.assertEqual(self.row()["pistes"], {"ridden": 2, "total": 2})
+
+    def two_pistes_with_a_gone_way_between(self):
+        # 3 km apart, so only the way between them joins them
+        low = run(self.area, "Long Run", (0, 0), (0, 5))
+        high = run(self.area, "Long Run", (0, 35), (0, 40))
+        between = run(self.area, "Long Run", (0, 5), (0, 35))
+        return low, high, between
+
+    def test_deleting_one_of_two_pistes_keeps_the_other(self):
+        low, high, between = self.two_pistes_with_a_gone_way_between()
+        activity = ride(self.user, self.area, [low, high], at(2026, 12, 5))
+        Activity.objects.filter(pk=activity.pk).update(processed_on=at(2026, 12, 6))
+        import_without(between)
+        (entry,) = self.get(f"/api/v1/days/{activity.pk}/rides")["runs"]
+        self.assertEqual([item["piste_ids"] for item in entry["pistes"]], [[low.pk], [high.pk]])
+        revision = self.get(f"/api/v1/days/{activity.pk}/rides")["revision"]
+        url = f"/api/v1/days/{activity.pk}/runs/{entry['id']}/pistes/{low.pk}?revision={revision}"
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.assertEqual(list(PisteRide.objects.values_list("piste", flat=True)), [high.pk])
+
+    def test_a_piste_joined_by_a_way_of_another_day_is_deleted_as_one(self):
+        low, high, between = self.two_pistes_with_a_gone_way_between()
+        ride(self.user, self.area, [between], at(2026, 1, 5))
+        activity = ride(self.user, self.area, [low, high], at(2026, 12, 5))
+        Activity.objects.filter(pk=activity.pk).update(processed_on=at(2026, 12, 6))
+        import_without(between)
+        (entry,) = self.get(f"/api/v1/days/{activity.pk}/rides")["runs"]
+        self.assertEqual([item["piste_ids"] for item in entry["pistes"]], [[low.pk, high.pk]])
+        revision = self.get(f"/api/v1/days/{activity.pk}/rides")["revision"]
+        url = f"/api/v1/days/{activity.pk}/runs/{entry['id']}/pistes/{high.pk}?revision={revision}"
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.assertEqual(list(PisteRide.objects.values_list("piste", flat=True)), [between.pk])
+
+    def test_the_days_of_a_piste_as_the_day_page_joins_it(self):
+        low, high, between = self.two_pistes_with_a_gone_way_between()
+        lower = ride(self.user, self.area, [low], at(2026, 12, 5))
+        upper = ride(self.user, self.area, [high], at(2026, 12, 6))
+        other = run(self.area, "Side Run", (30, 0), (30, 5))
+        side = ride(self.user, self.area, [other], at(2026, 1, 4))
+        import_without(between, other)
+
+        def listed(piste):
+            return [row["id"] for row in self.get("/api/v1/days", piste_id=piste.pk)["items"]]
+
+        self.assertEqual((listed(low), listed(high)), ([lower.pk], [upper.pk]))
+        old = ride(self.user, self.area, [between], at(2026, 1, 5))
+        self.assertEqual(listed(low), [upper.pk, lower.pk, old.pk])
+        self.assertEqual(listed(between), [upper.pk, lower.pk, old.pk])
+        self.assertEqual(listed(other), [side.pk])
+
+
+class CoverageList(GoneTestCase):
+    def test_gone_lifts_are_not_counted(self):
+        lifts = [make_lift(self.area) for _ in range(3)]
+
+        def count():
+            cache.clear()
+            (area,) = _covered_areas()
+            return area["lift_count"]
+
+        import_without()
+        self.assertEqual(count(), 3)
+        import_without(lifts[0])
+        self.assertEqual(count(), 2)
 
 
 class OfferedLifts(GoneTestCase):
