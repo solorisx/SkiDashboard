@@ -48,8 +48,11 @@ class StravaSignInTests(TestCase):
         # The formatted text holds any traceback; the attributes hold what was passed as `extra`
         return response, "\n".join(f"{formatter.format(record)} {record.__dict__}" for record in records)
 
-    def assert_logged(self, output, error, exception="NoneType"):
-        self.assertIn(f"Strava authentication error: provider=strava, error={error}, exception={exception}", output)
+    def assert_logged(self, output, error, exception="NoneType", level="WARNING"):
+        message = f"Strava authentication error: provider=strava, error={error}, exception={exception}"
+        lines = [line for line in output.splitlines() if line.startswith(message)]
+        self.assertEqual(len(lines), 1, output)
+        self.assertIn(f"'levelname': '{level}'", lines[0])
         self.assertNotIn(PROBE, output)
 
     def test_cancelled_sign_in(self):
@@ -57,7 +60,7 @@ class StravaSignInTests(TestCase):
         response, output = self.callback(error="access_denied", error_description=PROBE, state=state)
         self.assertRedirects(response, reverse("socialaccount_login_cancelled"))
         self.assertTemplateUsed(self.client.get(response["Location"]), "base/account.html")
-        self.assert_logged(output, "cancelled")
+        self.assert_logged(output, "cancelled", level="INFO")
 
     def test_wrong_state(self):
         self.start()
