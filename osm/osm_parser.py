@@ -346,6 +346,16 @@ def _first_tag(tags, *keys):
     return next((tags[key].strip()[0:255] for key in keys if tags.get(key, "").strip()), None)
 
 
+def _piste_type(value):
+    """The type to store for ``piste:type``: of a list such as "downhill;sled", the use that readers look for."""
+    if value and ";" in value:
+        parts = {part.strip().lower() for part in value.split(";")}
+        for use in ("downhill", "connection"):
+            if use in parts:
+                return use
+    return value
+
+
 def _piste_defaults(tags):
     # The piste: tags are used exactly where the piste differs from the road or path it is drawn on
     name_keys = ("piste:name",) if tags.get("highway") in STREET_HIGHWAYS else ("piste:name", "name")
@@ -359,7 +369,7 @@ def _piste_defaults(tags):
         "oneway": tags.get("oneway") == "yes",
         "piste_difficulty": tags.get("piste:difficulty"),
         "piste_grooming": tags.get("piste:grooming"),
-        "piste_type": tags.get("piste:type"),
+        "piste_type": _piste_type(tags.get("piste:type")),
         "ref": ref,
     }
 
