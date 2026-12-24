@@ -14,6 +14,10 @@ import { holder } from "./wipe";
 export const DELAY_MS = 5000;
 /** What is younger isn't asked for again. */
 export const FRESH_MS = 24 * 60 * 60 * 1000;
+/** So many answers of 500 in a row: it isn't the one address, but the server. */
+const MOST_FAILED = 3;
+/** Then the server is left alone for so long, however often the app is shown. */
+export const PAUSE_MS = 60 * 60 * 1000;
 const DAYS = 10;
 /** Left free for what the user opens: else each round would push out what the last one brought. */
 const BUDGET = LIMIT * 0.75;
@@ -22,6 +26,7 @@ const ASKED = "slopelog-persist";
 
 let season = "";
 let timer = 0;
+let failedAt = -Infinity;
 let running: AbortController | null = null;
 
 type Connection = { connection?: { saveData?: boolean } };
@@ -35,6 +40,7 @@ const mayRun = () =>
 async function round(user: string, signal: AbortSignal) {
   let size = 0;
   let limited = false;
+  let failed = 0;
   const get = async (path: string): Promise<string | null> => {
     const url = window.location.origin + path;
     const kept = await stored(url);
@@ -47,11 +53,17 @@ async function round(user: string, signal: AbortSignal) {
       const { data } = await api.GET(path as "/api/v1/days", { fetch: live, signal, parseAs: "text" });
       const text = data as unknown as string;
       size += text.length;
+      failed = 0;
       return text;
     } catch (error) {
       if (!(error instanceof ApiError) || ![403, 404, 500].includes(error.status)) throw error;
       limited ||= error.code === "plan_limit";
-      return error.status === 500 ? "" : null;
+      failed = error.status === 500 ? failed + 1 : 0;
+      if (failed === MOST_FAILED) {
+        failedAt = Date.now();
+        throw error;
+      }
+      return failed ? "" : null;
     }
   };
   /** All time, which a limited plan doesn't include, and this season. */
@@ -87,7 +99,7 @@ async function persist() {
 
 async function run() {
   const user = holder();
-  if (running || !user || !mayRun()) return;
+  if (running || !user || !mayRun() || Math.abs(Date.now() - failedAt) < PAUSE_MS) return;
   running = new AbortController();
   const { signal } = running;
   try {

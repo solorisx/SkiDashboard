@@ -4,7 +4,7 @@ import { allAreasQuery, allRiddenQuery, allTotalsQuery, areaMapQuery, seasonArea
 import { api } from "../api/client";
 import { dayMapQuery, dayQuery, daysQuery, mapConfigQuery, seasonQuery } from "../api/days";
 import { createQueryClient } from "../app/queryClient";
-import { DELAY_MS, FRESH_MS } from "./ahead";
+import { DELAY_MS, FRESH_MS, PAUSE_MS } from "./ahead";
 import { offline } from "./state";
 import { LIMIT } from "./store";
 import { cacheOf, claim, wipe } from "./wipe";
@@ -221,6 +221,37 @@ test("a day or an area whose answer always fails doesn't keep the others from co
   expect(asked).toContain("/api/v1/days/98/map");
   expect(asked).toContain("/api/v1/areas/3/map");
   expect(localStorage.getItem("slopelog-areas")).toBe("[7,3]");
+});
+
+test("a server that fails at everything gets three requests, and the next ones an hour later", async () => {
+  localStorage.setItem("slopelog-areas", "[7,3]");
+  answer = () => refusal(500);
+  await startApp();
+  await settle(DELAY_MS);
+  expect(asked).toEqual(LISTS.slice(0, 3));
+  const showAgain = () => {
+    show("hidden");
+    show("visible");
+    return settle(DELAY_MS);
+  };
+  await showAgain();
+  await showAgain();
+  expect(asked).toHaveLength(3);
+  answer = byDefault;
+  await settle(PAUSE_MS);
+  await showAgain();
+  expect(asked.slice(3, 3 + LISTS.length)).toEqual(LISTS);
+});
+
+test("a good answer or a refusal in between: the failures before it don't count", async () => {
+  localStorage.setItem("slopelog-areas", "[7,3]");
+  answer = (path) => {
+    if (/map-config$|page_size=50$|areas$|areas\?|areas\/7\/map$/.test(path)) return refusal(500);
+    return path.startsWith("/api/v1/areas/totals") ? refusal(404) : byDefault(path);
+  };
+  await startApp();
+  await settle(DELAY_MS);
+  expect(asked).toEqual([...LISTS, "/api/v1/areas/7/map", ...area(3)]);
 });
 
 test("a plan without all time: this season only, and the refusal is asked for once", async () => {
