@@ -45,6 +45,24 @@ CONTENT_TYPES = (
 NUL_COOKIE = 'sessionid="aaaaaaaaaaaa\\000"'
 
 
+def as_environ(data):
+    """Header bytes as a WSGI server passes them on."""
+    return data.decode("latin-1")
+
+
+NUL_COOKIES = (
+    NUL_COOKIE,
+    f"a=b; {NUL_COOKIE}; c=d",
+    'x="\\000"',
+    # With space characters outside ASCII around the value
+    NUL_COOKIE + as_environ(b"\xe2\x80\x83"),
+    NUL_COOKIE + as_environ(b"\xc2\xa0"),
+    NUL_COOKIE.replace("=", "=" + as_environ(b"\xe3\x80\x80")),
+    # Without the escape
+    "sessionid=aaaaaaaa\x00aaaa",
+)
+
+
 @override_settings(ERROR_REPORT_EMAIL="owner@example.com", ALLOWED_HOSTS=["testserver"])
 class RequestHeaderTests(TestCase):
     def setUp(self):
@@ -98,7 +116,7 @@ class RequestHeaderTests(TestCase):
                         self.assertRefused(path=path, method=method, query=query, content_type=content_type)
 
     def test_cookie_with_nul(self):
-        for cookie in (NUL_COOKIE, f"a=b; {NUL_COOKIE}; c=d", 'x="\\000"'):
+        for cookie in NUL_COOKIES:
             for path in PATHS:
                 with self.subTest(cookie=cookie, path=path):
                     self.assertRefused(path=path, method="GET", HTTP_COOKIE=cookie)
