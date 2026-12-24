@@ -11,6 +11,7 @@ import { GIVE_UP_MS, POLL_MS, startSync, type Strava, stravaQuery, type Sync } f
 import { action, link } from "../app/ui";
 import { formatDate, formatNumber, formatTime } from "../format";
 import { t } from "../messages/import";
+import { t as settingsText } from "../messages/settings";
 
 const CONNECT = "/accounts/strava/login/?process=connect&next=/app/import";
 const DISCONNECT = "/accounts/strava/connection/";
@@ -148,6 +149,8 @@ export function StravaCard() {
   // Not linked: what an earlier link left behind doesn't matter
   const offer = !connected && !reconnect;
   const busy = active && !offer;
+  // Strava granted no reading at the last connect: only connecting again helps
+  const unread = connected && data.missing.includes("read");
   const days = data.first_import_days;
 
   const syncNow = async () => {
@@ -228,7 +231,8 @@ export function StravaCard() {
         </p>
       )}
       {reconnect && !canConnect && <p className={note}>{t("strava.noApp")}</p>}
-      {(offer || reconnect) && canConnect && (
+      {unread && <p className="pt-2 text-sm font-semibold text-warning-text">{settingsText("strava.missingRead")}</p>}
+      {(offer || reconnect || unread) && canConnect && (
         <div className="pt-3">
           <ConnectButton />
         </div>

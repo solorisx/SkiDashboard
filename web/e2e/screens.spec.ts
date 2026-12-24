@@ -626,6 +626,68 @@ for (const width of [320, 360]) {
   });
 }
 
+// Strava's answers are made up, and no test follows a link to Strava
+const permissions = {
+  "settings-strava": stravaAnswer(),
+  "settings-strava-missing": stravaAnswer({ missing: ["read", "write"] }),
+  "settings-strava-none": stravaAnswer({ connected: false, last_synced: null }),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, settings and Strava`, () => {
+    test.use({ theme });
+    for (const [name, json] of Object.entries(permissions)) {
+      test(name, async ({ page, checkScreen }) => {
+        await page.route(STRAVA, (route) => route.fulfill({ json }));
+        await page.goto("/app/settings/strava");
+        await expect(page.getByRole("heading", { level: 1, name: "Strava" })).toBeFocused();
+        await expect(page.locator("main section").first()).toBeVisible();
+        await checkScreen(name);
+      });
+    }
+
+    test("settings-strava-off", async ({ page, checkScreen }) => {
+      await page.route(STRAVA, (route) =>
+        route.request().method() === "PATCH" ? route.fulfill({ status: 204 }) : route.fulfill({ json: stravaAnswer({ may_write: true }) }),
+      );
+      await page.goto("/app/settings/strava");
+      const write = page.getByRole("switch", { name: "Write lifts into descriptions on Strava" });
+      await expect(write).toBeChecked();
+      await write.press("Space");
+      await expect(write).not.toBeChecked();
+      await expect(write).toBeFocused();
+      await expect(page.getByText("Descriptions already written stay.")).toBeVisible();
+      await checkScreen("settings-strava-off");
+    });
+  });
+}
+
+test("settings lead to what Strava may do, by keyboard", async ({ page }) => {
+  await mockSettings(page);
+  await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer() }));
+  await page.goto("/app/settings");
+  await page.getByRole("link", { name: "Strava Connected" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Strava" })).toBeFocused();
+});
+
+for (const width of [320, 360]) {
+  test(`settings and Strava: at ${width} px and twice the text size nothing scrolls sideways`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer({ may_write: true, missing: ["read", "write"] }) }));
+    await page.goto("/app/settings/strava");
+    await expect(page.getByRole("switch")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main button, main a").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await page.screenshot({ path: `e2e-results/screens/settings-strava-${width}-large-text.png`, fullPage: true });
+  });
+}
+
 // The real server, by keyboard. Each project its own switch and put back, as they share the account. A season that
 // starts a day later moves none of the seeded days
 test("settings are stored by the server", async ({ page }, info) => {

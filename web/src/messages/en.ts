@@ -232,6 +232,7 @@ export const en = {
   "day.corrected": "You corrected this day by hand.",
   "day.correct": "Fix this day",
   "day.strava": "View on Strava",
+  "strava.title": "Strava",
   "map.title": "Map of this day. The list of lifts and pistes below holds the same as text.",
   "map.titleNoRuns": "Map of your track on this day",
   "map.areaTitle": "Map of {area}. The list below holds the same as text.",

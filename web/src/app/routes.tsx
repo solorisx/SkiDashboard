@@ -30,6 +30,7 @@ export const routes: RouteObject[] = [
       { path: "more", element: <MorePage /> },
       { path: "feedback", element: <OnDemand part="feedback" title={t("feedback.title")} show={(screen) => <screen.FeedbackPage />} /> },
       { path: "settings", element: <OnDemand part="settings" title={t("more.settings")} show={(screen) => <screen.SettingsPage />} /> },
+      { path: "settings/strava", element: <OnDemand part="settings" title={t("strava.title")} show={(screen) => <screen.StravaPage />} /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

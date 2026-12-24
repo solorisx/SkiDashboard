@@ -1,5 +1,6 @@
 import { onlineManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "../app/queryClient";
@@ -40,9 +41,11 @@ async function show(write: (body: object) => Response | Promise<Response> = merg
   client = createQueryClient();
   for (const key of ["me", "days", "rides", "areas", "passes"]) client.setQueryData([key], {});
   render(
-    <QueryClientProvider client={client}>
-      <SettingsPage />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <SettingsPage />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
   await screen.findByRole("heading", { level: 2, name: t("settings.season") });
 }

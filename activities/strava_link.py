@@ -1,6 +1,9 @@
 """A user's Strava link: what there is to say about it, and starting a sync.
 
 Nothing here calls Strava, and nothing returned names the athlete or holds an id or a token.
+
+What Strava granted is read from the address it sends the browser back to (``note_granted``); ``opt_in_strava_write``
+is only switched on by that, never by asking for it.
 """
 
 from allauth.socialaccount.adapter import get_adapter
@@ -12,6 +15,12 @@ from core.ratelimit import refund
 
 from . import history_import, sync_status
 from .tasks import sync_user_activities_task
+
+# Session keys. The marks are read by core.strava_adapter: the second adds writing to what is asked at Strava
+REAUTH = "strava_reauth_needed"
+ASK_WRITE = "strava_reauth_write_scope"
+# What was asked of Strava, or is needed, and was not granted: a list of "read" and "write"
+MISSING = "strava_missing"
 
 
 def _account(user):
@@ -49,6 +58,48 @@ def first_import_days(profile):
     return settings.FREE_TIER_MAX_SYNC_DAYS
 
 
+def note_granted(request, sociallogin):
+    """Act on what Strava granted at a sign-in or connect. Without ``scope`` in the address, nothing was."""
+    owner = sociallogin.account.user
+    granted = request.GET.get("scope", "").split(",")
+    writes = "activity:write" in granted
+    asked = bool(request.session.get(ASK_WRITE))
+    own = request.user.is_authenticated and request.user.pk == owner.pk
+    profile = UserProfile.objects.filter(user=owner)
+    if not writes:
+        profile.update(opt_in_strava_write=False)
+    elif asked and own:
+        profile.update(opt_in_strava_write=True)
+    # Another account's link that someone tried to connect: nothing to tell them about their own
+    if not (own or request.user.is_anonymous):
+        return
+    missing = []
+    if "scope" in request.GET and "activity:read" not in granted:
+        missing.append("read")
+    if asked and not writes:
+        missing.append("write")
+    if missing:
+        request.session[MISSING] = missing
+    else:
+        request.session.pop(MISSING, None)
+
+
+def set_write(request, wanted):
+    """Ask for writing at the next connect, or switch it off now.
+
+    Switching on only marks the session: the setting follows what Strava then grants.
+    """
+    if wanted:
+        request.session[ASK_WRITE] = True
+        return
+    UserProfile.objects.filter(user=request.user).update(opt_in_strava_write=False)
+    for mark in (REAUTH, ASK_WRITE):
+        request.session.pop(mark, None)
+    missing = [what for what in request.session.pop(MISSING, []) if what != "write"]
+    if missing:
+        request.session[MISSING] = missing
+
+
 def state(request):
     """The link and the sync of the signed-in user."""
     user = request.user
@@ -61,6 +112,8 @@ def state(request):
         "last_synced": profile.last_strava_sync if profile else None,
         "sync": _current_sync(user.id, account),
         "history": history_import.status(user.id),
+        "may_write": bool(profile and profile.opt_in_strava_write),
+        "missing": request.session.get(MISSING, []) if account else [],
     }
 
 
