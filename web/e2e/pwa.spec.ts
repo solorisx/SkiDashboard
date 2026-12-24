@@ -552,12 +552,18 @@ ownSession("a session that ended in one tab: the other says after sign-in which 
 
 ownSession("somebody else's session in this browser: the days of the one before go from the screen", async ({ page, owner }) => {
   await expect(page.getByRole("link", { name: DAY })).toBeVisible();
-  // As after a sign-in on a page that deletes nothing itself
+  // As after a sign-in on a page that deletes nothing itself. Every answer then names the new user, or the page
+  // would start again over and over
+  const headers = (response: { headers: () => Record<string, string> }) => ({ ...response.headers(), "x-slopelog-user": String(Number(owner) + 1) });
+  await page.route("**/api/v1/**", async (route) => {
+    const response = await route.fetch().catch(() => undefined);
+    await (response ? route.fulfill({ response, headers: headers(response) }) : route.abort());
+  });
   await page.route("**/api/v1/me", async (route) => {
     const response = await route.fetch().catch(() => {
       throw new Error("could not fetch /api/v1/me");
     });
-    await route.fulfill({ response, json: { ...(await response.json()), id: Number(owner) + 1 } });
+    await route.fulfill({ response, headers: headers(response), json: { ...(await response.json()), id: Number(owner) + 1 } });
   });
   await page.route("**/api/v1/days?*", (route) => route.abort());
   // Coming back to the tab an hour later
