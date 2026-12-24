@@ -12,7 +12,7 @@ from django.test import TestCase, override_settings
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
-from activities.models import Activity, ActivityBadge, Badge, Lap, UploadedFile
+from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide, UploadedFile
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
@@ -224,6 +224,27 @@ def price_case(**body):
     return Case(make=make, shared_setup=setup, shared=frozenset({"path.area_id"}), plain=plain)
 
 
+def ride_case(*owned, shared=(), **plain):
+    """A day of the owner with one run, on which there is a lift ride and a ride on a shared piste."""
+
+    def setup():
+        area = make_covered_area("Rides")
+        values = {"body.lift_id": make_lift(area).pk, "path.piste_id": make_piste(area).pk}
+        return {name: values[name] for name in shared}
+
+    def make(user, shared_values):
+        area = make_covered_area("Rides")
+        piste = shared_values.get("path.piste_id") or make_piste(area).pk
+        activity = make_activity(user, ski_area=area, timezone="UTC", processed_on=NOON)
+        lap = make_lap(activity)
+        lift_ride = LiftRide.objects.create(lap=lap, aerialway=make_lift(area), timestamp=NOON)
+        PisteRide.objects.create(lap=lap, piste_id=piste, timestamp=NOON)
+        ids = {"path.day_id": activity.pk, "path.run_id": lap.pk, "body.run_id": lap.pk, "path.ride_id": lift_ride.pk}
+        return {name: ids[name] for name in owned}
+
+    return Case(make=make, shared_setup=setup, owned=frozenset(owned), shared=frozenset(shared), plain=plain)
+
+
 def pass_write_case(method):
     """A write of the caller's own pass, in an area where both have a day. ``method``: POST, PUT or DELETE."""
     made = {}
@@ -301,6 +322,26 @@ CASES = {
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
+    ("GET", "/api/v1/days/{day_id}/rides"): ride_case("path.day_id"),
+    ("GET", "/api/v1/days/{day_id}/runs/{run_id}/lifts"): ride_case("path.day_id", "path.run_id"),
+    ("POST", "/api/v1/days/{day_id}/rides/lifts"): ride_case(
+        "path.day_id",
+        "body.run_id",
+        shared=("body.lift_id",),
+        **{"body.time": "12:01", "body.uphill": True, "body.revision": "1-0"},
+    ),
+    ("PATCH", "/api/v1/days/{day_id}/rides/lifts/{ride_id}"): ride_case(
+        "path.day_id",
+        "path.ride_id",
+        shared=("body.lift_id",),
+        **{"body.time": "12:01", "body.uphill": False, "body.revision": "1-0"},
+    ),
+    ("DELETE", "/api/v1/days/{day_id}/rides/lifts/{ride_id}"): ride_case(
+        "path.day_id", "path.ride_id", **{"query.revision": "1-0"}
+    ),
+    ("DELETE", "/api/v1/days/{day_id}/runs/{run_id}/pistes/{piste_id}"): ride_case(
+        "path.day_id", "path.run_id", shared=("path.piste_id",), **{"query.revision": "1-0"}
+    ),
     ("PUT", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(amount="60", currency="CHF"),
     ("DELETE", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(),
     ("GET", "/api/v1/imports"): Case(make=with_upload),
