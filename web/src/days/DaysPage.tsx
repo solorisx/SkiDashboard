@@ -1,9 +1,10 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "react-router";
 
 import { type DayRow, daysQuery } from "../api/days";
-import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { action, Failed, Heading, Loading, Page } from "../app/ui";
+import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages";
 import { newText } from "./newText";
@@ -86,29 +87,33 @@ export function DayList({ query }: { query: DayListQuery }) {
   );
 }
 
+const welcome = (screen: typeof import("./Welcome")) => <screen.Welcome />;
+
+const hasDays = (data: DayListQuery["data"]) => data?.pages.some((page) => page.items.length);
+
 export function DaysPage() {
-  const query = useDayList(daysQuery);
-  if (query.isPending) return <Loading />;
-  if (query.isError && !query.data) {
+  // "No days" is only believed once asked for here: an import may have changed it since the list was last shown
+  const query = useInfiniteQuery({ ...daysQuery, refetchOnMount: ({ state }) => (hasDays(state.data) ? true : "always") });
+  const none = !!query.data && !hasDays(query.data);
+  // Once shown, the welcome stays when a later request fails
+  const [welcomed, setWelcomed] = useState(false);
+  if (none && query.isFetchedAfterMount && !query.isError && !welcomed) setWelcomed(true);
+  if (query.isPending || (none && !query.isFetchedAfterMount)) return <Loading />;
+  if (query.isError && (!query.data || (none && !welcomed))) {
     return (
       <Page>
         <Failed page error={query.error} retry={() => void query.refetch()} />
       </Page>
     );
   }
+  if (none) {
+    return <OnDemand part="welcome" title={t("app.name")} show={welcome} />;
+  }
   return (
     <Page>
       <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
         {t("days.title")}
       </Heading>
-      {query.data && !query.data.pages.some((page) => page.items.length) && (
-        <>
-          <p>{t("days.empty")}</p>
-          <a className={link} href="/activities/">
-            {t("days.import")}
-          </a>
-        </>
-      )}
       <DayList query={query} />
     </Page>
   );
