@@ -138,8 +138,8 @@ test.each([
 ] as const)("running, %s", async (state, more, words) => {
   await show({ sync: stravaSync({ state, ...more }) });
   expect(text()).toContain(words);
-  const bar = screen.getByRole("progressbar");
-  expect(bar.getAttribute("value")).toBe(state === "importing" ? "12" : null);
+  // A bar only where there is something to count
+  expect(screen.queryByRole("progressbar")?.getAttribute("value")).toBe(state === "importing" ? "12" : undefined);
   expect(button("Sync now")).toBeNull();
   await pass(5000);
   expect(asked).toBe(2);
@@ -148,7 +148,6 @@ test.each([
 test("a wait whose time has passed is left over: nothing runs", async () => {
   await show({ sync: stravaSync({ state: "waiting", resume_at: "2026-03-20T11:59:00Z" }) });
   expect(text()).not.toContain("Strava is busy");
-  expect(screen.queryByRole("progressbar")).toBeNull();
   expect(button("Sync now")).not.toBeNull();
   await pass(20_000);
   expect(asked).toBe(1);
@@ -157,9 +156,9 @@ test("a wait whose time has passed is left over: nothing runs", async () => {
 test("a watched wait gets a minute to report", async () => {
   await show({ sync: stravaSync({ state: "waiting", resume_at: "2026-03-20T12:00:10Z" }) });
   await pass(30_000);
-  expect(screen.queryByRole("progressbar")).not.toBeNull();
+  expect(text()).toContain("Strava is busy");
   await pass(60_000);
-  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(text()).not.toContain("Strava is busy");
 });
 
 test.each([

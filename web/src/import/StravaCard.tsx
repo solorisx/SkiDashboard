@@ -9,7 +9,7 @@ import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { GIVE_UP_MS, POLL_MS, startSync, type Strava, stravaQuery, type Sync } from "../api/strava";
 import { action, link } from "../app/ui";
-import { formatDate, formatDateTime, formatNumber, formatTime } from "../format";
+import { formatDate, formatNumber, formatTime } from "../format";
 import { t } from "../messages/import";
 
 const CONNECT = "/accounts/strava/login/?process=connect&next=/app/import";
@@ -33,8 +33,10 @@ const running = (sync: Sync, watched: boolean, at: number) =>
 
 /** "14:05", with the day if it isn't today. */
 function when(at: string | number, timeZone: string) {
-  const today = formatDate(new Date(), timeZone) === formatDate(new Date(at), timeZone);
-  return today ? formatTime(new Date(at), timeZone) : formatDateTime(new Date(at), timeZone);
+  const day = formatDate(new Date(at), timeZone);
+  const time = formatTime(new Date(at), timeZone);
+  // Not `formatDateTime`: nothing else uses it, so it would join the first load
+  return day === formatDate(new Date(), timeZone) ? time : `${day}, ${time}`;
 }
 
 function progress(sync: Sync, timeZone: string) {
@@ -60,8 +62,8 @@ function counts(sync: Sync) {
 
 /** Strava's own button, unchanged: their brand rules. */
 const ConnectButton = () => (
-  <a href={CONNECT} className="inline-block max-w-full rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link">
-    <img src="/static/img/btn_strava_connect_with_orange.svg" alt={t("strava.button")} width={237} height={48} />
+  <a href={CONNECT} className="inline-flex min-h-11 max-w-full items-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link">
+    <img src="/static/img/btn_strava_connect_with_orange.svg" alt={t("strava.button")} width={237} height={48} className="min-w-0" />
   </a>
 );
 
@@ -174,11 +176,13 @@ export function StravaCard() {
       {active ? (
         <>
           <output className="block py-1">{gaveUp ? t("strava.still") : progress(sync, timeZone)}</output>
-          {!gaveUp && (
+          {!gaveUp && sync.state === "importing" && (
+            // The base style sheet takes the native look, and with it the accent colour. Inline: see the first load
             <progress
               aria-label={t("strava.progress")}
-              className="h-2 w-full accent-link"
-              {...(sync.state === "importing" && { value: sync.ok + sync.failed, max: sync.total })}
+              style={{ all: "revert", width: "100%", accentColor: "var(--sl-link)" }}
+              value={sync.ok + sync.failed}
+              max={sync.total}
             />
           )}
         </>
