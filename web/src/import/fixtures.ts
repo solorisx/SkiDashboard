@@ -44,5 +44,7 @@ export const strava = (answer: Partial<Strava> = {}): Strava => ({
   last_synced: "2026-03-20T11:50:00Z",
   sync: stravaSync(),
   history: null,
+  may_write: false,
+  missing: [],
   ...answer,
 });

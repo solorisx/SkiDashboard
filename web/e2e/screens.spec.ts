@@ -12,7 +12,7 @@ import {
 } from "../src/import/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
-import { expect, test } from "../scripts/e2e-fixture";
+import { expect, test } from "./helpers";
 
 // `ready`: text that only this screen shows
 // `map`: the screen has a map; the picture waits until it is drawn
@@ -481,6 +481,8 @@ for (const theme of ["light", "dark"] as const) {
         }
         await expect(page.getByRole("main")).toContainText(ready);
         if (map) await expect(page.locator("[data-ready]")).toBeVisible();
+        // The loading placeholder of the lines goes once they are there
+        await expect(page.locator("div[data-room]")).toHaveCount(0);
         await checkScreen(name);
       });
     }
@@ -627,6 +629,68 @@ for (const width of [320, 360]) {
   });
 }
 
+// Strava's answers are made up, and no test follows a link to Strava
+const permissions = {
+  "settings-strava": stravaAnswer(),
+  "settings-strava-missing": stravaAnswer({ missing: ["read", "write"] }),
+  "settings-strava-none": stravaAnswer({ connected: false, last_synced: null }),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, settings and Strava`, () => {
+    test.use({ theme });
+    for (const [name, json] of Object.entries(permissions)) {
+      test(name, async ({ page, checkScreen }) => {
+        await page.route(STRAVA, (route) => route.fulfill({ json }));
+        await page.goto("/app/settings/strava");
+        await expect(page.getByRole("heading", { level: 1, name: "Strava" })).toBeFocused();
+        await expect(page.locator("main section").first()).toBeVisible();
+        await checkScreen(name);
+      });
+    }
+
+    test("settings-strava-off", async ({ page, checkScreen }) => {
+      await page.route(STRAVA, (route) =>
+        route.request().method() === "PATCH" ? route.fulfill({ status: 204 }) : route.fulfill({ json: stravaAnswer({ may_write: true }) }),
+      );
+      await page.goto("/app/settings/strava");
+      const write = page.getByRole("switch", { name: "Write lifts into descriptions on Strava" });
+      await expect(write).toBeChecked();
+      await write.press("Space");
+      await expect(write).not.toBeChecked();
+      await expect(write).toBeFocused();
+      await expect(page.getByText("Descriptions already written stay.")).toBeVisible();
+      await checkScreen("settings-strava-off");
+    });
+  });
+}
+
+test("settings lead to what Strava may do, by keyboard", async ({ page }) => {
+  await mockSettings(page);
+  await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer() }));
+  await page.goto("/app/settings");
+  await page.getByRole("link", { name: "Strava Connected" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Strava" })).toBeFocused();
+});
+
+for (const width of [320, 360]) {
+  test(`settings and Strava: at ${width} px and twice the text size nothing scrolls sideways`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer({ may_write: true, missing: ["read", "write"] }) }));
+    await page.goto("/app/settings/strava");
+    await expect(page.getByRole("switch")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main button, main a").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await page.screenshot({ path: `e2e-results/screens/settings-strava-${width}-large-text.png`, fullPage: true });
+  });
+}
+
 // The real server, by keyboard. Each project its own switch and put back, as they share the account. A season that
 // starts a day later moves none of the seeded days
 test("settings are stored by the server", async ({ page }, info) => {
@@ -653,54 +717,125 @@ test("settings are stored by the server", async ({ page }, info) => {
   }
 });
 
-// The real server. One project only: the theme is the account's, and it is put back
-test("the theme: applied at once, kept over a reload and on the server's pages, or like the device", async ({ page, context }, info) => {
-  test.skip(info.project.name !== "desktop", "changes the account");
-  const html = page.locator("html");
-  const dark = /(^| )dark( |$)/;
-  const sent: unknown[] = [];
-  page.on("request", (request) => request.method() === "PATCH" && sent.push(request.postDataJSON()));
-  const stored = () => page.waitForResponse((response) => response.request().method() === "PATCH");
-  const choose = async (name: string) => {
+// The real server, with an account of this test's own (scripts/e2e-server.sh): the theme is the account's, and the tests
+// beside it must not see it change. One project only, as both would change it
+test.describe("an account of its own", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("the theme: applied at once, kept over a reload and on the server's pages, or like the device", async ({ page, context }, info) => {
+    test.skip(info.project.name !== "desktop", "changes the account");
+    // By request: the sign-in page asks other hosts for its scripts
+    await page.request.get("/accounts/login/");
+    const csrfmiddlewaretoken = (await context.cookies()).find((cookie) => cookie.name === "csrftoken")!.value;
+    const form = { csrfmiddlewaretoken, login: "theme@slopelog.invalid", password: process.env.DEMO_PASSWORD! };
+    // Playwright's error would print the typed value
+    await page.request.post("/accounts/login/", { form, headers: { Referer: new URL("/", info.project.use.baseURL).href } }).catch(() => {
+      throw new Error("could not sign in");
+    });
+    const html = page.locator("html");
+    const dark = /(^| )dark( |$)/;
+    const sent: unknown[] = [];
+    page.on("request", (request) => request.method() === "PATCH" && sent.push(request.postDataJSON()));
+    const stored = () => page.waitForResponse((response) => response.request().method() === "PATCH");
+    const choose = async (name: string) => {
+      const answer = stored();
+      await page.getByRole("radio", { name }).click();
+      expect((await answer).status()).toBe(200);
+    };
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/app/settings");
+    await choose("Dark");
+    await expect(html).toHaveClass(dark);
+    await page.reload();
+    await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
+    await expect(html).toHaveClass(dark);
+    // Read as sent: the current app's pages ask other hosts for their scripts
+    expect(await (await page.request.get("/accounts/profile/")).text()).toMatch(/<html[^>]*class="[^"]*dark/);
+
+    await choose("Like this device");
+    await expect(html).not.toHaveClass(dark);
+    sent.length = 0;
     const answer = stored();
-    await page.getByRole("radio", { name }).click();
-    expect((await answer).status()).toBe(200);
-  };
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("/app/settings");
-  await choose("Dark");
-  await expect(html).toHaveClass(dark);
-  await page.reload();
-  await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
-  await expect(html).toHaveClass(dark);
-  // Read as sent: the current app's pages ask other hosts for their scripts
-  expect(await (await page.request.get("/accounts/profile/")).text()).toMatch(/<html[^>]*class="[^"]*dark/);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(html).toHaveClass(dark);
+    await answer;
+    expect(sent).toEqual([{ theme: "dark" }]);
+    await page.reload();
+    await expect(page.getByRole("radio", { name: "Like this device" })).toBeChecked();
+    await expect(html).toHaveClass(dark);
 
-  await choose("Like this device");
-  await expect(html).not.toHaveClass(dark);
-  sent.length = 0;
-  const answer = stored();
-  await page.emulateMedia({ colorScheme: "dark" });
-  await expect(html).toHaveClass(dark);
-  await answer;
-  expect(sent).toEqual([{ theme: "dark" }]);
-  await page.reload();
-  await expect(page.getByRole("radio", { name: "Like this device" })).toBeChecked();
-  await expect(html).toHaveClass(dark);
+    // Another device of the same account: it follows the account, not its own theme
+    const other = await context.browser()!.newContext({ storageState: await context.storageState(), colorScheme: "light" });
+    await other.addInitScript(() => localStorage.removeItem("slopelog-theme-device"));
+    const second = await other.newPage();
+    await second.goto(new URL("/app/settings", page.url()).href);
+    await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
+    await other.close();
 
-  // Another device of the same account: it follows the account, not its own theme
-  const other = await context.browser()!.newContext({ storageState: await context.storageState(), colorScheme: "light" });
-  await other.addInitScript(() => localStorage.removeItem("slopelog-theme-device"));
-  const second = await other.newPage();
-  await second.goto(new URL("/app/settings", page.url()).href);
-  await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
-  await other.close();
-
-  await choose("Light");
-  await expect(html).not.toHaveClass(dark);
-  await page.reload();
-  await expect(html).not.toHaveClass(dark);
+    await choose("Light");
+    await expect(html).not.toHaveClass(dark);
+    await page.reload();
+    await expect(html).not.toHaveClass(dark);
+  });
 });
+
+const DELETED = "**/api/v1/deleted-days";
+const deletedDays = {
+  connected: true,
+  total: 14,
+  items: ["2026-01-14", "2026-01-02", "2025-12-20"].map((date, i) => ({
+    id: i + 1,
+    strava_url: `https://www.strava.com/activities/${i + 1}`,
+    deleted_on: `${date}T12:00:00Z`,
+  })),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, deleted days`, () => {
+    test.use({ theme });
+    test("deleted days: from the settings, one restored, one too soon", async ({ page, checkScreen }) => {
+      await mockSettings(page);
+      await page.route(DELETED, (route) => route.fulfill({ json: deletedDays }));
+      await page.route(`${DELETED}/*/restore`, (route) =>
+        route.request().url().endsWith("/1/restore")
+          ? route.fulfill({ json: { result: "importing" } })
+          : route.fulfill({ status: 429, headers: { "Retry-After": "600" }, json: { error: { code: "rate_limited", message: "", fields: [] } } }),
+      );
+      await page.goto("/app/settings");
+      await page.getByRole("link", { name: "Deleted days (14)" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Deleted days" })).toBeFocused();
+      await expect(page.getByText("11 older ones aren't shown.")).toBeVisible();
+      await checkScreen("deleted-days");
+      const first = page.getByRole("button", { name: "Restore, deleted on 14 Jan 2026" });
+      await first.press("Enter");
+      await expect(page.getByText("Being imported.")).toBeVisible();
+      await expect(first).toBeFocused();
+      await page.getByRole("button", { name: "Restore, deleted on 2 Jan 2026" }).click();
+      await expect(page.getByText("You can try again at")).toBeVisible();
+      await checkScreen("deleted-days-restored");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`deleted days: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await page.route(DELETED, (route) => route.fulfill({ json: deletedDays }));
+    await page.route(`${DELETED}/*/restore`, (route) => route.fulfill({ json: { result: "unblocked" } }));
+    await page.goto("/app/settings/deleted-days");
+    await page.getByRole("button", { name: "Restore, deleted on 14 Jan 2026" }).click();
+    await expect(page.getByText("Free again.")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main button, main a").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await page.screenshot({ path: `e2e-results/screens/deleted-days-${width}-large-text.png`, fullPage: true });
+  });
+}
 
 const FEEDBACK = "**/api/v1/feedback";
 
@@ -904,6 +1039,8 @@ for (const theme of ["light", "dark"] as const) {
         await mockDays(page, 2);
         await page.goto(`/app/areas/1${path}`);
         await expect(page.getByRole("main")).toContainText(text);
+        // A piste's page has no map
+        if (name.startsWith("area-")) await expect(page.locator("[data-ready]")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         await checkScreen(name);
       });
@@ -3211,6 +3348,96 @@ test("import: a 5 MB day goes out as gzip under its own name, and Days has it wi
   await page.getByRole("link", { name: "Days", exact: true }).click();
   await expect(page.locator("main li").first()).toBeVisible();
 });
+
+// Installing: the browser's offer is made by the test, as Playwright's browser makes none
+const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1";
+const INSTALL_TITLE = "Slopelog on your home screen";
+
+/** As on the second day of use: the first visit records who is signed in, so the day is set after it. */
+async function usedBefore(page: Page) {
+  await page.goto("/app/more");
+  await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("slopelog-install", JSON.stringify({ first: "before", shown: [] })));
+}
+
+const offerInstall = (page: Page) =>
+  page.evaluate(() => {
+    const userChoice = Promise.resolve({ outcome: "dismissed" });
+    window.dispatchEvent(Object.assign(new Event("beforeinstallprompt"), { prompt: async () => {}, userChoice }));
+  });
+
+/** Days with the offer made before the list is there. */
+async function daysWithOffer(page: Page) {
+  const list = gate();
+  await page.route("**/api/v1/days?*", async (route) => {
+    await list.held;
+    await route.fallback();
+  });
+  const part = page.waitForResponse((response) => response.url().includes("/assets/InstallRow-"));
+  await page.goto("/app/");
+  await expect(page.getByText("Loading…")).toBeVisible();
+  await offerInstall(page);
+  await (await part).finished();
+  list.release();
+  await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, install`, () => {
+    test.use({ theme });
+
+    test("install: the card on a phone, once", async ({ page, checkScreen }, info) => {
+      test.skip(info.project.name !== "phone", "the card is for phones");
+      await usedBefore(page);
+      await daysWithOffer(page);
+      await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toBeVisible();
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      const close = await box(page, 'button[aria-label="Close"]');
+      expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(44);
+      await checkScreen("install-card");
+      await page.screenshot({ path: `e2e-results/screens/install-card-window-${theme}.png` });
+      await page.getByRole("button", { name: "Close" }).tap();
+      await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toHaveCount(0);
+      await daysWithOffer(page);
+      await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toHaveCount(0);
+    });
+
+    test("install: under More, the browser's question and then where to find it", async ({ page, checkScreen }, info) => {
+      await page.goto("/app/more");
+      const row = page.getByRole("button", { name: "Install the app" });
+      await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+      await expect(row).toHaveCount(0);
+      await offerInstall(page);
+      await row.click();
+      await row.click();
+      await expect(page.getByText("Open your browser's menu")).toBeVisible();
+      await checkScreen("install-more");
+      await page.screenshot({ path: `e2e-results/screens/install-more-window-${info.project.name}-${theme}.png` });
+    });
+
+    test.describe("on an iPhone", () => {
+      test.use({ userAgent: IPHONE_UA });
+
+      test("install: the steps, from the card and from More", async ({ page, checkScreen }, info) => {
+        if (info.project.name === "phone") {
+          await usedBefore(page);
+          await page.goto("/app/");
+          await page.getByRole("button", { name: "Show me how" }).tap();
+          await expect(page.getByText("Choose Add to Home Screen; you may have to scroll or tap View More")).toBeVisible();
+          await checkScreen("install-steps-card");
+          await page.screenshot({ path: `e2e-results/screens/install-steps-card-window-${theme}.png` });
+          await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+          await checkScreen("install-steps-large");
+        }
+        await page.goto("/app/more");
+        await page.getByRole("button", { name: "Install the app" }).click();
+        await expect(page.getByText("Tap Share")).toBeVisible();
+        await checkScreen("install-steps-more");
+        await page.screenshot({ path: `e2e-results/screens/install-steps-more-window-${info.project.name}-${theme}.png` });
+      });
+    });
+  });
+}
 
 const NO_DAYS = "**/api/v1/days?*";
 const addDay = (page: Page) => page.getByRole("link", { name: "Add your first day" });

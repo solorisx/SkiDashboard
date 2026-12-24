@@ -287,6 +287,8 @@
               "/more",
               "/feedback",
               "/settings",
+              "/settings/deleted-days",
+              "/settings/strava",
               "*"
             ],
             "title": "Route",
@@ -674,6 +676,56 @@
           "device"
         ],
         "title": "DayRow",
+        "type": "object"
+      },
+      "DeletedDay": {
+        "properties": {
+          "deleted_on": {
+            "format": "date-time",
+            "title": "Deleted On",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "strava_url": {
+            "title": "Strava Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "strava_url",
+          "deleted_on"
+        ],
+        "title": "DeletedDay",
+        "type": "object"
+      },
+      "DeletedDaysOut": {
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeletedDay"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connected",
+          "total",
+          "items"
+        ],
+        "title": "DeletedDaysOut",
         "type": "object"
       },
       "DetectedTimeZoneIn": {
@@ -2096,6 +2148,23 @@
         "title": "PisteRideOut",
         "type": "object"
       },
+      "RestoreOut": {
+        "properties": {
+          "result": {
+            "enum": [
+              "importing",
+              "unblocked"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "RestoreOut",
+        "type": "object"
+      },
       "RiddenLine": {
         "properties": {
           "first_ridden": {
@@ -2761,6 +2830,20 @@
         "title": "StartPoint",
         "type": "object"
       },
+      "StravaIn": {
+        "additionalProperties": false,
+        "properties": {
+          "may_write": {
+            "title": "May Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "may_write"
+        ],
+        "title": "StravaIn",
+        "type": "object"
+      },
       "StravaOut": {
         "properties": {
           "can_connect": {
@@ -2804,6 +2887,21 @@
             ],
             "title": "Last Synced"
           },
+          "may_write": {
+            "title": "May Write",
+            "type": "boolean"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
           "sync": {
             "$ref": "#/components/schemas/SyncState"
           }
@@ -2814,7 +2912,9 @@
           "first_import_days",
           "last_synced",
           "sync",
-          "history"
+          "history",
+          "may_write",
+          "missing"
         ],
         "title": "StravaOut",
         "type": "object"
@@ -5391,6 +5491,216 @@
         "summary": "Swap Piste Ride"
       }
     },
+    "/api/v1/deleted-days": {
+      "get": {
+        "description": "The newest 50 of the deleted days, newest first; ``total`` counts all.",
+        "operationId": "deleted_days",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedDaysOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Deleted Days"
+      }
+    },
+    "/api/v1/deleted-days/{deleted_id}/restore": {
+      "post": {
+        "description": "Let a deleted day be imported again. 409 ``import_running``; 429 shares its limit with syncing.",
+        "operationId": "restore_deleted_day",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deleted_id",
+            "required": true,
+            "schema": {
+              "title": "Deleted Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Restore Deleted Day"
+      }
+    },
     "/api/v1/feedback": {
       "post": {
         "operationId": "send_feedback",
@@ -7018,6 +7328,112 @@
           }
         ],
         "summary": "Strava"
+      },
+      "patch": {
+        "description": "Switch writing to Strava off, or ask for it: the client then sends the user to Strava, whose answer decides.\n\n409 ``not_connected`` if asked for without a link.",
+        "operationId": "change_strava",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StravaIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Change Strava"
       }
     },
     "/api/v1/strava/sync": {

@@ -33,9 +33,12 @@ class FirstImportTests(TestCase):
         cache.clear()
         self.user = User.objects.create_user(username="skier", email="s@example.com", password="x")
         self.request = RequestFactory().get("/")
+        # Read by the receiver that notes what Strava granted
+        self.request.user = self.user
+        self.request.session = {}
 
     def login(self, provider="strava"):
-        return SimpleNamespace(account=SimpleNamespace(provider=provider), user=self.user)
+        return SimpleNamespace(account=SimpleNamespace(provider=provider, user=self.user), user=self.user)
 
     def send(self, signal=social_account_added, provider="strava"):
         kwargs = {"request": self.request, "sociallogin": self.login(provider)}

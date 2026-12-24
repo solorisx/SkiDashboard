@@ -62,21 +62,20 @@ MAP_PISTES = """
 """
 
 
-def _key_sql(column):
+def key_sql(column):
     """Text as pistes are compared: without case and spaces, NULL if nothing is left."""
     return f"NULLIF(lower(replace({column}, ' ', '')), '')"
 
 
 def grade_sql(alias):
     """The grade of the osm_piste row ``alias`` as pistes are compared; "" for none."""
-    return f"COALESCE({_key_sql(f'{alias}.piste_difficulty')}, '')"
+    return f"COALESCE({key_sql(f'{alias}.piste_difficulty')}, '')"
 
 
 def piste_keys_sql(alias):
     """The columns ``name_key``, ``ref_key`` and ``grade`` of the osm_piste row ``alias``."""
     return (
-        f"{_key_sql(f'{alias}.name')} AS name_key, {_key_sql(f'{alias}.ref')} AS ref_key, "
-        f"{grade_sql(alias)} AS grade"
+        f"{key_sql(f'{alias}.name')} AS name_key, {key_sql(f'{alias}.ref')} AS ref_key, " f"{grade_sql(alias)} AS grade"
     )
 
 
@@ -98,7 +97,7 @@ WHOLE_PISTES_SQL = f"""
     WITH area AS MATERIALIZED (
         SELECT id, geom, cos(radians(ST_Y(ST_Centroid(geom)))) AS k FROM osm_skiarea WHERE id = ANY(%s)
     ), part AS MATERIALIZED (
-        SELECT area.id AS area_id, piste.id, {piste_keys_sql("piste")},
+        SELECT area.id AS area_id, piste.id, {piste_keys_sql("piste")}, piste.geom,
             ST_Scale(ST_Transform(piste.geom, 3857), area.k, area.k) AS line
         FROM area JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
         WHERE {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
@@ -119,10 +118,17 @@ WHOLE_PISTES_SQL = f"""
     UNION ALL
     SELECT area_id, id, id, 2 FROM part WHERE COALESCE(name_key, ref_key) IS NULL
     UNION ALL
-    SELECT bare.area_id, bare.id, other.id, 3
-    FROM part bare JOIN part other USING (area_id, grade)
-    WHERE COALESCE(bare.name_key, bare.ref_key) IS NULL AND other.id <> bare.id
-        AND other.line && ST_Expand(bare.line, %s) AND ST_DWithin(bare.line, other.line, %s)
+    SELECT pair.area_id, pair.id, other.id, 3
+    FROM (
+        SELECT bare.area_id, bare.id, bare.grade, bare.line, near.id AS near_id
+        FROM part bare
+        -- Through the spatial index; the box, of about 50 m, only narrows the search
+        CROSS JOIN LATERAL (SELECT id FROM osm_piste WHERE geom && ST_Expand(bare.geom, 0.0005) OFFSET 0) near
+        WHERE COALESCE(bare.name_key, bare.ref_key) IS NULL AND near.id <> bare.id
+        OFFSET 0  -- or every pair of an area and grade is measured
+    ) pair
+    JOIN part other ON other.area_id = pair.area_id AND other.id = pair.near_id
+    WHERE other.grade = pair.grade AND ST_DWithin(pair.line, other.line, %s)
 """
 # A line with fewer than two points has no geometry to draw and is left out
 # "osm_way" is OSM's id of the way, read with the line: an import may run between two queries
@@ -203,7 +209,6 @@ def join_pistes(label_links, unlabelled, touching):
     ``label_links`` name every labelled way, ``touching`` are (unlabelled way, way of the same grade it touches). A
     group joins the piste it touches, but only if that is one: it never connects two pistes.
     """
-    label_links = list(label_links)
     piste_of = join_parts(label_links)
     groups = [(way, way) for way in unlabelled] + [(a, b) for a, b in touching if b in unlabelled]
     group_of = join_parts(groups)
@@ -212,7 +217,7 @@ def join_pistes(label_links, unlabelled, touching):
         if other in piste_of:
             around[group_of[way]].add(piste_of[other])
     joins = [(group, next(iter(pistes))) for group, pistes in around.items() if len(pistes) == 1]
-    return join_parts([*label_links, *groups, *joins])
+    return join_parts([*piste_of.items(), *groups, *joins])
 
 
 def whole_pistes(area_ids, cutoff=_READ):
@@ -226,7 +231,7 @@ def whole_pistes(area_ids, cutoff=_READ):
     area_ids = list(area_ids)
     rows = {area_id: ([], set(), []) for area_id in area_ids}  # as the arguments of join_pistes
     with connection.cursor() as cursor:
-        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M, TOUCH_M, TOUCH_M])
+        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M, TOUCH_M])
         for area_id, first, second, kind in cursor.fetchall():
             label_links, unlabelled, touching = rows[area_id]
             if kind < 2:

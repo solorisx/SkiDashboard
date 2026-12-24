@@ -54,6 +54,8 @@ class ClientErrorIn(Schema):
         "/more",
         "/feedback",
         "/settings",
+        "/settings/deleted-days",
+        "/settings/strava",
         "*",
     ]
     # No "/": the name cannot leave the asset folder

@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test } from "../scripts/e2e-fixture";
+import { expect, test } from "./helpers";
 import type { Page } from "@playwright/test";
 
 test.use({ serviceWorkers: "allow" });
@@ -195,7 +195,7 @@ const store = (page: Page, owner: string) =>
     for (const name of [`slopelog-data-${user}-a.js`, `slopelog-data-${user}-b.js`]) {
       await (await caches.open(name)).put("/api/v1/days", new Response("[]"));
     }
-    for (const key of ["slopelog-areas", "slopelog-theme", "slopelog-theme-device"]) localStorage.setItem(key, "x");
+    for (const key of ["slopelog-areas", "slopelog-install", "slopelog-theme", "slopelog-theme-device"]) localStorage.setItem(key, "x");
     sessionStorage.setItem(`import-unsent:${user}`, "2");
     localStorage.setItem("slopelog-owner", user);
   }, owner);
@@ -219,7 +219,7 @@ ownSession("the client keeps nothing of the user that isn't known", async ({ pag
     await page.goto(`/app/${path}`);
     await expect(page.locator("main h1")).toBeVisible();
   }
-  expect(await kept(page)).toEqual(["slopelog-owner", "slopelog-theme"]);
+  expect(await kept(page)).toEqual(["slopelog-install", "slopelog-owner", "slopelog-theme"]);
   expect(await page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
   // Django's own, which only the server deletes: the client reads the first, the others are closed to scripts
   const cookies = (await context.cookies()).filter(({ httpOnly }) => !httpOnly);
@@ -231,7 +231,7 @@ ownSession("signing out in the client clears the device, also for another tab an
   const other = await context.newPage();
   await other.goto("/app/");
   await expect(other.getByRole("link", { name: DAY })).toBeVisible();
-  expect(await kept(page)).toHaveLength(7);
+  expect(await kept(page)).toHaveLength(8);
 
   await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
   await page.getByRole("link", { name: "Sign out" }).click();
@@ -259,7 +259,7 @@ ownSession("signing out on a page of the current app does the same", async ({ pa
   await other.goto("/app/days/1");
   await expect(other.locator("main h1")).toBeVisible();
   await page.goto("/accounts/logout/");
-  expect(await kept(page)).toHaveLength(7);
+  expect(await kept(page)).toHaveLength(8);
   await page.locator('form[action="/accounts/logout/"] button').click();
   await expect(other).toHaveURL(/\/accounts\/login\//);
   await expect.poll(() => kept(page)).toEqual([]);
@@ -276,19 +276,32 @@ ownSession("a session that has ended: nothing is left once somebody has signed i
   await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual([]);
 });
 
+ownSession("that the hint about installing is over outlasts an ended session", async ({ page, context }) => {
+  const OVER = "over";
+  await page.evaluate((value) => localStorage.setItem("slopelog-install", value), OVER);
+  await context.clearCookies({ name: "sessionid" });
+  // The client hears of it first, then the sign-in page, which deletes too
+  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await expect(page).toHaveURL(/\/accounts\/login\//);
+  expect(await kept(page)).toEqual(["slopelog-install"]);
+  await signInOn(page);
+  await expect(page.locator("main h1")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("slopelog-install"))).toBe(OVER);
+});
+
 ownSession("a page of another user, or a start of theirs, deletes what is there; one's own don't", async ({ page, owner }) => {
   await store(page, owner);
   for (const path of ["/coverage/", "/nothing-here/", "/home/", "/app/"]) {
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
-    expect((await kept(page)).filter((name) => name !== "timezoneSent")).toHaveLength(7);
+    expect((await kept(page)).filter((name) => name !== "timezoneSent")).toHaveLength(8);
   }
   for (const path of ["/nothing-here/", "/app/"]) {
     await store(page, "999999");
     await page.evaluate((user) => sessionStorage.removeItem(`import-unsent:${user}`), owner);
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
-    const own = path === "/app/" ? ["slopelog-owner", "slopelog-theme"] : [];
+    const own = path === "/app/" ? ["slopelog-install", "slopelog-owner", "slopelog-theme"] : [];
     await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual(own);
   }
 });

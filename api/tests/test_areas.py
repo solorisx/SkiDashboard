@@ -657,9 +657,18 @@ class HalfOfThePiste(AreasTestCase):
         self.assertEqual(day["new"]["pistes"], 1)
         # The same once something is gone from the map, which takes the area page another way
         PisteRide.objects.filter(piste=ways[0]).delete()
+        # And two ways without a label that are a group of their own
+        alone = [make_piste(area), make_piste(area)]
+        for way, south in zip(alone, (40, 41)):
+            line = LineString((x + 0.07, y + south / 1000), (x + 0.07, y + (south + 1) / 1000), srid=4326)
+            Piste.objects.filter(pk=way.pk).update(geom=line, length=200)
+        ride(self.user, area, alone[:1])
         import_without(make_piste(make_covered_area("Elsewhere")))
         cache.clear()
-        self.assertEqual(self.lines(area), [whole(ways[0], None, started="2026-01-10", share=47)])
+        self.assertEqual(
+            self.lines(area),
+            [whole(way, None, started="2026-01-10", share=share) for way, share in ((ways[0], 47), (alone[0], 50))],
+        )
 
     # Holds for pistes with a name or number: the others count in the totals and are never new
     def test_new_pistes_of_all_days_are_the_ridden_ones(self):

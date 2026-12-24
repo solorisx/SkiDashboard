@@ -1,6 +1,8 @@
 from allauth.account.adapter import get_adapter
 from django import template
 
+from core.new_client import client_enabled_for
+
 register = template.Library()
 
 # URL name -> navigation section, shared by the sidebar and the tab bar.
@@ -43,6 +45,9 @@ def nav_section(context):
     """Return the navigation section of the current page, or "" if it has none."""
     match = getattr(context.get("request"), "resolver_match", None)
     return NAV_SECTIONS.get(match.url_name, "") if match else ""
+
+
+register.filter("has_new_client", client_enabled_for)
 
 
 @register.filter
