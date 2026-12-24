@@ -258,31 +258,55 @@ test("after a write the days and areas are fetched again", async () => {
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["areas"] });
 });
 
-test("a double tap writes once, and the tap after the answer doesn't hit what moved there", async () => {
-  state = rides({ runs: [run({ lifts: [ride(), ride({ ride_id: 12, name: "Second", at: "2026-01-10T08:09:00Z" })] })] });
+const two = () => rides({ runs: [run({ lifts: [ride(), ride({ ride_id: 12, name: "Second", at: "2026-01-10T08:09:00Z" })] })] });
+const SECOND = t("fix.removeWhat", { name: "Second", time: "09:09" });
+/** A tap on the screen, not a key: at a place. */
+const tap = (name: string, y: number) => fireEvent.click(button(name), { detail: 1, clientX: 100, clientY: y });
+const settled = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
+
+test("a double tap writes once", async () => {
+  state = two();
   const held: (() => void)[] = [];
   write = (request) => new Promise((resolve) => held.push(() => resolve(apply(request))));
   show();
   await screen.findByText("Second");
-  later();
-  const first = button(REMOVE);
-  const second = button(t("fix.removeWhat", { name: "Second", time: "09:09" }));
+  const [first, second] = [button(REMOVE), button(SECOND)];
   // Both before the page is drawn again: nothing is dimmed yet
   act(() => {
-    fireEvent.click(first, { detail: 1 });
-    fireEvent.click(second, { detail: 1 });
+    fireEvent.click(first);
+    fireEvent.click(second);
   });
-  fireEvent.click(first, { detail: 1 });
-  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  fireEvent.click(first);
+  await settled();
+  expect(sent).toHaveLength(1);
   await saying(t("fix.saving"));
+  expect(second.getAttribute("aria-disabled")).toBe("true");
   await act(async () => held[0]!());
   await saying("Lift removed: Sunny Chair, 09:05.");
-  fireEvent.click(second, { detail: 1 });
-  fireEvent.click(button(t("fix.undo")), { detail: 1 });
+});
+
+test("the second tap of a double tap doesn't hit what has moved there; every other tap counts at once", async () => {
+  state = two();
+  show();
+  await screen.findByText("Second");
+  tap(REMOVE, 200);
+  await saying("Lift removed: Sunny Chair, 09:05.");
+  // The next row, or Undo, is where the finger still is
+  clock += 250;
+  tap(SECOND, 210);
+  tap(t("fix.undo"), 190);
+  await settled();
   expect(sent).toHaveLength(1);
-  later();
-  fireEvent.click(second, { detail: 2 });
-  expect(sent).toHaveLength(1);
+  // Elsewhere, at once
+  clock += 1;
+  tap(t("fix.undo"), 600);
+  await saying(t("fix.undone"));
+  expect(sent).toHaveLength(2);
+  // A keyboard has no place
+  press(t("fix.removeWhat", { name: "Sunny Chair", time: "09:05" }));
+  await saying("Lift removed: Sunny Chair, 09:05.");
+  fireEvent.click(button(t("fix.undo")), { detail: 0 });
+  await saying(t("fix.undone"));
 });
 
 test("a write isn't repeated by itself, and offline it fails at once", async () => {
@@ -299,43 +323,199 @@ test("a write isn't repeated by itself, and offline it fails at once", async () 
   expect(sent).toHaveLength(2);
 });
 
-test("a lost answer and a second try don't give two rides", async () => {
+/** The server does the write, and its answer never arrives; `read` false: nothing can be read either. */
+function loseAnswers(read = true) {
   write = (request) => {
     apply(request);
     return Promise.reject(new TypeError("Failed to fetch"));
   };
-  // Nothing can be read either: the second try has the old revision
+  if (!read) readRides = () => refusal(400, "bad_request");
+}
+function connected() {
+  write = null;
+  readRides = () => Response.json(state);
+}
+const stored = (rideId = 11) => state.runs.flatMap((r) => r.lifts).find((l) => l.ride_id === rideId);
+
+test("a lost answer and a second try don't give two rides", async () => {
   show();
   await loaded();
   press(ADD_2);
   await pick();
-  readRides = () => refusal(400, "bad_request");
+  loseAnswers(false);
   press(t("fix.save"));
   await vi.waitFor(() => expect(alert()).toBe(t("fix.offline")));
   expect(time().value).toBe("09:20");
-  write = null;
-  readRides = () => Response.json(state);
+  connected();
   press(t("fix.save"));
-  await saying(t("fix.there"));
+  await saying("Lift added: Far Gondola, 09:20.");
   expect(sent).toHaveLength(2);
   expect(ridesShown()).toEqual(["Sunny Chair", "Far Gondola"]);
   expect(document.querySelector("form")).toBeNull();
+  press(t("fix.undo"));
+  await saying(t("fix.undone"));
+  expect(ridesShown()).toEqual(["Sunny Chair"]);
 });
 
-test("a second try after the fresh runs arrived sends nothing", async () => {
-  write = (request) => {
-    apply(request);
-    return refusal(502, "error");
-  };
+test.each([
+  [
+    "add",
+    async () => {
+      press(ADD_2);
+      await pick();
+      press(t("fix.save"));
+    },
+    "Lift added: Far Gondola, 09:20.",
+  ],
+  [
+    "change",
+    async () => {
+      press(CHANGE);
+      fireEvent.click(down());
+      press(t("fix.save"));
+    },
+    "Lift changed: Sunny Chair, 09:05.",
+  ],
+  ["remove", async () => press(REMOVE), "Lift removed: Sunny Chair, 09:05."],
+])("a lost answer to an %s, then the day is read: done, and Undo takes it back", async (_, send, outcome) => {
   show();
   await loaded();
-  press(ADD_2);
-  await pick();
+  loseAnswers();
+  await send();
+  await saying(outcome);
+  expect(document.querySelector("form")).toBeNull();
+  connected();
+  press(t("fix.undo"));
+  await saying(t("fix.undone"));
+  expect(state.runs.flatMap((r) => r.lifts).map((l) => [l.lift_id, l.uphill])).toEqual([[1, true]]);
+});
+
+test.each([1, 2])("%i lost answers to a change: Undo puts back what was there before the first try", async (tries) => {
+  show();
+  await loaded();
+  press(CHANGE);
+  fireEvent.click(down());
+  loseAnswers(false);
   press(t("fix.save"));
-  await vi.waitFor(() => expect(ridesShown()).toEqual(["Sunny Chair", "Far Gondola"]));
+  await vi.waitFor(() => expect(alert()).toBe(t("fix.offline")));
+  expect(stored()!.uphill).toBe(false);
+  // The day can be read again before the next try, which sends the same
+  connected();
+  await act(async () => void focusManager.setFocused(false));
+  await act(async () => void focusManager.setFocused(true));
+  await vi.waitFor(() => expect(screen.getByText(/chairlift · ridden down/)).toBeDefined());
+  for (let lost = 1; lost < tries; lost += 1) {
+    loseAnswers(false);
+    press(t("fix.save"));
+    await vi.waitFor(() => button(t("fix.save")));
+    connected();
+  }
   press(t("fix.save"));
-  await saying(t("fix.there"));
-  expect(sent).toHaveLength(1);
+  await saying("Lift changed: Sunny Chair, 09:05.");
+  press(t("fix.undo"));
+  await saying(t("fix.undone"));
+  expect(sent.at(-1)!.body).toMatchObject({ uphill: true });
+  expect(stored()!.uphill).toBe(true);
+});
+
+test("a change taken back in the form after a lost answer is sent, not dropped", async () => {
+  show();
+  await loaded();
+  press(CHANGE);
+  fireEvent.click(down());
+  loseAnswers(false);
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(alert()).toBe(t("fix.offline")));
+  connected();
+  await act(async () => void focusManager.setFocused(false));
+  await act(async () => void focusManager.setFocused(true));
+  await vi.waitFor(() => expect(screen.getByText(/chairlift · ridden down/)).toBeDefined());
+  fireEvent.click(down());
+  press(t("fix.save"));
+  await saying("Lift changed: Sunny Chair, 09:05.");
+  expect(stored()!.uphill).toBe(true);
+});
+
+test("a remove whose answer and read got lost is told once the day is read", async () => {
+  show();
+  await loaded();
+  loseAnswers(false);
+  press(REMOVE);
+  await saying(t("fix.offline"));
+  connected();
+  await act(async () => void focusManager.setFocused(false));
+  await act(async () => void focusManager.setFocused(true));
+  await saying("Lift removed: Sunny Chair, 09:05.");
+  press(t("fix.undo"));
+  await saying(t("fix.undone"));
+  expect(ridesShown()).toEqual(["Sunny Chair"]);
+});
+
+test("a lost answer to an undo: the second try says what is there", async () => {
+  show();
+  await loaded();
+  press(REMOVE);
+  await saying("Lift removed: Sunny Chair, 09:05.");
+  loseAnswers(false);
+  press(t("fix.undo"));
+  await saying(t("fix.offline"));
+  connected();
+  press(t("fix.undoLast"));
+  await saying(t("fix.undone"));
+  expect(ridesShown()).toEqual(["Sunny Chair"]);
+});
+
+test("Undone is not said over a day that shows something else", async () => {
+  show();
+  await loaded();
+  press(CHANGE);
+  fireEvent.click(down());
+  press(t("fix.save"));
+  await saying("Lift changed: Sunny Chair, 09:05.");
+  // Answered, but nothing done
+  write = () => Response.json(state);
+  press(t("fix.undo"));
+  await saying(t("fix.notUndone"));
+  expect(stored()!.uphill).toBe(false);
+});
+
+test("a fetch under way when a write answers doesn't bring the old day back", async () => {
+  const held: (() => void)[] = [];
+  show();
+  await loaded();
+  const old = structuredClone(state);
+  const fetchNow = globalThis.fetch;
+  vi.stubGlobal("fetch", (request: Request) =>
+    request.method === "GET" && request.url.endsWith("/rides") ? new Promise((resolve) => held.push(() => resolve(Response.json(old)))) : fetchNow(request),
+  );
+  await act(async () => void focusManager.setFocused(false));
+  await act(async () => void focusManager.setFocused(true));
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+  press(REMOVE);
+  await saying("Lift removed: Sunny Chair, 09:05.");
+  await act(async () => held[0]!());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(ridesShown()).toEqual([]);
+});
+
+test("a read that began before the refused write isn't taken for the day as it is now", async () => {
+  const held: (() => void)[] = [];
+  show();
+  await loaded();
+  const old = structuredClone(state);
+  const fetchNow = globalThis.fetch;
+  vi.stubGlobal("fetch", (request: Request) =>
+    request.method === "GET" && request.url.endsWith("/rides") && !held.length
+      ? new Promise((resolve) => held.push(() => resolve(Response.json(old))))
+      : fetchNow(request),
+  );
+  await act(async () => void focusManager.setFocused(false));
+  await act(async () => void focusManager.setFocused(true));
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+  state = { revision: "1-9", runs: [run({ lifts: [ride({ ride_id: 40, name: "Elsewhere" })] })] };
+  press(REMOVE);
+  await saying(t("fix.gone"));
+  expect(ridesShown()).toEqual(["Elsewhere"]);
 });
 
 test("409 day_changed: fresh runs, the form keeps its entries, Undo goes, the next save has the new revision", async () => {
@@ -398,10 +578,12 @@ test("an undo that didn't get through stays", async () => {
 });
 
 test.each([
-  ["a time outside the run", 422, "outside_run", t("fix.outside", { from: "09:20", until: "10:00" })],
+  // The last run of the day: up to the end of the recording
+  ["a time outside the run", 422, "outside_run", t("fix.outside", { from: "09:20", until: "15:30" })],
   ["a busy day", 409, "day_busy", t("fix.busy")],
   ["a server error", 500, "server_error", t("fix.server")],
-  ["a refusal", 429, "rate_limited", t("fix.refused")],
+  ["a refusal", 400, "bad_request", t("fix.refused")],
+  ["too many writes", 429, "rate_limited", t("fix.tooMany")],
 ])("the form says %s and keeps its entries", async (_, status, code, text) => {
   write = () => refusal(status, code);
   show();
@@ -414,6 +596,16 @@ test.each([
   expect(document.activeElement === time()).toBe(code === "outside_run");
   fireEvent.change(time(), { target: { value: "09:21" } });
   expect(alert()).toBe("");
+});
+
+test("outside a run that isn't the last: its own times", async () => {
+  write = () => refusal(422, "outside_run");
+  show();
+  await loaded();
+  press(ADD);
+  await pick();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(alert()).toBe(t("fix.outside", { from: "09:00", until: "09:20" })));
 });
 
 test("Save without a lift or a time says which is missing", async () => {
@@ -507,6 +699,32 @@ test("the picker: the 8 nearest of 300, search without accents and case, equal a
   );
   fireEvent.keyDown(search, { key: "Enter" });
   expect(sent).toEqual([]);
+});
+
+test.each([
+  ["chair lift", "Unnamed chairlift"],
+  ["tbar", "Plain"],
+  ["ovre", "Øvre"],
+  ["lomnica", "Łomnica"],
+  ["weisshorn", "Weißhorn"],
+  ["l'aigle", "l\u2019Aigle"],
+  ["laigle", "l\u2019Aigle"],
+  ["foret noire", "Forêt-Noire"],
+  ["mont_blanc", "Mont Blanc"],
+])("the search finds %s", async (typed, name) => {
+  lifts = [
+    nearby({ id: 1, name: null, type: "chair_lift" }),
+    nearby({ id: 2, name: "Plain", type: "t-bar" }),
+    ...["Øvre", "Łomnica", "Weißhorn", "l\u2019Aigle", "Forêt-Noire", "Mont Blanc"].map((other, i) => nearby({ id: 3 + i, name: other })),
+  ];
+  show();
+  await loaded();
+  press(ADD);
+  await vi.waitFor(() => expect(rows()).not.toEqual([]));
+  fireEvent.change(screen.getByRole("searchbox", { name: t("fix.search") }), { target: { value: typed } });
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0]).toContain(name);
+  expect(screen.queryByRole("link", { name: /Leave a note there/ })).toBeNull();
 });
 
 test("a day in two areas, and a ride after the run comes after its pistes", async () => {

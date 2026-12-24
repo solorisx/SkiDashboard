@@ -11,7 +11,7 @@ import { beside, gradeOf, LiftSign, liftType, PisteSign, pisteName, schemeOf } f
 import { t } from "../messages/fix";
 import { type Entries, type FormError, LiftForm } from "./LiftForm";
 import { liftLabel } from "./LiftPicker";
-import { type Failure, isThere, type Undo, useFix } from "./useFix";
+import { type Action, type Answer, type Failure, isThere, outcome, rideIds, type Undo, useFix, written } from "./useFix";
 
 /** "09:47:12", as the API takes a time: what was removed comes back at its second. */
 export function timeWithSeconds(instant: string, timeZone: string): string {
@@ -19,7 +19,7 @@ export function timeWithSeconds(instant: string, timeZone: string): string {
   return format.format(new Date(instant));
 }
 
-type Original = { liftId: number; time: string; down: boolean };
+type Original = { liftId: number; time: string; down: boolean; at: string; uphill: boolean | null };
 type Form = {
   kind: "form";
   runId: number;
@@ -31,6 +31,8 @@ type Form = {
   error: FormError | null;
 };
 type Open = Form | { kind: "ask"; runId: number; pisteId: number } | null;
+/** A write as it was sent, and what to do once it is done. */
+type Attempt = { key: string; action: Action; known: number[]; finish: (answer: Answer) => void };
 /** Where the last change can be taken back to, and what has the focus after that. */
 type Back = { write: Undo; focus: string };
 
@@ -42,6 +44,7 @@ const FAILURES = {
   gone: "fix.gone",
   offline: "fix.offline",
   server: "fix.server",
+  tooMany: "fix.tooMany",
   refused: "fix.refused",
   dayGone: "fix.gone",
 } as const satisfies Record<Failure, string>;
@@ -73,11 +76,15 @@ export function FixPage({ id }: { id: number }) {
   const [open, setOpen] = useState<Open>(null);
   const [note, setNote] = useState<{ text: string; isChange: boolean } | null>(null);
   const [back, setBack] = useState<Back | null>(null);
+  const [unanswered, setUnanswered] = useState<Attempt | null>(null);
+  // From the send until its outcome is on the page
+  const [running, setRunning] = useState(false);
   // What gets the focus once it is drawn: every change of it comes with a change of the page
   const focus = useRef<string | null>(null);
   const setFocus = (target: string) => {
     focus.current = target;
   };
+  const busy = fix.busy || running;
   // Taken back only while the hook keeps it: a day changed elsewhere drops it
   const undo = fix.undo ? back : null;
 
@@ -91,7 +98,7 @@ export function FixPage({ id }: { id: number }) {
 
   const runIndex = open?.kind === "form" && rides ? runOf(open, rides.runs) : -1;
   // The ride being changed is gone from the fresh runs: its form has nothing left to change
-  if (open?.kind === "form" && rides && runIndex < 0 && !fix.busy) {
+  if (open?.kind === "form" && rides && runIndex < 0 && !busy) {
     setOpen(null);
     setNote({ text: t("fix.gone"), isChange: false });
   }
@@ -123,12 +130,12 @@ export function FixPage({ id }: { id: number }) {
   };
 
   const showAdd = (run: FixRun) => {
-    if (fix.busy) return;
+    if (busy) return;
     setOpen({ kind: "form", runId: run.id, from: run.from, ride: null, entries: { lift: null, time: timeOf(run.add_at), down: false }, error: null });
   };
   const showChange = (run: FixRun, ride: Ride) => {
-    if (fix.busy || (open?.kind === "form" && open.ride?.id === ride.ride_id)) return;
-    const original = { liftId: ride.lift_id, time: timeOf(ride.at), down: ride.uphill === false };
+    if (busy || (open?.kind === "form" && open.ride?.id === ride.ride_id)) return;
+    const original = { liftId: ride.lift_id, time: timeOf(ride.at), down: ride.uphill === false, at: ride.at, uphill: ride.uphill };
     const lift = { id: ride.lift_id, name: ride.name, type: ride.type };
     setOpen({
       kind: "form",
@@ -140,28 +147,75 @@ export function FixPage({ id }: { id: number }) {
     });
   };
   const cancel = () => {
-    if (fix.busy || !rides || !open) return;
+    if (busy || !rides || !open) return;
     if (open.kind === "ask") return close(pisteId(open.runId, open.pisteId));
     close(open.ride ? changeId(open.ride.id) : addId(rides.runs[runOf(open, rides.runs)]!.id));
   };
 
-  const formFailed = (failure: Failure, run: FixRun) => {
+  const formFailed = (failure: Failure, run: FixRun, last: boolean) => {
     if (failure === "there" || (failure === "gone" && open?.kind === "form" && open.ride)) {
       say(t(FAILURES[failure]));
       return close(addId(run.id));
     }
     const error: FormError =
       failure === "outside"
-        ? { field: "time", text: t("fix.outside", { from: timeOf(run.from), until: timeOf(run.until) }) }
+        ? // The last run takes a lift after it too, up to the end of the recording
+          {
+            field: "time",
+            text: t("fix.outside", {
+              from: timeOf(run.from),
+              until: timeOf(last && Date.parse(day.ended_at) > Date.parse(run.until) ? day.ended_at : run.until),
+            }),
+          }
         : // A run that is gone, for a ride still to add: the day was analysed anew, and the entries stay
           { text: t(FAILURES[failure === "gone" ? "dayChanged" : failure]) };
     setNote(null);
     setOpen((now) => (now?.kind === "form" ? { ...now, error } : now));
   };
 
+  /**
+   * Sends one write and reports it. When its answer gets lost and the day read afterwards shows what was wanted, it
+   * is reported as done. Answers why nothing was done, or null.
+   */
+  const attempt = async (next: Attempt) => {
+    setRunning(true);
+    setNote(null);
+    // Sent before and never answered: what was there before it is what counts
+    const earlier = unanswered?.key === next.key ? unanswered : null;
+    const done = await fix.write(next.action);
+    setRunning(false);
+    if (!done) return null;
+    if ("answer" in done) {
+      setUnanswered(null);
+      next.finish(done.answer);
+      return null;
+    }
+    const unknown = done.failure === "offline" || done.failure === "server";
+    const lost = earlier ?? (unknown ? next : null);
+    // Only a read made after this send: an older one says nothing about it, and its revision is no use to Undo
+    const arrived = lost && done.read ? landed(lost, done.read) : null;
+    if (lost && arrived) {
+      setUnanswered(null);
+      lost.finish(arrived);
+      return null;
+    }
+    if (unknown) setUnanswered(lost);
+    return done.failure;
+  };
+  const landed = (sent: Attempt, now: Rides) => (written(sent.action, now) ? outcome(sent.action, now, timeOf, sent.known) : null);
+  // An answer that got lost, and a later read that shows the write. An open form settles it with its next save
+  if (unanswered && !open && !running && rides) {
+    const arrived = landed(unanswered, rides);
+    if (arrived) {
+      setUnanswered(null);
+      unanswered.finish(arrived);
+    }
+  }
+
   const save = async () => {
-    if (open?.kind !== "form" || !rides || fix.busy) return;
-    const run = rides.runs[runOf(open, rides.runs)]!;
+    if (open?.kind !== "form" || !rides || busy) return;
+    const index = runOf(open, rides.runs);
+    const run = rides.runs[index]!;
     const { entries, ride: changed } = open;
     const { lift, time, down } = entries;
     const refuse = (field: "lift" | "time", text: string) => setOpen({ ...open, error: { field, text } });
@@ -170,85 +224,124 @@ export function FixPage({ id }: { id: number }) {
     const what = { name: liftLabel(lift), time };
     if (!changed) {
       const body = { run_id: run.id, lift_id: lift.id, time, uphill: !down, revision: rides.revision };
+      const key = `add ${lift.id} ${time} ${down}`;
+      const added = ({ ride_id, revision }: Answer) => {
+        keepUndo({ write: { type: "remove", rideId: ride_id!, revision }, focus: addId(run.id) });
+        say(t("fix.added", what), true);
+        close(addId(run.id));
+      };
       if (isThere(rides, body, timeOf)) {
+        const arrived = unanswered?.key === key ? landed(unanswered, rides) : null;
+        if (arrived) {
+          setUnanswered(null);
+          return added(arrived);
+        }
         say(t("fix.there"));
         return close(addId(run.id));
       }
-      const done = await fix.write({ type: "add", body });
-      if (!done) return;
-      if ("failure" in done) return formFailed(done.failure, run);
-      const { ride_id, revision } = done.answer as Rides & { ride_id: number };
-      keepUndo({ write: { type: "remove", rideId: ride_id, revision }, focus: addId(run.id) });
-      say(t("fix.added", what), true);
-      return close(addId(run.id));
+      const failure = await attempt({ key, action: { type: "add", body }, known: rideIds(rides), finish: added });
+      if (failure) formFailed(failure, run, index === rides.runs.length - 1);
+      return;
     }
     const ride = run.lifts.find(({ ride_id }) => ride_id === changed.id)!;
+    const { original } = changed;
+    const key = `change ${ride.ride_id} ${lift.id} ${time} ${down}`;
+    // A try that got no answer may have changed the ride: then what the form opened with is what there was
+    const lost = unanswered?.action.type === "change" && unanswered.action.rideId === ride.ride_id;
     // Only what was changed here is sent: the rest may have been changed meanwhile
     const sent: Omit<ChangeRide, "revision"> = {};
     const before: Omit<ChangeRide, "revision"> = {};
-    if (lift.id !== changed.original.liftId) [sent.lift_id, before.lift_id] = [lift.id, ride.lift_id];
-    if (time !== changed.original.time) [sent.time, before.time] = [time, timeWithSeconds(ride.at, zone)];
-    if (down !== changed.original.down) [sent.uphill, before.uphill] = [!down, ride.uphill ?? true];
+    if (lift.id !== original.liftId || (lost && lift.id !== ride.lift_id)) {
+      sent.lift_id = lift.id;
+      before.lift_id = lost || ride.lift_id === lift.id ? original.liftId : ride.lift_id;
+    }
+    if (time !== original.time || (lost && time !== timeOf(ride.at))) {
+      sent.time = time;
+      before.time = timeWithSeconds(lost || timeOf(ride.at) === time ? original.at : ride.at, zone);
+    }
+    if (down !== original.down || (lost && down !== (ride.uphill === false))) {
+      sent.uphill = !down;
+      before.uphill = (lost || ride.uphill === !down ? original.uphill : ride.uphill) ?? true;
+    }
     if (!Object.keys(sent).length) return cancel();
-    const done = await fix.write({ type: "change", rideId: ride.ride_id, body: { ...sent, revision: rides.revision } });
-    if (!done) return;
-    if ("failure" in done) return formFailed(done.failure, run);
-    const write = { type: "change" as const, rideId: ride.ride_id, body: { ...before, revision: done.answer.revision } };
-    keepUndo({ write, focus: changeId(ride.ride_id) });
-    say(t("fix.changed", what), true);
-    close(changeId(ride.ride_id));
+    const failure = await attempt({
+      key,
+      action: { type: "change", rideId: ride.ride_id, body: { ...sent, revision: rides.revision } },
+      known: [],
+      finish: ({ revision }) => {
+        const write = { type: "change" as const, rideId: ride.ride_id, body: { ...before, revision } };
+        keepUndo({ write, focus: changeId(ride.ride_id) });
+        say(t("fix.changed", what), true);
+        close(changeId(ride.ride_id));
+      },
+    });
+    if (failure) formFailed(failure, run, index === rides.runs.length - 1);
   };
 
   const remove = async (run: FixRun, ride: Ride) => {
-    if (!rides || fix.busy || fix.settling()) return;
+    if (!rides || busy) return;
     if (open?.kind === "form" && open.ride?.id === ride.ride_id) setOpen(null);
-    setNote(null);
-    const done = await fix.write({ type: "remove", rideId: ride.ride_id, revision: rides.revision });
-    if (!done) return;
-    if ("failure" in done) return say(t(FAILURES[done.failure]));
     const time = timeWithSeconds(ride.at, zone);
-    const body = { run_id: run.id, lift_id: ride.lift_id, time, uphill: ride.uphill ?? true, revision: done.answer.revision };
-    keepUndo({ write: { type: "add", body }, focus: addId(run.id) });
-    say(t("fix.removed", { name: liftLabel(ride), time: timeOf(ride.at) }), true);
-    setFocus(UNDO_ID);
+    const failure = await attempt({
+      key: `remove ${ride.ride_id}`,
+      action: { type: "remove", rideId: ride.ride_id, revision: rides.revision },
+      known: [],
+      finish: ({ revision }) => {
+        const body = { run_id: run.id, lift_id: ride.lift_id, time, uphill: ride.uphill ?? true, revision };
+        keepUndo({ write: { type: "add", body }, focus: addId(run.id) });
+        say(t("fix.removed", { name: liftLabel(ride), time: timeOf(ride.at) }), true);
+        setFocus(UNDO_ID);
+      },
+    });
+    if (failure) say(t(FAILURES[failure]));
   };
 
   const removePisteOf = async (run: FixRun, piste: RunPiste) => {
-    if (!rides || fix.busy || fix.settling()) return;
-    setNote(null);
-    const done = await fix.write({ type: "piste", runId: run.id, pisteId: piste.piste_ids[0]!, revision: rides.revision });
-    if (!done) return;
-    if ("failure" in done) {
-      say(t(FAILURES[done.failure]));
-      return close(pisteId(run.id, piste.piste_ids[0]!));
+    if (!rides || busy) return;
+    const first = piste.piste_ids[0]!;
+    const failure = await attempt({
+      key: `piste ${run.id} ${first}`,
+      action: { type: "piste", runId: run.id, pisteId: first, revision: rides.revision },
+      known: [],
+      finish: () => {
+        // A piste can't be added back, and the change before it can't be taken back past it
+        keepUndo(null);
+        say(t("fix.pisteRemoved", { name: pisteName(piste) }));
+        close(addId(run.id));
+      },
+    });
+    if (failure) {
+      say(t(FAILURES[failure]));
+      close(pisteId(run.id, first));
     }
-    // A piste can't be added back, and the change before it can't be taken back past it
-    keepUndo(null);
-    say(t("fix.pisteRemoved", { name: pisteName(piste) }));
-    close(addId(run.id));
   };
 
   const takeBack = async () => {
-    if (!undo || fix.busy || fix.settling()) return;
-    setNote(null);
-    const done = await fix.write(undo.write);
-    if (!done) return;
-    if ("failure" in done) {
-      const { failure } = done;
-      // Outside its run, or there already: it will not be different the next time
-      if (failure === "outside" || failure === "there") keepUndo(null);
-      return say(t(FAILURES[failure]));
-    }
-    keepUndo(null);
-    say(t("fix.undone"));
-    const restored = (done.answer as Rides & { ride_id?: number }).ride_id;
-    setFocus(restored === undefined ? undo.focus : changeId(restored));
+    if (!undo || !rides || busy) return;
+    const { write, focus: target } = undo;
+    const key = `undo ${JSON.stringify(write)}`;
+    const failure = await attempt({
+      key,
+      action: write,
+      known: unanswered?.key === key ? unanswered.known : rideIds(rides),
+      finish: (answer) => {
+        keepUndo(null);
+        // Never "Undone" over a day that shows something else
+        const wanted = outcome(write, answer, timeOf, []);
+        say(t(wanted ? "fix.undone" : "fix.notUndone"));
+        setFocus(answer.ride_id === undefined ? target : changeId(answer.ride_id));
+      },
+    });
+    if (!failure) return;
+    // Outside its run, or there already: it will not be different the next time
+    if (failure === "outside" || failure === "there") keepUndo(null);
+    say(t(FAILURES[failure]));
   };
 
   const areas = [...(day.area ? [day.area] : []), ...day.other_areas].map((area) => area.name);
   const title = t("day.correct");
   const date = formatDate(day.date, "UTC");
-  const bar = fix.busy && open?.kind !== "form" ? t("fix.saving") : (note?.text ?? "");
+  const bar = busy && open?.kind !== "form" ? t("fix.saving") : (note?.text ?? "");
   const shown = bar !== "" || undo !== null;
   return (
     <main className="mx-auto max-w-2xl px-4 pt-4 pb-6 wrap-anywhere">
@@ -280,12 +373,13 @@ export function FixPage({ id }: { id: number }) {
               day={day}
               run={run}
               open={open}
-              busy={fix.busy}
+              busy={busy}
+              stray={fix.stray}
               showAdd={() => showAdd(run)}
               showChange={(ride) => showChange(run, ride)}
               remove={(ride) => void remove(run, ride)}
               ask={(piste) => {
-                if (!fix.busy) setOpen({ kind: "ask", runId: run.id, pisteId: piste.piste_ids[0]! });
+                if (!busy) setOpen({ kind: "ask", runId: run.id, pisteId: piste.piste_ids[0]! });
               }}
               removePiste={(piste) => void removePisteOf(run, piste)}
               cancel={cancel}
@@ -298,7 +392,8 @@ export function FixPage({ id }: { id: number }) {
                     entries={open.entries}
                     change={changeEntries}
                     error={open.error}
-                    busy={fix.busy}
+                    busy={busy}
+                    stray={fix.stray}
                     save={() => void save()}
                     cancel={cancel}
                     gone={nearbyGone}
@@ -319,7 +414,7 @@ export function FixPage({ id }: { id: number }) {
           {bar}
         </output>
         {undo && (
-          <button id={UNDO_ID} type="button" aria-disabled={fix.busy || undefined} className={`${link} ml-auto min-w-11 justify-center text-base font-bold`} onClick={(event) => event.detail < 2 && void takeBack()}>
+          <button id={UNDO_ID} type="button" aria-disabled={busy || undefined} className={`${link} ml-auto min-w-11 justify-center text-base font-bold aria-disabled:opacity-60`} onClick={(event) => !fix.stray(event) && void takeBack()}>
             {t(note?.isChange || !bar ? "fix.undo" : "fix.undoLast")}
           </button>
         )}
@@ -328,13 +423,10 @@ export function FixPage({ id }: { id: number }) {
   );
 }
 
-const rowActions = "flex basis-full gap-x-5 pl-[2.125rem] sm:ml-auto sm:basis-auto sm:pl-0";
-const quietLink = `${link} scroll-mb-28`;
+const rowActions = "flex basis-full flex-wrap gap-x-5 pl-[2.125rem] sm:ml-auto sm:basis-auto sm:pl-0";
+// Never broken inside the word, however large the text
+const quietLink = `${link} scroll-mb-28 whitespace-nowrap aria-disabled:opacity-60`;
 
-/** Ignores the second click of a double click: the page has moved on under it. */
-const once = (act: () => void) => (event: MouseEvent) => {
-  if (event.detail < 2) act();
-};
 const onEscape = (act: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Escape") act();
 };
@@ -351,6 +443,7 @@ function RunCard({
   ask,
   removePiste,
   cancel,
+  stray,
 }: {
   day: Day;
   run: FixRun;
@@ -363,7 +456,12 @@ function RunCard({
   ask: (piste: RunPiste) => void;
   removePiste: (piste: RunPiste) => void;
   cancel: () => void;
+  stray: (event: MouseEvent) => boolean;
 }) {
+  // Ignores the second tap of a double tap: the page has moved under the finger
+  const once = (act: () => void) => (event: MouseEvent) => {
+    if (!stray(event)) act();
+  };
   const timeOf = (instant: string) => formatTime(instant, day.time_zone);
   const scheme = schemeOf(day.time_zone);
   const first = run.lifts[0];
@@ -392,7 +490,7 @@ function RunCard({
             </span>
           </span>
           <span className={rowActions}>
-            <button id={changeId(ride.ride_id)} type="button" className={quietLink} aria-label={t("fix.changeWhat", what)} onClick={() => showChange(ride)}>
+            <button id={changeId(ride.ride_id)} type="button" className={quietLink} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => showChange(ride))}>
               {t("fix.change")}
             </button>
             <button type="button" className={quietLink} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => remove(ride))}>
@@ -422,7 +520,7 @@ function RunCard({
           </span>
           {!asking && (
             <span className="ml-auto flex">
-              <button id={pisteId(run.id, id)} type="button" className={quietLink} aria-label={t("fix.removeWhat", { name, time: when })} onClick={() => ask(piste)}>
+              <button id={pisteId(run.id, id)} type="button" className={quietLink} aria-label={t("fix.removeWhat", { name, time: when })} aria-disabled={busy || undefined} onClick={once(() => ask(piste))}>
                 {t("fix.remove")}
               </button>
             </span>
@@ -473,7 +571,7 @@ function RunCard({
         <div className="pt-2">{form}</div>
       ) : (
         <div className="mt-1 border-t border-border px-3">
-          <button id={addId(run.id)} type="button" className={`${link} scroll-mb-28 gap-x-1`} aria-label={t("fix.addWhat", { time: when })} onClick={showAdd}>
+          <button id={addId(run.id)} type="button" className={`${quietLink} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(showAdd)}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.add")}
           </button>

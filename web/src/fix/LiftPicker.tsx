@@ -25,15 +25,25 @@ export const distance = (metres: number) =>
     ? t("fix.metres", { metres: formatNumber(metres) })
     : t("fix.kilometres", { kilometres: formatNumber(metres / 1000, 1) });
 
-/** Without accents and case. */
+/** Letters that Unicode doesn't split into a letter and an accent, as the server's area search folds them. */
+const FOLDED: Record<string, string> = { ß: "ss", ø: "o", ł: "l", đ: "d", æ: "ae", œ: "oe", ı: "i" };
+
+/**
+ * To compare with, not to show: as the server searches areas, without case, accents and apostrophes, and here also
+ * without spaces and hyphens, so that "chair lift" finds a chairlift.
+ */
 const plain = (text: string) =>
   text
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/[ßøłđæœı]/g, (letter) => FOLDED[letter]!)
+    // Apostrophes first: NFKD turns the acute accent that stands for one into a space
+    .replace(/['\u2018\u2019\u201b\u02bc\u2032\u00b4`]/g, "")
+    .normalize("NFKD")
+    .replace(/\p{M}|[ \t\u00a0_\p{Pd}]/gu, "");
 
+// One line each: a word isn't found across the name and the type
 const matches = (lift: NearbyLift, words: string) =>
-  plain(`${liftLabel(lift)} ${liftType(lift).text} ${lift.type}`).includes(words);
+  [liftLabel(lift), liftType(lift).text, lift.type].some((text) => plain(text).includes(words));
 
 /** The name, and what tells equal names apart. */
 export function LiftText({ lift }: { lift: { name: string | null; type: string | null; metres?: number; counts?: boolean } }) {
@@ -70,7 +80,7 @@ export function LiftPicker({
 }) {
   const lifts = useQuery(nearbyQuery(dayId, runId));
   const [text, setText] = useState("");
-  const words = plain(text.trim());
+  const words = plain(text);
   const found = words ? (lifts.data ?? []).filter((lift) => matches(lift, words)) : (lifts.data ?? []);
   const shown = found.slice(0, words ? MOST : NEAREST);
   const missing = lifts.error instanceof ApiError && lifts.error.status === 404;

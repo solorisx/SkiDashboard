@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import type { FixRun, NearbyLift } from "../api/rides";
 import { action, link } from "../app/ui";
@@ -24,6 +24,7 @@ export function LiftForm({
   save,
   cancel,
   gone,
+  stray,
 }: {
   dayId: number;
   run: FixRun;
@@ -34,6 +35,7 @@ export function LiftForm({
   save: () => void;
   cancel: () => void;
   gone: () => void;
+  stray: (event: MouseEvent) => boolean;
 }) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
@@ -132,7 +134,14 @@ export function LiftForm({
         {error?.text}
       </p>
       <div className="flex flex-wrap items-center gap-2 pt-3">
-        <button type="submit" aria-disabled={busy || undefined} className={`${action} scroll-mb-28 ${dimmed}`}>
+        <button
+          type="submit"
+          aria-disabled={busy || undefined}
+          className={`${action} scroll-mb-28 ${dimmed}`}
+          onClick={(event) => {
+            if (stray(event)) event.preventDefault();
+          }}
+        >
           {t(busy ? "fix.saving" : "fix.save")}
         </button>
         <button type="button" aria-disabled={busy || undefined} className={`${secondary} scroll-mb-28 ${dimmed}`} onClick={cancel}>

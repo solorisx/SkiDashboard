@@ -59,5 +59,7 @@ export const { t, tn } = translator({
   "fix.cantPutBack": "This ride can't be put back: its time lies outside its run.",
   "fix.offline": "Slopelog can't be reached. Check your connection and try again.",
   "fix.server": "Something went wrong on our side. Try again.",
+  "fix.tooMany": "Too many changes for now. Try again in a moment.",
+  "fix.notUndone": "This couldn't be undone. Check the ride.",
   "fix.refused": "This wasn't accepted. Reload the page and try again.",
 } as const);
