@@ -188,7 +188,7 @@ test("lists the runs in order with all markers, the badges and the pass", async 
   expect(screen.getByText(t("day.pass", { name: "Fictive Pass" }))).toBeDefined();
   expect(screen.getByText(t("day.corrected"))).toBeDefined();
   expect(screen.getByText(t("day.osm"))).toBeDefined();
-  expect(linkTo(t("day.correct"))).toBe("/activities/7/");
+  expect(linkTo(t("day.correct"))).toBe("/days/7/fix");
 });
 
 const run = (lifts: Run["lifts"], pistes: Run["pistes"] = []) => ({ started_at: "2026-01-10T08:05:00Z", lifts, pistes });
@@ -447,4 +447,13 @@ test.each<[string, Partial<Day>]>([
 test("without a device the line ends with the times", async () => {
   show(day());
   expect(await whenLine()).toBe("10 Jan 2026 · 09:00–15:30");
+});
+
+test.each([
+  ["being analysed", day({ processed: false, runs: [] })],
+  ["outside the covered areas", day({ uncovered_start: { lat: 47, lon: 8 }, runs: [] })],
+])("a day %s has no link to fix it", async (_, body) => {
+  show(body);
+  await screen.findByRole("heading", { level: 1 });
+  expect(screen.queryByText(t("day.correct"))).toBeNull();
 });
