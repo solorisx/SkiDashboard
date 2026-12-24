@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { navigation, session } from "../api/client";
 import { t } from "../messages";
+import { fakeDevice } from "./fakeDevice";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
 import { navigation as page } from "./worker";
@@ -153,6 +154,32 @@ test("keeps the theme for the worker's built-in page", async () => {
   show(200, me);
   await screen.findByRole("heading", { name: t("days.title") });
   expect(localStorage.getItem("slopelog-theme")).toBe("dark");
+});
+
+test("a marked device's theme is on the page and kept for the built-in page, and each switch is told once", async () => {
+  localStorage.setItem("slopelog-theme-device", "1");
+  const device = fakeDevice(false);
+  const sent: unknown[] = [];
+  show(200, me);
+  const answer = window.fetch;
+  vi.stubGlobal("fetch", async (request: Request) => {
+    if (request.method !== "PATCH") return answer(request);
+    sent.push(await request.json());
+    return Response.json({});
+  });
+  await screen.findByRole("heading", { name: t("days.title") });
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  await vi.waitFor(() => expect(sent).toEqual([{ theme: "light" }]));
+  expect(localStorage.getItem("slopelog-theme")).toBe("light");
+  act(() => device.set(true));
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+  await vi.waitFor(() => expect(sent).toEqual([{ theme: "light" }, { theme: "dark" }]));
+  // The app draws anew on another screen, and nothing more is sent
+  fireEvent.click(screen.getAllByRole("link", { name: t("nav.areas") })[0]!);
+  await screen.findByRole("heading", { level: 1, name: t("areas.title") });
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  expect(sent).toHaveLength(2);
+  localStorage.clear();
 });
 
 /** Started again; the note of the files that weren't sent is kept for the next sign-in, or not. */
