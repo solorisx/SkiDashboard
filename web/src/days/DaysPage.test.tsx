@@ -99,10 +99,16 @@ test("names the device on a third line, in the rows that have one", async () => 
   expect(screen.getByRole("link", { name: /Area 1.*Garmin fēnix 6X/ })).toBeDefined();
 });
 
-test("an empty list links to the current app", async () => {
+test("without days: the welcome, loaded on demand", async () => {
   show(list([]));
-  expect(await screen.findByText(t("days.empty"))).toBeDefined();
-  expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/activities/");
+  expect(await screen.findByRole("heading", { level: 1, name: "Welcome to Slopelog" })).toBeDefined();
+  expect(screen.queryByText(t("days.title"))).toBeNull();
+});
+
+test("with days, only the days are asked for", async () => {
+  const fetch = show(list([row(1)]));
+  await rowOf("Area 1");
+  expect(fetch.mock.calls.map(([request]) => new URL(request.url).pathname)).toEqual(["/api/v1/days"]);
 });
 
 test("loads older days and keeps each day once", async () => {

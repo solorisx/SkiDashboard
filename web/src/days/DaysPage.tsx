@@ -3,7 +3,8 @@ import { Fragment } from "react";
 import { Link } from "react-router";
 
 import { type DayRow, daysQuery } from "../api/days";
-import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
+import { action, Failed, Heading, Loading, Page } from "../app/ui";
+import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages";
 import { newText } from "./newText";
@@ -86,6 +87,8 @@ export function DayList({ query }: { query: DayListQuery }) {
   );
 }
 
+const welcome = (screen: typeof import("./Welcome")) => <screen.Welcome />;
+
 export function DaysPage() {
   const query = useDayList(daysQuery);
   if (query.isPending) return <Loading />;
@@ -96,19 +99,14 @@ export function DaysPage() {
       </Page>
     );
   }
+  if (query.data && !query.data.pages.some((page) => page.items.length)) {
+    return <OnDemand part="welcome" title={t("app.name")} show={welcome} />;
+  }
   return (
     <Page>
       <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
         {t("days.title")}
       </Heading>
-      {query.data && !query.data.pages.some((page) => page.items.length) && (
-        <>
-          <p>{t("days.empty")}</p>
-          <a className={link} href="/activities/">
-            {t("days.import")}
-          </a>
-        </>
-      )}
       <DayList query={query} />
     </Page>
   );

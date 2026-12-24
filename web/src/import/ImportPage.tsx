@@ -1,14 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 
 import { ApiError } from "../api/client";
 import { type ImportRow, importsQuery, type Imports } from "../api/imports";
 import { meQuery } from "../api/me";
+import { stravaQuery } from "../api/strava";
 import { action, Failed, Heading, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber, formatTime } from "../format";
 import { t, tn } from "../messages/import";
 import { FileRows, type Row, Sign } from "./FileRows";
+import { beforeSending, useFirstDay } from "./firstRun";
 import { add, forget, type Item, type Problem, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
 import { StravaCard } from "./StravaCard";
 import { WatchHelp } from "./WatchHelp";
@@ -171,6 +173,18 @@ function Announcer({ ready, rows, result }: { ready: boolean; rows: Row[]; resul
   );
 }
 
+/** Opened at "Where is my file?": there once what stands above it has loaded. */
+function useHelpLink(ready: boolean) {
+  const { hash } = useLocation();
+  useEffect(() => {
+    const help = hash === "#help" && ready ? document.getElementById("help") : null;
+    if (!help) return;
+    help.tabIndex = -1;
+    help.focus({ preventScroll: true });
+    help.scrollIntoView();
+  }, [hash, ready]);
+}
+
 export function ImportPage() {
   const queryClient = useQueryClient();
   const list = useQuery(importsQuery);
@@ -179,6 +193,7 @@ export function ImportPage() {
   const me = useQuery(meQuery).data;
   const sending = useSending();
   const [notice, setNotice] = useState("");
+  const strava = useQuery(stravaQuery);
   const data: (Imports & { asked: number }) | undefined = list.data;
   const items = me && sending.owner === me.id ? sending.items : [];
   const user = me?.id;
@@ -259,6 +274,10 @@ export function ImportPage() {
   const unsent = items.filter((item) => item.step === "held" || (item.problem === "offline" && item.file)).length;
   const rest = unsent > 1 || items.some((item) => item.step === "held");
 
+  // With several files, the result card's button is the way
+  useFirstDay(user, items.length === 1 && !inWork ? newest?.id : undefined);
+  useHelpLink(!!me && !list.isPending && !strava.isPending);
+
   if (!me) return null;
   return (
     <Page>
@@ -270,7 +289,10 @@ export function ImportPage() {
         compact={rows.length > 0}
         choose={(files) => {
           setNotice("");
-          add(files, me.id, queryClient);
+          const send = () => add(files, me.id, queryClient);
+          const first = beforeSending(me, queryClient);
+          if (first) void first.then(send);
+          else send();
         }}
       />
       {sending.leftOut > 0 && items.length > 0 && (
