@@ -12,6 +12,7 @@ from django.test import SimpleTestCase, TestCase
 from activities.activity_parser import ActivityParser, ActivityParserConfig, ProfileManager, process_track
 from activities.ingest.track import Track, TrackPoint
 from activities.models import Activity, Lap, LiftRide
+from osm.models import Aerialway
 
 from .regression.resort import build_resort, lonlat
 from .regression.tracks import DAYS, LIFT_SPEED, RUN_SPEED, day, gap, lift, pause, run
@@ -283,13 +284,15 @@ class LiftRideTests(RecordingGapTestCase):
         self.assertEqual(self.rides(), [[]])
 
 
-def interrupted(*parts, gap_seconds=400):
+def interrupted(*parts, gap_seconds=400, per_leg=40):
     """A day through (x, y, altitude) corners, 2 s per sample, with a recording gap before each further part."""
     points, seconds = [], 0
     for number, corners in enumerate(parts):
         seconds += gap_seconds if number else 0
         samples = [
-            [p + step / 40 * (q - p) for p, q in zip(a, b)] for a, b in zip(corners, corners[1:]) for step in range(40)
+            [p + step / per_leg * (q - p) for p, q in zip(a, b)]
+            for a, b in zip(corners, corners[1:])
+            for step in range(per_leg)
         ]
         for x, y, altitude in samples + [corners[-1]]:
             lon, lat = lonlat(x, y)
@@ -389,22 +392,24 @@ class FitTests(ClimbTestCase):
         self.assertEqual(self.climb(track_x=80, pieces_x=80), ["A", "B"])
 
     def test_parts_that_are_not_20_m_nearer_do_not_replace_a_bad_whole(self):
-        self.assertEqual(self.climb(track_x=80, pieces_x=200), ["C"])
+        for pieces_x in (165, 200):
+            with self.subTest(pieces_x=pieces_x):
+                self.assertEqual(self.climb(track_x=80, pieces_x=pieces_x), ["C"])
+                Activity.objects.all().delete()
+                Aerialway.objects.all().delete()
+                self.parser = ActivityParser()
 
-    def test_samples_near_the_ends_do_not_count_and_too_few_tell_nothing(self):
-        lift = self.lift("C", bottom=(0, 0), top=(0, 2000))
-        for middle, expected in ((5, 40), (4, None)):
-            with self.subTest(samples=middle):
-                walk = [(0, 0), (200, 100), (200, 100), (200, 100)]
-                xy = walk + [(40, 500 + 200 * i) for i in range(middle)] + [(0, 2000)]
-                streams = {"latlng": SimpleNamespace(data=[lonlat(x, y)[::-1] for x, y in xy])}
+    def test_a_part_that_climbs_counts_from_its_lowest_sample_others_away_from_the_ends(self):
+        # Down to the bottom, up 60 m, or along the flat
+        xy = [(0, 300), (0, 100), (0, 0), (0, 200), (0, 400), (0, 2000)]
+        for altitude, expected in (([1100, 1040, 1000, 1030, 1060, 1800], 3), ([1000] * 6, 1)):
+            with self.subTest(altitude=altitude[:5]):
+                streams = {
+                    "latlng": SimpleNamespace(data=[lonlat(x, y)[::-1] for x, y in xy]),
+                    "altitude": SimpleNamespace(data=altitude),
+                }
 
-                fit = self.parser._track_fit(streams, 0, len(xy) - 1, [(lift, True)])
-
-                if expected is None:
-                    self.assertIsNone(fit)
-                else:
-                    self.assertAlmostEqual(fit, expected, delta=1)
+                self.assertEqual(len(self.parser._part_samples(streams, 0, 5, 0, 4)), expected)
 
     def test_a_lift_line_is_loaded_once(self):
         lift = self.lift("C", bottom=(0, 0), top=(0, 2000))
@@ -412,6 +417,144 @@ class FitTests(ClimbTestCase):
         with self.assertNumQueries(1):
             self.assertEqual(len(self.parser._line_of(lift)), 2)
             self.parser._line_of(lift)
+
+
+class FewSamplesTests(ClimbTestCase):
+    """Too little is recorded between the ends of a climb to tell how well a lift fits."""
+
+    BOTTOM_, TOP_ = (0, 0, 1000), (0, 2000, 1800)
+
+    def rides_beside(self, bottom_offset=0, middle_beside=55):
+        """A climb with one sample in the middle, on a lift C that starts ``bottom_offset`` metres below it."""
+        self.lift("C", bottom=(0, -bottom_offset), top=(0, 2000))
+        middle = (middle_beside, 1000, 1400)
+        return self.rides((self.TOP_, self.BOTTOM_, self.BOTTOM_), (middle,), (self.TOP_, self.BOTTOM_))[1]
+
+    def test_both_ends_at_the_stations_count_for_more_than_a_sample_beside_the_line(self):
+        self.assertEqual(self.rides_beside(bottom_offset=90), ["C"])
+
+    def test_with_an_end_away_from_the_stations_a_sample_beside_the_line_counts(self):
+        self.assertEqual(self.rides_beside(bottom_offset=120), [])
+
+    def test_with_an_end_away_from_the_stations_a_sample_near_the_line_is_enough(self):
+        self.assertEqual(self.rides_beside(bottom_offset=120, middle_beside=45), ["C"])
+
+    def test_both_ends_do_not_count_against_a_lift_that_a_recorded_part_found(self):
+        self.lift("C", bottom=(0, 0), top=(0, 2000))
+        self.lift("D", bottom=(0, 0), top=(400, 800))
+        # One sample per corner
+        day = interrupted(
+            (self.TOP_, self.BOTTOM_, self.BOTTOM_),
+            (self.BOTTOM_, (400, 800, 1350)),
+            (self.TOP_, self.BOTTOM_),
+            per_leg=1,
+        )
+
+        laps = [[ride[0] for ride in rides] for rides in self.lift_rides(day)]
+
+        self.assertEqual(laps[1], ["D"])
+
+    def test_the_whole_does_not_drop_a_short_lift_in_front(self):
+        # "long" starts near enough to the start of "short" to seem the only one ridden
+        self.lift("short", bottom=(0, 0), top=(0, 220))
+        self.lift("long", bottom=(60, 200), top=(0, 2000))
+
+        laps = self.rides((self.TOP_, self.BOTTOM_, (0, 220, 1090)), (self.TOP_, self.BOTTOM_))
+
+        self.assertEqual(laps[1], ["short", "long"])
+
+
+class WayEndTests(ClimbTestCase):
+    """Walking to B from the bottom of A is shorter than riding A, but the climb started there."""
+
+    BOTTOM_, TOP_ = (0, 0, 1000), (0, 2000, 1800)
+
+    def rides_via(self, middle):
+        return self.rides((self.TOP_, self.BOTTOM_, self.BOTTOM_), (middle,), (self.TOP_, self.BOTTOM_))[1]
+
+    def setUp(self):
+        super().setUp()
+        self.lift("B", bottom=(0, 450), top=(0, 2000))
+
+    def test_a_whole_that_begins_away_from_the_climb_gives_way_to_the_chain(self):
+        self.lift("A", bottom=(0, 0), top=(120, 420))
+
+        self.assertEqual(self.rides_via((0, 600, 1250)), ["A", "B"])
+
+    def test_it_stays_if_the_parts_find_nothing(self):
+        # Its station at the bottom is what the walk to B starts from
+        self.lift("elsewhere", bottom=(0, 0), top=(900, 0))
+
+        self.assertEqual(self.rides_via((0, 1000, 1400)), ["B"])
+
+
+class PartFitTests(ClimbTestCase):
+    """Each recorded part of a climb is judged by itself."""
+
+    BOTTOM_, TOP_ = (0, 0, 1000), (0, 2000, 1800)
+
+    def test_a_short_first_lift_stays_although_the_rest_fits_the_second_well(self):
+        self.lift("short", bottom=(0, 0), top=(0, 240))
+        self.lift("long", bottom=(60, 200), top=(60, 2200))
+        first = ((60, 2200, 1900), self.BOTTOM_, self.BOTTOM_, (0, 240, 1090))
+        half = ((60, 600, 1250), (60, 1000, 1420), (60, 1400, 1580))
+
+        laps = self.rides(first, half, ((60, 2200, 1900), self.BOTTOM_))
+
+        self.assertEqual(laps[1], ["short", "long"])
+
+    def test_a_long_stop_beside_two_other_lifts_does_not_bring_them_in(self):
+        self.lift("C", bottom=(0, 0), top=(0, 2000))
+        self.lift("A", bottom=(0, 0), top=(80, 1000), via=[(0, 600)])
+        self.lift("B", bottom=(80, 1000), top=(0, 2000))
+        up = (self.TOP_, self.BOTTOM_, self.BOTTOM_, (0, 600, 1240))
+        stop = ((80, 1000, 1400),) * 40
+
+        laps = self.rides(up, stop, (self.TOP_, self.BOTTOM_))
+
+        self.assertEqual(laps[1], ["C"])
+
+
+class GapBesideAClimbTests(ClimbTestCase):
+    """The lift recorded is followed by a gap, after which the skier is at the top of another one."""
+
+    def test_no_way_with_a_ride_down_is_made_up(self):
+        self.lift("C", bottom=(0, 0), top=(0, 1000))
+        self.lift("Mid", bottom=(60, 0), top=(1000, 0))
+        self.lift("B", bottom=(1060, 0), top=(1060, 1000))
+        up = ((0, 1000, 1400), (0, 0, 1000), (0, 0, 1000), (0, 1000, 1400))
+        there = (1060, 1000, 1500)
+        # Time enough for all three
+        day = interrupted(up, (there, (1500, 0, 1000)), gap_seconds=900)
+
+        laps = [[ride[0] for ride in rides] for rides in self.lift_rides(day)]
+
+        self.assertEqual(laps[1], ["C"])
+
+    def test_lifts_that_take_longer_than_the_gap_are_not_made_up(self):
+        self.lift("C", bottom=(0, 0), top=(0, 1000))
+        self.lift("D", bottom=(100, 1000), top=(2100, 1000))
+        self.lift("E", bottom=(2200, 1000), top=(4200, 1000))
+        up = ((0, 1000, 1400), (0, 0, 1000), (0, 0, 1000), (0, 1000, 1400))
+        there = (4200, 1000, 1600)
+        for gap_seconds, expected in ((310, ["C"]), (1200, ["C", "D", "E"])):
+            with self.subTest(gap_seconds=gap_seconds):
+                day = interrupted(up, (there, (4000, 0, 1000)), gap_seconds=gap_seconds)
+
+                laps = [[ride[0] for ride in rides] for rides in self.lift_rides(day)]
+
+                self.assertEqual(laps[1], expected)
+                Activity.objects.all().delete()
+                self.parser = ActivityParser()
+
+
+class ClimbCutTests(SimpleTestCase):
+    def test_the_highest_point_within_a_part_is_remembered(self):
+        altitude = [1000, 1060, 1100, 1300, 1250, 1180, 1350]
+
+        climbs = ActivityParser()._climbs(altitude, [(0, 1), (2, 4), (5, 6)])
+
+        self.assertEqual(climbs, [[(0, 1), (1, 2), (2, 4)], [(5, 6)]])
 
 
 class UncutTests(ClimbTestCase):
@@ -432,6 +575,16 @@ class UncutTests(ClimbTestCase):
 
 
 class SearchBoundTests(ClimbTestCase):
+    def test_a_way_of_one_climb_that_finds_nothing_is_searched_once(self):
+        parts = [((0, 400 * i, 1000 + 120 * i), (0, 400 * i + 200, 1060 + 120 * i)) for i in range(3)]
+        top, valley = parts[-1][-1], (0, 0, 1000)
+
+        with patch.object(self.parser, "get_aerialways", wraps=self.parser.get_aerialways) as search:
+            self.rides((valley, (300, *top[1:]), valley, parts[0][0]), parts[1], (*parts[-1], valley))
+
+        searched = [call.args for call in search.call_args_list if call.args[0]]
+        self.assertEqual(len(searched), len({(start.coords, end.coords) for start, end in searched}))
+
     def test_a_way_with_20_gaps_stays_within_the_bound_of_searches(self):
         # No lifts, and every part and gap climbs: everything is searched
         parts = [((0, 400 * i, 1000 + 120 * i), (0, 400 * i + 200, 1060 + 120 * i)) for i in range(21)]

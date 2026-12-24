@@ -1,9 +1,12 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
-import { changeSettings, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
+import { changeSettings, deletedCountQuery, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
+import { canFollow, chooseTheme, notSaved, onSent } from "../app/sendTheme";
+import { followedTheme, type Theme, useTheme } from "../app/theme";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { LIFT_GROUPS } from "../areas/pistes";
 import { formatDateTime } from "../format";
@@ -355,9 +358,93 @@ function Mail({ name, label, value }: { name: "summary_email" | "newsletter"; la
   );
 }
 
+/** Only when there are some. */
+function DeletedDays() {
+  const total = useQuery(deletedCountQuery).data?.total;
+  return total ? (
+    <Link className={`${card} flex min-h-14 items-center font-semibold`} to="/settings/deleted-days">
+      {t("settings.deleted", { count: total })}
+    </Link>
+  ) : null;
+}
+
+/** Drawn small, in its theme whatever the page shows: the light scheme's background, and a dark token of both themes. */
+const LIGHT = "Canvas";
+const NIGHT = "var(--sl-on-new)";
+const bar = (width: string, color: string, opacity = 0.6) => ({ width, height: 4, borderRadius: 2, background: color, opacity });
+
+function Sample({ themes }: { themes: readonly Theme[] }) {
+  return (
+    <span aria-hidden="true" className="flex overflow-hidden rounded-lg border border-border-strong" style={{ height: 56 }}>
+      {themes.map((theme) => {
+        const [page, ink] = theme === "light" ? [LIGHT, NIGHT] : [NIGHT, LIGHT];
+        return (
+          <span key={theme} className="flex min-w-0 flex-1 flex-col" style={{ colorScheme: "light", background: page, gap: 6, padding: 6 }}>
+            <span style={bar("50%", "var(--sl-btn-primary-bg)", 1)} />
+            <span className="relative flex flex-1 flex-col justify-center" style={{ gap: 4, padding: "0 6px" }}>
+              <span className="absolute inset-0 rounded" style={{ background: ink, opacity: 0.08 }} />
+              <span style={bar("75%", ink)} />
+              <span style={bar("50%", ink)} />
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Applied and saved on tap. */
+function Appearance({ stored }: { stored: Settings["theme"] }) {
+  const client = useQueryClient();
+  const theme = useTheme();
+  const failed = useSyncExternalStore(onSent, () => notSaved(client));
+  // The mark, set or removed: onSent tells it, also where the theme stays the same
+  const followed = useSyncExternalStore(onSent, followedTheme);
+  const [offersDevice] = useState(canFollow);
+  const name = useId();
+  const chosen = followed ? "device" : (theme ?? stored);
+  const choices = [
+    { value: "light", label: t("settings.light"), themes: ["light"] },
+    { value: "dark", label: t("settings.dark"), themes: ["dark"] },
+    ...(offersDevice ? [{ value: "device", label: t("settings.device"), themes: ["light", "dark"] } as const] : []),
+  ] as const;
+  return (
+    <Card title={t("settings.appearance")}>
+      <fieldset>
+        <legend className="sr-only">{t("settings.appearance")}</legend>
+        <div className="grid gap-3 pt-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(4.5rem, 100%), 1fr))" }}>
+          {choices.map(({ value, label, themes }) => (
+            <label key={value} className="flex min-w-0 flex-col">
+              <Sample themes={themes} />
+              <span className={check} style={{ columnGap: "min(0.5rem, 2vw)" }}>
+                <input
+                  type="radio"
+                  name={name}
+                  className={box}
+                  style={tick}
+                  checked={chosen === value}
+                  onChange={() => chooseTheme(client, value)}
+                />
+                <span className="min-w-0">{label}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <Wrong text={failed ? t("settings.themeFailed") : undefined} />
+      {failed && (
+        <button type="button" className={link} onClick={() => chooseTheme(client, chosen)}>
+          {t("app.retry")}
+        </button>
+      )}
+    </Card>
+  );
+}
+
 function Cards({ settings }: { settings: Settings }) {
   return (
     <>
+      <Appearance stored={settings.theme} />
       <Dates settings={settings} />
       {settings.lift_types.length > 0 && <Lifts settings={settings} />}
       <Card title={t("settings.mails")} text={t("settings.mailsText")}>
@@ -366,6 +453,7 @@ function Cards({ settings }: { settings: Settings }) {
           <Mail name="newsletter" label={t("settings.newsletter")} value={settings.newsletter} />
         </ul>
       </Card>
+      <DeletedDays />
       <Card title={t("settings.more")}>
         <a className={link} href="/accounts/profile/">
           {t("settings.moreLink")}
@@ -392,3 +480,6 @@ export function SettingsPage() {
     </Page>
   );
 }
+
+// In the same part as this screen (app/onDemand.tsx)
+export { DeletedDaysPage } from "./DeletedDaysPage";

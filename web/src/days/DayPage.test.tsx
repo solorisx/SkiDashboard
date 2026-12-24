@@ -290,6 +290,21 @@ test("an uncovered day offers a mail with the date and the rounded start point o
   expect(linkTo(t("day.coverage"))).toBe("/coverage/");
 });
 
+test("the pass link has its own paragraph, apart from \"Fix this day\"", async () => {
+  show(day({ season_pass: "Fictive Pass", season_pass_id: 1, corrected: false }));
+  await heading();
+  const pass = screen.getByRole("link", { name: t("day.pass", { name: "Fictive Pass" }) });
+  expect(pass.parentElement?.tagName).toBe("P");
+  expect(pass.parentElement?.textContent).toBe(t("day.pass", { name: "Fictive Pass" }));
+  expect(linkTo(t("day.correct"))).toBe("/days/7/fix");
+});
+
+test("a day without a pass has no empty paragraph in the footer", async () => {
+  show(day({ season_pass: null, season_pass_id: null }));
+  await heading();
+  expect(document.querySelector("footer p:empty")).toBeNull();
+});
+
 test("a day without lifts or pistes says so", async () => {
   show(day({ lift_rides: 0, runs: [] }));
   expect((await heading()).textContent).toBe(t("day.noRides"));

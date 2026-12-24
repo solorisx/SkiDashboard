@@ -153,6 +153,16 @@ class NodeFallbackTests(FallbackTestCase):
                 self.assertEqual(names(found), ["first", "second"])
             Aerialway.objects.all().delete()
 
+    def test_the_search_along_the_lines_is_one_indexed_query(self):
+        self.bare_lift("bare", BOTTOM, TOP)
+
+        with CaptureQueriesContext(connection) as context:
+            lift = self.parser._find_aerialway_fallback(point(BOTTOM), point(TOP), [], [])
+
+        self.assertEqual(lift.name, "bare")
+        [query] = context.captured_queries
+        self.assertIn("ST_DWithin", query["sql"])
+
     def test_excluded_types_are_left_out(self):
         self.bare_lift("goods", (0, 0), (0, 1000), kind="goods")
 
@@ -287,6 +297,19 @@ class OneStationLiftTests(LiftRankingTestCase):
                 Aerialway.objects.all().delete()
                 Station.objects.all().delete()
                 self.stations.clear()
+
+    def test_a_neighbour_with_one_station_has_to_end_much_nearer(self):
+        # A chair, a short walk, then "right" or its neighbour, which is a little shorter and ends 145 m beside it
+        self.lift("chair", bottom=(0, -700), top=(0, -100))
+        self.lift("right", bottom=(0, 0), top=(0, 1000))
+        self.one_station("neighbour", (30, 0), (145, 980))
+        cache.clear()
+
+        for x, expected in ((0, "right"), (90, "right"), (115, "neighbour"), (145, "neighbour")):
+            with self.subTest(metres_beside=x):
+                found = self.found((0, -700), (x, 1000))
+
+                self.assertEqual(found, [("chair", True), (expected, True)])
 
     def test_left_early_beside_another_lifts_station_it_is_found_by_its_line(self):
         self.one_station("ridden", self.START_, self.END, via=[(0, 600)])

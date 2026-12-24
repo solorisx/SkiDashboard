@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { meQuery } from "../api/me";
+import { fakeDevice } from "../app/fakeDevice";
 import { createQueryClient } from "../app/queryClient";
 import { reportError } from "../app/errorReport";
 import { schemeAt } from "../lines/signs";
@@ -104,6 +105,15 @@ test("names the map by its area and draws it once", async () => {
   show();
   await drawn();
   expect(vi.mocked(drawArea).mock.lastCall![1]).toMatchObject({ title: t("map.areaTitle", { area: "Fictive Peak" }), data, dark: false });
+});
+
+test("on a device marked to be followed the map has the device's theme, not the account's", async () => {
+  localStorage.setItem("slopelog-theme-device", "1");
+  fakeDevice(true);
+  show();
+  await drawn();
+  expect(vi.mocked(drawArea).mock.lastCall![1].dark).toBe(true);
+  localStorage.clear();
 });
 
 test("other lines change the map that is there, also while the rides are asked for again", async () => {

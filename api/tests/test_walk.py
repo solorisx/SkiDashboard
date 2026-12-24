@@ -13,7 +13,7 @@ from django.test import TestCase, override_settings
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
-from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide, UploadedFile
+from activities.models import Activity, IgnoredSource, ActivityBadge, Badge, Lap, LiftRide, PisteRide, UploadedFile
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
@@ -232,6 +232,8 @@ def ride_case(*owned, shared=(), **plain):
     def setup():
         area = make_covered_area("Rides")
         values = {"body.lift_id": make_lift(area).pk, "path.piste_id": make_piste(area).pk}
+        # Not ridden yet, to add or to swap to
+        values["body.piste_ids[]"] = make_piste(area).pk
         return {name: values[name] for name in shared}
 
     def make(user, shared_values):
@@ -292,6 +294,17 @@ def with_strava(owner, shared):
     make_activity(owner)
     link_strava(owner)
     return {}
+
+
+def deleted_day(owner, shared):
+    own_deleted_day(owner, shared)
+    return {}
+
+
+def own_deleted_day(owner, shared):
+    number = str(IgnoredSource.objects.count())  # also a distinct external id
+    ignored = IgnoredSource.objects.create(user=owner, provider="strava", external_id=number)
+    return {"path.deleted_id": ignored.pk}
 
 
 def none_linked():
@@ -369,11 +382,22 @@ CASES = {
     ("DELETE", "/api/v1/days/{day_id}/runs/{run_id}/pistes/{piste_id}"): ride_case(
         "path.day_id", "path.run_id", shared=("path.piste_id",), **{"query.revision": "1-0"}
     ),
+    ("GET", "/api/v1/days/{day_id}/runs/{run_id}/pistes"): ride_case("path.day_id", "path.run_id"),
+    ("POST", "/api/v1/days/{day_id}/rides/pistes"): ride_case(
+        "path.day_id", "body.run_id", shared=("body.piste_ids[]",), **{"body.revision": "1-0"}
+    ),
+    ("PUT", "/api/v1/days/{day_id}/runs/{run_id}/pistes/{piste_id}"): ride_case(
+        "path.day_id", "path.run_id", shared=("path.piste_id", "body.piste_ids[]"), **{"body.revision": "1-0"}
+    ),
     ("PUT", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(amount="60", currency="CHF"),
     ("DELETE", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(),
     ("GET", "/api/v1/imports"): Case(make=with_upload),
     ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
     ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
+    ("GET", "/api/v1/deleted-days"): Case(make=deleted_day),
+    ("POST", "/api/v1/deleted-days/{deleted_id}/restore"): Case(
+        make=own_deleted_day, owned=frozenset({"path.deleted_id"})
+    ),
     ("GET", "/api/v1/settings"): Case(),
     ("PATCH", "/api/v1/settings"): Case(
         make=plain_make,
