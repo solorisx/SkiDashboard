@@ -399,6 +399,7 @@ const SCREENS: Screen[] = [
   { name: "without-none", path: "/app/passes/without", ready: "was without a pass this season", mock: { url: WITHOUT, json: ticketDays() } },
   { name: "without-error", path: "/app/passes/without", ready: "Something went wrong.", mock: { url: WITHOUT, status: 400, json: {} } },
   { name: "more", path: "/app/more", ready: "In the current app" },
+  { name: "feedback", path: "/app/feedback", ready: "Sent with it" },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
   {
@@ -513,6 +514,82 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+const FEEDBACK = "**/api/v1/feedback";
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, feedback`, () => {
+    test.use({ theme });
+    test("feedback: too long, then not mailed", async ({ page, checkScreen }) => {
+      const error = { code: "mail_failed", message: "", fields: [] };
+      await page.route(FEEDBACK, (route) => route.fulfill({ status: 503, json: { error } }));
+      await page.goto("/app/feedback");
+      const box = page.getByRole("textbox", { name: "What happened, or what would you like?" });
+      await box.fill("Too much. ".repeat(420));
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByText("Too long to send.")).toBeVisible();
+      await expect(box).toBeFocused();
+      await checkScreen("feedback-long");
+      await box.fill(`The lift ${"Panoramaabfahrt".repeat(8)} is missing.`);
+      await page.getByText("Sent with it:").click();
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(page.getByRole("link", { name: "contact@slopelog.com" })).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("feedback-failed");
+    });
+  });
+}
+
+// The real server, from the link to "Sent", by keyboard
+test("feedback from a page is taken by the server", async ({ page, checkScreen }) => {
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: "Something wrong or missing? Tell us" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.locator("dd").filter({ hasText: "/areas" })).toBeAttached();
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("A lift is missing");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Send" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Sent. Thank you.")).toBeFocused();
+  await checkScreen("feedback-sent");
+  await page.getByRole("button", { name: "Back to the page" }).click();
+  await expect(page).toHaveURL(/\/app\/areas$/);
+});
+
+test("Send is in sight on an empty form", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "360 x 740");
+  await page.goto("/app/feedback");
+  const send = (await page.getByRole("button", { name: "Send" }).boundingBox())!;
+  expect(send.y + send.height).toBeLessThanOrEqual((await page.getByRole("navigation").boundingBox())!.y);
+});
+
+test("the feedback link ends a short page above the tab bar, also with large text", async ({ page, checkScreen }, info) => {
+  await page.goto("/app/nope");
+  const link = page.getByRole("link", { name: "Something wrong or missing? Tell us" });
+  const height = page.viewportSize()!.height;
+  const bar = info.project.name === "phone" ? (await page.getByRole("navigation").boundingBox())!.y : height;
+  const short = (await link.boundingBox())!;
+  // At the bottom, not under the text
+  expect(short.y + short.height).toBeLessThanOrEqual(bar);
+  expect(short.y + short.height).toBeGreaterThan(bar - 24);
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  for (const path of ["more", "feedback"]) {
+    await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+    if (path === "feedback") await page.getByRole("link", { name: "Send feedback" }).click();
+    const last = path === "more" ? link : page.getByRole("button", { name: "Send" });
+    // The screen is there before the window is moved to its end
+    await expect(page.getByRole("heading", { level: 1, name: path === "more" ? "More" : "Send feedback" })).toBeFocused();
+    await expect(last).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const box = (await last.boundingBox())!;
+    const top = info.project.name === "phone" ? (await page.getByRole("navigation").boundingBox())!.y : height;
+    expect(box.y + box.height).toBeLessThanOrEqual(top);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await checkScreen(`${path}-large-text`);
+  }
+});
+
 /** 150 areas, and the lines of a large one for whichever is first. */
 const mockNext = async (page: Page) => {
   await page.route(NEXT, (route) => route.fulfill({ json: manyNext }));
@@ -538,7 +615,7 @@ const splitWords = (page: Page) =>
     const walker = document.createTreeWalker(document.querySelector("main")!, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.parentElement!.closest(".sr-only")) continue;
-      for (const found of node.textContent!.matchAll(/[^ ]*(?:CHF|EUR)[^ ]*|compared|counted|missing/g)) {
+      for (const found of node.textContent!.matchAll(/[^ ]*(?:CHF|EUR)[^ ]*|compared|counted|missing|Change/g)) {
         const range = document.createRange();
         range.setStart(node, found.index);
         range.setEnd(node, found.index + found[0].length);
@@ -1082,7 +1159,7 @@ test.describe("navigation", () => {
           all.filter((at) => at.textContent && at.scrollWidth > at.clientWidth + 1 && at.clientWidth > 0).map((at) => at.textContent),
         );
         expect(cut).toEqual([]);
-        expect((await page.getByRole("link", { name: /^Add or change/ }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await page.getByRole("link", { name: "Add a pass" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
       };
       await fits();
       await page.addStyleTag({ content: "html { font-size: 200% }" });
@@ -1093,7 +1170,7 @@ test.describe("navigation", () => {
       await page.setViewportSize({ width, height: 740 });
       await page.route(PASSES, (route) => route.fulfill({ json: [] }));
       await page.goto("/app/passes");
-      const button = page.getByRole("link", { name: /^Add or change/ });
+      const button = page.getByRole("link", { name: "Add a pass" });
       await expect(button).toBeVisible();
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       expect(await overflow(page)).toBeLessThanOrEqual(0);
@@ -1136,7 +1213,7 @@ test.describe("navigation", () => {
     await page.unroute(chunk);
     await page.getByRole("button", { name: "Try again" }).tap();
     // The seeded account's own pass
-    await expect(page.getByRole("link", { name: /^Add or change/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Add a pass" })).toBeVisible();
     await expect(page.locator("[data-card], [data-earlier] li").first()).toBeVisible();
   });
 
@@ -1158,7 +1235,7 @@ test.describe("navigation", () => {
     await context.setOffline(false);
     await page.unroute(chunk);
     await page.getByRole("button", { name: "Try again" }).tap();
-    await expect(page.getByRole("link", { name: /^Add or change/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Add a pass" })).toBeVisible();
   });
 
   test("a pass opens from its card, a day from its row, and Back returns to the tab at its place", async ({ page }) => {
@@ -2151,3 +2228,280 @@ for (const [name, path, url, json] of [
     }
   });
 }
+
+const NETWORKS = "**/api/v1/networks";
+const SEARCH = "**/api/v1/areas?q=*";
+const ENDED = { ...LAST_SEASON, verdict: { paid_off_on: "2025-02-14" } };
+// Two passes to take over, and a current one for the note about an overlap
+const myPasses = [
+  seasonPass({ id: 3, name: "Lone Peak", area_id: 3 }),
+  seasonPass({ id: 1, name: "Fictive Alps", area_id: 1, ...ENDED }),
+  seasonPass({ id: 2, name: LONG_PASS, area_id: null, network_id: 2, ...ENDED }),
+];
+const myNetworks = [{ id: 2, name: LONG_PASS, areas: 14 }];
+const searchHits = [{ id: 3, name: "Lone Peak" }, { id: 4, name: "Fictive Far Side Panorama World" }];
+const refusedForm = {
+  error: {
+    code: "validation_error",
+    message: "Some fields are invalid.",
+    fields: [
+      { path: ["body", "body", "price", "amount"], code: "string_pattern_mismatch" },
+      { path: ["body", "body", "valid_until"], code: "less_than_equal" },
+    ],
+  },
+};
+
+const mockForm = async (page: Page, passes: unknown[] = myPasses) => {
+  await page.route(PASSES, (route) =>
+    route.request().method() === "GET" ? route.fulfill({ json: passes }) : route.fulfill({ status: 422, json: refusedForm }),
+  );
+  await page.route(NETWORKS, (route) => route.fulfill({ json: myNetworks }));
+  await page.route(SEARCH, (route) => route.fulfill({ json: searchHits }));
+};
+
+const targetField = (page: Page) => page.getByRole("searchbox", { name: "Ski area or network" });
+const saveButton = (page: Page) => page.getByRole("button", { name: "Save pass" });
+
+/** The states of the form, each with what brings it about. */
+const FORM_STATES: { name: string; path: string; act: (page: Page) => Promise<unknown> }[] = [
+  { name: "pass-new", path: "/app/passes/new", act: async () => {} },
+  {
+    name: "pass-new-search",
+    path: "/app/passes/new",
+    act: async (page) => {
+      await targetField(page).fill("fi");
+      await expect(page.locator("[data-results]")).toHaveCount(2);
+    },
+  },
+  {
+    name: "pass-new-overlap",
+    path: "/app/passes/new",
+    act: async (page) => {
+      await targetField(page).fill("lone");
+      await page.getByRole("button", { name: "Lone Peak" }).click();
+      await expect(page.locator("[data-overlap]")).toContainText("You have a pass here");
+    },
+  },
+  {
+    name: "pass-new-errors",
+    path: "/app/passes/new",
+    act: async (page) => {
+      await saveButton(page).click();
+      await expect(page.getByText("Enter a date from 1990 to 2100.")).toBeVisible();
+    },
+  },
+  { name: "pass-edit", path: "/app/passes/3/edit", act: async () => {} },
+  {
+    name: "pass-delete",
+    path: "/app/passes/3/edit",
+    act: async (page) => {
+      await page.getByRole("button", { name: "Delete pass" }).click();
+      await expect(page.getByRole("button", { name: "Keep it" })).toBeFocused();
+    },
+  },
+];
+
+const openState = async (page: Page, { path, act }: (typeof FORM_STATES)[number]) => {
+  await mockForm(page);
+  await page.goto(path);
+  await expect(saveButton(page)).toBeVisible();
+  await act(page);
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the form of a pass`, () => {
+    test.use({ theme });
+    for (const state of FORM_STATES) {
+      test(state.name, async ({ page, checkScreen }) => {
+        await openState(page, state);
+        await checkScreen(state.name);
+      });
+    }
+  });
+}
+
+for (const state of FORM_STATES) {
+  test(`pass form: ${state.name} covers no tab`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "the tabs lie over the page on a phone only");
+    await openState(page, state);
+    expect((await coveredTaps(page)).hit).toEqual([]);
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`pass form: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    for (const state of FORM_STATES) {
+      await openState(page, state);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), state.name).toBeLessThanOrEqual(0);
+        const cut = await page.locator("main *").evaluateAll((all) =>
+          all
+            .filter((at) => !at.closest(".sr-only, select, input") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1)
+            .map((at) => at.textContent),
+        );
+        expect(cut, state.name).toEqual([]);
+        expect(await splitWords(page), state.name).toEqual([]);
+        const small = await page.locator("main a, main button, main input, main select").evaluateAll((all) =>
+          all.filter((at) => at.getBoundingClientRect().height < 43.5).map((at) => at.outerHTML.slice(0, 80)),
+        );
+        expect(small, state.name).toEqual([]);
+        // A date shows whole: its field is no narrower than the browser would make it, padding aside
+        const narrow = await page.locator("main input[type=date]").evaluateAll((all) =>
+          all.filter((at) => {
+            const free = at.cloneNode() as HTMLInputElement;
+            Object.assign(free.style, { width: "max-content", minWidth: "0", position: "absolute" });
+            at.parentElement!.append(free);
+            const needs = free.getBoundingClientRect().width;
+            free.remove();
+            return needs > at.getBoundingClientRect().width + 1;
+          }).length,
+        );
+        expect(narrow, `${state.name} at ${size}`).toBe(0);
+      }
+      await page.unrouteAll();
+    }
+  });
+}
+
+test("pass form: by keyboard from the field to the saved pass", async ({ page }) => {
+  let sent: unknown;
+  await mockForm(page, []);
+  await page.route(PASSES, async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: [] });
+    sent = route.request().postDataJSON();
+    return route.fulfill({ status: 201, json: { id: 1 } });
+  });
+  await page.route(PASS, (route) => route.fulfill({ json: paidPass }));
+  await page.goto("/app/passes/new");
+  await expect(saveButton(page)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Add a pass" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(targetField(page)).toBeFocused();
+  await page.keyboard.type("lone");
+  // Enter in the search sends nothing
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Lone Peak" })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Lone Peak" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Change ski area or network" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Price you paid")).toBeFocused();
+  await page.keyboard.type("690");
+  expect(sent).toBeUndefined();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/passes\/1$/);
+  expect(sent).toEqual({ area_id: 3, network_id: null, price: { amount: "690", currency: "CHF" }, valid_from: "2025-11-01", valid_until: "2026-04-30" });
+});
+
+test("pass form: the Areas tab, the Day page and the tab follow a new pass without a reload", async ({ page }) => {
+  let added = false;
+  const mine = () => (added ? [seasonPass({ id: 1, name: "Lone Peak", area_id: 3 })] : []);
+  await mockForm(page);
+  await page.route(PASSES, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: mine() });
+    added = true;
+    return route.fulfill({ status: 201, json: { id: 1 } });
+  });
+  await page.route(PASS, (route) => route.fulfill({ json: paidPass }));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: ticketDays() }));
+  await page.route(TOTALS, async (route) => {
+    const response = await route.fetch();
+    const passes = added ? [{ name: "Brand New Card", area_ids: [1, 2, 3], lifts: { ridden: 0, total: 0 }, pistes: { ridden: 0, total: 0 } }] : [];
+    await route.fulfill({ response, json: { ...(await response.json()), passes } });
+  });
+  await page.route("**/api/v1/days/1", (route) =>
+    route.fulfill({ json: { ...analysing, processed: true, season_pass: added ? "Brand New Card" : null, season_pass_id: added ? 1 : null } }),
+  );
+  await page.goto("/app/passes");
+  await expect(page.getByText("Add your season pass")).toBeVisible();
+  // Read once, so that only being asked again can change them
+  await page.evaluate(() => Object.assign(window, { stayed: true }));
+  const go = async (path: string) => {
+    await page.evaluate((to) => {
+      history.pushState(null, "", to);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, path);
+  };
+  await nav(page).getByRole("link", { name: "Areas" }).click();
+  await expect(page.getByRole("main")).toContainText("Fictive Peak");
+  await expect(page.getByText("Brand New Card")).toHaveCount(0);
+  await go("/app/days/1");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByText("Brand New Card")).toHaveCount(0);
+
+  await nav(page).getByRole("link", { name: "Passes" }).click();
+  await page.getByRole("link", { name: "Add a pass" }).click();
+  await targetField(page).fill("lone");
+  await page.getByRole("button", { name: "Lone Peak" }).click();
+  await page.getByLabel("Price you paid").fill("690");
+  await saveButton(page).click();
+  await expect(page).toHaveURL(/\/app\/passes\/1$/);
+
+  await nav(page).getByRole("link", { name: "Passes" }).click();
+  await expect(page.locator("[data-card]")).toContainText("Lone Peak");
+  await nav(page).getByRole("link", { name: "Areas" }).click();
+  await expect(page.getByText("Brand New Card").first()).toBeVisible();
+  await go("/app/days/1");
+  await expect(page.getByRole("link", { name: "Counts for your pass: Brand New Card" })).toBeVisible();
+  expect(await page.evaluate(() => "stayed" in window)).toBe(true);
+});
+
+// The real server. The dates are each project's and repeat's own and long past, so that no other run sees the pass
+test("pass form: add, change and delete a pass on the server", async ({ page }, info) => {
+  const year = 1990 + info.repeatEachIndex;
+  const from = `${year}-11-0${info.project.name === "phone" ? 1 : 2}`;
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "Add a pass" }).click();
+  await targetField(page).fill("Fictive Peak");
+  await page.getByRole("button", { name: "Fictive Peak", exact: true }).click();
+  await page.getByLabel("Price you paid").fill("321");
+  await page.getByLabel("Valid from").fill(from);
+  await page.getByLabel("Valid until").fill(`${year}-10-31`);
+  await saveButton(page).click();
+  await expect(page.getByText("The pass can't end before it starts.")).toBeVisible();
+  await expect(page.getByLabel("Valid until")).toBeFocused();
+  await page.getByLabel("Valid until").fill(`${year + 1}-04-30`);
+  await saveButton(page).click();
+  await expect(page).toHaveURL(/\/app\/passes\/\d+$/);
+  await expect(page.getByRole("main")).toContainText("Pass CHF 321");
+  const added = new URL(page.url()).pathname;
+
+  await page.getByRole("link", { name: "Change this pass" }).click();
+  await expect(page.getByLabel("Price you paid")).toHaveValue("321");
+  await page.getByLabel("Price you paid").fill("345.50");
+  await saveButton(page).click();
+  await expect(page.getByRole("main")).toContainText("Pass CHF 345.50");
+  // Not the same page once more
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+  await page.locator(`main a[href="${added}"]`).click();
+
+  await page.getByRole("link", { name: "Change this pass" }).click();
+  await page.getByRole("button", { name: "Delete pass" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+  await expect(page.getByRole("link", { name: "Add a pass" })).toBeVisible();
+  await expect(page.locator(`main a[href="${added}"]`)).toHaveCount(0);
+
+  // Opened by its address, with no tab before it: Back doesn't show a pass that doesn't exist
+  await page.goto("/app/passes/new");
+  await targetField(page).fill("Fictive Peak");
+  await page.getByRole("button", { name: "Fictive Peak", exact: true }).click();
+  await page.getByLabel("Price you paid").fill("322");
+  await page.getByLabel("Valid from").fill(from);
+  await page.getByLabel("Valid until").fill(`${year + 1}-04-30`);
+  await saveButton(page).click();
+  await expect(page).toHaveURL(/\/app\/passes\/\d+$/);
+  await page.goto(page.url());
+  await page.getByRole("link", { name: "Change this pass" }).click();
+  await page.getByRole("button", { name: "Delete pass" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+  await expect(page.getByRole("link", { name: "Add a pass" })).toBeVisible();
+});

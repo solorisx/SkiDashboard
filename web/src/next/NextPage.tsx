@@ -194,9 +194,9 @@ function NoPass({ data, date, go }: { data: Next; date: string; go: (date: strin
   const known = data.areas.length > 0;
   const { upcoming } = data;
   const addPass = (
-    <a className={known ? link : action} href="/cost/">
+    <Link className={known ? link : action} to="/passes/new">
       {t("next.addPass")}
-    </a>
+    </Link>
   );
   if (upcoming) {
     return (

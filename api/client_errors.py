@@ -46,8 +46,11 @@ class ClientErrorIn(Schema):
         "/next",
         "/passes",
         "/passes/without",
+        "/passes/new",
         "/passes/:id",
+        "/passes/:id/edit",
         "/more",
+        "/feedback",
         "*",
     ]
     # No "/": the name cannot leave the asset folder

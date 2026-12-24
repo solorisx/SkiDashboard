@@ -1,10 +1,11 @@
+import { Link } from "react-router";
+
 import { t } from "../messages";
 import { Mark } from "./Mark";
 import { Heading, Page } from "./ui";
 
 // Screens the client doesn't have yet. A line goes when its screen is built
 const CURRENT_APP = [
-  { href: "/cost/", label: t("more.passes") },
   { href: "/trips/", label: t("more.trips") },
   { href: "/activities/upload/", label: t("more.import") },
   { href: "/accounts/profile/", label: t("more.settings") },
@@ -32,6 +33,11 @@ export function MorePage() {
         ))}
       </ul>
       <ul className="mt-6 rounded-xl border border-border bg-bg-card">
+        <li className="border-b border-border">
+          <Link className={row} to="/feedback">
+            {t("feedback.title")}
+          </Link>
+        </li>
         <li>
           <a className={row} href="/accounts/logout/">
             {t("more.signOut")}

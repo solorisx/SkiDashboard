@@ -1,6 +1,7 @@
 """Gate, registration rules and per-user scope for every /api/v1/ operation."""
 
 import inspect
+import re
 from functools import cache, wraps
 
 from django.apps import apps
@@ -30,7 +31,7 @@ from activities.utils.seasons import get_season_bounds
 from core.new_client import client_enabled_for
 from core.premium import filter_seasons_for_user, is_valid_season_label
 from cost.models import SeasonPass, TicketPrice
-from osm.models import Aerialway, Piste, PisteSegment, SkiArea
+from osm.models import Aerialway, Piste, PisteSegment, SkiArea, SkiAreaNetwork
 
 from .errors import ApiError, ErrorOut, error_response, install_handlers, is_api_error
 
@@ -47,7 +48,7 @@ OWNERS = {
     LiftRide: "lap__activity__user",
     PisteRide: "lap__activity__user",
 }
-SHARED_MODELS = frozenset({SkiArea, Aerialway, Piste, PisteSegment})
+SHARED_MODELS = frozenset({SkiArea, SkiAreaNetwork, Aerialway, Piste, PisteSegment})
 DOCUMENTED_ERRORS = (400, 401, 403, 404, 422, 429, 500)
 
 
@@ -55,6 +56,11 @@ def accepts_gzip(request):
     """Whether to send a stored body compressed, as Django's GZipMiddleware decides. It only picks the encoding,
     never the data."""
     return bool(re_accepts_gzip.search(request.headers.get("accept-encoding", "")))
+
+
+def user_agent(request):
+    """The browser's name of itself, for a mail to the owner: printable ASCII, at most 300 characters."""
+    return re.sub(r"[^ -~]", "", request.headers.get("user-agent", ""))[:300]
 
 
 def _user_chains(model, seen=frozenset()):

@@ -16,7 +16,7 @@ from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
 from cost.models import TicketPrice
-from osm.models import Aerialway, Piste, SkiArea
+from osm.models import Aerialway, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import NOON, Num, build, make_activity, make_area, make_lap
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
@@ -223,6 +223,41 @@ def price_case(**body):
     return Case(make=make, shared_setup=setup, shared=frozenset({"path.area_id"}), plain=plain)
 
 
+def pass_write_case(method):
+    """A write of the caller's own pass, in an area where both have a day. ``method``: POST, PUT or DELETE."""
+    made = {}
+    body = {"price.amount": "500", "price.currency": "CHF", "valid_from": "2025-11-01", "valid_until": "2026-04-30"}
+
+    def setup():
+        made["area"] = make_area("Tickets")
+        return {} if method == "DELETE" else {"body.area_id": made["area"].pk, "body.network_id": None}
+
+    def make(owner, shared):
+        make_activity(owner, ski_area_id=made["area"].pk)
+        season_pass = make_pass(owner, skiarea=made["area"])
+        return {} if method == "POST" else {"path.pass_id": season_pass.pk}
+
+    return Case(
+        make=make,
+        shared_setup=setup,
+        owned=frozenset() if method == "POST" else frozenset({"path.pass_id"}),
+        shared=frozenset() if method == "DELETE" else frozenset({"body.area_id", "body.network_id"}),
+        plain={} if method == "DELETE" else {f"body.{name}": value for name, value in body.items()},
+    )
+
+
+def networks_setup():
+    """A network with one area: the list is the same whoever asks, whatever passes they have."""
+    network, _ = SkiAreaNetwork.objects.get_or_create(name="Fictive Card")
+    SkiAreaNetworkMember.objects.create(ski_area_network=network, member=make_area("Tickets"))
+    return {}
+
+
+def on_network(owner, shared):
+    make_pass(owner, skiarea_network=SkiAreaNetwork.objects.get(name="Fictive Card"))
+    return {}
+
+
 ASSET = "walk.js"
 
 
@@ -247,6 +282,10 @@ CASES = {
     ),
     ("GET", "/api/v1/map-config"): Case(make=plain_make),
     ("GET", "/api/v1/passes"): passes_case(),
+    ("GET", "/api/v1/networks"): Case(make=on_network, shared_setup=networks_setup),
+    ("POST", "/api/v1/passes"): pass_write_case("POST"),
+    ("PUT", "/api/v1/passes/{pass_id}"): pass_write_case("PUT"),
+    ("DELETE", "/api/v1/passes/{pass_id}"): pass_write_case("DELETE"),
     ("GET", "/api/v1/passes/{pass_id}"): pass_case(),
     ("GET", "/api/v1/ticket-days"): ticket_days_case(),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
@@ -266,13 +305,16 @@ CASES = {
     ("GET", "/api/v1/imports"): Case(make=with_upload),
     ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
     ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
+    ("POST", "/api/v1/feedback"): Case(make=plain_make, plain={"body.text": "Walk", "body.page": "/"}),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,
         plain={"body.name": "TypeError", "body.route": "/", "body.asset": ASSET, "body.line": 1, "body.column": 1},
     ),
 }
 # Pinned: operations that are the same for every user, and reads that show no rows of an owned model
-SHARED_OPERATIONS = frozenset({("GET", "/api/v1/areas/{area_id}/map"), ("GET", "/api/v1/map-config")})
+SHARED_OPERATIONS = frozenset(
+    {("GET", "/api/v1/areas/{area_id}/map"), ("GET", "/api/v1/map-config"), ("GET", "/api/v1/networks")}
+)
 NO_USER_DATA = frozenset({("GET", "/api/v1/me")})
 
 

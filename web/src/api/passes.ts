@@ -1,13 +1,18 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import type { components } from "../generated/api";
-import { api } from "./client";
+import { api, ApiError } from "./client";
 
 export type SeasonPass = components["schemas"]["SeasonPassOut"];
 export type Money = components["schemas"]["MoneyOut"];
 export type PassDetail = components["schemas"]["SeasonPassDetailOut"];
 export type TicketDay = components["schemas"]["TicketDayOut"];
 export type TicketDays = components["schemas"]["TicketDaysOut"];
+export type PassIn = components["schemas"]["PassIn"];
+export type Network = components["schemas"]["NetworkOut"];
+
+/** The server's `CURRENCIES`. */
+export const CURRENCIES = ["CHF", "EUR", "USD", "GBP", "JPY", "CNY"];
 
 export const passesQuery = queryOptions({
   queryKey: ["passes"],
@@ -50,4 +55,38 @@ export async function saveTicketPrice({ areaId, season, price }: PriceChange) {
   const params = { path: { area_id: areaId, season } };
   if (price) await api.PUT("/api/v1/ticket-prices/{area_id}/{season}", { params, body: price });
   else await api.DELETE("/api/v1/ticket-prices/{area_id}/{season}", { params });
+}
+
+/** Every network, the same for all users. */
+export const networksQuery = queryOptions({
+  queryKey: ["networks"],
+  queryFn: async ({ signal }) => {
+    const { data } = await api.GET("/api/v1/networks", { signal });
+    if (!data) throw new Error("Empty response");
+    return data;
+  },
+});
+
+/** Adds a pass, or changes the one with `id`. Answers its id. */
+export async function savePass(id: number | undefined, body: PassIn) {
+  if (id === undefined) {
+    const { data } = await api.POST("/api/v1/passes", { body });
+    if (!data) throw new Error("Empty response");
+    return data.id;
+  }
+  await api.PUT("/api/v1/passes/{pass_id}", { params: { path: { pass_id: id } }, body });
+  return id;
+}
+
+/** The passes deleted since the app was loaded: the history may still lead to their pages. */
+export const deleted = new Set<number>();
+
+/** A pass that is gone already counts as deleted. */
+export async function deletePass(id: number) {
+  try {
+    await api.DELETE("/api/v1/passes/{pass_id}", { params: { path: { pass_id: id } } });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404)) throw error;
+  }
+  deleted.add(id);
 }

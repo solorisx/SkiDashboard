@@ -72,7 +72,7 @@ class PrivacyPageTests(TestCase):
                 self.assertIn(HOST_NAMES[host], text)
 
     def test_date_is_fixed(self):
-        self.assertIn("Last changed: 23 December 2026", self.text())
+        self.assertIn("Last changed: 24 December 2026", self.text())
 
     def test_bulk_import_sentence_follows_the_setting(self):
         sentence = (
@@ -84,15 +84,20 @@ class PrivacyPageTests(TestCase):
         with override_settings(BULK_IMPORT_ENABLED=True):
             text = self.text()
         self.assertIn(f"only the file's details and the error are kept. {sentence}", text)
-        self.assertIn("Last changed: 23 December 2026", text)
+        self.assertIn("Last changed: 24 December 2026", text)
 
     def test_error_report_sentence_and_date_follow_the_setting(self):
         sentence = "It also sends the operator error reports: type, code location, page or job."
         self.assertNotIn(sentence, self.text())
         with override_settings(ERROR_REPORT_EMAIL="owner@example.com"):
             text = self.text()
-        self.assertIn(f"the messages sent to you. {sentence}", text)
-        self.assertIn("Last changed: 23 December 2026", text)
+        self.assertIn(f"the feedback you send. {sentence}", text)
+        self.assertIn("Last changed: 24 December 2026", text)
+
+    def test_feedback_is_stated(self):
+        text = self.text()
+        self.assertIn("receives your address, the messages sent to you and the feedback you send.", text)
+        self.assertIn("Server logs, any backups, feedback you sent and the operator's sign-up notice", text)
 
     def test_usage_counting_is_stated(self):
         self.assertIn(
@@ -147,7 +152,7 @@ class PrivacyPageTests(TestCase):
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 468)
+        self.assertLessEqual(len(text.split()), 475)
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")
