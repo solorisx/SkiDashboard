@@ -24,7 +24,7 @@ export const { t, tn } = translator({
   "fix.which": "Which lift?",
   "fix.search": "Search by name or type",
   "fix.changeLift": "Change the lift",
-  "fix.typeAll.one": "Search finds the other {count} lift nearby too.",
+  "fix.typeAll.one": "Search all {count} lifts nearby.",
   "fix.typeAll.other": "Search all {count} lifts nearby.",
   "fix.found.one": "{count} lift found",
   "fix.found.other": "{count} lifts found",

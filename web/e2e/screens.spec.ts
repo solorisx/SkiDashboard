@@ -738,6 +738,50 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+const openFix = async (page: Page, date: string) => {
+  await page.goto("/app/");
+  await page.getByRole("link", { name: date }).click();
+  await page.getByRole("link", { name: "Fix this day" }).click();
+  await expect(page.locator("[data-run]").first()).toBeVisible();
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, fix a day`, () => {
+    test.use({ theme });
+    test("fix: the runs, then the lifts nearby", async ({ page, checkScreen }) => {
+      await openFix(page, "7 Mar 2026");
+      await checkScreen("fix");
+      await page.getByRole("button", { name: /^Add a lift/ }).first().click();
+      await expect(page.locator("[data-lifts] button").first()).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("fix-add");
+    });
+  });
+}
+
+// Writes to the seeded account: once, not in both sizes at a time, on a day that no other test opens
+test("fix: a lift added and undone on the server, also after a reload", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "8 Feb 2025");
+  const rows = page.locator("[data-ride]");
+  const before = await rows.count();
+  await page.getByRole("button", { name: /^Add a lift/ }).first().click();
+  await page.locator("[data-lifts] button").first().click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("[data-outcome]")).toContainText("Lift added");
+  await expect(rows).toHaveCount(before + 1);
+  // The bar is in the page, above the tab bar
+  const bar = (await page.locator("[data-bar]").boundingBox())!;
+  expect(bar.y + bar.height).toBeLessThanOrEqual((await page.getByRole("navigation").boundingBox())!.y);
+  // A tap right after the answer counts as part of the one before
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator("[data-outcome]")).toHaveText("Undone.");
+  await expect(rows).toHaveCount(before);
+  await page.reload();
+  await expect(rows).toHaveCount(before);
+});
+
 test("Back from a line returns to the list with its filters and place", async ({ page }) => {
   await mockLargeArea(page);
   await mockDays(page, 3);

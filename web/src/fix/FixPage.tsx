@@ -309,16 +309,17 @@ export function FixPage({ id }: { id: number }) {
           ))}
         </ol>
       )}
-      {/* In the page, above the tab bar while there is more below. The output is there before it says anything */}
+      {/* In the page, above the tab bar while there is more below; out of the way while a form is used. The output is
+          there before it says anything */}
       <div
         data-bar
-        className={`sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] min-[992px]:bottom-2 ${shown ? "mt-3 flex flex-wrap items-center justify-between gap-x-4 rounded-xl border border-border-strong bg-bg-card px-3 shadow-lg" : ""}`}
+        className={`sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] min-[992px]:bottom-2 [main:has(:is(form,fieldset):focus-within)_&]:static ${shown ? "mt-3 flex flex-wrap items-center gap-x-3 rounded-xl border border-border-strong bg-bg-card px-3 text-sm shadow-lg" : ""}`}
       >
-        <output data-outcome className={`block min-w-0 font-semibold ${shown ? "py-2" : ""}`}>
+        <output data-outcome className={`line-clamp-4 min-w-0 flex-1 basis-40 font-semibold ${shown ? "my-2" : ""}`}>
           {bar}
         </output>
         {undo && (
-          <button id={UNDO_ID} type="button" aria-disabled={fix.busy || undefined} className={`${link} ml-auto font-bold`} onClick={(event) => event.detail < 2 && void takeBack()}>
+          <button id={UNDO_ID} type="button" aria-disabled={fix.busy || undefined} className={`${link} ml-auto min-w-11 justify-center text-base font-bold`} onClick={(event) => event.detail < 2 && void takeBack()}>
             {t(note?.isChange || !bar ? "fix.undo" : "fix.undoLast")}
           </button>
         )}
@@ -412,7 +413,7 @@ function RunCard({
     return (
       <li key={id} data-piste>
         <div className="flex flex-wrap items-center gap-x-4 px-3 pt-2">
-          <span className="flex min-w-0 items-start gap-2.5">
+          <span className="flex min-w-0 flex-1 basis-40 items-start gap-2.5">
             <PisteSign piste={piste} scheme={scheme} />
             <span className="min-w-0">
               <span className="block font-semibold">{name}</span>
@@ -420,7 +421,7 @@ function RunCard({
             </span>
           </span>
           {!asking && (
-            <span className={rowActions}>
+            <span className="ml-auto flex">
               <button id={pisteId(run.id, id)} type="button" className={quietLink} aria-label={t("fix.removeWhat", { name, time: when })} onClick={() => ask(piste)}>
                 {t("fix.remove")}
               </button>

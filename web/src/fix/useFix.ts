@@ -26,7 +26,7 @@ export type Undo = Exclude<Action, { type: "piste" }>;
 export type Failure = "there" | "dayChanged" | "busy" | "outside" | "gone" | "offline" | "server" | "refused" | "dayGone";
 
 /** How long after an answer a tap still counts as part of the one before: the page has moved under the finger. */
-const SETTLE_MS = 500;
+const SETTLE_MS = 400;
 
 function send(dayId: number, action: Action): Promise<Rides> {
   switch (action.type) {
