@@ -51,6 +51,8 @@ export const { t, tn } = translator({
   "shared.title.other": "{count} files shared with Slopelog",
   "shared.for": "For {name}'s account.",
   "shared.import": "Import",
+  "shared.unknown": "Shared on this device before signing in. Import it only if it's yours.",
+  "shared.before": "shared before signing in",
   "shared.failed": "The file didn't arrive. Share it once more, or choose it here.",
   "shared.left.one": "{count} file was too many.",
   "shared.left.other": "{count} files were too many.",

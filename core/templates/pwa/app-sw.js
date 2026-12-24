@@ -69,6 +69,46 @@ const KEPT_MS = 24 * 3600 * 1000;
 const MAX_FILES = 20;
 const MAX_BYTES = 100 * 1024 * 1024;
 
+/** A name too long for the card is cut in the middle, so that its ending stays. By letters: half a one can't be kept. */
+function short(name) {
+  const letters = Array.from(name);
+  return letters.length > 120 ? `${letters.slice(0, 100).join("")}…${letters.slice(-12).join("")}` : name;
+}
+
+/** Keeps what there is room for, and returns how many files there wasn't room for. */
+async function keep(files, owner) {
+  const cache = await caches.open(SHARED);
+  let count = 0;
+  let bytes = 0;
+  for (const key of await cache.keys()) {
+    const { headers } = await cache.match(key);
+    const theirs = headers.get("X-Owner");
+    if ((owner && theirs && theirs !== owner) || Date.now() - headers.get("X-Time") >= KEPT_MS) await cache.delete(key);
+    else {
+      count += 1;
+      bytes += Number(headers.get("X-Size"));
+    }
+  }
+  let left = 0;
+  for (const file of files) {
+    // The limits are for all that waits, so that posting again and again can't fill the device
+    if (count >= MAX_FILES || bytes + file.size > MAX_BYTES) {
+      left += 1;
+      continue;
+    }
+    count += 1;
+    bytes += file.size;
+    const headers = {
+      "X-Name": encodeURIComponent(short(file.name)),
+      "X-Owner": owner,
+      "X-Time": String(Date.now()),
+      "X-Size": String(file.size),
+    };
+    await cache.put(`/app/shared/${crypto.randomUUID()}`, new Response(file, { headers }));
+  }
+  return left;
+}
+
 const redirect = (address) => Response.redirect(new URL(address, self.location.origin).href, 303);
 
 /**
@@ -84,35 +124,8 @@ async function receive(request) {
     if (me?.status === 404) return redirect("/app/");
     const owner = me?.status === 200 ? String((await me.json()).id) : "";
 
-    const cache = await caches.open(SHARED);
-    let count = 0;
-    let bytes = 0;
-    for (const key of await cache.keys()) {
-      const { headers } = await cache.match(key);
-      const theirs = headers.get("X-Owner");
-      if ((owner && theirs && theirs !== owner) || Date.now() - headers.get("X-Time") >= KEPT_MS) await cache.delete(key);
-      else {
-        count += 1;
-        bytes += Number(headers.get("X-Size"));
-      }
-    }
-    let left = 0;
-    for (const file of files) {
-      // The limits are for all that waits, so that posting again and again can't fill the device
-      if (count >= MAX_FILES || bytes + file.size > MAX_BYTES) {
-        left += 1;
-        continue;
-      }
-      count += 1;
-      bytes += file.size;
-      const headers = {
-        "X-Name": encodeURIComponent(file.name),
-        "X-Owner": owner,
-        "X-Time": String(Date.now()),
-        "X-Size": String(file.size),
-      };
-      await cache.put(`/app/shared/${crypto.randomUUID()}`, new Response(file, { headers }));
-    }
+    // One post after the other, or each would find the same room
+    const left = await navigator.locks.request(SHARED, () => keep(files, owner));
     const address = `/app/import?shared=1${left ? `&left=${left}` : ""}`;
     // Signed out: not by way of /app/, whose redirect clears the device
     return redirect(me?.status === 401 ? `/accounts/login/?next=${encodeURIComponent(address)}` : address);

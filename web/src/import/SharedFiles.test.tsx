@@ -56,10 +56,13 @@ async function respond(request: Request) {
   return Response.json(imports([]));
 }
 
+let shown = createQueryClient();
+
 function show(path = "/import?shared=1") {
   const client = createQueryClient();
   const router = createMemoryRouter([{ path: "/import", element: <ImportPage /> }], { initialEntries: [path] });
   client.setQueryData(["me"], me);
+  shown = client;
   render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
@@ -221,4 +224,44 @@ test.each([
   vi.stubGlobal("matchMedia", () => ({ matches: standalone }));
   await opened("/import");
   expect(screen.queryByText(t("shared.help")) !== null).toBe(said);
+});
+
+test("a file shared while nobody was known says so, for good; one's own files don't", async () => {
+  share("mine.gpx");
+  await opened();
+  expect(card()!.textContent).not.toContain(t("shared.unknown"));
+  cleanup();
+  share("whose.gpx", "<gpx/>", "");
+  await opened();
+  expect(card()!.textContent).toContain(t("shared.unknown"));
+  expect(listed()).toEqual(["mine.gpx", `whose.gpx · ${t("shared.before")}`]);
+  cleanup();
+  // Bound by now, and still said
+  await opened();
+  expect(card()!.textContent).toContain(t("shared.unknown"));
+});
+
+test("straight after another user, a file without an owner goes with theirs", async () => {
+  localStorage.setItem("slopelog-owner", "1");
+  share("whose.gpx", "<gpx/>", "");
+  await claim(2);
+  expect(held.size).toBe(0);
+});
+
+test.each([null, "2"])("after %s, a file without an owner waits", async (before) => {
+  if (before) localStorage.setItem("slopelog-owner", before);
+  share("whose.gpx", "<gpx/>", "");
+  await claim(2);
+  expect(held.size).toBe(1);
+});
+
+test("what was found for one user is never shown to the next", async () => {
+  share("Morning.gpx");
+  await opened();
+  expect(card()).not.toBeNull();
+  // The next user's files are still being looked for
+  vi.spyOn(cache, "keys").mockReturnValue(new Promise(() => {}));
+  act(() => void shown.setQueryData(["me"], { ...me, id: 2 }));
+  await pass();
+  expect(card()).toBeNull();
 });

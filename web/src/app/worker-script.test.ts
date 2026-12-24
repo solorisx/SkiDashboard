@@ -334,6 +334,25 @@ test("at most 20 files wait, also over several posts; the rest is counted", asyn
   expect(worker.shared.size).toBe(20);
 });
 
+test("posts at the same time find the room one after the other", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockImplementation(signedIn(1));
+  const files = Array.from({ length: 20 }, (_, index) => file(`${index}.gpx`));
+  const places = await Promise.all(Array.from({ length: 5 }, () => answered(worker, files)));
+  expect(worker.shared.size).toBe(20);
+  expect(places.filter((place) => place.endsWith("&left=20"))).toHaveLength(4);
+});
+
+test("a long name is cut and keeps its ending", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockImplementation(signedIn(1));
+  await answered(worker, [file(`${"🎿".repeat(20_000)}.fit`)]);
+  const [name] = waits(worker)[0]!;
+  const letters = Array.from(decodeURIComponent(name!));
+  expect(letters.length).toBe(113);
+  expect(letters.slice(-4).join("")).toBe(".fit");
+});
+
 test("at most 100 MB wait", async () => {
   const worker = load("app-sw");
   worker.fetch.mockImplementation(signedIn(1));

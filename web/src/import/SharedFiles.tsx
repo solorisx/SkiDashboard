@@ -67,10 +67,15 @@ export function SharedFiles({ files, name, take, refuse }: Props) {
             {tn("shared.title", files.length, { count: formatNumber(files.length) })}
           </h2>
           {name && <p className="text-sm text-text-secondary">{t("shared.for", { name })}</p>}
+          {files.some(({ unknown }) => unknown) && (
+            <p className="pt-2 text-sm font-semibold text-warning-text">{t("shared.unknown")}</p>
+          )}
           <ul className="space-y-1 pt-2 text-sm text-text-muted">
-            {files.map(({ key, file }) => (
+            {files.map(({ key, file, unknown }) => (
               <li key={key} className="wrap-anywhere">
                 {file.name}
+                {/* Only where it tells the files apart */}
+                {unknown && !files.every((other) => other.unknown) && ` · ${t("shared.before")}`}
               </li>
             ))}
           </ul>

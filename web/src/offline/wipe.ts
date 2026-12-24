@@ -67,12 +67,16 @@ export async function wipe(gone = EVERYTHING, all = true): Promise<void> {
 export async function claim(id: number): Promise<void> {
   user = `${id}`;
   try {
+    const before = localStorage.getItem(OWNER);
     await wipe(new RegExp(`^import-unsent:(?!${id}$)`), isOther());
     // An answer to somebody who has signed out here meanwhile: nothing of it may show
     if (marked()) return await new Promise<never>(() => {});
     localStorage.setItem(OWNER, user);
     // What another user shared, or what has waited a day, goes unseen. If this fails, the import screen does it
-    if (await caches.has(SHARED)) await import("../import/shared").then(({ waiting }) => waiting(id));
+    if (await caches.has(SHARED)) {
+      // Straight after another user, a file without an owner is taken to be theirs
+      await import("../import/shared").then(({ waiting }) => waiting(id, before !== null && before !== user));
+    }
   } catch {
     // As above
   }
