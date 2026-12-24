@@ -1,17 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import { type Day, dayQuery } from "../api/days";
-import { type ChangeRide, type FixRun, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
+import { type ChangeRide, type FixRun, nearbyPistesQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatTime } from "../format";
 import { beside, gradeOf, LiftSign, liftType, PisteSign, pisteName, schemeOf } from "../lines/signs";
 import { t } from "../messages/fix";
-import { type Entries, type FormError, LiftForm } from "./LiftForm";
+import { type Entries, LiftForm } from "./LiftForm";
 import { liftLabel } from "./LiftPicker";
-import { type Action, type Answer, type Failure, isThere, outcome, rideIds, type Undo, useFix, written } from "./useFix";
+import { type ChosenPiste, PisteForm } from "./PisteForm";
+import type { FormError } from "./RideForm";
+import { type Action, type Answer, type Failure, isThere, outcome, rideIds, useFix, written } from "./useFix";
 
 /** "09:47:12", as the API takes a time: what was removed comes back at its second. */
 export function timeWithSeconds(instant: string, timeZone: string): string {
@@ -30,14 +32,24 @@ type Form = {
   entries: Entries;
   error: FormError | null;
 };
-type Open = Form | { kind: "ask"; runId: number; pisteId: number } | null;
+type PisteOpen = {
+  kind: "piste";
+  runId: number;
+  from: string;
+  /** The piste being changed; null when one is added. */
+  item: RunPiste | null;
+  chosen: ChosenPiste | null;
+  error: FormError | null;
+};
+type Open = Form | PisteOpen | null;
 /** A write as it was sent, and what to do once it is done. */
 type Attempt = { key: string; action: Action; known: number[]; finish: (answer: Answer) => void };
 /** Where the last change can be taken back to, and what has the focus after that. */
-type Back = { write: Undo; focus: string };
+type Back = { write: Action; focus: string };
 
 const FAILURES = {
   there: "fix.there",
+  notOne: "fix.notOne",
   dayChanged: "fix.dayChanged",
   busy: "fix.busy",
   outside: "fix.cantPutBack",
@@ -50,14 +62,21 @@ const FAILURES = {
 } as const satisfies Record<Failure, string>;
 
 const addId = (runId: number) => `fix-add-${runId}`;
+const addPisteId = (runId: number) => `fix-add-piste-${runId}`;
 const changeId = (rideId: number) => `fix-change-${rideId}`;
 const pisteId = (runId: number, piste: number) => `fix-piste-${runId}-${piste}`;
 const UNDO_ID = "fix-undo";
 
-/** The run that the form belongs to now; -1 when the ride it changes is gone. */
-function runOf(form: Form, runs: FixRun[]) {
-  const { ride } = form;
-  if (ride) return runs.findIndex((run) => run.lifts.some(({ ride_id }) => ride_id === ride.id));
+/** The run that the form belongs to now; -1 when what it changes is gone. */
+function runOf(form: Form | PisteOpen, runs: FixRun[]) {
+  if (form.kind === "form" && form.ride) {
+    const { id } = form.ride;
+    return runs.findIndex((run) => run.lifts.some(({ ride_id }) => ride_id === id));
+  }
+  if (form.kind === "piste" && form.item) {
+    const way = form.item.piste_ids[0]!;
+    return runs.findIndex((run) => run.id === form.runId && run.pistes.some((piste) => piste.piste_ids.includes(way)));
+  }
   const found = runs.findIndex((run) => run.id === form.runId);
   if (found >= 0) return found;
   return Math.max(0, runs.findLastIndex((run) => Date.parse(run.from) <= Date.parse(form.from)));
@@ -96,14 +115,13 @@ export function FixPage({ id }: { id: number }) {
     focus.current = null;
   });
 
-  const runIndex = open?.kind === "form" && rides ? runOf(open, rides.runs) : -1;
-  // The ride being changed is gone from the fresh runs: its form has nothing left to change
-  if (open?.kind === "form" && rides && runIndex < 0 && !busy) {
-    setOpen(null);
-    setNote({ text: t("fix.gone"), isChange: false });
-  }
+  const runIndex = open && rides ? runOf(open, rides.runs) : -1;
 
   const nearbyGone = useCallback(() => void client.invalidateQueries({ queryKey: ridesKey(id), exact: true }), [client, id]);
+  const choosePiste = useCallback(
+    (chosen: ChosenPiste) => setOpen((now) => (now?.kind === "piste" ? { ...now, chosen, error: null } : now)),
+    [],
+  );
   const changeEntries = useCallback(
     (entries: Partial<Entries>) =>
       setOpen((now) => (now?.kind === "form" ? { ...now, entries: { ...now.entries, ...entries }, error: null } : now)),
@@ -146,10 +164,17 @@ export function FixPage({ id }: { id: number }) {
       error: null,
     });
   };
+  const showPiste = (run: FixRun, item: RunPiste | null) => {
+    if (busy) return;
+    const way = item?.piste_ids[0];
+    if (open?.kind === "piste" && open.runId === run.id && open.item?.piste_ids[0] === way) return;
+    setOpen({ kind: "piste", runId: run.id, from: run.from, item, chosen: item, error: null });
+  };
   const cancel = () => {
     if (busy || !rides || !open) return;
-    if (open.kind === "ask") return close(pisteId(open.runId, open.pisteId));
-    close(open.ride ? changeId(open.ride.id) : addId(rides.runs[runOf(open, rides.runs)]!.id));
+    const run = rides.runs[runOf(open, rides.runs)]!;
+    if (open.kind === "piste") return close(open.item ? pisteId(run.id, open.item.piste_ids[0]!) : addPisteId(run.id));
+    close(open.ride ? changeId(open.ride.id) : addId(run.id));
   };
 
   const formFailed = (failure: Failure, run: FixRun, last: boolean) => {
@@ -203,13 +228,16 @@ export function FixPage({ id }: { id: number }) {
     return done.failure;
   };
   const landed = (sent: Attempt, now: Rides) => (written(sent.action, now) ? outcome(sent.action, now, timeOf, sent.known) : null);
+  // What the open form changes is gone from the fresh runs: it has nothing left to change
+  const vanished = open !== null && rides !== undefined && runIndex < 0 && !busy;
   // An answer that got lost, and a later read that shows the write. An open form settles it with its next save
-  if (unanswered && !open && !running && rides) {
-    const arrived = landed(unanswered, rides);
-    if (arrived) {
-      setUnanswered(null);
-      unanswered.finish(arrived);
-    }
+  const shownSince = unanswered && (!open || vanished) && !running && rides ? landed(unanswered, rides) : null;
+  if (unanswered && shownSince) {
+    setUnanswered(null);
+    unanswered.finish(shownSince);
+  } else if (vanished) {
+    setOpen(null);
+    setNote({ text: t("fix.gone"), isChange: false });
   }
 
   const save = async () => {
@@ -247,21 +275,24 @@ export function FixPage({ id }: { id: number }) {
     const { original } = changed;
     const key = `change ${ride.ride_id} ${lift.id} ${time} ${down}`;
     // A try that got no answer may have changed the ride: then what the form opened with is what there was
-    const lost = unanswered?.action.type === "change" && unanswered.action.rideId === ride.ride_id;
+    const tried = unanswered?.action.type === "change" && unanswered.action.rideId === ride.ride_id ? unanswered.action.body : null;
+    const lost = tried !== null;
+    // Only where the ride shows what that try sent: else someone else has changed it since
+    const triedTime = tried?.time != null && timeOf(ride.at) === tried.time.slice(0, 5);
     // Only what was changed here is sent: the rest may have been changed meanwhile
     const sent: Omit<ChangeRide, "revision"> = {};
     const before: Omit<ChangeRide, "revision"> = {};
     if (lift.id !== original.liftId || (lost && lift.id !== ride.lift_id)) {
       sent.lift_id = lift.id;
-      before.lift_id = lost || ride.lift_id === lift.id ? original.liftId : ride.lift_id;
+      before.lift_id = ride.lift_id === tried?.lift_id || ride.lift_id === lift.id ? original.liftId : ride.lift_id;
     }
     if (time !== original.time || (lost && time !== timeOf(ride.at))) {
       sent.time = time;
-      before.time = timeWithSeconds(lost || timeOf(ride.at) === time ? original.at : ride.at, zone);
+      before.time = timeWithSeconds(triedTime || timeOf(ride.at) === time ? original.at : ride.at, zone);
     }
     if (down !== original.down || (lost && down !== (ride.uphill === false))) {
       sent.uphill = !down;
-      before.uphill = (lost || ride.uphill === !down ? original.uphill : ride.uphill) ?? true;
+      before.uphill = (ride.uphill === tried?.uphill || ride.uphill === !down ? original.uphill : ride.uphill) ?? true;
     }
     if (!Object.keys(sent).length) return cancel();
     const failure = await attempt({
@@ -296,24 +327,65 @@ export function FixPage({ id }: { id: number }) {
     if (failure) say(t(FAILURES[failure]));
   };
 
+  const savePiste = async () => {
+    if (open?.kind !== "piste" || !rides || busy) return;
+    const run = rides.runs[runOf(open, rides.runs)]!;
+    const { item, chosen } = open;
+    const refuse = (text: string) => setOpen({ ...open, error: { text } });
+    if (!chosen) return refuse(t("fix.noPiste"));
+    if (item && chosen === item) return cancel();
+    const way = item?.piste_ids[0];
+    const ids = chosen.piste_ids;
+    // What the run has of the chosen piste already: a whole piste is one item
+    const had = run.pistes.find((piste) => piste !== item && piste.piste_ids.some((other) => ids.includes(other)));
+    const name = pisteName(chosen);
+    const target = way === undefined ? addPisteId(run.id) : pisteId(run.id, way);
+    const action: Action =
+      way === undefined
+        ? { type: "addPiste", body: { run_id: run.id, piste_ids: ids, revision: rides.revision } }
+        : { type: "swapPiste", runId: run.id, pisteId: way, body: { piste_ids: ids, revision: rides.revision } };
+    const failure = await attempt({
+      key: `piste ${run.id} ${way} ${ids.join()}`,
+      action,
+      known: [],
+      finish: ({ revision }) => {
+        const swapTo = (from: number, to: number[]): Action => ({ type: "swapPiste", runId: run.id, pisteId: from, body: { piste_ids: to, revision } });
+        let write: Action | null;
+        if (item) {
+          // Put together with rides the run had of it, one write can't part them again
+          write = had ? null : swapTo(ids[0]!, item.piste_ids);
+        } else {
+          write = had ? swapTo(had.piste_ids[0]!, had.piste_ids) : { type: "piste", runId: run.id, pisteId: ids[0]!, revision };
+        }
+        keepUndo(write && { write, focus: target });
+        say(t(item ? "fix.pisteChanged" : "fix.pisteAdded", { name }), true);
+        close(item ? pisteId(run.id, ids[0]!) : target);
+      },
+    });
+    if (!failure) return;
+    // The map was imported since the list was read
+    if (failure === "notOne") void client.invalidateQueries({ queryKey: nearbyPistesQuery(id, run.id).queryKey });
+    const text = t(failure === "there" ? "fix.pisteThere" : failure === "gone" ? "fix.dayChanged" : FAILURES[failure]);
+    setNote(null);
+    setOpen((now) => (now?.kind === "piste" ? { ...now, chosen: failure === "notOne" ? null : now.chosen, error: { text } } : now));
+  };
+
   const removePisteOf = async (run: FixRun, piste: RunPiste) => {
     if (!rides || busy) return;
     const first = piste.piste_ids[0]!;
+    if (open?.kind === "piste" && open.item?.piste_ids[0] === first) setOpen(null);
     const failure = await attempt({
-      key: `piste ${run.id} ${first}`,
+      key: `removePiste ${run.id} ${first}`,
       action: { type: "piste", runId: run.id, pisteId: first, revision: rides.revision },
       known: [],
-      finish: () => {
-        // A piste can't be added back, and the change before it can't be taken back past it
-        keepUndo(null);
-        say(t("fix.pisteRemoved", { name: pisteName(piste) }));
-        close(addId(run.id));
+      finish: ({ revision }) => {
+        const body = { run_id: run.id, piste_ids: piste.piste_ids, revision };
+        keepUndo({ write: { type: "addPiste", body }, focus: pisteId(run.id, first) });
+        say(t("fix.pisteRemoved", { name: pisteName(piste) }), true);
+        setFocus(UNDO_ID);
       },
     });
-    if (failure) {
-      say(t(FAILURES[failure]));
-      close(pisteId(run.id, first));
-    }
+    if (failure) say(t(FAILURES[failure]));
   };
 
   const takeBack = async () => {
@@ -333,15 +405,15 @@ export function FixPage({ id }: { id: number }) {
       },
     });
     if (!failure) return;
-    // Outside its run, or there already: it will not be different the next time
-    if (failure === "outside" || failure === "there") keepUndo(null);
-    say(t(FAILURES[failure]));
+    // Outside its run, there already, or no piste any more: it will not be different the next time
+    if (failure === "outside" || failure === "there" || failure === "notOne") keepUndo(null);
+    say(t(write.type === "addPiste" && failure === "there" ? "fix.pisteThere" : FAILURES[failure]));
   };
 
   const areas = [...(day.area ? [day.area] : []), ...day.other_areas].map((area) => area.name);
   const title = t("day.correct");
   const date = formatDate(day.date, "UTC");
-  const bar = busy && open?.kind !== "form" ? t("fix.saving") : (note?.text ?? "");
+  const bar = busy && !open ? t("fix.saving") : (note?.text ?? "");
   const shown = bar !== "" || undo !== null;
   return (
     <main className="mx-auto max-w-2xl px-4 pt-4 pb-6 wrap-anywhere">
@@ -378,11 +450,8 @@ export function FixPage({ id }: { id: number }) {
               showAdd={() => showAdd(run)}
               showChange={(ride) => showChange(run, ride)}
               remove={(ride) => void remove(run, ride)}
-              ask={(piste) => {
-                if (!busy) setOpen({ kind: "ask", runId: run.id, pisteId: piste.piste_ids[0]! });
-              }}
+              showPiste={(piste) => showPiste(run, piste)}
               removePiste={(piste) => void removePisteOf(run, piste)}
-              cancel={cancel}
               form={
                 open?.kind === "form" && index === runIndex ? (
                   <LiftForm
@@ -398,6 +467,21 @@ export function FixPage({ id }: { id: number }) {
                     cancel={cancel}
                     gone={nearbyGone}
                   />
+                ) : open?.kind === "piste" && index === runIndex ? (
+                  <PisteForm
+                    key={open.item?.piste_ids[0] ?? "add"}
+                    dayId={id}
+                    run={run}
+                    scheme={schemeOf(day.time_zone)}
+                    piste={open.chosen}
+                    choose={choosePiste}
+                    error={open.error}
+                    busy={busy}
+                    stray={fix.stray}
+                    save={() => void savePiste()}
+                    cancel={cancel}
+                    gone={nearbyGone}
+                  />
                 ) : null
               }
             />
@@ -408,7 +492,7 @@ export function FixPage({ id }: { id: number }) {
           there before it says anything */}
       <div
         data-bar
-        className={`sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] min-[992px]:bottom-2 [main:has(:is(form,fieldset):focus-within)_&]:static ${shown ? "mt-3 flex flex-wrap items-center gap-x-3 rounded-xl border border-border-strong bg-bg-card px-3 text-sm shadow-lg" : ""}`}
+        className={`sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] min-[992px]:bottom-2 [main:has(form:focus-within)_&]:static ${shown ? "mt-3 flex flex-wrap items-center gap-x-3 rounded-xl border border-border-strong bg-bg-card px-3 text-sm shadow-lg" : ""}`}
       >
         <output data-outcome className={`line-clamp-4 min-w-0 flex-1 basis-40 font-semibold ${shown ? "my-2" : ""}`}>
           {bar}
@@ -427,10 +511,6 @@ const rowActions = "flex basis-full flex-wrap gap-x-5 pl-[2.125rem] sm:ml-auto s
 // Never broken inside the word, however large the text
 const quietLink = `${link} scroll-mb-28 whitespace-nowrap aria-disabled:opacity-60`;
 
-const onEscape = (act: () => void) => (event: KeyboardEvent) => {
-  if (event.key === "Escape") act();
-};
-
 function RunCard({
   day,
   run,
@@ -440,9 +520,8 @@ function RunCard({
   showAdd,
   showChange,
   remove,
-  ask,
+  showPiste,
   removePiste,
-  cancel,
   stray,
 }: {
   day: Day;
@@ -453,9 +532,8 @@ function RunCard({
   showAdd: () => void;
   showChange: (ride: Ride) => void;
   remove: (ride: Ride) => void;
-  ask: (piste: RunPiste) => void;
+  showPiste: (piste: RunPiste | null) => void;
   removePiste: (piste: RunPiste) => void;
-  cancel: () => void;
   stray: (event: MouseEvent) => boolean;
 }) {
   // Ignores the second tap of a double tap: the page has moved under the finger
@@ -469,7 +547,8 @@ function RunCard({
   // A ride after the run, at the end of a recording, comes after its pistes
   const later = (ride: Ride) => run.pistes.length > 0 && Date.parse(ride.at) >= Date.parse(run.until);
   const changed = open?.kind === "form" ? open.ride?.id : undefined;
-  const adding = form !== null && changed === undefined;
+  const changedPiste = open?.kind === "piste" ? open.item?.piste_ids[0] : undefined;
+  const adding = form !== null && changed === undefined && changedPiste === undefined;
   const liftRow = (ride: Ride) => {
     const name = liftLabel(ride);
     const what = { name, time: timeOf(ride.at) };
@@ -507,47 +586,27 @@ function RunCard({
     const name = pisteName(piste);
     const id = piste.piste_ids[0]!;
     const grade = beside(gradeOf(piste.difficulty, scheme).text, piste);
-    const asking = open?.kind === "ask" && open.runId === run.id && open.pisteId === id;
+    const what = { name, time: when };
     return (
       <li key={id} data-piste>
         <div className="flex flex-wrap items-center gap-x-4 px-3 pt-2">
-          <span className="flex min-w-0 flex-1 basis-40 items-start gap-2.5">
+          <span className="flex min-w-0 items-start gap-2.5">
             <PisteSign piste={piste} scheme={scheme} />
             <span className="min-w-0">
               <span className="block font-semibold">{name}</span>
               {grade && <span className="block text-sm text-text-muted">{grade}</span>}
             </span>
           </span>
-          {!asking && (
-            <span className="ml-auto flex">
-              <button id={pisteId(run.id, id)} type="button" className={quietLink} aria-label={t("fix.removeWhat", { name, time: when })} aria-disabled={busy || undefined} onClick={once(() => ask(piste))}>
-                {t("fix.remove")}
-              </button>
-            </span>
-          )}
+          <span className={rowActions}>
+            <button id={pisteId(run.id, id)} type="button" className={quietLink} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => showPiste(piste))}>
+              {t("fix.change")}
+            </button>
+            <button type="button" className={quietLink} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => removePiste(piste))}>
+              {t("fix.remove")}
+            </button>
+          </span>
         </div>
-        {asking && (
-          <fieldset aria-label={t("fix.removeWhat", { name, time: when })} className="mt-2 border-t border-border bg-bg-subtle px-3 py-2">
-            <p id={`${pisteId(run.id, id)}-ask`} className="font-semibold">
-              {t("fix.askPiste", { name })}
-            </p>
-            <div className="flex flex-wrap gap-x-5">
-              <button type="button" className={quietLink} onKeyDown={onEscape(cancel)} aria-disabled={busy || undefined} aria-describedby={`${pisteId(run.id, id)}-ask`} onClick={once(() => removePiste(piste))}>
-                {t("fix.remove")}
-              </button>
-              <button
-                type="button"
-                className={quietLink}
-                aria-describedby={`${pisteId(run.id, id)}-ask`}
-                ref={(node) => node?.focus()}
-                onKeyDown={onEscape(cancel)}
-                onClick={cancel}
-              >
-                {t("fix.keep")}
-              </button>
-            </div>
-          </fieldset>
-        )}
+        {form !== null && changedPiste !== undefined && piste.piste_ids.includes(changedPiste) && <div className="pt-2">{form}</div>}
       </li>
     );
   };
@@ -570,10 +629,14 @@ function RunCard({
       {adding ? (
         <div className="pt-2">{form}</div>
       ) : (
-        <div className="mt-1 border-t border-border px-3">
+        <div className="mt-1 flex flex-wrap gap-x-6 border-t border-border px-3">
           <button id={addId(run.id)} type="button" className={`${quietLink} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(showAdd)}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.add")}
+          </button>
+          <button id={addPisteId(run.id)} type="button" className={`${quietLink} gap-x-1`} aria-label={t("fix.addPisteWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(() => showPiste(null))}>
+            <span aria-hidden="true" className="before:content-['+']" />
+            {t("fix.addPiste")}
           </button>
         </div>
       )}

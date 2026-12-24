@@ -763,7 +763,7 @@ for (const theme of ["light", "dark"] as const) {
       await openFix(page, "7 Mar 2026");
       await checkScreen("fix");
       await page.getByRole("button", { name: /^Add a lift/ }).first().click();
-      await expect(page.locator("[data-lifts] button").first()).toBeVisible();
+      await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await checkScreen("fix-add");
     });
@@ -777,7 +777,7 @@ test("fix: a lift added and undone on the server, also after a reload", async ({
   const rows = page.locator("[data-ride]");
   const before = await rows.count();
   await page.getByRole("button", { name: /^Add a lift/ }).first().click();
-  await page.locator("[data-lifts] button").first().click();
+  await page.locator("[data-choices] button").first().click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.locator("[data-outcome]")).toContainText("Lift added");
   await expect(rows).toHaveCount(before + 1);
@@ -805,7 +805,7 @@ test("fix: a lift at the start of the first run and at the end of the last", asy
   for (const end of ["first", "last"] as const) {
     await page.getByRole("button", { name: /^Add a lift/ })[end]().click();
     // Not the nearest: the day has that one already at these times
-    const lift = page.locator("[data-lifts] button").nth(1);
+    const lift = page.locator("[data-choices] button").nth(1);
     const name = await lift.locator("span span span").first().innerText();
     await lift.click();
     await page.getByLabel("Time").fill("23:00");
