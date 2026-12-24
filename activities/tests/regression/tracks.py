@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from activities.ingest.track import Track, TrackPoint
 
-from .resort import LIFTS, PISTES, POINTS, lonlat, xy
+from .resort import DROP_LIFT, DROP_RUN, LIFTS, PISTES, POINTS, lonlat, xy
 
 SAMPLE_SECONDS = 2
 LIFT_SPEED = 5.0  # m/s
@@ -108,7 +108,10 @@ DAYS = {
         pause(),
         *_laps(2, lift("Alpha Gondola", board="alpha_mid"), pause(), run("Alpha Upper"), pause()),
     ],
-    "lift_with_a_drop": [pause(), *_laps(2, lift("Golf Gondola"), pause(), run("Golf Run"), pause())],
+    "lift_with_a_drop": [
+        pause(),
+        *_laps(2, ("move", DROP_LIFT, LIFT_SPEED), pause(), ("move", DROP_RUN, RUN_SPEED), pause()),
+    ],
     "device_laps": [pause(), *_laps(2, lift("Alpha Gondola"), pause(), *_alpha_down(), pause())],
 }
 
@@ -120,6 +123,8 @@ def _altitude(point):
 
 def _vertices(points):
     """(x, y, altitude) per vertex, interpolating missing altitudes by distance along the line."""
+    if all(isinstance(p, tuple) and len(p) == 3 for p in points):
+        return list(points)
     xys = [xy(p) for p in points]
     along = [0.0]
     for a, b in zip(xys, xys[1:]):

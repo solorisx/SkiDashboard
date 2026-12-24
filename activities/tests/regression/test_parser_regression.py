@@ -15,7 +15,7 @@ from activities.activity_parser import ActivityParser, ProfileManager, process_t
 from activities.ingest.track import track_to_streams
 from activities.models import ActivityPisteSegment, LiftRide, PisteRide
 
-from .resort import build_resort
+from .resort import build_drop_lift, build_resort
 from .tracks import day
 
 EXPECTED = Path(__file__).parent / "expected"
@@ -182,6 +182,7 @@ class ParserRegressionTests(TestCase):
         self.run_day("mid_station")
 
     def test_lift_with_a_drop(self):
+        build_drop_lift()
         self.run_day("lift_with_a_drop")
 
     def test_device_laps(self):
