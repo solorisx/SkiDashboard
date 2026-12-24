@@ -39,6 +39,7 @@ urlpatterns = [
     re_path(r"^app/", client_shell, name="client_shell"),
     # Custom Strava OAuth URLs must come BEFORE allauth.urls
     path("accounts/strava/login/", include("core.strava_urls")),
+    path("accounts/logout/", views.SignOutView.as_view(), name="account_logout"),  # before allauth's
     path("accounts/", include("allauth.urls")),
     path("accounts/delete/", views.UserDeleteView.as_view(), name="account_delete"),
     path("accounts/profile/", views.profile_management, name="profile_management"),

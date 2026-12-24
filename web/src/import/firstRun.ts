@@ -9,6 +9,7 @@ import { useNavigate } from "react-router";
 import { csrfToken } from "../api/client";
 import { daysQuery } from "../api/days";
 import { meQuery } from "../api/me";
+import { settingsQuery } from "../api/settings";
 
 /** How long a file waits for what comes before it. It is sent then either way. */
 const WAIT_MS = 3000;
@@ -62,6 +63,8 @@ async function sendZone(mine: Visit, queryClient: QueryClient) {
   const { updated } = (await response.json()) as { updated?: boolean };
   mine.zoned = true;
   if (!updated) return;
+  // The settings page must not show the old zone, not even at first
+  void queryClient.resetQueries({ queryKey: settingsQuery.queryKey });
   for (const queryKey of [meQuery.queryKey, daysQuery.queryKey]) void queryClient.invalidateQueries({ queryKey });
 }
 

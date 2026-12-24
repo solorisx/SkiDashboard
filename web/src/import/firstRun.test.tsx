@@ -255,10 +255,13 @@ test("on UTC: the browser's zone is stored before the first file, and once", asy
   await pick("day.gpx");
   expect(zonePosts).toEqual([{ body: { timezone: "Europe/Zurich" }, token: "first" }]);
   expect(log).not.toContain("POST /api/v1/imports/files");
+  // As the settings page left it
+  client.setQueryData(["settings"], { time_zone: "UTC" });
   const invalidated = vi.spyOn(client, "invalidateQueries");
   await act(async () => release());
   await sentFiles(1);
   expect(invalidated.mock.calls.map(([filter]) => filter!.queryKey![0])).toEqual(expect.arrayContaining(["me", "days"]));
+  expect(client.getQueryData(["settings"])).toBeUndefined();
   await pick("other.gpx");
   await sentFiles(2);
   expect(zonePosts).toHaveLength(1);

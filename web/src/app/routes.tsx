@@ -29,6 +29,7 @@ export const routes: RouteObject[] = [
       { path: "import", element: <OnDemand part="import" title={t("more.import")} show={(screen) => <screen.ImportPage />} /> },
       { path: "more", element: <MorePage /> },
       { path: "feedback", element: <OnDemand part="feedback" title={t("feedback.title")} show={(screen) => <screen.FeedbackPage />} /> },
+      { path: "settings", element: <OnDemand part="settings" title={t("more.settings")} show={(screen) => <screen.SettingsPage />} /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
