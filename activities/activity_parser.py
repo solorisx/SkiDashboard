@@ -6,7 +6,7 @@ import math
 import time
 import os
 import traceback
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import timedelta, datetime
 from typing import Dict, List, Optional, Tuple, Any
@@ -434,13 +434,16 @@ def _far_ends(aerialways: QuerySet) -> Dict[int, Station]:
     for way_id, geom in way_nodes.order_by("way_id", "sequence", "id").values_list("way_id", "node__geom"):
         lines[way_id].append(geom)
 
+    lifts_at = Counter(station.pk for lift in aerialways for station in lift.station_nodes.all())
     far_ends = {}
     for lift, station in one_station.items():
         line = lines[lift.way_id]
         if len(line) < 2:
             continue
         end = max((line[0], line[-1]), key=lambda point: _metres_between(point, station.node.geom))
-        tag = {"bottom": "top", "top": "bottom"}.get(station.station, "")
+        # A shared station's tag may be another lift's. The same tag at both ends leaves the direction to the altitudes,
+        # and without those it is up
+        tag = station.station if lifts_at[station.pk] > 1 else ""
         far_ends[lift.id] = Station(id=-lift.id, node=Node(geom=end), station=tag)
     return far_ends
 
@@ -993,7 +996,8 @@ class ActivityParser:
         latitudes = np.array([station.node.geom.y for station in nearby_stations])
         for i, station in enumerate(nearby_stations):
             # Skip stations that already have many lift connections
-            existing_connections = len(graph.get(station, []))
+            # Not counting far ends, here and below: they must not take any walk from the stored stations
+            existing_connections = sum(1 for _, neighbor, _ in graph.get(station, []) if neighbor.pk > 0)
             if existing_connections >= 3:  # Already well-connected via lifts
                 continue
 
@@ -1007,6 +1011,8 @@ class ActivityParser:
                 if j != i
             )
 
+            if station.pk > 0:  # the far ends, which come last, add their own walks
+                walkable = [walk for walk in walkable if walk[1] > 0]
             for distance, _, nearby_station in walkable[:max_walking_connections]:
                 graph.setdefault(station, []).append((distance, nearby_station, None))
                 graph.setdefault(nearby_station, []).append((distance, station, None))  # Add both directions
