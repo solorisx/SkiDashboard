@@ -11,14 +11,13 @@ from typing import Annotated, NamedTuple
 
 from django.db.models import Max
 from django.http import Http404
-from django.utils import timezone
 from ninja import Schema
 from pydantic import AfterValidator
 from pydantic_core import PydanticCustomError
 
 from activities import days
 from activities.models import Activity, LiftRide, PisteRide
-from activities.utils.seasons import local_dates
+from activities.utils.seasons import local_dates, user_today
 from core.premium import is_premium_user
 from cost.models import SeasonPass
 from osm import area_map as area_maps
@@ -262,7 +261,7 @@ def _pass_areas(request, period):
     Passes that are current or in the future, or those that overlap the season. Without a season, a network member that
     left before today is no longer on a pass.
     """
-    today = timezone.localdate()
+    today = user_today(request.user)
     passes = request.scope.mine(SeasonPass)
     if period:
         start, end = period

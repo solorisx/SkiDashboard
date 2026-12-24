@@ -13,7 +13,7 @@ from django.shortcuts import render
 from ..devices import is_garmin
 from ..models import Activity, ActivityBadge
 from ..utils.queries import get_filter_query, get_user_activities_base_query
-from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string
+from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string, user_today
 from core.premium import (
     filter_seasons_for_user,
     is_premium_user,
@@ -184,14 +184,14 @@ def activity_insights(request, season=None):
     ski_days_by_month = Counter(date.fromisoformat(day).strftime("%b %Y") for day in calendar_data)
 
     # Build full month range; for all-seasons use the data's own span
-    now = datetime.now()
+    today = user_today(request.user)
     data_months = sorted(datetime.strptime(m, "%b %Y").date() for m in monthly_by_key)
     if is_all_seasons and data_months:
         cur = data_months[0]
-        end_month = date(now.year, now.month, 1)
+        end_month = date(today.year, today.month, 1)
     else:
         cur = date(season_start.year, season_start.month, 1)
-        end_cap = min(season_end, now)
+        end_cap = min(season_end.date(), today)
         end_month = date(end_cap.year, end_cap.month, 1)
     # The season filter uses UTC, so a local month can fall just outside the season: keep it on the chart
     if data_months:
