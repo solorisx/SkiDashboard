@@ -1,5 +1,5 @@
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { type MapConfig, mapConfigQuery } from "../api/days";
 import { meQuery } from "../api/me";
@@ -57,9 +57,14 @@ export function MapBox<Module>({ load, queries, ready, empty, draw, onFail, chil
   const report = broken && (Boolean(queries[0].data) || queries[0].errorUpdateCount > 0 || timedOut);
   const waiting = !empty && !drawn && !report;
 
+  // Through the cache, so that what is loaded ahead of a tap (app/onDemand.tsx) waits for the map's script
+  const client = useQueryClient();
+  const script = useId();
   useEffect(() => {
-    if (!failed) load().catch(() => setFailed(true));
-  }, [failed, load]);
+    if (failed) return;
+    const queryKey = ["screen", "map", script];
+    client.fetchQuery({ queryKey, queryFn: () => load().then(() => true), gcTime: 0, retry: false }).catch(() => setFailed(true));
+  }, [failed, load, client, script]);
 
   useEffect(() => onFail(report), [report, onFail]);
 

@@ -1,0 +1,141 @@
+/* Signing in, signing up and the pages around them. Colours come from design-tokens.css. */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+:root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+
+body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.5;
+    background: var(--sl-bg-page);
+    color: var(--sl-text-primary);
+    overflow-wrap: anywhere;
+}
+
+.page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    max-width: 28rem;
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0 auto;
+    padding: 2rem 1rem 1rem;
+}
+
+main { display: flex; flex-direction: column; gap: 1rem; }
+
+a { color: var(--sl-link); }
+a:hover { color: var(--sl-link-hover); }
+
+:focus-visible { outline: 3px solid var(--sl-link); outline-offset: 2px; }
+
+.brand {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    color: var(--sl-text-primary);
+    font-size: 1.5rem;
+    font-weight: 800;
+    text-decoration: none;
+}
+.brand:hover { color: var(--sl-text-primary); }
+.mark-dark, .dark .mark-light { display: none; }
+.dark .mark-dark { display: inline; }
+
+.card {
+    padding: 1.5rem 1.25rem;
+    background: var(--sl-bg-card);
+    border: 1px solid var(--sl-border);
+    border-radius: 1rem;
+    box-shadow: var(--sl-shadow-sm);
+}
+h1 { margin: 0 0 1rem; font-size: 1.375rem; line-height: 1.25; }
+p { margin: 0 0 1rem; }
+ul { margin: 0 0 1rem; padding-left: 1.25rem; }
+.card > :last-child, .card form > :last-child { margin-bottom: 0; }
+
+.field { margin-bottom: 1rem; }
+.field label { display: block; margin-bottom: 0.25rem; font-weight: 600; }
+
+/* 16px text, or iPhones zoom in */
+input:not([type="checkbox"], [type="hidden"]) {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    font: inherit;
+    font-size: 1rem;
+    color: var(--sl-text-primary);
+    background: var(--sl-bg-input);
+    border: 1px solid var(--sl-text-faint);
+    border-radius: 0.5rem;
+}
+input::placeholder { color: var(--sl-text-faint); }
+input[aria-invalid="true"] { border-color: var(--sl-danger-text); }
+
+.check { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 0.5rem; }
+.check input { width: 1.25rem; height: 1.25rem; margin: 0; }
+
+.help { margin-top: 0.25rem; font-size: 0.875rem; color: var(--sl-text-muted); }
+.help ul { margin: 0; }
+
+.errors { margin-top: 0.25rem; color: var(--sl-danger-text); }
+form > .errors { margin: 0 0 1rem; }
+.errors ul { margin: 0; padding: 0; list-style: none; }
+
+.aside { position: relative; height: 0; overflow: hidden; }
+
+.cf-turnstile { margin-bottom: 1rem; }
+
+.button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    font: inherit;
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+    color: var(--sl-on-primary);
+    background: var(--sl-btn-primary-bg);
+    border: 0;
+    border-radius: 0.5rem;
+    cursor: pointer;
+}
+.button:hover { color: var(--sl-on-primary); background: var(--sl-btn-primary-hover); }
+.button:active { background: var(--sl-btn-primary-active); }
+
+/* A link on its own line, big enough for a finger */
+.more { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; text-align: center; }
+.card .more { margin: 0.5rem 0 -0.5rem; }
+
+.or {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0;
+    color: var(--sl-text-muted);
+}
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--sl-border-strong); }
+
+.provider { display: flex; justify-content: center; min-height: 2.75rem; }
+.provider img { max-width: 100%; height: auto; }
+
+.notice {
+    margin: 0 0 0.5rem;
+    padding: 0.75rem 1rem;
+    background: var(--sl-bg-subtle);
+    border-radius: 0.75rem;
+}
+
+.quiet { color: var(--sl-text-muted); text-align: center; }
+.card > .quiet { margin-top: 1rem; }
+
+footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; margin-top: auto; }
+footer a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--sl-text-muted); }

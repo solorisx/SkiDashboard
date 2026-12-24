@@ -188,12 +188,13 @@ class CoveragePageTests(CoverageTestCase):
         self.assertEqual([(area["name"], area["lift_count"]) for area in areas], [("Overlap", 2), ("Verbier", 2)])
 
     def test_query_count_does_not_grow_with_areas(self):
-        with self.assertNumQueries(2):
+        # Two, and the read of which lifts are gone from the map
+        with self.assertNumQueries(3):
             self.get()
         cache.clear()
         for n in range(20, 25):
             make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):
             self.get()
         with self.assertNumQueries(0):
             self.get()

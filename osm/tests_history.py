@@ -2,10 +2,13 @@
 
 import os
 import tempfile
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
+from importlib import import_module
 from unittest import mock
 
 from billiard.exceptions import SoftTimeLimitExceeded
+from django.apps import apps
 from django.db import connection
 from django.db.models import F
 from django.test import TestCase
@@ -432,3 +435,87 @@ class ConfirmQueryTests(TestCase):
             counts.append(len(queries))
 
         self.assertEqual(counts[0], counts[1])
+
+
+date_undated = import_module("osm.migrations.0024_date_undated_lifts_and_pistes").date_undated
+
+
+def day(year, month, number):
+    return datetime(year, month, number, tzinfo=dt_timezone.utc)
+
+
+class DateUndatedMigrationTests(TestCase):
+    """The data migration that dates the rows stored before the import dated them."""
+
+    def setUp(self):
+        import_file(ways())
+        # As the former import left them, but for one row of each kind made later
+        for model, later in ((Aerialway, 101), (Piste, 201)):
+            model.objects.update(created_on=day(2025, 9, 10), verified_on=None)
+            model.objects.filter(way__osm_id=later).update(created_on=day(2026, 2, 3))
+        topology.bump()
+
+    def migrate(self):
+        date_undated(apps, None)
+        topology.bump()
+
+    def expected(self, first, later):
+        return {osm_id: day(2026, 2, 3) if osm_id == later else day(2025, 12, 1) for osm_id in range(first, first + 10)}
+
+    def test_dates_by_creation_and_a_second_run_changes_nothing(self):
+        for _ in range(2):
+            self.migrate()
+
+            self.assertEqual(dates(), {"Aerialway": self.expected(100, 101), "Piste": self.expected(200, 201)})
+
+    def test_rows_with_a_date_and_lifts_without_a_way_stay(self):
+        dated = day(2025, 3, 4)
+        for model, osm_id in ((Aerialway, 102), (Piste, 202)):
+            model.objects.filter(way__osm_id=osm_id).update(verified_on=dated)
+        loose = Aerialway.objects.create(aerialway="chair_lift")
+
+        self.migrate()
+
+        self.assertEqual((dates()["Aerialway"][102], dates()["Piste"][202]), (dated, dated))
+        loose.refresh_from_db()
+        self.assertIsNone(loose.verified_on)
+
+    def test_nothing_is_gone_before_the_next_import(self):
+        # Without the later rows, whose date alone would leave no cutoff
+        for model in (Aerialway, Piste):
+            model.objects.update(created_on=day(2025, 9, 10))
+
+        self.migrate()
+
+        self.assertIsNotNone(history.cutoff())
+        self.assertEqual((gone(Aerialway), gone(Piste)), (set(), set()))
+
+    def test_a_cut_off_file_is_refused(self):
+        self.migrate()
+        before = dates()
+
+        for missing in (LIFTS[7:], PISTES[7:]):
+            with self.subTest(missing=missing), self.assertLogs("osm.osm_parser", "WARNING"):
+                import_file(ways(without=missing))
+
+            self.assertEqual(dates(), before)
+
+    def test_what_a_full_file_lacks_is_gone(self):
+        self.migrate()
+
+        import_file(ways(without=(103, 204)))
+
+        topology.bump()
+        self.assertEqual((gone(Aerialway), gone(Piste)), ({103}, {204}))
+        now = dates()
+        self.assertEqual((now["Aerialway"].pop(103), now["Piste"].pop(204)), (day(2025, 12, 1), day(2025, 12, 1)))
+        times = {*now["Aerialway"].values(), *now["Piste"].values()}
+        self.assertEqual(len(times), 1)
+        self.assertGreater(times.pop(), timezone.now() - timedelta(minutes=5))
+
+
+class DateUndatedOnEmptyDatabaseTests(TestCase):
+    def test_no_rows(self):
+        date_undated(apps, None)
+
+        self.assertFalse(Aerialway.objects.exists() or Piste.objects.exists())
