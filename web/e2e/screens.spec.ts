@@ -1218,6 +1218,72 @@ test.describe("navigation", () => {
     expect(card.y + card.height).toBeLessThanOrEqual((await box(page, "nav")).y);
   });
 
+  const AREAS_PART = "**/static/app/assets/areaScreens-*.js";
+  const PART = /(areaScreens|NextPage|screens|FeedbackPage|ImportPage)-[^/]*\.js$/;
+
+  test("Areas and Next are asked for once Days is at rest, and a tap draws them without the network", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(request.url()));
+    const parts = () => asked.flatMap((url) => PART.exec(url)?.[1] ?? []).toSorted();
+    const days = gate();
+    await page.route("**/api/v1/days?*", async (route) => {
+      await days.held;
+      await route.fallback();
+    });
+    await page.goto("/app/");
+    await expect(page.getByText("Loading…")).toBeVisible();
+    await page.waitForTimeout(2500);
+    expect(parts()).toEqual([]);
+    days.release();
+    await expect.poll(parts).toEqual(["NextPage", "areaScreens"]);
+    await page.waitForLoadState("networkidle");
+    expect(asked.filter((url) => /createMap|drawArea|drawMap|AreaSearch|osm-|\/api\/v1\/passes/.test(url))).toEqual([]);
+    await page.route("**/static/app/assets/*.js", (route) => route.abort());
+    await nav(page).getByRole("link", { name: "Areas" }).tap();
+    await expect(page.locator("main li a").first()).toBeVisible();
+    await nav(page).getByRole("link", { name: "Next" }).tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Where next" })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  for (const [path, part] of [
+    ["/app/areas", "areaScreens"],
+    ["/app/areas/1", "areaScreens"],
+    ["/app/areas/1/lifts/1", "areaScreens"],
+    ["/app/next", "NextPage"],
+  ] as const) {
+    test(`a start on ${path} asks for its part before who is signed in is known`, async ({ page }) => {
+      const me = gate();
+      await page.route("**/api/v1/me", async (route) => {
+        await me.held;
+        await route.fallback();
+      });
+      const asked = page.waitForRequest((request) => request.url().includes(`/assets/${part}-`));
+      await page.goto(path);
+      await asked;
+      me.release();
+    });
+  }
+
+  test("a failed load of the areas: title with the focus, offline it stays in the app, back online it works", async ({ page, context }) => {
+    await page.route(AREAS_PART, (route) => route.abort());
+    await page.goto("/app/");
+    await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
+    await nav(page).getByRole("link", { name: "Areas" }).tap();
+    await expect(page.getByRole("alert")).toContainText("Something went wrong.");
+    await expect(page.getByRole("heading", { level: 1, name: "Your ski areas" })).toBeFocused();
+    await context.setOffline(true);
+    const checked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/me"));
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await checked;
+    await expect(page.getByRole("alert")).toContainText("Something went wrong.");
+    await expect(page).toHaveURL(/\/app\/areas$/);
+    await context.setOffline(false);
+    await page.unroute(AREAS_PART);
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await expect(page.locator("main li a").first()).toBeVisible();
+  });
+
   test("the passes are loaded when first shown, and a failed load offers a reload that works", async ({ page }) => {
     const asked: string[] = [];
     page.on("request", (request) => asked.push(request.url()));
