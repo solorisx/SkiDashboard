@@ -110,6 +110,8 @@ BAD_FIT_METERS = 50
 # Those replace a doubtful whole only if they are this much nearer the track
 BETTER_FIT_METERS = 20
 # Metres a second, for whether lifts can have been ridden while nothing was recorded
+# A climb that begins and ends this near the ends of its lifts counts for more than a few samples beside their lines
+AT_STATION_METERS = 100
 LIFT_SPEED = 7
 LIFT_SPEEDS = {"cable_car": 12}
 
@@ -2141,7 +2143,8 @@ class ActivityParser:
         plus the whole. Also the parts if the whole begins or ends away from the climb's ends, as walking between
         stations can be shorter than a lift that was ridden. Rides are as from ``_match_ride_part``.
 
-        With too few samples to tell, None: the parts are matched as by ``_match_parts``.
+        With too few samples to tell, the whole if the climb begins and ends at its stations and no recorded part finds
+        another lift. Otherwise None: the parts are matched as by ``_match_parts``.
         """
         altitude = activity_streams["altitude"].data
         first, last = stretches[0][0], stretches[-1][1]
@@ -2170,6 +2173,11 @@ class ActivityParser:
         bad = [distance > BAD_FIT_METERS for distance in distances]
         if not any(bad):
             return as_whole
+        few = sum(len(samples) for _, _, samples in judged) < FIT_MIN_SAMPLES
+        if few and self._at_stations(activity_streams, first, last, whole):
+            found = (self._match_stretch(activity_instance, activity_streams, a, b) or [] for a, b in stretches[::2])
+            if {lift.pk for rides in found for lift, _ in rides} <= {lift.pk for lift, _ in whole}:
+                return as_whole
 
         pieces = self._match_pieces(activity_instance, activity_streams, stretches)
         lifts = [ride for _, _, _, rides in pieces for ride in rides]
@@ -2193,9 +2201,23 @@ class ActivityParser:
             begins = before[-1][1] if before else first
             ends = after[0][0] if after else last
             return before + [(begins, ends, begins if before else start, whole)] + after
-        if sum(len(samples) for _, _, samples in judged) < FIT_MIN_SAMPLES:
+        if few:
             return None
         return as_whole
+
+    def _at_stations(
+        self, activity_streams: Dict[str, Any], first: int, last: int, rides: List[Tuple[Aerialway, bool]]
+    ) -> bool:
+        """Whether the climb begins at an end of its first lift and ends at an end of its last."""
+        return all(
+            any(
+                _metres_between(Point(lon, lat, srid=4326), line_end) <= AT_STATION_METERS
+                for line_end in (self._line_of(lift)[0], self._line_of(lift)[-1])
+            )
+            for (lat, lon), (lift, _) in zip(
+                (activity_streams["latlng"].data[i] for i in (first, last)), (rides[0], rides[-1])
+            )
+        )
 
     def _climbing(self, altitude: List[float], first: int, last: int) -> bool:
         return altitude[last] - min(altitude[first : last + 1]) >= self.config.TURNING_POINT_PROMINENCE

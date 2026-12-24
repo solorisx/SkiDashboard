@@ -284,13 +284,15 @@ class LiftRideTests(RecordingGapTestCase):
         self.assertEqual(self.rides(), [[]])
 
 
-def interrupted(*parts, gap_seconds=400):
+def interrupted(*parts, gap_seconds=400, per_leg=40):
     """A day through (x, y, altitude) corners, 2 s per sample, with a recording gap before each further part."""
     points, seconds = [], 0
     for number, corners in enumerate(parts):
         seconds += gap_seconds if number else 0
         samples = [
-            [p + step / 40 * (q - p) for p, q in zip(a, b)] for a, b in zip(corners, corners[1:]) for step in range(40)
+            [p + step / per_leg * (q - p) for p, q in zip(a, b)]
+            for a, b in zip(corners, corners[1:])
+            for step in range(per_leg)
         ]
         for x, y, altitude in samples + [corners[-1]]:
             lon, lat = lonlat(x, y)
@@ -422,17 +424,35 @@ class FewSamplesTests(ClimbTestCase):
 
     BOTTOM_, TOP_ = (0, 0, 1000), (0, 2000, 1800)
 
-    def test_the_whole_is_taken_only_if_every_sample_is_near_its_line(self):
+    def rides_beside(self, bottom_offset=0, middle_beside=55):
+        """A climb with one sample in the middle, on a lift C ``bottom_offset`` metres longer at each end."""
+        self.lift("C", bottom=(0, -bottom_offset), top=(0, 2000 + bottom_offset))
+        middle = (middle_beside, 1000, 1400)
+        return self.rides((self.TOP_, self.BOTTOM_, self.BOTTOM_), (middle,), (self.TOP_, self.BOTTOM_))[1]
+
+    def test_both_ends_at_the_stations_count_for_more_than_a_sample_beside_the_line(self):
+        self.assertEqual(self.rides_beside(bottom_offset=90), ["C"])
+
+    def test_with_an_end_away_from_the_stations_a_sample_beside_the_line_counts(self):
+        self.assertEqual(self.rides_beside(bottom_offset=120), [])
+
+    def test_with_an_end_away_from_the_stations_a_sample_near_the_line_is_enough(self):
+        self.assertEqual(self.rides_beside(bottom_offset=120, middle_beside=45), ["C"])
+
+    def test_both_ends_do_not_count_against_a_lift_that_a_recorded_part_found(self):
         self.lift("C", bottom=(0, 0), top=(0, 2000))
-        for x, expected in ((45, ["C"]), (55, [])):
-            with self.subTest(metres=x):
-                middle = (x, 1000, 1400)
+        self.lift("D", bottom=(0, 0), top=(400, 800))
+        # One sample per corner
+        day = interrupted(
+            (self.TOP_, self.BOTTOM_, self.BOTTOM_),
+            (self.BOTTOM_, (400, 800, 1350)),
+            (self.TOP_, self.BOTTOM_),
+            per_leg=1,
+        )
 
-                laps = self.rides((self.TOP_, self.BOTTOM_, self.BOTTOM_), (middle,), (self.TOP_, self.BOTTOM_))
+        laps = [[ride[0] for ride in rides] for rides in self.lift_rides(day)]
 
-                self.assertEqual(laps[1], expected)
-                Activity.objects.all().delete()
-                self.parser = ActivityParser()
+        self.assertEqual(laps[1], ["D"])
 
     def test_the_whole_does_not_drop_a_short_lift_in_front(self):
         # "long" starts near enough to the start of "short" to seem the only one ridden
