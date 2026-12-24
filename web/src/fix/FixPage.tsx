@@ -1,0 +1,582 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+
+import { ApiError } from "../api/client";
+import { type Day, dayQuery } from "../api/days";
+import { type ChangeRide, type FixRun, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
+import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { formatDate, formatTime } from "../format";
+import { beside, gradeOf, LiftSign, liftType, PisteSign, pisteName, schemeOf } from "../lines/signs";
+import { t } from "../messages/fix";
+import { type Entries, type FormError, LiftForm } from "./LiftForm";
+import { liftLabel } from "./LiftPicker";
+import { type Action, type Answer, type Failure, isThere, outcome, rideIds, type Undo, useFix, written } from "./useFix";
+
+/** "09:47:12", as the API takes a time: what was removed comes back at its second. */
+export function timeWithSeconds(instant: string, timeZone: string): string {
+  const format = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  return format.format(new Date(instant));
+}
+
+type Original = { liftId: number; time: string; down: boolean; at: string; uphill: boolean | null };
+type Form = {
+  kind: "form";
+  runId: number;
+  /** Finds the run again after the day was analysed anew, which gives it another id. */
+  from: string;
+  /** The ride being changed; null when one is added. */
+  ride: { id: number; original: Original } | null;
+  entries: Entries;
+  error: FormError | null;
+};
+type Open = Form | { kind: "ask"; runId: number; pisteId: number } | null;
+/** A write as it was sent, and what to do once it is done. */
+type Attempt = { key: string; action: Action; known: number[]; finish: (answer: Answer) => void };
+/** Where the last change can be taken back to, and what has the focus after that. */
+type Back = { write: Undo; focus: string };
+
+const FAILURES = {
+  there: "fix.there",
+  dayChanged: "fix.dayChanged",
+  busy: "fix.busy",
+  outside: "fix.cantPutBack",
+  gone: "fix.gone",
+  offline: "fix.offline",
+  server: "fix.server",
+  tooMany: "fix.tooMany",
+  refused: "fix.refused",
+  dayGone: "fix.gone",
+} as const satisfies Record<Failure, string>;
+
+const addId = (runId: number) => `fix-add-${runId}`;
+const changeId = (rideId: number) => `fix-change-${rideId}`;
+const pisteId = (runId: number, piste: number) => `fix-piste-${runId}-${piste}`;
+const UNDO_ID = "fix-undo";
+
+/** The run that the form belongs to now; -1 when the ride it changes is gone. */
+function runOf(form: Form, runs: FixRun[]) {
+  const { ride } = form;
+  if (ride) return runs.findIndex((run) => run.lifts.some(({ ride_id }) => ride_id === ride.id));
+  const found = runs.findIndex((run) => run.id === form.runId);
+  if (found >= 0) return found;
+  return Math.max(0, runs.findLastIndex((run) => Date.parse(run.from) <= Date.parse(form.from)));
+}
+
+export function FixPage({ id }: { id: number }) {
+  const client = useQueryClient();
+  const dayResult = useQuery(dayQuery(id));
+  const day = dayResult.data;
+  const zone = day?.time_zone ?? "UTC";
+  const timeOf = (instant: string) => formatTime(instant, zone);
+  const fixable = Boolean(day?.processed && !day.uncovered_start);
+  const result = useQuery({ ...ridesQuery(id), enabled: fixable });
+  const rides = result.data;
+  const fix = useFix(id, timeOf);
+  const [open, setOpen] = useState<Open>(null);
+  const [note, setNote] = useState<{ text: string; isChange: boolean } | null>(null);
+  const [back, setBack] = useState<Back | null>(null);
+  const [unanswered, setUnanswered] = useState<Attempt | null>(null);
+  // From the send until its outcome is on the page
+  const [running, setRunning] = useState(false);
+  // What gets the focus once it is drawn: every change of it comes with a change of the page
+  const focus = useRef<string | null>(null);
+  const setFocus = (target: string) => {
+    focus.current = target;
+  };
+  const busy = fix.busy || running;
+  // Taken back only while the hook keeps it: a day changed elsewhere drops it
+  const undo = fix.undo ? back : null;
+
+  // The answer of a write is drawn a moment after it arrives: the element may not be there at once
+  useEffect(() => {
+    const element = focus.current ? document.getElementById(focus.current) : null;
+    if (!element) return;
+    element.focus();
+    focus.current = null;
+  });
+
+  const runIndex = open?.kind === "form" && rides ? runOf(open, rides.runs) : -1;
+  // The ride being changed is gone from the fresh runs: its form has nothing left to change
+  if (open?.kind === "form" && rides && runIndex < 0 && !busy) {
+    setOpen(null);
+    setNote({ text: t("fix.gone"), isChange: false });
+  }
+
+  const nearbyGone = useCallback(() => void client.invalidateQueries({ queryKey: ridesKey(id), exact: true }), [client, id]);
+  const changeEntries = useCallback(
+    (entries: Partial<Entries>) =>
+      setOpen((now) => (now?.kind === "form" ? { ...now, entries: { ...now.entries, ...entries }, error: null } : now)),
+    [],
+  );
+
+  const gonePage = (error: unknown) => (
+    <Page>
+      <Failed page error={error} retry={() => void dayResult.refetch()} />
+    </Page>
+  );
+  if (dayResult.isPending) return <Loading />;
+  if (!day) return gonePage(dayResult.error);
+  if (fix.dayGone) return gonePage(dayResult.error ?? new ApiError(404));
+
+  const keepUndo = (next: Back | null) => {
+    setBack(next);
+    fix.setUndo(next?.write ?? null);
+  };
+  const say = (text: string, isChange = false) => setNote({ text, isChange });
+  const close = (target: string) => {
+    setOpen(null);
+    setFocus(target);
+  };
+
+  const showAdd = (run: FixRun) => {
+    if (busy) return;
+    setOpen({ kind: "form", runId: run.id, from: run.from, ride: null, entries: { lift: null, time: timeOf(run.add_at), down: false }, error: null });
+  };
+  const showChange = (run: FixRun, ride: Ride) => {
+    if (busy || (open?.kind === "form" && open.ride?.id === ride.ride_id)) return;
+    const original = { liftId: ride.lift_id, time: timeOf(ride.at), down: ride.uphill === false, at: ride.at, uphill: ride.uphill };
+    const lift = { id: ride.lift_id, name: ride.name, type: ride.type };
+    setOpen({
+      kind: "form",
+      runId: run.id,
+      from: run.from,
+      ride: { id: ride.ride_id, original },
+      entries: { lift, time: original.time, down: original.down },
+      error: null,
+    });
+  };
+  const cancel = () => {
+    if (busy || !rides || !open) return;
+    if (open.kind === "ask") return close(pisteId(open.runId, open.pisteId));
+    close(open.ride ? changeId(open.ride.id) : addId(rides.runs[runOf(open, rides.runs)]!.id));
+  };
+
+  const formFailed = (failure: Failure, run: FixRun, last: boolean) => {
+    if (failure === "there" || (failure === "gone" && open?.kind === "form" && open.ride)) {
+      say(t(FAILURES[failure]));
+      return close(addId(run.id));
+    }
+    const error: FormError =
+      failure === "outside"
+        ? // The last run takes a lift after it too, up to the end of the recording
+          {
+            field: "time",
+            text: t("fix.outside", {
+              from: timeOf(run.from),
+              until: timeOf(last && Date.parse(day.ended_at) > Date.parse(run.until) ? day.ended_at : run.until),
+            }),
+          }
+        : // A run that is gone, for a ride still to add: the day was analysed anew, and the entries stay
+          { text: t(FAILURES[failure === "gone" ? "dayChanged" : failure]) };
+    setNote(null);
+    setOpen((now) => (now?.kind === "form" ? { ...now, error } : now));
+  };
+
+  /**
+   * Sends one write and reports it. When its answer gets lost and the day read afterwards shows what was wanted, it
+   * is reported as done. Answers why nothing was done, or null.
+   */
+  const attempt = async (next: Attempt) => {
+    setRunning(true);
+    setNote(null);
+    // Sent before and never answered: what was there before it is what counts
+    const earlier = unanswered?.key === next.key ? unanswered : null;
+    const done = await fix.write(next.action);
+    setRunning(false);
+    if (!done) return null;
+    if ("answer" in done) {
+      setUnanswered(null);
+      next.finish(done.answer);
+      return null;
+    }
+    const unknown = done.failure === "offline" || done.failure === "server";
+    const lost = earlier ?? (unknown ? next : null);
+    // Only a read made after this send: an older one says nothing about it, and its revision is no use to Undo
+    const arrived = lost && done.read ? landed(lost, done.read) : null;
+    if (lost && arrived) {
+      setUnanswered(null);
+      lost.finish(arrived);
+      return null;
+    }
+    if (unknown) setUnanswered(lost);
+    return done.failure;
+  };
+  const landed = (sent: Attempt, now: Rides) => (written(sent.action, now) ? outcome(sent.action, now, timeOf, sent.known) : null);
+  // An answer that got lost, and a later read that shows the write. An open form settles it with its next save
+  if (unanswered && !open && !running && rides) {
+    const arrived = landed(unanswered, rides);
+    if (arrived) {
+      setUnanswered(null);
+      unanswered.finish(arrived);
+    }
+  }
+
+  const save = async () => {
+    if (open?.kind !== "form" || !rides || busy) return;
+    const index = runOf(open, rides.runs);
+    const run = rides.runs[index]!;
+    const { entries, ride: changed } = open;
+    const { lift, time, down } = entries;
+    const refuse = (field: "lift" | "time", text: string) => setOpen({ ...open, error: { field, text } });
+    if (!lift) return refuse("lift", t("fix.noLift"));
+    if (!time) return refuse("time", t("fix.noTime"));
+    const what = { name: liftLabel(lift), time };
+    if (!changed) {
+      const body = { run_id: run.id, lift_id: lift.id, time, uphill: !down, revision: rides.revision };
+      const key = `add ${lift.id} ${time} ${down}`;
+      const added = ({ ride_id, revision }: Answer) => {
+        keepUndo({ write: { type: "remove", rideId: ride_id!, revision }, focus: addId(run.id) });
+        say(t("fix.added", what), true);
+        close(addId(run.id));
+      };
+      if (isThere(rides, body, timeOf)) {
+        const arrived = unanswered?.key === key ? landed(unanswered, rides) : null;
+        if (arrived) {
+          setUnanswered(null);
+          return added(arrived);
+        }
+        say(t("fix.there"));
+        return close(addId(run.id));
+      }
+      const failure = await attempt({ key, action: { type: "add", body }, known: rideIds(rides), finish: added });
+      if (failure) formFailed(failure, run, index === rides.runs.length - 1);
+      return;
+    }
+    const ride = run.lifts.find(({ ride_id }) => ride_id === changed.id)!;
+    const { original } = changed;
+    const key = `change ${ride.ride_id} ${lift.id} ${time} ${down}`;
+    // A try that got no answer may have changed the ride: then what the form opened with is what there was
+    const lost = unanswered?.action.type === "change" && unanswered.action.rideId === ride.ride_id;
+    // Only what was changed here is sent: the rest may have been changed meanwhile
+    const sent: Omit<ChangeRide, "revision"> = {};
+    const before: Omit<ChangeRide, "revision"> = {};
+    if (lift.id !== original.liftId || (lost && lift.id !== ride.lift_id)) {
+      sent.lift_id = lift.id;
+      before.lift_id = lost || ride.lift_id === lift.id ? original.liftId : ride.lift_id;
+    }
+    if (time !== original.time || (lost && time !== timeOf(ride.at))) {
+      sent.time = time;
+      before.time = timeWithSeconds(lost || timeOf(ride.at) === time ? original.at : ride.at, zone);
+    }
+    if (down !== original.down || (lost && down !== (ride.uphill === false))) {
+      sent.uphill = !down;
+      before.uphill = (lost || ride.uphill === !down ? original.uphill : ride.uphill) ?? true;
+    }
+    if (!Object.keys(sent).length) return cancel();
+    const failure = await attempt({
+      key,
+      action: { type: "change", rideId: ride.ride_id, body: { ...sent, revision: rides.revision } },
+      known: [],
+      finish: ({ revision }) => {
+        const write = { type: "change" as const, rideId: ride.ride_id, body: { ...before, revision } };
+        keepUndo({ write, focus: changeId(ride.ride_id) });
+        say(t("fix.changed", what), true);
+        close(changeId(ride.ride_id));
+      },
+    });
+    if (failure) formFailed(failure, run, index === rides.runs.length - 1);
+  };
+
+  const remove = async (run: FixRun, ride: Ride) => {
+    if (!rides || busy) return;
+    if (open?.kind === "form" && open.ride?.id === ride.ride_id) setOpen(null);
+    const time = timeWithSeconds(ride.at, zone);
+    const failure = await attempt({
+      key: `remove ${ride.ride_id}`,
+      action: { type: "remove", rideId: ride.ride_id, revision: rides.revision },
+      known: [],
+      finish: ({ revision }) => {
+        const body = { run_id: run.id, lift_id: ride.lift_id, time, uphill: ride.uphill ?? true, revision };
+        keepUndo({ write: { type: "add", body }, focus: addId(run.id) });
+        say(t("fix.removed", { name: liftLabel(ride), time: timeOf(ride.at) }), true);
+        setFocus(UNDO_ID);
+      },
+    });
+    if (failure) say(t(FAILURES[failure]));
+  };
+
+  const removePisteOf = async (run: FixRun, piste: RunPiste) => {
+    if (!rides || busy) return;
+    const first = piste.piste_ids[0]!;
+    const failure = await attempt({
+      key: `piste ${run.id} ${first}`,
+      action: { type: "piste", runId: run.id, pisteId: first, revision: rides.revision },
+      known: [],
+      finish: () => {
+        // A piste can't be added back, and the change before it can't be taken back past it
+        keepUndo(null);
+        say(t("fix.pisteRemoved", { name: pisteName(piste) }));
+        close(addId(run.id));
+      },
+    });
+    if (failure) {
+      say(t(FAILURES[failure]));
+      close(pisteId(run.id, first));
+    }
+  };
+
+  const takeBack = async () => {
+    if (!undo || !rides || busy) return;
+    const { write, focus: target } = undo;
+    const key = `undo ${JSON.stringify(write)}`;
+    const failure = await attempt({
+      key,
+      action: write,
+      known: unanswered?.key === key ? unanswered.known : rideIds(rides),
+      finish: (answer) => {
+        keepUndo(null);
+        // Never "Undone" over a day that shows something else
+        const wanted = outcome(write, answer, timeOf, []);
+        say(t(wanted ? "fix.undone" : "fix.notUndone"));
+        setFocus(answer.ride_id === undefined ? target : changeId(answer.ride_id));
+      },
+    });
+    if (!failure) return;
+    // Outside its run, or there already: it will not be different the next time
+    if (failure === "outside" || failure === "there") keepUndo(null);
+    say(t(FAILURES[failure]));
+  };
+
+  const areas = [...(day.area ? [day.area] : []), ...day.other_areas].map((area) => area.name);
+  const title = t("day.correct");
+  const date = formatDate(day.date, "UTC");
+  const bar = busy && open?.kind !== "form" ? t("fix.saving") : (note?.text ?? "");
+  const shown = bar !== "" || undo !== null;
+  return (
+    <main className="mx-auto max-w-2xl px-4 pt-4 pb-6 wrap-anywhere">
+      <Heading title={`${title} · ${date}`} className="text-2xl font-bold">
+        {title}
+      </Heading>
+      <p className="text-text-muted">{[date, ...areas].join(" · ")}</p>
+      <Link to={`/days/${id}`} className={link}>
+        {t("fix.back")}
+      </Link>
+      {day.uncovered_start ? (
+        <p className="pt-2">{t("fix.uncovered")}</p>
+      ) : !day.processed ? (
+        <p className="pt-2">{t("fix.processing")}</p>
+      ) : !rides ? (
+        result.isError ? (
+          <Failed error={result.error} retry={() => void result.refetch()} />
+        ) : (
+          <Loading />
+        )
+      ) : rides.runs.length === 0 ? (
+        <p className="pt-2">{t("fix.noRuns")}</p>
+      ) : (
+        <ol className="space-y-3 pt-2">
+          {rides.runs.map((run, index) => (
+            // By place, not by id: a day analysed anew must not take the open form away
+            <RunCard
+              key={index}
+              day={day}
+              run={run}
+              open={open}
+              busy={busy}
+              stray={fix.stray}
+              showAdd={() => showAdd(run)}
+              showChange={(ride) => showChange(run, ride)}
+              remove={(ride) => void remove(run, ride)}
+              ask={(piste) => {
+                if (!busy) setOpen({ kind: "ask", runId: run.id, pisteId: piste.piste_ids[0]! });
+              }}
+              removePiste={(piste) => void removePisteOf(run, piste)}
+              cancel={cancel}
+              form={
+                open?.kind === "form" && index === runIndex ? (
+                  <LiftForm
+                    key={open.ride?.id ?? "add"}
+                    dayId={id}
+                    run={run}
+                    entries={open.entries}
+                    change={changeEntries}
+                    error={open.error}
+                    busy={busy}
+                    stray={fix.stray}
+                    save={() => void save()}
+                    cancel={cancel}
+                    gone={nearbyGone}
+                  />
+                ) : null
+              }
+            />
+          ))}
+        </ol>
+      )}
+      {/* In the page, above the tab bar while there is more below; out of the way while a form is used. The output is
+          there before it says anything */}
+      <div
+        data-bar
+        className={`sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] min-[992px]:bottom-2 [main:has(:is(form,fieldset):focus-within)_&]:static ${shown ? "mt-3 flex flex-wrap items-center gap-x-3 rounded-xl border border-border-strong bg-bg-card px-3 text-sm shadow-lg" : ""}`}
+      >
+        <output data-outcome className={`line-clamp-4 min-w-0 flex-1 basis-40 font-semibold ${shown ? "my-2" : ""}`}>
+          {bar}
+        </output>
+        {undo && (
+          <button id={UNDO_ID} type="button" aria-disabled={busy || undefined} className={`${link} ml-auto min-w-11 justify-center text-base font-bold aria-disabled:opacity-60`} onClick={(event) => !fix.stray(event) && void takeBack()}>
+            {t(note?.isChange || !bar ? "fix.undo" : "fix.undoLast")}
+          </button>
+        )}
+      </div>
+    </main>
+  );
+}
+
+const rowActions = "flex basis-full flex-wrap gap-x-5 pl-[2.125rem] sm:ml-auto sm:basis-auto sm:pl-0";
+// Never broken inside the word, however large the text
+const quietLink = `${link} scroll-mb-28 whitespace-nowrap aria-disabled:opacity-60`;
+
+const onEscape = (act: () => void) => (event: KeyboardEvent) => {
+  if (event.key === "Escape") act();
+};
+
+function RunCard({
+  day,
+  run,
+  open,
+  busy,
+  form,
+  showAdd,
+  showChange,
+  remove,
+  ask,
+  removePiste,
+  cancel,
+  stray,
+}: {
+  day: Day;
+  run: FixRun;
+  open: Open;
+  busy: boolean;
+  form: ReactNode;
+  showAdd: () => void;
+  showChange: (ride: Ride) => void;
+  remove: (ride: Ride) => void;
+  ask: (piste: RunPiste) => void;
+  removePiste: (piste: RunPiste) => void;
+  cancel: () => void;
+  stray: (event: MouseEvent) => boolean;
+}) {
+  // Ignores the second tap of a double tap: the page has moved under the finger
+  const once = (act: () => void) => (event: MouseEvent) => {
+    if (!stray(event)) act();
+  };
+  const timeOf = (instant: string) => formatTime(instant, day.time_zone);
+  const scheme = schemeOf(day.time_zone);
+  const first = run.lifts[0];
+  const when = first ? timeOf(first.at) : t("fix.span", { from: timeOf(run.from), until: timeOf(run.until) });
+  // A ride after the run, at the end of a recording, comes after its pistes
+  const later = (ride: Ride) => run.pistes.length > 0 && Date.parse(ride.at) >= Date.parse(run.until);
+  const changed = open?.kind === "form" ? open.ride?.id : undefined;
+  const adding = form !== null && changed === undefined;
+  const liftRow = (ride: Ride) => {
+    const name = liftLabel(ride);
+    const what = { name, time: timeOf(ride.at) };
+    const facts = [
+      liftType(ride).text,
+      run.lifts.length > 1 && timeOf(ride.at),
+      ride.uphill === false && t("fix.down"),
+      ride.corrected && t("fix.corrected"),
+    ].filter(Boolean);
+    return (
+      <li key={ride.ride_id} data-ride>
+        <div className="flex flex-wrap items-center gap-x-4 px-3 pt-2">
+          <span className="flex min-w-0 items-start gap-2.5">
+            <LiftSign lift={ride} />
+            <span className="min-w-0">
+              <span className="block font-semibold">{name}</span>
+              <span className="block text-sm text-text-muted first-letter:uppercase">{facts.join(" · ")}</span>
+            </span>
+          </span>
+          <span className={rowActions}>
+            <button id={changeId(ride.ride_id)} type="button" className={quietLink} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => showChange(ride))}>
+              {t("fix.change")}
+            </button>
+            <button type="button" className={quietLink} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => remove(ride))}>
+              {t("fix.remove")}
+            </button>
+          </span>
+        </div>
+        {changed === ride.ride_id && <div className="pt-2">{form}</div>}
+      </li>
+    );
+  };
+
+  const pisteRow = (piste: RunPiste) => {
+    const name = pisteName(piste);
+    const id = piste.piste_ids[0]!;
+    const grade = beside(gradeOf(piste.difficulty, scheme).text, piste);
+    const asking = open?.kind === "ask" && open.runId === run.id && open.pisteId === id;
+    return (
+      <li key={id} data-piste>
+        <div className="flex flex-wrap items-center gap-x-4 px-3 pt-2">
+          <span className="flex min-w-0 flex-1 basis-40 items-start gap-2.5">
+            <PisteSign piste={piste} scheme={scheme} />
+            <span className="min-w-0">
+              <span className="block font-semibold">{name}</span>
+              {grade && <span className="block text-sm text-text-muted">{grade}</span>}
+            </span>
+          </span>
+          {!asking && (
+            <span className="ml-auto flex">
+              <button id={pisteId(run.id, id)} type="button" className={quietLink} aria-label={t("fix.removeWhat", { name, time: when })} aria-disabled={busy || undefined} onClick={once(() => ask(piste))}>
+                {t("fix.remove")}
+              </button>
+            </span>
+          )}
+        </div>
+        {asking && (
+          <fieldset aria-label={t("fix.removeWhat", { name, time: when })} className="mt-2 border-t border-border bg-bg-subtle px-3 py-2">
+            <p id={`${pisteId(run.id, id)}-ask`} className="font-semibold">
+              {t("fix.askPiste", { name })}
+            </p>
+            <div className="flex flex-wrap gap-x-5">
+              <button type="button" className={quietLink} onKeyDown={onEscape(cancel)} aria-disabled={busy || undefined} aria-describedby={`${pisteId(run.id, id)}-ask`} onClick={once(() => removePiste(piste))}>
+                {t("fix.remove")}
+              </button>
+              <button
+                type="button"
+                className={quietLink}
+                aria-describedby={`${pisteId(run.id, id)}-ask`}
+                ref={(node) => node?.focus()}
+                onKeyDown={onEscape(cancel)}
+                onClick={cancel}
+              >
+                {t("fix.keep")}
+              </button>
+            </div>
+          </fieldset>
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <li data-run className="overflow-clip rounded-xl border border-border bg-bg-card">
+      <h2 className="px-3 pt-2 text-sm font-semibold text-text-muted tabular-nums">
+        <span className="sr-only">{t("fix.run", { time: when })}</span>
+        <span aria-hidden="true">{when}</span>
+      </h2>
+      {run.lifts.length + run.pistes.length === 0 ? (
+        <p className="px-3 pt-1 pb-1">{t("fix.nothing")}</p>
+      ) : (
+        <ul>
+          {run.lifts.filter((ride) => !later(ride)).map(liftRow)}
+          {run.pistes.map(pisteRow)}
+          {run.lifts.filter(later).map(liftRow)}
+        </ul>
+      )}
+      {adding ? (
+        <div className="pt-2">{form}</div>
+      ) : (
+        <div className="mt-1 border-t border-border px-3">
+          <button id={addId(run.id)} type="button" className={`${quietLink} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(showAdd)}>
+            <span aria-hidden="true" className="before:content-['+']" />
+            {t("fix.add")}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
