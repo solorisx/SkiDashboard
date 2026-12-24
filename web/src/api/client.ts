@@ -68,7 +68,7 @@ const auth: Middleware = {
   async onResponse({ request, response, schemaPath }) {
     const me = schemaPath === "/api/v1/me";
     // The session has changed: nothing of the answer is stored or shown
-    if (!me && isAnother(response.headers.get("X-Slopelog-User"))) {
+    if (isAnother(response.headers.get("X-Slopelog-User"))) {
       await wipe();
       session.other();
       return await new Promise<never>(() => {});

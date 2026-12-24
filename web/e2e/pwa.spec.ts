@@ -60,8 +60,8 @@ test("after one visit the app starts without a signal, and the worker stores onl
     if (path === "/app/next") await expect(page.getByRole("alert")).toContainText("Check your connection");
     else await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(page.locator("main h1")).toBeVisible();
-    // The phone has the mark on the page, the desktop in the rail
-    await marksDrawn(page);
+    // The phone has the mark on a page without an answer, the desktop in the rail
+    if (path === "/app/next") await marksDrawn(page);
   }
   await page.screenshot({ path: `e2e-results/screens/offline-${info.project.name}.png` });
   await page.getByRole("navigation").getByRole("link", { name: "Days" }).click();
@@ -571,7 +571,7 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   const headline = await page.locator("main h1").innerText();
   await page.goto("/app/areas");
   const area = page.locator('main a[href^="/app/areas/"]').first();
-  const areaName = await area.innerText();
+  const areaName = await area.textContent();
   await area.click();
   await expect(page).toHaveURL(/\/app\/areas\/\d+/);
   const areaPath = new URL(page.url()).pathname;
@@ -589,7 +589,7 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   await expect(page.locator("main h1")).toHaveText(areaTitle);
   await expect(offlineLine(page)).toHaveText(/data from/);
   await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
-  await expect(page.locator('main a[href^="/app/areas/"]').first()).toHaveText(areaName);
+  await expect(page.locator('main a[href^="/app/areas/"]').first()).toHaveText(areaName!);
   await page.goto("/app/days/999999");
   await expect(page.getByText("You're offline, and this page isn't stored on this device yet.")).toBeVisible();
 

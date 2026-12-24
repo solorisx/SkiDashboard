@@ -125,6 +125,22 @@ test("another's answer is neither stored nor shown: the device is cleared, and t
   expect(through).not.toHaveBeenCalled();
 });
 
+test("somebody else has signed in while the page was open: also /me itself starts it again", async () => {
+  await read();
+  await settle();
+  const other = vi.spyOn(session, "other").mockImplementation(() => {});
+  const through = vi.fn<() => void>();
+  server = noNetwork;
+  await read();
+  server = online(2, "theirs");
+  window.dispatchEvent(new Event("online"));
+  void api.GET("/api/v1/me", { fetch: live }).then(through, through);
+  await settle();
+  expect(other).toHaveBeenCalled();
+  expect(through).not.toHaveBeenCalled();
+  expect([[...all.keys()], localStorage.getItem("slopelog-owner")]).toEqual([[], null]);
+});
+
 test("an answer that names nobody doesn't start the page again, and isn't stored as somebody's", async () => {
   const other = vi.spyOn(session, "other");
   server = async () => answerOf(null, ["whose?"]);
