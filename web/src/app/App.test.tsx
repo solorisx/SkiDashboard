@@ -1,12 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { navigation } from "../api/client";
+import { navigation, session } from "../api/client";
 import { t } from "../messages";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
+import { navigation as page } from "./worker";
 
 vi.mock("../days/DayMap", () => ({ DayMap: () => null }));
 
@@ -143,4 +144,58 @@ test("keeps the theme for the worker's built-in page", async () => {
   show(200, me);
   await screen.findByRole("heading", { name: t("days.title") });
   expect(localStorage.getItem("slopelog-theme")).toBe("dark");
+});
+
+const visible = () => document.documentElement.style.visibility !== "hidden";
+
+describe("the page starts again, with nothing on it", () => {
+  let reload: ReturnType<typeof vi.fn<() => void>>;
+  let ended: ReturnType<typeof vi.fn<() => void>>;
+
+  beforeEach(async () => {
+    reload = vi.spyOn(page, "reload").mockImplementation(() => {}) as typeof reload;
+    ended = vi.spyOn(session, "ended").mockImplementation(() => sessionStorage.setItem("import-unsent:1", "1")) as typeof ended;
+    show(200, me);
+    await screen.findByRole("heading", { name: t("days.title") });
+  });
+  afterEach(() => {
+    document.documentElement.style.visibility = "";
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  const state = () => [reload.mock.calls.length, ended.mock.calls.length, visible(), sessionStorage.length];
+  const RESTARTED = [1, 1, false, 0];
+  const AS_BEFORE = [0, 0, true, 0];
+
+  test("when the server had everything deleted", () => {
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(state()).toEqual(RESTARTED);
+  });
+
+  test.each([null, "2"])("when another tab changed the owner to %s", (owner) => {
+    if (owner) localStorage.setItem("slopelog-owner", owner);
+    else localStorage.removeItem("slopelog-owner");
+    window.dispatchEvent(new StorageEvent("storage", { key: "slopelog-owner", newValue: owner }));
+    expect(state()).toEqual(RESTARTED);
+  });
+
+  test("but not for other keys, nor when it is the same user", () => {
+    window.dispatchEvent(new StorageEvent("storage", { key: "sidebarCollapsed", newValue: "1" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "slopelog-owner", newValue: "1" }));
+    expect(state()).toEqual(AS_BEFORE);
+  });
+
+  test("when the browser brings back the page as it was, hidden since it was left", () => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(visible()).toBe(false);
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(state()).toEqual(RESTARTED);
+  });
+
+  test("but not at its first start", () => {
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    expect(state()).toEqual(AS_BEFORE);
+  });
 });

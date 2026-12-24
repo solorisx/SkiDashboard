@@ -1,0 +1,23 @@
+{# Deletes what the new client keeps on this device for anybody but this page's user (web/src/offline/wipe.ts). #}
+{# An error page drawn before anybody asked who is signed in has no user: then nothing is deleted. #}
+{% if request.user %}<script>
+        (function (user) {
+            function drop(storage, prefix, keep) {
+                Object.keys(storage).forEach(function (key) {
+                    if (key.indexOf(prefix) === 0 && key !== keep) storage.removeItem(key);
+                });
+            }
+            try {
+                var owner = localStorage.getItem('slopelog-owner');
+                // Nobody signed in and no owner: a session ended in the client, whose note is for the next sign-in
+                if (user || owner) drop(sessionStorage, 'import-unsent:', 'import-unsent:' + user);
+                if (user && owner === user) return;
+                drop(localStorage, 'slopelog-');
+                caches.keys().then(function (names) {
+                    names.forEach(function (name) {
+                        if (name.indexOf('slopelog-data-') === 0) caches.delete(name);
+                    });
+                }).catch(function () {});
+            } catch (error) {}  // no storage: nothing is kept
+        })('{{ request.user.pk|stringformat:"d" }}');
+    </script>{% endif %}

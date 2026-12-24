@@ -37,6 +37,7 @@ from django.urls import reverse
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
+from allauth.account.views import LogoutView
 from allauth.socialaccount.models import SocialAccount, SocialToken
 
 from .account_deletion import delete_account, disconnect_strava, is_busy
@@ -141,6 +142,19 @@ def initialize_ski_area_networks(request):
     return HttpResponse("Ski area networks initialized.")
 
 
+def clear_device(response):
+    """Tell the browser to delete what the site has stored on the device: only for an answer that ended the session."""
+    response["Clear-Site-Data"] = '"storage"'
+    return response
+
+
+class SignOutView(LogoutView):
+    def post(self, *args, **kwargs):
+        signed_in = self.request.user.is_authenticated
+        response = super().post(*args, **kwargs)
+        return clear_device(response) if signed_in and not self.request.user.is_authenticated else response
+
+
 class UserDeleteView(LoginRequiredMixin, View):
     """
     Deletes the currently signed-in user and all associated data.
@@ -177,7 +191,7 @@ class UserDeleteView(LoginRequiredMixin, View):
             except Exception as exc:
                 logger.warning("Clean-up of user %s not queued: %s", user_id, type(exc).__name__)
         messages.success(request, "Account successfully deleted")
-        return redirect(reverse("home"))
+        return clear_device(redirect(reverse("home")))
 
 
 @login_required

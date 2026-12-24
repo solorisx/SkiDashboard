@@ -2,14 +2,32 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 
-import { ApiError } from "../api/client";
+import { ApiError, session } from "../api/client";
 import { meQuery } from "../api/me";
 import { t } from "../messages";
+import { isOther } from "../offline/wipe";
 import { Mark } from "./Mark";
 import { Nav } from "./Nav";
 import { NewVersion } from "./NewVersion";
 import { action, Heading, link, Loading, message } from "./ui";
-import { rememberTheme } from "./worker";
+import { navigation, rememberTheme } from "./worker";
+
+const hide = () => void (document.documentElement.style.visibility = "hidden");
+
+/** Shows nothing until the page has started again and asked who is signed in. */
+function restart() {
+  hide();
+  // Files still to be sent would hold the reload with a question
+  session.ended();
+  navigation.reload();
+  // After the reload is on its way, as it throws where the browser refuses storage
+  sessionStorage.clear();
+}
+
+window.addEventListener("storage", () => isOther() && restart());
+// The browser may keep the page as it is, and bring it back with "Back"
+window.addEventListener("pagehide", hide);
+window.addEventListener("pageshow", ({ persisted }) => persisted && restart());
 
 /** Loads the user once, applies the theme, then shows the screen. */
 export function App() {
