@@ -335,6 +335,8 @@ class OfferedLifts(GoneTestCase):
     def setUp(self):
         super().setUp()
         self.living, self.gone = make_lift(self.area), make_lift(self.area)
+        # Side by side on one line, and both in the map before: neither was drawn in place of the other
+        Aerialway.objects.update(created_on=at(2025, 1, 1))
 
     def offered(self, activity):
         lap = activity.laps.get()
