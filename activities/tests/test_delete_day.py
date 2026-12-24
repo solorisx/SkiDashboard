@@ -11,6 +11,7 @@ from django.urls import reverse
 from activities.delete_day import delete_day
 from activities.models import Activity, IgnoredSource, Lap, LiftRide, PisteRide
 from activities.restore import restore_deleted
+from activities.ride_edits import Busy
 from activities.sources import ensure_source, lock_user_imports
 from api.tests.test_areas import make_covered_area, make_lift, make_piste, ride
 from core.models import UserProfile
@@ -125,3 +126,41 @@ class AtTheSameTime(TransactionTestCase):
     def test_waits_for_a_ride_edit(self):
         with self.held(lambda: Activity.objects.select_for_update().get(pk=self.activity.pk)):
             LiftRide.objects.filter(lap__activity=self.activity).update(timestamp=self.activity.start_time)
+
+    def test_a_lock_that_stays_is_busy_and_nothing_changes(self):
+        locks = {
+            "import": lambda: lock_user_imports(self.user.id),
+            "ride edit": lambda: Activity.objects.select_for_update().get(pk=self.activity.pk),
+        }
+        self.client.force_login(self.user)
+        for name, lock in locks.items():
+            with self.subTest(name), mock.patch("activities.delete_day.LOCK_TIMEOUT", "200ms"):
+                self.busy_while(lock)
+        self.assertEqual(IgnoredSource.objects.count(), 0)
+        self.assertEqual(rows(), [1, 1, 1, 1])
+        self.task.delay.assert_not_called()
+
+    def busy_while(self, lock):
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            try:
+                with transaction.atomic():
+                    lock()
+                    held.set()
+                    release.wait(20)
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        try:
+            self.assertTrue(held.wait(20))
+            with self.assertRaises(Busy):
+                delete_day(self.user, self.activity.pk)
+            response = self.client.delete(reverse("activity_api", args=[self.activity.pk]))
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("try again in a moment", response.json()["error"])
+        finally:
+            release.set()
+            thread.join(20)

@@ -31,7 +31,10 @@ function Question({ day, onClose }: { day: Day; onClose: () => void }) {
     // Without a signal it fails at once and doesn't delete later, when nobody expects it
     networkMode: "always",
     onSuccess: () => {
-      for (const key of STALE) client.removeQueries({ queryKey: [key] });
+      // The day's own page is still up: asked again it would say the day doesn't exist
+      client.removeQueries({ queryKey: ["days", day.id] });
+      // What is on screen, as the list after a tap on Days meanwhile, is asked again
+      for (const key of STALE) void client.resetQueries({ queryKey: [key] });
     },
   });
   const busy = remove.isPending || remove.isSuccess;
@@ -64,7 +67,7 @@ function Question({ day, onClose }: { day: Day; onClose: () => void }) {
         <p className="pt-2">{t(day.strava_url ? "delete.strava" : "delete.file")}</p>
       </div>
       <p role="alert" className={remove.isError ? "pt-2 font-semibold" : "sr-only"} style={{ color: DANGER }}>
-        {remove.isError ? t("delete.failed") : ""}
+        {remove.isError ? t(remove.error instanceof ApiError && remove.error.status === 409 ? "delete.busy" : "delete.failed") : ""}
       </p>
       <div className="flex flex-wrap items-center gap-2 pt-3">
         <button

@@ -4105,7 +4105,7 @@
     },
     "/api/v1/days/{day_id}": {
       "delete": {
-        "description": "Delete the user's day; no sync imports it again. Also a day of a season outside the plan.",
+        "description": "Delete the user's day; no sync imports it again. Also a day of a season outside the plan. 409 ``day_busy``.",
         "operationId": "remove_day",
         "parameters": [
           {
@@ -4161,6 +4161,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

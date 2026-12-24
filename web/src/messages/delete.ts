@@ -10,11 +10,12 @@ export const { t } = translator({
   "delete.title": "Delete {date}?",
   "delete.text": "Its lifts and pistes no longer count.",
   "delete.strava":
-    "It stays on Strava and isn't imported again. You can restore it under Settings, Deleted days, without the name you gave it or rides you corrected.",
+    "It stays on Strava and isn't imported again. Any file you added for it is deleted too. To bring it back, restore it under Settings, Deleted days, and add such a file again. The name you gave it and rides you corrected don't come back.",
   "delete.file":
-    "A file you added it from is deleted too. Add the file again to bring the day back, without the name you gave it or rides you corrected.",
+    "Any file you added for it is deleted too. Add the file again to bring it back; if that is refused, first restore the day under Settings, Deleted days. The name you gave it and rides you corrected don't come back.",
   "delete.yes": "Delete day",
   "delete.no": "Keep it",
   "delete.deleting": "Deleting…",
   "delete.failed": "Couldn't be deleted. Try again.",
+  "delete.busy": "Your days are being updated. Try again in a moment.",
 });

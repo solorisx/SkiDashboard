@@ -1,5 +1,6 @@
 """The days API over HTTP, on parsed synthetic ski days."""
 
+import io
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -13,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.activity_parser import process_track
 from activities.models import Activity, ActivityBadge, Badge, IgnoredSource, Lap, LiftRide, PisteRide
+from activities.ride_edits import Busy
 from activities.tests.regression import resort, tracks
 from core.models import UserProfile
 from core.premium import get_current_season_label, grant_premium
@@ -604,6 +606,24 @@ class DeleteADay(DaysTestCase):
         self.assertEqual(list(IgnoredSource.objects.values_list("user", "external_id")), [(self.user.pk, "42")])
         self.task.delay.assert_called_once_with(user_id=self.user.pk, skiarea_id=self.activity.ski_area_id)
         self.assertEqual(self.delete(self.activity.pk).status_code, 404)
+
+    def test_a_busy_day_is_409_with_a_code(self):
+        with mock.patch("api.days.delete_day", side_effect=Busy):
+            response = self.delete(self.activity.pk)
+
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "day_busy"))
+
+    def test_the_picture_of_a_day_with_an_emoji_in_its_name_is_a_download(self):
+        Activity.objects.filter(pk=self.activity.pk).update(name="Powder \U0001f3bf\nday")
+
+        with mock.patch(
+            "activities.utils.image_generator.generate_activity_share_image_bytes", return_value=io.BytesIO(b"png")
+        ):
+            response = self.client.get(f"/activities/{self.activity.pk}/share-image/")
+
+        self.assertTrue(
+            response["Content-Disposition"].startswith("attachment; filename*=utf-8''Powder_%F0%9F%8E%BF_day")
+        )
 
     def test_another_users_or_a_missing_day_is_not_found_and_nothing_changes(self):
         other = make_activity(User.objects.create_user("b"), strava_id=43)

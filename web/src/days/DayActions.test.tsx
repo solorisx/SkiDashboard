@@ -1,4 +1,4 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
@@ -14,6 +14,7 @@ vi.mock("./DayMap", () => ({ DayMap: () => null }));
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -173,4 +174,36 @@ test("a day still being analysed can be deleted but has no picture", async () =>
   show({ processed: false });
   expect(await button(t("delete.open"))).toBeDefined();
   expect(screen.queryByRole("link", { name: t("delete.picture") })).toBeNull();
+});
+
+test("a busy server is said so, and it can be tried again", async () => {
+  show({}, async () => Response.json({ error: { code: "day_busy", message: "", fields: [] } }, { status: 409 }));
+  await ask();
+  await confirm();
+  expect(await screen.findByText(t("delete.busy"))).toBeDefined();
+});
+
+test("without a signal it fails at once and doesn't delete later", async () => {
+  const { deletions } = show({}, async () => Promise.reject(new TypeError("Failed to fetch")));
+  await ask();
+  await button(t("delete.no"));
+  onlineManager.setOnline(false);
+  await confirm();
+  expect(await screen.findByText(t("delete.failed"))).toBeDefined();
+  await act(async () => onlineManager.setOnline(true));
+  expect(deletions()).toHaveLength(1);
+});
+
+test("leaving while it is deleting doesn't leave the day in the list", async () => {
+  const held: { done?: (response: Response) => void } = {};
+  const { client, router } = show({}, () => new Promise<Response>((resolve) => Object.assign(held, { done: resolve })));
+  await ask();
+  await confirm();
+  // The stand-in isn't a list
+  client.removeQueries({ queryKey: ["days"], exact: true });
+  await act(() => router.navigate("/"));
+  await vi.waitFor(() => expect(text()).toContain("10 Jan 2026"));
+  await act(async () => held.done!(new Response(null, { status: 204 })));
+  await vi.waitFor(() => expect(text()).toContain("3 Jan 2026"));
+  expect(text()).not.toContain("10 Jan 2026");
 });

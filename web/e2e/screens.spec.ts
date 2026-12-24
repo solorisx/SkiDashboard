@@ -813,7 +813,7 @@ test("delete a day: without a signal the question stays, and the picture says wh
   );
   await page.goto("/app/days/1");
   await page.getByRole("button", { name: "Delete this day" }).click();
-  await expect(page.getByText("A file you added it from is deleted too.")).toBeVisible();
+  await expect(page.getByText("Any file you added for it is deleted too.")).toBeVisible();
   await context.setOffline(true);
   await page.getByRole("button", { name: "Delete day" }).click();
   await expect(page.getByRole("alert")).toContainText("Couldn't be deleted. Try again.");
