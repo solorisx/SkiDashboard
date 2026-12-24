@@ -155,6 +155,10 @@ class OwnerScriptTests(TestCase):
 
     def test_nothing_where_the_user_is_unknown(self):
         # Refused before anybody has asked who it is
+        self.client.force_login(self.user)
+        response = self.client.get("/coverage/", HTTP_HOST="not a host")
+        self.assertContains(response, "Bad request", status_code=400)
+        self.assertIsNone(script_of(response.content.decode()))
         for context in ({}, {"request": RequestFactory().get("/")}):
             with self.subTest(context=context):
                 self.assertNotIn("<script", render_to_string("includes/device_owner.html", context))
