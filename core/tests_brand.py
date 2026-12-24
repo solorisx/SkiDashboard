@@ -155,7 +155,7 @@ class MarkOnPagesTests(TestCase):
         self.assertNotIn("bi-snow", html)
 
     def test_summary_mail_has_the_name_and_no_image(self):
-        html = render_to_string("emails/activity_summary.html", {"activity": {"name": "A day", "timezone": "UTC"}})
+        html = render_to_string("emails/activity_summary.html", {"headline": "A day"})
         self.assertLess(html.index(">Slopelog</p>"), html.index(">A day</h1>"))
         self.assertNotIn("<img", html)
 

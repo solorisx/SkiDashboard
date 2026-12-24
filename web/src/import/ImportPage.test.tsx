@@ -10,7 +10,7 @@ import type { ImportRow, Sent } from "../api/imports";
 import { MorePage } from "../app/MorePage";
 import { createQueryClient } from "../app/queryClient";
 import { t, tn } from "../messages/import";
-import { day, importRow, imports, sent } from "./fixtures";
+import { day, importRow, imports, sent, strava } from "./fixtures";
 import { ImportPage } from "./ImportPage";
 import { MAX_BYTES, reset } from "./send";
 
@@ -53,6 +53,8 @@ async function respond(request: Request) {
   if (pathname === "/api/v1/me") {
     return me1() ?? (user ? Response.json({ ...me, id: user }) : error(401, "not_authenticated"));
   }
+  // No Strava app and no link: no card (see StravaCard.test.tsx)
+  if (pathname === "/api/v1/strava") return Response.json(strava({ connected: false, can_connect: false }));
   if (pathname === "/api/v1/imports/files") {
     const file = (await request.formData()).get("file") as File;
     posted.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });

@@ -2,7 +2,14 @@ import { gunzipSync } from "node:zlib";
 import type { Page } from "@playwright/test";
 
 import type { ImportRow } from "../src/api/imports";
-import { day as importDay, importRow, imports, sent as sentAnswer } from "../src/import/fixtures";
+import {
+  day as importDay,
+  importRow,
+  imports,
+  sent as sentAnswer,
+  strava as stravaAnswer,
+  stravaSync,
+} from "../src/import/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "../scripts/e2e-fixture";
@@ -2740,6 +2747,55 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+// Strava's answers are made up here, and no test follows a link to Strava
+const STRAVA = "**/api/v1/strava";
+const stravaStates = {
+  connect: stravaAnswer({ connected: false, last_synced: null }),
+  running: stravaAnswer({ sync: stravaSync({ state: "importing", total: 40, ok: 12 }) }),
+  waiting: stravaAnswer({ sync: stravaSync({ state: "waiting", resume_at: "2026-03-20T13:05:00Z" }) }),
+  done: stravaAnswer({
+    sync: stravaSync({ state: "done", total: 14, ok: 12, failed: 2, skipped: { not_ski: 31, deleted: 1, already_imported: 4 } }),
+    history: { state: "waiting", resume_at: "2026-03-21T00:00:00Z" },
+  }),
+  failed: stravaAnswer({ sync: stravaSync({ state: "failed", reason: "reconnect" }) }),
+  // What the server answers once "Connect again" is through
+  reconnected: stravaAnswer(),
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, import with Strava`, () => {
+    test.use({ theme });
+    test.slow();
+
+    for (const [state, json] of Object.entries(stravaStates)) {
+      test(`import-strava-${state}`, async ({ page, checkScreen }, info) => {
+        await page.route(STRAVA, (route) => route.fulfill({ json }));
+        await page.goto("/app/import");
+        await expect(page.locator("[data-strava]")).toBeVisible();
+        await expect(page.getByText("Loading…")).toHaveCount(0);
+        await checkImport(page, checkScreen, `import-strava-${state}`, info.project.name === "phone");
+      });
+    }
+  });
+}
+
+test("import: Sync now twice starts one sync and then says when the next may start", async ({ page }) => {
+  let posts = 0;
+  await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer() }));
+  await page.route("**/api/v1/strava/sync", (route) =>
+    ++posts === 1
+      ? route.fulfill({ status: 204 })
+      : route.fulfill({ status: 429, headers: { "Retry-After": "600" }, json: { error: { code: "rate_limited", message: "", fields: [] } } }),
+  );
+  await page.goto("/app/import");
+  const sync = page.getByRole("button", { name: "Sync now" });
+  await sync.click();
+  await expect(page.getByRole("heading", { name: "Strava is connected" })).toBeFocused();
+  await sync.click();
+  // 12:00 UTC, the tests' time, is 13:00 in Zurich
+  await expect(page.getByText("You can sync again at 13:10.")).toBeVisible();
+});
 
 test("import: a 5 MB day goes out as gzip under its own name, and Days has it without a reload", async ({ page }) => {
   const bodies: Buffer[] = [];

@@ -13,8 +13,6 @@ from core.models import UserProfile
 from core.templatetags.custom_filters import kmh
 
 TEMPLATES = Path(settings.BASE_DIR) / "core" / "templates"
-# The summary email's avg/max speed context vars are already km/h.
-KMH_CONTEXT_TEMPLATES = {"emails/activity_summary.html"}
 SPEED_EXPR = re.compile(r"\{\{\s*([\w.]*_speed)\b([^}]*)\}\}")
 
 
@@ -62,8 +60,6 @@ class SpeedTemplatesUseKmhFilterTests(SimpleTestCase):
         offenders = []
         for path in sorted(TEMPLATES.rglob("*.html")):
             relative = path.relative_to(TEMPLATES).as_posix()
-            if relative in KMH_CONTEXT_TEMPLATES:
-                continue
             for number, line in enumerate(path.read_text().splitlines(), start=1):
                 if "km/h" not in line:
                     continue

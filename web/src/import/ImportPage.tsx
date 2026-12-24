@@ -10,6 +10,7 @@ import { formatDate, formatNumber, formatTime } from "../format";
 import { t, tn } from "../messages/import";
 import { FileRows, type Row, Sign } from "./FileRows";
 import { add, forget, type Item, type Problem, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
+import { StravaCard } from "./StravaCard";
 import { WatchHelp } from "./WatchHelp";
 
 /** The heading of the list. */
@@ -331,6 +332,7 @@ export function ImportPage() {
       )}
       {!data && (list.isError ? <Failed error={list.error} retry={() => void list.refetch()} /> : <Loading />)}
       <Announcer ready={list.data !== undefined || list.isError} rows={rows} result={result} />
+      <StravaCard />
       <WatchHelp />
     </Page>
   );
