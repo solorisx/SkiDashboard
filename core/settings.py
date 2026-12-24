@@ -289,6 +289,7 @@ USER_ACTION_RATE_LIMITS = {
     "file_import_request": [(1200, 3600), (3000, 86400)],
     "share_image": [(10, 600), (50, 86400)],
     "data_export": [(3, 86400)],
+    "cost_write": [(120, 3600), (300, 86400)],
 }
 
 

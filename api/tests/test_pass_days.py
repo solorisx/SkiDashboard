@@ -52,8 +52,14 @@ class Page(PassDays):
         found = self.page(season_pass)
         [row] = self.passes()
         self.assertEqual({key: found[key] for key in row}, row)
-        named = [{"id": area.pk, "name": "Fictive Alps"}]
-        common = {"areas": named, "ticket": chf("60.00"), "other_ticket": None, "source": "listed"}
+        named = [{"id": area.pk, "name": "Fictive Alps", "price": chf("60.00"), "own": False}]
+        common = {
+            "season": "2025-2026",
+            "areas": named,
+            "ticket": chf("60.00"),
+            "other_ticket": None,
+            "source": "listed",
+        }
         self.assertEqual(
             found["days"],
             [

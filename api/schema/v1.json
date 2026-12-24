@@ -223,6 +223,40 @@
         "title": "Completeness",
         "type": "object"
       },
+      "DayArea": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "own": {
+            "title": "Own",
+            "type": "boolean"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "price",
+          "own"
+        ],
+        "title": "DayArea",
+        "type": "object"
+      },
       "DayMapOut": {
         "properties": {
           "lifts": {
@@ -895,6 +929,28 @@
         "title": "MeOut",
         "type": "object"
       },
+      "MoneyIn": {
+        "additionalProperties": false,
+        "description": "An amount as text, e.g. {\"amount\": \"12.50\", \"currency\": \"CHF\"}; never a JSON number.",
+        "properties": {
+          "amount": {
+            "pattern": "^[0-9]{1,7}(\\.[0-9]{1,2})?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "maxLength": 3,
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "title": "MoneyIn",
+        "type": "object"
+      },
       "MoneyOut": {
         "description": "A djmoney value, e.g. {\"amount\": \"12.50\", \"currency\": \"CHF\"}.",
         "properties": {
@@ -1139,7 +1195,7 @@
         "properties": {
           "areas": {
             "items": {
-              "$ref": "#/components/schemas/NamedArea"
+              "$ref": "#/components/schemas/DayArea"
             },
             "title": "Areas",
             "type": "array"
@@ -1170,6 +1226,10 @@
             "title": "Pays Off",
             "type": "boolean"
           },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          },
           "source": {
             "anyOf": [
               {
@@ -1198,6 +1258,7 @@
         },
         "required": [
           "date",
+          "season",
           "areas",
           "day_ids",
           "ticket",
@@ -1639,7 +1700,7 @@
         "properties": {
           "areas": {
             "items": {
-              "$ref": "#/components/schemas/NamedArea"
+              "$ref": "#/components/schemas/DayArea"
             },
             "title": "Areas",
             "type": "array"
@@ -1665,6 +1726,10 @@
                 "type": "null"
               }
             ]
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
           },
           "source": {
             "anyOf": [
@@ -1694,6 +1759,7 @@
         },
         "required": [
           "date",
+          "season",
           "areas",
           "day_ids",
           "ticket",
@@ -3465,6 +3531,228 @@
           }
         ],
         "summary": "Ticket Days"
+      }
+    },
+    "/api/v1/ticket-prices/{area_id}/{season}": {
+      "delete": {
+        "description": "Remove the user's own price of the area for the season; 204 also without one.",
+        "operationId": "delete_ticket_price",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "area_id",
+            "required": true,
+            "schema": {
+              "title": "Area Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Delete Ticket Price"
+      },
+      "put": {
+        "description": "Set the user's own full-day ticket price of the area for the season, replacing their own ones inside it.",
+        "operationId": "put_ticket_price",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "area_id",
+            "required": true,
+            "schema": {
+              "title": "Area Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoneyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Put Ticket Price"
       }
     }
   },

@@ -20,7 +20,7 @@ from activities.models import Activity, ActivityBadge, ActivityPisteSegment, Lap
 from activities.utils.seasons import get_season_bounds
 from core.new_client import client_enabled_for
 from core.premium import filter_seasons_for_user, is_valid_season_label
-from cost.models import SeasonPass
+from cost.models import SeasonPass, TicketPrice
 from osm.models import Aerialway, Piste, PisteSegment, SkiArea
 
 from .errors import ApiError, ErrorOut, error_response, install_handlers, is_api_error
@@ -33,6 +33,7 @@ OWNERS = {
     Lap: "activity__user",
     ActivityBadge: "activity__user",
     ActivityPisteSegment: "activity__user",
+    TicketPrice: "user",  # general prices have none
     LiftRide: "lap__activity__user",
     PisteRide: "lap__activity__user",
 }
@@ -117,8 +118,11 @@ class Scope:
             raise Http404
         return obj
 
-    def season(self, label):
-        """Aware (start, end) of a season the user may see. Malformed: 404. Outside the plan: 403 plan_limit."""
+    def season(self, label, any_plan=False):
+        """Aware (start, end) of a season the user may see. Malformed: 404. Outside the plan: 403 plan_limit.
+
+        With ``any_plan`` the plan doesn't limit the season, for the user's own settings.
+        """
         if self._user is None:
             raise ConfigError("Shared operations have no user season")
         # The pattern alone also accepts a trailing newline and non-ASCII digits
@@ -128,7 +132,7 @@ class Scope:
             bounds = get_season_bounds(int(label[:4]), self._user)
         except (ValueError, OverflowError):  # e.g. year 0000
             raise Http404
-        if label not in filter_seasons_for_user([label], self._user):
+        if not any_plan and label not in filter_seasons_for_user([label], self._user):
             raise ApiError(403, "plan_limit")
         return bounds
 
