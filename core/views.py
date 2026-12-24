@@ -558,10 +558,10 @@ def buymeacoffee_webhook(request):
 
     user_ids = _bmc_find_users(payment.supporter_email)
     if not user_ids:
-        logger.warning("BMC payment not granted: reason=unmatched payment_id=%s", payment_id)
+        logger.error("BMC payment not granted: reason=unmatched payment_id=%s", payment_id)
         return HttpResponse("OK")
     if len(user_ids) > 1:
-        logger.warning(
+        logger.error(
             "BMC payment not granted: reason=ambiguous_email payment_id=%s count=%d", payment_id, len(user_ids)
         )
         return HttpResponse("OK")

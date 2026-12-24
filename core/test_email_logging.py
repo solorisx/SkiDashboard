@@ -70,10 +70,11 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
     def test_retryable_failure_recipients_refused(self):
         cm = self._run(smtplib.SMTPRecipientsRefused({ADDR: (450, b"4.2.1 mailbox busy")}), retry_raises=True)
         self.assertNoAddress(cm)
-        errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
-        self.assertEqual(len(errors), 1)
-        self.assertIn("attempt 1 of 4", errors[0])
-        self.assertNotIn("retrying", errors[0])
+        self.assertEqual([r.levelname for r in cm.records if r.levelname == "ERROR"], [])
+        warnings = [r.getMessage() for r in cm.records if r.levelname == "WARNING"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("attempt 1 of 4", warnings[0])
+        self.assertNotIn("retrying", warnings[0])
         self.assertTrue(all(r.exc_info is None for r in cm.records))
 
     def test_permanent_failure_anymail(self):
@@ -92,15 +93,15 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
             retry_raises=True,
         )
         self.assertNoAddress(cm)
-        errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
-        self.assertTrue(any("AnymailAPIError" in m for m in errors))
-        self.assertFalse(any('File "' in m for m in errors))
+        warnings = [r.getMessage() for r in cm.records if r.levelname == "WARNING"]
+        self.assertTrue(any("AnymailAPIError" in m for m in warnings))
+        self.assertFalse(any('File "' in m for m in warnings))
 
     def test_retryable_failure_non_mail_bug_keeps_frames(self):
         cm = self._run(RuntimeError(f"boom {ADDR}"), retry_raises=True)
         self.assertNoAddress(cm)
-        errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
-        self.assertTrue(any('File "' in m for m in errors))
+        warnings = [r.getMessage() for r in cm.records if r.levelname == "WARNING"]
+        self.assertTrue(any('File "' in m for m in warnings))
 
     def test_last_attempt_raises_redacted_exception(self):
         exc = smtplib.SMTPDataError(451, f"try later {ADDR}".encode())
@@ -114,6 +115,40 @@ class SendEmailAsyncLoggingTests(LogAssertionsMixin, TestCase):
         self.assertNotIn(ADDR, str(result.result))
         errors = [r.getMessage() for r in cm.records if r.levelname == "ERROR"]
         self.assertTrue(any("attempt 4 of 4" in m for m in errors))
+
+    def _attempts(self, side_effect):
+        """Send through Celery's own retries; return the logs of the task's logger."""
+        with mock.patch("core.tasks.EmailMultiAlternatives") as msg_cls:
+            msg_cls.return_value.send.side_effect = side_effect
+            with self.assertLogs("core.tasks", level="DEBUG") as cm:
+                send_email_async.apply(args=("Subj", "b", "from@example.com", [ADDR]))
+        self.assertNoAddress(cm)
+        return msg_cls.return_value.send.call_count, [(r.levelname, r.getMessage()) for r in cm.records]
+
+    def test_a_mail_that_fails_then_works_logs_no_error(self):
+        attempts, logged = self._attempts([smtplib.SMTPDataError(451, b"later"), None])
+        self.assertEqual(attempts, 2)
+        self.assertEqual([level for level, _ in logged if level not in ("INFO", "DEBUG")], ["WARNING"])
+
+    def test_a_mail_that_never_works_is_an_error_at_the_last_attempt_only(self):
+        attempts, logged = self._attempts(smtplib.SMTPDataError(451, b"later"))
+        self.assertEqual(attempts, 4)
+        failures = [(level, message.split("(")[2].split(")")[0]) for level, message in logged if "Failed" in message]
+        self.assertEqual(
+            failures,
+            [
+                ("WARNING", "attempt 1 of 4"),
+                ("WARNING", "attempt 2 of 4"),
+                ("WARNING", "attempt 3 of 4"),
+                ("ERROR", "attempt 4 of 4"),
+            ],
+        )
+
+    def test_a_permanent_refusal_is_a_warning(self):
+        attempts, logged = self._attempts(smtplib.SMTPDataError(554, b"refused"))
+        self.assertEqual(attempts, 1)
+        self.assertEqual([level for level, message in logged if "Permanent failure" in message], ["WARNING"])
+        self.assertNotIn("ERROR", [level for level, _ in logged])
 
     def test_many_identical_refusals_give_one_entry(self):
         refused = {f"user{i}@example.test": (550, b"5.1.1 mailbox unavailable") for i in range(50)}
