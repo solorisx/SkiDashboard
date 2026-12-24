@@ -72,7 +72,7 @@ LIFT_GRAPH_FORMAT = 4
 REDRAWN_PISTE_METERS = 15
 NEWER_PISTE_METERS = 40
 # A shorter gone piste may be another run that near a newer one: only the nearer distance counts for it
-NEWER_PISTE_MIN_LENGTH = 150
+NEWER_PISTE_MIN_LENGTH = 130
 REDRAWN_PISTE_SHARE = 0.6
 
 # A run follows a piste way if its points near the way span more than this share of the way's length
