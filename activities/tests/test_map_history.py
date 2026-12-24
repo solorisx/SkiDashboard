@@ -393,6 +393,23 @@ class PisteTests(HistoryTestCase):
 
                 self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *DOWN))), expected)
 
+    def test_a_short_piste_is_only_taken_for_drawn_again_close_by(self):
+        for length, offset, expected in (
+            (132, 30, ["Beside"]),
+            (128, 30, ["Beside", "Gone"]),
+            (128, 10, ["Beside"]),
+        ):
+            with self.subTest(length=length, offset=offset):
+                PisteRide.objects.all().delete()
+                Piste.objects.all().delete()
+                Activity.objects.all().delete()
+                corners = ((0, 500 + length), (0, 500))
+                self.gone(self.piste("Gone", *corners))
+                self.stored(self.piste("Beside", *corners, offset=offset), SEEN + timedelta(days=2))
+                self.import_done()
+
+                self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *DOWN))), expected)
+
     def test_an_older_and_a_newer_piste_together_cover_it(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))
         self.piste("Upper", (0, 1000), (0, 600), offset=5)

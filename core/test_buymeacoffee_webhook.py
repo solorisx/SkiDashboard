@@ -352,6 +352,24 @@ class WebhookTests(TestCase):
         User.objects.filter(pk=self.user.pk).update(is_active=False)
         self.assertNotGranted(self.base, "unmatched")
 
+    def test_a_payment_that_nobody_gets_is_one_error_with_its_id(self):
+        other = self.make_user("other", "other@example.com")
+        unmatched = mutate(self.base, ["data", "supporter_email"], "nobody@example.com")
+
+        def errors(payload, reason):
+            with self.assertLogs("core", level="DEBUG") as cm:
+                self.assertEqual(self.post(payload).status_code, 200)
+            self.assertNoSensitive(cm.output)
+            (record,) = [r for r in cm.records if r.levelname == "ERROR"]
+            self.assertIn(
+                f"reason={reason} payment_id={bmc.parse_donation(payload['data']).payment_id}", record.getMessage()
+            )
+            self.assertNotIn("@", record.getMessage())
+
+        errors(unmatched, "unmatched")
+        EmailAddress.objects.create(user=other, email=EMAIL.upper(), verified=True)
+        errors(self.base, "ambiguous_email")
+
     def test_unknown_email(self):
         self.assertNotGranted(mutate(self.base, ["data", "supporter_email"], "other@example.com"), "unmatched")
 
