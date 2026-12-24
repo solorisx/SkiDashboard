@@ -77,6 +77,17 @@ class Headlines(SummaryMailTestCase):
         self.assert_headline(activity, "Your ski day on 10 January 2026")
         self.assert_headline(self.in_area(activity), "Your ski day at Test Area")
 
+    def test_area_and_date_are_said_once(self):
+        activity = self.ride(at(2026, 1, 10), make_lift())
+        _, text, html = self.send(self.in_area(activity))
+        self.assertIn("\n1 new lift at Test Area\n10 January 2026\n\n", text)
+        self.assertIn(">10 January 2026</p>", html)
+        self.assertEqual(text.count("Test Area"), 1)
+        self.assertEqual(html.count("Test Area"), 2)  # the title and the headline
+        _, text, html = self.send(make_activity(self.user, start_time=at(2026, 1, 11)))
+        self.assertEqual(text.count("11 January 2026"), 1)
+        self.assertEqual(html.count("11 January 2026"), 2)
+
     def test_no_area(self):
         self.assert_headline(self.ride(at(2026, 1, 10), make_lift()), "1 new lift")
 
@@ -90,7 +101,7 @@ class Content(SummaryMailTestCase):
         activity = self.in_area(activity, timezone="Asia/Tokyo", total_descent=4210.4)
         _, text, html = self.send(activity)
         for part in (text, html):
-            self.assertIn("10 January 2026 · Test Area", part)
+            self.assertIn("10 January 2026", part)
             self.assertIn("4\u202f210 m down · 2 lift rides · day 2 of your season", part)
             # Nothing of the old mail
             for word in ("km/h", "Distance", "Completeness", "Badges", "New to you", "Where is something new?"):

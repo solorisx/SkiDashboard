@@ -1,8 +1,8 @@
 {% autoescape off %}Slopelog
 
 {{ headline }}
-{{ date }}{% if area %} · {{ area }}{% endif %}
-{% if names %}
+{% if date_line %}{{ date_line }}
+{% endif %}{% if names %}
 NEW TO YOU
 {% for name in names %}
 - {{ name }}{% endfor %}{% if more_names %}

@@ -79,6 +79,7 @@ def _context(activity):
         f"day {days.season_day(scope, activity, bounds)} of your season",
     ]
     names = _new_names(laps)
+    headline = _headline(laps, area, date)
 
     site_url = getattr(settings, "SITE_URL", None)
     if not site_url:
@@ -89,9 +90,9 @@ def _context(activity):
             site_url = "https://www.slopelog.com"  # fallback
 
     return {
-        "headline": _headline(laps, area, date),
-        "date": date,
-        "area": area,
+        "headline": headline,
+        # The headline names the area, and the date of a day without rides or area: neither is said twice
+        "date_line": "" if date in headline else date,
         "names": names[:MAX_NAMES],
         "more_names": max(len(names) - MAX_NAMES, 0),
         "figures": " · ".join(filter(None, figures)),
