@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 
+import { InstallEntry } from "../install/prompt";
 import { t } from "../messages";
 import { Mark } from "./Mark";
 import { Heading, link, Page } from "./ui";
@@ -57,6 +58,7 @@ export function MorePage() {
             </Link>
           </li>
         ))}
+        <InstallEntry />
         <li>
           {/* Only asks. The answer signs out, and has the device cleared: here and in the other tabs */}
           <a className={row} href="/accounts/logout/">

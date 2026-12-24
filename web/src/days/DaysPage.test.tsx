@@ -8,6 +8,8 @@ import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
 import { DaysPage } from "./DaysPage";
 
+vi.mock("../install/prompt", () => ({ InstallCard: () => <p data-install-card /> }));
+
 const row = (id: number, change: Partial<DayRow> = {}): DayRow => ({
   id,
   date: "2026-01-10",
@@ -149,4 +151,14 @@ test("a failed reload keeps the list, and the retry loads it again", async () =>
   fireEvent.click(retry);
   expect(await screen.findByText("Area 2")).toBeDefined();
   expect(screen.queryByRole("button", { name: t("app.retry") })).toBeNull();
+});
+
+test.each([
+  [1, 1],
+  [0, 0],
+])("the card about installing needs a ski day: %d days", async (days, cards) => {
+  const items = Array.from({ length: days }, (_, index) => row(index + 1));
+  show(() => Response.json({ items, count: days }));
+  await screen.findByRole("heading", { level: 1 });
+  expect(document.querySelectorAll("[data-install-card]")).toHaveLength(cards);
 });

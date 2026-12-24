@@ -116,8 +116,15 @@ test("nothing is kept that isn't known here", () => {
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",
       "sessionStorage.removeItem(`${LOST}:${user}`);",
     ],
+    // `slopelog-install`, so it goes with the rest
+    "../install/prompt.ts": [
+      'const kept = JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;',
+      "localStorage.setItem(KEY, JSON.stringify(first));",
+      "localStorage.setItem(KEY, JSON.stringify({ ...kept, ...change(kept) }));",
+    ],
     "./wipe.ts": expect.any(Array),
   });
   expect(sources["../app/worker.ts"]).toContain('const THEME = "slopelog-theme";');
   expect(sources["../import/send.ts"]).toContain('const LOST = "import-unsent";');
+  expect(sources["../install/prompt.ts"]).toContain('const KEY = "slopelog-install";');
 });

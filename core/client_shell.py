@@ -1,4 +1,4 @@
-"""Serves the new client's page for every path under /app/, and its service worker."""
+"""Serves the new client's page for every path under /app/, its manifest and its service worker."""
 
 import hashlib
 import json
@@ -20,6 +20,18 @@ logger = logging.getLogger(__name__)
 INDEX = Path(settings.BASE_DIR) / "static" / "app" / "index.html"  # written by the client build, not committed
 HTML_TAG = '<html lang="en">'
 MARKS = Path(settings.BASE_DIR) / "static" / "brand"  # served from /static/brand/, outside the client build
+PAGE_COLOURS = {False: "#f8fafc", True: "#0f172a"}  # --sl-bg-page of static/css/design-tokens.css, by dark mode
+MANIFEST_URL = "/app/manifest.webmanifest"
+
+
+def _page(dark=False):
+    """The built page with what Django adds to it: the manifest, the browser's theme colour and dark mode."""
+    html = INDEX.read_text(encoding="utf-8")
+    head = f'<link rel="manifest" href="{MANIFEST_URL}" /><meta name="theme-color" content="{PAGE_COLOURS[dark]}" />'
+    html = html.replace("</head>", f"{head}</head>", 1)
+    if dark:
+        html = html.replace(HTML_TAG, '<html lang="en" class="dark">', 1)
+    return html
 
 
 def client_shell(request):
@@ -32,16 +44,14 @@ def client_shell(request):
         raise Http404
     if request.method not in ("GET", "HEAD"):
         return HttpResponseNotAllowed(["GET", "HEAD"])
+    profile = getattr(request.user, "userprofile", None)
     try:
-        html = INDEX.read_text(encoding="utf-8")
+        html = _page(dark=bool(profile and profile.dark_mode))
     except FileNotFoundError:
         logger.error("The client has not been built (see docs/dev-guide.md)")
         return HttpResponse("The app is not built.", status=503, content_type="text/plain")
     # The client shows no messages: left waiting, they would turn up on some later page, for whoever is there
     list(get_messages(request))
-    profile = getattr(request.user, "userprofile", None)
-    if profile and profile.dark_mode:
-        html = html.replace(HTML_TAG, '<html lang="en" class="dark">', 1)
     response = HttpResponse(html)
     response["Cache-Control"] = "private, no-cache"
     return response
@@ -49,7 +59,7 @@ def client_shell(request):
 
 def _worker_values():
     """What app-sw.js needs: the built page, the addresses it stores and a name for the two."""
-    shell = INDEX.read_text(encoding="utf-8")
+    shell = _page()
     built = INDEX.parent / "assets"
     # .gz and .br are the same files again, compressed for the server to pick
     assets = [p for p in sorted(built.rglob("*")) if p.is_file() and p.suffix not in (".gz", ".br")]
@@ -62,6 +72,14 @@ def _worker_values():
         digest.update(mark.read_bytes())
     values = {"cache": f"slopelog-app-{digest.hexdigest()[:16]}", "shell": shell, "assets": addresses}
     return {name: mark_safe(json.dumps(value)) for name, value in values.items()}  # a script, not HTML
+
+
+@require_http_methods(["GET", "HEAD"])
+def client_manifest(request):
+    """What a browser needs to install the client. Public and the same for everyone, also with the client off."""
+    response = HttpResponse(render_to_string("pwa/app.webmanifest"), content_type="application/manifest+json")
+    response["Cache-Control"] = "public, max-age=3600"
+    return response
 
 
 @require_http_methods(["GET", "HEAD"])

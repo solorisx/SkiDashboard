@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { type DayRow, daysQuery } from "../api/days";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber } from "../format";
+import { InstallCard } from "../install/prompt";
 import { t, tn } from "../messages";
 import { newText } from "./newText";
 
@@ -101,6 +102,7 @@ export function DaysPage() {
       <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
         {t("days.title")}
       </Heading>
+      {query.data?.pages.some((page) => page.items.length) && <InstallCard />}
       {query.data && !query.data.pages.some((page) => page.items.length) && (
         <>
           <p>{t("days.empty")}</p>
