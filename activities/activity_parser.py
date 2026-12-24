@@ -98,6 +98,15 @@ TWIN_BOTTOM_METERS = 100
 # A recording that starts this near to where an earlier one of the day ended goes on from it
 CONTINUED_RECORDING_METERS = 500
 
+# How well lifts fit a climb with recording gaps: the mean distance of the track's samples to the nearest of their lines.
+# Nearer an end of the climb the skier may be walking to or from a lift; with fewer samples left the fit is unknown
+FIT_END_METERS = 250
+FIT_MIN_SAMPLES = 5
+# Over this the climb as a whole is doubtful, and its parts and gaps are matched one by one
+BAD_FIT_METERS = 50
+# Those replace a doubtful whole only if they are this much nearer the track
+BETTER_FIT_METERS = 20
+
 # The sphere of PostGIS' ST_DistanceSphere, so that distances computed here match those filtered in the database
 _SPHERE = Geod(a=6371008.771415, b=6371008.771415)
 
@@ -482,6 +491,8 @@ class ActivityParser:
         self._gone_pistes_expired_before: Optional[datetime] = None
         # Other recordings of the day that lost a ride to the parsed one, see _drop_guessed_ride
         self._changed_days: List[Activity] = []
+        # Lines of lifts by id, for the fit of a climb: loaded once per day
+        self._cached_lines: Dict[int, List[Point]] = {}
 
     def _set_history(self, activity: Activity, activity_streams: Dict[str, Any]) -> None:
         """Leave out the lifts and pistes that did not exist on the activity's day."""
@@ -755,6 +766,8 @@ class ActivityParser:
                 next(own_stations[station.id] for station in stations if station.id in own_stations)
                 for stations in (start_stations, end_stations)
             )
+            if start_station.id == end_station.id:
+                continue  # the ends are beside one of its stations: nothing says that it was ridden
             candidates.append((lift, start_station, end_station))
 
         direct_lift = None
@@ -1663,6 +1676,7 @@ class ActivityParser:
         """Process and create lift ride instances for each lap, and for the way after the last one."""
         self.profiler.start_operation("process_lift_rides")
         self._changed_days = []
+        self._cached_lines = {}
 
         for lap in activity_instance.laps.all():
             logger.debug(f"Processing Lap: {lap.lap_index}")
@@ -2004,42 +2018,121 @@ class ActivityParser:
         self, activity_instance: Activity, activity_streams: Dict[str, Any], lap: Lap, parts: List[Tuple[int, int]]
     ) -> bool:
         """
-        Match each part of the way to a lap on its own, as recording gaps separate them.
+        Create the rides of a way to or from a run that recording gaps separate into ``parts``, climb by climb.
 
-        A lift that goes on after a gap is one ride. Where the parts on both sides of a gap are no climb, the way across
-        it is matched too: the lift may have been ridden while nothing was recorded. False if every part is a climb but none matches a lift: the gaps
-        may be between the stations of one, so the parts have to be matched as a whole.
+        A lift that goes on after a gap is one ride. False if the way climbs but no climb matches a lift: it has to be
+        matched as a whole.
         """
         times, altitude = activity_streams["time"].data, activity_streams["altitude"].data
-        rides_by_part = [
-            self._match_ride_part(activity_instance, activity_streams, first, last) for first, last in parts
+        found = [
+            match
+            for stretches in self._climbs(altitude, parts)
+            for match in self._match_climb(activity_instance, activity_streams, stretches)
         ]
-        if not any(rides_by_part) and None not in rides_by_part:
-            return False
-
-        spans, span_rides = [parts[0]], [rides_by_part[0]]
-        for before, after, rides_before, rides_after in zip(parts, parts[1:], rides_by_part, rides_by_part[1:]):
-            if rides_before is None and rides_after is None:
-                across = before[1], after[0]
-                spans.append(across)
-                # Without a lift the gap is like a stop, so it does not end a ride
-                span_rides.append(self._match_ride_part(activity_instance, activity_streams, *across) or None)
-            spans.append(after)
-            span_rides.append(rides_after)
+        if not any(rides for _, _, _, rides in found):
+            way = altitude[parts[0][0] : parts[-1][1] + 1]
+            return way[-1] - min(way) < self.config.TURNING_POINT_PROMINENCE
 
         previous_rides, previous_last = None, None
-        for (first, last), rides in zip(spans, span_rides):
+        for first, last, start, rides in found:
             resumed = False
             if previous_rides and rides and previous_rides[-1] == rides[0]:
                 climb = altitude[first] - altitude[previous_last]
                 against = -climb if rides[0][1] else climb
                 # Far enough back, the lift was ridden again
                 resumed = against < self.config.TURNING_POINT_PROMINENCE
-            start_time = activity_instance.start_time + timedelta(seconds=times[first])
+            start_time = activity_instance.start_time + timedelta(seconds=times[start])
             self._create_lift_rides(lap, rides or [], start_time, resumed=resumed)
-            if rides is not None:  # a stop between two gaps does not end the ride
+            if rides is not None:  # a stop does not end the ride
                 previous_rides, previous_last = rides, last
         return True
+
+    def _climbs(self, altitude: List[float], parts: List[Tuple[int, int]]) -> List[List[Tuple[int, int]]]:
+        """
+        Cut a way where the recording resumes well below the highest point reached: from there a lift was ridden again.
+
+        Each climb is its recorded parts and the gaps between them, in order, as first and last samples.
+        """
+        prominence = self.config.TURNING_POINT_PROMINENCE
+        climbs = [[parts[0]]]
+        highest = max(altitude[parts[0][0] : parts[0][1] + 1])
+        for (_, stopped), (first, last) in zip(parts, parts[1:]):
+            if altitude[first] <= highest - prominence:
+                climbs.append([])
+                highest = altitude[first]
+            else:
+                climbs[-1].append((stopped, first))
+            climbs[-1].append((first, last))
+            highest = max(highest, max(altitude[first : last + 1]))
+        return climbs
+
+    def _match_climb(
+        self, activity_instance: Activity, activity_streams: Dict[str, Any], stretches: List[Tuple[int, int]]
+    ) -> List[Tuple[int, int, int, Optional[List[Tuple[Aerialway, bool]]]]]:
+        """
+        The lifts of one climb from ``_climbs``, as (first sample, last sample, sample the ride starts at, rides).
+
+        The climb as a whole if that finds lifts that fit the track. Otherwise each recorded part and gap by itself,
+        if the whole finds nothing or they fit better. Rides are as from ``_match_ride_part``.
+        """
+        altitude = activity_streams["altitude"].data
+        first, last = stretches[0][0], stretches[-1][1]
+        # The ride starts with the first part or gap that climbs: what precedes it is a stop or a walk
+        start = next(
+            (a for a, b in stretches if altitude[b] - min(altitude[a : b + 1]) >= self.config.TURNING_POINT_PROMINENCE),
+            first,
+        )
+        whole = self._match_ride_part(activity_instance, activity_streams, first, last)
+        as_whole = [(first, last, start, whole)]
+        if len(stretches) == 1:
+            return as_whole
+        fit = self._track_fit(activity_streams, first, last, whole) if whole else None
+        if whole and (fit is None or fit <= BAD_FIT_METERS):
+            return as_whole
+
+        pieces = []
+        for a, b in stretches:
+            rides = self._match_ride_part(activity_instance, activity_streams, a, b)
+            if rides:
+                pieces.append((a, b, a, rides))
+        if not pieces:
+            return as_whole
+        if not whole:
+            return pieces
+        rides = [ride for _, _, _, piece in pieces for ride in piece]
+        pieces_fit = self._track_fit(activity_streams, first, last, rides)
+        return pieces if pieces_fit is not None and pieces_fit <= fit - BETTER_FIT_METERS else as_whole
+
+    def _track_fit(
+        self, activity_streams: Dict[str, Any], first: int, last: int, rides: List[Tuple[Aerialway, bool]]
+    ) -> Optional[float]:
+        """
+        The mean distance in metres of the samples from ``first`` to ``last`` to the nearest line of these lifts.
+
+        Without the samples near either end, and None if fewer than ``FIT_MIN_SAMPLES`` are left.
+        """
+        samples = [Point(sample, srid=4326) for sample in _span_samples(activity_streams, first, last)]
+        ends = samples[0], samples[-1]
+        samples = [s for s in samples if all(_metres_between(s, end) > FIT_END_METERS for end in ends)]
+        if len(samples) < FIT_MIN_SAMPLES:
+            return None
+        srid = utm_srid(samples[0])
+        lines = [
+            _project(LineString([point.coords for point in self._line_of(lift)]), srid)
+            for lift in {lift.pk: lift for lift, _ in rides}.values()
+        ]
+        samples = _project(MultiPoint(samples), srid)
+        return sum(min(line.distance(sample) for line in lines) for sample in samples) / len(samples)
+
+    def _line_of(self, lift: Aerialway) -> List[Point]:
+        """The positions along a lift's line, without one those of its stations."""
+        if lift.pk not in self._cached_lines:
+            way_nodes = WayNode.objects.filter(way_id=lift.way_id).order_by("sequence", "id")
+            points = list(way_nodes.values_list("node__geom", flat=True)) if lift.way_id else []
+            if len(points) < 2:
+                points = [station.node.geom for station in lift.station_nodes.select_related("node").order_by("id")]
+            self._cached_lines[lift.pk] = points
+        return self._cached_lines[lift.pk]
 
     def _match_ride_part(
         self, activity_instance: Activity, activity_streams: Dict[str, Any], first: int, last: int

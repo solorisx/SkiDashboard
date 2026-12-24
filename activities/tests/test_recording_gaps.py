@@ -9,10 +9,13 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 
 from activities.activity_parser import ActivityParser, ActivityParserConfig, ProfileManager, process_track
+from activities.ingest.track import Track, TrackPoint
 from activities.models import Activity, Lap, LiftRide
 
-from .regression.resort import build_resort
+from .regression.resort import build_resort, lonlat
 from .regression.tracks import DAYS, LIFT_SPEED, RUN_SPEED, day, gap, lift, pause, run
+from .test_lift_fallbacks import START, FallbackTestCase
+from .test_lift_ranking import point
 
 THRESHOLD = ActivityParserConfig.RECORDING_GAP_SECONDS
 WALK_SPEED = 1.5
@@ -251,7 +254,7 @@ class LiftRideTests(RecordingGapTestCase):
 
         self.assertEqual(self.rides(), [["Alpha Gondola"], ["Alpha Gondola"]])
 
-    def test_gap_beside_a_part_that_is_a_climb_is_not_matched_across(self):
+    def test_lift_ridden_inside_a_gap_beside_a_part_that_is_a_climb_is_found(self):
         away = move("alpha_bottom", "foxtrot_bottom")
         back = move("foxtrot_bottom", "alpha_bottom", speed=WALK_SPEED)
         cases = {
@@ -265,7 +268,7 @@ class LiftRideTests(RecordingGapTestCase):
                 Activity.objects.all().delete()
                 self.parse(lift("Alpha Gondola"), *legs)
 
-                self.assertEqual(self.rides(), [["Alpha Gondola"], []])
+                self.assertEqual(self.rides(), [["Alpha Gondola"], ["Alpha Gondola"]])
 
     def test_parts_before_the_first_lap_do_not_take_the_nearest_lift(self):
         self.parse(
@@ -277,6 +280,105 @@ class LiftRideTests(RecordingGapTestCase):
         )
 
         self.assertEqual(self.rides(), [[]])
+
+
+def interrupted(*parts, gap_seconds=400):
+    """A day through (x, y, altitude) corners, 2 s per sample, with a recording gap before each further part."""
+    points, seconds = [], 0
+    for number, corners in enumerate(parts):
+        seconds += gap_seconds if number else 0
+        samples = [
+            [p + step / 40 * (q - p) for p, q in zip(a, b)] for a, b in zip(corners, corners[1:]) for step in range(40)
+        ]
+        for x, y, altitude in samples + [corners[-1]]:
+            lon, lat = lonlat(x, y)
+            points.append(TrackPoint(START + timedelta(seconds=seconds), lat, lon, altitude))
+            seconds += 2
+    return Track(provider="file", external_id="t", points=points, timezone="UTC")
+
+
+class ClimbTestCase(FallbackTestCase):
+    def rides(self, *parts):
+        """[lift names] per run of an ``interrupted`` day."""
+        return [[ride[0] for ride in rides] for rides in self.lift_rides(interrupted(*parts))]
+
+
+class PartlyRecordedRideTests(ClimbTestCase):
+    BOTTOM_, HALF, HIGHER, TOP_ = (0, 0, 1000), (0, 1250, 1400), (0, 1900, 1608), (0, 2500, 1800)
+
+    def setUp(self):
+        super().setUp()
+        self.lift("T-bar", bottom=(0, 0), top=(0, 2500), kind="t-bar")
+        self.first_ride = (self.BOTTOM_, self.TOP_, self.BOTTOM_)
+
+    def test_ride_resumed_halfway_is_found(self):
+        stop_at_the_bottom = (*self.first_ride, self.BOTTOM_)
+
+        laps = self.rides(stop_at_the_bottom, (self.HALF, self.TOP_, self.BOTTOM_))
+
+        self.assertEqual(laps, [["T-bar"], ["T-bar"]])
+
+    def test_ride_recorded_only_to_halfway_is_one_ride(self):
+        laps = self.rides((*self.first_ride, self.HALF), (self.TOP_, self.BOTTOM_))
+
+        self.assertEqual(laps, [["T-bar"], ["T-bar"]])
+
+    def test_two_gaps_with_a_stop_on_the_lift_between_them_are_one_ride(self):
+        laps = self.rides((*self.first_ride, self.HALF), (self.HIGHER, self.HIGHER), (self.TOP_, self.BOTTOM_))
+
+        self.assertEqual(laps, [["T-bar"], ["T-bar"]])
+
+    def test_a_lift_with_one_station_beside_both_ends_is_not_matched(self):
+        # Both ends are within 250 m of its bottom station, and far from the top one
+        self.assertEqual(self.direct((0, -100), (0, 150)), (None, True))
+        self.assertEqual(self.parser.get_aerialways(point((0, -100)), point((0, 150))), [])
+
+
+class ClimbOfTwoLiftsTests(ClimbTestCase):
+    START_, MIDDLE, END = (0, 0, 1000), (600, 1000, 1400), (0, 2000, 1800)
+
+    def setUp(self):
+        super().setUp()
+        self.lift("A", bottom=(0, 0), top=(600, 1000))
+        self.lift("B", bottom=(600, 1000), top=(0, 2000))
+
+    def test_one_in_the_gap_and_one_recorded_are_both_found_in_order(self):
+        laps = self.rides((self.END, self.START_, self.START_), (self.MIDDLE, self.END, self.START_))
+
+        self.assertEqual(laps[1], ["A", "B"])
+
+    def test_the_parts_beat_a_lift_that_the_track_did_not_follow(self):
+        # It connects the ends of the climb, 600 m from where the track went
+        self.lift("C", bottom=(0, 0), top=(0, 2000))
+        half_of_a, half_of_b = (300, 500, 1200), (300, 1500, 1600)
+
+        laps = self.rides(
+            (self.END, self.START_, self.START_, half_of_a, self.MIDDLE),
+            (self.MIDDLE, half_of_b, self.END, self.START_),
+        )
+
+        self.assertEqual(laps[1], ["A", "B"])
+
+    def test_the_whole_stays_if_its_fit_is_unknown(self):
+        self.lift("C", bottom=(0, 0), top=(0, 2000))
+
+        # Nothing recorded between the ends
+        laps = self.rides((self.END, self.START_, self.START_), (self.END, self.START_))
+
+        self.assertEqual(laps[1], ["C"])
+
+
+class SearchBoundTests(ClimbTestCase):
+    def test_a_way_with_20_gaps_stays_within_the_bound_of_searches(self):
+        # No lifts, and every part and gap climbs: everything is searched
+        parts = [((0, 400 * i, 1000 + 120 * i), (0, 400 * i + 200, 1060 + 120 * i)) for i in range(21)]
+        top, valley = parts[-1][-1], (0, 0, 1000)
+
+        with patch.object(self.parser, "get_aerialways", wraps=self.parser.get_aerialways) as search:
+            self.rides((valley, top, valley, parts[0][0]), *parts[1:-1], (*parts[-1], valley))
+
+        self.assertGreater(search.call_count, 21)
+        self.assertLessEqual(search.call_count, 2 * 21 + 2)
 
 
 class VerticalLapTests(SimpleTestCase):
