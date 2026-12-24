@@ -324,7 +324,7 @@ class FailureTests(HistoryBase):
         a = self.add_user("a", days_ago=[100])
         self.import_errors[1] = [AccessUnauthorized("no"), fault(401)]
         for _ in range(2):
-            with self.assertLogs("activities.tasks", "ERROR"):
+            with self.assertLogs("activities.tasks", "WARNING"):
                 self.run_chain()
             self.assertEqual((self.state(a)["ids"], self.state(a)["tries"], self.day()["count"]), ([1], 0, 0))
             self.now += timedelta(days=1)
@@ -383,11 +383,11 @@ class FailureTests(HistoryBase):
                 self.now = NOW
                 a = self.add_user("a", days_ago=[100, 200])
                 self.import_errors = {1: [error, error]}
-                with self.assertLogs("activities.tasks", "ERROR"):
+                with self.assertLogs("activities.tasks", "WARNING"):
                     self.run_chain()
                 self.assertEqual((self.state(a)["ids"], self.state(a)["tries"], self.day()["count"]), ([1, 2], 1, 1))
                 self.assertIsNone(history_import.status(a.id))
-                with self.assertLogs("activities.tasks", "ERROR"):
+                with self.assertLogs("activities.tasks", "WARNING"):
                     self.next_day()
                 self.assertEqual((self.state(a)["ids"], self.state(a)["late"]), ([2], [1]))
                 self.assertFalse(self.state(a)["done"])
@@ -399,7 +399,7 @@ class FailureTests(HistoryBase):
     def test_a_database_error_counts_as_a_try_and_drops_nothing_at_once(self):
         a = self.add_user("a", days_ago=[100, 200])
         self.import_errors = {1: [OperationalError("secret-text")]}
-        with self.assertLogs("activities.tasks", "ERROR"):
+        with self.assertLogs("activities.tasks", "WARNING"):
             self.run_chain()
         self.assertEqual(self.ids(), [1, 2])
         self.assertEqual(self.day()["count"], 3)
@@ -409,7 +409,7 @@ class FailureTests(HistoryBase):
         a = self.add_user("a", days_ago=[100, 200, 300])
         self.import_errors = {1: [DatabaseError("secret-text")] * 3, 2: [DatabaseError("secret-text")] * 3}
         with (
-            self.assertLogs("activities.tasks", "ERROR"),
+            self.assertLogs("activities.tasks", "WARNING"),
             self.assertLogs("activities.history_import", "ERROR") as logs,
         ):
             self.run_chain()
@@ -423,7 +423,7 @@ class FailureTests(HistoryBase):
     def test_a_killed_or_hung_day_is_tried_again_at_the_end(self):
         a = self.add_user("a", days_ago=[100, 200])
         self.import_errors[1] = [SoftTimeLimitExceeded(), SoftTimeLimitExceeded()]
-        with self.assertLogs("activities.tasks", "ERROR"):
+        with self.assertLogs("activities.tasks", "WARNING"):
             self.run_chain()
         self.assertEqual(self.ids(), [2, 1])
         self.assertTrue(self.state(a)["done"])
@@ -431,14 +431,14 @@ class FailureTests(HistoryBase):
     def test_a_404_in_the_last_round_is_dropped_without_a_report(self):
         a = self.add_user("a", days_ago=[100])
         self.import_errors[1] = [DatabaseError("x"), DatabaseError("x"), ObjectNotFound("gone")]
-        with self.assertLogs("activities.tasks", "ERROR"), self.assertNoLogs("activities.history_import", "ERROR"):
+        with self.assertLogs("activities.tasks", "WARNING"), self.assertNoLogs("activities.history_import", "ERROR"):
             self.run_chain()
         self.assertEqual((self.ids(), self.state(a)["done"]), ([], True))
 
     def test_late_days_count_against_the_allowance(self):
         self.add_user("a", days_ago=[100])
         self.import_errors[1] = [DatabaseError("x"), DatabaseError("x")]
-        with override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=2), self.assertLogs("activities.tasks", "ERROR"):
+        with override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=2), self.assertLogs("activities.tasks", "WARNING"):
             self.run_chain()
             self.assertEqual(self.ids(), [])
             self.next_day()
@@ -466,7 +466,7 @@ class FailureTests(HistoryBase):
         with (
             override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=4),
             mock.patch.object(history_import, "PAGE_SIZE", 3),
-            self.assertLogs("activities.tasks", "ERROR"),
+            self.assertLogs("activities.tasks", "WARNING"),
         ):
             for _ in range(10):
                 history_import.kick()
@@ -491,7 +491,7 @@ class FailureTests(HistoryBase):
     def test_a_404_or_an_unexpected_error_drops_the_day_and_goes_on(self):
         a = self.add_user("a", days_ago=[100, 200, 300])
         self.import_errors = {1: [ObjectNotFound("gone")], 2: [KeyError("x")]}
-        with self.assertLogs("activities.tasks", "ERROR"):
+        with self.assertLogs("activities.tasks", "WARNING"):
             self.run_chain()
         self.assertEqual(self.ids(), [3])
         self.assertIsNone(self.state(a)["aside_until"])
@@ -502,11 +502,11 @@ class FailureTests(HistoryBase):
         self.import_errors[1] = [SoftTimeLimitExceeded(), SoftTimeLimitExceeded()]
         history_import.kick()
         self.step()
-        with self.assertLogs("activities.tasks", "ERROR"):
+        with self.assertLogs("activities.tasks", "WARNING"):
             self.step()
         self.assertEqual((self.state(a)["ids"], self.state(a)["tries"]), ([1], 1))
         self.assertIsNone(self.state(a)["aside_until"])
-        with self.assertLogs("activities.tasks", "ERROR"):
+        with self.assertLogs("activities.tasks", "WARNING"):
             self.step()
         self.assertEqual((self.state(a)["ids"], self.state(a)["late"]), ([], [1]))
 
