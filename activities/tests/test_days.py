@@ -240,6 +240,23 @@ class NewRides(DayRidesTestCase):
         self.assertFalse(self.day(activity, season=False)[0][0]["is_new_season"])
 
 
+class UnlabelledPistes(DayRidesTestCase):
+    def test_never_new_and_still_on_the_day(self):
+        for name, ref in ((None, None), ("", ""), ("   ", None), (None, "  ")):
+            with self.subTest(name=name, ref=ref):
+                piste = make_piste(name, ref)
+                activity = self.ride(at(2026, 1, 10), piste)
+                (item,) = self.day(activity)[1]
+                self.assertEqual((item["piste_ids"], item["name"], item["ref"]), ([piste.pk], None, None))
+                self.assertEqual((item["is_new_ever"], item["is_new_season"]), (False, False))
+                for flag in ("is_new_ever", "is_new_season"):
+                    self.assertEqual(self.counts(activity, flag), {"lifts": 0, "pistes": 0})
+
+    def test_a_number_or_a_name_is_enough(self):
+        activity = self.ride(at(2026, 1, 10), make_piste(ref="5"), make_piste("Run"))
+        self.assertEqual([(x["is_new_ever"], x["is_new_season"]) for x in self.day(activity)[1]], [(True, True)] * 2)
+
+
 class HalfOfThePiste(DayRidesTestCase):
     """A whole piste is ridden once more than half of the length of its counted ways was."""
 
