@@ -5,23 +5,28 @@ none of them. It locks the user's row and then the day, so that the user's corre
 wait for each other instead of overwriting each other.
 """
 
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone as dt_timezone
+from itertools import zip_longest
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.core.cache.backends.db import DatabaseCache
 from django.db import OperationalError, connection, transaction
+from django.db.models import Q
 
 from osm import history
+from osm.models import Piste
+from osm.nearby import along, expired_before, pistes_near
 
 from .badges import assign_badges, schedule_badge_refresh
 from .corrections import record, snapshot
-from .days import _day_piste_rides, _whole_pistes
+from .days import _counted_q, _day_piste_rides, _label_keys, _text, _whole_pistes
 from .models import Activity, Lap, LiftRide, PisteRide, RideCorrection
 from .utils import completeness_cache
-from .utils.seasons import activity_timezone
+from .utils.seasons import activity_timezone, local_date
 
 LOCK_TIMEOUT = "3s"
 # lock_not_available (the timeout) and deadlock_detected (with a re-parse of another day)
@@ -38,6 +43,14 @@ class Changed(Exception):
 
 class OutsideRun(Exception):
     """The time of day is not within the run."""
+
+
+class NotOnePiste(Exception):
+    """The ways are not all of one piste that a ride can be added to."""
+
+
+class AlreadyInRun(Exception):
+    """The run has the piste already, so that nothing would change."""
 
 
 class Gone(Exception):
@@ -75,6 +88,149 @@ def piste_rides_of(lap, piste_id):
     whole = _whole_pistes(named, cutoff) if named else {}
     wanted = whole.get(piste_id, piste_id)
     return [ride for ride in rides if whole.get(ride.piste_id, ride.piste_id) == wanted]
+
+
+def _ridden_gone(user_id, cutoff):
+    """Ids of the ways that are gone from OSM and that the user has ridden, which still join parts of a piste."""
+    if not cutoff:
+        return set()
+    mine = PisteRide.objects.filter(lap__activity__user=user_id, piste__verified_on__lt=cutoff)
+    return set(mine.values_list("piste_id", flat=True))
+
+
+def _labels(piste):
+    return _label_keys({"piste__name": piste.name, "piste__ref": piste.ref})
+
+
+def nearby_pistes(activity, lap):
+    """The whole pistes near a run, the best match first: ``{piste_ids, name, ref, difficulty, metres}``.
+
+    ``piste_ids`` are all counted ways, also those that are further away. ``metres`` is that of the nearest way, by
+    ``osm.nearby.pistes_near``.
+    """
+    cutoff = history.cutoff()
+    day = local_date(activity)
+    on_day = set()
+    if cutoff:
+        on_day = set(PisteRide.objects.filter(lap__activity=activity).values_list("piste_id", flat=True))
+    found = pistes_near(lap.geom, lap.start_position, day, on_day)
+    counted = Piste.objects.filter(_counted_q())
+    near = list(counted.filter(pk__in=list(found)))
+    ids = {piste.pk for piste in near if _labels(piste)}
+    if cutoff:
+        # Other parts of a piste that is gone, further from the run, existed with it
+        names = [piste.name for piste in near if piste.name]
+        refs = [piste.ref for piste in near if piste.ref]
+        since = history.gone_q() & Q(verified_on__gte=expired_before(day))
+        ids |= set(counted.filter(since & (Q(name__in=names) | Q(ref__in=refs))).values_list("pk", flat=True))
+    whole = _whole_pistes(ids, cutoff)
+    keys = {whole.get(piste.pk, piste.pk) for piste in near}
+    parts = {part for part, key in whole.items() if key in keys} | {piste.pk for piste in near}
+    groups = defaultdict(list)
+    for piste in counted.filter(pk__in=list(parts)).order_by("pk"):
+        groups[whole.get(piste.pk, piste.pk)].append(piste)
+    result = [
+        {
+            "piste_ids": [piste.pk for piste in ways],
+            "name": next(filter(None, (_text(piste.name) for piste in ways)), None),
+            "ref": next(filter(None, (_text(piste.ref) for piste in ways)), None),
+            "difficulty": ways[0].piste_difficulty or None,
+            "metres": min(found[piste.pk] for piste in ways if piste.pk in found),
+        }
+        for key, ways in groups.items()
+        if key in keys
+    ]
+    return sorted(result, key=lambda item: (item["metres"], item["piste_ids"][0]))
+
+
+def _addable(piste):
+    return (
+        piste.piste_type == "downhill"
+        and piste.piste_difficulty != "freeride"
+        and piste.piste_grooming != "backcountry"
+    )
+
+
+def _removed_from(activity, lap):
+    """Ids of the ways that a correction has taken off this run."""
+    kinds = (RideCorrection.Kind.PISTE_DELETE, RideCorrection.Kind.PISTE_EDIT)
+    rows = RideCorrection.objects.filter(activity=activity, activity_version=activity.version, kind__in=kinds)
+    return {
+        before["piste"]
+        for before in rows.values_list("before", flat=True)
+        if before and before["lap_index"] == lap.lap_index
+    }
+
+
+def _check_one_piste(user, activity, lap, pistes, ridden):
+    """``NotOnePiste`` unless the ways are all of one whole piste, downhill, not freeride or backcountry.
+
+    Ways that are on the run (``ridden``), or that a correction took off it, can be put back whatever they are.
+    """
+    others = [piste for piste in pistes if not _addable(piste)]
+    if others:
+        allowed = ridden | _removed_from(activity, lap)
+        if any(piste.pk not in allowed for piste in others):
+            raise NotOnePiste
+    if len(pistes) == 1:
+        return
+    if not all(map(_labels, pistes)):
+        raise NotOnePiste
+    cutoff = history.cutoff()
+    whole = _whole_pistes({piste.pk for piste in pistes} | _ridden_gone(user.pk, cutoff), cutoff)
+    if len({whole.get(piste.pk, piste.pk) for piste in pistes}) != 1:
+        raise NotOnePiste
+
+
+def _ridden_ways(lap):
+    return set(PisteRide.objects.filter(lap=lap).values_list("piste_id", flat=True))
+
+
+def _new_ways(lap, pistes, present):
+    """The ways not in ``present``, in the order of the run."""
+    wanted = {piste.pk: piste for piste in pistes if piste.pk not in present}
+    return [wanted[pk] for pk in along(lap.geom, lap.start_position, wanted)]
+
+
+def add_piste(user, activity_id, lap_id, pistes, seen):
+    """One ride per way, one second apart from the start of the run. Ways that the run has already stay as they are."""
+    with _correction(user, activity_id, seen) as activity:
+        lap = _lap_of(lap_id, activity)
+        ridden = _ridden_ways(lap)
+        _check_one_piste(user, activity, lap, pistes, ridden)
+        new = _new_ways(lap, pistes, ridden)
+        if not new:
+            raise AlreadyInRun
+        for index, piste in enumerate(new):
+            ride = PisteRide.objects.create(lap=lap, piste=piste, timestamp=lap.start_time + timedelta(seconds=index))
+            record(activity, RideCorrection.Kind.PISTE_ADD, ride.pk, None, snapshot(ride))
+
+
+def swap_piste(user, activity_id, lap_id, piste_id, pistes, seen):
+    """Put the ways in place of the whole piste that ``piste_id`` is part of, from the time of its first ride on."""
+    with _correction(user, activity_id, seen) as activity:
+        lap = _lap_of(lap_id, activity)
+        old = piste_rides_of(lap, piste_id)
+        if not old:
+            raise Gone("ride")
+        ridden = _ridden_ways(lap)
+        _check_one_piste(user, activity, lap, pistes, ridden)
+        replaced = {ride.pk for ride in old}
+        elsewhere = set(PisteRide.objects.filter(lap=lap).exclude(pk__in=replaced).values_list("piste_id", flat=True))
+        new = _new_ways(lap, pistes, elsewhere)
+        if not new or {piste.pk for piste in new} == {ride.piste_id for ride in old}:
+            raise AlreadyInRun
+        start = old[0].timestamp
+        for index, (ride, piste) in enumerate(zip_longest(old, new)):
+            if piste is None:
+                _delete_piste_rides(activity, [ride])
+                continue
+            before = snapshot(ride) if ride else None
+            ride = ride or PisteRide(lap=lap)
+            ride.piste, ride.timestamp = piste, start + timedelta(seconds=index)
+            ride.save()
+            kind = RideCorrection.Kind.PISTE_EDIT if before else RideCorrection.Kind.PISTE_ADD
+            record(activity, kind, ride.pk, before, snapshot(ride))
 
 
 def _old_page_zone(activity):
