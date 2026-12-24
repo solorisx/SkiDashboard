@@ -70,11 +70,13 @@ function apply({ method, path, query, body }: Sent): Response {
   } else if (method === "DELETE") {
     for (const r of runs) if (r.id === Number(piste![1])) r.pistes = r.pistes.filter((p) => !p.piste_ids.includes(Number(piste![2])));
   } else {
-    const change = body as { lift_id?: number; uphill?: boolean };
+    const change = body as { lift_id?: number; uphill?: boolean; time?: string };
     for (const l of runs.flatMap((r) => r.lifts)) {
       if (l.ride_id !== rideId) continue;
       if (change.lift_id) Object.assign(l, { lift_id: change.lift_id, name: lifts.find((n) => n.id === change.lift_id)?.name ?? "Sunny Chair" });
       if (change.uphill !== undefined) l.uphill = change.uphill;
+      // The fixtures are a winter day in Zurich: one hour ahead
+      if (change.time) l.at = `2026-01-10T${String(Number(change.time.slice(0, 2)) - 1).padStart(2, "0")}:${change.time.slice(3, 5)}:${change.time.slice(6, 8) || "00"}Z`;
     }
   }
   state = { revision: revised(), runs };
@@ -400,6 +402,61 @@ test("a swap that a later read shows is told, not called gone", async () => {
   act(() => focusManager.setFocused(true));
   await saying("Piste changed: Long Run.");
   expect(document.querySelector("form")).toBeNull();
+});
+
+test("an arrived try, then another time: Undo takes back to what was there before the first", async () => {
+  show();
+  await loaded();
+  press(CHANGE);
+  fireEvent.change(time(), { target: { value: "09:08" } });
+  loseAnswers(false);
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(alert()).toBe(t("fix.offline")));
+  connected();
+  fireEvent.change(time(), { target: { value: "09:10" } });
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(alert()).toBe(t("fix.dayChanged")));
+  press(t("fix.save"));
+  await saying("Lift changed: Sunny Chair, 09:10.");
+  press(t("fix.undo"));
+  await saying(t("fix.undone"));
+  expect(sent.at(-1)!.body).toMatchObject({ time: "09:05:42" });
+});
+
+test("a swap that never arrived isn't told as done after an edit elsewhere", async () => {
+  show();
+  await loaded();
+  press(CHANGE_PISTE);
+  press(t("fix.changePiste"));
+  await choosePiste();
+  write = () => {
+    state = { revision: "1-5", runs: state.runs };
+    return Promise.reject(new TypeError("offline"));
+  };
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(alert()).toBe(t("fix.offline")));
+  await settled();
+  expect(said()).toBe("");
+  expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+});
+
+test("a piste added by a try that a later read shows: the next save says so, with Undo", async () => {
+  show();
+  await loaded();
+  press(ADD_PISTE);
+  await choosePiste();
+  loseAnswers(false);
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(alert()).toBe(t("fix.offline")));
+  connected();
+  act(() => focusManager.setFocused(false));
+  act(() => focusManager.setFocused(true));
+  await vi.waitFor(() => expect(pistesShown()).toContain("Long Run"));
+  press(t("fix.save"));
+  await saying("Piste added: Long Run.");
+  press(t("fix.undo"));
+  await saying(t("fix.undone"));
+  expect(sent.at(-1)).toMatchObject({ method: "DELETE", path: "/api/v1/days/7/runs/100/pistes/8" });
 });
 
 test("the second tap of a double tap does nothing inside the form that it lands on", async () => {

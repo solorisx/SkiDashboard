@@ -15,12 +15,12 @@ from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.core.cache.backends.db import DatabaseCache
 from django.db import OperationalError, connection, transaction
-from django.db.models import Q
 
 from osm import history
 from osm.models import Piste
-from osm.nearby import along, expired_before, pistes_near
+from osm.nearby import along, gone_parts, pistes_near
 
+from .activity_parser import NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE
 from .badges import assign_badges, schedule_badge_refresh
 from .corrections import record, snapshot
 from .days import _counted_q, _day_piste_rides, _label_keys, _text, _whole_pistes
@@ -113,7 +113,8 @@ def nearby_pistes(activity, lap):
     on_day = set()
     if cutoff:
         on_day = set(PisteRide.objects.filter(lap__activity=activity).values_list("piste_id", flat=True))
-    found = pistes_near(lap.geom, lap.start_position, day, on_day)
+    redrawn = (NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE)
+    found = pistes_near(lap.geom, lap.start_position, day, redrawn, on_day)
     counted = Piste.objects.filter(_counted_q())
     near = list(counted.filter(pk__in=list(found)))
     ids = {piste.pk for piste in near if _labels(piste)}
@@ -121,8 +122,7 @@ def nearby_pistes(activity, lap):
         # Other parts of a piste that is gone, further from the run, existed with it
         names = [piste.name for piste in near if piste.name]
         refs = [piste.ref for piste in near if piste.ref]
-        since = history.gone_q() & Q(verified_on__gte=expired_before(day))
-        ids |= set(counted.filter(since & (Q(name__in=names) | Q(ref__in=refs))).values_list("pk", flat=True))
+        ids |= set(counted.filter(pk__in=gone_parts(names, refs, day, redrawn)).values_list("pk", flat=True))
     whole = _whole_pistes(ids, cutoff)
     keys = {whole.get(piste.pk, piste.pk) for piste in near}
     parts = {part for part, key in whole.items() if key in keys} | {piste.pk for piste in near}

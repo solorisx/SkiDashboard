@@ -22,7 +22,7 @@ from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide,
 from activities.utils import completeness_cache
 from core.models import UserProfile
 from osm import topology
-from osm.models import Aerialway, Node, Piste, Station, Way
+from osm.models import Aerialway, Node, Piste, Station, Way, WayNode
 
 from .support import make_activity, make_lap
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste
@@ -224,6 +224,33 @@ class Reading(RideTestCase):
         self.assertEqual(found[0], {"id": near.pk, "name": None, "type": "t-bar", "metres": metres[0], "counts": True})
         self.assertEqual((found[1]["name"], found[1]["counts"]), ("Tow", False))
         self.assertTrue(9800 < metres[-1] <= 10000, metres)
+
+    def test_a_lift_drawn_again_is_offered_once(self):
+        def lift(name, seen, created):
+            way = Way.objects.create(osm_id=10**8 + Way.objects.count())
+            made = Aerialway.objects.create(way=way, aerialway="chair_lift", name=name)
+            for sequence, lon in enumerate((7.001, 7.005)):
+                node = Node.objects.create(osm_id=10**8 + Node.objects.count(), geom=Point(lon, 46.0, srid=4326))
+                WayNode.objects.create(way=way, node=node, sequence=sequence)
+                made.station_nodes.add(Station.objects.create(node=node))
+            Aerialway.objects.filter(pk=made.pk).update(verified_on=seen, created_on=created)
+            return made
+
+        def names():
+            topology.bump()
+            return [item["name"] for item in self.get(f"/runs/{self.laps[0].pk}/lifts")]
+
+        self.lift.station_nodes.clear()
+        self.other_lift.station_nodes.clear()
+        Aerialway.objects.update(verified_on=utc(1, 0))
+        old = lift("Old", utc(1, 0, month=12, year=2025), utc(1, 0, year=2024))
+        again = lift("Again", utc(1, 0), utc(10, 0, month=12, year=2025))
+
+        self.assertEqual(names(), ["Again"])
+        # Ridden on the day, it stays
+        self.lift_ride(self.laps[0], utc(14, 23, 41), old)
+        self.assertEqual(names(), ["Old", "Again"])
+        self.assertTrue(again.pk)
 
 
 class Writing(RideTestCase):
@@ -649,6 +676,37 @@ class NearbyPistes(PisteTestCase):
         with CaptureQueriesContext(connection) as queries:
             self.assertEqual(len(self.near()), 400)
         self.assertLess(len(queries), 30)
+
+    def gone(self, piste, seen):
+        type(piste).objects.filter(pk=piste.pk).update(verified_on=seen)
+
+    def test_all_ways_of_a_gone_piste(self):
+        self.gone(self.lift, utc(1, 0))
+        ways = [self.way("Old", (0, 0), (0, 0.01)), self.way("Old", (0, 0.01), (0.02, 0.01))]
+        ways.append(self.way("Old", (0.02, 0.01), (0.03, 0.01)))  # 2.9 km from the run
+        for way in ways:
+            self.gone(way, utc(1, 0, month=12, year=2025))
+        topology.bump()
+        [found] = self.near()
+        self.assertEqual(found["piste_ids"], [way.pk for way in ways])
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+
+    def test_a_piste_drawn_again_is_offered_once(self):
+        self.gone(self.lift, utc(1, 0))
+        old = self.way("Old", (0, 0), (0, 0.01))
+        self.gone(old, utc(1, 0, month=12, year=2025))
+        new = self.way("Drawn again", (0.0003, 0), (0.0003, 0.01))  # 29 m beside it
+        self.gone(new, utc(1, 0))
+        for created, names in (
+            (utc(1, 0, year=2024), ["Old", "Drawn again"]),  # both were in the map
+            (utc(10, 0, month=12, year=2025), ["Drawn again"]),
+        ):
+            Piste.objects.filter(pk=new.pk).update(created_on=created)
+            topology.bump()
+            self.assertEqual([x["name"] for x in self.near()], names, created)
+        # Ridden on the day, it stays
+        PisteRide.objects.create(lap=self.laps[0], piste=old, timestamp=utc(15, 0))
+        self.assertEqual([x["name"] for x in self.near()], ["Old", "Drawn again"])
 
     def test_a_piste_that_is_gone(self):
         seen = utc(1, 0, month=1, year=2025)  # more than 180 days before the day

@@ -772,6 +772,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await checkScreen("fix-add-piste");
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fix-add-piste-200-${test.info().project.name}-${theme}.png`, fullPage: true });
     });
   });
 }
