@@ -108,6 +108,7 @@ DAYS = {
         pause(),
         *_laps(2, lift("Alpha Gondola", board="alpha_mid"), pause(), run("Alpha Upper"), pause()),
     ],
+    "lift_with_a_drop": [pause(), *_laps(2, lift("Golf Gondola"), pause(), run("Golf Run"), pause())],
     "device_laps": [pause(), *_laps(2, lift("Alpha Gondola"), pause(), *_alpha_down(), pause())],
 }
 

@@ -29,6 +29,10 @@ POINTS = {
     "echo_top": (2500, 2700, 2150),
     "foxtrot_bottom": (6000, 500, 1400),
     "foxtrot_top": (6300, 1500, 1800),
+    "golf_bottom": (6850, 100, 1400),
+    "golf_hump": (6850, 600, 1700),
+    "golf_dip": (6850, 850, 1630),
+    "golf_top": (6850, 1500, 2000),
 }
 
 # name: (aerialway type, [point names or (x, y) towers], [station points with their OSM station value])
@@ -61,6 +65,12 @@ LIFTS = {
         ["foxtrot_bottom", "foxtrot_top"],
         [("foxtrot_bottom", "bottom"), ("foxtrot_top", "top")],
     ),
+    # Goes 70 m down on the way
+    "Golf Gondola": (
+        "gondola",
+        ["golf_bottom", "golf_hump", "golf_dip", "golf_top"],
+        [("golf_bottom", "bottom"), ("golf_top", "top")],
+    ),
 }
 
 # name: points from top to bottom
@@ -75,6 +85,7 @@ PISTES = {
     "Delta Nursery": ["delta_top", (680, 2400), "delta_bottom"],
     "Echo Run": ["echo_top", (2650, 2200), "echo_bottom"],
     "Foxtrot Run": ["foxtrot_top", (6450, 900), "foxtrot_bottom"],
+    "Golf Run": ["golf_top", (6650, 800), "golf_bottom"],
 }
 
 # name: (x0, y0, x1, y1)

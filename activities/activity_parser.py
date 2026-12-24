@@ -9,7 +9,7 @@ import traceback
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import timedelta, datetime
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Set, Tuple, Any
 import polyline
 from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
@@ -100,6 +100,16 @@ TWIN_LENGTH_SHARE = 0.05
 TWIN_BOTTOM_METERS = 100
 # A recording that starts this near to where an earlier one of the day ended goes on from it
 CONTINUED_RECORDING_METERS = 500
+
+# A lift that goes down on the way makes turning points where nobody can get off. A sample this near the line is on it
+STRETCH_LINE_METERS = 40
+# This far along the line from every station and end, and at least this much of it ridden to either side
+STRETCH_CLEAR_METERS = 100
+# A lift only goes one way: the samples may seem to go back this far
+STRETCH_BACK_METERS = 30
+# The lines near a track are looked up by the cells that it passes, with a radius that covers a cell
+STRETCH_CELL_DEGREES = 0.01
+STRETCH_CELL_RADIUS = 0.0072
 
 # How well lifts fit a climb with recording gaps: the mean distance of the track's samples to the nearest of their lines.
 # Nearer an end of the climb the skier may be walking to or from a lift; with fewer samples left the fit is unknown
@@ -438,6 +448,47 @@ def _far_ends(aerialways: QuerySet) -> Dict[int, Station]:
         tag = {"bottom": "top", "top": "bottom"}.get(station.station, "")
         far_ends[lift.id] = Station(id=-lift.id, node=Node(geom=end), station=tag)
     return far_ends
+
+
+def _stretch_around(
+    at: int, direction: int, positions: np.ndarray, on_line: np.ndarray, gaps: Set[int]
+) -> Optional[Tuple[float, int, int]]:
+    """
+    The samples around ``at`` that stay on a line and move along it one way, as (metres, first, last).
+
+    ``positions`` are the samples' metres along the line, ``direction`` 1 or -1 the way they move along it, and
+    ``gaps`` the samples before a recording gap, which ends the stretch. None without enough line to either side.
+    """
+    along = direction * positions
+    ends = []
+    for step in (1, -1):
+        extreme = at
+        index = at + step
+        while 0 <= index < len(along) and on_line[index] and min(index, index - step) not in gaps:
+            if step * (along[index] - along[extreme]) < -STRETCH_BACK_METERS:
+                break
+            if step * (along[index] - along[extreme]) > 0:
+                extreme = index  # where the samples first got this far: waiting at a station is not part of the ride
+            index += step
+        ends.append(extreme)
+    last, first = ends
+    if min(along[last] - along[at], along[at] - along[first]) < STRETCH_CLEAR_METERS:
+        return None
+    return float(along[last] - along[first]), first, last
+
+
+def _without_stretches(first: int, last: int, stretches: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """What remains of the samples ``first`` to ``last`` without the ``stretches``, which are sorted and apart."""
+    pieces = []
+    for start, end in stretches:
+        if end <= first or start >= last:
+            continue
+        if start > first:
+            pieces.append((first, start))
+        first = end
+    if first < last:
+        pieces.append((first, last))
+    return pieces
 
 
 def _pick_lift(
@@ -1240,6 +1291,7 @@ class ActivityParser:
             if direction == "peak" and altitude[index] - altitude[-1] >= prominence:
                 turning_points.append((len(altitude) - 1, "valley"))
 
+        stretches = self._lift_stretches(activity_streams, [index for index, _ in turning_points])
         speed_stream = activity_streams.get("velocity_smooth")
         heart_rate_stream = activity_streams.get("heartrate")
         logger.debug(f"Number of turning points: {len(turning_points)}")
@@ -1255,9 +1307,10 @@ class ActivityParser:
                     else len(activity_streams["altitude"].data) - 1
                 )
                 parts = _recorded_parts(activity_streams, index, next, self.config.RECORDING_GAP_SECONDS)
-                for first, last in parts:
-                    # Beside a gap the skier may be anywhere, or standing at the summit: only a descent is a run
-                    if len(parts) > 1 and (last == first or altitude[first] - altitude[last] < prominence):
+                pieces = [piece for part in parts for piece in _without_stretches(*part, stretches)]
+                for first, last in pieces:
+                    # Beside a gap or a lift the skier may be anywhere, or standing: only a descent is a run
+                    if pieces != [(index, next)] and (last == first or altitude[first] - altitude[last] < prominence):
                         continue
                     seconds = activity_streams["time"].data[last] - activity_streams["time"].data[first]
                     speeds = _lap_values(speed_stream, first, last)
@@ -1299,6 +1352,94 @@ class ActivityParser:
             lap_instance.save()
 
         self.profiler.end_operation("split_activity")
+
+    def _lift_stretches(self, activity_streams: Dict[str, Any], turning_points: List[int]) -> List[Tuple[int, int]]:
+        """
+        The first and last samples of the rides on lifts over turning points in their middle, sorted and apart.
+
+        Such a turning point is none: you can't get off there. Recognised by the samples moving up the lift's line, while
+        a run below it goes back along the line. A ride down by lift is not looked for.
+        """
+        latlng = activity_streams["latlng"].data
+        turning_points = [index for index in turning_points if 0 < index < len(latlng) - 1]
+        if not turning_points:
+            return []
+        lines = self._lift_lines_near(latlng)
+        if not lines:
+            return []
+
+        srid = utm_srid(Point(latlng[0][1], latlng[0][0], srid=4326))
+        samples = shapely.points(np.array(_project(MultiPoint([Point(lon, lat) for lat, lon in latlng]), srid).coords))
+        times = activity_streams["time"].data
+        gaps = {i for i in range(len(times) - 1) if times[i + 1] - times[i] > self.config.RECORDING_GAP_SECONDS}
+
+        projected = []
+        for points, stations in lines:
+            line = shapely.LineString(_project(LineString([point.coords for point in points]), srid).coords)
+            marks, uphill = [0.0, line.length], set()
+            for point, tag in stations:
+                marks.append(line.project(shapely.Point(_project(point.clone(), srid).coords)))
+                if tag in ("bottom", "top"):
+                    uphill.add(1 if (marks[-1] < line.length / 2) == (tag == "bottom") else -1)
+            # Without stations that tell, either way along the line
+            projected.append((line, np.array(marks), tuple(uphill) if len(uphill) == 1 else (1, -1)))
+        tree = shapely.STRtree([line for line, _, _ in projected])
+
+        found = []
+        measured = {}
+        for at in turning_points:
+            best = None
+            for number in tree.query(samples[at], predicate="dwithin", distance=STRETCH_LINE_METERS):
+                line, marks, directions = projected[number]
+                if number not in measured:
+                    measured[number] = (
+                        shapely.line_locate_point(line, samples),
+                        shapely.distance(line, samples) <= STRETCH_LINE_METERS,
+                    )
+                positions, on_line = measured[number]
+                if np.min(np.abs(marks - positions[at])) < STRETCH_CLEAR_METERS:
+                    continue
+                for direction in directions:
+                    stretch = _stretch_around(at, direction, positions, on_line, gaps)
+                    if stretch and (best is None or stretch[0] > best[0]):
+                        best = stretch
+            if best:
+                found.append(best[1:])
+
+        stretches = []
+        for first, last in sorted(found):
+            if stretches and first <= stretches[-1][1]:
+                stretches[-1] = stretches[-1][0], max(last, stretches[-1][1])
+            else:
+                stretches.append((first, last))
+        return stretches
+
+    def _lift_lines_near(self, latlng: List[List[float]]) -> List[Tuple[List[Point], List[Tuple[Point, str]]]]:
+        """
+        The (line, stations with their tags) of the day's lifts with a line node in or around the cells that a track passes.
+
+        In 3 queries. Positions are lon/lat points.
+        """
+        size = STRETCH_CELL_DEGREES
+        cells = {(math.floor(lon / size), math.floor(lat / size)) for lat, lon in latlng}
+        centres = MultiPoint([Point((x + 0.5) * size, (y + 0.5) * size) for x, y in cells], srid=4326)
+        ways = dict(
+            self._ridable_lifts()
+            .filter(way__waynode__node__geom__dwithin=(centres, STRETCH_CELL_RADIUS))
+            .values_list("pk", "way_id")
+            .distinct()
+        )
+        if not ways:
+            return []
+        lines = defaultdict(list)
+        way_nodes = WayNode.objects.filter(way_id__in=ways.values()).order_by("way_id", "sequence", "id")
+        for way_id, geom in way_nodes.values_list("way_id", "node__geom"):
+            lines[way_id].append(geom)
+        stations = defaultdict(list)
+        links = Aerialway.station_nodes.through.objects.filter(aerialway_id__in=ways)
+        for lift_id, geom, tag in links.values_list("aerialway_id", "station__node__geom", "station__station"):
+            stations[lift_id].append((geom, tag))
+        return [(lines[way_id], stations[lift_id]) for lift_id, way_id in ways.items() if len(lines[way_id]) > 1]
 
     def assign_cost(self, activity: Activity) -> None:
         """Assign cost to an activity based on ski area pricing."""

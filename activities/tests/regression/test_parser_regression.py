@@ -37,6 +37,7 @@ KNOWN = {
     "beside_lift_piste": [_NEIGHBOUR],
     "mid_station": [],
     "device_laps": [],
+    "lift_with_a_drop": [],
 }
 
 
@@ -179,6 +180,9 @@ class ParserRegressionTests(TestCase):
 
     def test_mid_station(self):
         self.run_day("mid_station")
+
+    def test_lift_with_a_drop(self):
+        self.run_day("lift_with_a_drop")
 
     def test_device_laps(self):
         self.check("device_laps", _strava_import(self.user, day("device_laps")))
