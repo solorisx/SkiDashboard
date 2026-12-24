@@ -153,6 +153,16 @@ class NodeFallbackTests(FallbackTestCase):
                 self.assertEqual(names(found), ["first", "second"])
             Aerialway.objects.all().delete()
 
+    def test_the_search_along_the_lines_is_one_indexed_query(self):
+        self.bare_lift("bare", BOTTOM, TOP)
+
+        with CaptureQueriesContext(connection) as context:
+            lift = self.parser._find_aerialway_fallback(point(BOTTOM), point(TOP), [], [])
+
+        self.assertEqual(lift.name, "bare")
+        [query] = context.captured_queries
+        self.assertIn("ST_DWithin", query["sql"])
+
     def test_excluded_types_are_left_out(self):
         self.bare_lift("goods", (0, 0), (0, 1000), kind="goods")
 

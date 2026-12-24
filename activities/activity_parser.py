@@ -684,6 +684,9 @@ class ActivityParser:
             aerialways = aerialways.filter(way__ski_areas__isnull=False)
 
         if use_nodes:
+            # Only lifts with a line node around the point, found by the spatial index: the distance is costly for all
+            near = Node.objects.filter(geom__dwithin=(point, _dwithin_deg(point, max_distance)))
+            aerialways = aerialways.filter(way_id__in=WayNode.objects.filter(node__in=near).values("way_id"))
             aerialways = self._with_node_distance(aerialways, point)
         else:
             # Filtered before annotating, so that both use the same join
@@ -693,12 +696,8 @@ class ActivityParser:
 
         closest_aerialways = aerialways.filter(distance__lte=max_distance).order_by("distance", "id")
 
-        duration = self.profiler.end_operation("get_closest_aerialways")
-        if closest_aerialways:
-            logger.debug(f"Found closest aerialways: {closest_aerialways} (took {duration:.4f} seconds)")
-        else:
-            logger.debug(f"No closest aerialway found (took {duration:.4f} seconds)")
-
+        # Not read here: the caller reads it, and only once
+        self.profiler.end_operation("get_closest_aerialways")
         return closest_aerialways
 
     @staticmethod
