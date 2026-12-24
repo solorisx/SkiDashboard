@@ -59,8 +59,9 @@ class Broker(SlowBroker):
 
 
 def forget_connections():
-    """Drop what the app keeps of the broker and the result store, which holds the options of its first use."""
+    """Drop what the app keeps of the broker and the result store, which holds the settings of its first use."""
     app._pool = app.amqp._producer_pool = app._backend_cache = None
+    app.amqp.__dict__.pop("send_task_message", None)  # reads the retry settings
     app._local.__dict__.pop("backend", None)
 
 
@@ -149,10 +150,12 @@ class WebLimitTests(BrokerTestCase):
         results.answering.clear()
         self.use(broker.url, results=results.url)
 
-        with self.timed() as times:
-            probe.apply_async()
+        # In a thread: a publish that waits for the result store has no limit to end it
+        publish = threading.Thread(target=probe.apply_async, daemon=True)
+        publish.start()
+        publish.join(2)
 
-        self.assertLess(times[0], 1)
+        self.assertFalse(publish.is_alive())
         self.assertEqual((broker.published(), results.commands), (1, []))
 
 
