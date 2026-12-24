@@ -137,6 +137,17 @@ class Badges(GoneBadgeTestCase):
         self.assertLessEqual(before - {"DAILY_COMPLETENESS_50"}, self.held())
         self.assertIn("DAILY_COMPLETENESS_75", self.of(activity))
 
+    def test_the_variety_badge_follows_a_correction(self):
+        lifts = self.lifts(5)
+        activity = self.day(at(2026, 1, 10), lifts)
+        import_without(lifts[0])
+        self.assign(activity)
+        self.assertIn("LIFT_VARIETY_5", self.of(activity))
+
+        ride_edits.delete_lift_ride(self.user, activity.pk, LiftRide.objects.get(aerialway=lifts[0]).pk)
+
+        self.assertNotIn("LIFT_VARIETY_5", self.of(activity))
+
     def test_the_badge_total(self):
         lifts = self.lifts(10)
         activity = self.day(at(2026, 1, 10), lifts[:5])
