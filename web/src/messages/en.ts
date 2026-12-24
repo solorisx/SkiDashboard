@@ -47,6 +47,7 @@ export const en = {
   "areas.countPass.other": "{count} areas on {pass}, all time",
   "areas.countPassSeason.one": "{count} area on {pass} this season",
   "areas.countPassSeason.other": "{count} areas on {pass} this season",
+  "search.failed": "The search can't be shown.",
   "search.label": "Find a ski area",
   "search.clear": "Clear the search",
   "search.none": "No covered area with this name",

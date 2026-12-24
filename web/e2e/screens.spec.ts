@@ -1408,6 +1408,54 @@ test.describe("navigation", () => {
     expect(wrong).toEqual([]);
   });
 
+  test("a search that fails to load says so in the field's room, and its retry never leaves the app", async ({ page, checkScreen }) => {
+    const chunk = "**/static/app/assets/AreaSearch-*.js";
+    const gate1 = gate();
+    await page.route(chunk, async (route) => {
+      await gate1.held;
+      await route.abort();
+    });
+    await page.goto("/app/areas");
+    const row = page.locator("main li a").first();
+    await expect(row).toBeVisible();
+    await expect(page.locator("main [data-totals]")).toBeVisible();
+    const loading = await box(page, "main li a");
+    gate1.release();
+    const alert = page.getByRole("alert").filter({ hasText: "The search can't be shown." });
+    await expect(alert).toBeVisible();
+    expect(await box(page, "main li a")).toEqual(loading);
+    const retry = alert.getByRole("button", { name: "Try again" });
+    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await checkScreen("search-not-loaded");
+    // As offline: a reload now would end on the browser's own page
+    await page.route("**/api/v1/me", (route) => route.abort("internetdisconnected"));
+    let loads = 0;
+    page.on("load", () => loads++);
+    const answered = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/me"));
+    await retry.tap();
+    await answered;
+    await expect(alert).toBeVisible();
+    await expect(row).toBeVisible();
+    expect(loads).toBe(0);
+    await page.unroute("**/api/v1/me");
+    await page.unroute(chunk);
+    await retry.tap();
+    await expect(page.getByRole("searchbox", { name: "Find a ski area" })).toBeVisible();
+    expect(await box(page, "main li a")).toEqual(loading);
+  });
+
+  test("with a text in the address, a slow load of the search says so", async ({ page }) => {
+    const slow = gate();
+    await page.route("**/static/app/assets/AreaSearch-*.js", async (route) => {
+      await slow.held;
+      await route.fallback();
+    });
+    await page.goto("/app/areas?q=fictive");
+    await expect(page.getByRole("status").filter({ hasText: "Loading…" })).toBeVisible();
+    slow.release();
+    await expect(page.locator("main li a").first()).toBeVisible();
+  });
+
   test("a tap on the Areas tab ends the search", async ({ page }) => {
     await page.goto("/app/areas?q=fictive");
     await expect(page.locator("main li a").first()).toBeVisible();
