@@ -27,7 +27,7 @@ from osm.models import (
     WayNode,
 )
 from osm.geodesy import line_length_m, metric_buffer, utm_srid
-from osm import topology
+from osm import history, topology
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from django.contrib.auth.models import User
@@ -67,6 +67,11 @@ logger = logging.getLogger("core")
 
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
 LIFT_GRAPH_FORMAT = 4
+
+# A gone piste is not counted beside living ones of its type ridden on the same lap, if this share of it lies this
+# near to them: then it is the same run, drawn again
+REDRAWN_PISTE_METERS = 15
+REDRAWN_PISTE_SHARE = 0.6
 
 # A run follows a piste way if its points near the way span more than this share of the way's length
 PISTE_FOLLOW_MIN_SPAN = 0.5
@@ -296,11 +301,6 @@ def activities_without_lap_geometry() -> QuerySet:
     return Activity.objects.filter(Exists(laps), ~Exists(laps.filter(geom__isnull=False)))
 
 
-def _ridable_lifts() -> QuerySet:
-    """All lifts except the types that never carry skiers. User preferences do not apply to parsing."""
-    return Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
-
-
 def _dwithin_deg(point: Point, metres: float) -> float:
     """
     A radius in degrees that holds every position within ``metres`` of a lon/lat point.
@@ -310,6 +310,15 @@ def _dwithin_deg(point: Point, metres: float) -> float:
     # A degree of longitude is shortest at the circle's latitude farthest from the equator
     far_latitude = min(abs(point.y) + metres / 111_000, 89.0)
     return 1.01 * metres / (111_000 * math.cos(math.radians(far_latitude)))
+
+
+def _track_box(latlng: List[List[float]], metres: float) -> Tuple[float, float, float, float]:
+    """(west, south, east, north) of a (lat, lon) track, widened by ``metres`` on every side."""
+    south, north = min(lat for lat, _ in latlng), max(lat for lat, _ in latlng)
+    west, east = min(lon for _, lon in latlng), max(lon for _, lon in latlng)
+    lat_margin = metres / 111_000
+    lon_margin = lat_margin / math.cos(math.radians(min(max(abs(south), abs(north)) + lat_margin, 89.0)))
+    return west - lon_margin, south - lat_margin, east + lon_margin, north + lat_margin
 
 
 def _project(geom, srid: int):
@@ -443,6 +452,48 @@ class ActivityParser:
         self._cached_ski_areas: Dict[str, SkiArea] = {}
         self._cached_stations: Dict[str, List[Station]] = {}
         self._cached_graphs: Dict[str, Dict[str, Any]] = {}
+        # What the map held on the day that is being parsed, see _set_history
+        self._absent_lifts: frozenset = frozenset()
+        self._gone_limit: Optional[datetime] = None
+        self._gone_pistes_expired_before: Optional[datetime] = None
+
+    def _set_history(self, activity: Activity, activity_streams: Dict[str, Any]) -> None:
+        """Leave out the lifts and pistes that did not exist on the activity's day."""
+        limit = history.cutoff()
+        absent, expired = frozenset(), None
+        if limit is not None:
+            day = local_date(activity)
+            box = _track_box(activity_streams["latlng"].data, self.config.GRAPH_MAX_AREA)
+            absent = history.absent_lifts(day, box, limit)
+            expired = min(limit, history.expired_before(day))
+        self._use_history(absent, limit, expired)
+
+    def _use_history(
+        self, absent: frozenset = frozenset(), limit: Optional[datetime] = None, expired: Optional[datetime] = None
+    ) -> None:
+        """Without arguments: all lifts and pistes."""
+        if absent != self._absent_lifts:
+            self._cached_stations.clear()
+            self._cached_graphs.clear()
+        self._absent_lifts, self._gone_limit, self._gone_pistes_expired_before = absent, limit, expired
+
+    def _ridable_lifts(self) -> QuerySet:
+        """
+        All lifts of the day except the types that never carry skiers. User preferences do not apply to parsing.
+        """
+        lifts = Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
+        return lifts.exclude(pk__in=self._absent_lifts) if self._absent_lifts else lifts
+
+    def _stations(self) -> QuerySet:
+        """All stations except those that only have lifts which did not exist on the day."""
+        stations = Station.objects.all()
+        if not self._absent_lifts:
+            return stations
+        links = Aerialway.station_nodes.through.objects.filter(station=OuterRef("pk"))
+        return stations.exclude(
+            Exists(links.filter(aerialway__in=self._absent_lifts))
+            & ~Exists(links.exclude(aerialway__in=self._absent_lifts))
+        )
 
     def _make_timezone_aware(self, dt: datetime, tz_string: Optional[str]) -> datetime:
         """Convert naive datetime to timezone-aware using Strava timezone string."""
@@ -484,7 +535,7 @@ class ActivityParser:
 
         # replace Parsennhüttenbahn with Totalp - next to each other
         if aerialway.way and aerialway.way.osm_id == 29258980:
-            replacement = Aerialway.objects.filter(way__osm_id=20011874).first()
+            replacement = Aerialway.objects.filter(way__osm_id=20011874).exclude(pk__in=self._absent_lifts).first()
             if replacement:
                 return replacement
             logger.warning("The replacement for a lift is not imported, keeping the lift")
@@ -546,7 +597,7 @@ class ActivityParser:
         self.profiler.start_operation("get_closest_aerialways")
         point.srid = 4326
 
-        aerialways = _ridable_lifts()
+        aerialways = self._ridable_lifts()
 
         if in_ski_area:
             aerialways = aerialways.filter(way__ski_areas__isnull=False)
@@ -594,7 +645,7 @@ class ActivityParser:
             self.profiler.end_operation("get_closest_stations")
             return list(self._cached_stations[cache_key])
 
-        stations = Station.objects.all()
+        stations = self._stations()
 
         if bottom_only and top_only:
             raise ValueError("Cannot filter for bottom and top stations at the same time")
@@ -658,7 +709,7 @@ class ActivityParser:
         logger.debug(f"Lift End stations: {end_stations}")
 
         # Get aerialways that have a start station
-        aerialways_with_start = _ridable_lifts().filter(station_nodes__in=start_stations).distinct()
+        aerialways_with_start = self._ridable_lifts().filter(station_nodes__in=start_stations).distinct()
 
         # Get aerialways that have an end station
         end_station_ids = [station.id for station in end_stations]
@@ -788,6 +839,10 @@ class ActivityParser:
 
         # Read once: a graph built while an import finishes is stored under the old version
         version = f"{LIFT_GRAPH_FORMAT}.{topology.version()}"
+        if self._absent_lifts:
+            # Days without the same lifts share their graphs
+            ids = ",".join(map(str, sorted(self._absent_lifts)))
+            version += f".{hashlib.md5(ids.encode()).hexdigest()}"
 
         # Try to find cached graph for nearby points
         cached_result = self._find_nearby_cached_graph(
@@ -815,7 +870,8 @@ class ActivityParser:
         logger.info(f"Filtering stations within {max_area}m of start position")
         # Loaded once, in id order: whether a station gets walking connections depends on those added before
         nearby_stations = list(
-            Station.objects.select_related("node")
+            self._stations()
+            .select_related("node")
             .filter(node__geom__dwithin=(start, _dwithin_deg(start, max_area)))
             .annotate(distance=Distance("node__geom", start))
             .filter(distance__lte=max_area)
@@ -825,7 +881,7 @@ class ActivityParser:
         # **Filter aerialways whose stations are within the area**
         logger.info(f"Filtering aerialways with stations within {max_area}m of start position")
         nearby_aerialways = (
-            _ridable_lifts()
+            self._ridable_lifts()
             .filter(station_nodes__in=nearby_stations)
             .distinct()
             .prefetch_related(Prefetch("station_nodes", Station.objects.select_related("node")))
@@ -1043,7 +1099,7 @@ class ActivityParser:
         # A lift with a station near one end must also have a node near the other end
         for stations, other_end in ((start_stations, end), (end_stations, start)):
             if stations and not lift:
-                aerialways = _ridable_lifts().filter(station_nodes__in=stations)
+                aerialways = self._ridable_lifts().filter(station_nodes__in=stations)
                 lift = (
                     self._with_node_distance(aerialways, other_end)
                     .filter(distance__lte=self.config.DEFAULT_MAX_DISTANCE)
@@ -1411,6 +1467,8 @@ class ActivityParser:
             if activity.manually_modified and not force:
                 return activity
 
+        # The ski area is looked up among all lifts, also if this parser has parsed another day
+        self._use_history()
         fields = self._activity_fields_from_track(user, track, streams, activity)
         if created:
             local_start = fields["start_time"].astimezone(self._resolve_timezone(fields["timezone"]) or pytz.UTC)
@@ -1430,6 +1488,7 @@ class ActivityParser:
             activity.save()
         ensure_source(activity, track.provider, track.external_id, canonical=True)
         self.activity = activity
+        self._set_history(activity, streams)
 
         self.split_activity(activity, streams)
         self._process_lift_rides(activity, streams)
@@ -1507,6 +1566,7 @@ class ActivityParser:
         lat, lon = activity_streams["latlng"].data[0]
         start_point = Point(lon, lat)
 
+        self._use_history()
         ski_area = self._find_ski_area(start_point, activity_id)
 
         # Create activity data structure
@@ -1549,6 +1609,7 @@ class ActivityParser:
         )
         ensure_source(activity_instance, "strava", str(activity_id), canonical=True)
         self.activity = activity_instance
+        self._set_history(activity_instance, activity_streams)
         logger.info(f'{"Created" if created else "Updated"} Activity: {activity_instance.id}')
         logger.debug("Saved activity times:")
         logger.debug(f"  start_time: {activity_instance.start_time}, tzinfo: {activity_instance.start_time.tzinfo}")
@@ -1729,7 +1790,7 @@ class ActivityParser:
         if not stations:
             return []
         lifts = (
-            _ridable_lifts()
+            self._ridable_lifts()
             .filter(station_nodes__in=list(stations))
             .distinct()
             .select_related("way")
@@ -2090,6 +2151,8 @@ class ActivityParser:
                 .exclude(piste_grooming="backcountry")
                 .select_related("way")
             )
+            if self._gone_pistes_expired_before:
+                intersecting_pistes = intersecting_pistes.exclude(verified_on__lt=self._gone_pistes_expired_before)
 
             logger.debug(f"Lap {lap.lap_index}: Found {intersecting_pistes.count()} intersecting pistes")
 
@@ -2110,6 +2173,8 @@ class ActivityParser:
                         f"Lap {lap.lap_index} - Piste '{piste_name}' qualified with {coverage_pct:.1f}% coverage"
                     )
 
+            lap_ridden_pistes = self._without_redrawn_pistes(lap_ridden_pistes, srid)
+
             # Create PisteRides for this lap, in the order they were ridden
             piste_rides_to_create += self._timed_piste_rides(lap, lap_ridden_pistes, activity_streams)
 
@@ -2125,6 +2190,38 @@ class ActivityParser:
             logger.info(f"No pistes met 80% threshold for activity {activity_instance.id}")
 
         self.profiler.end_operation("process_piste_rides")
+
+    def _without_redrawn_pistes(self, pistes: List[Piste], srid: int) -> List[Piste]:
+        """
+        The pistes of one lap without the gone ones that the living ones among them have taken the place of.
+
+        Args:
+            pistes: The pistes ridden on the lap
+            srid: A metric projection
+        """
+        limit = self._gone_limit
+        if limit is None:
+            return pistes
+        gone = {piste.pk for piste in pistes if piste.verified_on and piste.verified_on < limit}
+        if not gone:
+            return pistes
+
+        def line(piste):
+            return shapely.LineString(piste.geom.transform(srid, clone=True).coords)
+
+        near_living = {}  # piste_type -> the area near the living ones of that type
+        for piste_type in {piste.piste_type for piste in pistes if piste.pk in gone}:
+            living = [line(p) for p in pistes if p.pk not in gone and p.piste_type == piste_type]
+            if living:
+                near_living[piste_type] = shapely.union_all(shapely.buffer(living, REDRAWN_PISTE_METERS))
+
+        def redrawn(piste):
+            if piste.pk not in gone or piste.piste_type not in near_living:
+                return False
+            old = line(piste)
+            return old.intersection(near_living[piste.piste_type]).length >= REDRAWN_PISTE_SHARE * old.length
+
+        return [piste for piste in pistes if not redrawn(piste)]
 
     def _timed_piste_rides(self, lap: Lap, pistes: List[Piste], activity_streams=None) -> List[PisteRide]:
         """Unsaved PisteRides for a lap, sorted by timestamp. See _process_piste_rides for the timestamps."""
