@@ -1,68 +1,46 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Welcome to Slopelog</title>
+    <title>Your Slopelog account is ready</title>
 </head>
-<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+<body style="margin: 0; padding: 0; background-color: #ffffff; color: #0f172a; font-family: Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.55;">
+    <div style="max-width: 560px; margin: 0 auto; padding: 24px 20px; background-color: #ffffff; overflow-wrap: break-word;">
 
-    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; border-radius: 10px 10px 0 0; text-align: center;">
-        <h1 style="margin: 0; font-size: 28px;">Welcome to Slopelog! 🎿</h1>
-    </div>
+        <p style="margin: 0 0 24px; padding-bottom: 16px; border-bottom: 2px solid #f1f5f9; font-size: 22px; font-weight: bold; color: #0f172a;">Slopelog</p>
 
-    <div style="background: #ffffff; padding: 30px; border: 1px solid #e0e0e0; border-top: none; border-radius: 0 0 10px 10px;">
+        <p style="margin: 0 0 8px;">Hi {% if user.first_name %}<strong>{{ user.first_name }}</strong>{% elif user.username and "@" not in user.username %}<strong>{{ user.username }}</strong>{% else %}there{% endif %}!</p>
+        <p style="margin: 0 0 24px;">Your account is ready. One ski day is enough to see what Slopelog does with it.</p>
 
-        <p style="font-size: 16px; margin-bottom: 20px;">
-            Hi {% if user.first_name %}<strong>{{ user.first_name }}</strong>{% elif user.username and "@" not in user.username %}<strong>{{ user.username }}</strong>{% else %}there{% endif %}!
-        </p>
-
-        <p style="font-size: 16px; margin-bottom: 20px;">
-            Your email has been verified and your account is now fully active. You're all set to start tracking your skiing adventures!
-        </p>
-
-        <div style="background: #f8f9fa; padding: 20px; border-radius: 8px; margin: 25px 0;">
-            <h2 style="color: #667eea; font-size: 20px; margin-top: 0;">Here's what you can do:</h2>
-            <ul style="padding-left: 20px; margin: 10px 0;">
-                <li style="margin-bottom: 10px;">Connect your Strava account to automatically import your ski activities</li>
-                <li style="margin-bottom: 10px;">Track your lift rides and vertical meters</li>
-                <li style="margin-bottom: 10px;">Analyze your performance across different ski resorts</li>
-                <li style="margin-bottom: 10px;">See your season statistics and progress</li>
-            </ul>
-        </div>
-
-        <div style="text-align: center; margin: 30px 0;">
-            <a href="http{% if request.is_secure %}s{% endif %}://{{ current_site.domain }}/"
-               style="display: inline-block; background: #667eea; color: white; padding: 15px 40px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 16px;">
-                Go to Dashboard
-            </a>
-        </div>
-
-        <div style="background: #f0f4ff; border-left: 4px solid #667eea; padding: 15px 20px; margin: 30px 0; border-radius: 4px;">
-            <p style="font-size: 14px; color: #333; margin: 0 0 10px 0;">
-                <strong>💡 Pro Tip:</strong> Visit your
-                <a href="http{% if request.is_secure %}s{% endif %}://{{ current_site.domain }}/accounts/profile/"
-                   style="color: #667eea; text-decoration: none; font-weight: bold;">
-                    user profile
-                </a>
-                to set up your preferences, connect your Strava account, opt in for email notifications, and more.
+        <div style="background-color: #f1f5f9; border-radius: 12px; padding: 20px; margin: 0 0 28px;">
+            <h2 style="margin: 0 0 12px; font-size: 18px; line-height: 1.3; color: #0f172a;">Get your first day in</h2>
+            <p style="margin: 0 0 14px; color: #334155;">Upload a recording: a GPX or FIT file from your watch or app.</p>
+            <p style="margin: 0;">
+                <a href="http{% if request.is_secure %}s{% endif %}://{{ current_site.domain }}{% url 'activity_upload' %}" style="display: inline-block; line-height: 1.25; padding: 12px 24px; text-align: center; border-radius: 8px; background-color: #0369a1; color: #ffffff; font-weight: bold; text-decoration: none;">Import a ski day</a>
             </p>
+            <div style="margin: 20px 0 0; padding-top: 16px; border-top: 2px solid #ffffff;">
+                <p style="margin: 0 0 6px; color: #334155;">Or connect Strava, and new days arrive by themselves. Places are limited for now.</p>
+                <p style="margin: 0;">
+                    <a href="http{% if request.is_secure %}s{% endif %}://{{ current_site.domain }}{% url 'strava-connection' %}" style="color: #0369a1; font-weight: bold;">Connect Strava</a>
+                </p>
+            </div>
         </div>
 
-        <p style="font-size: 14px; color: #666; margin-top: 20px;">
-            If you have any questions or need help, feel free to reach out.
-        </p>
+        <h2 style="margin: 0 0 8px; font-size: 18px; line-height: 1.3; color: #0f172a;">Then you'll see</h2>
+        <ul style="margin: 0 0 28px; padding-left: 20px; color: #334155;">
+            <li style="margin-bottom: 4px;">the lifts and pistes you rode, by name</li>
+            <li style="margin-bottom: 4px;">what is left to ride in each area</li>
+            <li>what your season pass has saved you</li>
+        </ul>
 
-        <p style="font-size: 16px; margin-top: 30px;">
-            Happy skiing! ⛷️<br>
-            <strong>The Slopelog Team</strong>
-        </p>
+        <p style="margin: 0 0 28px;">Something wrong or missing? Write to <a href="mailto:contact@slopelog.com" style="color: #0369a1;">contact@slopelog.com</a>. A person reads it.</p>
+
+        <div style="border-top: 2px solid #f1f5f9; padding-top: 16px; font-size: 13px; color: #334155;">
+            <p style="margin: 0;"><strong>Slopelog</strong><br>{{ current_site.domain }}</p>
+            <p style="margin: 8px 0 0;">You get this mail because this address was confirmed for a Slopelog account.</p>
+        </div>
 
     </div>
-
-    <div style="text-align: center; padding: 20px; font-size: 12px; color: #999;">
-        <p>{{ current_site.domain }}</p>
-    </div>
-
 </body>
 </html>
