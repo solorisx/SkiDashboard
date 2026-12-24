@@ -437,16 +437,18 @@ test("who is signed in now is never answered from the store", async () => {
   await expect(api.GET("/api/v1/me", { fetch: live })).rejects.toThrow("Failed to fetch");
 });
 
-test("no more than the limit: the oldest go, but not who it is about", async () => {
+test("no more than the limit: the oldest go, but not who it is about, nor the lists", async () => {
+  const lists = ["/api/v1/days?page=1", "/api/v1/areas"];
+  for (const list of lists) await keep(at(list), answerOf(1, []));
   await keep(at("/api/v1/me"), answerOf(1, { id: 1 }));
   const big = "x".repeat(LIMIT / 4);
   for (const id of [1, 2, 3, 4]) {
     vi.advanceTimersByTime(1000);
     await keep(at(`/api/v1/days/${id}`), answerOf(1, big));
   }
-  expect(storedPaths()).toEqual(["/api/v1/me", "/api/v1/days/2", "/api/v1/days/3", "/api/v1/days/4"]);
+  expect(storedPaths()).toEqual([...lists, "/api/v1/me", "/api/v1/days/2", "/api/v1/days/3", "/api/v1/days/4"]);
   await keep(at("/api/v1/days/5"), answerOf(1, "x".repeat(LIMIT)));
-  expect(storedPaths()).toHaveLength(4);
+  expect(storedPaths()).toHaveLength(6);
 });
 
 test("full, refused or missing storage: works as without", async () => {

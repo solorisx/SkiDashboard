@@ -32,7 +32,7 @@ const show = (state: typeof visible) => {
   document.dispatchEvent(new Event("visibilitychange"));
 };
 /** The app starts: a new page, which knows nothing of the round before. */
-async function startApp() {
+async function startApp(before?: () => unknown) {
   stop?.();
   vi.resetModules();
   const old: (() => void)[] = [];
@@ -48,6 +48,7 @@ async function startApp() {
   const { claim: claimAgain } = await import("./wipe");
   await claimAgain(1, false);
   const { start } = await import("./ahead");
+  await before?.();
   await start(SEASON);
   asked = [];
   return settle(DELAY_MS);
@@ -159,19 +160,12 @@ test("only what is missing", async () => {
 test.each<[string, () => unknown]>([
   ["hidden", () => (visible = "hidden")],
   ["offline", () => vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)],
-  ["without an answer from the server", () => offline.set({ down: "server", oldest: {} })],
+  // `resetModules` gives the app a state of its own
+  ["without an answer from the server", async () => (await import("./state")).offline.set({ down: "server", oldest: {} })],
   ["saving data", () => Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true } })],
   ["without the app's worker", () => Reflect.deleteProperty(navigator, "serviceWorker")],
-])("nothing is asked for %s", async (name, set) => {
-  set();
-  await startApp();
-  // `resetModules` gives the app a state of its own
-  if (name.startsWith("without an")) {
-    const again = await import("./state");
-    again.offline.set({ down: "server", oldest: {} });
-    show("visible");
-    asked = [];
-  }
+])("nothing is asked for %s", async (_, set) => {
+  await startApp(set);
   await settle(DELAY_MS * 2);
   expect(asked).toEqual([]);
   Reflect.deleteProperty(navigator, "connection");
