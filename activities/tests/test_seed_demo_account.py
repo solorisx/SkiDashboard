@@ -14,7 +14,7 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
 
-from activities.management.commands.seed_demo_account import EMAIL
+from activities.management.commands.seed_demo_account import EMAIL, THEME_EMAIL
 from activities.models import Activity, LiftRide, Trip
 from activities.utils.completeness import calculate_ski_area_completeness
 from activities.utils.seasons import local_date
@@ -56,12 +56,16 @@ class SeedDemoAccountTest(TestCase):
         cache.clear()
 
     def test_account(self):
-        self.assertEqual(get_user_model().objects.count(), 1)
+        self.assertEqual(get_user_model().objects.count(), 2)
         self.assertFalse(self.user.is_staff or self.user.is_superuser)
         self.assertEqual(self.user.userprofile.timezone, "Europe/Zurich")
         self.assertTrue(self.user.emailaddress_set.get(email=EMAIL).verified)
         self.assertFalse(self.user.has_usable_password())
-        self.assertEqual(self.output.splitlines()[-1], str(self.user.pk))
+        theme = get_user_model().objects.get(email=THEME_EMAIL)
+        self.assertEqual(self.output.splitlines()[-1], f"{self.user.pk},{theme.pk}")
+        self.assertTrue(theme.userprofile.profile_confirmed)
+        self.assertTrue(theme.emailaddress_set.get(email=THEME_EMAIL).verified)
+        self.assertFalse(theme.has_usable_password() or Activity.objects.filter(user=theme).exists())
 
     def test_days_and_trips(self):
         days = sorted(local_date(a) for a in Activity.objects.filter(user=self.user))
@@ -126,6 +130,7 @@ class SeedDemoAccountTest(TestCase):
         _seed("second-Demo-pass-2")
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("second-Demo-pass-2"))
+        self.assertTrue(get_user_model().objects.get(email=THEME_EMAIL).check_password("second-Demo-pass-2"))
         after = _snapshot()
         self.assertEqual([t for t in before if before[t] != after[t]], ["auth_user"])
         password = self.user.password

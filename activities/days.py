@@ -221,15 +221,19 @@ def _piste_items(rides, pistes, ever, season):
         if _text(ride["piste__name"]) or _text(ride["piste__ref"]) or _counted(ride):
             groups[pistes[ride["piste_id"]]].append(ride)
     for parts in groups.values():
+        name = next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None)
+        ref = next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None)
+        # Without either there is nothing to tell about it: it is never new, though it counts in the totals
+        labelled = bool(name or ref)
         yield {
             "piste_ids": sorted({ride["piste_id"] for ride in parts}),
             "ride_ids": [ride["id"] for ride in parts],
-            "name": next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None),
-            "ref": next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None),
+            "name": name,
+            "ref": ref,
             "difficulty": parts[0]["piste__piste_difficulty"] or None,
             # The ride with which the whole piste was ridden is one of this item's
-            "is_new_ever": any(ride["id"] in ever for ride in parts),
-            "is_new_season": any(ride["id"] in season for ride in parts),
+            "is_new_ever": labelled and any(ride["id"] in ever for ride in parts),
+            "is_new_season": labelled and any(ride["id"] in season for ride in parts),
         }
 
 
