@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { BUT_NOTES, claim, isOther, wipe } from "./wipe";
+import { BUT_NOTES, claim, isOther, MARK, marked, wipe } from "./wipe";
 
 const PROGRAM = ["slopelog-app-0", "slopelog-shell-v3"];
 let names: Set<string>;
@@ -74,6 +74,38 @@ test("knows when another tab has changed the owner", async () => {
   expect(isOther()).toBe(true);
 });
 
+test("the mark outlasts the wiping, and counts until the next sign-in", async () => {
+  expect(marked()).toBe(false);
+  document.cookie = "csrftoken=one";
+  keep(1);
+  localStorage.setItem(MARK, "one");
+  await wipe();
+  expect(left()).toEqual([["sidebarCollapsed", MARK], [], PROGRAM]);
+  expect(marked()).toBe(true);
+  document.cookie = "csrftoken=two";
+  expect(marked()).toBe(false);
+  expect(localStorage.getItem(MARK)).toBeNull();
+});
+
+test("without the cookie no mark counts", () => {
+  document.cookie = "csrftoken=; max-age=0";
+  localStorage.setItem(MARK, "one");
+  expect(marked()).toBe(false);
+});
+
+test("an answer to somebody who has signed out here names no owner, and never comes through", async () => {
+  document.cookie = "csrftoken=one";
+  localStorage.setItem(MARK, "one");
+  const through = vi.fn<() => void>();
+  void claim(1).then(through);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(through).not.toHaveBeenCalled();
+  expect(left()).toEqual([[MARK], ["import-unsent:1"], PROGRAM]);
+  document.cookie = "csrftoken=two";
+  await claim(1);
+  expect(localStorage.getItem("slopelog-owner")).toBe("1");
+});
+
 const both = async () => [await wipe(), await claim(1)];
 
 test("never throws: no caches, caches that fail, no storage", async () => {
@@ -107,14 +139,17 @@ test("nothing is kept that isn't known here", () => {
     if (uses.length) found[file] = uses;
   }
   expect(found).toEqual({
-    // Read only: Django sets it
-    "../api/client.ts": ['return /(?:^|;\\s*)csrftoken=([^;]+)/.exec(document.cookie)?.[1] ?? "";'],
     "../app/App.tsx": ["if (left) sessionStorage.clear();"],
     "../app/worker.ts": ["localStorage.setItem(THEME, theme);", 'if (localStorage.getItem(THEME) === "dark") root.classList.add("dark");'],
     "../import/send.ts": [
       "if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));",
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",
       "sessionStorage.removeItem(`${LOST}:${user}`);",
+    ],
+    "./signOut.ts": [
+      "if (csrfToken()) localStorage.setItem(MARK, csrfToken());",
+      'headers: { "X-CSRFToken": localStorage.getItem(MARK)! },',
+      "localStorage.removeItem(MARK);",
     ],
     "./wipe.ts": expect.any(Array),
   });
