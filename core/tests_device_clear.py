@@ -281,6 +281,12 @@ class OwnerScriptRunTests(ScriptRunner):
             with self.subTest(number=number):
                 self.assertEqual(self.run_as(number, local={})[2], self.PROGRAM)
 
+    def test_that_the_install_hint_is_over_stays_and_nothing_else_of_it(self):
+        for value, left in (("over", ["slopelog-install"]), ('{"first":"Sat Jan 10 2026","shown":[]}', [])):
+            with self.subTest(value=value):
+                local = {**self.KEYS, "slopelog-install": value}
+                self.assertEqual(self.run_as(None, local=local)[0], left)
+
     def test_note_of_an_ended_session_waits_for_its_user(self):
         # The client has deleted the rest already
         for number, left in ((None, True), (1, True), (2, False)):
@@ -297,6 +303,11 @@ class SignedOutHereTests(ScriptRunner):
     def open(self, number=1, cookie="a=b; csrftoken=one", **kwargs):
         """The page, by default of the user who has left, on whose device is still something."""
         return self.run_page(number, {**self.KEYS, **self.OLD, self.MARK: "one"}, cookie=cookie, **kwargs)
+
+    def test_the_choice_about_installing_goes_too(self):
+        local = {**self.KEYS, self.MARK: "one", "slopelog-install": "over"}
+        page = self.run_page(1, local, cookie="a=b; csrftoken=one", answer=self.REDIRECT)
+        self.assertEqual(page[0], [])
 
     def test_ends_the_session_before_anything_is_shown(self):
         local, session, names, page = self.open(answer=self.REDIRECT)

@@ -2,6 +2,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import { navigation } from "../api/client";
+import { InstallEntry } from "../install/prompt";
 import { t } from "../messages";
 import { signedOut } from "../offline/wipe";
 import { Mark } from "./Mark";
@@ -87,6 +88,7 @@ export function MorePage() {
             </Link>
           </li>
         ))}
+        <InstallEntry />
         <li>
           <SignOut />
         </li>

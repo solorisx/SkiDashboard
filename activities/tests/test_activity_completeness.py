@@ -138,6 +138,23 @@ class ActivityCompletenessTests(TestCase):
 
         self.assertEqual(result["new_pistes_discovered"], 1)
 
+    def test_pistes_without_a_name_or_number_are_never_new(self):
+        activity = self._activity(0, [self.l1])
+        lap = Lap.objects.get(activity=activity)
+        for piste in (self.inside, self.outside):
+            PisteRide.objects.create(lap=lap, piste=piste, timestamp=activity.start_time)
+        both = Piste.objects.filter(pk__in=[self.inside.pk, self.outside.pk])
+
+        for name, ref, new in ((None, None, 1), ("  ", " ", 1), (None, "7", 2), ("Named", None, 2)):
+            with self.subTest(name=name, ref=ref):
+                cache.clear()
+                Piste.objects.filter(pk=self.outside.pk).update(name=name, ref=ref)
+                completeness.get_available_pistes_in_ski_area.return_value = both.all()  # a queryset keeps its rows
+                result = completeness.calculate_activity_piste_completeness(activity)
+                self.assertEqual((result["new_pistes_discovered"], result["new_distance_discovered"]), (new, 500 * new))
+                self.assertEqual(result["distance_skied_today"], 1000)
+                self.assertEqual(result["daily_completion_percentage"], 100.0)
+
     def test_piste_total_comes_from_the_current_piste_set(self):
         """After a re-import the total and the distance skied must come from the same pistes."""
         first = self._activity(0, [self.l1])
