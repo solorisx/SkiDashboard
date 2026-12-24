@@ -3400,6 +3400,26 @@ for (const theme of ["light", "dark"] as const) {
       await checkImport(page, checkScreen, "import-export-preview", info.project.name === "phone");
     });
 
+    test("import-shared-and-export", async ({ page, checkScreen }, info) => {
+      await mockExport(page);
+      await page.goto("/app/import");
+      await expect(page.getByText("GPX, FIT or a Strava export (ZIP)")).toBeVisible();
+      // As the worker leaves what another app shares (core/templates/pwa/app-sw.js)
+      await page.evaluate(async () => {
+        const { id } = await (await fetch("/api/v1/me")).json();
+        const cache = await caches.open("slopelog-share");
+        for (const name of ["morning.gpx", "afternoon.gpx"]) {
+          const headers = { "X-Name": name, "X-Owner": String(id), "X-Time": String(Date.parse("2026-03-20T11:00:00Z")) };
+          await cache.put(`/app/shared/${name}`, new Response("<gpx/>", { headers }));
+        }
+      });
+      await page.goto("/app/import?shared=1");
+      await expect(page.locator("[data-shared] li")).toHaveText(["morning.gpx", "afternoon.gpx"]);
+      await pickExport(page, 214);
+      await expect(page.getByRole("heading", { name: "214 ski days found" })).toBeVisible();
+      await checkImport(page, checkScreen, "import-shared-and-export", info.project.name === "phone");
+    });
+
     test("import-export-running", async ({ page, checkScreen }, info) => {
       const { release } = await mockExport(page, 12);
       await page.goto("/app/import");
