@@ -15,10 +15,12 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from allauth.account.views import PasswordResetView
 from django.contrib import admin
 from django.urls import include, path, re_path
 from . import views
 from .client_shell import client_manifest, client_shell, client_worker
+from .password_reset import ConfirmedFirstResetPasswordForm
 from activities.views.api import lift_ride_api, piste_ride_api
 from cost.views import SeasonPassAPI
 import os
@@ -41,6 +43,11 @@ urlpatterns = [
     # Custom Strava OAuth URLs must come BEFORE allauth.urls
     path("accounts/strava/login/", include("core.strava_urls")),
     path("accounts/logout/", views.SignOutView.as_view(), name="account_logout"),  # before allauth's
+    path(  # before allauth's
+        "accounts/password/reset/",
+        PasswordResetView.as_view(form_class=ConfirmedFirstResetPasswordForm),
+        name="account_reset_password",
+    ),
     path("accounts/", include("allauth.urls")),
     path("accounts/delete/", views.UserDeleteView.as_view(), name="account_delete"),
     path("accounts/profile/", views.profile_management, name="profile_management"),
