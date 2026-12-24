@@ -482,7 +482,9 @@ test("a short piece beside another piste is not named", async () => {
 });
 
 test("an answer of an older server hides no piste", async () => {
-  show(day({ runs: [run([], [piste("Long Run", { listed: undefined })])] }));
+  const old: Partial<Run["pistes"][number]> = piste("Long Run");
+  delete old.listed;
+  show(day({ runs: [run([], [old as Run["pistes"][number]])] }));
   await heading();
   expect(screen.getByText("Long Run")).toBeTruthy();
 });
