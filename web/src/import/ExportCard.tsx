@@ -198,6 +198,10 @@ function resultNote({ reason, queued }: Snapshot) {
   return `${processed} ${t(reason === "storage-full" ? "bulk.makeRoom" : "bulk.canLeave")}`;
 }
 
+/** Days that another try may get through: those never tried, and not a file that is too large or broken. */
+const worthAnother = ({ total, done, failures }: Snapshot) =>
+  total > done || failures.some(({ result, code }) => result === "notSent" && /^(busy|no-answer|http-5)/.test(code ?? ""));
+
 function ResultCard({ snapshot, busy }: { snapshot: Snapshot; busy: boolean }) {
   const queryClient = useQueryClient();
   const title = useRef<HTMLHeadingElement>(null);
@@ -229,7 +233,7 @@ function ResultCard({ snapshot, busy }: { snapshot: Snapshot; busy: boolean }) {
         </ul>
       )}
       <p className="pt-2 text-sm text-text-muted">{resultNote(snapshot)}</p>
-      {unsent > 0 && (state === "done" || reason === "user") && (
+      {(state === "done" || reason === "user") && worthAnother(snapshot) && (
         <button
           type="button"
           disabled={busy}

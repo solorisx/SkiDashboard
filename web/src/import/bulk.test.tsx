@@ -29,6 +29,7 @@ let knownAsked: string[][] = [];
 let requests: string[] = [];
 let answer: (name: string, number: number) => Response | Promise<Response>;
 let cancelled = 0;
+let listHeld: Promise<void> | undefined;
 let client = createQueryClient();
 let online = true;
 let hidden = false;
@@ -66,6 +67,8 @@ async function server(input: Request | string, options?: RequestInit) {
     if (response.ok) posted.push({ fields, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
     return response;
   }
+  if (!user) return error(401, "not_authenticated");
+  await listHeld;
   return Response.json({ ...imports(files), bulk: on });
 }
 
@@ -86,6 +89,7 @@ beforeEach(() => {
   knownAsked = [];
   requests = [];
   cancelled = 0;
+  listHeld = undefined;
   answer = accept;
   online = true;
   hidden = false;
@@ -398,4 +402,95 @@ test("the queue's requests are the API's, and a 401 is a redirect to it", async 
   expect(knownAsked).toEqual([["5"]]);
   user = 0;
   expect((await ask("/api/v1/imports/known", options)).status).toBe(302);
+});
+
+test("signed out while sending: after the next sign-in it says how many days weren't sent", async () => {
+  const away = vi.spyOn(navigation, "assign").mockImplementation(() => {});
+  answer = (name, number) => {
+    if (number < 3) return accept(name, number);
+    user = 0;
+    return error(401, "not_authenticated");
+  };
+  await started();
+  await until(() => expect(away).toHaveBeenCalled());
+  expect(leaving()).toBe(false);
+
+  cleanup();
+  client.clear();
+  client = createQueryClient();
+  user = 1;
+  await show();
+  await see("38 files weren't sent. Choose them again.");
+});
+
+test("an export chosen before the list is there waits for it", async () => {
+  let release!: () => void;
+  listHeld = new Promise<void>((resolve) => (release = resolve));
+  client.setQueryData(["me"], me);
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={createMemoryRouter([{ path: "*", element: <ImportPage /> }])} />
+    </QueryClientProvider>,
+  );
+  await pass();
+  pick(...loose(30));
+  await pass();
+  expect(posted).toHaveLength(0);
+  release();
+  await see("30 files to import");
+  expect(posted).toHaveLength(0);
+});
+
+test("somebody else in the app: what was chosen is gone, also for the first person", async () => {
+  await show();
+  pick(zipFile());
+  await see("40 ski days found");
+  act(() => void client.setQueryData(["me"], { ...me, id: 2 }));
+  await pass();
+  act(() => void client.setQueryData(["me"], me));
+  await pass();
+  expect(document.querySelector("[data-bulk]")).toBeNull();
+  expect(text()).not.toContain("Chosen: export.zip");
+});
+
+test("files of the export that its activities.csv doesn't list are counted", async () => {
+  await show();
+  const csv = "Activity ID,Activity Date,Activity Name,Activity Type,Filename\n1,d,n,Alpine Ski,activities/1.gpx";
+  pick(
+    zipFile(
+      zip([
+        { name: "activities.csv", content: csv },
+        { name: "activities/1.gpx", content: "<gpx/>" },
+        { name: "activities/2.gpx", content: "<gpx/>" },
+      ]),
+    ),
+  );
+  await see("1 ski day found");
+  expect(text()).toContain("Not in activities.csv, not imported: 1.");
+});
+
+test("no start while the types are counted again", async () => {
+  await show();
+  pick(zipFile());
+  await see("40 ski days found");
+  const read = NodeBlob.prototype.arrayBuffer;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  vi.spyOn(NodeBlob.prototype, "arrayBuffer").mockImplementation(async function (this: InstanceType<typeof NodeBlob>) {
+    await held;
+    return read.call(this);
+  });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Snowboard" } });
+  expect((button("Start import") as HTMLButtonElement).disabled).toBe(true);
+  release();
+  await see("43 ski days found");
+  expect((button("Start import") as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("only files that can't work are left: they aren't offered again", async () => {
+  answer = () => error(413, "too_large");
+  await started(strava({ days: 1, runs: 0, tcx: 0 }));
+  await see("Sending finished.");
+  expect(text()).toContain("Not sent: 1.");
+  expect(screen.queryByRole("button", { name: "Send the rest" })).toBeNull();
 });

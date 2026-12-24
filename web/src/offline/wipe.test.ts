@@ -166,6 +166,8 @@ test("nothing is kept that isn't known here", () => {
       "localStorage.removeItem(`${MARK}-probe`);",
     ],
     "../app/theme.ts": ['if (localStorage.getItem(MARK)) return device()?.matches ? "dark" : "light";'],
+    // `import-unsent:*`, as send.ts
+    "../import/bulk.ts": ["if (count) sessionStorage.setItem(note, String(count + Number(sessionStorage.getItem(note))));"],
     "../import/send.ts": [
       "if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));",
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",

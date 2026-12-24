@@ -303,9 +303,17 @@ export function ImportPage() {
   const choose = (files: File[], folder = false) => {
     setNotice("");
     const many = folder || files.length > MAX_FILES || files.some((file) => /\.zip$/i.test(file.name));
+    const oneByOne = () => chosen(me!.id, add(files, me!.id, queryClient));
     // While an export is sent, a choice can only be its files anew
     if (bulkOn && (running || many)) return void pick(files, folder, me!.id);
-    if (!running) chosen(me!.id, add(files, me!.id, queryClient));
+    // Whether an export can be taken is said with the list, which may still be on its way
+    if (!data && many) {
+      return void queryClient.ensureQueryData(importsQuery).then(
+        ({ bulk: on }) => (on ? void pick(files, folder, me!.id) : oneByOne()),
+        oneByOne,
+      );
+    }
+    if (!running) oneByOne();
   };
   const dropWaiting = async () => {
     if (!window.confirm(t("bulk.cancelAsk"))) return;

@@ -94,10 +94,25 @@ export function reset() {
   set(empty);
 }
 
-// Signed out, by the app or by a 401: nothing stays, and nothing holds the page back
+/** Ski days of the chosen export that the server hasn't got: while sending, or after a stop. */
+function unsentDays() {
+  const { phase, snapshot, preview } = state;
+  if (snapshot && (phase === "running" || phase === "result")) return snapshot.total - snapshot.done + snapshot.notSent;
+  return phase === "running" ? preview!.plan.ski.length : 0;
+}
+
+// Signed out, by the app or by a 401: nothing stays, and nothing holds the page back. How many days weren't sent is
+// noted where the files sent one by one are (send.ts), and said after the next sign-in
 const ended = session.ended;
 session.ended = () => {
+  const count = unsentDays();
   ended();
+  try {
+    const note = `import-unsent:${state.owner}`;
+    if (count) sessionStorage.setItem(note, String(count + Number(sessionStorage.getItem(note))));
+  } catch {
+    // Without storage nothing can be said
+  }
   reset();
 };
 
