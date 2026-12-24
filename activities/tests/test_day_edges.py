@@ -123,6 +123,55 @@ class FirstRunTests(EdgeTestCase):
         self.assertFalse(LiftRide.objects.exists())
 
 
+class TieTests(EdgeTestCase):
+    """The day starts at a top where lifts from different bottoms end; "west" is the nearer of those two."""
+
+    WEST, EAST = (-300, 0, 1500), (300, 0, 1500)
+
+    def setUp(self):
+        super().setUp()
+        self.lift("east", bottom=(300, 0), top=(30, 1000))
+        self.lift("west", bottom=(-300, 0), top=(-10, 1000))
+
+    def first_run(self, *ridden):
+        """The lifts before the first run, when the lifts from the ``ridden`` bottoms are taken after it."""
+        corners = [SUMMIT]
+        for bottom in ridden:
+            corners += [bottom, SUMMIT]
+        return self.day_of(*corners, VALLEY, AWAY)[0]
+
+    def test_none_ridden_later(self):
+        self.assertEqual(self.first_run(), [])
+
+    def test_the_one_ridden_later(self):
+        for bottom, name in ((self.EAST, "east"), (self.WEST, "west")):
+            with self.subTest(name=name):
+                self.assertEqual(self.first_run(bottom), [name])
+                Activity.objects.all().delete()
+
+    def test_the_nearer_one_if_both_are_ridden_later(self):
+        self.assertEqual(self.first_run(self.EAST, self.WEST), ["west"])
+
+    def test_a_lift_50_m_farther_does_not_win_however_often_it_is_ridden(self):
+        self.lift("far", bottom=(600, 0), top=(80, 1000))
+        far = (600, 0, 1500)
+
+        self.assertEqual(self.first_run(far, far, far), [])
+
+    def test_the_ride_is_as_if_found_at_once(self):
+        laps = self.lift_rides(track(SUMMIT, self.EAST, SUMMIT, VALLEY, AWAY))
+
+        self.assertEqual(laps[0][0], ("east", True, START))
+        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east"], ["east"]])
+
+    def test_a_twin_of_a_tied_lift_is_taken_if_it_is_the_one_ridden(self):
+        self.lift("east twin", bottom=(300, 0), top=(30, 1000), via=[(260, 500)])
+
+        laps = self.lift_rides(track(SUMMIT, self.EAST, (260, 500, 1700), SUMMIT, VALLEY, AWAY))
+
+        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east twin"], ["east twin"]])
+
+
 class EarlierRecordingTests(EdgeTestCase):
     """The day here begins at the top at 08:00 UTC."""
 

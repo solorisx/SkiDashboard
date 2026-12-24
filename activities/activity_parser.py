@@ -1575,6 +1575,7 @@ class ActivityParser:
     def _process_lift_rides(self, activity_instance: Activity, activity_streams) -> None:
         """Process and create lift ride instances for each lap, and for the way after the last one."""
         self.profiler.start_operation("process_lift_rides")
+        tied = []  # lifts that may equally have brought the skier to the first run
 
         for lap in activity_instance.laps.all():
             logger.debug(f"Processing Lap: {lap.lap_index}")
@@ -1614,7 +1615,7 @@ class ActivityParser:
                 if altitude[-1] - min(altitude) < self.config.TURNING_POINT_PROMINENCE:
                     logger.debug("The recording starts with a run")
                     # No gap before the run: the parts beside one that is no climb are matched above
-                    lift_rides = self._lift_before_first_run(activity_streams, lap)
+                    lift_rides, tied = self._lift_before_first_run(activity_streams, lap)
                     self._create_lift_rides(lap, lift_rides, activity_instance.start_time)
                     continue
                 lat, lon = activity_streams["latlng"].data[0]
@@ -1628,7 +1629,7 @@ class ActivityParser:
                 lift_start_pos, lift_end_pos, start_activity=activity_instance.start_position, ride=ride
             )
             if not lift_rides and not prev_lap and len(parts) == 1:
-                lift_rides = self._lift_before_first_run(activity_streams, lap)
+                lift_rides, tied = self._lift_before_first_run(activity_streams, lap)
                 if not lift_rides:
                     # The track may start away from the lift, at a car park for example: the lift nearest to its top
                     track = activity_streams["latlng"].data[: lap.start_index_stream + 1]
@@ -1643,6 +1644,8 @@ class ActivityParser:
         last_lap = activity_instance.laps.order_by("lap_index").last()
         if last_lap:
             self._process_lift_after_last_run(activity_instance, activity_streams, last_lap)
+        if tied:
+            self._take_lift_ridden_again(activity_instance, tied)
         self._drop_rides_of_other_recordings(activity_instance, activity_streams)
 
         self.profiler.end_operation("process_lift_rides")
@@ -1667,26 +1670,44 @@ class ActivityParser:
             lift_rides = self._lift_at_end(activity_streams, lap)
         self._create_lift_rides(lap, lift_rides or [], lap.end_time)
 
-    def _lift_before_first_run(self, activity_streams: Dict[str, Any], lap: Lap) -> List[Tuple[Aerialway, bool]]:
+    def _lift_before_first_run(
+        self, activity_streams: Dict[str, Any], lap: Lap
+    ) -> Tuple[List[Tuple[Aerialway, bool]], List[Aerialway]]:
         """
         The lift that brought the skier to the first run, where matching the ends of the way to it finds none.
 
         It ends at the start of the run. If part of the ride is recorded, it is the one along the samples. Otherwise it
-        is the only one that can be meant.
+        is the only one that can be meant. Where several can, none is returned but, second, the tied lifts, nearest
+        first: what is ridden later in the day decides.
         """
         lat, lon = activity_streams["latlng"].data[0]
         first_sample = Point(lon, lat, srid=4326)
         lifts = self._lifts_ending_near(lap.start_position, top=True)
         if not lifts:
-            return []
+            return [], []
         if _metres_between(first_sample, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
-            return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream))
+            return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream)), []
         nearest_distance, nearest, _, nearest_bottom = lifts[0]
-        for distance, _, _, bottom in lifts[1:]:
-            # Lifts that start at the same station count as one
-            if distance < nearest_distance + EDGE_LIFT_METERS and bottom != nearest_bottom:
-                return []
-        return [(nearest, True)]
+        close = [entry for entry in lifts if entry[0] < nearest_distance + EDGE_LIFT_METERS]
+        # Lifts that start at the same station count as one
+        if all(bottom == nearest_bottom for _, _, _, bottom in close):
+            return [(nearest, True)], []
+        return [], [lift for _, lift, _, _ in close]
+
+    def _take_lift_ridden_again(self, activity_instance: Activity, tied: List[Aerialway]) -> None:
+        """
+        Of the tied lifts for the first run, take the nearest one that is ridden in a later lap of the recording.
+
+        It replaces what else was found for the start of the recording. Without one, nothing changes.
+        """
+        later = LiftRide.objects.filter(lap__activity=activity_instance, lap__lap_index__gt=1)
+        ridden = set(later.values_list("aerialway_id", flat=True))
+        lift = next((lift for lift in tied if self.apply_exceptions(lift).pk in ridden), None)
+        if lift is None:
+            return
+        lap = activity_instance.laps.order_by("lap_index").first()
+        LiftRide.objects.filter(lap=lap, timestamp=activity_instance.start_time).delete()
+        self._create_lift_rides(lap, [(lift, True)], activity_instance.start_time)
 
     def _lift_at_end(self, activity_streams: Dict[str, Any], lap: Lap) -> List[Tuple[Aerialway, bool]]:
         """The lift that starts at the end of the last run and that the samples after it follow, if any."""
