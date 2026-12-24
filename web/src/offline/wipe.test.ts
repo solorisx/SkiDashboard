@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { BUT_NOTES, claim, isOther, MARK, marked, wipe } from "./wipe";
+import { BUT_NOTES, cacheOf, claim, holder, isAnother, isOther, MARK, marked, wipe } from "./wipe";
 
 const PROGRAM = ["slopelog-app-0", "slopelog-shell-v3"];
 let names: Set<string>;
@@ -59,11 +59,38 @@ test("an ended session leaves only the number of files that weren't sent", async
   expect(left()).toEqual([["sidebarCollapsed"], ["import-unsent:1", "import-unsent:11"], PROGRAM]);
 });
 
-test("the owner's own start deletes nothing but notes for others", async () => {
+test("the owner's own start deletes nothing but notes for others and the answers of older builds", async () => {
   keep(1);
+  names.add(cacheOf("1"));
   const [before] = left();
-  await claim(1);
-  expect(left()).toEqual([before, ["import-unsent:1"], [...PROGRAM, "slopelog-data-1-a.js", "slopelog-data-1-b.js"]]);
+  await claim(1, false);
+  expect(left()).toEqual([before, ["import-unsent:1"], [...PROGRAM, cacheOf("1")]]);
+});
+
+test("the stored answers are those of the device's user, if the page is theirs too", async () => {
+  localStorage.setItem("slopelog-owner", "1");
+  await claim(1, false);
+  expect(holder()).toBe("1");
+  expect(["1", null, "2"].map(isAnother)).toEqual([false, false, true]);
+  localStorage.setItem("slopelog-owner", "2");
+  expect(holder()).toBeNull();
+  localStorage.setItem("slopelog-owner", "1");
+  document.cookie = "csrftoken=one";
+  localStorage.setItem(MARK, "one");
+  expect(holder()).toBeNull();
+});
+
+test("a stored /me brings nobody back: who has left stays away, and who came since keeps their things", async () => {
+  const through = vi.fn<() => void>();
+  for (const owner of [null, "2"]) {
+    localStorage.clear();
+    if (owner) keep(2);
+    const before = left();
+    void claim(1, true).then(through);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(left()).toEqual(before);
+  }
+  expect(through).not.toHaveBeenCalled();
 });
 
 test.each([["somebody else's", 2], ["nobody's", undefined]])("%s data goes before a user is set", async (_, owner) => {
@@ -77,14 +104,14 @@ test.each([["somebody else's", 2], ["nobody's", undefined]])("%s data goes befor
       return names.delete(name);
     },
   });
-  await claim(1);
+  await claim(1, false);
   expect(seen).toEqual([null, null]);
   expect(left()).toEqual([["sidebarCollapsed", "slopelog-owner"], ["import-unsent:1"], PROGRAM]);
   expect(localStorage.getItem("slopelog-owner")).toBe("1");
 });
 
 test("knows when another tab has changed the owner", async () => {
-  await claim(1);
+  await claim(1, false);
   expect(isOther()).toBe(false);
   localStorage.setItem("slopelog-owner", "2");
   expect(isOther()).toBe(true);
@@ -115,16 +142,16 @@ test("an answer to somebody who has signed out here names no owner, and never co
   document.cookie = "csrftoken=one";
   localStorage.setItem(MARK, "one");
   const through = vi.fn<() => void>();
-  void claim(1).then(through);
+  void claim(1, false).then(through);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(through).not.toHaveBeenCalled();
   expect(left()).toEqual([[MARK], ["import-unsent:1"], PROGRAM]);
   document.cookie = "csrftoken=two";
-  await claim(1);
+  await claim(1, false);
   expect(localStorage.getItem("slopelog-owner")).toBe("1");
 });
 
-const both = async () => [await wipe(), await claim(1)];
+const both = async () => [await wipe(), await claim(1, false)];
 
 test("never throws: no caches, caches that fail, no storage", async () => {
   vi.stubGlobal("caches", undefined);
@@ -170,6 +197,13 @@ test("nothing is kept that isn't known here", () => {
       "if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));",
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",
       "sessionStorage.removeItem(`${LOST}:${user}`);",
+    ],
+    "../api/client.ts": [expect.stringContaining('&& "caches" in window;')],
+    // In the caches of `cacheOf` only
+    "./store.ts": [
+      "const cache = await caches.open(name);",
+      "if (holder() !== user) await caches.delete(name);",
+      "const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
     ],
     // `slopelog-install`, so it goes with the rest
     "../install/prompt.ts": [

@@ -52,7 +52,7 @@ MESSAGES = {
     "known": (uploads.MSG_DUPLICATE, uploads.MSG_ALREADY_IMPORTED),
     "deleted": (uploads.MSG_DELETED,),
     "busy": (uploads.MSG_BUSY,),
-    "failed": (uploads.MSG_STALE, uploads.MSG_IMPORT_FAILED, uploads.MSG_TOO_SLOW),
+    "failed": (uploads.MSG_STALE, uploads.MSG_IMPORT_FAILED, uploads.MSG_TOO_SLOW, uploads.MSG_NO_ACCOUNT),
 }
 REASONS = {message: code for code, messages in MESSAGES.items() for message in messages}
 

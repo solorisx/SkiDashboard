@@ -113,10 +113,10 @@ def get_country_code(osm_id, osm_type):
             else:
                 logger.debug(f"No country code found in Nominatim API response for node {osm_id}")
         else:
-            logger.error(f"Nominatim API request failed with status code: {response.status_code}")
+            logger.warning(f"Nominatim API request failed with status code: {response.status_code}")
 
     except Exception as e:
-        logger.exception(f"An error occurred while fetching country code for OSM ID {osm_id}: {e}")
+        logger.warning(f"An error occurred while fetching country code for OSM ID {osm_id}: {type(e).__name__}")
 
     return None
 
