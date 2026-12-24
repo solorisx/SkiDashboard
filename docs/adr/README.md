@@ -19,3 +19,4 @@ Status: `Proposed` → `Accepted` (merged and agreed) → possibly `Superseded b
 | [0011](0011-correction-log.md) | Correction log for parser analysis | Accepted |
 | [0012](0012-frontend-rebuild.md) | Rebuild the logged-in app as a typed client on a JSON API | Accepted |
 | [0013](0013-bulk-file-import.md) | Bulk import of activity files | Accepted |
+| [0014](0014-strava-track-retention.md) | Keep Strava tracks for 7 days and load them again when needed | Proposed |
