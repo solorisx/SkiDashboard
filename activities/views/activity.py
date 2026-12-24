@@ -62,6 +62,8 @@ def activity_list(request):
     # Get filter parameters
     ski_area_filter = request.GET.get("ski_area")
     season_filter = request.GET.get("season")
+    if not is_valid_season_label(season_filter):
+        season_filter = None  # an unreadable season counts as none, also for premium users
     group_by_ski_area = request.GET.get("group_by") == "ski_area"
     group_sort = request.GET.get("group_sort", "name")  # 'name' or 'visits'
 
@@ -71,13 +73,11 @@ def activity_list(request):
     current_season_label = None
     if not is_premium:
         current_season_label = get_current_season_label(request.user)
-        if season_filter and is_valid_season_label(season_filter) and season_filter != current_season_label:
+        if season_filter and season_filter != current_season_label:
             messages.warning(request, "Upgrade to Premium to view past seasons.")
             return redirect("premium_info")
-        # No season or a malformed one: fall back to the current season
+        # No season: the current one
         effective_season = current_season_label
-        if season_filter != current_season_label:
-            season_filter = None
 
     activities = get_user_activities_base_query(request.user).order_by("-timestamp")
 

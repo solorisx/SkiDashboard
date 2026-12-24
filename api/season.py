@@ -3,17 +3,16 @@
 import datetime
 from collections import defaultdict
 
-from django.utils import timezone
 from ninja import Schema
 
 from activities import days
 from activities.models import Activity
 from activities.utils.seasons import (
-    _user_timezone,
     get_season_dates_containing,
     last_season_until,
     local_date,
     until_day,
+    user_today,
 )
 
 from .base import ScopedRouter
@@ -81,7 +80,7 @@ def get_season(request):
     ``before_until``: ``until`` counted that way, the last day of ``line.before`` that is in ``before``.
     """
     user = request.user
-    today = timezone.localdate(timezone=_user_timezone(user))
+    today = user_today(user)
     first_day = get_season_dates_containing(today, user)[0].date()
     previous_first_day = get_season_dates_containing(first_day - datetime.timedelta(days=1), user)[0].date()
 

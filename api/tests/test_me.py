@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from datetime import timezone as dt_timezone
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -7,6 +8,8 @@ from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from core.models import UserProfile
+
+from .support import make_activity
 
 
 @override_settings(NEW_CLIENT_ENABLED=True)
@@ -72,3 +75,30 @@ class Me(TestCase):
     def test_sets_the_csrf_cookie(self):
         response = self.get(User.objects.create_user("e"))
         self.assertIn("csrftoken", response.cookies)
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_the_season_and_the_days_are_those_of_the_users_date(self):
+        # 1 July, 01:00 in Auckland; 30 June, 15:00 in Zurich
+        now = datetime(2026, 6, 30, 13, tzinfo=dt_timezone.utc)
+        for zone, season in (("Pacific/Auckland", "2026-2027"), ("Europe/Zurich", "2025-2026")):
+            with self.subTest(zone=zone):
+                user = User.objects.create_user(zone)
+                UserProfile.objects.create(user=user, timezone=zone)
+                # 30 June 12:30 UTC is already July in Auckland; 1 May is last season in both zones
+                for start in (datetime(2026, 6, 30, 12, 30, tzinfo=dt_timezone.utc), now.replace(month=5, day=1)):
+                    make_activity(user, start_time=start, timestamp=start, timezone=zone)
+                client = Client()
+                client.force_login(user)
+                with (
+                    override_settings(NEW_CLIENT_USER_IDS=frozenset({user.pk})),
+                    patch("django.utils.timezone.now", return_value=now),
+                ):
+                    me = client.get("/api/v1/me").json()
+                    days = client.get("/api/v1/days").json()
+
+                self.assertEqual(me["current_season"], season)
+                self.assertEqual({day["date"][:7] for day in days["items"]}, self.months(zone))
+
+    def months(self, zone):
+        """The months of the days listed: Auckland's new season holds only the July day."""
+        return {"2026-07"} if zone == "Pacific/Auckland" else {"2026-05", "2026-06"}

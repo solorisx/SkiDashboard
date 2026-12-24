@@ -288,6 +288,7 @@
               "/feedback",
               "/settings",
               "/settings/deleted-days",
+              "/settings/strava",
               "*"
             ],
             "title": "Route",
@@ -2962,6 +2963,20 @@
         "title": "StartPoint",
         "type": "object"
       },
+      "StravaIn": {
+        "additionalProperties": false,
+        "properties": {
+          "may_write": {
+            "title": "May Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "may_write"
+        ],
+        "title": "StravaIn",
+        "type": "object"
+      },
       "StravaOut": {
         "properties": {
           "can_connect": {
@@ -3005,6 +3020,21 @@
             ],
             "title": "Last Synced"
           },
+          "may_write": {
+            "title": "May Write",
+            "type": "boolean"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
           "sync": {
             "$ref": "#/components/schemas/SyncState"
           }
@@ -3015,7 +3045,9 @@
           "first_import_days",
           "last_synced",
           "sync",
-          "history"
+          "history",
+          "may_write",
+          "missing"
         ],
         "title": "StravaOut",
         "type": "object"
@@ -7630,6 +7662,112 @@
           }
         ],
         "summary": "Strava"
+      },
+      "patch": {
+        "description": "Switch writing to Strava off, or ask for it: the client then sends the user to Strava, whose answer decides.\n\n409 ``not_connected`` if asked for without a link.",
+        "operationId": "change_strava",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StravaIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Change Strava"
       }
     },
     "/api/v1/strava/sync": {

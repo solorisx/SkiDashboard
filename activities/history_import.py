@@ -387,7 +387,11 @@ def _import(token: str, user, state: dict) -> bool:
         # A link removed during the import
         if isinstance(exc, ValueError) and not SocialToken.objects.filter(account__user_id=user.pk).exists():
             kind = NO_ACCESS
-        logger.warning("History import: activity %s of user %s: %s", activity_id, user.pk, kind)
+        # Nothing else reports a direct call, and an unexpected error drops the day for good
+        level = logging.ERROR if kind == OTHER else logging.WARNING
+        logger.log(
+            level, "History import: activity %s of user %s: %s (%s)", activity_id, user.pk, kind, type(exc).__name__
+        )
         if kind in (LIMIT, NO_ACCESS):
             # Not a try of this activity
             if kind == LIMIT:
