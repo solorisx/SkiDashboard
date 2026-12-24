@@ -16,10 +16,11 @@ if (!root) throw new Error("#root is missing");
 applyStoredTheme();
 startWorker();
 
+// The slash: the link to the days stays inside the scope of the worker
 createRoot(root, errorReporting()).render(
   <StrictMode>
     <QueryClientProvider client={createQueryClient()}>
-      <RouterProvider router={createBrowserRouter(routes, { basename: "/app" })} />
+      <RouterProvider router={createBrowserRouter(routes, { basename: "/app/" })} />
     </QueryClientProvider>
   </StrictMode>,
 );
