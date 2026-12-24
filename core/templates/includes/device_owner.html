@@ -4,7 +4,8 @@
         (function (user) {
             function drop(storage, prefix, keep) {
                 Object.keys(storage).forEach(function (key) {
-                    if (key.indexOf(prefix) === 0 && key !== keep) storage.removeItem(key);
+                    // "over" is that the hint about installing is over: the device's, not a user's
+                    if (key.indexOf(prefix) === 0 && key !== keep && storage.getItem(key) !== 'over') storage.removeItem(key);
                 });
             }
             try {

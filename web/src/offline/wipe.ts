@@ -21,7 +21,8 @@ export async function wipe(gone = /./, all = true): Promise<void> {
   try {
     for (const key of Object.keys(sessionStorage)) if (gone.test(key)) sessionStorage.removeItem(key);
     if (!all) return;
-    for (const key of Object.keys(localStorage)) if (key.startsWith("slopelog-")) localStorage.removeItem(key);
+    // "over" is that the hint about installing is over (install/prompt.ts): the device's, not a user's
+    for (const key of Object.keys(localStorage)) if (key.startsWith("slopelog-") && localStorage.getItem(key) !== "over") localStorage.removeItem(key);
     for (const name of await caches.keys()) if (name.startsWith("slopelog-data-")) await caches.delete(name);
   } catch {
     // Without storage nothing is kept

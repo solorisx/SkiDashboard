@@ -6,10 +6,12 @@ import { createElement, useState, useSyncExternalStore } from "react";
 
 /** Chrome's offer, kept for the tap. */
 export type Offer = Event & { prompt: () => Promise<unknown>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
-/** `first`: the day of the first use. `shown`: the days the card was on the screen. */
-export type Kept = { first: string; shown: string[]; closed?: boolean };
+/** `first`: the day of the first use. `shown`: the days the card was on the screen. Once over, only that is kept. */
+export type Kept = { first: string; shown: string[] };
 
 export const KEY = "slopelog-install";
+/** Closed, or shown often enough. Says nothing about a person, so it stays when a session ends (offline/wipe.ts). */
+export const OVER = "over";
 
 /** What the browser has said in this page load. The card and the row change it on a tap. */
 export const browser = { offer: null as Offer | null, asked: false, installed: false };
@@ -33,7 +35,8 @@ export function way(): "offer" | "iphone" | "menu" | null {
   const standalone = window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
   if (browser.installed || standalone) return null;
   if (browser.offer) return browser.asked ? "menu" : "offer";
-  return /iPhone/.test(navigator.userAgent) ? "iphone" : null;
+  // Safari and the browsers that can add to the home screen name it; a page shown inside another app doesn't
+  return /iPhone.*Safari\//.test(navigator.userAgent) ? "iphone" : null;
 }
 
 /** Keeps the day of the first use. Without storage nothing is kept, and then nothing is ever shown. */
@@ -60,10 +63,9 @@ function load() {
 /** The browser's bar takes the colour of the page, whatever changes the theme. */
 function paintBar() {
   const root = document.documentElement;
-  const paint = () => {
-    const page = getComputedStyle(root).getPropertyValue("--sl-bg-page").trim();
-    if (page) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", page);
-  };
+  const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!bar) return;
+  const paint = () => (bar.content = getComputedStyle(root).getPropertyValue("--sl-bg-page"));
   paint();
   new MutationObserver(paint).observe(root, { attributeFilter: ["class"] });
 }
@@ -76,10 +78,6 @@ export function startInstall(): void {
     event.preventDefault();
     Object.assign(browser, { offer: event, asked: false });
     load();
-    changed();
-  });
-  window.addEventListener("appinstalled", () => {
-    browser.installed = true;
     changed();
   });
   if (way()) load();

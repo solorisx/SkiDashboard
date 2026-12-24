@@ -3098,7 +3098,7 @@ test("import: a 5 MB day goes out as gzip under its own name, and Days has it wi
 });
 
 // Installing: the browser's offer is made by the test, as Playwright's browser makes none
-const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1";
 const INSTALL_TITLE = "Slopelog on your home screen";
 
 /** As on the second day of use: the first visit records who is signed in, so the day is set after it. */
@@ -3171,7 +3171,7 @@ for (const theme of ["light", "dark"] as const) {
           await usedBefore(page);
           await page.goto("/app/");
           await page.getByRole("button", { name: "Show me how" }).tap();
-          await expect(page.getByText("Choose Add to Home Screen")).toBeVisible();
+          await expect(page.getByText("Choose Add to Home Screen; you may have to scroll or tap View More")).toBeVisible();
           await checkScreen("install-steps-card");
           await page.screenshot({ path: `e2e-results/screens/install-steps-card-window-${theme}.png` });
           await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));

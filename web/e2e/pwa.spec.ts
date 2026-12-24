@@ -273,6 +273,19 @@ ownSession("a session that has ended: nothing is left once somebody has signed i
   await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual([]);
 });
 
+ownSession("that the hint about installing is over outlasts an ended session", async ({ page, context }) => {
+  const OVER = "over";
+  await page.evaluate((value) => localStorage.setItem("slopelog-install", value), OVER);
+  await context.clearCookies({ name: "sessionid" });
+  // The client hears of it first, then the sign-in page, which deletes too
+  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await expect(page).toHaveURL(/\/accounts\/login\//);
+  expect(await kept(page)).toEqual(["slopelog-install"]);
+  await signInOn(page);
+  await expect(page.locator("main h1")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("slopelog-install"))).toBe(OVER);
+});
+
 ownSession("a page of another user, or a start of theirs, deletes what is there; one's own don't", async ({ page, owner }) => {
   await store(page, owner);
   for (const path of ["/coverage/", "/nothing-here/", "/home/", "/app/"]) {

@@ -12,7 +12,7 @@ export const { t } = translator({
   "install.row": "Install the app",
   "install.share": "Tap Share",
   "install.shareNote": "In newer versions behind the three dots",
-  "install.add": "Choose Add to Home Screen",
-  "install.open": "Open Slopelog there once while you have a signal",
+  "install.add": "Choose Add to Home Screen; you may have to scroll or tap View More",
+  "install.open": "Open Slopelog there once while you have a signal, and sign in if asked",
   "install.menu": "Open your browser's menu and choose Install app or Add to Home screen.",
 });

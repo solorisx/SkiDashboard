@@ -34,6 +34,17 @@ test("everything of the user goes, the program and the current app's choices sta
   expect(left()).toEqual([["sidebarCollapsed"], [], PROGRAM]);
 });
 
+test.each([
+  ["over", ["sidebarCollapsed", "slopelog-install"]],
+  ['{"first":"Sat Jan 10 2026","shown":[]}', ["sidebarCollapsed"]],
+])("that the hint about installing is over stays, and nothing else: %s", async (value, keys) => {
+  keep(1);
+  localStorage.setItem("slopelog-install", value);
+  await wipe(BUT_NOTES);
+  expect(Object.keys(localStorage).toSorted()).toEqual(keys);
+  expect(left()[2]).toEqual(PROGRAM);
+});
+
 test("an ended session leaves only the number of files that weren't sent", async () => {
   keep(1);
   sessionStorage.setItem("other", "x");
@@ -122,7 +133,7 @@ test("nothing is kept that isn't known here", () => {
     ],
     "../install/InstallHint.tsx": [
       'return JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;',
-      "localStorage.setItem(KEY, JSON.stringify({ ...kept, ...change(kept) }));",
+      "localStorage.setItem(KEY, value);",
     ],
     "./wipe.ts": expect.any(Array),
   });
