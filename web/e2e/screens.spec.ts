@@ -786,6 +786,46 @@ test("fix: a lift added and undone on the server, also after a reload", async ({
   await expect(rows).toHaveCount(before);
 });
 
+// The first run takes a lift from the start of the recording, the last one up to its end: both ends of what is allowed
+test("fix: a lift at the start of the first run and at the end of the last", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "8 Feb 2025");
+  const rows = page.locator("[data-ride]");
+  const before = await rows.count();
+  const outcome = page.locator("[data-outcome]");
+  // A tap right after an answer, on the same spot, counts as part of the one before
+  const pause = () => page.waitForTimeout(500);
+  for (const end of ["first", "last"] as const) {
+    await page.getByRole("button", { name: /^Add a lift/ })[end]().click();
+    // Not the nearest: the day has that one already at these times
+    const lift = page.locator("[data-lifts] button").nth(1);
+    const name = await lift.locator("span span span").first().innerText();
+    await lift.click();
+    await page.getByLabel("Time").fill("23:00");
+    await page.getByRole("button", { name: "Save" }).click();
+    const refused = page.locator("form [role=alert]");
+    await expect(refused).toContainText("Choose one from");
+    const [from, until] = (await refused.innerText()).match(/\d\d:\d\d/g)!;
+    await page.getByLabel("Time").fill(end === "first" ? from! : until!);
+    await pause();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(outcome).toContainText("Lift added");
+    await expect(rows).toHaveCount(before + 1);
+    const card = page.locator("[data-run]")[end]().locator("li");
+    const added = card.filter({ hasText: name }).filter({ hasText: (end === "first" ? from : until)! });
+    await pause();
+    await added.getByRole("button", { name: /^Remove/ }).click();
+    await expect(outcome).toContainText("Lift removed");
+    await pause();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(outcome).toHaveText("Undone.");
+    await expect(rows).toHaveCount(before + 1);
+    await pause();
+    await added.getByRole("button", { name: /^Remove/ }).click();
+    await expect(rows).toHaveCount(before);
+  }
+});
+
 test("Back from a line returns to the list with its filters and place", async ({ page }) => {
   await mockLargeArea(page);
   await mockDays(page, 3);

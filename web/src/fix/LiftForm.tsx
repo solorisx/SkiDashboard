@@ -138,9 +138,8 @@ export function LiftForm({
           type="submit"
           aria-disabled={busy || undefined}
           className={`${action} scroll-mb-28 ${dimmed}`}
-          onClick={(event) => {
-            if (stray(event)) event.preventDefault();
-          }}
+          // Never held back: its entries are made by hand. Noted, for what comes under the finger after the answer
+          onClick={(event) => void stray(event)}
         >
           {t(busy ? "fix.saving" : "fix.save")}
         </button>
