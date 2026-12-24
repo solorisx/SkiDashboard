@@ -1722,7 +1722,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(6);
+    await expect(links).toHaveCount(7);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);
