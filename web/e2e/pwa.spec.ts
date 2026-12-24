@@ -359,15 +359,17 @@ ownSession("signing out without a signal: this tab, another, a restart; then the
   await expect.poll(() => kept(page)).toEqual([]);
 });
 
-ownSession("signed out without a signal, a page of the server opened next: the session ends before it shows anything", async ({ page, context }) => {
-  await signOutOffline(page);
+ownSession("signed out without a signal, a page of the server opened next: the session ends before it shows anything", async ({ page: first, context }) => {
+  await signOutOffline(first);
+  // Closed: on its way out a page can still send a request that no route sees
+  const page = await context.newPage();
+  await first.close();
   // Held for a while, to look at the page meanwhile; the first pages get no answer, so that the next has it to do again
   let answers = false;
   await context.route("**/accounts/logout/", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return answers ? route.continue() : route.abort();
   });
-  await page.goto("about:blank");
   await context.setOffline(false);
   for (const path of ["/accounts/login/", "/nothing-here/", "/activities/map/1/", "/home/"]) {
     answers = path === "/home/";
@@ -413,8 +415,10 @@ ownSession("signed out without a signal, then refused with the same cookie, an e
     asked += 1;
     return status ? route.fulfill({ status, body: "" }) : undefined;
   });
-  await context.setOffline(false);
   const again = page.getByRole("button", { name: "Try again" });
+  // Each answer is awaited: a request of a page that is being left can pass the route
+  const answered = () => page.waitForResponse("**/accounts/logout/");
+  await Promise.all([answered(), context.setOffline(false)]);
   for (status of [403, 500, 0]) {
     for (const path of ["/app/", "/home/"]) {
       await page.goto(path, { waitUntil: "commit" });
@@ -422,7 +426,7 @@ ownSession("signed out without a signal, then refused with the same cookie, an e
       await expect(page.getByText(PERSONAL)).toHaveCount(0);
       expect(await kept(page)).toEqual([MARK]);
       const before = asked;
-      await again.click();
+      await Promise.all([status ? answered() : undefined, again.click()]);
       await expect.poll(() => asked).toBe(before + 1);
     }
   }
