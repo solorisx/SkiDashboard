@@ -5,6 +5,8 @@ whichever area its day was assigned to, because neighbouring areas share lines.
 """
 
 import datetime
+import re
+import unicodedata
 from typing import Annotated, NamedTuple
 
 from django.db.models import Max
@@ -105,13 +107,53 @@ class NextOut(Schema):
 
 
 def _search_text(value):
-    """Empty means no search."""
+    """Without the spaces around it. Empty means no search."""
+    value = value.strip()
     if value and not (SEARCH_MIN <= len(value) <= SEARCH_MAX and "\x00" not in value):
         raise PydanticCustomError("invalid_search", "Invalid search text")
     return value
 
 
 Search = Annotated[str, AfterValidator(_search_text)]
+
+
+# Letters that Unicode doesn't split into a letter and an accent, and apostrophes as people and maps type them
+_FOLDED = str.maketrans(
+    {
+        "ø": "o",
+        "ł": "l",
+        "đ": "d",
+        "æ": "ae",
+        "œ": "oe",
+        "ı": "i",
+        **dict.fromkeys("\u2018\u2019\u201b\u02bc\u2032\u00b4`", "'"),
+    }
+)
+
+
+def _fold(text):
+    """The text without case, accents and typographic apostrophes. To compare with, not to show."""
+    # Apostrophes first: NFKD turns the acute accent that stands for one into a space
+    text = unicodedata.normalize("NFKD", text.casefold().translate(_FOLDED))
+    return "".join(char for char in text if not unicodedata.combining(char))
+
+
+def _search(covered, text):
+    """The first covered areas with the text in their name: names that begin with it, then a word, then the rest.
+
+    Compared in Python, over all covered names: the database can't ignore accents without an extension.
+    """
+    text = _fold(text)
+    if not text:  # accents only
+        return []
+    word = re.compile(rf"(?<![^\W_]){re.escape(text)}")
+    hits = []
+    for area in covered.values("id", "name", "country"):
+        name = _fold(area["name"])
+        if text in name:
+            rank = 0 if name.startswith(text) else 1 if word.search(name) else 2
+            hits.append((rank, name, area["id"], area))
+    return [area for *_, area in sorted(hits, key=lambda hit: hit[:3])[:SEARCH_LIMIT]]
 
 
 def _period(request, season):
@@ -316,8 +358,7 @@ def areas(request, q: Search = "", season: str = ""):
     on_pass = _on_a_pass(_pass_areas(request, period))
     covered = area_maps.covered()
     if q:
-        covered = covered.filter(name__icontains=q).order_by("name", "pk")
-        found = list(covered.values("id", "name", "country")[:SEARCH_LIMIT])
+        found = _search(covered, q)
     else:
         found = list(covered.filter(pk__in=[*visits.keys() | on_pass]).values("id", "name", "country"))
         # Newest visit first, never visited last, then by name

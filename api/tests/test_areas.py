@@ -300,9 +300,64 @@ class Areas(AreasTestCase):
         self.assertEqual(self.names(q="%%"), [])
         self.assertEqual(self.names(q="a_"), ["a_b"])
         self.assertEqual(self.names(q=""), [])
-        for q in ("z", "z" * 101, "a\x00"):
+        for q in ("z", "  z  ", "%", "z" * 101, "a\x00"):
             self.assertEqual(self.get("/api/v1/areas", 422, q=q)["error"]["code"], "validation_error")
         self.assertEqual(self.areas(q="z" * 100), [])
+        # The length is that of the text without the spaces around it
+        self.assertEqual(self.areas(q=f"  {'z' * 100}  "), [])
+
+    def test_search_ignores_accents_case_and_spaces(self):
+        for name in [
+            "Les 3 Vallées",
+            "Åre",
+            "Ålesund",
+            "Tromsø",
+            "Łódź Hill",
+            "Đinh",
+            "Ærø",
+            "L’Alpe d´Huez",
+            "Sarıkamış",
+            "Val d’Œuf",
+        ]:
+            make_covered_area(name)
+        for q in ["vallees", " Vallées ", "VALLEES", "vallée"]:
+            self.assertEqual(self.names(q=q), ["Les 3 Vallées"], q)
+        self.assertEqual(self.names(q="are"), ["Åre"])
+        for q, found in [
+            ("tromso", "Tromsø"),
+            ("lodz", "Łódź Hill"),
+            ("dinh", "Đinh"),
+            ("aero", "Ærø"),
+            ("sarikamis", "Sarıkamış"),
+            ("oeuf", "Val d’Œuf"),
+        ]:
+            self.assertEqual(self.names(q=q), [found], q)
+        for q in ["l'alpe d'huez", "L’ALPE D`HUEZ", "l‘alpe dʼhuez"]:
+            self.assertEqual(self.names(q=q), ["L’Alpe d´Huez"], q)
+        # A plain text also finds a plain name when it is typed with an accent
+        make_covered_area("Arena")
+        self.assertEqual(self.names(q="aréna"), ["Arena"])
+
+    def test_search_of_spaces_or_accents(self):
+        make_covered_area("Alp")
+        self.assertEqual(self.names(q="     "), [])
+        # Nothing is left to look for
+        self.assertEqual(self.names(q="\u0301\u0301"), [])
+
+    def test_search_order(self):
+        for name in ["Zz Glacier", "Aaberg", "Abergen", "Berg Zwei", "Alt-Berg", "Bergün", "Über Berg", "Oberg"]:
+            make_covered_area(name)
+        self.assertEqual(
+            self.names(q="berg"),
+            # begins with it; a word begins with it; the rest. By name inside, accents aside
+            ["Berg Zwei", "Bergün", "Alt-Berg", "Über Berg", "Aaberg", "Abergen", "Oberg"],
+        )
+
+    def test_search_order_by_name_ignores_accents(self):
+        # As stored, "Zug" comes before "Über": the names are compared without their accents
+        for name in ["Berg Zug", "Berg Über"]:
+            make_covered_area(name)
+        self.assertEqual(self.names(q="berg"), ["Berg Über", "Berg Zug"])
 
     def test_search_limit(self):
         for number in range(26):

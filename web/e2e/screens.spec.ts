@@ -356,6 +356,16 @@ const SCREENS: Screen[] = [
     ready: "The totals can't be shown.",
     mock: { url: "**/api/v1/areas/totals*", status: 400, json: {} },
   },
+  // The text is in the address: the field, then what it found
+  { name: "search", path: "/app/areas?q=fictive", ready: "Fictive Far" },
+  { name: "search-none", path: "/app/areas?q=nowhere", ready: "No covered area with this name" },
+  {
+    name: "search-many",
+    path: "/app/areas?q=fictive",
+    ready: "Only the first 25 are shown. Type more of the name.",
+    mock: { url: "**/api/v1/areas?q=*", json: manyAreas.slice(0, 25) },
+  },
+  { name: "search-error", path: "/app/areas?q=fictive", ready: "Something went wrong.", mock: { url: "**/api/v1/areas?q=*", status: 400, json: {} } },
   { name: "next", path: "/app/next", ready: "on your pass" },
   {
     name: "next-no-pass",
@@ -1340,9 +1350,9 @@ test.describe("navigation", () => {
     await expect(page.getByRole("button", { name: /^Fictive Far/ })).toBeVisible();
     const first = page.locator("main li a").first();
     const inView = async () => {
-      // The first row down to its bar is above the navigation, without a scroll
-      const bar = await box(page, "main li a [data-bar]");
-      expect(bar.y + bar.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+      // The first area's name is above the navigation, without a scroll
+      const name = await box(page, "main li a > span:first-child > span:first-child > span:first-child");
+      expect(name.y + name.height).toBeLessThanOrEqual((await box(page, "nav")).y);
     };
     await inView();
     const before = await first.textContent();
@@ -1515,6 +1525,129 @@ test.describe("navigation", () => {
       expect(size?.width).toBeGreaterThanOrEqual(44);
     }
   });
+
+  test("a search finds an area, its page opens, and Back returns to the results", async ({ page }) => {
+    await page.goto("/app/areas");
+    await expect(page.locator("main li a").first()).toBeVisible();
+    const entries = await page.evaluate(() => history.length);
+    const field = page.getByRole("searchbox", { name: "Find a ski area" });
+    await field.tap();
+    // Typed key by key, with accents and case that the name doesn't have
+    await field.pressSequentially("FÍCTIVE pe");
+    await expect(page).toHaveURL(/\/app\/areas\?q=F%C3%8DCTIVE\+pe$/);
+    const rows = page.locator("main li a");
+    await expect(rows).toHaveCount(1);
+    await expect(page.getByRole("status").filter({ hasText: "1 area found" })).toBeAttached();
+    await expect(page.locator("main [data-totals]")).toHaveCount(0);
+    expect(await page.evaluate(() => history.length)).toBe(entries);
+    const clear = page.getByRole("button", { name: "Clear the search" });
+    const size = (await clear.boundingBox())!;
+    expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44);
+    await field.press("Enter");
+    await expect(field).not.toBeFocused();
+    await rows.first().tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Fictive Peak" })).toBeFocused();
+    await page.goBack();
+    await expect(field).toHaveValue("FÍCTIVE pe");
+    await expect(rows).toHaveCount(1);
+    await clear.tap();
+    await expect(page).toHaveURL(/\/app\/areas$/);
+    await expect(field).toBeFocused();
+    await expect(page.locator("main [data-totals]")).toBeVisible();
+  });
+
+  // A key pressed while the address follows the one before must not be undone. Real key events, on a slow processor
+  test("no letter typed around the moment the search starts is lost", async ({ page, context }, info) => {
+    test.skip(info.project.name !== "phone", "once is enough");
+    test.setTimeout(180_000);
+    await page.route("**/api/v1/areas?q=*", (route) => route.fulfill({ json: [] }));
+    await page.goto("/app/areas");
+    const field = page.getByRole("searchbox", { name: "Find a ski area" });
+    await expect(page.locator("main li a").first()).toBeVisible();
+    const session = await context.newCDPSession(page);
+    await session.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.CPU_RATE ?? 4) });
+    const wrong: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      await field.fill("");
+      await expect(page).toHaveURL(/\/app\/areas$/);
+      for (const letter of "abcd") {
+        await page.keyboard.press(letter);
+        // 280 to 340 ms: just before, at and after the 300 ms the field waits
+        await page.waitForTimeout(280 + ((i * 7) % 61));
+      }
+      const typed = await field.inputValue();
+      if (typed !== "abcd") wrong.push(typed);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("a search that fails to load says so in the field's room, and its retry never leaves the app", async ({ page, checkScreen }) => {
+    const chunk = "**/static/app/assets/AreaSearch-*.js";
+    const gate1 = gate();
+    await page.route(chunk, async (route) => {
+      await gate1.held;
+      await route.abort();
+    });
+    await page.goto("/app/areas");
+    const row = page.locator("main li a").first();
+    await expect(row).toBeVisible();
+    await expect(page.locator("main [data-totals]")).toBeVisible();
+    const loading = await box(page, "main li a");
+    gate1.release();
+    const alert = page.getByRole("alert").filter({ hasText: "The search can't be shown." });
+    await expect(alert).toBeVisible();
+    expect(await box(page, "main li a")).toEqual(loading);
+    const retry = alert.getByRole("button", { name: "Try again" });
+    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await checkScreen("search-not-loaded");
+    // As offline: a reload now would end on the browser's own page
+    await page.route("**/api/v1/me", (route) => route.abort("internetdisconnected"));
+    let loads = 0;
+    page.on("load", () => loads++);
+    const answered = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/me"));
+    await retry.tap();
+    await answered;
+    await expect(alert).toBeVisible();
+    await expect(row).toBeVisible();
+    expect(loads).toBe(0);
+    await page.unroute("**/api/v1/me");
+    await page.unroute(chunk);
+    await retry.tap();
+    await expect(page.getByRole("searchbox", { name: "Find a ski area" })).toBeVisible();
+    expect(await box(page, "main li a")).toEqual(loading);
+  });
+
+  test("with a text in the address, a slow load of the search says so", async ({ page }) => {
+    const slow = gate();
+    await page.route("**/static/app/assets/AreaSearch-*.js", async (route) => {
+      await slow.held;
+      await route.fallback();
+    });
+    await page.goto("/app/areas?q=fictive");
+    await expect(page.getByRole("status").filter({ hasText: "Loading…" })).toBeVisible();
+    slow.release();
+    await expect(page.locator("main li a").first()).toBeVisible();
+  });
+
+  test("a tap on the Areas tab ends the search", async ({ page }) => {
+    await page.goto("/app/areas?q=fictive");
+    await expect(page.locator("main li a").first()).toBeVisible();
+    await nav(page).getByRole("link", { name: "Areas" }).tap();
+    await expect(page).toHaveURL(/\/app\/areas$/);
+    await expect(page.getByRole("searchbox")).toHaveValue("");
+    await expect(page.locator("main [data-totals]")).toBeVisible();
+  });
+
+  for (const width of [320, 360]) {
+    test(`at ${width} px and twice the text size, the search doesn't scroll sideways`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await page.route("**/api/v1/areas?q=*", (route) => route.fulfill({ json: manyAreas.slice(0, 25) }));
+      await page.goto("/app/areas?q=fictive");
+      await expect(page.getByRole("main")).toContainText("Only the first 25");
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
+  }
 
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
