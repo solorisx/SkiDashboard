@@ -447,7 +447,7 @@ const SCREENS: Screen[] = [
   {
     name: "days-empty",
     path: "/app/",
-    ready: "No ski days yet.",
+    ready: "Add your first day",
     mock: { url: "**/api/v1/days?*", json: { items: [], count: 0 } },
   },
   { name: "days-devices", path: "/app/", ready: "Garmin fēnix 6X", mock: { url: "**/api/v1/days?*", json: deviceRows } },
@@ -3160,4 +3160,77 @@ test("import: a 5 MB day goes out as gzip under its own name, and Days has it wi
   expect(gunzipSync(body.subarray(start, body.lastIndexOf("\r\n--"))).equals(gpx)).toBe(true);
   await page.getByRole("link", { name: "Days", exact: true }).click();
   await expect(page.locator("main li").first()).toBeVisible();
+});
+
+const NO_DAYS = "**/api/v1/days?*";
+const addDay = (page: Page) => page.getByRole("link", { name: "Add your first day" });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, first run`, () => {
+    test.use({ theme });
+    test.slow();
+
+    for (const [state, files, ready] of [
+      ["welcome", [], "Add your first day"],
+      ["pending", [importRow({ id: 1 })], "1 file is being analysed"],
+      ["failed", [importRow({ id: 1, state: "failed", reason: "no_track" })], "1 file needs a look"],
+    ] as const) {
+      test(`first-run-${state}`, async ({ page, checkScreen }, info) => {
+        await page.route(NO_DAYS, (route) => route.fulfill({ json: { items: [], count: 0 } }));
+        await page.route(IMPORTS, (route) => route.fulfill({ json: imports([...files]) }));
+        await page.goto("/app/");
+        await expect(page.getByRole("main")).toContainText(ready);
+        const phone = info.project.name === "phone";
+        if (phone) {
+          // Above the bar without scrolling, at 360 x 740
+          const main = page.getByRole("link", { name: new RegExp(ready) });
+          const [button, bar] = [(await main.boundingBox())!, (await nav(page).boundingBox())!];
+          expect(button.y + button.height).toBeLessThanOrEqual(bar.y);
+        }
+        await checkImport(page, checkScreen, `first-run-${state}`, phone);
+      });
+    }
+  });
+}
+
+test("first run: the note about the files stays readable at 200 % text on a phone", async ({ page }) => {
+  await page.route(NO_DAYS, (route) => route.fulfill({ json: { items: [], count: 0 } }));
+  await page.route(IMPORTS, (route) =>
+    route.fulfill({ json: imports([importRow({ id: 1, state: "failed", reason: "no_track" })]) }),
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/app/");
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  // Room for words, not a column of letters
+  const words = await page.getByText("1 file needs a look").boundingBox();
+  expect(words!.width).toBeGreaterThan(150);
+});
+
+test("first run: from the welcome to the help, which has the focus", async ({ page }) => {
+  await page.route(NO_DAYS, (route) => route.fulfill({ json: { items: [], count: 0 } }));
+  await page.goto("/app/");
+  await page.getByRole("link", { name: /^Works with/ }).click();
+  await expect(page).toHaveURL(/\/app\/import#help$/);
+  await expect(page.locator("#help")).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Where is my file?" })).toBeInViewport();
+});
+
+test("first run: the day of the one file opens, and Back stays on the import screen", async ({ page }) => {
+  await page.route(NO_DAYS, (route) => route.fulfill({ json: { items: [], count: 0 } }));
+  await mockImport(page, (id) => ({ state: "done", day: importDay(id) }));
+  await mockDay(page, busy(20));
+  // The server is asked with the page's CSRF token; the demo account has a zone, so it keeps it
+  await page.route("**/api/v1/me", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), time_zone: "UTC" } });
+  });
+  await page.goto("/app/");
+  await addDay(page).click();
+  const zone = page.waitForResponse("**/api/profile-timezone/");
+  await pickFiles(page, "monday.gpx");
+  expect(await (await zone).json()).toEqual({ updated: false });
+  await expect(page).toHaveURL(/\/app\/days\/1$/);
+  await page.goBack();
+  await expect(page.getByRole("link", { name: "Open your newest day" })).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/import$/);
 });
