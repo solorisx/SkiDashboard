@@ -93,7 +93,7 @@ class SoftTimeLimitTests(TestCase):
 
     def test_from_badge_lift_lookup(self):
         self.patch(completeness, "get_available_lifts_in_ski_area", side_effect=SoftTimeLimitExceeded())
-        self.assert_propagates(_available_lift_ids, MagicMock())
+        self.assert_propagates(_available_lift_ids, MagicMock(user=self.user, ski_area=None))
 
     def test_from_trip_clustering(self):
         with patch("activities.trips.cluster_activities_into_trips", side_effect=SoftTimeLimitExceeded()):
