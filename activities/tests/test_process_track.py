@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core import mail
 from django.test import TestCase, override_settings
 
@@ -294,3 +295,132 @@ class NoSkiAreaTests(TestCase):
         self.assertAlmostEqual(activity.total_distance, 1112, delta=1)
         self.assertAlmostEqual(activity.avg_speed, activity.total_distance / 500)
         self.assertEqual(len(mail.outbox), 1)
+
+
+def square(lat, lon, half=0.05):
+    ring = [(lon - half, lat - half), (lon + half, lat - half), (lon + half, lat + half), (lon - half, lat + half)]
+    return MultiPolygon(Polygon(ring + ring[:1]), srid=4326)
+
+
+def strava_day():
+    return SimpleNamespace(
+        type="AlpineSki",
+        name="Strava day",
+        start_date_local=START.replace(tzinfo=None),
+        start_date=START,
+        timezone=None,
+        map=SimpleNamespace(summary_polyline=None),
+        elapsed_time=1000,
+        moving_time=900,
+        max_speed=10.0,
+        calories=None,
+        average_heartrate=None,
+        max_heartrate=None,
+        device_name=None,
+    )
+
+
+class KeptSkiAreaTests(TestCase):
+    """A day parsed again keeps its ski area, unless the parse is forced."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+        # Its own user: the same times would attach a Strava day to the file's day
+        self.strava_user = User.objects.create_user("s", "s@example.com")
+        self._patch("osm.models.get_country_code").return_value = None  # no lookup online
+        self.completeness = self._patch("activities.activity_parser.completeness")
+        self.completeness.calculate_ski_area_completeness.return_value = None
+        self.badges = self._patch("activities.activity_parser.assign_badges")
+        for task in ("send_activity_summary_email_task", "update_strava_description_task", "refresh_badges_task"):
+            self._patch(f"activities.tasks.{task}.delay")  # no broker here
+        self.load = self._patch("activities.activity_parser.load_activity")
+        self.load.return_value = strava_day()
+        self._patch("activities.activity_parser.load_activity_streams").return_value = track_to_streams(make_track())
+        self.old = SkiArea.objects.create(osm_id=1, name="Old", geom=square(46.0, 8.0))
+
+    def _patch(self, target):
+        patcher = patch(target)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def move_area(self):
+        """The map now draws another area around the start, and the old one elsewhere."""
+        self.old.geom = square(47.0, 9.0)
+        self.old.save()
+        return SkiArea.objects.create(osm_id=2, name="New", geom=square(46.0, 8.0))
+
+    def from_file(self, activity=None, **kwargs):
+        with self.captureOnCommitCallbacks(execute=True):
+            return process_track(self.user, make_track(), activity=activity, **kwargs)
+
+    def from_strava(self, activity=None, **kwargs):
+        with self.captureOnCommitCallbacks(execute=True):
+            return sync_strava_activity(self.strava_user, "42", update=activity is not None, **kwargs)
+
+    def assert_area(self, activity, area):
+        activity.refresh_from_db()
+        self.assertEqual(activity.ski_area, area)
+
+    def test_kept(self):
+        days = [(parse, parse()) for parse in (self.from_file, self.from_strava)]
+        self.move_area()
+        for parse, activity in days:
+            with self.subTest(parse.__name__):
+                self.assert_area(activity, self.old)
+                self.completeness.reset_mock()
+                self.badges.reset_mock()
+
+                with patch.object(ActivityParser, "_find_ski_area") as find:
+                    result = parse(activity)
+
+                find.assert_not_called()
+                self.assertEqual(result.version, activity.version + 1)
+                self.assert_area(activity, self.old)
+                # Completeness and badges see the kept area; cost reads the same stored field
+                calls = self.completeness.calculate_ski_area_completeness.call_args_list
+                self.assertTrue(calls)
+                self.assertEqual({call.kwargs["ski_area"] for call in calls}, {self.old})
+                self.assertEqual(self.badges.call_args.args[0].ski_area, self.old)
+
+    def test_forced(self):
+        days = [(parse, parse()) for parse in (self.from_file, self.from_strava)]
+        new = self.move_area()
+        for parse, activity in days:
+            with self.subTest(parse.__name__):
+                parse(activity, force=True)
+                self.assert_area(activity, new)
+
+    def test_a_stored_day_without_an_area_gets_one(self):
+        days = [(parse, parse()) for parse in (self.from_file, self.from_strava)]
+        Activity.objects.update(ski_area=None)
+        new = self.move_area()
+        for parse, activity in days:
+            with self.subTest(parse.__name__):
+                parse(activity)
+                self.assert_area(activity, new)
+
+    def test_a_new_day_gets_the_found_area(self):
+        new = self.move_area()
+        for parse in (self.from_file, self.from_strava):
+            with self.subTest(parse.__name__):
+                self.assert_area(parse(), new)
+                Activity.objects.all().delete()
+
+    def test_an_update_of_a_day_not_stored_yet(self):
+        new = self.move_area()
+        with self.captureOnCommitCallbacks(execute=True):
+            activity = sync_strava_activity(self.strava_user, "42", update=True)
+        self.assert_area(activity, new)
+
+    def test_without_a_row_from_the_caller(self):
+        # What compare_parse does
+        self.from_strava()
+        self.move_area()
+        streams = track_to_streams(make_track())
+
+        result, created = ActivityParser()._process_strava_activity(
+            strava_day(), streams, self.strava_user, 42, update=True
+        )
+
+        self.assertFalse(created)
+        self.assert_area(result, self.old)
