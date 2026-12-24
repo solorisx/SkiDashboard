@@ -1,6 +1,7 @@
 """The cross-user walk: run over the real API, and checked against endpoints that leak on purpose."""
 
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from django.contrib.auth.models import User
@@ -14,6 +15,7 @@ from activities.models import Activity, ActivityBadge, Badge, Lap
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
+from cost.models import TicketPrice
 from osm.models import Aerialway, Piste, SkiArea
 
 from .support import NOON, Num, build, make_activity, make_area, make_lap
@@ -141,6 +143,30 @@ def own_day(owner, shared):
     return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
 
 
+def passes_case(b=None):
+    """A day, a pass and an own ticket price for each user in one area; ``b`` has a day and a pass before the walk."""
+    made = {}
+
+    def day_with_pass(owner):
+        make_activity(owner, ski_area_id=made["area"].pk)
+        make_pass(owner, skiarea=made["area"])
+
+    def setup():
+        made["area"] = make_area("Tickets")
+        if b:
+            day_with_pass(b)
+        return {}
+
+    def make(owner, shared):
+        day_with_pass(owner)
+        TicketPrice.objects.create(
+            skiarea=made["area"], price=60, user=owner, valid_from=date(2020, 1, 1), valid_until=date(2030, 1, 1)
+        )
+        return {}
+
+    return Case(make=make, shared_setup=setup)
+
+
 ASSET = "walk.js"
 
 # Every operation of the real API needs a case here
@@ -150,6 +176,7 @@ CASES = {
         make=on_area, shared_setup=covered_area_setup, shared=frozenset({"path.area_id"})
     ),
     ("GET", "/api/v1/map-config"): Case(make=plain_make),
+    ("GET", "/api/v1/passes"): passes_case(),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
     ("GET", "/api/v1/areas/next"): Case(make=on_new_area, plain={"query.date": "2026-01-10", "query.season": ""}),
@@ -189,6 +216,12 @@ class RealApiWalk(TestCase):
         b = User.objects.create_user("b")
         problems = cross_user_problems(v1, CASES, a, b, SHARED_OPERATIONS, NO_USER_DATA)
         self.assertEqual(problems, [])
+
+    def test_passes_when_both_users_have_one(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        cases = {**CASES, ("GET", "/api/v1/passes"): passes_case(b)}
+        self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
     def test_days_of_a_lift_and_of_a_piste(self):
         a = User.objects.create_user("a", first_name="Ann")
