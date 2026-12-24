@@ -530,7 +530,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(box).toBeFocused();
       await checkScreen("feedback-long");
       await box.fill(`The lift ${"Panoramaabfahrt".repeat(8)} is missing.`);
-      await page.getByText("Show what your browser says about itself").click();
+      await page.getByText("Sent with it:").click();
       await page.getByRole("button", { name: "Send" }).click();
       await expect(page.getByRole("link", { name: "contact@slopelog.com" })).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
@@ -544,7 +544,7 @@ test("feedback from a page is taken by the server", async ({ page, checkScreen }
   await page.goto("/app/areas");
   await page.getByRole("link", { name: "Something wrong or missing? Tell us" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  await expect(page.getByRole("definition").filter({ hasText: "/areas" })).toBeVisible();
+  await expect(page.locator("dd").filter({ hasText: "/areas" })).toBeAttached();
   await page.keyboard.press("Tab");
   await page.keyboard.type("A lift is missing");
   await page.keyboard.press("Tab");
@@ -555,6 +555,13 @@ test("feedback from a page is taken by the server", async ({ page, checkScreen }
   await checkScreen("feedback-sent");
   await page.getByRole("button", { name: "Back to the page" }).click();
   await expect(page).toHaveURL(/\/app\/areas$/);
+});
+
+test("Send is in sight on an empty form", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "360 x 740");
+  await page.goto("/app/feedback");
+  const send = (await page.getByRole("button", { name: "Send" }).boundingBox())!;
+  expect(send.y + send.height).toBeLessThanOrEqual((await page.getByRole("navigation").boundingBox())!.y);
 });
 
 test("the feedback link ends a short page above the tab bar, also with large text", async ({ page, checkScreen }, info) => {

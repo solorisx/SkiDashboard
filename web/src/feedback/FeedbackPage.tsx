@@ -15,17 +15,18 @@ const ADDRESS = "contact@slopelog.com";
 /** The pattern of the API; another path is left out. */
 const PAGE = /^\/[a-z0-9/-]{0,100}$/;
 
-// Unsent text stays when the screen changes. In memory only
-let draft = "";
+// Unsent text stays when the screen changes, with the page it was begun on. In memory only
+let draft: Feedback = { text: "", page: null };
 
 /** As the server counts: without the space around it, and an emoji as one. */
 const length = (text: string) => [...text.trim()].length;
 
+/** "Not sent" only where that is known: after no answer, or another server error, the mail may have gone. */
 function reason(error: unknown) {
-  if (!(error instanceof ApiError)) return t("feedback.offline");
+  if (!(error instanceof ApiError)) return t("feedback.unclear");
   if (error.status === 429) return t("feedback.tooMany");
   if (error.code === "mail_failed") return t("feedback.mailFailed");
-  return t("feedback.failed");
+  return t(error.status >= 500 ? "feedback.unclear" : "feedback.failed");
 }
 
 const field =
@@ -39,8 +40,9 @@ export function FeedbackPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: unknown } | null)?.from;
-  const page = typeof from === "string" && PAGE.test(from) ? from : null;
-  const [text, setText] = useState(() => draft);
+  const here = typeof from === "string" && PAGE.test(from) ? from : null;
+  const [text, setText] = useState(() => draft.text);
+  const page = text && draft.text ? draft.page : here;
   const [problem, setProblem] = useState<"empty" | "long" | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -50,7 +52,7 @@ export function FeedbackPage() {
     mutationKey: KEY,
     mutationFn: async (body: Feedback) => {
       await sendFeedback(body);
-      draft = "";
+      draft = { text: "", page: null };
     },
     // Offline it fails at once instead of waiting for a connection
     networkMode: "always",
@@ -73,8 +75,17 @@ export function FeedbackPage() {
     [client],
   );
 
+  // "Write another" leaves no button to hold the focus
+  const another = useRef(false);
+  useEffect(() => {
+    if (!sent && another.current) {
+      another.current = false;
+      box.current?.focus();
+    }
+  }, [sent]);
+
   const change = (value: string) => {
-    draft = value;
+    draft = { text: value, page };
     setText(value);
     setProblem(null);
     forget();
@@ -110,6 +121,7 @@ export function FeedbackPage() {
         <Sent
           back={back}
           again={() => {
+            another.current = true;
             setText("");
             forget();
           }}
@@ -143,21 +155,18 @@ export function FeedbackPage() {
             <p role="alert" id={`${id}-wrong`} className="text-sm font-semibold" style={{ color: DANGER }}>
               {wrong && t(wrong === "long" ? "feedback.long" : "feedback.empty")}
             </p>
-            <h2 className="pt-3 font-semibold">{t("feedback.with")}</h2>
-            <dl>
-              <Fact label={t("feedback.account")}>{me.data?.id}</Fact>
-              <Fact label={t("feedback.email")}>{t("feedback.emailValue")}</Fact>
-              <Fact label={t("feedback.page")}>{page ?? t("feedback.noPage")}</Fact>
-              <Fact label={t("feedback.version")}>{t("feedback.versionValue")}</Fact>
-              <Fact label={t("feedback.browser")}>
-                <details>
-                  <summary className="min-h-11 cursor-pointer py-2.5 focus-visible:outline-2 focus-visible:outline-link">
-                    {t("feedback.browserShow")}
-                  </summary>
+            <details>
+              <summary className="min-h-11 cursor-pointer py-1 text-sm text-text-secondary focus-visible:outline-2 focus-visible:outline-link">
+                {t("feedback.with")}
+              </summary>
+              <dl>
+                <Fact label={t("feedback.account")}>{me.data?.id}</Fact>
+                <Fact label={t("feedback.page")}>{page ?? t("feedback.noPage")}</Fact>
+                <Fact label={t("feedback.browser")}>
                   <span className="break-all">{navigator.userAgent}</span>
-                </details>
-              </Fact>
-            </dl>
+                </Fact>
+              </dl>
+            </details>
           </div>
           <div role="alert" className="font-semibold">
             {failed && (

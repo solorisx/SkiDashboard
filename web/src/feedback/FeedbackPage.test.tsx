@@ -72,23 +72,45 @@ test("sends the text and the page, says so and takes the focus there", async () 
   expect(sent).toEqual([{ body: { text: "The lift is missing", page: "/areas/3" }, token: "abc" }]);
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: t("feedback.again") }));
-  expect((await box()).value).toBe("");
+  const field = await box();
+  expect(field.value).toBe("");
+  await vi.waitFor(() => expect(document.activeElement).toBe(field));
 });
 
-test("names what is sent with it", async () => {
+test("names all that is sent in one sentence, the values folded away", async () => {
   show("/feedback", "/days/7");
   await box();
-  const facts = [...document.querySelectorAll("dl > div")].map((fact) => [
+  const details = document.querySelector("details")!;
+  expect(details.open).toBe(false);
+  for (const word of ["account number", "email address", "page", "app version", "browser"]) {
+    expect(details.querySelector("summary")!.textContent).toContain(word);
+  }
+  const facts = [...details.querySelectorAll("dl > div")].map((fact) => [
     fact.querySelector("dt")!.textContent,
     fact.querySelector("dd")!.textContent,
   ]);
   expect(facts).toEqual([
     [t("feedback.account"), "12"],
-    [t("feedback.email"), t("feedback.emailValue")],
     [t("feedback.page"), "/days/7"],
-    [t("feedback.version"), t("feedback.versionValue")],
-    [t("feedback.browser"), t("feedback.browserShow") + navigator.userAgent],
+    [t("feedback.browser"), navigator.userAgent],
   ]);
+});
+
+test("a draft keeps the page it was begun on, until it is emptied", async () => {
+  const router = show("/feedback", "/areas");
+  await write("Half a sentence");
+  await act(() => router.navigate("/more"));
+  await act(() => router.navigate("/feedback", { state: { from: "/" } }));
+  await box();
+  expect(document.querySelector("dl")!.textContent).toContain("/areas");
+  send();
+  await isSent();
+  expect(sent[0]!.body).toEqual({ text: "Half a sentence", page: "/areas" });
+  fireEvent.click(screen.getByRole("button", { name: t("feedback.again") }));
+  await write("Another");
+  send();
+  await isSent();
+  expect(sent[1]!.body).toEqual({ text: "Another", page: "/" });
 });
 
 test.each([undefined, "/No_Such", `/${"a".repeat(101)}`])("from %s it is about no page", async (from) => {
@@ -149,16 +171,21 @@ test("counts from 3 500, as the server does: an emoji as one, without the space 
 });
 
 test.each([
-  ["offline", () => Promise.reject(new TypeError("Failed to fetch")), t("feedback.offline")],
+  ["no answer", () => Promise.reject(new TypeError("Failed to fetch")), t("feedback.unclear")],
   ["429", refused(429, "rate_limited"), t("feedback.tooMany")],
-  ["503", refused(503, "mail_failed"), t("feedback.mailFailed")],
-  ["500", refused(500, "server_error"), t("feedback.failed")],
+  ["mail failed", refused(503, "mail_failed"), t("feedback.mailFailed")],
+  ["mail unclear", refused(503, "mail_unclear"), t("feedback.unclear")],
+  ["500", refused(500, "server_error"), t("feedback.unclear")],
+  ["a proxy's 502", () => new Response("<html>", { status: 502 }), t("feedback.unclear")],
+  ["403", refused(403, "csrf_failed"), t("feedback.failed")],
 ])("%s: says why, keeps the text and names the address", async (_, failing, why) => {
   answer = failing;
   show();
   await write("Hello");
   send();
   await vi.waitFor(() => expect(alerts()).toContain(why));
+  // A reload would lose the text
+  expect(alerts()).not.toMatch(/reload/i);
   expect((await box()).value).toBe("Hello");
   const mail = screen.getByRole("link", { name: "contact@slopelog.com" });
   expect(mail.getAttribute("href")).toBe("mailto:contact@slopelog.com");
@@ -184,7 +211,7 @@ test("known to be offline, it is still tried at once, not held until later", asy
     show();
     await write("Hello");
     send();
-    await vi.waitFor(() => expect(alerts()).toContain(t("feedback.offline")));
+    await vi.waitFor(() => expect(alerts()).toContain(t("feedback.unclear")));
     expect(sent).toHaveLength(1);
   } finally {
     onlineManager.setOnline(true);
