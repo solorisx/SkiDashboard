@@ -38,9 +38,11 @@ export default function OfflineLine(): ReactNode {
   return (
     <div className="bg-bg-subtle text-sm text-text-secondary">
       <div className="mx-auto flex min-h-9 max-w-2xl items-center gap-2 px-4 py-1">
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M9 5.6A6 6 0 0 1 17.6 10 4.5 4.5 0 0 1 20.5 17.6M6.2 8.2A5.5 5.5 0 0 0 6.5 19H16M3 3l18 18" />
-        </svg>
+        {down && (
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 5.6A6 6 0 0 1 17.6 10 4.5 4.5 0 0 1 20.5 17.6M6.2 8.2A5.5 5.5 0 0 0 6.5 19H16M3 3l18 18" />
+          </svg>
+        )}
         <p>
           {/* Only this is announced, once: the time is another on every page */}
           <output>{down && t(`offline.${down}`)}</output>

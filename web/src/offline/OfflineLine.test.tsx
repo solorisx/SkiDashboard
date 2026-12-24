@@ -36,6 +36,7 @@ test("says since when, in the user's time zone, and only once that there is no s
   offline.set({ down: "offline", oldest });
   const { container, router } = show();
   expect(container.textContent).toBe("Offline · data from 01:05");
+  expect(container.querySelector("svg")).not.toBeNull();
   const status = screen.getByRole("status");
   expect(status.textContent).toBe("Offline");
   await act(() => router.navigate("/areas"));
@@ -48,6 +49,7 @@ test("says since when, in the user's time zone, and only once that there is no s
   expect(container.textContent).toBe("Can't reach Slopelog · data from 01:05");
   act(() => offline.set({ down: null, oldest }));
   expect(container.textContent).toBe("Showing data from 01:05");
+  expect(container.querySelector("svg")).toBeNull();
 });
 
 test.each([
