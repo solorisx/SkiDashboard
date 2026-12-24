@@ -45,8 +45,8 @@ export function MorePage() {
           </Link>
         </li>
         <li>
-          {/* What this tab has kept of the user goes with them */}
-          <a className={row} href="/accounts/logout/" onClick={() => sessionStorage.clear()}>
+          {/* Only asks. The answer signs out, and has the device cleared: here and in the other tabs */}
+          <a className={row} href="/accounts/logout/">
             {t("more.signOut")}
           </a>
         </li>
