@@ -115,6 +115,13 @@ class Passes(AreasTestCase):
         ride(self.user, area, [], at(2026, 1, 9, 12), timezone="Europe/Zurich")
         self.assertEqual(self.verdict()["days"], 1)
 
+    def test_an_evening_on_the_last_day_far_west(self):
+        area = make_covered_area()
+        self.season_pass(area, valid_from=date(2026, 1, 10), valid_until=date(2026, 1, 10))
+        # The 11th in UTC
+        ride(self.user, area, [], at(2026, 1, 11, 4), timezone="America/Los_Angeles")
+        self.assertEqual(self.verdict()["days"], 1)
+
     def test_the_ends_of_the_calendar(self):
         area = make_covered_area()
         self.season_pass(area, valid_from=date.min, valid_until=date.max)

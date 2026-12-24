@@ -44,6 +44,7 @@ class ClientErrorIn(Schema):
         "/areas/:id/lifts/:line",
         "/areas/:id/pistes/:line",
         "/next",
+        "/passes",
         "/more",
         "*",
     ]
