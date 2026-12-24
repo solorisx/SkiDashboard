@@ -8,9 +8,13 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import { errorReporting } from "./app/errorReport";
 import { createQueryClient } from "./app/queryClient";
 import { routes } from "./app/routes";
+import { applyStoredTheme, startWorker } from "./app/worker";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing");
+
+applyStoredTheme();
+startWorker();
 
 createRoot(root, errorReporting()).render(
   <StrictMode>

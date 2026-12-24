@@ -23,7 +23,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("slopelog-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
@@ -38,7 +38,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   const path = url.pathname;
-  if (path.startsWith("/api/") || path.startsWith("/admin/") || path.startsWith("/accounts/") || path.startsWith("/static/")) {
+  if (path.startsWith("/app/") || path.startsWith("/api/") || path.startsWith("/admin/") || path.startsWith("/accounts/") || path.startsWith("/static/")) {
     return;
   }
   event.respondWith(
