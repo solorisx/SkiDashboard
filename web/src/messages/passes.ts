@@ -76,6 +76,7 @@ export const { t, tn } = translator({
   "price.savedFor.other": "Saved for {count} days.",
   "price.removedFor.one": "Removed for {count} day.",
   "price.removedFor.other": "Removed for {count} days.",
+  "price.atLeast": "At least {amount}",
   "price.savedStale": "Saved. Figures not updated",
   "price.removedStale": "Removed. Figures not updated",
   "price.badAmount": "Enter an amount such as 67 or 67.50, up to 7 digits before the point.",

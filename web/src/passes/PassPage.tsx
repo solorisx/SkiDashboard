@@ -41,8 +41,8 @@ function TicketButton({ day, date, prices }: { day: TicketDay; date: string; pri
       aria-expanded={open}
       aria-controls={open ? `form-${day.date}` : undefined}
       onClick={() => (open ? editor.close() : editor.show(day.date))}
-      // Above the link that covers the row
-      className={`relative z-10 ml-auto min-h-11 max-w-full shrink-0 rounded-lg border border-border-strong px-3 py-1 text-right ${
+      // Positioned and after the link that covers the row, so it lies above it. No z-index: it would cover the tab bar
+      className={`relative ml-auto min-h-11 max-w-full shrink-0 rounded-lg border border-border-strong px-3 py-1 text-right ${
         day.ticket ? "" : "border-dashed"
       } ${open ? "bg-bg-subtle" : "bg-bg-card"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}
     >

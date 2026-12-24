@@ -36,7 +36,7 @@ function Sum({ days, totals, unpriced_days }: TicketDays) {
 function totalText({ totals, unpriced_days }: TicketDays) {
   const amount = totalsText(totals);
   return [
-    totals.length ? t(unpriced_days ? "passes.atLeast" : "passes.inTickets", { amount }) : "",
+    totals.length ? t(unpriced_days ? "price.atLeast" : "passes.inTickets", { amount }) : "",
     unpriced_days ? missingText(unpriced_days) : "",
   ]
     .filter(Boolean)

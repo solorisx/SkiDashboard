@@ -45,6 +45,8 @@ export function useTicketEditor() {
       if (mutation.isError) mutation.reset();
     },
     show(date: string) {
+      // Its form is there already: what was typed stays
+      if (open === date) return document.querySelector<HTMLElement>(`#form-${date} [inputmode=decimal]`)?.focus();
       if (busy) return;
       mutation.reset();
       setSaved(null);

@@ -158,6 +158,18 @@ test("different own prices in the season: says that they are replaced", async ()
   expect(form()!.textContent).not.toContain(t("price.replaces"));
 });
 
+test("the count has the days of the saved season only", async () => {
+  const days = [
+    passDay({ date: "2026-02-15" }),
+    passDay({ date: "2026-02-14" }),
+    passDay({ date: "2025-02-14", season: "2024-2025" }),
+  ];
+  show(() => passDetail({ valid_from: "2024-11-01", days }));
+  await openRow("15 Feb 2026");
+  save();
+  await vi.waitFor(() => expect(said()).toContain("Saved for 2 days."));
+});
+
 test("remove your price", async () => {
   show(() => passDetail({ days: [passDay({ areas: [area(1, "A", chf("67.00"), true)] })] }));
   await openRow("14 Feb");
@@ -271,6 +283,12 @@ test("the card of an unpriced pass opens the first row without a price, one form
   expect(document.querySelectorAll("form")).toHaveLength(1);
   expect(rowButton("14 Feb").getAttribute("aria-expanded")).toBe("true");
   expect(document.activeElement).toBe(amount());
+  // With that form open already it leads back to the amount, and keeps what was typed
+  type("12");
+  button(t("price.enterMissing"))!.focus();
+  fireEvent.click(button(t("price.enterMissing"))!);
+  expect(document.activeElement).toBe(amount());
+  expect(amount().value).toBe("12");
 });
 
 test("no such button on a pass that isn't unpriced", async () => {
@@ -293,5 +311,5 @@ test("on the days without a pass it says the new total", async () => {
   await openRow("14 Feb 2026");
   type("60");
   save();
-  await vi.waitFor(() => expect(said()).toBe("Saved for 1 day. at least CHF 1 134, 1 price missing"));
+  await vi.waitFor(() => expect(said()).toBe("Saved for 1 day. At least CHF 1 134, 1 price missing"));
 });

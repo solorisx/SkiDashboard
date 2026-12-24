@@ -2107,3 +2107,47 @@ test("price: the server's own refusal stands at its field, and it takes the remo
   expect((await removed).status()).toBe(204);
   await expect(page.locator("[data-saved]")).toContainText("Removed for 1 day.");
 });
+
+/** Scrolls from the top to the end and says which taps on a tab would hit something else. */
+const coveredTaps = (page: Page) =>
+  page.evaluate(() => {
+    const tabs = [...document.querySelectorAll("nav a")];
+    const hit = new Set<string>();
+    const end = document.documentElement.scrollHeight - window.innerHeight;
+    for (let top = 0; top < end + 8; top += 8) {
+      window.scrollTo(0, top);
+      for (const tab of tabs) {
+        const { x, y, width, height } = tab.getBoundingClientRect();
+        for (const across of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          for (const down of [0.1, 0.5, 0.9]) {
+            const found = document.elementFromPoint(x + width * across, y + height * down);
+            if (!tab.contains(found)) hit.add(`${tab.textContent}: ${found?.textContent}`);
+          }
+        }
+      }
+    }
+    return { scrolled: end, hit: [...hit] };
+  });
+
+for (const [name, path, url, json] of [
+  ["a pass", "/app/passes/1", PASS, paidPass],
+  [
+    "the days without a pass",
+    "/app/passes/without",
+    WITHOUT,
+    ticketDays({ days: Array.from({ length: 20 }, (_, i) => ticketDay({ date: dayOf(i), day_ids: i === 1 ? [1, 2] : [i + 3] })), totals: [chf("1340.00")] }),
+  ],
+] as const) {
+  test(`price: on ${name} nothing of a row or its form covers a tab`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "the tabs lie over the list on a phone only");
+    await page.route(url, (route) => route.fulfill({ json }));
+    await page.goto(path);
+    await expect(page.locator("[data-day]").first()).toBeVisible();
+    for (const open of [false, true]) {
+      if (open) await page.locator("[data-day] button").nth(4).click();
+      const { scrolled, hit } = await coveredTaps(page);
+      expect(scrolled).toBeGreaterThan(300);
+      expect(hit).toEqual([]);
+    }
+  });
+}
