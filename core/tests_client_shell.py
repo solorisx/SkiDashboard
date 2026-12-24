@@ -4,10 +4,13 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialApp
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
+from django.utils.crypto import get_random_string
 from whitenoise.middleware import WhiteNoiseMiddleware
 
 from core import client_shell
@@ -64,6 +67,80 @@ class ClientShellTests(TestCase):
             self.assertLogs("core.client_shell", "ERROR"),
         ):
             self.assertEqual(self.client.get("/app/").status_code, 503)
+
+
+@override_settings(NEW_CLIENT_ENABLED=True)
+class WaitingMessageTests(TestCase):
+    WAITING = "Connect your Strava account first."
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(client_shell, "INDEX", SOURCE))
+        SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
+        password = get_random_string(20)
+        self.user = User.objects.create_user("visitorqzx", "visitorqzx@example.com", password)
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True, primary=True)
+        UserProfile.objects.update_or_create(user=self.user, defaults={"profile_confirmed": True})
+        self.credentials = {"login": self.user.email, "password": password}
+        self.enterContext(override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk})))
+
+    def sign_in(self):
+        response = self.client.post(reverse("account_login"), {**self.credentials, "next": "/app/"})
+        self.assertRedirects(response, "/app/", fetch_redirect_response=False)
+
+    def end_session(self):
+        """The session runs out; the browser keeps its other cookies."""
+        del self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+    def leave_a_message(self):
+        # An old page's form; the message waits because the redirect is not followed
+        self.client.force_login(self.user)
+        self.client.post(reverse("sync_strava"))
+
+    def assert_names_nobody(self):
+        page = self.client.get(reverse("account_login"))
+        self.assertNotContains(page, self.user.username)
+        self.assertNotContains(page, 'role="status"')
+
+    def test_sign_in_page_names_nobody_after_the_client(self):
+        self.sign_in()
+        self.assertEqual(self.client.get("/app/").status_code, 200)
+        self.end_session()
+        self.assert_names_nobody()
+
+    def test_sign_in_page_names_nobody_without_the_client(self):
+        self.sign_in()
+        self.end_session()
+        self.assert_names_nobody()
+
+    def test_the_client_drops_other_waiting_messages(self):
+        self.leave_a_message()
+        self.client.get("/app/")
+        self.assertNotContains(self.client.get(reverse("strava-connection")), self.WAITING)
+
+    def test_a_redirect_to_sign_in_drops_none(self):
+        self.leave_a_message()
+        self.end_session()
+        self.assertEqual(self.client.get("/app/").status_code, 302)
+        self.assertContains(self.client.get(reverse("account_login")), self.WAITING)
+
+    def test_a_missing_build_drops_none(self):
+        self.leave_a_message()
+        with (
+            mock.patch.object(client_shell, "INDEX", Path("/nonexistent")),
+            self.assertLogs("core.client_shell", "ERROR"),
+        ):
+            self.client.get("/app/")
+        self.assertContains(self.client.get(reverse("strava-connection")), self.WAITING)
+
+    def test_old_pages_show_messages_once(self):
+        self.leave_a_message()
+        self.assertContains(self.client.get(reverse("strava-connection")), self.WAITING)
+        self.assertNotContains(self.client.get(reverse("strava-connection")), self.WAITING)
+
+    def test_signing_out_still_says_so(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("account_logout"), follow=True)
+        self.assertContains(response, "You have signed out.")
 
 
 class AssetTests(SimpleTestCase):
