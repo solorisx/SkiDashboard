@@ -414,6 +414,33 @@ class FitTests(ClimbTestCase):
             self.parser._line_of(lift)
 
 
+class FewSamplesTests(ClimbTestCase):
+    """Too little is recorded between the ends of a climb to tell how well a lift fits."""
+
+    BOTTOM_, TOP_ = (0, 0, 1000), (0, 2000, 1800)
+
+    def test_the_whole_is_taken_only_if_every_sample_is_near_its_line(self):
+        self.lift("C", bottom=(0, 0), top=(0, 2000))
+        for x, expected in ((45, ["C"]), (55, [])):
+            with self.subTest(metres=x):
+                middle = (x, 1000, 1400)
+
+                laps = self.rides((self.TOP_, self.BOTTOM_, self.BOTTOM_), (middle,), (self.TOP_, self.BOTTOM_))
+
+                self.assertEqual(laps[1], expected)
+                Activity.objects.all().delete()
+                self.parser = ActivityParser()
+
+    def test_the_whole_does_not_drop_a_short_lift_that_a_part_found(self):
+        # "long" starts near enough to the start of "short" to seem the only one ridden
+        self.lift("short", bottom=(0, 0), top=(0, 220))
+        self.lift("long", bottom=(60, 200), top=(0, 2000))
+
+        laps = self.rides((self.TOP_, self.BOTTOM_, (0, 220, 1090)), (self.TOP_, self.BOTTOM_))
+
+        self.assertEqual(laps[1], ["short"])
+
+
 class UncutTests(ClimbTestCase):
     def test_a_way_whose_climbs_match_nothing_is_matched_as_a_whole(self):
         self.lift("long", bottom=(0, 0), top=(0, 2500))

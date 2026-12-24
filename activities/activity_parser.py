@@ -2075,12 +2075,16 @@ class ActivityParser:
         matched as a whole.
         """
         times, altitude = activity_streams["time"].data, activity_streams["altitude"].data
-        found = [
-            match
-            for stretches in self._climbs(altitude, parts)
-            for match in self._match_climb(activity_instance, activity_streams, stretches)
-        ]
+        found, doubted = [], False
+        for stretches in self._climbs(altitude, parts):
+            matches = self._match_climb(activity_instance, activity_streams, stretches)
+            if matches is None:
+                matches, doubted = self._match_parts(activity_instance, activity_streams, stretches), True
+            found += matches
         if not any(rides for _, _, _, rides in found):
+            if doubted:
+                # A doubted lift must not come back by matching the way as a whole, unless every part is a climb
+                return any(self._match_ride_part(activity_instance, activity_streams, *p) is None for p in parts)
             way = altitude[parts[0][0] : parts[-1][1] + 1]
             return way[-1] - min(way) < self.config.TURNING_POINT_PROMINENCE
 
@@ -2119,12 +2123,15 @@ class ActivityParser:
 
     def _match_climb(
         self, activity_instance: Activity, activity_streams: Dict[str, Any], stretches: List[Tuple[int, int]]
-    ) -> List[Tuple[int, int, int, Optional[List[Tuple[Aerialway, bool]]]]]:
+    ) -> Optional[List[Tuple[int, int, int, Optional[List[Tuple[Aerialway, bool]]]]]]:
         """
         The lifts of one climb from ``_climbs``, as (first sample, last sample, sample the ride starts at, rides).
 
         The climb as a whole if that finds lifts that fit the track. Otherwise each recorded part and gap by itself,
         if the whole finds nothing or they fit better. Rides are as from ``_match_ride_part``.
+
+        With too few samples to tell the fit, the whole is only taken if each of them is near its lines and it has every
+        lift that a recorded part finds by itself. Else None: the parts are matched as by ``_match_parts``.
         """
         altitude = activity_streams["altitude"].data
         first, last = stretches[0][0], stretches[-1][1]
@@ -2138,7 +2145,9 @@ class ActivityParser:
         if len(stretches) == 1:
             return as_whole
         fit = self._track_fit(activity_streams, first, last, whole) if whole else None
-        if whole and (fit is None or fit <= BAD_FIT_METERS):
+        if whole and fit is None:
+            return as_whole if self._bears_out(activity_instance, activity_streams, stretches, whole) else None
+        if whole and fit <= BAD_FIT_METERS:
             return as_whole
 
         pieces = []
@@ -2154,6 +2163,44 @@ class ActivityParser:
         pieces_fit = self._track_fit(activity_streams, first, last, rides)
         return pieces if pieces_fit is not None and pieces_fit <= fit - BETTER_FIT_METERS else as_whole
 
+    def _bears_out(
+        self,
+        activity_instance: Activity,
+        activity_streams: Dict[str, Any],
+        stretches: List[Tuple[int, int]],
+        rides: List[Tuple[Aerialway, bool]],
+    ) -> bool:
+        """Whether the little that is recorded of a climb speaks for these lifts, or at least not against them."""
+        distances = self._sample_distances(activity_streams, stretches[0][0], stretches[-1][1], rides)
+        if any(distance > BAD_FIT_METERS for distance in distances):
+            return False
+        lifts = {lift.pk for lift, _ in rides}
+        return all(
+            lift.pk in lifts
+            for part in stretches[::2]
+            for lift, _ in self._match_ride_part(activity_instance, activity_streams, *part) or []
+        )
+
+    def _match_parts(
+        self, activity_instance: Activity, activity_streams: Dict[str, Any], stretches: List[Tuple[int, int]]
+    ) -> List[Tuple[int, int, int, Optional[List[Tuple[Aerialway, bool]]]]]:
+        """
+        The lifts of one climb by its recorded parts, each on its own, as from ``_match_climb``.
+
+        The way across a gap is only matched where neither part beside it is a climb.
+        """
+        matches = [
+            (a, b, a, self._match_ride_part(activity_instance, activity_streams, a, b)) for a, b in stretches[::2]
+        ]
+        found = matches[:1]
+        for before, after in zip(matches, matches[1:]):
+            if before[3] is None and after[3] is None:
+                a, b = before[1], after[0]
+                # Without a lift the gap is like a stop, so it does not end a ride
+                found.append((a, b, a, self._match_ride_part(activity_instance, activity_streams, a, b) or None))
+            found.append(after)
+        return found
+
     def _track_fit(
         self, activity_streams: Dict[str, Any], first: int, last: int, rides: List[Tuple[Aerialway, bool]]
     ) -> Optional[float]:
@@ -2162,18 +2209,25 @@ class ActivityParser:
 
         Without the samples near either end, and None if fewer than ``FIT_MIN_SAMPLES`` are left.
         """
+        distances = self._sample_distances(activity_streams, first, last, rides)
+        return sum(distances) / len(distances) if len(distances) >= FIT_MIN_SAMPLES else None
+
+    def _sample_distances(
+        self, activity_streams: Dict[str, Any], first: int, last: int, rides: List[Tuple[Aerialway, bool]]
+    ) -> List[float]:
+        """The metres from each sample away from both ends to the nearest line of these lifts."""
         samples = [Point(sample, srid=4326) for sample in _span_samples(activity_streams, first, last)]
         ends = samples[0], samples[-1]
         samples = [s for s in samples if all(_metres_between(s, end) > FIT_END_METERS for end in ends)]
-        if len(samples) < FIT_MIN_SAMPLES:
-            return None
+        if not samples:
+            return []
         srid = utm_srid(samples[0])
         lines = [
             _project(LineString([point.coords for point in self._line_of(lift)]), srid)
             for lift in {lift.pk: lift for lift, _ in rides}.values()
         ]
         samples = _project(MultiPoint(samples), srid)
-        return sum(min(line.distance(sample) for line in lines) for sample in samples) / len(samples)
+        return [min(line.distance(sample) for line in lines) for sample in samples]
 
     def _line_of(self, lift: Aerialway) -> List[Point]:
         """The positions along a lift's line, without one those of its stations."""
