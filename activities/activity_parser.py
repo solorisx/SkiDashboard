@@ -122,6 +122,8 @@ STALE_STEP_METERS = 200
 # Across a gap the recording may resume off the top of the lift ridden in it, or have stopped before the bottom: one
 # end of the gap needs a station of the lift within the usual distance, the other within this
 GAP_END_METERS = 500
+# No lift is guessed where a funicular ends this near the first run: it is no lift for us, and may well have been taken
+FUNICULAR_END_METERS = 200
 FIT_END_METERS = 250
 FIT_MIN_SAMPLES = 5
 # Over this the climb as a whole is doubtful, and its parts and gaps are matched one by one
@@ -2081,7 +2083,30 @@ class ActivityParser:
         if _metres_between(first_sample, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
             return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream))
         lift = self._guess_first_lift(lifts, self._has_earlier_recording(activity_instance))
-        return [(lift, True)] if lift else []
+        if not lift or self._funicular_ends_near(lap.start_position):
+            return []
+        return [(lift, True)]
+
+    def _funicular_ends_near(self, point: Point) -> bool:
+        """
+        Whether a funicular ends within ``FUNICULAR_END_METERS`` of a point, in one query.
+
+        Its line may be drawn in pieces: a node that two of them share, a joint or a passing loop, is no end.
+        """
+        nearby = Node.objects.filter(geom__dwithin=(point, _dwithin_deg(point, FUNICULAR_END_METERS)))
+        ways = WayNode.objects.filter(node__in=nearby, way__tags__railway="funicular").values("way_id")
+        lines, ways_at = defaultdict(list), defaultdict(set)
+        way_nodes = WayNode.objects.filter(way_id__in=ways).order_by("way_id", "sequence", "id")
+        for way_id, node_id, position in way_nodes.values_list("way_id", "node_id", "node__geom"):
+            lines[way_id].append((node_id, position))
+            ways_at[node_id].add(way_id)
+        return any(
+            len(ways_at[node_id]) == 1 and _metres_between(position, point) <= FUNICULAR_END_METERS
+            for line in lines.values()
+            # A closed line has no ends
+            if len(line) > 1 and line[0][0] != line[-1][0]
+            for node_id, position in (line[0], line[-1])
+        )
 
     def _guess_first_lift(
         self, lifts: List[Tuple[float, Aerialway, Station, Station]], later_recording: bool
