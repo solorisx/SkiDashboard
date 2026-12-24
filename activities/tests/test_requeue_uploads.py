@@ -5,12 +5,12 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.core import mail
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import TestCase, TransactionTestCase
 from kombu.exceptions import OperationalError
 
+from activities.activity_parser import ProfileManager
 from activities.ingest import uploads
 from activities.ingest.uploads import MSG_STALE, store_upload
 from activities.models import Activity, IgnoredSource, UploadedFile
@@ -18,6 +18,7 @@ from activities.tasks import import_uploaded_file_task, scheduled_strava_sync
 from core.tests_account_deletion import Worker, after
 
 from .test_ingest_uploads import make_activity, make_gpx
+from .test_process_track import admin_email_on
 
 NOON = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
 MINUTE = timedelta(minutes=1)
@@ -185,23 +186,21 @@ class RequeueTests(LostFiles, TestCase):
         self.tick(11)
         self.assertEqual(self.sent, [upload.pk])
 
-    @override_settings(ADMINS=[("Admin", "admin@example.com")])
-    def test_a_file_that_waited_three_weeks_is_imported_without_mail(self):
+    def mails_of_an_import_after(self, days):
+        """The summary tasks queued and the admin mails sent for a file imported ``days`` after it was sent."""
         upload = self.lost()
-        self.tick(21 * 24 * 60)
-        with self.commits(), patch("activities.tasks.send_activity_summary_email_task.delay") as summary:
-            import_uploaded_file_task(self.sent[0])
-
+        self.tick(days * 24 * 60 + 11)
+        with patch("activities.tasks.send_activity_summary_email_task.delay") as summary:
+            with patch.object(ProfileManager, "notify_admin") as admin, admin_email_on(), self.commits():
+                import_uploaded_file_task(self.sent[0])
         self.assertEqual(self.state(upload)[0], "done")
-        summary.assert_not_called()
-        self.assertEqual(mail.outbox, [])
+        return summary.call_count, admin.call_count
+
+    def test_a_file_that_waited_three_weeks_is_imported_without_mail(self):
+        self.assertEqual(self.mails_of_an_import_after(days=21), (0, 0))
 
     def test_a_file_of_today_still_gets_its_mails(self):
-        upload = self.lost()
-        with patch.object(uploads, "process_track", side_effect=RuntimeError) as process:
-            with self.assertLogs("activities.ingest.uploads", "ERROR"), self.commits():
-                import_uploaded_file_task(upload.pk)
-        self.assertNotIn("notify", process.call_args.kwargs)
+        self.assertEqual(self.mails_of_an_import_after(days=0), (1, 1))
 
     def test_an_old_file_of_an_existing_day_is_attached_to_it(self):
         day = make_activity(self.user)
