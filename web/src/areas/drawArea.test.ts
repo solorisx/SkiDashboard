@@ -167,9 +167,9 @@ test("a tap finds a lift, both ways of a piste, the nearer of two side by side, 
 
 const config: MapConfig = { url: "http://t/{z}", attribution: "A", subdomains: "", max_zoom: 19, apikey: "", referrer_policy: "origin" };
 
-function draw() {
+function draw(dark = false) {
   const onTap = vi.fn<(key: string | null) => void>();
-  const handle = drawArea(document.createElement("div"), { title: "T", data: data(), config, dark: false, onTap }, () => {}, () => {});
+  const handle = drawArea(document.createElement("div"), { title: "T", data: data(), config, dark, onTap }, () => {}, () => {});
   return { handle, onTap, map: made.maps.at(-1) as Made };
 }
 
@@ -192,7 +192,7 @@ test("ridden lies on top of left, filled and empty by their layers, and the view
   ]);
   const paint = (id: string) => layers.find((layer) => layer.id === id)!.paint;
   expect(paint("piste")["line-width"]).toEqual(["interpolate", ["linear"], ["zoom"], 11, 2.6, 14, 4.5]);
-  expect(paint("piste-left-edge")["line-color"]).toEqual(["get", "colour"]);
+  expect(paint("piste-left-edge")["line-color"]).toEqual(["get", "edge"]);
   // A ridden lift is black on white; the halo under the tapped line is the slope's blue
   expect([paint("lift")["line-color"], paint("lift-edge")["line-color"]]).toEqual(["sign-black", "on-primary"]);
   expect(paint("lit")["line-color"]).toBe("slope");
@@ -224,4 +224,46 @@ test("a click tells which line it meant", () => {
   map.handlers.click?.({ point: { x: 50, y: 3 } });
   map.handlers.click?.({ point: { x: 50, y: 50 } });
   expect(onTap.mock.calls).toEqual([["lift-1"], [null]]);
+});
+
+const TOKENS = {
+  "sign-black": "#0b1220",
+  "sign-blue": "#1d4ed8",
+  "neutral-bg": "#475569",
+  "on-primary": "#ffffff",
+  "text-primary": "#f1f5f9",
+  "bg-page": "#0f172a",
+  "bg-subtle": "#334155",
+};
+
+test.each([
+  ["light", false, { liftRidden: ["#0b1220", "#ffffff"], liftLeft: ["#0b1220", "#ffffff"], pisteLeft: "#ffffff" }],
+  ["dark", true, { liftRidden: ["#f1f5f9", "#0f172a"], liftLeft: ["#f1f5f9", "#334155"], pisteLeft: "#334155" }],
+])("%s: ridden looks filled and left looks hollow", (_, dark, expected) => {
+  for (const [name, value] of Object.entries(TOKENS)) document.documentElement.style.setProperty(`--sl-${name}`, value);
+  const { map } = draw(dark);
+  const colour = (id: string) => map.options.style.layers.find((layer) => layer.id === id)!.paint["line-color"];
+  // The line, then its edge; for what is left the edge, then the inside
+  expect([colour("lift"), colour("lift-edge")]).toEqual(expected.liftRidden);
+  expect([colour("lift-left-edge"), colour("lift-left")]).toEqual(expected.liftLeft);
+  expect([colour("piste-left"), colour("piste-edge")]).toEqual([expected.pisteLeft, "#ffffff"]);
+});
+
+/** The fill and the edge of a line of the area, its third piste without a grade. */
+function colours(dark: boolean, key: string) {
+  const input = data();
+  input.lines = input.lines.map((line) =>
+    keyOf(line) === "piste-13" && "piste" in line ? { ...line, piste: { ...line.piste, difficulty: null } } : line,
+  );
+  const { colour, edge } = areaFeatures(input, dark).find((feature) => feature.properties.key === key)!.properties;
+  return [colour, edge];
+}
+
+test("on the dark ground the edges are lightened, and the grey of a piste without a grade", () => {
+  for (const [name, value] of Object.entries(TOKENS)) document.documentElement.style.setProperty(`--sl-${name}`, value);
+  expect(colours(false, "piste-14")).toEqual(["#0b1220", "#0b1220"]);
+  // A ridden black piste stays black
+  expect(colours(true, "piste-14")).toEqual(["#0b1220", "#c2c4c7"]);
+  expect(colours(true, "piste-11")).toEqual(["#1d4ed8", "#839eea"]);
+  expect(colours(true, "piste-13")).toEqual(["#9aa2ad", "#9aa2ad"]);
 });

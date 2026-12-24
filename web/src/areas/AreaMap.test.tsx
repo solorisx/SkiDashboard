@@ -227,6 +227,7 @@ test("a map made anew, as for another theme, lights the line of the open card", 
   act(() => void client.setQueryData(meQuery.queryKey, { theme: "dark" } as never));
   await vi.waitFor(() => expect(vi.mocked(drawArea).mock.calls.length).toBe(made + 1));
   expect(handle.light).toHaveBeenCalledWith("lift-1");
+  expect(vi.mocked(drawArea).mock.lastCall![1].dark).toBe(true);
 });
 
 test("the card stands above the credits, however high they are", async () => {
