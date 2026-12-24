@@ -766,6 +766,12 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await checkScreen("fix-add");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.waitForTimeout(500);
+      await page.getByRole("button", { name: /^Add a piste/ }).first().click();
+      await expect(page.locator("[data-choices] button").first()).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("fix-add-piste");
     });
   });
 }
@@ -791,6 +797,62 @@ test("fix: a lift added and undone on the server, also after a reload", async ({
   await expect(rows).toHaveCount(before);
   await page.reload();
   await expect(rows).toHaveCount(before);
+});
+
+// Writes too: adds, changes and removes a piste, and takes each back
+test("fix: a piste added, changed and removed, each undone on the server", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "18 Jan 2025");
+  const run = page.locator("[data-run]").first();
+  const names = () => run.locator("[data-piste] .font-semibold").allInnerTexts();
+  const before = await names();
+  const outcome = page.locator("[data-outcome]");
+  // A tap right after an answer, on the same spot, counts as part of the one before
+  const pause = () => page.waitForTimeout(500);
+  const choose = async () => {
+    // One that the run doesn't have
+    const choices = page.locator("[data-choices] button");
+    await expect(choices.first()).toBeVisible();
+    for (const [index, name] of (await choices.locator("span span span:first-child").allInnerTexts()).entries()) {
+      if (before.includes(name)) continue;
+      await pause();
+      await choices.nth(index).click();
+      return name;
+    }
+    throw new Error("No other piste nearby");
+  };
+  const undo = async () => {
+    await pause();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(outcome).toHaveText("Undone.");
+    expect((await names()).toSorted()).toEqual(before.toSorted());
+  };
+
+  await run.getByRole("button", { name: /^Add a piste/ }).click();
+  const added = await choose();
+  await pause();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(outcome).toContainText("Piste added");
+  expect(await names()).toContain(added);
+  await undo();
+
+  await pause();
+  await run.locator("[data-piste]").first().getByRole("button", { name: /^Change/ }).click();
+  await page.getByRole("button", { name: "Change the piste" }).click();
+  const other = await choose();
+  await pause();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(outcome).toContainText("Piste changed");
+  expect(await names()).toContain(other);
+  await undo();
+
+  await pause();
+  await run.locator("[data-piste]").first().getByRole("button", { name: /^Remove/ }).click();
+  await expect(outcome).toContainText("Removed:");
+  await expect(run.locator("[data-piste]")).toHaveCount(before.length - 1);
+  await undo();
+  await page.reload();
+  await expect(run.locator("[data-piste]")).toHaveCount(before.length);
 });
 
 // The first run takes a lift from the start of the recording, the last one up to its end: both ends of what is allowed
