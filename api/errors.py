@@ -4,9 +4,16 @@ import logging
 import traceback
 
 import pydantic
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import (
+    BadRequest,
+    PermissionDenied,
+    RequestDataTooBig,
+    TooManyFieldsSent,
+    TooManyFilesSent,
+)
 from django.db import Error as DatabaseError
 from django.http import Http404, JsonResponse
+from django.http.multipartparser import MultiPartParserError
 from ninja import Schema
 from ninja.errors import HttpError, ValidationError
 
@@ -92,7 +99,13 @@ def _unexpected(request, exc):
     return error_response(500)
 
 
+# Django raises these while it reads a body, for API calls already in the CSRF check
+UNREADABLE = (MultiPartParserError, BadRequest, RequestDataTooBig, TooManyFieldsSent, TooManyFilesSent)
+
+
 def install_handlers(api):
+    for unreadable in UNREADABLE:
+        api.add_exception_handler(unreadable, lambda r, e: error_response(400))
     api.add_exception_handler(ApiError, lambda r, e: error_response(e.status, e.code, headers=e.headers))
     api.add_exception_handler(Http404, lambda r, e: error_response(404))
     api.add_exception_handler(PermissionDenied, lambda r, e: error_response(403))
