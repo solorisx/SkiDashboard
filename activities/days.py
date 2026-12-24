@@ -170,6 +170,7 @@ def _piste_items(rides, pistes, ever, season):
     for parts in groups.values():
         yield {
             "piste_ids": sorted({ride["piste_id"] for ride in parts}),
+            "ride_ids": [ride["id"] for ride in parts],
             "name": next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None),
             "ref": next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None),
             "difficulty": parts[0]["piste__piste_difficulty"] or None,
@@ -190,8 +191,9 @@ def day_rides(scope, user, activity_ids, bounds=None):
         .filter(lap__activity__in=activity_ids)
         .order_by("lap__lap_index", "timestamp", "id")
         .values(
-            "id", "lap_id", "lap__activity_id", "aerialway_id", "aerialway__name", "aerialway__aerialway", "timestamp"
-        )
+            "id", "lap_id", "lap__activity_id", "aerialway_id", "aerialway__name", "aerialway__aerialway", "timestamp",
+            "uphill",
+        )  # fmt: skip
     )
     piste_rides = list(
         scope.mine(PisteRide)
@@ -219,6 +221,8 @@ def day_rides(scope, user, activity_ids, bounds=None):
         counts = ride["aerialway__aerialway"] not in excluded
         days[ride["lap__activity_id"]][ride["lap_id"]]["lifts"].append(
             {
+                "ride_id": ride["id"],
+                "uphill": ride["uphill"],
                 "lift_id": ride["aerialway_id"],
                 "name": None if not name or name.startswith(area_map.NO_NAME) else name,
                 "type": ride["aerialway__aerialway"],
