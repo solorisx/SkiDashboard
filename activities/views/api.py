@@ -27,7 +27,14 @@ from ..utils.completeness import (
 )
 from ..models import Activity, Lap, LiftRide, PisteRide
 from ..utils.queries import get_user_activities_base_query
-from ..utils.seasons import count_ski_days, get_season_dates, get_season_dates_containing, local_date
+from ..utils.seasons import (
+    count_ski_days,
+    get_season_dates,
+    get_season_dates_containing,
+    last_season_until,
+    local_date,
+    until_day,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +111,31 @@ def season_stats(request):
             "current_season": current,
         }
     )
+
+
+def _totals(activities):
+    """The compared figures of the given activities, and the number of their ski areas, in one query."""
+    rows = list(
+        Activity.objects.filter(pk__in=activities.order_by().values("pk"))
+        .select_related("user__userprofile")
+        .only(
+            "start_time",
+            "timezone",
+            "total_distance",
+            "total_descent",
+            "num_lift_rides",
+            "ski_area",
+            "user__userprofile__timezone",
+        )
+    )
+    totals = {
+        "total_distance_km": round(sum(row.total_distance or 0 for row in rows) / 1000, 2),
+        "total_descent": sum(row.total_descent or 0 for row in rows),
+        "total_num_lift_rides": sum(row.num_lift_rides or 0 for row in rows),
+        "total_num_activities": len(rows),
+        "total_ski_days": len({local_date(row) for row in rows}),
+    }
+    return totals, len({row.ski_area_id for row in rows if row.ski_area_id})
 
 
 def home_stats(request):
@@ -222,6 +254,12 @@ def home_stats(request):
     unique_areas = activities.exclude(ski_area__isnull=True).values("ski_area").distinct().count()
     prev_unique_areas = prev_activities.exclude(ski_area__isnull=True).values("ski_area").distinct().count()
 
+    # A running season is compared with the one before up to the same day, a finished one with all of it
+    compare_until = last_season_until(request.user, season_start)
+    compare_stats, compare_unique_areas = prev_stats, prev_unique_areas
+    if compare_until and prev_stats["total_num_activities"]:
+        compare_stats, compare_unique_areas = _totals(until_day(prev_activities, compare_until))
+
     # Average cost per ski day across active season passes
     avg_cost_per_day = None
     if season_pass_stats:
@@ -241,11 +279,11 @@ def home_stats(request):
         return f"+{d}" if d > 0 else str(d)
 
     deltas = {
-        "descent": fmt_delta(total_stats["total_descent"], prev_stats["total_descent"]),
-        "distance_km": fmt_delta(total_stats["total_distance_km"], prev_stats["total_distance_km"], 1),
-        "lift_rides": fmt_delta(total_stats["total_num_lift_rides"], prev_stats["total_num_lift_rides"]),
-        "days": fmt_delta(total_stats["total_ski_days"], prev_stats["total_ski_days"]),
-        "areas": fmt_delta(unique_areas, prev_unique_areas),
+        "descent": fmt_delta(total_stats["total_descent"], compare_stats["total_descent"]),
+        "distance_km": fmt_delta(total_stats["total_distance_km"], compare_stats["total_distance_km"], 1),
+        "lift_rides": fmt_delta(total_stats["total_num_lift_rides"], compare_stats["total_num_lift_rides"]),
+        "days": fmt_delta(total_stats["total_ski_days"], compare_stats["total_ski_days"]),
+        "areas": fmt_delta(unique_areas, compare_unique_areas),
     }
 
     return {
@@ -256,6 +294,11 @@ def home_stats(request):
         "count": skiarea["count"] if skiarea else 0,
         "total_stats": total_stats,
         "prev_stats": prev_stats,
+        "compare_stats": compare_stats,
+        "compare_unique_areas": compare_unique_areas,
+        "compare_until": compare_until,
+        # Last season had ski days, but none as early as this
+        "no_days_by_then": bool(prev_stats["total_ski_days"] and not compare_stats["total_ski_days"]),
         "deltas": deltas,
         "unmatched_activities": unmatched_activities,
         "unique_areas": unique_areas,
