@@ -1613,9 +1613,9 @@ class ActivityParser:
                 altitude = activity_streams["altitude"].data[: lap.start_index_stream + 1]
                 if altitude[-1] - min(altitude) < self.config.TURNING_POINT_PROMINENCE:
                     logger.debug("The recording starts with a run")
-                    if len(parts) == 1:
-                        lift_rides = self._lift_before_first_run(activity_instance, activity_streams, lap)
-                        self._create_lift_rides(lap, lift_rides, activity_instance.start_time)
+                    # No gap before the run: the parts beside one that is no climb are matched above
+                    lift_rides = self._lift_before_first_run(activity_streams, lap)
+                    self._create_lift_rides(lap, lift_rides, activity_instance.start_time)
                     continue
                 lat, lon = activity_streams["latlng"].data[0]
                 lift_start_pos = Point(lon, lat, srid=4326)
@@ -1628,7 +1628,7 @@ class ActivityParser:
                 lift_start_pos, lift_end_pos, start_activity=activity_instance.start_position, ride=ride
             )
             if not lift_rides and not prev_lap and len(parts) == 1:
-                lift_rides = self._lift_before_first_run(activity_instance, activity_streams, lap)
+                lift_rides = self._lift_before_first_run(activity_streams, lap)
                 if not lift_rides:
                     # The track may start away from the lift, at a car park for example: the lift nearest to its top
                     track = activity_streams["latlng"].data[: lap.start_index_stream + 1]
@@ -1643,6 +1643,7 @@ class ActivityParser:
         last_lap = activity_instance.laps.order_by("lap_index").last()
         if last_lap:
             self._process_lift_after_last_run(activity_instance, activity_streams, last_lap)
+        self._drop_rides_of_other_recordings(activity_instance, activity_streams)
 
         self.profiler.end_operation("process_lift_rides")
 
@@ -1666,19 +1667,17 @@ class ActivityParser:
             lift_rides = self._lift_at_end(activity_streams, lap)
         self._create_lift_rides(lap, lift_rides or [], lap.end_time)
 
-    def _lift_before_first_run(
-        self, activity_instance: Activity, activity_streams: Dict[str, Any], lap: Lap
-    ) -> List[Tuple[Aerialway, bool]]:
+    def _lift_before_first_run(self, activity_streams: Dict[str, Any], lap: Lap) -> List[Tuple[Aerialway, bool]]:
         """
         The lift that brought the skier to the first run, where matching the ends of the way to it finds none.
 
         It ends at the start of the run. If part of the ride is recorded, it is the one along the samples. Otherwise it
-        is the only one that can be meant. None if the recording goes on from an earlier one of the day.
+        is the only one that can be meant.
         """
         lat, lon = activity_streams["latlng"].data[0]
         first_sample = Point(lon, lat, srid=4326)
         lifts = self._lifts_ending_near(lap.start_position, top=True)
-        if not lifts or self._goes_on_from_another_recording(activity_instance, first_sample):
+        if not lifts:
             return []
         if _metres_between(first_sample, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
             return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream))
@@ -1743,33 +1742,79 @@ class ActivityParser:
         distance, _, lift = min((round(d, 3), entry[1].id, entry[1]) for d, entry in zip(distances, lifts))
         return [(lift, True)] if distance <= EDGE_LIFT_METERS else []
 
-    def _goes_on_from_another_recording(self, activity_instance: Activity, start: Point) -> bool:
+    def _drop_rides_of_other_recordings(self, activity_instance: Activity, activity_streams: Dict[str, Any]) -> None:
         """
-        Whether another recording of the user on the same local date ended before this one began, near ``start``.
+        Count a ride once if a recording was stopped during or after it and another one of the day began on it.
 
-        Its lift ride, if there was one, is then part of that recording. An earlier recording that is imported later
-        is only seen when this one is parsed again.
+        The earlier recording holds it after its last run, the later one as the ride it starts on. Whichever of the two
+        is parsed second leaves it out, so the order of the imports and parsing one of them again do not matter.
         """
+        laps = list(activity_instance.laps.order_by("lap_index"))
+        if not laps:
+            return
         began = activity_instance.start_time
-        earlier = (
+        ended = began + activity_instance.total_elapsed_time
+        first_ride = LiftRide.objects.filter(lap=laps[0], timestamp=began).order_by("id").first()
+        last_ride = self._ride_after_last_run(laps[-1])
+        if not first_ride and not last_ride:
+            return
+        first_point, last_point = (
+            Point(lon, lat, srid=4326) for lat, lon in (activity_streams["latlng"].data[i] for i in (0, -1))
+        )
+        others = (
             Activity.objects.filter(
                 user_id=activity_instance.user_id,
                 geom__isnull=False,
-                start_time__range=(began - timedelta(days=2), began),
+                start_time__range=(began - timedelta(days=2), ended + timedelta(days=2)),
             )
             .exclude(pk=activity_instance.pk)
             .select_related("user__userprofile")
             .only("start_time", "total_elapsed_time", "timezone", "user", "user__userprofile__timezone")
-            # The database reads the end of the track: the track itself is not loaded
-            .annotate(last_point=Func("geom", function="ST_EndPoint", output_field=PointField()))
+            # The database reads the ends of the track: the track itself is not loaded
+            .annotate(
+                first_point=Func("geom", function="ST_StartPoint", output_field=PointField()),
+                last_point=Func("geom", function="ST_EndPoint", output_field=PointField()),
+            )
         )
         day = local_date(activity_instance)
-        return any(
-            other.start_time + other.total_elapsed_time <= began
-            and local_date(other) == day
-            and _metres_between(other.last_point, start) <= CONTINUED_RECORDING_METERS
-            for other in earlier
-        )
+        for other in others:
+            if local_date(other) != day:
+                continue
+            if first_ride and other.start_time + other.total_elapsed_time <= began:
+                lap = other.laps.order_by("lap_index").last()
+                held = lap and self._ride_after_last_run(lap)
+                if held and self._is_same_ride(first_ride, held, other.last_point, first_point, laps[0].start_position):
+                    first_ride.delete()
+                    first_ride = None
+            if last_ride and other.start_time >= ended:
+                lap = other.laps.order_by("lap_index").first()
+                held = lap and LiftRide.objects.filter(lap=lap, timestamp=other.start_time).order_by("id").first()
+                if held and self._is_same_ride(last_ride, held, last_point, other.first_point, lap.start_position):
+                    last_ride.delete()
+                    last_ride = None
+
+    @staticmethod
+    def _ride_after_last_run(lap: Lap) -> Optional[LiftRide]:
+        """The latest ride from the end of a recording's last lap on, if any."""
+        return LiftRide.objects.filter(lap=lap, timestamp__gte=lap.end_time).order_by("-timestamp", "-id").first()
+
+    def _is_same_ride(self, ride: LiftRide, held: LiftRide, stopped: Point, resumed: Point, run_start: Point) -> bool:
+        """
+        Whether two recordings hold one ride: the earlier stopped at ``stopped``, the later began at ``resumed``.
+
+        The later one must begin near that point and no farther from its first run, at ``run_start``: starting farther
+        down, the lift was ridden again. The lifts must be one, or both end where that run starts.
+        """
+        if _metres_between(stopped, resumed) > CONTINUED_RECORDING_METERS:
+            return False
+        if _metres_between(resumed, run_start) > _metres_between(stopped, run_start) + EDGE_LIFT_METERS:
+            return False
+        if ride.aerialway_id == held.aerialway_id:
+            return True
+        ending_there = {
+            self.apply_exceptions(lift).pk for _, lift, _, _ in self._lifts_ending_near(run_start, top=True)
+        }
+        return {ride.aerialway_id, held.aerialway_id} <= ending_there
 
     def _passed_far_end(self, lift: Aerialway, position: Point, track: List[List[float]]) -> bool:
         """
