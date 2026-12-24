@@ -34,6 +34,24 @@ test("everything of the user goes, the program and the current app's choices sta
   expect(left()).toEqual([["sidebarCollapsed"], [], PROGRAM]);
 });
 
+test("somebody leaving, or an account that is gone, takes the choice about installing too", async () => {
+  keep(1);
+  localStorage.setItem("slopelog-install", "over");
+  await wipe();
+  expect(Object.keys(localStorage)).toEqual(["sidebarCollapsed"]);
+});
+
+test.each([
+  ["over", ["sidebarCollapsed", "slopelog-install"]],
+  ['{"first":"Sat Jan 10 2026","shown":[]}', ["sidebarCollapsed"]],
+])("that the hint about installing is over stays, and nothing else: %s", async (value, keys) => {
+  keep(1);
+  localStorage.setItem("slopelog-install", value);
+  await wipe(BUT_NOTES);
+  expect(Object.keys(localStorage).toSorted()).toEqual(keys);
+  expect(left()[2]).toEqual(PROGRAM);
+});
+
 test("an ended session leaves only the number of files that weren't sent", async () => {
   keep(1);
   sessionStorage.setItem("other", "x");
@@ -153,6 +171,14 @@ test("nothing is kept that isn't known here", () => {
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",
       "sessionStorage.removeItem(`${LOST}:${user}`);",
     ],
+    // `slopelog-install`, so it goes with the rest
+    "../install/prompt.ts": [
+      "if (!marked() && !localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify({ first: new Date().toDateString(), shown: [] }));",
+    ],
+    "../install/InstallHint.tsx": [
+      'return JSON.parse(localStorage.getItem(KEY) ?? "null") as Kept | null;',
+      "localStorage.setItem(KEY, value);",
+    ],
     "./signOut.ts": [
       "if (csrfToken()) localStorage.setItem(MARK, csrfToken());",
       'headers: { "X-CSRFToken": localStorage.getItem(MARK)! },',
@@ -162,4 +188,5 @@ test("nothing is kept that isn't known here", () => {
   });
   expect(sources["../app/worker.ts"]).toContain('const THEME = "slopelog-theme";');
   expect(sources["../import/send.ts"]).toContain('const LOST = "import-unsent";');
+  expect(sources["../install/prompt.ts"]).toContain('const KEY = "slopelog-install";');
 });

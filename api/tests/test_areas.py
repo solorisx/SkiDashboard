@@ -611,6 +611,20 @@ class HalfOfThePiste(AreasTestCase):
         self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
         self.assertEqual(self.get(f"/api/v1/days/{activity.pk}")["new"]["pistes"], 1)
 
+    def test_a_piste_without_a_name_counts_as_ridden_and_is_not_new(self):
+        area = self.area()
+        inside, _ = self.two_ways(area, 600, 400, name=None)
+        activity = ride(self.user, area, [inside])
+        self.assertEqual(self.lines(area), [whole(inside, "2026-01-10")])
+        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 2})
+        day = self.get(f"/api/v1/days/{activity.pk}")
+        (row,) = self.get("/api/v1/days")["items"]
+        for found in (day, row):
+            self.assertEqual(found["new"], {"lifts": 0, "pistes": 0})
+        self.assertEqual(day["new_in_season"], {"lifts": 0, "pistes": 0})
+        self.assertEqual([x["piste_ids"] for x in day["runs"][0]["pistes"]], [[inside.pk]])
+
+    # Holds for pistes with a name or number: the others count in the totals and are never new
     def test_new_pistes_of_all_days_are_the_ridden_ones(self):
         area = self.area()
         runs = [self.two_ways(area, name=f"Run {number}") for number in range(3)]
