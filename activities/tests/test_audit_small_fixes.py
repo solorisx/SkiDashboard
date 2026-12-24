@@ -222,7 +222,7 @@ class WelcomeEmailTests(SimpleTestCase):
             "the lifts and pistes you rode, by name",
             "what is left to ride in each area",
             "what your season pass has saved you",
-            f"Something wrong or missing? Write to {self.CONTACT}. A person reads it.",
+            f"Something wrong or missing? Write to {self.CONTACT}.",
             "example.com",
             "You get this mail because this address was confirmed for a Slopelog account.",
         ):
@@ -235,6 +235,20 @@ class WelcomeEmailTests(SimpleTestCase):
         tags = {tag for tag, _ in Elements(html).elements}
         self.assertFalse(tags & {"img", "script", "link", "style", "iframe"})
         self.assertNotIn("url(", html)
+
+    def test_the_text_version_shows_a_name_as_written(self):
+        for field in ("first_name", "username"):
+            with self.subTest(field=field):
+                _, text = self.render(**{field: "O'Brien & <Co>"})
+                self.assertIn("Hi O'Brien & <Co>!\n", text)
+
+    def test_a_name_cannot_add_lines_to_the_text_version(self):
+        _, plain = self.render(first_name="Robin")
+        for field in ("first_name", "username"):
+            for separator in ("\n", "\r\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"):
+                with self.subTest(field=field, separator=separator):
+                    _, text = self.render(**{field: f"Robin{separator}{separator}More"})
+                    self.assertEqual(text.splitlines(), plain.replace("Hi Robin!", "Hi Robin More!").splitlines())
 
     def test_html_in_a_name_is_escaped(self):
         html, _ = self.render(first_name="<b>Robin</b>")

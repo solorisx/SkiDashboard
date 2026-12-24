@@ -2,7 +2,7 @@
 
 from django.urls import path
 
-from . import areas, client_errors, days, maps, me, passes
+from . import areas, client_errors, days, imports, maps, me, passes
 from .base import V1Api
 
 api = V1Api()
@@ -11,6 +11,7 @@ api.add_router("", maps.router)
 api.add_router("", areas.router)
 api.add_router("", days.router)
 api.add_router("", passes.router)
+api.add_router("", imports.router)
 api.add_router("", client_errors.router)
 
 urlpatterns = [path("", api.urls)]

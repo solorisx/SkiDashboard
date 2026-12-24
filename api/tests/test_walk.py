@@ -11,7 +11,7 @@ from django.test import TestCase, override_settings
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
-from activities.models import Activity, ActivityBadge, Badge, Lap
+from activities.models import Activity, ActivityBadge, Badge, Lap, UploadedFile
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
@@ -225,6 +225,20 @@ def price_case(**body):
 
 ASSET = "walk.js"
 
+
+def own_upload(owner, shared):
+    name = str(UploadedFile.objects.count())  # also a distinct sha256
+    upload = UploadedFile.objects.create(
+        user=owner, sha256=name, original_name=f"{name}.gpx", data=b"", size_bytes=1, compressed_bytes=1
+    )
+    return {"path.upload_id": upload.pk}
+
+
+def with_upload(owner, shared):
+    own_upload(owner, shared)
+    return {}
+
+
 # Every operation of the real API needs a case here
 CASES = {
     ("GET", "/api/v1/me"): Case(),
@@ -249,6 +263,9 @@ CASES = {
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("PUT", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(amount="60", currency="CHF"),
     ("DELETE", "/api/v1/ticket-prices/{area_id}/{season}"): price_case(),
+    ("GET", "/api/v1/imports"): Case(make=with_upload),
+    ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
+    ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
     ("POST", "/api/v1/client-errors"): Case(
         make=plain_make,
         plain={"body.name": "TypeError", "body.route": "/", "body.asset": ASSET, "body.line": 1, "body.column": 1},
