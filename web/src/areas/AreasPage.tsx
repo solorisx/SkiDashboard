@@ -1,12 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 
-import { allAreasQuery, allTotalsQuery, type Area, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
+import { allAreasQuery, allTotalsQuery, type Area, searchQuery, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
 import { meQuery } from "../api/me";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
+import { SearchField, searched, SearchResults } from "./AreaSearch";
 import { SeasonSwitch } from "./SeasonSwitch";
 import { AllRidden, Bar, ridden, share, total, Totals } from "./Totals";
 
@@ -33,7 +34,8 @@ function Row({ area, unvisited, search }: { area: Area; unvisited: string; searc
     area.lifts.total ? tn("areas.lifts", area.lifts.total, { ridden: area.lifts.ridden }) : "",
     area.pistes.total ? tn("areas.pistes", area.pistes.total, { ridden: area.pistes.ridden }) : "",
   ].filter(Boolean);
-  const visit = area.last_visit ? t("areas.lastVisit", { date: formatDate(area.last_visit, "UTC") }) : unvisited;
+  // Ridden from a day next door counts as a visit, without a date
+  const visit = area.last_visit ? t("areas.lastVisit", { date: formatDate(area.last_visit, "UTC") }) : ridden(area) ? "" : unvisited;
   return (
     <li className="border-b border-border last:border-0">
       <Link
@@ -144,17 +146,31 @@ export function AreasPage() {
   const justSwitched = replaced && location.state?.switched === true;
 
   /** The choice goes into the address. Replaced, so that Back leaves the list instead of undoing each choice. */
-  const choose = (name: string, value: string) =>
-    setParams(
-      (old) => {
-        const next = new URLSearchParams(old);
-        if (value) next.set(name, value);
-        else next.delete(name);
-        return next;
-      },
-      // Another choice keeps the mark of the switch before it, unless the entry was left and come back to
-      { replace: true, preventScrollReset: true, state: name === "season" ? { switched: true } : replaced ? location.state : null },
-    );
+  const choose = useCallback(
+    (name: string, value: string) =>
+      setParams(
+        (old) => {
+          const next = new URLSearchParams(old);
+          if (value) next.set(name, value);
+          else next.delete(name);
+          return next;
+        },
+        // Another choice keeps the mark of the switch before it, unless the entry was left and come back to
+        { replace: true, preventScrollReset: true, state: name === "season" ? { switched: true } : replaced ? location.state : null },
+      ),
+    [setParams, replaced, location.state],
+  );
+  const search = useCallback((text: string) => choose("q", text), [choose]);
+
+  // A search shows all time, or this season where the plan has no all time: not what the switch says
+  const q = searched(params.get("q") ?? "");
+  const searchSeason = limited ? current : "";
+  const results = useQuery({
+    ...searchQuery(q, searchSeason ?? ""),
+    enabled: q !== "" && all.isFetched && searchSeason !== undefined,
+    // The results for the text before stay until those for this one are there
+    placeholderData: keepPreviousData,
+  });
 
   // The rows and totals of a period come as one: neither moves the other, and both are of the same period. Totals
   // that fail or take long don't hold the rows back
@@ -183,8 +199,12 @@ export function AreasPage() {
   const shown = chosenPass === null ? areas : areas?.filter((area) => onPass.has(area.id));
 
   let count = "";
-  // With a pass chosen, only its totals say which areas to count
-  if (ready && shown && wanted === choiceKey(thisSeason, pass) && (pass === null || (chosenTotals.isFetched && !pending))) {
+  if (q) {
+    if (results.data && !results.isPlaceholderData) {
+      count = results.data.length ? tn("search.count", results.data.length) : t("search.none");
+    }
+    // With a pass chosen, only its totals say which areas to count
+  } else if (ready && shown && wanted === choiceKey(thisSeason, pass) && (pass === null || (chosenTotals.isFetched && !pending))) {
     count =
       chosenPass === null
         ? tn(thisSeason ? "areas.countSeason" : "areas.countAll", shown.length)
@@ -196,13 +216,26 @@ export function AreasPage() {
         {t("areas.title")}
       </Heading>
       <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
-      {/* Says what a choice of the season or a pass brought, to screen readers only */}
+      <div className="pb-3 max-sm:pb-2">
+        <SearchField value={q} search={search} />
+      </div>
+      {/* Says what a search or a choice of the season or a pass brought, to screen readers only */}
       <output data-count className="sr-only">
         {count}
       </output>
       {/* Nothing until the plan is known: the switch would come and go */}
       {!all.isFetched ? (
         <Loading />
+      ) : q ? (
+        <SearchResults
+          found={results.data}
+          busy={results.isPlaceholderData}
+          error={results.data ? null : results.error}
+          retry={() => void results.refetch()}
+          renderRows={(hits) => (
+            <Group title="" areas={hits} search={limited ? "?season=this" : ""} unvisited={t(limited ? "areas.notVisitedSeason" : "areas.notVisited")} />
+          )}
+        />
       ) : (
         <>
           {/* On a phone in one row, where they fit: the list should start high up */}
