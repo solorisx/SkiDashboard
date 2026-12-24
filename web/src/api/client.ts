@@ -33,14 +33,20 @@ export const navigation = {
   assign: (url: string) => window.location.assign(url),
 };
 
-const session: Middleware = {
+/** Told of every 401, before the client leaves for sign-in. */
+export const session = { ended: () => {} };
+
+const auth: Middleware = {
   onRequest({ request }) {
     if (!SAFE.has(request.method)) request.headers.set("X-CSRFToken", csrfToken());
     return request;
   },
   async onResponse({ response }) {
     if (response.ok) return;
-    if (response.status === 401) navigation.assign(signInUrl());
+    if (response.status === 401) {
+      session.ended();
+      navigation.assign(signInUrl());
+    }
     // Proxy and middleware errors may not be JSON
     const body = (await response.json().catch(() => undefined)) as { error?: ErrorBody } | undefined;
     throw new ApiError(response.status, body?.error);
@@ -53,7 +59,7 @@ export const api = createClient<paths>({
   // Looked up per call, so tests can replace it
   fetch: (request) => globalThis.fetch(request),
 });
-api.use(session);
+api.use(auth);
 
 /**
  * For a part of the app that didn't load: a browser may keep the failure, and after a deploy the file has another name.

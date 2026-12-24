@@ -1,4 +1,8 @@
+import { gunzipSync } from "node:zlib";
 import type { Page } from "@playwright/test";
+
+import type { ImportRow } from "../src/api/imports";
+import { day as importDay, importRow, imports, sent as sentAnswer } from "../src/import/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "../scripts/e2e-fixture";
@@ -2660,4 +2664,139 @@ test("the app's start fetches nothing for the foot of the areas", async ({ page 
   await page.goto("/app/");
   await page.waitForLoadState("networkidle");
   expect(requested.filter((url) => /\/assets\/osm-/.test(url))).toEqual([]);
+});
+
+const IMPORTS = "**/api/v1/imports";
+const SEND = "**/api/v1/imports/files";
+const LONG_FILE = "2026-03-20-09-05-12 Fictive Glacier and Far Side Panorama day.fit";
+const pickFiles = (page: Page, ...names: string[]) =>
+  page.locator("input[type=file]").setInputFiles(names.map((name) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from("<gpx/>".repeat(100)) })));
+
+/** Takes each file and, once `analysed`, lists it with its day. */
+async function mockImport(page: Page, analysed: (id: number, name: string) => Partial<ImportRow>) {
+  const files: ImportRow[] = [];
+  await page.route(SEND, async (route) => {
+    const name = /filename="([^"]*)"/.exec(route.request().postDataBuffer()!.toString("latin1"))![1]!;
+    const id = files.length + 1;
+    files.push(importRow({ id, name, sent_at: "2026-03-20T12:00:00Z", ...analysed(id, name) }));
+    await route.fulfill({ json: sentAnswer({ id }) });
+  });
+  await page.route(IMPORTS, (route) => route.fulfill({ json: imports(files) }));
+}
+
+const failed = (id: number, name: string, reason: ImportRow["reason"]) =>
+  importRow({ id, name, state: "failed", reason, sent_at: `2026-03-20T11:${50 - id}:00Z` });
+const someProblems = [
+  failed(1, LONG_FILE, "no_elevation"),
+  failed(2, "walk.gpx", "no_track"),
+  failed(3, "whole-week.gpx", "too_large"),
+  failed(4, "lost.fit", "failed"),
+  importRow({ id: 5, name: "slow.fit", sent_at: "2026-03-20T11:30:00Z" }),
+  importRow({ id: 6, name: "twice.gpx", state: "attached", day: importDay(1), sent_at: "2026-03-20T11:20:00Z" }),
+];
+
+/** At 360 px (or 1280), then on a phone at 320 px and with text twice the size: nothing sticks out, targets are 44 px. */
+async function checkImport(page: Page, checkScreen: (name: string) => Promise<void>, name: string, phone: boolean) {
+  const fits = async () => {
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    const small = await page.locator("main button, main summary, main a").evaluateAll((targets) =>
+      targets.flatMap((target) => {
+        // A link over its whole row is as large as the row
+        const whole = getComputedStyle(target, "::after").position === "absolute" ? target.closest("li")! : target;
+        const { width, height } = whole.getBoundingClientRect();
+        return target.getClientRects().length && (width < 44 || height < 44) ? [`${target.textContent}: ${width} x ${height}`] : [];
+      }),
+    );
+    expect(small).toEqual([]);
+  };
+  await fits();
+  await checkScreen(name);
+  if (!phone) return;
+  await page.setViewportSize({ width: 320, height: 640 });
+  await fits();
+  await checkScreen(`${name}-320`);
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  await fits();
+  await checkScreen(`${name}-320-large`);
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, import`, () => {
+    test.use({ theme });
+    // Up to three widths and pictures in each
+    test.slow();
+
+    test("import-empty", async ({ page, checkScreen }, info) => {
+      await page.goto("/app/more");
+      await page.getByRole("link", { name: "Import ski days" }).click();
+      await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
+      await expect(page.getByText("or drop them here")).toBeVisible({ visible: info.project.name === "desktop" });
+      await expect(page.getByText("Loading…")).toHaveCount(0);
+      await checkImport(page, checkScreen, "import-empty", info.project.name === "phone");
+    });
+
+    test("import-sending", async ({ page, checkScreen }, info) => {
+      const { held, release } = gate();
+      await page.route(SEND, async (route) => {
+        await held;
+        await route.fulfill({ json: sentAnswer() });
+      });
+      await page.route(IMPORTS, (route) => route.fulfill({ json: imports() }));
+      await page.goto("/app/import");
+      await pickFiles(page, LONG_FILE, "tuesday.gpx", "wednesday.gpx");
+      await expect(page.getByText("Sending…", { exact: true })).toBeVisible();
+      await checkImport(page, checkScreen, "import-sending", info.project.name === "phone");
+      release();
+    });
+
+    test("import-problems", async ({ page, checkScreen }, info) => {
+      let number = 0;
+      await page.route(SEND, (route) =>
+        ++number === 1
+          ? route.abort("internetdisconnected")
+          : route.fulfill({ status: 429, headers: { "Retry-After": "7200" }, json: { error: { code: "rate_limited", message: "", fields: [] } } }),
+      );
+      await page.route(IMPORTS, (route) => route.fulfill({ json: imports(someProblems) }));
+      await page.goto("/app/import");
+      await expect(page.locator("[data-row]")).toHaveCount(6);
+      await pickFiles(page, "notes.txt", "export.zip", "monday.gpx", "tuesday.gpx");
+      await expect(page.getByText("Not sent.").first()).toBeVisible();
+      await page.getByRole("button", { name: "Send the rest" }).click();
+      await expect(page.getByText(/You can send more at/).first()).toBeVisible();
+      await checkImport(page, checkScreen, "import-problems", info.project.name === "phone");
+    });
+
+    test("import-done", async ({ page, checkScreen }, info) => {
+      await mockImport(page, (id) => ({ state: "done", day: importDay(id, `2026-03-${17 + id}`, id === 1 ? null : "Fictive Peak and the Far Side Glacier Arena") }));
+      await page.goto("/app/import");
+      await pickFiles(page, LONG_FILE, "tuesday.gpx", "wednesday.gpx");
+      await expect(page.getByRole("heading", { name: "3 days added" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Open your newest day" })).toBeInViewport();
+      await checkImport(page, checkScreen, "import-done", info.project.name === "phone");
+    });
+
+    test("import-help", async ({ page, checkScreen }, info) => {
+      await page.goto("/app/import");
+      await expect(page.locator("#help summary")).toHaveCount(6);
+      for (const summary of await page.locator("#help summary").all()) await summary.click();
+      await expect(page.getByText("Export All Health Data")).toBeVisible();
+      await checkImport(page, checkScreen, "import-help", info.project.name === "phone");
+    });
+  });
+}
+
+test("import: a 5 MB day goes out as gzip under its own name, and Days has it without a reload", async ({ page }) => {
+  const bodies: Buffer[] = [];
+  page.on("request", (request) => request.url().endsWith("/imports/files") && bodies.push(request.postDataBuffer()!));
+  await mockImport(page, (id) => ({ state: "done", day: importDay(id) }));
+  await page.goto("/app/import");
+  const gpx = Buffer.from("<trkpt lat='46.1' lon='7.2'/>".repeat(180_000));
+  await page.locator("input[type=file]").setInputFiles({ name: "Big day.gpx", mimeType: "application/gpx+xml", buffer: gpx });
+  await expect(page.getByRole("heading", { name: "1 day added" })).toBeVisible();
+  const body = bodies[0]!;
+  expect(body.toString("latin1")).toContain('filename="Big day.gpx"');
+  const start = body.indexOf("\r\n\r\n") + 4;
+  expect(gunzipSync(body.subarray(start, body.lastIndexOf("\r\n--"))).equals(gpx)).toBe(true);
+  await page.getByRole("link", { name: "Days", exact: true }).click();
+  await expect(page.locator("main li").first()).toBeVisible();
 });
