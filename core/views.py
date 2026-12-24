@@ -22,6 +22,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods
 from django.contrib.admin.views.decorators import staff_member_required
 from activities import history_import
+from activities.models import Activity
 from activities.views import home_stats, season_stats
 
 from activities.strava_interface import deauthorize_strava
@@ -154,19 +155,22 @@ class SignOutView(LogoutView):
 
 class UserDeleteView(LoginRequiredMixin, View):
     """
-    Deletes the currently signed-in user and all associated data.
+    Deletes the currently signed-in user and all associated data. ``core.urls`` asks the user to confirm first.
     """
 
+    def page(self, request, form, status=200, **context):
+        context = {"form": form, "days": Activity.objects.filter(user=request.user).count(), **context}
+        return render(request, "account/user_deletion.html", context, status=status)
+
     def get(self, request, *args, **kwargs):
-        form = UserDeleteForm()
-        return render(request, "account/user_deletion.html", {"form": form})
+        return self.page(request, UserDeleteForm())
 
     def post(self, request, *args, **kwargs):
         started = monotonic()
         form = UserDeleteForm(request.POST)
         # Form will be valid if checkbox is checked.
         if not form.is_valid():
-            return render(request, "account/user_deletion.html", {"form": form})
+            return self.page(request, form)
         user_id = request.user.id
         try:
             link = delete_account(user_id)
@@ -174,7 +178,7 @@ class UserDeleteView(LoginRequiredMixin, View):
             if not is_busy(exc):
                 raise
             logger.warning("Account of user %s not deleted: %s", user_id, type(exc).__name__)
-            return render(request, "account/user_deletion.html", {"form": form, "busy": True}, status=503)
+            return self.page(request, form, status=503, busy=True)
         logout(request)
         # None: another request has deleted the account, and does the rest
         if link is not None:
