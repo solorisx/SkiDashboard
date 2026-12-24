@@ -11,6 +11,7 @@ from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from activities import badges, tasks
 from activities.activity_parser import ActivityParser
@@ -172,6 +173,111 @@ class UnmappedAreaTests(BadgeTestCase):
         lifts = completeness.get_available_lifts_in_ski_area(self.area, self.user, include_ridden_fallback=False)
 
         self.assertFalse(lifts.exists())
+
+
+class LiftVarietyTests(BadgeTestCase):
+    """Every different lift of the day counts for the variety badge, wherever it is."""
+
+    def more_lifts(self, number, kind="chair_lift"):
+        found = []
+        for _ in range(number):
+            way = Way.objects.create(osm_id=1000 + Way.objects.count())
+            found.append(Aerialway.objects.create(aerialway=kind, name=f"L{way.osm_id}", way=way))
+        return found
+
+    def map_lifts(self, lifts):
+        self.lifts = list(lifts)
+        self._map_lifts()
+
+    def variety(self, activity):
+        return self._keys(activity, "LIFT_VARIETY_")
+
+    def day(self, lifts, **fields):
+        activity = self._activity(WHEN, lifts, **fields)
+        activity.set_num_lift_rides()
+        return activity
+
+    def test_lifts_outside_the_area_count(self):
+        inside, outside = self.more_lifts(17), self.more_lifts(6)
+        self.map_lifts(inside)
+        activity = self.day(inside + outside)
+
+        assign_badges(activity)
+
+        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_20"})
+        self.assertEqual(BADGE_CONFIGS["LIFT_VARIETY_20"]["description"], "You used 20 different lifts in one day!")
+        self.assertEqual(self._keys(activity, "DAILY_"), {"DAILY_COMPLETENESS_100"})
+
+    def test_excluded_types_count(self):
+        chairs, tow = self.more_lifts(4), self.more_lifts(1, "rope_tow")
+        UserProfile.objects.create(user=self.user, excluded_lift_types=["rope_tow"])
+        self.map_lifts(chairs)
+        activity = self.day(chairs + tow)
+
+        assign_badges(activity)
+
+        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_5"})
+
+    def test_a_gone_lift_counts_and_rides_of_one_lift_count_once(self):
+        lifts = self.more_lifts(5)
+        now = timezone.now()
+        Aerialway.objects.filter(pk__in=[lift.pk for lift in lifts[1:]]).update(verified_on=now)
+        Aerialway.objects.filter(pk=lifts[0].pk).update(verified_on=now - 400 * DAY)
+        self.map_lifts(lifts[1:])
+        all_five = self.day(lifts)
+        one_five_times = self._activity(WHEN + 7 * DAY, lifts[1:2] * 5)
+
+        assign_badges(all_five)
+        assign_badges(one_five_times)
+
+        self.assertEqual(self.variety(all_five), {"LIFT_VARIETY_5"})
+        self.assertEqual(self.variety(one_five_times), set())
+
+    def test_a_day_without_a_ski_area_counts(self):
+        activity = self.day(self.more_lifts(5), area=False)
+
+        assign_badges(activity)
+
+        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_5"})
+
+    def test_a_day_without_a_ski_area_and_few_rides_reads_no_rides(self):
+        activity = self.day(self.more_lifts(4), area=False)
+
+        with CaptureQueriesContext(connection) as context:
+            assign_badges(activity)
+
+        self.assertNotIn('"activities_liftride"."aerialway_id"', " ".join(q["sql"] for q in context.captured_queries))
+
+    def test_a_failed_lookup_leaves_only_the_completeness_unjudged(self):
+        lifts = self.more_lifts(5)
+        self.map_lifts(lifts)
+        activity = self.day(lifts)
+        assign_badges(activity)
+        daily = self._keys(activity, "DAILY_")
+        ActivityBadge.objects.filter(activity=activity, badge__natural_key__startswith="LIFT_VARIETY_").delete()
+
+        with mock.patch.object(completeness, "get_available_lifts_in_ski_area", side_effect=OperationalError("x")):
+            assign_badges(activity)
+
+        self.assertEqual(self._keys(activity, "DAILY_"), daily)
+        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_5"})
+
+    def test_a_badge_that_is_still_earned_stays_as_it_is(self):
+        lifts = self.more_lifts(5)
+        self.map_lifts(lifts[:2])
+        activity = self.day(lifts)
+        assign_badges(activity)
+
+        def stored():
+            rows = ActivityBadge.objects.filter(badge__natural_key__startswith="LIFT_VARIETY_")
+            return list(rows.values_list("pk", "activity", "badge__natural_key", "achieved_on"))
+
+        before = stored()
+        self.assertEqual(len(before), 1)
+        assign_badges(activity)
+        reassign_all_badges(self.user)
+
+        self.assertEqual(stored(), before)
 
 
 class StreakBadgeTests(BadgeTestCase):
@@ -579,7 +685,7 @@ class LookupCountTests(RefreshTestCase):
             self._delete(activities[0])
             self.assertEqual(user_days.call_count, 2)
 
-    def test_ridden_fallback_is_looked_up_once_per_run(self):
+    def test_the_area_is_looked_up_once_per_run(self):
         for n in range(3):
             self._activity(WHEN + n * DAY, self.lifts)
 
@@ -590,7 +696,7 @@ class LookupCountTests(RefreshTestCase):
         with mock.patch.object(completeness, "get_available_lifts_in_ski_area", side_effect=lookup) as lifts:
             reassign_all_badges(self.user)
 
-        self.assertEqual(lifts.call_count, 2)  # mapped and ridden
+        self.assertEqual(lifts.call_count, 1)
 
 
 class ProfileChangeTests(BadgeTestCase):
