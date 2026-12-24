@@ -24,8 +24,9 @@ CURRENT = "2025-2026"
 PAST = "2024-2025"
 AJAX = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
 ARABIC_INDIC = "\u0662\u0660\u0662\u0664-\u0662\u0660\u0662\u0665"  # 2024-2025 in Arabic-Indic digits
+MIXED_DIGITS = "2" + ARABIC_INDIC[1:]  # starts like a year, the rest is Arabic-Indic
 # As they appear in a URL path (%0A is a trailing newline)
-BAD_LABELS = ("0000-0001", "0001-0002", "0999-1000", "2024-2025%0A", ARABIC_INDIC)
+BAD_LABELS = ("0000-0001", "0001-0002", "0999-1000", "2024-2025%0A", ARABIC_INDIC, MIXED_DIGITS)
 MALFORMED_LABELS = ("abc", "2025", "2025-2027", "2026-2025", *BAD_LABELS)
 BOUNDARY_LABELS = ("1000-1001", "9998-9999")
 
@@ -537,3 +538,67 @@ class SeasonStartClampTests(TestCase):
         start, end = parse_season_string("2025-2026")
         self.assertEqual(start, datetime(2025, 7, 1))
         self.assertEqual(end, datetime(2026, 7, 1) - timedelta(microseconds=1))
+
+
+# 1 July, 01:00 in Auckland; 30 June, 15:00 in Zurich
+TURN_OF_SEASON = datetime(2026, 6, 30, 13, tzinfo=dt_timezone.utc)
+OLD_SEASON, NEW_SEASON = "2025-2026", "2026-2027"
+
+
+def clock(moment=TURN_OF_SEASON):
+    return mock.patch("django.utils.timezone.now", return_value=moment)
+
+
+def user_in(zone, **profile):
+    user = User.objects.create_user(zone, f"{zone.replace('/', '-').lower()}@example.com", "pw")
+    UserProfile.objects.create(user=user, timezone=zone, profile_confirmed=True, **profile)
+    return user
+
+
+@override_settings(PREMIUM_ENABLED=True)
+class UsersDaySeasonTests(TestCase):
+    """The current season is that of the date in the user's time zone."""
+
+    def seasons(self, zone):
+        user = user_in(zone)
+        self.client.force_login(user)
+        with clock():
+            listed = self.client.get("/activities/").context["available_seasons"]
+        return user, listed
+
+    def test_old_activity_list(self):
+        self.assertEqual(self.seasons("Pacific/Auckland")[1], [NEW_SEASON])
+        self.assertEqual(self.seasons("Europe/Zurich")[1], [OLD_SEASON])
+
+    def test_free_user_may_open_the_new_season_only(self):
+        self.client.force_login(user_in("Pacific/Auckland"))
+        with clock():
+            opened = self.client.get(f"/activities/insights/{NEW_SEASON}/")
+            refused = self.client.get(f"/activities/insights/{OLD_SEASON}/")
+
+        self.assertEqual(opened.status_code, 200)
+        self.assertRedirects(refused, "/premium/", fetch_redirect_response=False)
+
+
+class UnreadableSeasonOnTheListTests(TestCase):
+    """``/activities/?season=`` never fails on a season that cannot be read; it counts as none."""
+
+    # A number no date can hold, a year below the first one, and digits int() reads but a label must not have
+    LABELS = ("99999999999999999999-1", "1-1", MIXED_DIGITS)
+
+    def test_no_season_filter(self):
+        user = user_in("Pacific/Kiritimati", season_start_month=1, season_start_day=1)
+        self.client.force_login(user)
+        for premium_enabled in (True, False):
+            for paying in (True, False):
+                if paying:
+                    grant_premium(user, source="test")
+                else:
+                    UserProfile.objects.filter(user=user).update(is_premium=False, premium_expires_at=None)
+                for label in self.LABELS:
+                    with self.subTest(label=label, flag=premium_enabled, paying=paying):
+                        with override_settings(PREMIUM_ENABLED=premium_enabled):
+                            response = self.client.get("/activities/", {"season": label})
+
+                        self.assertEqual(response.status_code, 200)
+                        self.assertIsNone(response.context["current_season_filter"])

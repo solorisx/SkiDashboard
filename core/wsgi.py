@@ -36,6 +36,11 @@ class Request(WSGIRequest):
 
 django_application.request_class = Request
 
+from activities.celery import limit_web_publishes  # noqa: E402
+
+# Only the web server loads this module
+limit_web_publishes()
+
 
 def headers_are_readable(environ):
     """Whether Django can work with the request's content type and cookies."""

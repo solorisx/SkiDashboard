@@ -5,14 +5,17 @@ from unittest import mock
 
 from django.contrib.auth.models import User
 from django.db import connection, transaction
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
 from activities import trips
 from activities.models import Activity, Trip
 from activities.tasks import import_uploaded_file_task
 from activities.ingest.uploads import import_upload, store_upload
+from core import profile_settings
 from core.models import UserProfile
+from core.tests_account_deletion import Worker, after, blocked_backends
 
 from .test_ingest_uploads import make_gpx
 from .test_local_date import LocalDateTestCase, tokyo
@@ -202,3 +205,87 @@ class OutsideTransactionTests(TestCase):
                 _recluster_trips_for_user(user)
 
         self.assertEqual(run.call_count, 2)
+
+
+class DirectCallerLockTests(LocalDateTestCase):
+    """The "Recluster" button and a saved time zone cluster under the user's trip lock."""
+
+    def setUp(self):
+        super().setUp()
+        for task in ("cost.tasks.recompute_activity_costs.delay", "activities.tasks.reassign_badges_task.delay"):
+            patcher = mock.patch(task)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.make_activity(tokyo(10))
+            self.make_activity(tokyo(20))
+        Trip.objects.filter(start_date__day=10).update(name="Powder week", name_modified=True)
+        self.before = self.trips()
+
+    def trips(self):
+        return list(Trip.objects.filter(user=self.user).values_list("pk", "name", "start_date").order_by("start_date"))
+
+    def assert_locked(self, run):
+        with CaptureQueriesContext(connection) as captured, self.captureOnCommitCallbacks(execute=True):
+            run()
+        locks = [q["sql"] for q in captured.captured_queries if "pg_advisory_xact_lock" in q["sql"]]
+        self.assertEqual(len(locks), 1)
+        self.assertIn(f"{trips.USER_TRIPS_LOCK_NAMESPACE}, {self.user.pk}", locks[0])
+        self.assertEqual(self.trips(), self.before)
+
+    def test_recluster_button(self):
+        self.client.force_login(self.user)
+        self.assert_locked(lambda: self.assertEqual(self.client.post(reverse("recluster_trips")).status_code, 200))
+
+    def test_saved_time_zone(self):
+        self.assert_locked(lambda: profile_settings.apply(self.user, {"timezone": "Europe/Paris"}))
+
+
+class TwoClusteringsAtOnceTests(TransactionTestCase):
+    def setUp(self):
+        for task in ("cost.tasks.recompute_activity_costs.delay", "activities.tasks.reassign_badges_task.delay"):
+            patcher = mock.patch(task)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.user = User.objects.create_user("skier", "skier@example.com", "pw")
+        UserProfile.objects.create(user=self.user)
+        # bulk_create: no signal clusters it
+        Activity.objects.bulk_create(
+            [
+                Activity(
+                    user=self.user,
+                    name="Ski day",
+                    timestamp=tokyo(10),
+                    start_time=tokyo(10),
+                    timezone="Asia/Tokyo",
+                    total_elapsed_time=tokyo(10, 9) - tokyo(10, 8),
+                    total_timer_time=tokyo(10, 9) - tokyo(10, 8),
+                    total_distance=1,
+                    start_position="SRID=4326;POINT(8 46)",
+                )
+            ]
+        )
+
+    def test_no_trip_twice(self):
+        client = self.client_class()
+        client.force_login(self.user)
+        button = lambda: client.post(reverse("recluster_trips"))  # noqa: E731
+        saved_zone = lambda: profile_settings.refresh(User.objects.get(pk=self.user.pk), ["timezone"])  # noqa: E731
+        first = Worker(button, after('FROM "activities_trip"'))
+        second = Worker(saved_zone)
+
+        first.thread.start()
+        try:
+            self.assertTrue(first.paused.wait(15), f"never reached the pause: {first.error!r}")
+            second.thread.start()
+            second.thread.join(1)
+            waited = second.thread.is_alive() and blocked_backends()
+        finally:
+            first.release.set()
+        for worker in (first, second):
+            worker.thread.join(40)
+            self.assertFalse(worker.thread.is_alive(), "a thread hangs")
+
+        self.assertEqual([first.error, second.error], [None, None])
+        self.assertEqual(Trip.objects.filter(user=self.user).count(), 1)
+        self.assertTrue(waited, "the second clustering did not wait")

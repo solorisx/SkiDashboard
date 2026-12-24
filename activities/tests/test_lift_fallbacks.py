@@ -357,6 +357,42 @@ class OneStationLiftTests(LiftRankingTestCase):
 
                 self.assertEqual(found, [("chair", True), (expected, True)])
 
+    def test_a_neighbour_whose_far_end_is_in_the_middle_of_the_way(self):
+        # The neighbour's one station is its top, 188 m beside the end; over its far end the way is a little shorter
+        self.lift("chair", bottom=(0, -700), top=(0, -100))
+        self.lift("right", bottom=(0, 0), top=(0, 1000))
+        self.one_station("neighbour", (30, -20), (170, 920), keep="top")
+        cache.clear()
+
+        self.assertEqual(self.found((0, -700), (0, 1000)), [("chair", True), ("right", True)])
+
+    def test_a_one_station_lift_is_not_swapped_for_a_walk(self):
+        # Over a station beside it the way to the second lift is walked, only a little longer
+        self.one_station("first", self.START_, (0, 450))
+        self.lift("second", bottom=(0, 540), top=self.END)
+        self.lift("elsewhere", bottom=(60, 270), top=(900, 270))
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+    def test_a_one_station_lift_is_not_swapped_for_a_long_way_round(self):
+        # "round" starts a walk of 450 m away and shares the top station
+        self.lift("chair", bottom=(0, -700), top=(0, -100))
+        self.lift("round", bottom=(-450, -100), top=(0, 1000))
+        self.one_station("straight", (30, 0), (0, 1000), keep="top")
+        cache.clear()
+
+        self.assertEqual(self.found((0, -700), (0, 1000)), [("chair", True), ("straight", True)])
+
+    def test_a_walk_over_a_far_end_stays_without_a_ride(self):
+        # Between two stations 900 m apart there is only the far end of a one-station lift to walk over
+        self.lift("from the start", bottom=(0, 0), top=(-900, 0))
+        self.lift("from the end", bottom=(0, 900), top=(-900, 900))
+        self.one_station("aside", (800, 450), (0, 450))
+        cache.clear()
+
+        self.assertEqual(self.found((0, 0), (0, 900)), [])
+
     def test_left_early_beside_another_lifts_station_it_is_found_by_its_line(self):
         self.one_station("ridden", self.START_, self.END, via=[(0, 600)])
         self.lift("other", bottom=(900, 600), top=(60, 600))
@@ -396,6 +432,7 @@ class OneStationLiftTests(LiftRankingTestCase):
             return len(captured)
 
         self.lift("two stations")
+        queries()  # what a process reads only once
         before = queries()
         for number in range(50):
             self.one_station(f"{number}", (20 * number + 20, 0), (20 * number + 20, 1000))

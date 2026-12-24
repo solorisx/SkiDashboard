@@ -113,6 +113,16 @@ def season_stats(request):
     )
 
 
+def _descent(metres):
+    """Without the noise of adding floats in another order, so that equal descents stay equal."""
+    return round(metres or 0, 3)
+
+
+def _km(metres):
+    """Both sides of a comparison are rounded here, so that equal distances stay equal."""
+    return round((metres or 0) / 1000, 2)
+
+
 def _totals(activities):
     """The compared figures of the given activities, and the number of their ski areas, in one query."""
     rows = list(
@@ -129,8 +139,8 @@ def _totals(activities):
         )
     )
     totals = {
-        "total_distance_km": round(sum(row.total_distance or 0 for row in rows) / 1000, 2),
-        "total_descent": sum(row.total_descent or 0 for row in rows),
+        "total_distance_km": _km(sum(row.total_distance or 0 for row in rows)),
+        "total_descent": _descent(sum(row.total_descent or 0 for row in rows)),
         "total_num_lift_rides": sum(row.num_lift_rides or 0 for row in rows),
         "total_num_activities": len(rows),
         "total_ski_days": len({local_date(row) for row in rows}),
@@ -174,7 +184,7 @@ def home_stats(request):
     )
 
     total_stats = activities.aggregate(
-        total_distance_km=Round(Sum(F("total_distance")) / 1000, 2),
+        total_distance_km=Sum("total_distance"),
         total_descent=Sum("total_descent"),
         total_num_laps=Sum("num_laps"),
         total_num_lift_rides=Sum("num_lift_rides"),
@@ -183,11 +193,13 @@ def home_stats(request):
     for key in total_stats:
         if total_stats[key] is None:
             total_stats[key] = 0
+    total_stats["total_distance_km"] = _km(total_stats["total_distance_km"])
+    total_stats["total_descent"] = _descent(total_stats["total_descent"])
     total_stats["total_ski_days"] = count_ski_days(activities)
 
     # Prior season totals for YoY deltas
     prev_stats = prev_activities.aggregate(
-        total_distance_km=Round(Sum(F("total_distance")) / 1000, 2),
+        total_distance_km=Sum("total_distance"),
         total_descent=Sum("total_descent"),
         total_num_lift_rides=Sum("num_lift_rides"),
         total_num_activities=Count("id"),
@@ -195,6 +207,8 @@ def home_stats(request):
     for key in prev_stats:
         if prev_stats[key] is None:
             prev_stats[key] = 0
+    prev_stats["total_distance_km"] = _km(prev_stats["total_distance_km"])
+    prev_stats["total_descent"] = _descent(prev_stats["total_descent"])
     prev_stats["total_ski_days"] = count_ski_days(prev_activities)
 
     # Weekly descent for line chart (current + prior season)
@@ -581,7 +595,9 @@ def lift_ride_api(request, lift_ride_id=None):
     if request.method in ("PATCH", "DELETE") and not lift_ride_id:
         return JsonResponse({"error": "Lift ride id is required."}, status=400)
     if lift_ride_id:
-        lift_ride = LiftRide.objects.filter(id=lift_ride_id, lap__activity__user=request.user).first()
+        lift_ride = (
+            LiftRide.objects.filter(id=lift_ride_id, lap__activity__user=request.user).select_related("lap").first()
+        )
         if not lift_ride:
             return _lift_ride_not_found()
 
@@ -646,6 +662,9 @@ def lift_ride_api(request, lift_ride_id=None):
                 activity__user=request.user,
             ).first()
             if not target_lap:
+                # The whole day may have gone since the ride was read: then it is the ride that is not found
+                if not LiftRide.objects.filter(pk=lift_ride.pk).exists():
+                    return _lift_ride_not_found()
                 return _move_target_not_found()
             target_lap_id = target_lap.id
 
@@ -709,7 +728,9 @@ def lift_ride_api(request, lift_ride_id=None):
 @login_required
 def piste_ride_api(request, piste_ride_id):
     """API endpoint to delete a piste ride by ID."""
-    piste_ride = PisteRide.objects.filter(id=piste_ride_id, lap__activity__user=request.user).first()
+    piste_ride = (
+        PisteRide.objects.filter(id=piste_ride_id, lap__activity__user=request.user).select_related("lap").first()
+    )
     if not piste_ride:
         return _piste_ride_not_found()
 
