@@ -127,7 +127,7 @@ test("the first screen: the area, what is left, why, some of it by name, and the
   const first = await card();
   expect(cardName()).toBe("Hohwald Arena");
   expect(first.textContent).toContain("81left to ride: 15 lifts, 66 pistes");
-  expect(first.textContent).toContain("The most of the 3 areas on your Alpina Card.");
+  expect(first.textContent).toContain("The most of the 3 areas with something left on your Alpina Card.");
   expect(first.textContent).toContain("9 of 24 lifts ridden");
   expect(first.querySelectorAll("[data-box='ridden']")).toHaveLength(9);
   expect(first.querySelectorAll("[data-box]")).toHaveLength(24);
@@ -147,10 +147,10 @@ test("the first screen: the area, what is left, why, some of it by name, and the
 });
 
 test.each([
-  ["", "Most left", "Hohwald Arena", "The most of the 3 areas on your Alpina Card.", ["Birkenspitz", "Seealp"]],
+  ["", "Most left", "Hohwald Arena", "The most of the 3 areas with something left on your Alpina Card.", ["Birkenspitz", "Seealp"]],
   ["?order=never", "Never visited", "Birkenspitz", "Never visited.", []],
   ["?order=nearly", "Nearly done", "Seealp", "Only 5 left: finish it.", ["Hohwald Arena"]],
-  ["?order=nonsense", "Most left", "Hohwald Arena", "The most of the 3 areas on your Alpina Card.", ["Birkenspitz", "Seealp"]],
+  ["?order=nonsense", "Most left", "Hohwald Arena", "The most of the 3 areas with something left on your Alpina Card.", ["Birkenspitz", "Seealp"]],
 ])("in order %o card, reason and rows agree", async (query, chosen, first, reason, others) => {
   show(`/next${query}`);
   expect((await card()).textContent).toContain(reason);
@@ -265,13 +265,53 @@ test.each([
   show(`/next${query}`, { next: () => Response.json(next(areas)) });
   expect(await screen.findByText(text)).toBeDefined();
   expect(cardName()).toBeUndefined();
+  // With nothing left anywhere there is nothing to order
+  expect(screen.queryByRole("button", { name: "Most left" }) === null).toBe(areas[0] === DONE);
   // Not said twice
   expect(main()).not.toContain("is all ridden");
 });
 
-test("only areas with nothing to count: not an empty page", async () => {
+test("only areas with nothing to count: a card says so, once, without order buttons", async () => {
   show("/next", { next: () => Response.json(next([], { unmapped: 2 })) });
-  expect(await screen.findByText("2 areas on your passes have nothing to count here yet.")).toBeDefined();
+  const said = await screen.findByText("2 areas on your passes have nothing to count here yet.");
+  expect(said.closest("[data-note]")).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Most left" })).toBeNull();
+  expect(dayField()).toBeDefined();
+});
+
+test("next to a ridden area, the others are not started", async () => {
+  show("/next?order=nearly", { next: () => Response.json(next([DONE, BIRKEN])) });
+  expect(await screen.findByText(t("next.noneNearlyOther"))).toBeDefined();
+  expect(main()).toContain("1 area is all ridden.");
+});
+
+test.each([
+  [10, "Only 10 left: finish it."],
+  [11, "The closest to done."],
+])("nearly done with %i left says %o", async (left, reason) => {
+  show("/next?order=nearly", { next: () => Response.json(next([area(1, "Seealp", [20 - left, 20], [0, 0])])) });
+  expect((await card()).textContent).toContain(reason);
+});
+
+test("tomorrow is that of the phone's zone, not of UTC", async () => {
+  // 00:30 on 1 January in Zurich, still 31 December in UTC
+  vi.stubEnv("TZ", "Europe/Zurich");
+  vi.setSystemTime(new Date("2025-12-31T23:30:00Z"));
+  const { asked } = show();
+  await card();
+  expect(asked).toEqual([["2026-01-02", ""]]);
+});
+
+test("another day doesn't keep the rows of the loaded one while it loads", async () => {
+  const later = held();
+  show("/next?date=2026-02-07", { next: (date) => (date === "2026-02-07" ? Response.json(next()) : later.promise) });
+  await card();
+  fireEvent.change(dayField(), { target: { value: "2026-02-08" } });
+  await screen.findByText(t("app.loading"));
+  expect(cardName()).toBeUndefined();
+  expect(rows()).toEqual([]);
+  // The buttons stay while loading
+  expect(button("Most left")).toBeDefined();
 });
 
 test("under a plan limit: this season's figures, lines and links, and the sentence that says so", async () => {
@@ -282,6 +322,8 @@ test("under a plan limit: this season's figures, lines and links, and the senten
     ["2026-01-01", "2025-2026"],
   ]);
   expect(main()).toContain(t("area.planLimit"));
+  expect(button("Not this season")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Never visited" })).toBeNull();
   expect(first.textContent).toContain("left to ride this season: 15 lifts");
   expect(within(first).getByRole("link", { name: "See all 81" }).getAttribute("href")).toBe("/areas/1?season=this");
   expect(rows()[0]).toContain(t("areas.notVisitedSeason"));
@@ -298,7 +340,7 @@ test("several passes: each row names its own, and the limit of days with it", as
   ];
   show("/next", { next: () => Response.json(next(areas)) });
   const first = await card();
-  expect(first.textContent).toContain("The most of the 3 areas on your passes.");
+  expect(first.textContent).toContain("The most of the 3 areas with something left on your passes.");
   expect(first.textContent).toContain("Alpina Card, 4 days at most");
   expect(rows()[0]).toContain("Never visited · Snow Pass");
   expect(rows()[1]).toContain("Alpina Card, 1 day at most · Snow Pass");

@@ -16,6 +16,8 @@ import { allRidden, highlights, lineName, type Order, rank, type Ranked } from "
 const ORDERS: Order[] = ["most", "never", "nearly"];
 /** Rows under the card before "Show all". */
 const ROWS = 10;
+/** Up to here "finish it" is a fair thing to say. */
+const FINISHABLE = 10;
 
 const two = (value: number) => String(value).padStart(2, "0");
 
@@ -123,7 +125,7 @@ function Card({ area, search, season, several, reason }: Shown & { reason: strin
   ].filter(Boolean);
   const passes = passText(area, several);
   return (
-    <section data-card className="mt-3 rounded-xl border border-border bg-bg-card p-4">
+    <section data-card className="mt-2 rounded-xl border border-border bg-bg-card px-4 py-3">
       <h2 className="text-2xl leading-tight font-extrabold tracking-tight">{area.name}</h2>
       {/* The words stand beside the figure, on two lines if need be, unless large text leaves no room */}
       <p className="flex flex-wrap items-center gap-x-3 py-1">
@@ -132,8 +134,10 @@ function Card({ area, search, season, several, reason }: Shown & { reason: strin
           {t(season ? "next.leftSeason" : "next.left", { what: parts.join(t("list.separator")) })}
         </span>
       </p>
-      <p className="text-sm text-text-secondary">{reason}</p>
-      {passes && <p className="text-sm text-text-muted">{passes}</p>}
+      {/* In one paragraph: the second sentence starts where the first ends, and the button stays higher */}
+      <p className="text-sm text-text-secondary">
+        {reason} {passes && <span className="text-text-muted">{passes}</span>}
+      </p>
       <div className="pt-3">
         <Boxes ridden={area.lifts.ridden} total={area.lifts.total} />
         <p className="pt-1 text-xs text-text-muted">{tn("next.liftsRidden", area.lifts.total, { ridden: area.lifts.ridden })}</p>
@@ -233,7 +237,7 @@ function NoPass({ data, date, go }: { data: Next; date: string; go: (date: strin
 function reasonOf(ranked: Ranked[], order: Order, data: Next, several: boolean, season: string) {
   const first = ranked[0]!;
   const count = ranked.length;
-  if (order === "nearly") return t("next.nearly", { count: first.left });
+  if (order === "nearly") return first.left <= FINISHABLE ? t("next.nearly", { count: first.left }) : t("next.closest");
   if (order === "never") {
     if (count === 1) return t(season ? "next.neverOnlySeason" : "next.neverOnly");
     return t(season ? "next.neverSeason" : "next.never", { count });
@@ -241,7 +245,7 @@ function reasonOf(ranked: Ranked[], order: Order, data: Next, several: boolean, 
   const pass = first.passes[0]?.name;
   // A pass for one area has that area's name: "on your pass" says it
   const where = !data.on_pass
-    ? t("next.known")
+    ? t(count === 1 ? "next.known" : "next.knownOfMany")
     : several
       ? t("next.onPasses")
       : pass && pass !== first.name
@@ -279,6 +283,9 @@ function Answer({
   const several = new Set(data.areas.flatMap((area) => area.passes.map((pass) => pass.name))).size > 1;
   const done = allRidden(data.areas);
   const search = season ? "?season=this" : "";
+  const unmapped = data.unmapped > 0 ? tn(data.on_pass ? "next.unmapped" : "next.unmappedKnown", data.unmapped) : "";
+  // Nothing else says anything: this is then what the page has to say
+  const onlyUnmapped = data.on_pass && data.areas.length === 0 && unmapped !== "";
   const shown = { search, season, several };
   return (
     <>
@@ -310,20 +317,25 @@ function Answer({
             </>
           )}
         </>
+      ) : onlyUnmapped ? (
+        <Note>
+          <p>{unmapped}</p>
+        </Note>
       ) : (
         data.areas.length > 0 && (
           <Note>
             <p>
               {nothingLeft
                 ? t(data.on_pass ? "next.allRidden" : "next.allRiddenKnown")
-                : t(order === "never" ? "next.noneNever" : "next.noneNearly")}
+                : // An area with all ridden was started, but is in no order
+                  t(order === "never" ? "next.noneNever" : done ? "next.noneNearlyOther" : "next.noneNearly")}
             </p>
           </Note>
         )
       )}
       <div className="space-y-2 pt-5 text-sm text-text-muted">
         {done > 0 && !nothingLeft && <p>{tn("next.allRiddenCount", done)}</p>}
-        {data.unmapped > 0 && <p>{tn(data.on_pass ? "next.unmapped" : "next.unmappedKnown", data.unmapped)}</p>}
+        {unmapped && !onlyUnmapped && <p>{unmapped}</p>}
         {(data.areas.length > 0 || data.unmapped > 0) && <p>{t("next.notOpen")}</p>}
       </div>
       {ranked.length > 0 && <p className="mt-6 border-t border-border pt-4 text-sm text-text-muted">{t("day.osm")}</p>}
@@ -372,22 +384,25 @@ export function NextPage() {
         <DayField date={date} choose={(value) => choose("date", value)} />
       </div>
       {/* With large text the buttons go on two rows */}
-      <fieldset className="mt-3 min-w-0">
-        <legend className="sr-only">{t("next.order")}</legend>
-        <div className="flex flex-wrap rounded-lg bg-bg-card ring-1 ring-border-strong">
-          {ORDERS.filter((value) => value !== "never" || never).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={value === order}
-              onClick={() => choose("order", value)}
-              className="min-h-11 flex-1 rounded-lg px-1.5 text-sm font-semibold whitespace-nowrap text-text-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link aria-pressed:bg-btn-primary-bg aria-pressed:text-on-primary"
-            >
-              {t(`next.order.${value}`)}
-            </button>
-          ))}
-        </div>
-      </fieldset>
+      {/* There while loading; gone once it is known that no area has anything left */}
+      {(!data || rank(data.areas, "most").length > 0) && (
+        <fieldset className="mt-3 min-w-0">
+          <legend className="sr-only">{t("next.order")}</legend>
+          <div className="flex flex-wrap rounded-lg bg-bg-card ring-1 ring-border-strong">
+            {ORDERS.filter((value) => value !== "never" || never).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={value === order}
+                onClick={() => choose("order", value)}
+                className="min-h-11 flex-1 rounded-lg px-1.5 text-sm font-semibold whitespace-nowrap text-text-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link aria-pressed:bg-btn-primary-bg aria-pressed:text-on-primary"
+              >
+                {t(value === "never" && limited ? "next.order.neverSeason" : `next.order.${value}`)}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {/* Says what a choice brought, to screen readers only */}
       <output data-count className="sr-only">
         {picked && first ? t("next.chosen", { area: first.name, count: first.left }) : ""}
