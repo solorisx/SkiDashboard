@@ -83,12 +83,22 @@ def expired_before(day):
     return datetime.combine(day - EXISTS_AFTER_LAST_SEEN, time.min, tzinfo=timezone.utc)
 
 
+def is_newer(row, gone):
+    """
+    Whether a lift or piste was first stored after a gone one was last seen: the two were never in the map together.
+
+    An import could store rows up to SPREAD after the time it dated them with.
+    """
+    return row.created_on > gone.verified_on + SPREAD
+
+
 def absent_lifts(day, box, limit=None):
     """
     The ids of the lifts in ``box``, as (west, south, east, north), that a ride on ``day`` can't have been on.
 
-    A gone lift is absent long after it was last seen, or if it was drawn again as the same type. A lift of another
-    type in its place is absent as long as the gone one existed. ``limit`` is ``cutoff()``, if already read.
+    A gone lift is absent long after it was last seen, or if a newer one of the same type took its place. A newer
+    lift of another type counts from the day it was first stored, the gone one only before it.
+    ``limit`` is ``cutoff()``, if already read.
     """
     limit = limit or cutoff()
     if limit is None:
@@ -98,21 +108,20 @@ def absent_lifts(day, box, limit=None):
     gone = [lift for lift in lifts if lift.verified_on and lift.verified_on < limit]
     living = [lift for lift in lifts if not (lift.verified_on and lift.verified_on < limit)]
     absent = {old.id for old in gone if old.verified_on < expired_before(day)}
-    redrawn, replaced_by_other = set(), []
+    replaced_by_other = []
     nearby = _by_end(living)
     for old in gone:
         for new in _with_an_end_near(old, nearby):
-            # Both in the map at the same time: they are two lifts. An import could store rows up to SPREAD after the
-            # time it dated them with
-            if new.created_on <= old.verified_on + SPREAD or not _same_ends(old, new):
+            if not is_newer(new, old) or not _same_ends(old, new):
                 continue
-            if new.aerialway == old.aerialway:
-                redrawn.add(old.id)
+            stored = new.created_on.astimezone(timezone.utc).date()
+            if new.aerialway == old.aerialway or day >= stored:
+                absent.add(old.id)
             else:
                 replaced_by_other.append((old.id, new.id))
-    # The new lift was not there yet on the days of the old one
-    absent_new = {new for old, new in replaced_by_other if old not in absent and old not in redrawn}
-    return frozenset(absent | redrawn | absent_new)
+    # The new lift was not in the map yet: it waits for as long as the old one counts
+    absent |= {new for old, new in replaced_by_other if old not in absent}
+    return frozenset(absent)
 
 
 class _Lift(NamedTuple):

@@ -38,23 +38,26 @@ class HistoryTestCase(FallbackTestCase):
     def setUp(self):
         super().setUp()
         self.recordings = count(1)
+        self.dated = set()
         # Living lifts far away: most lifts have to be of the newest import for any to count as gone
         for i in range(8):
             self.lift(f"far {i}", bottom=(90_000, 100 * i), top=(90_000, 100 * i + 50))
 
     def gone(self, row, seen=SEEN):
-        type(row).objects.filter(pk=row.pk).update(verified_on=seen, created_on=SEEN - timedelta(days=900))
+        type(row).objects.filter(pk=row.pk).update(verified_on=seen)
         return row
 
     def stored(self, row, created):
+        self.dated.add((type(row), row.pk))
         type(row).objects.filter(pk=row.pk).update(created_on=created)
         return row
 
     def import_done(self):
-        """Every row that was not marked gone is of the newest import."""
+        """Every row that was not marked gone is of the newest import, and stored long ago unless a test dated it."""
         for model in (Aerialway, Piste):
             model.objects.filter(verified_on__isnull=True).update(verified_on=IMPORT)
-        Aerialway.objects.filter(created_on__gt=IMPORT).update(created_on=SEEN - timedelta(days=900))
+            dated = [pk for kind, pk in self.dated if kind is model]
+            model.objects.exclude(pk__in=dated).update(created_on=SEEN - timedelta(days=900))
         topology.bump()
 
     def piste(self, name, *corners, kind="downhill", offset=0):
@@ -120,6 +123,26 @@ class LiftTests(HistoryTestCase):
 
         self.assertEqual((self.lifts(old), self.lifts(new)), (["T-bar"], ["Chair"]))
 
+    def test_a_chair_stored_a_week_after_the_t_bar_was_last_seen(self):
+        self.gone(self.lift("T-bar", kind="t-bar"))
+        self.stored(self.lift("Chair", bottom=(20, 0), top=(20, 1000)), SEEN + timedelta(days=7))
+        self.import_done()
+
+        for days, expected in ((6, ["T-bar"]), (7, ["Chair"]), (60, ["Chair"]), (181, ["Chair"])):
+            with self.subTest(days=days):
+                day = self.parse(SEEN.date() + timedelta(days=days), *UP_AND_DOWN)
+                self.assertEqual(self.lifts(day), expected)
+
+    def test_after_a_long_gap_between_imports_the_t_bar_counts_up_to_day_180(self):
+        self.gone(self.lift("T-bar", kind="t-bar"))
+        self.stored(self.lift("Chair", bottom=(20, 0), top=(20, 1000)), SEEN + timedelta(days=300))
+        self.import_done()
+
+        for days, expected in ((180, ["T-bar"]), (181, ["Chair"])):
+            with self.subTest(days=days):
+                day = self.parse(SEEN.date() + timedelta(days=days), *UP_AND_DOWN)
+                self.assertEqual(self.lifts(day), expected)
+
     def test_a_torn_down_drag_lift(self):
         self.gone(self.lift("Drag", kind="drag_lift"))
         self.import_done()
@@ -179,9 +202,9 @@ class LiftTests(HistoryTestCase):
         self.assertEqual(list(Aerialway.objects.filter(pk__in=absent).values_list("name", flat=True)), ["former"])
 
     def test_a_lift_of_an_excluded_type_hides_no_other(self):
-        # The import never dates it, so it looks gone beside a lift that was stored later
+        # The import never dates it, so it looks gone before a lift that was stored later
         self.gone(self.lift("material", kind="goods"))
-        self.stored(self.lift("chair", bottom=(20, 0), top=(20, 1000)), SEEN + timedelta(days=2))
+        self.stored(self.lift("chair", bottom=(20, 0), top=(20, 1000)), SEEN + timedelta(days=200))
         self.import_done()
 
         self.assertEqual(self.lifts(self.parse(OLD_DAY, *UP_AND_DOWN)), ["chair"])
@@ -249,7 +272,7 @@ class LiftTests(HistoryTestCase):
         # A T-bar drawn again, with a chair stored beside it later: the chair was not put in the T-bar's place
         self.gone(self.lift("former T-bar", kind="t-bar"))
         self.stored(self.lift("T-bar", bottom=(-60, 0), top=(-60, 1000), kind="t-bar"), SEEN + timedelta(days=2))
-        self.stored(self.lift("chair", bottom=(60, 0), top=(60, 1000)), SEEN + timedelta(days=2))
+        self.stored(self.lift("chair", bottom=(60, 0), top=(60, 1000)), SEEN + timedelta(days=200))
         self.import_done()
 
         day = self.parse(OLD_DAY, (60, 0, 1500), (60, 1000, 1900), (60, 0, 1500), AWAY)
@@ -352,11 +375,30 @@ class PisteTests(HistoryTestCase):
 
                 self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *DOWN))), expected)
 
-    def test_a_living_one_that_was_beside_it_30_m_away_does_not_replace_it(self):
-        self.gone(self.piste("Gone", (0, 1000), (0, 0)))
-        self.stored(self.piste("Beside", (0, 1000), (0, 0), offset=30), SEEN - timedelta(days=500))
+    def test_how_far_beside_it_a_piste_may_be_drawn_again(self):
+        longer_ago, one_import, later = -timedelta(days=500), timedelta(hours=2), timedelta(days=2)
+        for stored, offset, expected in (
+            (later, 30, ["Beside"]),
+            (later, 45, ["Beside", "Gone"]),
+            (longer_ago, 30, ["Beside", "Gone"]),
+            (one_import, 30, ["Beside", "Gone"]),
+        ):
+            with self.subTest(stored=stored, offset=offset):
+                PisteRide.objects.all().delete()
+                Piste.objects.all().delete()
+                Activity.objects.all().delete()
+                self.gone(self.piste("Gone", (0, 1000), (0, 0)))
+                self.stored(self.piste("Beside", (0, 1000), (0, 0), offset=offset), SEEN + stored)
+                self.import_done()
 
-        self.assertEqual(sorted(self.both_days(*DOWN)[0]), ["Beside", "Gone"])
+                self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *DOWN))), expected)
+
+    def test_an_older_and_a_newer_piste_together_cover_it(self):
+        self.gone(self.piste("Gone", (0, 1000), (0, 0)))
+        self.piste("Upper", (0, 1000), (0, 600), offset=5)
+        self.stored(self.piste("Lower", (0, 350), (0, 0), offset=30), SEEN + timedelta(days=2))
+
+        self.assertEqual(self.both_days(*DOWN)[0], ["Upper", "Lower"])
 
     def test_a_living_one_that_was_not_ridden_does_not_replace_it(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))

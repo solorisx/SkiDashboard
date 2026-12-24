@@ -26,13 +26,11 @@ from osm.models import (
     Piste,
     WayNode,
 )
-from osm.geodesy import line_length_m, metric_buffer, utm_srid
+from osm.geodesy import metric_buffer, utm_srid
 from osm import history, topology
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from django.contrib.auth.models import User
-from django.urls import reverse
-from core.unsubscribe import make_token
 from django.contrib.gis.db.models import PointField
 from django.contrib.gis.geos import MultiLineString, MultiPoint, Point, LineString
 from django.db.models import Count, Func, Prefetch, QuerySet, prefetch_related_objects
@@ -43,6 +41,7 @@ from django.db import DatabaseError, transaction
 import numpy as np
 import shapely
 from pyproj import Geod
+from . import summary_mail
 from .utils import get_turning_points, completeness, completeness_cache
 from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
@@ -68,9 +67,10 @@ logger = logging.getLogger("core")
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
 LIFT_GRAPH_FORMAT = 4
 
-# A gone piste is not counted beside living ones of its type ridden on the same lap, if this share of it lies this
-# near to them: then it is the same run, drawn again
+# A gone piste is not counted beside living ones of its type ridden on the same lap, if this share of it lies near
+# to them: then it is the same run, drawn again. A newer one, never in the map together with it, may be farther off
 REDRAWN_PISTE_METERS = 15
+NEWER_PISTE_METERS = 40
 REDRAWN_PISTE_SHARE = 0.6
 
 # A run follows a piste way if its points near the way span more than this share of the way's length
@@ -2209,17 +2209,14 @@ class ActivityParser:
         def line(piste):
             return shapely.LineString(piste.geom.transform(srid, clone=True).coords)
 
-        near_living = {}  # piste_type -> the area near the living ones of that type
-        for piste_type in {piste.piste_type for piste in pistes if piste.pk in gone}:
-            living = [line(p) for p in pistes if p.pk not in gone and p.piste_type == piste_type]
-            if living:
-                near_living[piste_type] = shapely.union_all(shapely.buffer(living, REDRAWN_PISTE_METERS))
-
         def redrawn(piste):
-            if piste.pk not in gone or piste.piste_type not in near_living:
+            living = [p for p in pistes if p.pk not in gone and p.piste_type == piste.piste_type]
+            if piste.pk not in gone or not living:
                 return False
+            widths = [NEWER_PISTE_METERS if history.is_newer(p, piste) else REDRAWN_PISTE_METERS for p in living]
+            near = shapely.union_all(shapely.buffer([line(p) for p in living], widths))
             old = line(piste)
-            return old.intersection(near_living[piste.piste_type]).length >= REDRAWN_PISTE_SHARE * old.length
+            return old.intersection(near).length >= REDRAWN_PISTE_SHARE * old.length
 
         return [piste for piste in pistes if not redrawn(piste)]
 
@@ -2407,134 +2404,16 @@ class ActivityParser:
                 self.profiler.end_operation("send_activity_summary_email")
                 return False
 
-            # Gather activity data for email
-            from django.template.loader import render_to_string
-            from django.core.mail import EmailMultiAlternatives
+            # Send email
             from django.conf import settings
 
-            # Get lift rides (uphill only for summary)
-            lift_rides = (
-                LiftRide.objects.filter(lap__activity=activity_instance, uphill=True)
-                .select_related("aerialway", "lap")
-                .order_by("timestamp")
-            )
-
-            # Get piste rides (>500m only for summary)
-            piste_rides = (
-                PisteRide.objects.filter(lap__activity=activity_instance)
-                .select_related("piste", "piste__way", "lap")
-                .order_by("lap__lap_index", "timestamp")
-            )
-
-            # Calculate length in meters and filter to >500m
-            piste_rides_filtered = []
-            for piste_ride in piste_rides:
-                if piste_ride.piste.geom:
-                    length_meters = int(line_length_m(piste_ride.piste.geom) or 0)
-                    if length_meters > 500:
-                        piste_ride.length_meters = length_meters
-                        piste_rides_filtered.append(piste_ride)
-
-            # Get badges earned for this activity
-            from activities.models import ActivityBadge
-
-            badges = ActivityBadge.objects.filter(activity=activity_instance).select_related("badge")
-
-            # Get completeness data
-            ski_area = activity_instance.ski_area
-            completeness_data = None
-            try:
-                from activities.utils.completeness import calculate_activity_completeness
-
-                if ski_area:
-                    completeness_data = calculate_activity_completeness(activity_instance)
-            except SoftTimeLimitExceeded:
-                raise
-            except Exception as e:
-                logger.warning(f"Could not get completeness data for activity {activity_instance.id}: {e}")
-
-            # Build email context
-            # Get site URL from settings or construct from ALLOWED_HOSTS
-            site_url = getattr(settings, "SITE_URL", None)
-            if not site_url:
-                allowed_hosts = getattr(settings, "ALLOWED_HOSTS", [])
-                if allowed_hosts and allowed_hosts[0]:
-                    site_url = f"https://{allowed_hosts[0]}"
-                else:
-                    site_url = "https://www.slopelog.com"  # fallback
-
-            unsubscribe_path = reverse("summary_email_unsubscribe", args=[make_token(activity_instance.user_id)])
-            unsubscribe_url = f"{site_url}{unsubscribe_path}"
-
-            context = {
-                "activity": activity_instance,
-                "device_name": activity_instance.device_name,
-                "has_season_pass": bool(ski_area) and activity_instance.has_valid_season_pass(),
-                "total_descent": round(activity_instance.total_descent or 0),
-                "total_distance_km": (
-                    round(activity_instance.total_distance / 1000, 2) if activity_instance.total_distance else 0
-                ),
-                "num_lift_rides": activity_instance.num_lift_rides or 0,
-                "total_elapsed_time": activity_instance.total_elapsed_time,
-                "total_ascent": round(activity_instance.total_ascent or 0),
-                "avg_speed": round(activity_instance.avg_speed * 3.6, 1) if activity_instance.avg_speed else None,
-                "max_speed": round(activity_instance.max_speed * 3.6, 1) if activity_instance.max_speed else None,
-                "lift_rides": lift_rides,
-                "piste_rides": piste_rides_filtered,
-                "badges": badges,
-                "completeness_percentage": (
-                    round(completeness_data.get("daily_completion_percentage", 0)) if completeness_data else None
-                ),
-                "lifts_used_today": completeness_data.get("lifts_used_today", 0) if completeness_data else 0,
-                "total_lifts_available": completeness_data.get("total_lifts_available", 0) if completeness_data else 0,
-                "new_lifts_discovered": completeness_data.get("new_lifts_discovered", 0) if completeness_data else 0,
-                "activity_url": f"{site_url}/activities/{activity_instance.id}/",
-                "settings_url": f"{site_url}{reverse('profile_management')}",
-                "unsubscribe_url": unsubscribe_url,
-            }
-
-            # Render email template
-            html_message = render_to_string("emails/activity_summary.html", context)
-
-            # Create plain text version (simple fallback)
-            location = f" at {ski_area.name}" if ski_area else ""
-            plain_message = f"""
-{activity_instance.name}
-
-Your day{location} on {local_date(activity_instance).strftime('%d %B %Y')}
-
-Key Stats:
-- Descent: {context['total_descent']}m
-- Distance: {context['total_distance_km']}km
-- Lift Rides: {context['num_lift_rides']}
-- Duration: {context['total_elapsed_time']}
-
-View full details: {context['activity_url']}
-
----
-You're receiving this email because you opted in to activity summaries.
-Manage your preferences: {context['settings_url']}
-Unsubscribe: {context['unsubscribe_url']}
-            """.strip()
-
-            # Send email
             from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None)
             if not from_email:
                 logger.error("DEFAULT_FROM_EMAIL is not set in settings. Cannot send activity summary.")
                 self.profiler.end_operation("send_activity_summary_email")
                 return False
 
-            email = EmailMultiAlternatives(
-                subject=f"🎿 {activity_instance.name} - Activity Summary",
-                body=plain_message,
-                from_email=from_email,
-                to=[activity_instance.user.email],
-                headers={
-                    "List-Unsubscribe": f"<{unsubscribe_url}>",
-                    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-                },
-            )
-            email.attach_alternative(html_message, "text/html")
+            email = summary_mail.build(activity_instance, from_email)
             email.send(fail_silently=False)
 
             logger.info(
