@@ -156,7 +156,7 @@ export function TargetSearch({
             <span className="block leading-tight font-bold">{value.name}</span>
             <span className="block text-sm text-text-muted">{t(value.kind === "area" ? "form.area" : "form.network")}</span>
           </p>
-          <button ref={changeButton} type="button" aria-label={t("form.changeTargetWhat")} className={secondary} onClick={() => choose(null)}>
+          <button ref={changeButton} type="button" aria-label={t("form.changeTargetWhat")} className={`${secondary} shrink-0 whitespace-nowrap`} onClick={() => choose(null)}>
             {t("form.changeTarget")}
           </button>
         </div>

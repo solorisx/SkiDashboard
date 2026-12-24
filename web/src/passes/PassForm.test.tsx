@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { passesQuery, type SeasonPass } from "../api/passes";
+import { deleted, passesQuery, type SeasonPass } from "../api/passes";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/passes";
 import { chf, seasonPass } from "./fixtures";
@@ -20,7 +20,10 @@ const added = () => Response.json({ id: 9 }, { status: 201 });
 const refused = (status: number, fields: { path: string[]; code: string }[] = []) =>
   Response.json({ error: { code: "x", message: "x", fields } }, { status });
 
-function show(path: string, passes: SeasonPass[], write: () => Response | Promise<Response> = added, season = "2025-2026") {
+type Entry = string | { pathname: string; state: object };
+
+/** `path`: the form's address, or the entries after the tab, the form's last. */
+function show(path: Entry | Entry[], passes: SeasonPass[], write: () => Response | Promise<Response> = added, season = "2025-2026") {
   sent.length = 0;
   listed = passes;
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -43,7 +46,7 @@ function show(path: string, passes: SeasonPass[], write: () => Response | Promis
       { path: "/passes/:id", element: <p>{t("pass.title")}</p> },
       { path: "/passes/:id/edit", element: <EditPassPage /> },
     ],
-    { initialEntries: ["/passes", path], initialIndex: 1 },
+    { initialEntries: ["/passes", ...[path].flat()] },
   );
   render(
     <QueryClientProvider client={client}>
@@ -75,6 +78,7 @@ async function chooseNetwork() {
 }
 
 beforeEach(() => {
+  deleted.clear();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-03-20T12:00:00Z"));
 });
@@ -89,6 +93,12 @@ test("a new pass starts with CHF and the winter of the current season", async ()
   await ready();
   expect([price().value, currency().value, from().value, until().value]).toEqual(["", "CHF", "2025-11-01", "2026-04-30"]);
   expect(document.title).toBe("Add a pass – Slopelog");
+});
+
+test("a season that starts in January doesn't skip the running winter", async () => {
+  show("/passes/new", [], added, "2026-2027");
+  await ready();
+  expect([from().value, until().value]).toEqual(["2025-11-01", "2026-04-30"]);
 });
 
 test("on 30 April it is still this winter", async () => {
@@ -281,6 +291,47 @@ test("a pass that isn't there is said so", async () => {
   expect(await screen.findByRole("heading", { level: 1, name: t("pass.notFound") })).toBeDefined();
   expect(screen.getByRole("link", { name: t("pass.all") }).getAttribute("href")).toBe("/passes");
   expect(document.querySelector("form")).toBeNull();
+});
+
+test("a pass for another network is no overlap", async () => {
+  show("/passes/new", [seasonPass({ area_id: null, network_id: 5 })]);
+  await ready();
+  await chooseNetwork();
+  expect(overlap()).toBe("");
+});
+
+/** The form as opened by "Change" on the page of a pass that the tab led to. */
+const fromThePass = ["/passes/7", { pathname: "/passes/7/edit", state: { fromTab: true, fromPass: true } }];
+
+test.each([
+  ["saving", () => save()],
+  ["cancelling", () => fireEvent.click(screen.getByRole("link", { name: t("form.cancel") }))],
+])("after %s a change, Back leads from the pass to the tab", async (_, leave) => {
+  show(fromThePass, [mine], done);
+  await ready();
+  leave();
+  await vi.waitFor(() => expect(where()).toBe("/passes/7"));
+  await router.navigate(-1);
+  expect(where()).toBe("/passes");
+});
+
+test("after deleting, the tab is where it was in the history, without the pass's page before it", async () => {
+  show(fromThePass, [mine], done);
+  await ask();
+  fireEvent.click(button(t("form.deleteYes")));
+  await vi.waitFor(() => expect(where()).toBe("/passes"));
+  expect(router.state.historyAction).toBe("POP");
+  // Nothing of the pass is behind it
+  await router.navigate(-1);
+  expect(where()).toBe("/passes");
+});
+
+test("Cancel on a new pass goes back to the tab, not to a second one", async () => {
+  show({ pathname: "/passes/new", state: { fromTab: true } }, []);
+  await ready();
+  fireEvent.click(screen.getByRole("link", { name: t("form.cancel") }));
+  await vi.waitFor(() => expect(where()).toBe("/passes"));
+  expect(router.state.historyAction).toBe("POP");
 });
 
 const button = (name: string) => screen.getByRole("button", { name });

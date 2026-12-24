@@ -1,15 +1,18 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
-import { CURRENCIES, deletePass, type PassIn, passesQuery, savePass, type SeasonPass } from "../api/passes";
+import { CURRENCIES, deleted, deletePass, type PassIn, passesQuery, savePass, type SeasonPass } from "../api/passes";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { action, Failed, Heading, link, Loading, message, Page } from "../app/ui";
 import { t } from "../messages/passes";
 import { card, datesOf, name, today } from "./PassesPage";
 import { border, box, DANGER, field, secondary, type Target, TargetSearch } from "./TargetSearch";
+
+/** Where the form was opened from, by the state of its history entry: the pass's page, and the tab before that. */
+type From = { fromTab?: boolean; fromPass?: boolean } | null;
 
 /** Everything that shows what a pass changes: the passes, the areas and the days. */
 function refresh(client: QueryClient) {
@@ -22,10 +25,9 @@ function moveYear(date: string, years = 1) {
   return `${String(Number(date.slice(0, 4)) + years).padStart(4, "0")}${day}`;
 }
 
-/** 1 November to 30 April of the current season; once that is over, of the next. */
-function winter(season: string, now: string) {
-  let year = Number(season.slice(0, 4));
-  if (now > `${year + 1}-04-30`) year += 1;
+/** 1 November to 30 April: from May on the coming one, before that the one that began last year. */
+function winter(now: string) {
+  const year = Number(now.slice(0, 4)) - (Number(now.slice(5, 7)) < 5 ? 1 : 0);
   return { from: `${year}-11-01`, until: `${year + 1}-04-30` };
 }
 
@@ -131,10 +133,11 @@ function PassForm({ pass, passes, season, now }: { pass?: SeasonPass | undefined
           from: pass.valid_from,
           until: pass.valid_until,
         }
-      : { target: null, amount: "", currency: passes[0]?.price.currency ?? "CHF", ...winter(season, now) },
+      : { target: null, amount: "", currency: passes[0]?.price.currency ?? "CHF", ...winter(now) },
   );
   const client = useQueryClient();
   const navigate = useNavigate();
+  const origin = useLocation().state as From;
   const form = useRef<HTMLFormElement>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   const save = useMutation({
@@ -172,9 +175,18 @@ function PassForm({ pass, passes, season, now }: { pass?: SeasonPass | undefined
     const price = { amount: amount.trim().replace(",", "."), currency };
     save.mutate(
       { ...ids(target), price, valid_from: from, valid_until: until },
-      // Not once the page was left
-      { onSuccess: (id) => void navigate(`/passes/${id}`, { replace: true }) },
+      // Not once the page was left. Back to the pass's page where that is the entry before, so that it isn't there twice
+      {
+        onSuccess: (id) =>
+          void (origin?.fromPass ? navigate(-1) : navigate(`/passes/${id}`, { replace: true, state: origin })),
+      },
     );
+  };
+  const cancel = (event: MouseEvent) => {
+    // A new pass was started on the tab, a change on the pass's page
+    if (!(origin?.fromPass || (!pass && origin?.fromTab))) return;
+    event.preventDefault();
+    void navigate(-1);
   };
 
   return (
@@ -273,7 +285,7 @@ function PassForm({ pass, passes, season, now }: { pass?: SeasonPass | undefined
           <button type="submit" aria-disabled={busy || undefined} className={`${action} ${busy ? "opacity-60" : ""}`}>
             {t(busy ? "form.saving" : "form.save")}
           </button>
-          <Link to={pass ? `/passes/${pass.id}` : "/passes"} replace className={link}>
+          <Link to={pass ? `/passes/${pass.id}` : "/passes"} replace onClick={cancel} className={link}>
             {t("form.cancel")}
           </Link>
         </div>
@@ -288,6 +300,7 @@ function Delete({ pass }: { pass: SeasonPass }) {
   const [asking, setAsking] = useState(false);
   const client = useQueryClient();
   const navigate = useNavigate();
+  const origin = useLocation().state as From;
   const opener = useRef<HTMLButtonElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const opened = useRef(false);
@@ -361,7 +374,12 @@ function Delete({ pass }: { pass: SeasonPass }) {
           className={`${secondary} ${busy ? "opacity-60" : ""}`}
           style={{ color: DANGER, ...border(true) }}
           onClick={() => {
-            if (!busy) remove.mutate(undefined, { onSuccess: () => void navigate("/passes", { replace: true }) });
+            if (busy) return;
+            remove.mutate(undefined, {
+              // Over the pass's page to the tab; where the history doesn't have it so, the tab takes the form's place
+              onSuccess: () =>
+                void (origin?.fromPass && origin.fromTab ? navigate(-2) : navigate("/passes", { replace: true })),
+            });
           }}
         >
           {t(busy ? "form.deleting" : "form.deleteYes")}
@@ -386,7 +404,10 @@ function PassFormPage({ id }: { id?: number }) {
     if (id === undefined || pass) setStart({ pass });
   }
   const title = t(id === undefined ? "pass.add" : "pass.edit");
+  // Forward after deleting it
+  const [gone] = useState(() => id !== undefined && deleted.has(id));
   const missing = !start && passes.data && !passes.isFetching;
+  if (gone) return <Navigate to="/passes" replace />;
   return (
     <Page>
       {!missing && (

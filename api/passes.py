@@ -66,8 +66,9 @@ class PassIn(Schema):
 
     model_config = ConfigDict(extra="forbid")
 
-    area_id: int | None = None
-    network_id: int | None = None
+    # Strict: true or "1" isn't taken for the id 1
+    area_id: int | None = Field(None, strict=True)
+    network_id: int | None = Field(None, strict=True)
     price: MoneyIn
     valid_from: date = Field(ge=FIRST_DATE, le=LAST_DATE)
     valid_until: date = Field(ge=FIRST_DATE, le=LAST_DATE)

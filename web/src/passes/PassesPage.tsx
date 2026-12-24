@@ -163,7 +163,7 @@ const stretched =
 
 function PassLink({ pass }: { pass: SeasonPass }) {
   return (
-    <Link to={`/passes/${pass.id}`} className={stretched}>
+    <Link to={`/passes/${pass.id}`} state={{ fromTab: true }} className={stretched}>
       {name(pass)}
     </Link>
   );
@@ -265,8 +265,11 @@ export function Note({ children }: { children: ReactNode }) {
   );
 }
 
+/** That the entry before in the history is this tab: leaving a form goes back to it. */
+const FROM_TAB = { fromTab: true };
+
 const add = (
-  <Link to="/passes/new" className={`${action} py-2`}>
+  <Link to="/passes/new" state={FROM_TAB} className={`${action} py-2`}>
     {t("pass.add")}
   </Link>
 );

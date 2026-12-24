@@ -538,7 +538,7 @@ const splitWords = (page: Page) =>
     const walker = document.createTreeWalker(document.querySelector("main")!, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.parentElement!.closest(".sr-only")) continue;
-      for (const found of node.textContent!.matchAll(/[^ ]*(?:CHF|EUR)[^ ]*|compared|counted|missing/g)) {
+      for (const found of node.textContent!.matchAll(/[^ ]*(?:CHF|EUR)[^ ]*|compared|counted|missing|Change/g)) {
         const range = document.createRange();
         range.setStart(node, found.index);
         range.setEnd(node, found.index + found[0].length);
@@ -2377,7 +2377,8 @@ test("pass form: the Areas tab, the Day page and the tab follow a new pass witho
 test("pass form: add, change and delete a pass on the server", async ({ page }, info) => {
   const year = 1990 + info.repeatEachIndex;
   const from = `${year}-11-0${info.project.name === "phone" ? 1 : 2}`;
-  await page.goto("/app/passes/new");
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "Add a pass" }).click();
   await targetField(page).fill("Fictive Peak");
   await page.getByRole("button", { name: "Fictive Peak", exact: true }).click();
   await page.getByLabel("Price you paid").fill("321");
@@ -2397,6 +2398,10 @@ test("pass form: add, change and delete a pass on the server", async ({ page }, 
   await page.getByLabel("Price you paid").fill("345.50");
   await saveButton(page).click();
   await expect(page.getByRole("main")).toContainText("Pass CHF 345.50");
+  // Not the same page once more
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+  await page.locator(`main a[href="${added}"]`).click();
 
   await page.getByRole("link", { name: "Change this pass" }).click();
   await page.getByRole("button", { name: "Delete pass" }).click();
@@ -2404,4 +2409,22 @@ test("pass form: add, change and delete a pass on the server", async ({ page }, 
   await expect(page).toHaveURL(/\/app\/passes$/);
   await expect(page.getByRole("link", { name: "Add a pass" })).toBeVisible();
   await expect(page.locator(`main a[href="${added}"]`)).toHaveCount(0);
+
+  // Opened by its address, with no tab before it: Back doesn't show a pass that doesn't exist
+  await page.goto("/app/passes/new");
+  await targetField(page).fill("Fictive Peak");
+  await page.getByRole("button", { name: "Fictive Peak", exact: true }).click();
+  await page.getByLabel("Price you paid").fill("322");
+  await page.getByLabel("Valid from").fill(from);
+  await page.getByLabel("Valid until").fill(`${year + 1}-04-30`);
+  await saveButton(page).click();
+  await expect(page).toHaveURL(/\/app\/passes\/\d+$/);
+  await page.goto(page.url());
+  await page.getByRole("link", { name: "Change this pass" }).click();
+  await page.getByRole("button", { name: "Delete pass" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+  await expect(page.getByRole("link", { name: "Add a pass" })).toBeVisible();
 });

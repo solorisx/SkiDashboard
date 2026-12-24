@@ -78,6 +78,9 @@ export async function savePass(id: number | undefined, body: PassIn) {
   return id;
 }
 
+/** The passes deleted since the app was loaded: the history may still lead to their pages. */
+export const deleted = new Set<number>();
+
 /** A pass that is gone already counts as deleted. */
 export async function deletePass(id: number) {
   try {
@@ -85,4 +88,5 @@ export async function deletePass(id: number) {
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 404)) throw error;
   }
+  deleted.add(id);
 }
