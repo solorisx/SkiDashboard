@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { fakeDevice } from "./fakeDevice";
+
 const ENTRY = "/static/app/assets/index-a1.js";
 
 class FakeWorker extends EventTarget {
@@ -191,4 +193,20 @@ test("only the built-in page gets the stored theme: the server's page keeps its 
   module.applyStoredTheme();
   expect(document.documentElement.classList.contains("dark")).toBe(true);
   delete document.documentElement.dataset.stored;
+});
+
+test("on a marked device the built-in page takes the device's theme, not the stored one", () => {
+  fakeDevice(true);
+  document.documentElement.dataset.stored = "";
+  module.rememberTheme("light");
+  localStorage.setItem("slopelog-theme-device", "1");
+  module.applyStoredTheme();
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+  document.documentElement.classList.remove("dark");
+  fakeDevice(false);
+  module.rememberTheme("dark");
+  module.applyStoredTheme();
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  delete document.documentElement.dataset.stored;
+  localStorage.clear();
 });

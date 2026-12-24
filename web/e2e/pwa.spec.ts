@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "../scripts/e2e-fixture";
 import type { Page } from "@playwright/test";
 
@@ -164,7 +165,9 @@ const kept = (page: Page) =>
 const ownSession = signIn.extend<{ signedIn: void; owner: string }>({
   storageState: { cookies: [], origins: [] },
   signedIn: [
-    async ({ context, page }, provide) => {
+    async ({ context, page }, provide, info) => {
+      // Each signs in, and the server allows 30 sign-ins a minute; none of them depends on the window
+      info.skip(info.project.name !== "phone", "once is enough");
       const address = "/accounts/login/";
       const html = await (await context.request.get(address)).text();
       const csrfmiddlewaretoken = /name="csrfmiddlewaretoken" value="([^"]+)"/.exec(html)![1]!;
@@ -315,6 +318,183 @@ async function chooseFiles(page: Page) {
   await expect(page.getByText("Waiting")).toBeVisible();
   await upload;
 }
+
+const MARK = "slopelog-signing-out";
+const SIGNED_OUT = "You're signed out on this device";
+/** Everything that names the user or shows a day. */
+const PERSONAL = /demo|10 Jan 2026/i;
+
+/** Signs out without a signal, through More. */
+async function signOutOffline(page: Page, loseSignal: () => Promise<unknown> = () => page.context().setOffline(true)) {
+  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await loseSignal();
+  await page.getByRole("link", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Stay signed in" })).toBeFocused();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: SIGNED_OUT })).toBeFocused();
+}
+
+/** What there is of the page in this browser window. */
+const shown = () => [getComputedStyle(document.documentElement).display, document.title, document.body?.textContent ?? ""];
+
+/** Whether the browser's cookies still hold a session. */
+const signedInStill = async (page: Page) => (await page.context().request.get("/api/v1/me")).status() === 200;
+
+ownSession("signing out without a signal: this tab, another, a restart; then the session ends by itself", async ({ page, context, owner }) => {
+  await store(page, owner);
+  const other = await context.newPage();
+  await other.goto("/app/");
+  await expect(other.getByRole("link", { name: DAY })).toBeVisible();
+  await signOutOffline(page);
+  await expect(other.getByRole("heading", { name: SIGNED_OUT })).toBeVisible();
+  await expect.poll(() => kept(page)).toEqual([MARK]);
+  await expect.poll(() => kept(other)).toEqual([MARK]);
+  await page.goto("/app/days/1");
+  await expect(page.getByRole("heading", { name: SIGNED_OUT })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByText(PERSONAL)).toHaveCount(0);
+
+  await context.setOffline(false);
+  // Whichever tab was first, the other starts again and is asked to sign in
+  await expect(page).toHaveURL(/:8001\/($|accounts\/login\/)/);
+  await expect(other).toHaveURL(/:8001\/($|accounts\/login\/)/);
+  expect(await signedInStill(page)).toBe(false);
+  await expect.poll(() => kept(page)).toEqual([]);
+});
+
+ownSession("signed out without a signal, a page of the server opened next: the session ends before it shows anything", async ({ page, context }) => {
+  await signOutOffline(page);
+  // That screen would end the session itself: as it is left, the browser tells it that the signal is back
+  await page.evaluate(() => void (window.fetch = () => new Promise(() => {})));
+  await page.goto("about:blank");
+  // Held for a while, to look at the page meanwhile; the first pages get no answer, so that the next has it to do again
+  let answers = false;
+  await context.route("**/accounts/logout/", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return answers ? route.continue() : route.abort();
+  });
+  await context.setOffline(false);
+  for (const path of ["/accounts/login/", "/nothing-here/", "/activities/map/1/", "/home/"]) {
+    answers = path === "/home/";
+    const posted = page.waitForRequest((request) => request.method() === "POST");
+    await page.goto(path, { waitUntil: "commit" });
+    await posted;
+    expect(await page.evaluate(shown)).toEqual(["none", "", ""]);
+    if (!answers) await expect(page.getByRole("button", { name: "Try again" })).toBeFocused();
+  }
+  await expect(page).toHaveURL(/:8001\/$/);
+  await expect(page.locator("h1").first()).toBeVisible();
+  expect(await signedInStill(page)).toBe(false);
+  await expect.poll(() => kept(page)).toEqual([]);
+});
+
+ownSession("signed in again since: the newer session stays, and the mark goes", async ({ page, context }) => {
+  for (const path of ["/home/", "/app/"]) {
+    await page.evaluate((mark) => localStorage.setItem(mark, "of-the-session-before"), MARK);
+    await page.goto(path);
+    await expect(page.locator("h1").first()).toBeVisible();
+    expect(await kept(page)).not.toContain(MARK);
+  }
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  // While the request is on its way: refused, as it carries the mark and not the cookie
+  await signOutOffline(page);
+  await page.route("**/accounts/logout/", async (route) => {
+    await context.addCookies([{ name: "csrftoken", value: "n".repeat(32), url: "http://localhost:8001" }]);
+    await route.fallback({ headers: { ...route.request().headers(), cookie: (await context.cookies()).map(({ name, value }) => `${name}=${value}`).join("; ") } });
+  });
+  await context.setOffline(false);
+  await expect(page.getByRole("link", { name: "Sign out" })).toBeVisible();
+  expect(await signedInStill(page)).toBe(true);
+  expect(await kept(page)).not.toContain(MARK);
+});
+
+ownSession("signed out without a signal, then refused with the same cookie, an error or silence: no loop, nothing of the user", async ({ page, context }) => {
+  // The silence takes 10 seconds each time
+  ownSession.setTimeout(90_000);
+  await signOutOffline(page);
+  let status = 403;
+  let asked = 0;
+  await context.route("**/accounts/logout/", (route) => {
+    asked += 1;
+    return status ? route.fulfill({ status, body: "" }) : undefined;
+  });
+  const again = page.getByRole("button", { name: "Try again" });
+  // Each answer is awaited: a request of a page that is being left can pass the route
+  const answered = () => page.waitForResponse("**/accounts/logout/");
+  await Promise.all([answered(), context.setOffline(false)]);
+  for (status of [403, 500, 0]) {
+    for (const path of ["/app/", "/home/"]) {
+      await page.goto(path, { waitUntil: "commit" });
+      await expect(again).toBeVisible({ timeout: 13_000 });
+      await expect(page.getByText(PERSONAL)).toHaveCount(0);
+      expect(await kept(page)).toEqual([MARK]);
+      const before = asked;
+      await Promise.all([status ? answered() : undefined, again.click()]);
+      await expect.poll(() => asked).toBe(before + 1);
+    }
+  }
+  expect(await signedInStill(page)).toBe(true);
+  await context.unroute("**/accounts/logout/");
+  await page.goto("/home/");
+  await expect(page).toHaveURL(/:8001\/$/);
+  expect(await signedInStill(page)).toBe(false);
+});
+
+ownSession("an answer to /me that comes after signing out shows no day and names no owner", async ({ page, context }) => {
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const late = await context.newPage();
+  await late.route("**/api/v1/me", async (route) => {
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch /api/v1/me");
+    });
+    await held;
+    await route.fulfill({ response });
+  });
+  await late.goto("/app/", { waitUntil: "commit" });
+  await expect(late.getByText("Loading…")).toBeVisible();
+  // The server is there for that tab's question only
+  await context.route("**/accounts/logout/", (route) => route.abort());
+  await signOutOffline(page, () => page.route("**/api/v1/me", (route) => route.abort()));
+  release!();
+  await expect(late.getByRole("heading", { name: SIGNED_OUT })).toBeVisible();
+  await expect(late.getByText(DAY)).toHaveCount(0);
+  expect(await kept(page)).toEqual([MARK]);
+});
+
+ownSession("asked without a signal: files that weren't sent are named, staying changes nothing; both screens are accessible", async ({ page, context, owner }) => {
+  // At 320 px, with large text and in the dark
+  const fits = async () => {
+    const phone = page.viewportSize()!;
+    for (const [dark, width] of [[false, phone.width], [true, phone.width], [false, 1280]] as const) {
+      await page.setViewportSize({ width, height: phone.height });
+      await page.evaluate((on) => document.documentElement.classList.toggle("dark", on), dark);
+      const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(violations.map(({ id }) => id)).toEqual([]);
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.evaluate(() => (document.documentElement.style.fontSize = ""));
+    await page.setViewportSize(phone);
+  };
+  await chooseFiles(page);
+  await store(page, owner);
+  const before = await kept(page);
+  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await context.setOffline(true);
+  await page.getByRole("link", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Stay signed in" })).toBeFocused();
+  await expect(page.getByText("2 files weren't sent. They will be lost.")).toBeVisible();
+  await fits();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("link", { name: "Sign out" })).toBeFocused();
+  expect(await kept(page)).toEqual(before);
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await fits();
+});
 
 ownSession("the question before signing out changes nothing: another tab keeps its files until the answer", async ({ page, context, owner }) => {
   await store(page, owner);
