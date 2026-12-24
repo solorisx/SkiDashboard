@@ -1,9 +1,10 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
-import { changeSettings, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
+import { changeSettings, deletedDaysQuery, type Settings, type SettingsChange, settingsQuery } from "../api/settings";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { LIFT_GROUPS } from "../areas/pistes";
 import { formatDateTime } from "../format";
@@ -355,6 +356,16 @@ function Mail({ name, label, value }: { name: "summary_email" | "newsletter"; la
   );
 }
 
+/** Only when there are some. */
+function DeletedDays() {
+  const total = useQuery(deletedDaysQuery).data?.total;
+  return total ? (
+    <Link className={`${card} flex min-h-14 items-center font-semibold`} to="/settings/deleted-days">
+      {t("settings.deleted", { count: total })}
+    </Link>
+  ) : null;
+}
+
 function Cards({ settings }: { settings: Settings }) {
   return (
     <>
@@ -366,6 +377,7 @@ function Cards({ settings }: { settings: Settings }) {
           <Mail name="newsletter" label={t("settings.newsletter")} value={settings.newsletter} />
         </ul>
       </Card>
+      <DeletedDays />
       <Card title={t("settings.more")}>
         <a className={link} href="/accounts/profile/">
           {t("settings.moreLink")}
@@ -392,3 +404,6 @@ export function SettingsPage() {
     </Page>
   );
 }
+
+// In the same part as this screen (app/onDemand.tsx)
+export { DeletedDaysPage } from "./DeletedDaysPage";

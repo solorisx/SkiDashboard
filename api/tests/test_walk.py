@@ -13,7 +13,7 @@ from django.test import TestCase, override_settings
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
-from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide, UploadedFile
+from activities.models import Activity, IgnoredSource, ActivityBadge, Badge, Lap, LiftRide, PisteRide, UploadedFile
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
@@ -294,6 +294,17 @@ def with_strava(owner, shared):
     return {}
 
 
+def deleted_day(owner, shared):
+    own_deleted_day(owner, shared)
+    return {}
+
+
+def own_deleted_day(owner, shared):
+    number = str(IgnoredSource.objects.count())  # also a distinct external id
+    ignored = IgnoredSource.objects.create(user=owner, provider="strava", external_id=number)
+    return {"path.deleted_id": ignored.pk}
+
+
 def none_linked():
     """Some tests walk the same users twice: the link of the last time is dropped, so that A's answer changes."""
     SocialAccount.objects.all().delete()
@@ -374,6 +385,10 @@ CASES = {
     ("GET", "/api/v1/imports"): Case(make=with_upload),
     ("POST", "/api/v1/imports/files"): Case(make=with_upload, plain={"body.file": ("day.gpx", b"<gpx/>")}),
     ("DELETE", "/api/v1/imports/{upload_id}"): Case(make=own_upload, owned=frozenset({"path.upload_id"})),
+    ("GET", "/api/v1/deleted-days"): Case(make=deleted_day),
+    ("POST", "/api/v1/deleted-days/{deleted_id}/restore"): Case(
+        make=own_deleted_day, owned=frozenset({"path.deleted_id"})
+    ),
     ("GET", "/api/v1/settings"): Case(),
     ("PATCH", "/api/v1/settings"): Case(
         make=plain_make,
