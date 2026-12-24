@@ -1,3 +1,4 @@
+from allauth.account.adapter import get_adapter
 from django import template
 
 register = template.Library()
@@ -42,3 +43,12 @@ def nav_section(context):
     """Return the navigation section of the current page, or "" if it has none."""
     match = getattr(context.get("request"), "resolver_match", None)
     return NAV_SECTIONS.get(match.url_name, "") if match else ""
+
+
+@register.filter
+def own_url(url):
+    """``url`` if allauth would redirect there, else the start page."""
+    try:
+        return url if url and get_adapter().is_safe_url(url) else "/"
+    except ValueError:  # not an address at all
+        return "/"
