@@ -63,9 +63,9 @@ export function InstallHint() {
     document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
   };
   return (
-    <div className="mb-3 rounded-xl border border-border bg-bg-card p-3">
+    <div className="@container mb-3 rounded-xl border border-border bg-bg-card p-3">
       <div className="flex items-start gap-3">
-        <img src="/static/pwa/icon-192.png" alt="" width="40" height="40" className="size-10 rounded-lg" />
+        <img src="/static/pwa/icon-192.png" alt="" width="40" height="40" className="size-10 rounded-lg @max-[18rem]:hidden" />
         <div className="min-w-0 flex-1">
           <h2 className="font-semibold">{t("install.title")}</h2>
           <p className="text-sm text-text-muted">{t("install.text")}</p>
