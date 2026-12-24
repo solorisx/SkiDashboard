@@ -37,16 +37,21 @@ PARTS_SQL = f"""
         SELECT id, id, CASE WHEN COALESCE(name_key, ref_key) IS NULL THEN 'given' ELSE 'open' END
         FROM (SELECT id, {area_map.piste_keys_sql("osm_piste")} FROM osm_piste WHERE id = ANY(%(ids)s)) given
       UNION
-        SELECT part.id, near.id, near.state
-        FROM link
+        SELECT part.id, near.id, CASE
+                WHEN near.bare THEN CASE link.state WHEN 'open' THEN 'inner' ELSE link.state END
+                WHEN link.state = 'inner' THEN 'closed'
+                ELSE 'open'
+            END
+        -- Each way once per step: it is reached from many others
+        FROM (SELECT DISTINCT b, state FROM link WHERE state <> 'closed') link
         CROSS JOIN LATERAL (
             SELECT id, geom, {area_map.piste_keys_sql("piste")},
                 {area_map.MAP_PISTES} AND {_LIVING.format("piste")} AS touches
             FROM osm_piste piste
-            WHERE id = link.b AND piste_type IN ('downhill', 'connection') AND link.state <> 'closed' OFFSET 0
+            WHERE id = link.b AND piste_type IN ('downhill', 'connection') OFFSET 0
         ) part
         CROSS JOIN LATERAL (
-            SELECT other.id, 'open' AS state FROM (
+            SELECT other.id, false AS bare FROM (
                 SELECT id, geom, {area_map.piste_keys_sql("candidate")} FROM osm_piste candidate
                 WHERE COALESCE(part.name_key, part.ref_key) IS NOT NULL
                     AND candidate.geom && ST_Expand(
@@ -70,15 +75,12 @@ PARTS_SQL = f"""
                         THEN %(metres)s ELSE %(ref_metres)s END
                 )
           UNION ALL
-            SELECT other.id, CASE
-                    WHEN COALESCE(other.name_key, other.ref_key) IS NULL
-                        THEN CASE link.state WHEN 'open' THEN 'inner' ELSE link.state END
-                    WHEN link.state = 'given' THEN 'open'
-                    ELSE 'closed'
-                END
+            SELECT other.id, other.bare
             FROM (
-                SELECT id, geom, {area_map.piste_keys_sql("piste")} FROM osm_piste piste
-                WHERE part.touches
+                SELECT id, geom,
+                    COALESCE({area_map.key_sql("piste.name")}, {area_map.key_sql("piste.ref")}) IS NULL AS bare
+                FROM osm_piste piste
+                WHERE part.touches AND piste.id <> part.id
                     AND piste.geom && ST_Expand(
                         part.geom,
                         %(touch)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(part.geom)))), 0.1)),
@@ -89,10 +91,14 @@ PARTS_SQL = f"""
                     AND {_LIVING.format("piste")}
                 OFFSET 0
             ) other
-            WHERE (
-                    COALESCE(part.name_key, part.ref_key) IS NULL OR COALESCE(other.name_key, other.ref_key) IS NULL
+            -- Two with a label are not compared: it takes one without
+            WHERE (other.bare OR COALESCE(part.name_key, part.ref_key) IS NULL)
+                -- Degrees of longitude shortened to those of latitude: as good over 5 m, and far cheaper than geography
+                AND ST_DWithin(
+                    ST_Scale(part.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1),
+                    ST_Scale(other.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1),
+                    %(touch)s / 111200.0
                 )
-                AND ST_DWithin(part.geom::geography, other.geom::geography, %(touch)s)
             OFFSET 0
         ) near
     )
@@ -142,17 +148,17 @@ def _whole_pistes(piste_ids, cutoff=None):
         cursor.execute(PARTS_SQL, params)
         rows = cursor.fetchall()
     unlabelled = {b for _, b, state in rows if state in ("given", "inner")}
-    label_links = [(b, b) for _, b, _ in rows if b not in unlabelled]
-    touching = []
+    label_links = {(b, b) for _, b, _ in rows if b not in unlabelled}
+    touching = set()
     for a, b, _ in rows:
         if a == b:
             continue
         if a in unlabelled:
-            touching.append((a, b))
+            touching.add((a, b))
         elif b in unlabelled:
-            touching.append((b, a))
+            touching.add((b, a))
         else:
-            label_links.append((a, b))
+            label_links.add((a, b) if a < b else (b, a))
     pistes = area_map.join_pistes(label_links, unlabelled, touching)
     # A way that is only there to decide is no part of the result: its piste's other parts were not looked for
     reached = {b for _, b, state in rows if state != "closed"}
