@@ -28,6 +28,7 @@ test("has a link to each place, inside a named navigation", () => {
     [t("nav.days"), "/"],
     [t("nav.areas"), "/areas"],
     [t("nav.next"), "/next"],
+    [t("nav.passes"), "/passes"],
     [t("nav.more"), "/more"],
   ]);
 });
@@ -53,6 +54,9 @@ test.each([
   ["/next", ["Next"]],
   ["/next/", ["Next"]],
   ["/nextx", []],
+  ["/passes", ["Passes"]],
+  ["/passes/", ["Passes"]],
+  ["/passesx", []],
   ["/more", ["More"]],
   ["/more/", ["More"]],
   ["/nope", []],

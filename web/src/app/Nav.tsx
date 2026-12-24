@@ -5,6 +5,7 @@ import { t } from "../messages";
 import { Mark } from "./Mark";
 
 export const SIGNPOST = "M12 3v2M12 11v2M12 19v2M9 21h6M6 5h11l3 3-3 3H6ZM18 13H7l-3 3 3 3h11Z";
+export const TICKET = "M3 6h18v4a2 2 0 000 4v4H3v-4a2 2 0 000-4zM15 7v1m0 3.5v1m0 3.5v1";
 
 // A screen gets its place here in the change that builds it. `at`: the paths that belong to it
 const PLACES = [
@@ -12,6 +13,7 @@ const PLACES = [
   { to: "/areas", at: /^\/areas(\/.*)?$/, label: t("nav.areas"), stroke: "stroke-2", icon: <path d="M3 19 9.5 7l4.5 8 2.5-4L21 19Z" /> },
   // A signpost
   { to: "/next", at: /^\/next\/?$/, label: t("nav.next"), stroke: "stroke-2", icon: <path d={SIGNPOST} /> },
+  { to: "/passes", at: /^\/passes\/?$/, label: t("nav.passes"), stroke: "stroke-2", icon: <path d={TICKET} /> },
   // Three dots, as thick as they are wide
   { to: "/more", at: /^\/more\/?$/, label: t("nav.more"), stroke: "stroke-[3.5]", icon: <path d="M5 12h.01M12 12h.01M19 12h.01" /> },
 ];
@@ -48,7 +50,7 @@ export function Nav() {
               to={to}
               aria-current={at.test(pathname) ? "page" : undefined}
               onClick={() => isShown(pathname, to) && focusHeading()}
-              className="flex h-full flex-col items-center justify-center gap-1 text-xs text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:font-bold aria-[current=page]:text-link min-[992px]:h-16"
+              className="flex h-full flex-col items-center justify-center gap-1 text-[length:min(0.75rem,5vw)] leading-tight whitespace-nowrap text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:font-bold aria-[current=page]:text-link min-[992px]:h-16"
             >
               <Icon stroke={stroke}>{icon}</Icon>
               {label}

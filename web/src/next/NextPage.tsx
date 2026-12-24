@@ -162,14 +162,14 @@ function Row({ area, place, search, season, several }: Shown & { place: number }
     <li className="border-b border-border first:*:rounded-t-xl last:border-0 last:*:rounded-b-xl">
       <Link
         to={`/areas/${area.id}${search}`}
-        className="flex min-h-14 items-center gap-3 px-4 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+        className="flex min-h-14 flex-wrap items-center gap-x-3 px-4 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
       >
         <span className="min-w-5 text-sm text-text-muted tabular-nums">{place}</span>
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 basis-32">
           <span className="block leading-tight font-bold">{area.name}</span>
           <span className="block text-xs text-text-muted">{[visit, passes].filter(Boolean).join(" · ")}</span>
         </span>
-        <span className="shrink-0 text-sm text-text-muted">
+        <span className="ml-auto shrink-0 text-sm text-text-muted">
           <span className="text-lg font-extrabold text-text-primary tabular-nums">{area.left}</span> {t("next.rowLeft")}
         </span>
       </Link>
