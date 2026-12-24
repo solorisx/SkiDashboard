@@ -39,7 +39,6 @@ class ClientErrorIn(Schema):
     route: Literal[
         "/",
         "/days/:id",
-        "/feedback",
         "/areas",
         "/areas/:id",
         "/areas/:id/lifts/:line",
@@ -49,6 +48,7 @@ class ClientErrorIn(Schema):
         "/passes/without",
         "/passes/:id",
         "/more",
+        "/feedback",
         "*",
     ]
     # No "/": the name cannot leave the asset folder

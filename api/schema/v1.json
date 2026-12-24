@@ -180,7 +180,6 @@
             "enum": [
               "/",
               "/days/:id",
-              "/feedback",
               "/areas",
               "/areas/:id",
               "/areas/:id/lifts/:line",
@@ -190,6 +189,7 @@
               "/passes/without",
               "/passes/:id",
               "/more",
+              "/feedback",
               "*"
             ],
             "title": "Route",
