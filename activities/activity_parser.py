@@ -1139,7 +1139,8 @@ class ActivityParser:
             station_path = self.dijkstra(start_ends, end_ends, graph) if start_ends and end_ends else []
 
         # The shortest path takes no account of how near it starts and ends
-        if station_path and start_stations and end_stations and min(station_path[0].pk, station_path[-1].pk) < 0:
+        made_up = start_ends[len(start_stations) :] + end_ends[len(end_stations) :]
+        if station_path and start_stations and end_stations and {station_path[0], station_path[-1]} & set(made_up):
             station_path = self._prefer_stored_stations(graph, station_path, start, end, start_stations, end_stations)
 
         logger.debug(f"Station path: {station_path}")
