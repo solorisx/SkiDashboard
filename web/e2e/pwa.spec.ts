@@ -95,7 +95,7 @@ for (const theme of ["light", "dark"] as const) {
       );
       await page.goto("/app/more");
 
-      const prompt = page.getByRole("status").filter({ hasText: "A new version is ready." });
+      const prompt = page.locator("[aria-live]").filter({ hasText: "A new version is ready." });
       await expect(prompt).toBeVisible();
       for (const button of await prompt.getByRole("button").all()) {
         const box = (await button.boundingBox())!;

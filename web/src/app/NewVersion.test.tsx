@@ -27,24 +27,31 @@ afterEach(cleanup);
 test("says nothing until there is another build, takes no focus and acts only on a tap", () => {
   render(
     <>
+      <main>
+        <h1 tabIndex={-1}>{t("app.name")}</h1>
+      </main>
       <input aria-label="field" />
       <NewVersion />
     </>,
   );
   const field = screen.getByRole("textbox");
   field.focus();
-  expect(screen.queryByRole("status")).toBeNull();
+  // The live region is mounted before it has anything to say
+  const region = document.querySelector('[aria-live="polite"]')!;
+  expect(region.textContent).toBe("");
 
   act(() => {
     worker.state.shown = true;
     worker.tell();
   });
-  expect(screen.getByRole("status").textContent).toContain(t("version.ready"));
+  expect(document.querySelector('[aria-live="polite"]')).toBe(region);
+  expect(region.textContent).toContain(t("version.ready"));
   expect(document.activeElement).toBe(field);
   expect(worker.newVersion.reload).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("button", { name: t("version.close") }));
+  fireEvent.click(screen.getByRole("button", { name: t("map.close") }));
   expect(worker.newVersion.close).toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole("heading"));
   fireEvent.click(screen.getByRole("button", { name: t("version.reload") }));
   expect(worker.newVersion.reload).toHaveBeenCalled();
 });

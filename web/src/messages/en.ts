@@ -11,7 +11,6 @@ export const en = {
   "app.home": "Go to your ski days",
   "version.ready": "A new version is ready.",
   "version.reload": "Reload",
-  "version.close": "Close",
   "nav.title": "Main",
   "nav.days": "Days",
   "nav.areas": "Areas",

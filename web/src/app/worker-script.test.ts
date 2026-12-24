@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const ORIGIN = "https://slopelog.invalid";
 const ENTRY = "/static/app/assets/index-a1.js";
-const SHELL = `<!doctype html><script type="module" src="${ENTRY}"></script>`;
+const SHELL = `<!doctype html><html lang="en"><script type="module" crossorigin src="${ENTRY}"></script></html>`;
+const BUILT_IN = SHELL.replace('<html lang="en">', '<html lang="en" data-stored>');
 const ASSETS = [ENTRY, "/static/app/assets/screens-b2.js", "/static/brand/mark.svg"];
 const MINE = "slopelog-app-new";
 
@@ -40,8 +41,9 @@ function load(name: "app-sw" | "app-sw-off" | "sw", store = new Map<string, Set<
         },
       };
     },
-    match: async (path: string, { cacheName }: { cacheName: string }) =>
-      store.get(cacheName)?.has(path) ? new Response(`cached ${path}`) : undefined,
+    // A stored answer may vary on a header the page's request differs in
+    match: async (path: string, { cacheName, ignoreVary }: { cacheName: string; ignoreVary?: boolean }) =>
+      ignoreVary && store.get(cacheName)?.has(path) ? new Response(`cached ${path}`) : undefined,
   };
   const fetch = vi.fn<(request: unknown) => Promise<Response>>(async () => new Response("live"));
   // The worker's own script, from this repository
@@ -53,11 +55,16 @@ function load(name: "app-sw" | "app-sw-off" | "sw", store = new Map<string, Set<
     listeners[type]?.({ waitUntil: (promise: unknown) => (done = promise) });
     await done;
   };
+  const pending: unknown[] = [];
   /** The answer of the fetch listener; undefined if it leaves the request to the browser. */
   const get = (path: string, init: { mode?: string; method?: string } = {}) => {
     let answer: Promise<Response> | undefined;
     const request = { url: new URL(path, ORIGIN).href, method: "GET", mode: "no-cors", ...init };
-    listeners.fetch?.({ request, respondWith: (promise: Promise<Response>) => (answer = promise) });
+    listeners.fetch?.({
+      request,
+      respondWith: (promise: Promise<Response>) => (answer = promise),
+      waitUntil: (promise: unknown) => pending.push(promise),
+    });
     return answer;
   };
   const tell = (data: object) => {
@@ -65,7 +72,7 @@ function load(name: "app-sw" | "app-sw-off" | "sw", store = new Map<string, Set<
     listeners.message?.({ data, ports: [port] });
     return port.postMessage;
   };
-  return { self, fetch, listeners, store, run, get, tell };
+  return { self, fetch, listeners, store, run, get, tell, settled: () => Promise.all(pending) };
 }
 
 const filled = (...names: string[]) => new Map(names.map((name) => [name, new Set<string>()]));
@@ -125,30 +132,92 @@ test("a page comes from the server while it answers, also a redirect or a 404", 
   }
 });
 
-test.each([502, 503, 504])("a %i gets the built-in page, with the headers of the live one", async (status) => {
+/** A worker whose install has stored everything. */
+async function installed() {
   const worker = load("app-sw");
+  await worker.run("install");
+  return worker;
+}
+
+test.each([502, 503, 504])("a %i gets the built-in page, with the headers of the live one", async (status) => {
+  const worker = await installed();
   worker.fetch.mockResolvedValueOnce(new Response("proxy", { status }));
   const response = await open(worker);
-  expect(await response.text()).toBe(SHELL);
-  expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
-  expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(await response.text()).toBe(BUILT_IN);
+  expect(Object.fromEntries(response.headers)).toEqual({
+    "content-type": "text/html; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "referrer-policy": "same-origin",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+  });
 });
 
 test("without a network: the built-in page", async () => {
-  const worker = load("app-sw");
+  const worker = await installed();
   worker.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-  expect(await (await open(worker, "/app/")).text()).toBe(SHELL);
+  expect(await (await open(worker, "/app/")).text()).toBe(BUILT_IN);
 });
 
 test("a silent server: the built-in page after 3 seconds, not before", async () => {
-  const worker = load("app-sw");
+  const worker = await installed();
   worker.fetch.mockReturnValueOnce(new Promise(() => {}));
   const answer = vi.fn<(response: Response) => void>();
   void open(worker).then(answer);
   await vi.advanceTimersByTimeAsync(2999);
   expect(answer).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  expect(await answer.mock.calls[0]![0].text()).toBe(SHELL);
+  expect(await answer.mock.calls[0]![0].text()).toBe(BUILT_IN);
+});
+
+const GONE: [string, (store: Map<string, Set<string>>) => void][] = [
+  ["the cache", (store) => void store.clear()],
+  ["one file", (store) => void store.get(MINE)!.delete(ASSETS[1]!)],
+];
+
+test.each(GONE)("with %s gone, what the server says is passed on", async (_, lose) => {
+  const worker = await installed();
+  lose(worker.store);
+  const proxy = new Response("proxy", { status: 502 });
+  worker.fetch.mockResolvedValueOnce(proxy);
+  await expect(open(worker)).resolves.toBe(proxy);
+
+  let answerLate!: (response: Response) => void;
+  worker.fetch.mockReturnValueOnce(new Promise((resolve) => (answerLate = resolve)));
+  const answer = vi.fn<(response: Response) => void>();
+  void open(worker).then(answer);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(answer).not.toHaveBeenCalled();
+  const live = new Response("at last", { status: 500 });
+  answerLate(live);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(answer).toHaveBeenCalledWith(live);
+});
+
+test.each([0, 5000])("with nothing stored and no network after %i ms: a note with a way to try again", async (after) => {
+  const worker = load("app-sw");
+  worker.fetch.mockReturnValueOnce(new Promise((_, reject) => setTimeout(() => reject(new TypeError("offline")), after)));
+  const answer = open(worker);
+  await vi.advanceTimersByTimeAsync(after);
+  const note = await (await answer).text();
+  expect(note).toContain("Slopelog couldn't load");
+  expect(note).toContain('<a href=""');
+});
+
+test("files gone are stored again once the server has this build, and not from another build's page", async () => {
+  const worker = await installed();
+  for (const live of [new Response("<script src='index-old.js'>"), new Response(SHELL, { status: 404 })]) {
+    worker.store.clear();
+    worker.fetch.mockResolvedValueOnce(live);
+    await open(worker);
+    await worker.settled();
+    expect(worker.store.size).toBe(0);
+  }
+  worker.fetch.mockResolvedValueOnce(new Response(SHELL));
+  // The page still reads its answer
+  expect(await (await open(worker)).text()).toBe(SHELL);
+  await worker.settled();
+  expect(worker.store.get(MINE)).toEqual(new Set(ASSETS));
 });
 
 test("a stored file comes from the cache, one that is gone from it from the network", async () => {

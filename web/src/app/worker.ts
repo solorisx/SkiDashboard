@@ -27,14 +27,18 @@ export const newVersion = {
   /** Only ever on the user's tap: nothing else reloads the page. */
   reload() {
     const worker = ready!;
-    const go = navigation.reload;
+    // Once a tap: a screen may hold the reload with the browser's own question (files being sent)
+    let go = () => {
+      go = () => {};
+      navigation.reload();
+    };
     // Another tab may have let it take over already
     if (worker.state === "activated") return go();
     worker.addEventListener("statechange", () => worker.state === "activated" && go());
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- to a worker, not a window
     worker.postMessage({ type: "activate" });
     // With a signal the reload brings the new version anyway
-    setTimeout(go, 4000);
+    setTimeout(() => go(), 4000);
   },
 };
 
@@ -91,7 +95,7 @@ export function startWorker(production = import.meta.env.PROD): void {
   else window.addEventListener("load", start, { once: true });
 }
 
-/** The server puts the theme into its page, but the worker's built-in page is the same for everyone. */
+/** The server puts the theme into its page, but the worker's built-in page, marked `data-stored`, has none. */
 export function rememberTheme(theme: string): void {
   try {
     localStorage.setItem(THEME, theme);
@@ -101,8 +105,10 @@ export function rememberTheme(theme: string): void {
 }
 
 export function applyStoredTheme(): void {
+  const root = document.documentElement;
+  if (!("stored" in root.dataset)) return;
   try {
-    if (localStorage.getItem(THEME) === "dark") document.documentElement.classList.add("dark");
+    if (localStorage.getItem(THEME) === "dark") root.classList.add("dark");
   } catch {
     // As above
   }

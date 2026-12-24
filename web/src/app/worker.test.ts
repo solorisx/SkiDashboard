@@ -151,6 +151,17 @@ test("a worker that doesn't take over still gets the reload", async () => {
   expect(module.navigation.reload).toHaveBeenCalledTimes(1);
 });
 
+test("one tap reloads once, also if the worker takes over late", async () => {
+  const worker = new FakeWorker("installed", false);
+  registration.waiting = worker;
+  await start();
+  vi.useFakeTimers();
+  module.newVersion.reload();
+  vi.advanceTimersByTime(4000);
+  worker.become("activated");
+  expect(module.navigation.reload).toHaveBeenCalledTimes(1);
+});
+
 test("asks for an update when the app is shown again, at most once an hour", async () => {
   await start();
   const shown = (after: number) => {
@@ -168,10 +179,16 @@ test("asks for an update when the app is shown again, at most once an hour", asy
   expect(registration.update).toHaveBeenCalledTimes(1);
 });
 
-test("the built-in page gets the stored theme", () => {
+test("only the built-in page gets the stored theme: the server's page keeps its own", () => {
+  module.rememberTheme("dark");
+  module.applyStoredTheme();
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  document.documentElement.dataset.stored = "";
+  localStorage.clear();
   module.applyStoredTheme();
   expect(document.documentElement.classList.contains("dark")).toBe(false);
   module.rememberTheme("dark");
   module.applyStoredTheme();
   expect(document.documentElement.classList.contains("dark")).toBe(true);
+  delete document.documentElement.dataset.stored;
 });
