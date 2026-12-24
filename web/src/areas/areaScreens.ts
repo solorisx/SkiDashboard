@@ -1,0 +1,4 @@
+// The screens of the Areas tab, fetched together so that a tap from the list to an area or a lift never waits
+export { AreaPage } from "./AreaPage";
+export { AreasPage } from "./AreasPage";
+export { LinePage } from "./LinePage";
