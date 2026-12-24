@@ -19,7 +19,7 @@ ADR-0001 keeps no raw Strava answers, but the track itself stays for good: as th
 
 - **A: drop the track after 7 days, load it again when the day is opened.** The line is missing when Strava can't deliver it. One call per opened day.
 - **B: keep only rides and Slopelog's own fields.** No calls, but never a line, and no name or device.
-- **C: keep a simplified line.** Hardly noticeable, but still a stored track.
+- **C: keep a simplified line.** Still a stored track.
 - **D: as today.**
 
 ## Decision
@@ -46,7 +46,7 @@ Two recordings of one day share a lift ride if one stops where the next begins, 
 
 **6. Uploads are untouched.** Files and the tracks of their days stay, with heart rate and calories (ADR-0001, ADR-0013). If a Strava day has a file attached, its line comes from the file, without a call.
 
-**7. Disconnecting and deleting.** Disconnecting, here or at Strava, deletes the tracks of Strava days at once; they can't be loaded until the user connects again. Days and rides stay. Deleting a day or the account deletes everything about it, as today.
+**7. Disconnecting and deleting.** Disconnecting, here or at Strava, deletes the tracks of Strava days at once; they can't be loaded until the user connects again. Days and rides stay. Deleting a day or the account works as today.
 
 **8. Copies.** The app on the phone keeps answers for 7 days at most. The map answer carries the track's end date, and the phone drops the line then, so the two periods don't add up. The data export holds the lines that are there, and says which are missing. Backups made before the clean-up get an end date.
 
