@@ -54,7 +54,8 @@ export function holder(): string | null {
   return owner && (!user || owner === user) && !marked() ? owner : null;
 }
 
-async function dropAnswers(but?: string) {
+/** Deletes the stored answers of everybody and every build, but one cache. */
+export async function dropAnswers(but?: string) {
   for (const name of await caches.keys()) if (name.startsWith(DATA) && name !== but) await caches.delete(name);
 }
 

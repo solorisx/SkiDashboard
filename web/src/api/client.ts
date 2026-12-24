@@ -1,7 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch";
 
 import type { components, paths } from "../generated/api";
-import { BUT_NOTES, claim, csrfToken, isAnother, wipe } from "../offline/wipe";
+import { BUT_NOTES, claim, csrfToken, dropAnswers, isAnother, wipe } from "../offline/wipe";
 
 export { csrfToken };
 
@@ -52,7 +52,11 @@ async function liveOrStored(request: Request): Promise<Response> {
   if (!isKept(request)) return answer;
   // Handled below, or by who asked
   answer.catch(() => {});
-  const { answer: choose } = await store().catch(() => ({ answer: null }));
+  const { answer: choose } = await store().catch(async () => {
+    // Without that file signing out may not work without a signal either: then there must be nothing to delete
+    await dropAnswers().catch(() => {});
+    return { answer: null };
+  });
   return choose ? choose(request, answer, page) : answer;
 }
 

@@ -24,7 +24,7 @@ const marksDrawn = (page: Page) =>
     .poll(() => page.locator('img[src^="/static/brand/mark"]:visible').evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBeGreaterThan(0);
 
-test("after one visit the app starts without a signal, and only program files are stored", async ({ page, context }, info) => {
+test("after one visit the app starts without a signal, and the worker stores only program files", async ({ page, context }, info) => {
   // The current app's worker first, on the whole site, registered as its pages do it
   await page.goto("/app/more");
   await page.evaluate(async () => {
@@ -39,7 +39,10 @@ test("after one visit the app starts without a signal, and only program files ar
   }
 
   const caches = await stored(page);
-  const names = Object.keys(caches).toSorted();
+  // The user's answers have a cache of their own, which only the page fills and reads
+  const names = Object.keys(caches)
+    .filter((name) => !/^slopelog-data-\d+-index-[\w-]+\.js$/.test(name))
+    .toSorted();
   expect(names).toEqual([expect.stringMatching(/^slopelog-app-[0-9a-f]{16}$/), "slopelog-shell-v3"]);
   const [app, shell] = names.map((name) => caches[name]!);
   for (const address of app!) expect(address).toMatch(/^\/static\/(app\/assets\/[^/]+\.(js|mjs|css)|brand\/mark(-dark)?\.svg)$/);
@@ -54,7 +57,8 @@ test("after one visit the app starts without a signal, and only program files ar
   for (const path of ["/app/", "/app/areas", "/app/next"]) {
     await page.goto(path);
     await expect(page.getByRole("navigation")).toBeVisible();
-    await expect(page.getByRole("alert")).toContainText("Check your connection");
+    if (path === "/app/next") await expect(page.getByRole("alert")).toContainText("Check your connection");
+    else await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(page.locator("main h1")).toBeVisible();
     // The phone has the mark on the page, the desktop in the rail
     await marksDrawn(page);
@@ -548,7 +552,7 @@ ownSession("somebody else's session in this browser: the days of the one before 
   expect(await page.evaluate(() => localStorage.getItem("slopelog-owner"))).toBe(String(Number(owner) + 1));
 });
 
-const offlineLine = (page: Page) => page.getByText(/^(Offline|Can't reach Slopelog)( · data from \d\d:\d\d)?$/);
+const offlineLine = (page: Page) => page.locator("p", { has: page.getByRole("status") }).filter({ hasText: /^(Offline|Can't reach Slopelog)/ });
 /** The addresses of the answers stored for `user`. */
 const answers = (page: Page, user: string) =>
   page.evaluate(async (prefix) => {
@@ -561,7 +565,8 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   // Longer than the list and the day are thought fresh
   ownSession.setTimeout(60_000);
   await page.getByRole("link", { name: DAY }).click();
-  await expect(page.getByRole("heading", { name: "Your day" })).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/days\/\d+/);
+  await expect.poll(async () => (await answers(page, owner)).filter((path) => /days\/\d+/.test(path))).toHaveLength(2);
   const day = new URL(page.url()).pathname;
   const headline = await page.locator("main h1").innerText();
   await page.goto("/app/areas");
@@ -675,4 +680,21 @@ ownSession("the offline line: accessible, on every width and with large text", a
     expect(box.y).toBe(0);
     if (width === 1280) expect(box.x).toBeGreaterThan(96);
   }
+});
+
+ownSession("without the part that signs out when there is no signal, nothing is stored, and what was goes", async ({ page, context, owner }) => {
+  const part = /\/SignedOut-[\w-]+\.js$/;
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
+  // Neither in the worker's cache nor from the server
+  await context.route(part, (route) => route.abort());
+  await page.evaluate(async (pattern) => {
+    for (const name of (await caches.keys()).filter((key) => key.startsWith("slopelog-app-"))) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) if (new RegExp(pattern).test(request.url)) await cache.delete(request);
+    }
+  }, part.source);
+  await page.goto("/app/");
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(await answers(page, "")).toEqual([]);
 });

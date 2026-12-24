@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, type ApiError, live, session } from "../api/client";
+import { signedInAs } from "../api/imports";
 import { offline } from "./state";
 import { ASK_MS, keep, LIMIT, WAIT_MS } from "./store";
 import { cacheOf, claim, MARK } from "./wipe";
@@ -319,4 +320,24 @@ test("full, refused or missing storage: works as without", async () => {
   Reflect.deleteProperty(window, "caches");
   server = online(1, "live");
   expect(await read()).toEqual(["live"]);
+});
+
+test("before a file is sent, who is signed in is asked, not remembered", async () => {
+  await api.GET("/api/v1/me");
+  await settle();
+  server = noNetwork;
+  await expect(signedInAs(new AbortController().signal)).rejects.toThrow("Failed to fetch");
+});
+
+test("each build has answers of its own", async () => {
+  const script = document.createElement("script");
+  script.type = "module";
+  const names: string[] = [];
+  for (const build of ["index-one.js", "index-two.js"]) {
+    script.setAttribute("src", `/static/app/assets/${build}`);
+    vi.spyOn(document, "querySelector").mockReturnValue(script);
+    vi.resetModules();
+    names.push((await import("./wipe")).cacheOf("1"));
+  }
+  expect(names).toEqual(["slopelog-data-1-index-one.js", "slopelog-data-1-index-two.js"]);
 });

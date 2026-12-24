@@ -6,6 +6,8 @@
  * the device, and that is looked at again after writing, as a sign-out or another sign-in can come in between.
  */
 import { api, ApiError } from "../api/client";
+// Nothing is stored that couldn't be deleted: this file only loads together with signing out without a signal
+import "./SignedOut";
 import { offline, type State } from "./state";
 import { cacheOf, holder } from "./wipe";
 
