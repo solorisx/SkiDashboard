@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.db import OperationalError, connection
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
+from osm import history
 from osm.area_map import covered
 from osm.models import LiftFilterConfig
 
@@ -85,7 +86,7 @@ LIFTS_PER_AREA_SQL = """
         JOIN osm_node node ON node.id = station.node_id
         JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
         JOIN osm_aerialway lift ON lift.id = link.aerialway_id
-        WHERE NOT (lift.aerialway = ANY(%s))
+        WHERE NOT (lift.aerialway = ANY(%s)) AND (lift.verified_on < %s::timestamptz) IS NOT TRUE
     )
     SELECT area.id, COUNT(DISTINCT lift_station.lift_id)
     FROM lift_station
@@ -99,7 +100,7 @@ def _covered_areas():
     areas = cache.get(COVERED_AREAS_CACHE_KEY)
     if areas is None:
         with connection.cursor() as cursor:
-            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types())])
+            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types()), history.cutoff()])
             lift_counts = dict(cursor.fetchall())
         areas = [
             {**area, "lift_count": lift_counts.get(area["id"], 0)}
