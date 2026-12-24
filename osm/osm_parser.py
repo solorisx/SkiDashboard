@@ -621,7 +621,7 @@ def confirm_lifts_and_pistes(handler):
     """
     lift_ids, piste_ids = list(handler.lift_ids), list(handler.piste_ids)
     if not lift_ids and not piste_ids:
-        logger.warning("No lifts or pistes confirmed: the file holds none")
+        logger.error("No lifts or pistes confirmed: the file holds none")
         return False
     with transaction.atomic():
         # Read here and not from the cache: the decision is about the rows as they are now
@@ -637,7 +637,7 @@ def confirm_lifts_and_pistes(handler):
             shares.append((living.filter(way__osm_id__in=osm_ids).count(), living.count()))
         if any(held < stored * MIN_SHARE for held, stored in shares):
             (lifts_held, lifts), (pistes_held, pistes) = shares
-            logger.warning(
+            logger.error(
                 f"No lifts or pistes confirmed: the file holds {lifts_held} of the {lifts} lifts "
                 f"and {pistes_held} of the {pistes} pistes that are not gone"
             )

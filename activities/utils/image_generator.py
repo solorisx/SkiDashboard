@@ -177,7 +177,7 @@ def generate_activity_map(activity, size=(600, 600)):
         return Image.open(buf)
 
     except Exception as e:
-        logger.error(f"Error generating map for activity {activity.id}: {e}")
+        logger.warning(f"Error generating map for activity {activity.id}: {type(e).__name__}")
         return _create_placeholder_map(size)
 
 
@@ -895,16 +895,11 @@ def generate_activity_share_image_bytes(activity):
     Returns:
         BytesIO object containing PNG image data
     """
-    try:
-        img = create_shareable_image(activity)
+    img = create_shareable_image(activity)
 
-        # Convert to bytes
-        img_bytes = io.BytesIO()
-        img.save(img_bytes, format="PNG", optimize=True)
-        img_bytes.seek(0)
+    # Convert to bytes
+    img_bytes = io.BytesIO()
+    img.save(img_bytes, format="PNG", optimize=True)
+    img_bytes.seek(0)
 
-        return img_bytes
-
-    except Exception as e:
-        logger.error(f"Error generating shareable image for activity {activity.id}: {e}")
-        raise
+    return img_bytes
