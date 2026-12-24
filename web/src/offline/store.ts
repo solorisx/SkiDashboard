@@ -26,7 +26,11 @@ const AGELESS = /\/(me|map-config)$/;
 
 const pathOf = (url: string) => new URL(url).pathname;
 const timeOf = ({ headers }: Response) => Number(headers.get("X-Stored-At"));
-const isOld = (entry: Response) => Date.now() - timeOf(entry) > MAX_AGE_MS;
+/** Also when dated more than an hour ahead: the device's clock was wrong, and the age isn't known. */
+const isOld = (entry: Response) => {
+  const age = Date.now() - timeOf(entry);
+  return age > MAX_AGE_MS || age < -60 * 60 * 1000;
+};
 
 /**
  * Every change of the stored answers. Opening a cache makes it, also one that a sign-out has just deleted: if the device

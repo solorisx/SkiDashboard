@@ -214,6 +214,20 @@ test("after 7 days without being loaded an answer is neither shown nor kept", as
   expect([...all.keys()]).toEqual([cacheOf("1")]);
 });
 
+test("stored while the device's clock was ahead: neither shown nor kept", async () => {
+  await keep(at(DAYS), answerOf(1, ["ahead"]));
+  await keep(at("/api/v1/areas"), answerOf(1, ["ahead"]));
+  server = noNetwork;
+  // A small correction of the clock takes nothing away
+  vi.setSystemTime(Date.now() - 60_000);
+  expect(await read()).toEqual(["ahead"]);
+  vi.setSystemTime(Date.now() - 60 * 60 * 1000);
+  await expect(read()).rejects.toMatchObject({ code: "offline" });
+  expect(storedPaths()).toEqual(["/api/v1/areas"]);
+  await sweep();
+  expect(storedPaths()).toEqual([]);
+});
+
 test("deleting something old after a sign-out doesn't bring the cache back", async () => {
   await keep(at(DAYS), answerOf(1, ["old"]));
   const { open } = caches;
@@ -444,4 +458,12 @@ test("each build has answers of its own", async () => {
     names.push((await import("./wipe")).cacheOf("1"));
   }
   expect(names).toEqual(["slopelog-data-1-index-one.js", "slopelog-data-1-index-two.js"]);
+});
+
+test("the start of the app deletes what is too old by itself", async () => {
+  await keep(at(DAYS), answerOf(1, ["old"]));
+  vi.advanceTimersByTime(MAX_AGE_MS + 1);
+  vi.resetModules();
+  await import("./store");
+  await vi.waitFor(() => expect(storedPaths()).toEqual([]));
 });
