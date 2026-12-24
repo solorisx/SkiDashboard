@@ -433,6 +433,20 @@ class FewSamplesTests(ClimbTestCase):
     def test_both_ends_at_the_stations_count_for_more_than_a_sample_beside_the_line(self):
         self.assertEqual(self.rides_beside(bottom_offset=90), ["C"])
 
+    def test_a_sample_over_250_m_beside_the_line_counts_whatever_the_ends(self):
+        for metres, expected in ((240, ["C"]), (260, [])):
+            with self.subTest(metres=metres):
+                self.assertEqual(self.rides_beside(middle_beside=metres), expected)
+                Activity.objects.all().delete()
+                Aerialway.objects.all().delete()
+                self.parser = ActivityParser()
+
+    def test_a_sample_at_a_middle_station_far_off_keeps_the_two_lifts_through_it(self):
+        self.lift("A", bottom=(0, 0), top=(700, 1000))
+        self.lift("B", bottom=(700, 1000), top=(0, 2000))
+
+        self.assertEqual(self.rides_beside(middle_beside=700), ["A", "B"])
+
     def test_with_an_end_away_from_the_stations_a_sample_beside_the_line_counts(self):
         self.assertEqual(self.rides_beside(bottom_offset=120), [])
 
