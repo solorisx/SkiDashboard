@@ -28,7 +28,7 @@ from stravalib.exc import AccessUnauthorized, Fault
 
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
-from . import reprocess_campaign, strava_quota, sync_status
+from . import history_import, reprocess_campaign, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity, load_activity_streams
 
 User = get_user_model()
@@ -47,6 +47,8 @@ def iter_strava_users():
 
 UPLOAD_SOFT_TIME_LIMIT = 180  # seconds
 UPLOAD_TIME_LIMIT = 240  # the gap leaves time to roll back and mark the upload failed
+HISTORY_SOFT_TIME_LIMIT = 600  # one history step: a listing or an import, however slow Strava is
+HISTORY_TIME_LIMIT = 660
 
 # Beat fires scheduled_strava_sync every settings.STRAVA_SYNC_TICK_SECONDS; the interval itself comes from
 # StravaSyncSettings and is rounded up to whole ticks. A sweep then counts as due half a tick early, so e.g. a
@@ -172,10 +174,13 @@ def run_scheduled_strava_sync(manual=False):
 
 
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
-def sync_strava_activity_task(self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0):
+def sync_strava_activity_task(
+    self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0, quiet=False
+):
     """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing).
 
     ``force`` lets an update replace manual corrections; only the user's own reprocess sets it.
+    ``quiet`` (history imports) sends no summary email and writes nothing to Strava.
     """
 
     def skipped(user):
@@ -232,7 +237,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
             if was_imported and find_strava_import(user, activity_id) is None:
                 logger.info(f"Strava activity {activity_id} was removed during the update of user {user_id}.")
                 return
-            sync_strava_activity(user, activity_id, update=update, force=force, prefetched=(detail, streams))
+            silence = {"write_back": False, "notify": False} if quiet else {}
+            sync_strava_activity(user, activity_id, update=update, force=force, prefetched=(detail, streams), **silence)
 
     def body():
         try:
@@ -258,6 +264,8 @@ def sync_strava_activity_task(self, user_id, activity_id, update=False, track=Fa
     kwargs = {"user_id": user_id, "activity_id": activity_id, "update": update}
     if force:
         kwargs["force"] = True
+    if quiet:
+        kwargs["quiet"] = True
     on_defer = None
     if track:
         kwargs["track"] = True
@@ -415,22 +423,28 @@ def parse_strava_activities_task(self, user_id, all=False, update=False, schedul
     return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
 
 
+def normal_sync_after(profile):
+    """How far back a sync that is not a full one lists."""
+    if profile and profile.last_strava_sync:
+        return profile.last_strava_sync - SYNC_RECONCILE_OVERLAP
+    return datetime.now() - timedelta(days=90)
+
+
 def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
     from django.conf import settings as django_settings
 
     user = User.objects.get(id=user_id)
     profile = UserProfile.objects.get(user=user)
-    if all:
+    # With an allowance the older days are left to the history import, which starts where this listing does
+    history = all and not update and history_import.enabled()
+    if all and not history:
         if profile.is_premium_active():
             after = None
         else:
             max_days = getattr(django_settings, "FREE_TIER_MAX_SYNC_DAYS", 365)
             after = datetime.now() - timedelta(days=max_days)
     else:
-        if profile.last_strava_sync:
-            after = profile.last_strava_sync - SYNC_RECONCILE_OVERLAP
-        else:
-            after = datetime.now() - timedelta(days=90)
+        after = normal_sync_after(profile)
 
     # A scheduled sweep imports silently while another sync is showing its progress
     report = not (scheduled and sync_status.get(user.id)["state"] in sync_status.ACTIVE_STATES)
@@ -489,6 +503,13 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
             raise
 
     UserProfile.objects.filter(user=user).update(last_strava_sync=timezone.now())
+
+    if history:
+        try:
+            history_import.reset(user.id, after)
+            history_import.kick()
+        except Exception as exc:
+            logger.error(f"History import: could not start for user {user.id}: {type(exc).__name__}")
 
 
 def _fail_sync(user_id, exc):
@@ -556,6 +577,10 @@ def scheduled_strava_sync(manual=False):
         bulk.kick()
     except Exception as exc:
         logger.error(f"Bulk import: could not start: {type(exc).__name__}")
+    try:
+        history_import.kick()
+    except Exception as exc:
+        logger.error(f"History import: could not start: {type(exc).__name__}")
     return run_scheduled_strava_sync(manual)
 
 
@@ -763,6 +788,11 @@ def reprocess_uploaded_activity_task(activity_id, force=False, *, notify_admin=T
     except Exception:
         # Caught outside the transaction, which has rolled back by now. No retry.
         logger.error("Reprocess of activity %s failed", activity_id)
+
+
+@shared_task(ignore_result=True, soft_time_limit=HISTORY_SOFT_TIME_LIMIT, time_limit=HISTORY_TIME_LIMIT)
+def history_import_step_task(token):
+    history_import.step(token)
 
 
 @shared_task(ignore_result=True)

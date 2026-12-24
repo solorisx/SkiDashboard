@@ -296,6 +296,7 @@ class SyncStatusViewTests(SyncStatusBase):
                 "reason": None,
                 "resume_at": None,
                 "last_synced": None,
+                "history": None,
             },
         )
 

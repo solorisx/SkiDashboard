@@ -302,7 +302,7 @@
             {% endif %}
         </div>
     </div>
-    {% elif not request.user.userprofile.is_premium_active %}
+    {% elif not request.user.userprofile.is_premium_active and not history_import %}
     <p class="small text-muted mt-4">Strava history import covers the last {{ settings.FREE_TIER_MAX_SYNC_DAYS|default:"365" }} days.</p>
     {% endif %}
 

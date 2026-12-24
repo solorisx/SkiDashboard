@@ -1250,11 +1250,13 @@ class ActivityParser:
         *,
         write_back: bool = True,
         prefetched: Optional[tuple] = None,
+        notify: Optional[bool] = None,
     ) -> Optional[Activity]:
         """Import or (``update``) reprocess a Strava activity.
 
         An update leaves a manually corrected activity unchanged unless ``force`` is set. ``write_back=False`` does
-        not update the description on Strava. ``prefetched`` is the (detail, streams) already loaded from Strava;
+        not update the description on Strava. ``notify`` controls the summary email; by default only a new activity
+        gets one. ``prefetched`` is the (detail, streams) already loaded from Strava;
         with it no Strava data is loaded here.
         """
         start_time = time.time()
@@ -1325,7 +1327,12 @@ class ActivityParser:
             )
 
             # Finalize processing
-            self._finalize_activity_processing(activity_instance, activity_streams, was_created, write_back=write_back)
+            self._finalize_activity_processing(
+                activity_instance,
+                activity_streams,
+                was_created=was_created if notify is None else notify,
+                write_back=write_back,
+            )
 
             # Update processing metadata
             activity_instance.processing_time = timedelta(seconds=time.time() - start_time)
@@ -2333,7 +2340,14 @@ Unsubscribe: {context['unsubscribe_url']}
 # Minimal compatibility functions for existing application code
 @transaction.atomic
 def sync_strava_activity(
-    user: User, activity_id: str, update: bool = False, force: bool = False, prefetched: Optional[tuple] = None
+    user: User,
+    activity_id: str,
+    update: bool = False,
+    force: bool = False,
+    prefetched: Optional[tuple] = None,
+    *,
+    write_back: bool = True,
+    notify: Optional[bool] = None,
 ) -> Optional[Activity]:
     """Sync a single Strava activity - compatibility function for existing application code."""
     own = Activity.objects.filter(strava_id=activity_id, user=user)
@@ -2341,7 +2355,9 @@ def sync_strava_activity(
         logger.info(f"Strava activity {activity_id} already exists in the database.")
         return own.get()
     parser = ActivityParser()
-    result = parser.sync_strava_activity(user, activity_id, update, force=force, prefetched=prefetched)
+    result = parser.sync_strava_activity(
+        user, activity_id, update, force=force, write_back=write_back, prefetched=prefetched, notify=notify
+    )
     # Log performance summary for the main operation
     parser.log_performance_summary()
     return result

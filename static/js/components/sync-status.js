@@ -71,9 +71,19 @@
         }
     }
 
+    function historyText(history) {
+        if (!history) return '';
+        if (history.state === 'waiting') {
+            return `Older days: today's limit is reached, continuing at ${clockTime(history.resume_at)}`;
+        }
+        return 'Importing older days';
+    }
+
     function show(data) {
         const active = ACTIVE.includes(data.state) && !isStale(data);
-        const message = isStale(data) || isOldNews(data) ? '' : text(data);
+        const syncText = isStale(data) || isOldNews(data) ? '' : text(data);
+        // The older days are only mentioned when there is nothing to say about the sync itself
+        const message = syncText || historyText(data.history);
         // Only write on change, so screen readers are not told the same thing every few seconds
         if (line.textContent !== message) line.textContent = message;
         spinner.classList.toggle('d-none', !active);
