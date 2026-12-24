@@ -72,6 +72,8 @@ class StravaApiTests(TestCase):
                     "resume_at": None,
                 },
                 "history": None,
+                "may_write": False,
+                "missing": [],
             },
         )
         for secret in SECRETS:
@@ -173,3 +175,58 @@ class StravaApiTests(TestCase):
         # The allowance came back
         self.queue.side_effect = None
         self.assertEqual(self.client.post(SYNC).status_code, 204)
+
+    def change(self, body, client=None):
+        return (client or self.client).patch(URL, body, content_type="application/json")
+
+    def stored(self, user=None):
+        return UserProfile.objects.get(user=user or self.user).opt_in_strava_write
+
+    def session_has(self, **entries):
+        session = self.client.session
+        session.update(entries)
+        session.save()
+
+    def test_asking_to_write_only_marks_the_session(self):
+        self.link()
+        response = self.change({"may_write": True})
+        self.assertEqual((response.status_code, response.content), (204, b""))
+        self.assertIs(self.client.session["strava_reauth_write_scope"], True)
+        self.assertFalse(self.stored())
+        self.assertFalse(self.client.get(URL).json()["may_write"])
+
+    def test_switching_off_drops_the_setting_and_both_marks(self):
+        self.link()
+        self.link(self.other)
+        UserProfile.objects.update(opt_in_strava_write=True)
+        self.session_has(strava_reauth_needed=True, strava_reauth_write_scope=True, strava_missing=["read", "write"])
+        self.assertEqual(self.change({"may_write": False}).status_code, 204)
+        self.assertEqual((self.stored(), self.stored(self.other)), (False, True))
+        session = self.client.session
+        self.assertNotIn("strava_reauth_needed", session)
+        self.assertNotIn("strava_reauth_write_scope", session)
+        self.assertEqual(self.client.get(URL).json()["missing"], ["read"])
+        # Connecting again doesn't ask for writing
+        response = self.client.get(reverse("strava_login"), {"process": "connect"})
+        self.assertNotIn("activity:write", parse_qs(urlsplit(response["Location"]).query)["scope"][0])
+
+    def test_without_a_link(self):
+        self.session_has(strava_missing=["read"])
+        response = self.change({"may_write": True})
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "not_connected"))
+        self.assertNotIn("strava_reauth_write_scope", self.client.session)
+        self.assertEqual(self.client.get(URL).json()["missing"], [])
+        self.assertEqual(self.change({"may_write": False}).status_code, 204)
+
+    def test_changes_that_are_refused(self):
+        self.link()
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+        for body in ({}, {"may_write": "false"}, {"may_write": None}, {"may_write": False, "user": self.other.pk}):
+            with self.subTest(body=body):
+                self.assertEqual(self.change(body).status_code, 422)
+        self.assertEqual(self.change({"may_write": False}, Client()).status_code, 401)
+        strict = Client(enforce_csrf_checks=True)
+        strict.force_login(self.user)
+        response = self.change({"may_write": False}, strict)
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "csrf_failed"))
+        self.assertTrue(self.stored())
