@@ -23,16 +23,16 @@ export function PassesRoute({ screen = "PassesPage" }: { screen?: keyof typeof T
     return <Screen />;
   }
   /**
-   * A reload, not only another import: a browser may keep the failure, and after a deploy the file has another name.
-   * Only while the server answers: offline a reload would leave the app for the browser's error page.
+   * Another import first. A browser may keep its failure, and after a deploy the file has another name, so then a
+   * reload: only while the server answers, as offline it would leave the app for the browser's error page.
    */
   const retry = async () => {
+    if ((await loaded.refetch()).data) return;
     const answered = await fetch(window.location.href, { method: "HEAD", cache: "no-store" }).then(
       (response) => response.ok,
       () => false,
     );
     if (answered) navigation.assign(window.location.href);
-    else await loaded.refetch();
   };
   const title = t(TITLES[screen]);
   return (

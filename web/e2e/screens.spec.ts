@@ -1138,7 +1138,10 @@ test.describe("navigation", () => {
     await nav(page).getByRole("link", { name: "Passes" }).tap();
     await expect(page.getByRole("alert")).toContainText("Something went wrong.");
     await context.setOffline(true);
+    // The check of the server is the last step of a try: only after it is the page at rest
+    const checked = page.waitForEvent("requestfailed", (request) => request.method() === "HEAD");
     await page.getByRole("button", { name: "Try again" }).tap();
+    await checked;
     await expect(page.getByRole("alert")).toContainText("Something went wrong.");
     await expect(page.getByRole("heading", { level: 1, name: "Your passes" })).toBeVisible();
     await expect(page).toHaveURL(/\/app\/passes$/);
