@@ -54,6 +54,10 @@ def after(*fragments, params=None):
 IMPORT_LOCK = after("pg_advisory_xact_lock", params=[USER_IMPORT_LOCK_NAMESPACE])
 
 
+def errors_body(errors):
+    return json.dumps({"message": "message-of-strava", "errors": errors}).encode()
+
+
 class Worker:
     """Runs ``work`` in a thread with its own connection, pausing once after the statement ``pause`` matches."""
 
@@ -330,6 +334,137 @@ class RaceTests(AccountTestMixin, TransactionTestCase):
         self.clean_up.assert_called_once_with(self.user.pk)
 
 
+class DeadlineTests(AccountTestMixin, TransactionTestCase):
+    """One limit for all the waits of a deletion, on real connections."""
+
+    def setUp(self):
+        self.user = seed("skier", 3, 1)
+        self.activities = list(Activity.objects.filter(user=self.user).order_by("pk").values_list("pk", flat=True))
+
+    def holder(self, lock):
+        """A thread that takes ``lock`` in a transaction and keeps it until it is released."""
+        held = threading.Event()
+
+        def hold():
+            with transaction.atomic():
+                lock()
+                held.set()
+                worker.release.wait(WAIT)
+
+        worker = Worker(hold)
+        worker.thread.start()
+        self.addCleanup(worker.thread.join, 20)
+        self.addCleanup(worker.release.set)
+        self.assertTrue(held.wait(WAIT), worker.error)
+        return worker
+
+    def row(self, pk):
+        return lambda: list(Activity.objects.select_for_update().filter(pk=pk))
+
+    def delete_while_held(self, *releases):
+        """Delete while locks are held; each holder lets go after its seconds. Returns the worker and its duration."""
+        timers = [threading.Timer(seconds, holder.release.set) for holder, seconds in releases]
+        worker = Worker(lambda: account_deletion.delete_account(self.user.pk))
+        started = time.monotonic()
+        for timer in timers:
+            timer.start()
+            self.addCleanup(timer.cancel)
+        worker.thread.start()
+        worker.thread.join(30)
+        self.assertFalse(worker.thread.is_alive(), "the deletion hangs")
+        return worker, time.monotonic() - started
+
+    def assert_busy(self, worker):
+        self.assertIsInstance(worker.error, OperationalError)
+        self.assertTrue(account_deletion.is_busy(worker.error), worker.error.__cause__)
+
+    def test_waits_for_two_locks_count_together(self):
+        self.assertEqual(account_deletion.WAIT_SECONDS, 5)
+        self.link_strava(self.user)
+        imports = self.holder(lambda: lock_user_imports(self.user.pk))
+        day = self.holder(self.row(self.activities[0]))
+
+        worker, took = self.delete_while_held((imports, 3), (day, 6))
+
+        self.assert_busy(worker)
+        self.assertTrue(4.5 < took < 5.9, took)
+        self.assertEqual(Activity.objects.filter(user=self.user).count(), 3)
+        self.assertTrue(SocialToken.objects.filter(account__user=self.user).exists())
+        day.release.set()
+        day.thread.join(20)
+        self.assertIsNotNone(account_deletion.delete_account(self.user.pk))
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_days_freed_one_by_one_count_together(self):
+        self.start_patch("core.account_deletion.WAIT_SECONDS", new=1.5)
+        holders = [self.holder(self.row(pk)) for pk in self.activities]
+
+        worker, took = self.delete_while_held(*zip(holders, (0.8, 1.6, 2.4)))
+
+        self.assert_busy(worker)
+        self.assertTrue(1.2 < took < 2.2, took)
+        self.assertEqual(Activity.objects.filter(user=self.user).count(), 3)
+
+    def test_no_time_left_is_not_no_limit(self):
+        self.start_patch("core.account_deletion.WAIT_SECONDS", new=0)
+        imports = self.holder(lambda: lock_user_imports(self.user.pk))
+
+        worker, took = self.delete_while_held((imports, 1.5))
+
+        self.assert_busy(worker)
+        self.assertLess(took, 1)
+
+    def test_a_locked_ride_stops_the_delete_after_a_second(self):
+        self.assertEqual(account_deletion.DELETE_LOCK_TIMEOUT, "1s")
+        ride = LiftRide.objects.filter(lap__activity__user=self.user).first()
+        holder = self.holder(lambda: list(LiftRide.objects.select_for_update().filter(pk=ride.pk)))
+
+        worker, took = self.delete_while_held((holder, 4))
+
+        self.assert_busy(worker)
+        self.assertTrue(0.8 < took < 3, took)
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_a_long_delete_is_not_cancelled(self):
+        self.start_patch("core.account_deletion.WAIT_SECONDS", new=0.5)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE FUNCTION slow_delete() RETURNS trigger LANGUAGE plpgsql "
+                "AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END $$;"
+                "CREATE TRIGGER slow_delete AFTER DELETE ON auth_user EXECUTE FUNCTION slow_delete()"
+            )
+
+        def drop():
+            with connection.cursor() as cursor:
+                cursor.execute("DROP TRIGGER slow_delete ON auth_user; DROP FUNCTION slow_delete()")
+
+        self.addCleanup(drop)
+
+        self.assertIsNotNone(account_deletion.delete_account(self.user.pk))
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_the_connection_has_its_limits_again(self):
+        def limits():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT current_setting('statement_timeout'), current_setting('lock_timeout')")
+                return cursor.fetchone()
+
+        with connection.cursor() as cursor:
+            cursor.execute("SET statement_timeout = '20s'; SET lock_timeout = '7s'")
+
+        def reset():
+            with connection.cursor() as cursor:
+                cursor.execute("RESET statement_timeout; RESET lock_timeout")
+
+        self.addCleanup(reset)
+        with transaction.atomic():  # as inside another transaction
+            self.assertIsNotNone(account_deletion.delete_account(self.user.pk))
+            self.assertEqual(limits(), ("20s", "7s"))
+            self.assertIsNone(account_deletion.delete_account(self.user.pk))
+            self.assertEqual(limits(), ("20s", "7s"))
+        self.assertEqual(limits(), ("20s", "7s"))
+
+
 class StravaImportRaceTests(AccountTestMixin, StravaApiMixin, TransactionTestCase):
     run_overlapping = RaceTests.run_overlapping
     race = RaceTests.race
@@ -372,7 +507,7 @@ class StravaStub(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps(body).encode())
+        self.wfile.write(self.server.bodies.get(path, json.dumps(body).encode()))
 
     def log_message(self, *args):
         pass
@@ -393,9 +528,10 @@ class DeletionViewTests(AccountTestMixin, TransactionTestCase):
 
         self.start_patch("stravalib.protocol.ApiV3.resolve_url", new=resolve_url)
 
-    def stub(self, statuses=None, on_request=lambda: None):
+    def stub(self, statuses=None, on_request=lambda: None, bodies=None):
         server = ThreadingHTTPServer(("127.0.0.1", 0), StravaStub)
         server.seen, server.statuses, server.on_request = [], statuses or {}, on_request
+        server.bodies = bodies or {}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -448,8 +584,64 @@ class DeletionViewTests(AccountTestMixin, TransactionTestCase):
                 self.user = seed(f"revoked{status}", 1, 1)
                 self.client.force_login(self.user)
                 self.link_strava(self.user, expires_in=expires)
-                self.stub({path: status})
+                bodies = {"/oauth/token": errors_body([{"resource": "RefreshToken"}])}
+                self.stub({path: status}, bodies=bodies)
                 self.assert_deleted(self.post(), warned=False)
+
+    def refused(self, name, path, status, body=b"", warned=True):
+        """One deletion that Strava refuses at ``path``. Checks the page and the only line that is logged."""
+        self.user = seed(name, 1, 1)
+        self.client.force_login(self.user)
+        self.link_strava(self.user, expires_in=timedelta(hours=-1 if path == "/oauth/token" else 1))
+        self.clean_up.reset_mock()
+        self.stub({path: status}, bodies={path: body})
+        with self.assertLogs("core.account_deletion", level=logging.INFO) as logs:
+            self.assert_deleted(self.post(), warned=warned)
+        self.clean_up.assert_called_once_with(self.user.pk)
+        [record] = logs.records
+        self.assertEqual(record.levelno, logging.WARNING if warned else logging.INFO)
+        line = logging.Formatter().format(record)
+        for secret in ("SECRET", "app-secret", "Bad Request", "message-of-strava"):
+            self.assertNotIn(secret, line)
+        step = "refresh" if path == "/oauth/token" else "revoke"
+        self.assertIn(f"refused the {step} for user {self.user.pk} with {status} (", line)
+        return line
+
+    def test_refresh_refused_for_the_token(self):
+        for i, errors in enumerate(([{"resource": "RefreshToken"}], {"resource": "RefreshToken"})):
+            line = self.refused(f"token{i}", "/oauth/token", 400, errors_body(errors), warned=False)
+            self.assertIn("(RefreshToken): revoked before", line)
+
+    def test_refresh_refused_for_the_application(self):
+        for status in (400, 401):
+            line = self.refused(f"app{status}", "/oauth/token", status, errors_body([{"resource": "Application"}]))
+            self.assertIn("(Application): not revoked", line)
+
+    def test_refresh_refused_with_unreadable_errors(self):
+        bodies = [b"not json", b"", b"null", b"[]", b'["text"]', b"1", b"{}"]
+        shapes = [
+            None,
+            [],
+            ["text"],
+            "text",
+            1,
+            [None],
+            [{}],
+            [{"resource": ["RefreshToken"]}],
+            [{"resource": "Other"}],
+        ]
+        bodies += [errors_body(shape) for shape in shapes]
+        for i, body in enumerate(bodies):
+            with self.subTest(body=body):
+                line = self.refused(f"shape{i}", "/oauth/token", 400 if i % 2 else 401, body)
+                self.assertIn("(other): not revoked", line)
+
+    def test_revoke_refused(self):
+        line = self.refused("unknown", "/oauth/deauthorize", 401, errors_body([]), warned=False)
+        self.assertIn("(other): revoked before", line)
+        # Also when it names the refresh token: at this step only a 401 says that the token is gone
+        line = self.refused("bad", "/oauth/deauthorize", 400, errors_body([{"resource": "RefreshToken"}]))
+        self.assertIn("(RefreshToken): not revoked", line)
 
     def test_strava_error(self):
         self.link_strava(self.user)
