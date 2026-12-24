@@ -48,6 +48,7 @@ function answerMe(body: unknown, status = 200) {
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname } = new URL(request.url);
     if (pathname === "/api/v1/days") return Response.json({ items: [row], count: 1 });
+    if (pathname === "/api/v1/season") return Response.json({ now: { days: 0 }, before: null });
     if (pathname === "/api/v1/days/7") return Response.json(day);
     if (pathname === "/api/v1/areas") return Response.json([]);
     return Response.json(body, { status });
