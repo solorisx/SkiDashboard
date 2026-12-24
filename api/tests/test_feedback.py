@@ -1,0 +1,240 @@
+"""POST /api/v1/feedback: the mail, what is refused, what a failure says and the limits."""
+
+import logging
+import os
+import smtplib
+import socket
+import threading
+import time
+from contextlib import contextmanager
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
+from django.core import mail
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
+
+from api import feedback
+from core.models import UserProfile
+
+URL = "/api/v1/feedback"
+ADDRESS = "probe.skier@example.org"
+TEXT = "The Sonnenlift is missing"
+AGENT = "ProbeBrowser/1.0"
+LOCMEM = "django.core.mail.backends.locmem.EmailBackend"
+SMTP = "django.core.mail.backends.smtp.EmailBackend"
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, EMAIL_BACKEND=LOCMEM, DEFAULT_FROM_EMAIL="noreply@example.com")
+class FeedbackTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user("skier", ADDRESS, "pw")
+        UserProfile.objects.create(user=self.user, profile_confirmed=True)
+        allowed = override_settings(NEW_CLIENT_USER_IDS={self.user.pk})
+        allowed.enable()
+        self.addCleanup(allowed.disable)
+        environment = patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": "abc123"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.client.force_login(self.user)
+
+    def post(self, client=None, agent=AGENT, **changes):
+        body = {"text": TEXT, "page": "/areas/3", **changes}
+        return (client or self.client).post(URL, body, content_type="application/json", HTTP_USER_AGENT=agent)
+
+    def context(self, number=None, page="/areas/3", agent=AGENT):
+        return f"User: {number or self.user.pk}\nPage: {page}\nCommit: abc123\nBrowser: {agent}\n{'-' * 40}\n"
+
+    @contextmanager
+    def logged(self):
+        """Every record of any logger, with all it carries."""
+        records = []
+
+        def handle(logger, record):
+            records.append(f"{record.levelname} {record.name} {record.getMessage()} {record.__dict__}")
+
+        with patch.object(logging.Logger, "handle", handle):
+            yield records
+
+
+class MailTests(FeedbackTestCase):
+    def test_one_mail_then_204(self):
+        response = self.post()
+        self.assertEqual((response.status_code, response.content), (204, b""))
+        [message] = mail.outbox
+        self.assertEqual(message.to, ["contact@slopelog.com"])
+        self.assertEqual(message.from_email, "noreply@example.com")
+        self.assertEqual(message.reply_to, [ADDRESS])
+        self.assertEqual(message.subject, f"[Slopelog] Feedback from user {self.user.pk} on /areas/3")
+        self.assertEqual(message.body, self.context() + TEXT)
+        self.assertEqual((message.content_subtype, message.attachments), ("plain", []))
+
+    def test_no_page(self):
+        self.assertEqual(self.post(page=None).status_code, 204)
+        [message] = mail.outbox
+        self.assertEqual(message.subject, f"[Slopelog] Feedback from user {self.user.pk}")
+        self.assertIn("\nPage: -\n", message.body)
+
+    def test_the_text_changes_no_header_and_no_context_line(self):
+        text = "a\r\nBcc: x@example.com\n.\n<b>&amp;</b>\x00 \U0001f3bf\nUser: 1\nPage: /x"
+        self.assertEqual(self.post(text=f"  \n{text}\n ").status_code, 204)
+        [message] = mail.outbox
+        self.assertEqual(message.body, self.context() + text)
+        self.assertEqual(message.subject, f"[Slopelog] Feedback from user {self.user.pk} on /areas/3")
+        self.assertEqual((message.to, message.bcc, message.cc, message.extra_headers), ([feedback.TO], [], [], {}))
+        self.assertEqual(message.reply_to, [ADDRESS])
+        message.message().as_bytes()  # it can be written out
+
+    def test_the_browser_is_printable_ascii_and_cut(self):
+        self.assertEqual(self.post(agent="A\nUser: 1\t\xe9" + "b" * 400).status_code, 204)
+        self.assertIn(f"\nBrowser: AUser: 1{'b' * 292}\n", mail.outbox[0].body)
+
+    def test_no_browser(self):
+        self.assertEqual(self.post(agent="").status_code, 204)
+        self.assertIn("\nBrowser: -\n", mail.outbox[0].body)
+
+    def test_no_reply_to_without_a_usable_address(self):
+        for address in ("", "not an address", "a@example.com\nBcc: b@example.com"):
+            with self.subTest(address):
+                User.objects.filter(pk=self.user.pk).update(email=address)
+                mail.outbox.clear()
+                self.assertEqual(self.post().status_code, 204)
+                self.assertEqual(mail.outbox[0].reply_to, [])
+
+    def test_the_longest_text_is_taken_whole(self):
+        text = "\U0001f3bf" * 4000
+        self.assertEqual(self.post(text=f" {text} ").status_code, 204)
+        self.assertTrue(mail.outbox[0].body.endswith(f"\n{text}"))
+
+
+class RefusedTests(FeedbackTestCase):
+    def assert_422(self, response):
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(mail.outbox, [])
+
+    def test_text(self):
+        for name, text in (("blank", " \n\t "), ("long", "x" * 4001), ("surrogate", "a\ud800b"), ("number", 1)):
+            with self.subTest(name):
+                self.assert_422(self.post(text=text))
+
+    def test_page(self):
+        for page in ("", "areas", "/Areas", "/a b", "/a?q=1", "/areas\n", "/" + "a" * 101, 1):
+            with self.subTest(page=page):
+                self.assert_422(self.post(page=page))
+
+    def test_missing_and_extra_fields(self):
+        for body in ({}, {"text": TEXT}, {"page": "/"}, {"text": TEXT, "page": "/", "user": 1}):
+            with self.subTest(body=body):
+                self.assert_422(self.client.post(URL, body, content_type="application/json"))
+
+    def test_who_may_send(self):
+        strict = Client(enforce_csrf_checks=True)
+        strict.force_login(self.user)
+        self.assertEqual(self.post(client=strict).status_code, 403)
+        self.assertEqual(self.post(client=Client()).status_code, 401)
+        with override_settings(NEW_CLIENT_USER_IDS=set()):
+            self.assertEqual(self.post().status_code, 404)
+        self.assertEqual(mail.outbox, [])
+
+    def test_the_sender_is_the_signed_in_user(self):
+        other = User.objects.create_user("other", "other@example.com", "pw")
+        UserProfile.objects.create(user=other, profile_confirmed=True)
+        client = Client()
+        client.force_login(other)
+        with override_settings(NEW_CLIENT_USER_IDS={self.user.pk, other.pk}):
+            self.assertEqual(self.post(client=client).status_code, 204)
+        [message] = mail.outbox
+        self.assertEqual(message.reply_to, ["other@example.com"])
+        self.assertTrue(message.body.startswith(self.context(number=other.pk)))
+
+
+class FailureTests(FeedbackTestCase):
+    def assert_503(self, response):
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "mail_failed")
+
+    def test_a_mail_error_logs_its_type_only(self):
+        error = smtplib.SMTPRecipientsRefused({ADDRESS: (550, TEXT.encode())})
+        with patch("django.core.mail.EmailMessage.send", side_effect=error), self.logged() as records:
+            self.assert_503(self.post())
+        everything = "\n".join(records)
+        self.assertIn("Feedback not mailed: SMTPRecipientsRefused", everything)
+        for secret in (TEXT, ADDRESS, AGENT):
+            self.assertNotIn(secret, everything)
+
+    def test_success_logs_nothing_of_the_user(self):
+        with self.logged() as records:
+            self.assertEqual(self.post().status_code, 204)
+        for secret in (TEXT, ADDRESS, AGENT):
+            self.assertNotIn(secret, "\n".join(records))
+
+    def test_a_backend_that_takes_no_mail(self):
+        with patch("django.core.mail.EmailMessage.send", return_value=0):
+            self.assert_503(self.post())
+
+    def test_a_silent_server(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        held = []
+        self.addCleanup(lambda: [connection.close() for connection in held])
+        threading.Thread(target=lambda: held.append(server.accept()[0]), daemon=True).start()
+        self.assertEqual(feedback.TIMEOUT, 5)
+        with (
+            override_settings(
+                EMAIL_BACKEND=SMTP,
+                EMAIL_HOST="127.0.0.1",
+                EMAIL_PORT=server.getsockname()[1],
+                EMAIL_HOST_USER="",
+                EMAIL_HOST_PASSWORD="",
+                EMAIL_USE_TLS=False,
+                EMAIL_USE_SSL=False,
+                EMAIL_TIMEOUT=4,
+            ),
+            patch.object(feedback, "TIMEOUT", 0.2),
+        ):
+            start = time.monotonic()
+            self.assert_503(self.post())
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_the_mail_service_gets_the_timeout_too(self):
+        with (
+            override_settings(
+                EMAIL_BACKEND="anymail.backends.mailgun.EmailBackend",
+                ANYMAIL={"MAILGUN_API_KEY": "key", "MAILGUN_SENDER_DOMAIN": "example.com"},
+            ),
+            patch("requests.Session.request", side_effect=OSError) as request,
+        ):
+            self.assert_503(self.post())
+        self.assertEqual(request.call_args.kwargs["timeout"], 5)
+
+
+class LimitTests(FeedbackTestCase):
+    def setUp(self):
+        super().setUp()
+        clock = patch("core.ratelimit.time")
+        self.clock = clock.start().time
+        self.addCleanup(clock.stop)
+        self.clock.return_value = 1_773_136_980.0  # 10:03 UTC
+
+    def test_five_an_hour_failures_too_refused_ones_not(self):
+        for _ in range(3):
+            self.assertEqual(self.post(text=" ").status_code, 422)
+        with patch("django.core.mail.EmailMessage.send", side_effect=OSError):
+            for _ in range(2):
+                self.assertEqual(self.post().status_code, 503)
+        for _ in range(3):
+            self.assertEqual(self.post().status_code, 204)
+        response = self.post()
+        self.assertEqual((response.status_code, response["Retry-After"]), (429, str(57 * 60)))
+        self.assertEqual(len(mail.outbox), 3)
+
+    def test_twenty_a_day(self):
+        for hour in range(4):
+            self.clock.return_value = 1_773_136_980.0 + hour * 3600
+            for _ in range(5):
+                self.assertEqual(self.post().status_code, 204)
+        self.clock.return_value += 3600
+        response = self.post()
+        self.assertEqual(response.status_code, 429)
+        self.assertGreater(int(response["Retry-After"]), 3600)

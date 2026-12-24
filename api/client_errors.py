@@ -39,6 +39,7 @@ class ClientErrorIn(Schema):
     route: Literal[
         "/",
         "/days/:id",
+        "/feedback",
         "/areas",
         "/areas/:id",
         "/areas/:id/lifts/:line",
