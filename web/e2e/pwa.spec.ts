@@ -557,3 +557,99 @@ ownSession("somebody else's session in this browser: the days of the one before 
   await expect(page.getByText(DAY)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("slopelog-owner"))).toBe(String(Number(owner) + 1));
 });
+
+/**
+ * As another app shares: a post to the share address, which the worker takes. Not by a form: the browser under test
+ * can't read files submitted that way. Returns where a form's post would have been sent on to.
+ */
+const share = (page: Page, ...names: string[]) =>
+  page.evaluate(async (files) => {
+    const form = new FormData();
+    for (const name of files) form.append("files", new File(["<gpx></gpx>"], name));
+    const response = await fetch("/app/share", { method: "POST", body: form, redirect: "manual" });
+    return response.type;
+  }, names);
+
+/** The names of the files that wait on the device. */
+const waitingFiles = (page: Page) =>
+  page.evaluate(async () => {
+    const cache = await caches.open("slopelog-share");
+    // In one go: a file may be deleted between a list and a look
+    return (await cache.matchAll()).map((answer) => decodeURIComponent(answer.headers.get("X-Name")!)).toSorted();
+  });
+
+const card = (page: Page) => page.locator("[data-shared]");
+
+/** Stands for the server's import, so that the account keeps its days. Returns how many files came. */
+async function takeFiles(page: Page) {
+  let taken = 0;
+  await page.route("**/api/v1/imports/files", (route) => {
+    taken += 1;
+    return route.fulfill({ json: { id: null, result: "duplicate", reason: null, day_id: 1 } });
+  });
+  return () => taken;
+}
+
+ownSession("shared files wait for a tap: card, then they are sent and nothing stays", async ({ page }) => {
+  const taken = await takeFiles(page);
+  expect(await share(page, "Zürich morning.gpx", "afternoon.gpx")).toBe("opaqueredirect");
+  await page.goto("/app/import?shared=1");
+  await expect(card(page).getByRole("listitem")).toHaveText(["Zürich morning.gpx", "afternoon.gpx"]);
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(violations.map(({ id }) => id)).toEqual([]);
+  await page.reload();
+  await expect(card(page)).toBeVisible();
+  expect(taken()).toBe(0);
+  await card(page).getByRole("button", { name: "Import", exact: true }).click();
+  await expect.poll(taken).toBe(2);
+  await expect.poll(() => waitingFiles(page)).toEqual([]);
+  await expect(card(page)).toHaveCount(0);
+});
+
+ownSession("shared while the session has ended: sign-in first, then the card", async ({ page, context }) => {
+  await context.clearCookies();
+  await share(page, "day.gpx");
+  await page.goto("/accounts/login/?next=%2Fapp%2Fimport%3Fshared%3D1");
+  expect(await waitingFiles(page)).toEqual(["day.gpx"]);
+  await signInOn(page);
+  await expect(page).toHaveURL(/\/app\/import\?shared=1$/);
+  await expect(card(page).getByRole("listitem")).toHaveText(["day.gpx"]);
+});
+
+ownSession("shared without a signal: kept, and a file that couldn't be sent is offered again", async ({ page, context }) => {
+  await context.setOffline(true);
+  expect(await share(page, "day.gpx")).toBe("opaqueredirect");
+  await context.setOffline(false);
+  await page.goto("/app/import?shared=1");
+  await expect(card(page)).toBeVisible();
+  await context.setOffline(true);
+  await card(page).getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.locator('[data-row="problem"]')).toContainText("Not sent.");
+  expect(await waitingFiles(page)).toEqual(["day.gpx"]);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(card(page).getByRole("listitem")).toHaveText(["day.gpx"]);
+  await card(page).getByRole("button", { name: "Don't import" }).click();
+  await expect.poll(() => waitingFiles(page)).toEqual([]);
+});
+
+ownSession("shared files of another user are deleted unseen, and all go with a sign-out", async ({ page }) => {
+  await share(page, "theirs.gpx");
+  await page.evaluate(async () => {
+    const cache = await caches.open("slopelog-share");
+    const [request] = await cache.keys();
+    const answer = (await cache.match(request!))!;
+    const headers = new Headers(answer.headers);
+    headers.set("X-Owner", "0");
+    await cache.put(request!, new Response(await answer.blob(), { headers }));
+  });
+  await page.goto("/app/more");
+  await expect(page.locator("main h1")).toBeVisible();
+  await expect.poll(() => waitingFiles(page)).toEqual([]);
+
+  await share(page, "mine.gpx");
+  await page.getByRole("link", { name: "Sign out" }).click();
+  await page.locator('form[action="/accounts/logout/"] button').click();
+  await expect(page).toHaveURL(/:8001\/$/);
+  expect(await page.evaluate(() => caches.has("slopelog-share"))).toBe(false);
+});

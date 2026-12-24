@@ -10,6 +10,8 @@ const OWNER = "slopelog-owner";
 /** The number of files that a session's end left unsent (import/send.ts) is for the same user's next sign-in. */
 export const BUT_NOTES = /^(?!import-unsent:)/;
 const EVERYTHING = /./;
+/** Files another app shared, waiting for a tap (import/shared.ts). */
+export const SHARED = "slopelog-share";
 
 /**
  * Set when the user signed out without a signal: the session has still to be ended (offline/signOut.ts, and the pages of
@@ -52,7 +54,10 @@ export async function wipe(gone = EVERYTHING, all = true): Promise<void> {
       const stays = key === MARK || (gone !== EVERYTHING && localStorage.getItem(key) === "over");
       if (key.startsWith("slopelog-") && !stays) localStorage.removeItem(key);
     }
-    for (const name of await caches.keys()) if (name.startsWith("slopelog-data-")) await caches.delete(name);
+    // Shared files wait through a session's end for their user, as the notes do
+    for (const name of await caches.keys()) {
+      if (name.startsWith("slopelog-data-") || (gone === EVERYTHING && name === SHARED)) await caches.delete(name);
+    }
   } catch {
     // Without storage nothing is kept
   }
@@ -66,6 +71,8 @@ export async function claim(id: number): Promise<void> {
     // An answer to somebody who has signed out here meanwhile: nothing of it may show
     if (marked()) return await new Promise<never>(() => {});
     localStorage.setItem(OWNER, user);
+    // What another user shared, or what has waited a day, goes unseen. If this fails, the import screen does it
+    if (await caches.has(SHARED)) await import("../import/shared").then(({ waiting }) => waiting(id));
   } catch {
     // As above
   }

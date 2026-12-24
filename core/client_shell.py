@@ -1,4 +1,4 @@
-"""Serves the new client's page for every path under /app/, its manifest and its service worker."""
+"""Serves the new client's page for every path under /app/, its manifest, its service worker and the share address."""
 
 import hashlib
 import json
@@ -8,9 +8,10 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.views import redirect_to_login
 from django.contrib.messages import get_messages
-from django.http import Http404, HttpResponse, HttpResponseNotAllowed
+from django.http import Http404, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from django.template.loader import render_to_string
 from django.utils.safestring import mark_safe
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .new_client import client_enabled_for, worker_enabled
@@ -54,6 +55,20 @@ def client_shell(request):
     list(get_messages(request))
     response = HttpResponse(html)
     response["Cache-Control"] = "private, no-cache"
+    return response
+
+
+@csrf_exempt
+@require_http_methods(["GET", "HEAD", "POST"])
+def client_share(request):
+    """Where another app's files go if no worker takes them. Nothing of the request is read or kept."""
+    user = request.user
+    if not settings.NEW_CLIENT_ENABLED or (user.is_authenticated and not client_enabled_for(user)):
+        address = "/activities/upload/"
+    else:
+        address = "/app/import?shared=0" if request.method == "POST" else "/app/import"
+    response = HttpResponseRedirect(address)
+    response.status_code = 303
     return response
 
 

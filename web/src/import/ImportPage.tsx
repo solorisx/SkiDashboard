@@ -12,6 +12,7 @@ import { t, tn } from "../messages/import";
 import { FileRows, type Row, Sign } from "./FileRows";
 import { chosen, end, useFirstDay } from "./firstRun";
 import { add, forget, type Item, type Problem, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
+import { SharedFiles, useShared } from "./SharedFiles";
 import { StravaCard } from "./StravaCard";
 import { WatchHelp } from "./WatchHelp";
 
@@ -200,6 +201,7 @@ export function ImportPage() {
   const data: (Imports & { asked: number }) | undefined = list.data;
   const items = me && sending.owner === me.id ? sending.items : [];
   const user = me?.id;
+  const shared = useShared(user);
 
   useEffect(() => {
     if (user !== undefined) recall(user);
@@ -289,8 +291,22 @@ export function ImportPage() {
         {t("more.import")}
       </Heading>
       <p className="text-sm text-text-muted">{t("import.intro")}</p>
+      <SharedFiles
+        files={shared.files}
+        name={me.display_name}
+        take={() => {
+          setNotice("");
+          end();
+          chosen(me.id, add(shared.files.map(({ file }) => file), me.id, queryClient, shared.take()));
+          toFiles();
+        }}
+        refuse={() => {
+          shared.refuse();
+          toFiles();
+        }}
+      />
       <Choose
-        compact={rows.length > 0}
+        compact={rows.length > 0 || shared.files.length > 0}
         choose={(files) => {
           setNotice("");
           chosen(me.id, add(files, me.id, queryClient));

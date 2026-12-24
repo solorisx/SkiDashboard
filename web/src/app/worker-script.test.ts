@@ -27,10 +27,19 @@ function load(name: "app-sw" | "app-sw-off" | "sw", store = new Map<string, Set<
     clients: { claim: vi.fn<() => Promise<void>>(async () => {}) },
     registration: { unregister: vi.fn<() => Promise<boolean>>(async () => true) },
   };
+  /** What waits in the cache of shared files, by address. */
+  const shared = new Map<string, Response>();
+  const sharedCache = {
+    keys: async () => [...shared.keys()],
+    match: async (key: string) => shared.get(key),
+    put: async (key: string, response: Response) => void shared.set(key, response),
+    delete: async (key: string) => shared.delete(key),
+  };
   const caches = {
     keys: async () => [...store.keys()],
     delete: async (key: string) => store.delete(key),
     open: async (key: string) => {
+      if (key === "slopelog-share") return sharedCache;
       const entries = store.get(key) ?? new Set<string>();
       store.set(key, entries);
       return {
@@ -67,12 +76,22 @@ function load(name: "app-sw" | "app-sw-off" | "sw", store = new Map<string, Set<
     });
     return answer;
   };
+  /** Another app's files, or a form of any site, posted at `path`. */
+  const post = (files: (File | string)[] | null, path = "/app/share") => {
+    let answer: Promise<Response> | undefined;
+    const form = new FormData();
+    for (const file of files ?? []) form.append("files", file);
+    const formData = files ? async () => form : () => Promise.reject(new TypeError("Failed to fetch"));
+    const request = { url: new URL(path, ORIGIN).href, method: "POST", mode: "navigate", formData };
+    listeners.fetch?.({ request, respondWith: (promise: Promise<Response>) => (answer = promise) });
+    return answer;
+  };
   const tell = (data: object) => {
     const port = { postMessage: vi.fn<(answer: { mine: boolean }) => void>() };
     listeners.message?.({ data, ports: [port] });
     return port.postMessage;
   };
-  return { self, fetch, listeners, store, run, get, tell, settled: () => Promise.all(pending) };
+  return { self, fetch, listeners, store, shared, run, get, post, tell, settled: () => Promise.all(pending) };
 }
 
 const filled = (...names: string[]) => new Map(names.map((name) => [name, new Set<string>()]));
@@ -113,7 +132,7 @@ test("the old site's worker leaves the client's caches and pages alone", async (
 });
 
 test("switched off it deletes what the client stored and itself", async () => {
-  const worker = load("app-sw-off", filled(MINE, "slopelog-data-1", "slopelog-shell-v3"));
+  const worker = load("app-sw-off", filled(MINE, "slopelog-data-1", "slopelog-share", "slopelog-shell-v3"));
   await worker.run("install");
   await worker.run("activate");
   expect([...worker.store.keys()]).toEqual(["slopelog-shell-v3"]);
@@ -250,4 +269,95 @@ test("a page of the same build lets it take over, one of another build is told s
   expect(worker.self.skipWaiting).toHaveBeenCalledTimes(1);
   worker.tell({ type: "activate" });
   expect(worker.self.skipWaiting).toHaveBeenCalledTimes(2);
+});
+
+const file = (name: string, size = 3) => new File([new Uint8Array(size)], name);
+const signedIn = (id: number) => async () => Response.json({ id });
+const waits = (worker: ReturnType<typeof load>) =>
+  [...worker.shared.values()].map(({ headers }) => [headers.get("X-Name"), headers.get("X-Owner")]);
+async function answered(worker: ReturnType<typeof load>, files: (File | string)[] | null) {
+  const response = await worker.post(files)!;
+  expect(response.status).toBe(303);
+  return response.headers.get("Location")!.replace(ORIGIN, "");
+}
+
+test("shared files wait on the device for the signed-in user, and go to the import screen", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockImplementation(signedIn(7));
+  await expect(answered(worker, [file("Zürich.gpx"), "text", file("b.fit")])).resolves.toBe("/app/import?shared=1");
+  expect(waits(worker)).toEqual([["Z%C3%BCrich.gpx", "7"], ["b.fit", "7"]]);
+  // Asked who is signed in, and nothing else: no file is sent
+  expect(worker.fetch.mock.calls.map(([address]) => address)).toEqual(["/api/v1/me"]);
+});
+
+test("signed out: kept for whoever signs in, and straight to sign-in", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockResolvedValueOnce(new Response("", { status: 401 }));
+  await expect(answered(worker, [file("a.gpx")])).resolves.toBe(
+    "/accounts/login/?next=%2Fapp%2Fimport%3Fshared%3D1",
+  );
+  expect(waits(worker)).toEqual([["a.gpx", ""]]);
+});
+
+test.each([
+  ["no network", () => Promise.reject(new TypeError("offline"))],
+  ["a server error", async () => new Response("", { status: 503 })],
+])("%s: kept without an owner, and to the import screen", async (_, answer) => {
+  const worker = load("app-sw");
+  worker.fetch.mockImplementationOnce(answer);
+  await expect(answered(worker, [file("a.gpx")])).resolves.toBe("/app/import?shared=1");
+  expect(waits(worker)).toEqual([["a.gpx", ""]]);
+});
+
+test("a user without the client: nothing is kept", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockResolvedValueOnce(new Response("", { status: 404 }));
+  await expect(answered(worker, [file("a.gpx")])).resolves.toBe("/app/");
+  expect(worker.shared.size).toBe(0);
+});
+
+test.each([
+  ["a body that can't be read", null],
+  ["no file", ["text"]],
+])("%s: a page that says so", async (_, files) => {
+  const worker = load("app-sw");
+  worker.fetch.mockImplementation(signedIn(1));
+  await expect(answered(worker, files)).resolves.toBe("/app/import?shared=0");
+});
+
+test("at most 20 files wait, also over several posts; the rest is counted", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockImplementation(signedIn(1));
+  const files = Array.from({ length: 21 }, (_, index) => file(`${index}.gpx`));
+  await expect(answered(worker, files)).resolves.toBe("/app/import?shared=1&left=1");
+  await expect(answered(worker, [file("more.gpx"), file("still.gpx")])).resolves.toBe("/app/import?shared=1&left=2");
+  expect(worker.shared.size).toBe(20);
+});
+
+test("at most 100 MB wait", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockImplementation(signedIn(1));
+  const size = 40 * 1024 * 1024;
+  const location = await answered(worker, [file("a.gpx", size), file("b.gpx", size), file("c.gpx", size), file("d.gpx")]);
+  expect(location).toBe("/app/import?shared=1&left=1");
+  expect(waits(worker).map(([name]) => name)).toEqual(["a.gpx", "b.gpx", "d.gpx"]);
+});
+
+test("another user's files and those of a day ago go", async () => {
+  const worker = load("app-sw");
+  const day = 24 * 3600 * 1000;
+  for (const [name, owner, age] of [["theirs", "2", 0], ["old", "1", day], ["nobodys", "", 0], ["mine", "1", day - 1000]] as const) {
+    const headers = { "X-Name": name, "X-Owner": owner, "X-Time": String(Date.now() - age), "X-Size": "3" };
+    worker.shared.set(name, new Response("abc", { headers }));
+  }
+  worker.fetch.mockImplementation(signedIn(1));
+  await answered(worker, [file("new.gpx")]);
+  expect(waits(worker).map(([name]) => name)).toEqual(["nobodys", "mine", "new.gpx"]);
+});
+
+test("no other post is answered", () => {
+  const worker = load("app-sw");
+  for (const path of ["/app/", "/app/share/", "/app/import", "/api/v1/imports/files", "https://tiles.invalid/app/share"]) {
+    expect(worker.post([file("a.gpx")], path)).toBeUndefined();
+  }
 });
