@@ -199,6 +199,11 @@ class Assignment(TestCase):
         self.assertEqual(list(counted[first.pk]), [1])
         self.assertEqual(list(counted[second.pk]), [2])
 
+    def test_max_days_goes_by_the_date_not_by_the_order_of_the_visits(self):
+        network = self.network((self.a, {"max_days": 2}))
+        counted, _ = self.assign((3, self.a), (1, self.a), (2, self.a))
+        self.assertEqual(list(counted[network.pk]), [1, 2])
+
     def test_first_and_last_day(self):
         single = self.season_pass(skiarea=self.a, valid_from=day(2), valid_until=day(3))
         counted, _ = self.assign(*((n, self.a) for n in (1, 2, 3, 4)))
@@ -232,6 +237,14 @@ class Tickets(TestCase):
         self.assertEqual(self.of(), chf("60"))
         self.price(50, user=self.user)
         self.assertEqual(self.of(), chf("50"))
+
+    def test_of_overlapping_prices_the_older_row_counts(self):
+        self.price(60)
+        self.price(70)
+        # A changed row comes last from the database unless the query orders
+        first = TicketPrice.objects.order_by("pk").first()
+        TicketPrice.objects.filter(pk=first.pk).update(price=Money(65, "CHF"))
+        self.assertEqual(self.of(), chf("65"))
 
     def test_validity_days(self):
         self.price(60)

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import { seasonPass, chf } from "../src/passes/fixtures";
 import { expect, test } from "../scripts/e2e-fixture";
 
 // `ready`: text that only this screen shows
@@ -238,6 +239,25 @@ const manyNext = {
 };
 const noNext = { on_pass: false, areas: [], upcoming: null, unmapped: 0 };
 
+const PASSES = "**/api/v1/passes";
+const nothing = { paid_off_on: null, paid_off_day: null, saving: null, tickets: null, cost_per_day: null, days: 0 };
+const ahead = { state: "open", days: 4, cost_per_day: chf("105.00"), tickets: chf("232.00"), saving: chf("-188.00"), paid_off_on: null, paid_off_day: null, more_days: 4 } as const;
+const unpriced = { ...nothing, state: "unpriced", days: 6, cost_per_day: chf("115.00"), unpriced_days: 6, break_even_ticket: chf("115.00") } as const;
+const LAST_SEASON = { valid_from: "2024-11-01", valid_until: "2025-04-30" };
+const LONG_PASS = "Fictive Glacier and Far Side Panorama Winter Card";
+// All six states as cards where a current pass can have it, and as rows
+const allPasses = [
+  seasonPass({ id: 1, name: "Fictive Alps" }),
+  seasonPass({ id: 2, name: "Home Hill", price: chf("420.00"), verdict: ahead }),
+  seasonPass({ id: 3, name: "Lone Peak", price: chf("690.00"), verdict: unpriced }),
+  seasonPass({ id: 4, name: LONG_PASS, verdict: { ...nothing, state: "no_days", days_on_other_pass: 3 } }),
+  seasonPass({ id: 5, name: "Summer Hill", valid_from: "2026-11-01", valid_until: "2027-04-30", verdict: { ...nothing, state: "not_started" } }),
+  seasonPass({ id: 6, name: "Fictive Alps", ...LAST_SEASON, verdict: { paid_off_on: "2025-02-14", at_latest: true, unpriced_days: 2 } }),
+  seasonPass({ id: 7, name: LONG_PASS, ...LAST_SEASON, verdict: { ...ahead, state: "not_paid_off", more_days: null } }),
+  seasonPass({ id: 8, name: "Lone Peak", ...LAST_SEASON, verdict: unpriced }),
+  seasonPass({ id: 9, name: "Home Hill", ...LAST_SEASON, verdict: { ...nothing, state: "not_paid_off", saving: chf("-420.00") } }),
+];
+
 // One line covers a state the seed has
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
@@ -310,6 +330,9 @@ const SCREENS: Screen[] = [
     mock: { url: NEXT, json: { ...manyNext, areas: [nextArea(1, "Fictive Peak", 110, "2026-01-10")] } },
   },
   { name: "next-error", path: "/app/next", ready: "Something went wrong.", mock: { url: NEXT, status: 400, json: {} } },
+  { name: "passes", path: "/app/passes", ready: "Earlier passes", mock: { url: PASSES, json: allPasses } },
+  { name: "passes-empty", path: "/app/passes", ready: "Add your season pass", mock: { url: PASSES, json: [] } },
+  { name: "passes-error", path: "/app/passes", ready: "Something went wrong.", mock: { url: PASSES, status: 400, json: {} } },
   { name: "more", path: "/app/more", ready: "In the current app" },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
@@ -401,6 +424,25 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: "Show all 141" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await checkScreen("next-150-areas");
+    });
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, passes`, () => {
+    test.use({ theme });
+    test("passes-loading", async ({ page, checkScreen }) => {
+      const { held, release } = gate();
+      await page.route(PASSES, async (route) => {
+        await held;
+        await route.fulfill({ json: [] });
+      });
+      await page.goto("/app/passes");
+      await expect(page.getByText("Compared with one full-day ticket")).toBeVisible();
+      await expect(page.getByText("Loading…")).toBeVisible();
+      await checkScreen("passes-loading");
+      release();
+      await expect(page.getByText("Add your season pass")).toBeVisible();
     });
   });
 }
@@ -914,14 +956,115 @@ test.describe("navigation", () => {
   });
 
   for (const width of [320, 360]) {
-    test(`at ${width} px the four tabs fit, and the areas don't scroll sideways`, async ({ page }) => {
+    test(`at ${width} px and twice the text size, each tab's label is whole and on one line`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await page.goto("/app/more");
+      await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      const tabs = await nav(page).getByRole("link").all();
+      expect(tabs).toHaveLength(5);
+      let edge = 0;
+      let word = 0;
+      for (const tab of tabs) {
+        const found = await tab.evaluate((at) => {
+          const range = document.createRange();
+          range.selectNodeContents(at.lastChild!);
+          const lines = [...range.getClientRects()];
+          const { left, right, height } = at.getBoundingClientRect();
+          return { left, right, height, lines: lines.length, from: lines[0]!.left, to: lines[0]!.right };
+        });
+        expect(found.lines).toBe(1);
+        // Inside its own tab, and apart from the one before: the words don't read as one
+        expect(found.from).toBeGreaterThanOrEqual(found.left);
+        expect(found.to).toBeLessThanOrEqual(found.right);
+        expect(found.from - word).toBeGreaterThanOrEqual(6);
+        word = found.to;
+        expect(found.left).toBeGreaterThanOrEqual(edge);
+        expect(found.right - found.left).toBeGreaterThanOrEqual(44);
+        expect(found.height).toBeGreaterThanOrEqual(44);
+        edge = found.right - 0.5;
+      }
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+    });
+
+    test(`passes: at ${width} px nothing scrolls sideways or is cut, also at twice the text size`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await page.route(PASSES, (route) => route.fulfill({ json: allPasses }));
+      await page.goto("/app/passes");
+      await expect(page.getByText("Earlier passes")).toBeVisible();
+      const fits = async () => {
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const cut = await page.locator("[data-card] *, [data-earlier] *").evaluateAll((all) =>
+          all.filter((at) => at.textContent && at.scrollWidth > at.clientWidth + 1 && at.clientWidth > 0).map((at) => at.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect((await page.getByRole("link", { name: /^Add or change/ }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      };
+      await fits();
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      await fits();
+    });
+
+    test(`passes, none yet: at ${width} px and twice the text size, the button keeps its words whole`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await page.route(PASSES, (route) => route.fulfill({ json: [] }));
+      await page.goto("/app/passes");
+      const button = page.getByRole("link", { name: /^Add or change/ });
+      await expect(button).toBeVisible();
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      // "change" alone needs about this much
+      expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(width / 2);
+    });
+
+    test(`where next: at ${width} px and twice the text size, a row's name keeps most of the row`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await mockNext(page);
+      await page.goto("/app/next");
+      await expect(page.locator("main ol li").first()).toBeVisible();
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      const row = page.locator("main ol li a").first();
+      const [name, whole] = await row.evaluate((at) => [at.children[1]!.getBoundingClientRect().width, at.clientWidth]);
+      expect(name).toBeGreaterThan(whole! * 0.6);
+    });
+  }
+
+  test("passes: at 360x740 the first card is in view", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.route(PASSES, (route) => route.fulfill({ json: allPasses }));
+    await page.goto("/app/passes");
+    const card = await box(page, "[data-card]");
+    expect(card.y + card.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+  });
+
+  test("the passes are loaded when first shown, and a failed load offers a reload that works", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(request.url()));
+    const chunk = "**/static/app/assets/PassesPage-*.js";
+    await page.route(chunk, (route) => route.abort());
+    await page.goto("/app/");
+    await expect(page.getByRole("link", { name: "10 Jan 2026" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(asked.filter((url) => /PassesPage|\/api\/v1\/passes/.test(url))).toEqual([]);
+    await nav(page).getByRole("link", { name: "Passes" }).tap();
+    await expect(page.getByRole("alert")).toContainText("Something went wrong.");
+    await expect(page.getByRole("heading", { level: 1, name: "Your passes" })).toBeVisible();
+    await page.unroute(chunk);
+    await page.getByRole("button", { name: "Try again" }).tap();
+    // The seeded account's own pass
+    await expect(page.getByRole("link", { name: /^Add or change/ })).toBeVisible();
+    await expect(page.locator("[data-card], [data-earlier] li").first()).toBeVisible();
+  });
+
+  for (const width of [320, 360]) {
+    test(`at ${width} px the five tabs fit, and the areas don't scroll sideways`, async ({ page }) => {
       await page.setViewportSize({ width, height: 640 });
       await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
       await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
       await page.goto("/app/areas");
       await expect(page.getByRole("main")).toContainText("Fictive Area 2");
       const tabs = await nav(page).getByRole("link").all();
-      expect(tabs).toHaveLength(4);
+      expect(tabs).toHaveLength(5);
       for (const tab of tabs) {
         const at = (await tab.boundingBox())!;
         expect(at.x + at.width).toBeLessThanOrEqual(width);

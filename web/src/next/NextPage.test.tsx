@@ -233,6 +233,12 @@ test("no pass that day: the areas known, a link to add a pass, and no never visi
   expect(main()).toContain("1 area you know has nothing to count here yet.");
 });
 
+test("several areas that are known, but have nothing to count", async () => {
+  show("/next", { next: () => Response.json(next([HOHWALD], { on_pass: false, unmapped: 2 })) });
+  await card();
+  expect(main()).toContain("2 areas you know have nothing to count here yet.");
+});
+
 test("a later pass: says when it starts, and goes there", async () => {
   const { router, asked } = show("/next", {
     next: (date) =>
