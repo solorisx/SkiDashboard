@@ -199,10 +199,19 @@ test("nothing is kept that isn't known here", () => {
       "sessionStorage.removeItem(`${LOST}:${user}`);",
     ],
     "../api/client.ts": [expect.stringContaining('&& "caches" in window;')],
-    // In the caches of `cacheOf` only
+    // `slopelog-persist`: asked for once
+    "./ahead.ts": [
+      'if (!window.matchMedia?.("(display-mode: standalone)").matches || localStorage.getItem(ASKED)) return;',
+      'localStorage.setItem(ASKED, "1");',
+      "await navigator.storage?.persist?.();",
+      'if (!first || !("caches" in window)) return;',
+    ],
+    // In the caches of `cacheOf` only, and `slopelog-areas`
     "./store.ts": [
       "const cache = await caches.open(name);",
       "if (holder() !== user) await caches.delete(name);",
+      'const ids = JSON.parse(localStorage.getItem(AREAS) ?? "[]") as unknown;',
+      "const saveAreas = (ids: number[]) => localStorage.setItem(AREAS, JSON.stringify(ids.slice(0, MOST_AREAS)));",
       "const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
     ],
     // `slopelog-install`, so it goes with the rest
@@ -222,5 +231,7 @@ test("nothing is kept that isn't known here", () => {
   });
   expect(sources["../app/worker.ts"]).toContain('const THEME = "slopelog-theme";');
   expect(sources["../import/send.ts"]).toContain('const LOST = "import-unsent";');
+  expect(sources["./store.ts"]).toContain('const AREAS = "slopelog-areas";');
+  expect(sources["./ahead.ts"]).toContain('const ASKED = "slopelog-persist";');
   expect(sources["../install/prompt.ts"]).toContain('const KEY = "slopelog-install";');
 });
