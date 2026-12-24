@@ -1,6 +1,7 @@
 """Runs and lift rides around a long recording gap, on synthetic days over the fictional resort."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -366,6 +367,68 @@ class ClimbOfTwoLiftsTests(ClimbTestCase):
         laps = self.rides((self.END, self.START_, self.START_), (self.END, self.START_))
 
         self.assertEqual(laps[1], ["C"])
+
+
+class FitTests(ClimbTestCase):
+    """A lift C between the ends of a climb, and A and B that find the two recorded parts, via a mid point."""
+
+    def climb(self, track_x, pieces_x):
+        """The rides of a climb recorded ``track_x`` metres beside C, with A and B ``pieces_x`` metres beside it."""
+        self.lift("C", bottom=(0, 0), top=(0, 2000))
+        self.lift("A", bottom=(0, 0), top=(track_x, 1000), via=[(pieces_x, 250), (pieces_x, 750)])
+        self.lift("B", bottom=(track_x, 1000), top=(0, 2000), via=[(pieces_x, 1250), (pieces_x, 1750)])
+        bottom, middle, top = (0, 0, 1000), (track_x, 1000, 1400), (0, 2000, 1800)
+        first = (top, bottom, bottom, (track_x, 250, 1100), (track_x, 750, 1300), middle)
+        second = (middle, (track_x, 1250, 1500), (track_x, 1750, 1700), top, bottom)
+        return self.rides(first, second)[1]
+
+    def test_a_whole_that_fits_well_enough_stays_although_the_parts_fit_better(self):
+        self.assertEqual(self.climb(track_x=40, pieces_x=40), ["C"])
+
+    def test_a_whole_that_fits_badly_gives_way_to_parts_that_fit_better(self):
+        self.assertEqual(self.climb(track_x=80, pieces_x=80), ["A", "B"])
+
+    def test_parts_that_are_not_20_m_nearer_do_not_replace_a_bad_whole(self):
+        self.assertEqual(self.climb(track_x=80, pieces_x=200), ["C"])
+
+    def test_samples_near_the_ends_do_not_count_and_too_few_tell_nothing(self):
+        lift = self.lift("C", bottom=(0, 0), top=(0, 2000))
+        for middle, expected in ((5, 40), (4, None)):
+            with self.subTest(samples=middle):
+                walk = [(0, 0), (200, 100), (200, 100), (200, 100)]
+                xy = walk + [(40, 500 + 200 * i) for i in range(middle)] + [(0, 2000)]
+                streams = {"latlng": SimpleNamespace(data=[lonlat(x, y)[::-1] for x, y in xy])}
+
+                fit = self.parser._track_fit(streams, 0, len(xy) - 1, [(lift, True)])
+
+                if expected is None:
+                    self.assertIsNone(fit)
+                else:
+                    self.assertAlmostEqual(fit, expected, delta=1)
+
+    def test_a_lift_line_is_loaded_once(self):
+        lift = self.lift("C", bottom=(0, 0), top=(0, 2000))
+
+        with self.assertNumQueries(1):
+            self.assertEqual(len(self.parser._line_of(lift)), 2)
+            self.parser._line_of(lift)
+
+
+class UncutTests(ClimbTestCase):
+    def test_a_way_whose_climbs_match_nothing_is_matched_as_a_whole(self):
+        self.lift("long", bottom=(0, 0), top=(0, 2500))
+        top, bottom = (0, 2500, 1800), (0, 0, 1000)
+
+        # It resumes lower than it stopped, so each of the two climbs ends or starts far from every station
+        laps = self.rides((top, bottom, bottom, (0, 1300, 1450)), ((0, 900, 1300), top, bottom))
+
+        self.assertEqual(laps[1], ["long"])
+
+    def test_a_break_before_the_first_run_leads_to_no_guess(self):
+        self.lift("lift", bottom=(0, 0), top=(0, 1000))
+        top, bottom = (0, 1000, 1400), (0, 0, 1000)
+
+        self.assertEqual(self.rides((top, top), (top, bottom, (0, -400, 1060))), [[]])
 
 
 class SearchBoundTests(ClimbTestCase):
