@@ -204,6 +204,32 @@ const mockLargeArea = async (page: Page, step = 3) => {
   await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json }));
 };
 
+const NEXT = "**/api/v1/areas/next*";
+const nextArea = (id: number, name: string, ridden: number, visit: string | null, max_days: number | null = null) => ({
+  id,
+  name,
+  lifts: { ridden: Math.min(ridden, 24), total: 24 },
+  pistes: { ridden: Math.max(ridden - 24, 0), total: 86 },
+  last_visit: visit,
+  passes: [{ name: "Fictive Glacier and Far Side Panorama Winter Card", max_days }],
+});
+// 150 areas, long names, a few all ridden
+const manyNext = {
+  on_pass: true,
+  areas: Array.from({ length: 150 }, (_, i) =>
+    nextArea(
+      i + 1,
+      i % 7 === 0 ? `Fictive Glacier Arena and Far Side Panorama World ${i + 1}` : `Fictive Area ${i + 1}`,
+      i % 17 === 3 ? 110 : i % 3 === 1 ? 0 : 29 + (i % 60),
+      i % 3 === 1 ? null : "2026-01-10",
+      i % 5 === 0 ? 4 : null,
+    ),
+  ),
+  upcoming: null,
+  unmapped: 2,
+};
+const noNext = { on_pass: false, areas: [], upcoming: null, unmapped: 0 };
+
 // One line covers a state the seed has
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
@@ -255,6 +281,27 @@ const SCREENS: Screen[] = [
     mock: { url: "**/api/v1/areas?q=*", json: manyAreas.slice(0, 25) },
   },
   { name: "search-error", path: "/app/areas?q=fictive", ready: "Something went wrong.", mock: { url: "**/api/v1/areas?q=*", status: 400, json: {} } },
+  { name: "next", path: "/app/next", ready: "on your pass" },
+  {
+    name: "next-no-pass",
+    path: "/app/next",
+    ready: "No pass of yours is valid on 21 Mar 2026.",
+    mock: { url: NEXT, json: { ...manyNext, on_pass: false, areas: manyNext.areas.slice(1, 4), unmapped: 1 } },
+  },
+  {
+    name: "next-later-pass",
+    path: "/app/next",
+    ready: "starts on 1 Nov 2026",
+    mock: { url: NEXT, json: { ...noNext, upcoming: { name: "Fictive Card", valid_from: "2026-11-01" } } },
+  },
+  { name: "next-start", path: "/app/next", ready: "Add your pass", mock: { url: NEXT, json: noNext } },
+  {
+    name: "next-all-ridden",
+    path: "/app/next",
+    ready: "You have ridden every lift and piste",
+    mock: { url: NEXT, json: { ...manyNext, areas: [nextArea(1, "Fictive Peak", 110, "2026-01-10")] } },
+  },
+  { name: "next-error", path: "/app/next", ready: "Something went wrong.", mock: { url: NEXT, status: 400, json: {} } },
   { name: "more", path: "/app/more", ready: "In the current app" },
   { name: "day-not-found", path: "/app/days/999999", ready: "This ski day doesn't exist." },
   { name: "not-found", path: "/app/nope", ready: "This page doesn't exist." },
@@ -334,6 +381,27 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, where next`, () => {
+    test.use({ theme });
+    test("next-150-areas", async ({ page, checkScreen }) => {
+      await mockNext(page);
+      await page.goto("/app/next");
+      await expect(page.locator("[data-lines] li")).toHaveCount(4);
+      await expect(page.getByRole("button", { name: "Show all 141" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      await checkScreen("next-150-areas");
+    });
+  });
+}
+
+/** 150 areas, and the lines of a large one for whichever is first. */
+const mockNext = async (page: Page) => {
+  await page.route(NEXT, (route) => route.fulfill({ json: manyNext }));
+  await page.route("**/api/v1/areas/*/map", (route) => route.fulfill({ json: largeArea }));
+  await page.route("**/api/v1/areas/*/ridden*", (route) => route.fulfill({ json: riddenOf(3) }));
+};
 
 /** The days of one line: `count` in all, the first page of them. */
 const mockDays = async (page: Page, count: number) => {
@@ -837,14 +905,14 @@ test.describe("navigation", () => {
   });
 
   for (const width of [320, 360]) {
-    test(`at ${width} px the three tabs fit, and the areas don't scroll sideways`, async ({ page }) => {
+    test(`at ${width} px the four tabs fit, and the areas don't scroll sideways`, async ({ page }) => {
       await page.setViewportSize({ width, height: 640 });
       await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
       await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
       await page.goto("/app/areas");
       await expect(page.getByRole("main")).toContainText("Fictive Area 2");
       const tabs = await nav(page).getByRole("link").all();
-      expect(tabs).toHaveLength(3);
+      expect(tabs).toHaveLength(4);
       for (const tab of tabs) {
         const at = (await tab.boundingBox())!;
         expect(at.x + at.width).toBeLessThanOrEqual(width);
@@ -870,6 +938,58 @@ test.describe("navigation", () => {
       await doubled("/app/areas/1", "lifts ridden");
     });
   }
+
+  test("where next: at 360x740 the card's button and a row are in view", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await mockNext(page);
+    await page.goto("/app/next");
+    await expect(page.locator("[data-lines] li")).toHaveCount(4);
+    const top = (await box(page, "nav")).y;
+    for (const selector of ["[data-card] a", "main ol li"]) {
+      const found = await box(page, selector);
+      expect(found.y + found.height, selector).toBeLessThanOrEqual(top);
+    }
+  });
+
+  for (const width of [320, 360]) {
+    test(`where next: at ${width} px nothing scrolls sideways, also at twice the text size`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await mockNext(page);
+      await page.goto("/app/next");
+      await expect(page.locator("[data-lines] li")).toHaveCount(4);
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main a, main button, main input").all()) {
+        expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+    });
+  }
+
+  // The browser's clock is fixed: tomorrow is 21 Mar 2026
+  test("where next keeps day and order through a reload and Back", async ({ page }) => {
+    await page.goto("/app/next");
+    const day = page.getByLabel("Ski day");
+    const order = page.getByRole("button", { name: "Nearly done" });
+    await expect(day).toHaveValue("2026-03-21");
+    await day.fill("2026-02-07");
+    await order.tap();
+    await expect(page).toHaveURL(/\/app\/next\?date=2026-02-07&order=nearly$/);
+    const kept = async () => {
+      await expect(day).toHaveValue("2026-02-07");
+      await expect(order).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("[data-card]")).toContainText("finish it");
+    };
+    await kept();
+    await page.reload();
+    await kept();
+    await page.getByRole("link", { name: /^See / }).tap();
+    await expect(page.getByRole("heading", { level: 1, name: "Fictive Peak" })).toBeFocused();
+    await page.goBack();
+    await kept();
+    await page.goto("/app/next?date=2026-13-01");
+    await expect(day).toHaveValue("2026-03-21");
+  });
 
   test("the areas of a pass stay chosen through a reload and Back, and an unknown pass shows all", async ({ page }) => {
     await page.goto("/app/areas");
@@ -1108,6 +1228,31 @@ test.describe("navigation", () => {
     await expect(page).toHaveURL(/\/app\/areas$/);
     await expect(field).toBeFocused();
     await expect(page.locator("main [data-totals]")).toBeVisible();
+  });
+
+  // A key pressed while the address follows the one before must not be undone. Real key events, on a slow processor
+  test("no letter typed around the moment the search starts is lost", async ({ page, context }, info) => {
+    test.skip(info.project.name !== "phone", "once is enough");
+    test.setTimeout(180_000);
+    await page.route("**/api/v1/areas?q=*", (route) => route.fulfill({ json: [] }));
+    await page.goto("/app/areas");
+    const field = page.getByRole("searchbox", { name: "Find a ski area" });
+    await expect(page.locator("main li a").first()).toBeVisible();
+    const session = await context.newCDPSession(page);
+    await session.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.CPU_RATE ?? 4) });
+    const wrong: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      await field.fill("");
+      await expect(page).toHaveURL(/\/app\/areas$/);
+      for (const letter of "abcd") {
+        await page.keyboard.press(letter);
+        // 280 to 340 ms: just before, at and after the 300 ms the field waits
+        await page.waitForTimeout(280 + ((i * 7) % 61));
+      }
+      const typed = await field.inputValue();
+      if (typed !== "abcd") wrong.push(typed);
+    }
+    expect(wrong).toEqual([]);
   });
 
   test("a tap on the Areas tab ends the search", async ({ page }) => {

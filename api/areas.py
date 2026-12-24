@@ -119,7 +119,15 @@ Search = Annotated[str, AfterValidator(_search_text)]
 
 # Letters that Unicode doesn't split into a letter and an accent, and apostrophes as people and maps type them
 _FOLDED = str.maketrans(
-    {"ø": "o", "ł": "l", "đ": "d", "æ": "ae", **dict.fromkeys("\u2018\u2019\u201b\u02bc\u2032\u00b4`", "'")}
+    {
+        "ø": "o",
+        "ł": "l",
+        "đ": "d",
+        "æ": "ae",
+        "œ": "oe",
+        "ı": "i",
+        **dict.fromkeys("\u2018\u2019\u201b\u02bc\u2032\u00b4`", "'"),
+    }
 )
 
 

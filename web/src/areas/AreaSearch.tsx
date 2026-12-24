@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useNavigationType } from "react-router";
 
 import { type Area, SEARCH_LIMIT } from "../api/areas";
 import { Failed, link, Loading } from "../app/ui";
@@ -22,11 +23,12 @@ export function searched(text: string): string {
 export function SearchField({ value, search }: { value: string; search: (text: string) => void }) {
   const [text, setText] = useState(value);
   const [seen, setSeen] = useState(value);
-  // The address changed by itself, as on a tap on the Areas tab: the field follows. It keeps what it has when the
-  // change is its own, spaces and a single letter included
+  // Back, Forward and links set the field. The search's own writes replace the entry: they never do, as more may have
+  // been typed since
+  const replaced = useNavigationType() === "REPLACE";
   if (value !== seen) {
     setSeen(value);
-    if (value !== searched(text)) setText(value);
+    if (!replaced && value !== searched(text)) setText(value);
   }
   const input = useRef<HTMLInputElement>(null);
   const next = searched(text);
@@ -125,7 +127,8 @@ export function SearchResults({
     );
   }
   return (
-    <div aria-busy={busy || undefined}>
+    // Dimmed while they answer the text before
+    <div aria-busy={busy || undefined} className={busy ? "opacity-60" : ""}>
       {renderRows(found)}
       {found.length >= SEARCH_LIMIT && <p className="px-4 pt-3 text-sm text-text-muted">{t("search.more", { count: SEARCH_LIMIT })}</p>}
     </div>

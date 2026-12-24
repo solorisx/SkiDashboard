@@ -27,6 +27,7 @@ test("has a link to each place, inside a named navigation", () => {
   expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     [t("nav.days"), "/"],
     [t("nav.areas"), "/areas"],
+    [t("nav.next"), "/next"],
     [t("nav.more"), "/more"],
   ]);
 });
@@ -49,6 +50,9 @@ test.each([
   ["/areas/", ["Areas"]],
   ["/areas/3", ["Areas"]],
   ["/areasx", []],
+  ["/next", ["Next"]],
+  ["/next/", ["Next"]],
+  ["/nextx", []],
   ["/more", ["More"]],
   ["/more/", ["More"]],
   ["/nope", []],

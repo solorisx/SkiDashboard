@@ -13,6 +13,21 @@ export type Line = {
   share?: number;
 } & ({ lift: { type: string } } | { piste: { name: string | null; ref: string | null; difficulty: string | null } });
 
+/** Lift types as `liftKind` names them, the ones that carry furthest first. */
+export const LIFT_GROUPS = [
+  "gondola",
+  "cable_car",
+  "mixed_lift",
+  "chair_lift",
+  "t-bar",
+  "j-bar",
+  "platter",
+  "drag_lift",
+  "rope_tow",
+  "magic_carpet",
+  "other",
+] as const;
+
 /** What the list groups by and the filter offers: a lift type or a grade's colour. */
 export const groupOf = (line: Line, scheme: ReturnType<typeof schemeAt>) =>
   "lift" in line ? liftKind(line.lift) : gradeOf(line.piste.difficulty, scheme).key;

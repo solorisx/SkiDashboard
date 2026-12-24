@@ -133,6 +133,26 @@ test("a text in the address is searched at once, and Forward and Back keep it", 
   expect(address(router)).toBe("");
 });
 
+test("Back, Forward and a link set the field", async () => {
+  const { router } = show(hits(area(7, "Alpha")), "/areas?q=al");
+  await screen.findByText("Alpha");
+  await act(() => router.navigate("/areas?q=be"));
+  expect(field().value).toBe("be");
+  await act(() => router.navigate(-1));
+  expect(field().value).toBe("al");
+  await act(() => router.navigate(1));
+  expect(field().value).toBe("be");
+});
+
+test("the field's own writes to the address don't undo what was typed since", async () => {
+  const { router } = show(hits(area(7, "Alpha")), "/areas?q=al");
+  await screen.findByText("Alpha");
+  type("alps");
+  // As the write for an earlier text, which arrives late
+  await act(() => router.navigate("/areas?q=alp", { replace: true }));
+  expect(field().value).toBe("alps");
+});
+
 test("clearing brings the list back at once, and the focus stays in the field", async () => {
   const { router } = show(hits(area(7, "Alpha")), "/areas?q=al");
   await screen.findByText("Alpha");
@@ -237,6 +257,7 @@ test("the results stay while the next text is asked for, and only the answer to 
   type("alp");
   await waitFor(() => expect(document.querySelector("[aria-busy]")).not.toBeNull());
   expect(screen.getByText("Alpha")).toBeDefined();
+  expect(document.querySelector("[aria-busy]")!.className).toContain("opacity-");
   expect(status()).toBe("");
   await act(async () => slow.release(Response.json([area(8, "Alpina"), area(9, "Alpspitz")])));
   await screen.findByText("Alpina");
