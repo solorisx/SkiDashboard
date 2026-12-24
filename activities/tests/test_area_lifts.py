@@ -9,6 +9,7 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.utils import completeness, completeness_cache
 from core.models import UserProfile
+from osm import history
 from osm.area_map import members
 from osm.models import Aerialway, Node, SkiArea, Station, Way, WayNode
 
@@ -71,6 +72,7 @@ class AreaLiftTests(TestCase):
             return len(context)
 
         self._lift((7.1, 46.1), (7.2, 46.2))
+        history.cutoff()  # read once, then cached: as in every request but the first after an import
         one = queries()
         for _ in range(119):
             self._lift((7.1, 46.1), (7.2, 46.2))

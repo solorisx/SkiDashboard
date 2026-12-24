@@ -14,12 +14,12 @@ from django.core.cache import cache
 from django.db import OperationalError, connection, transaction
 from psycopg.errors import LockNotAvailable
 
-from . import topology
+from . import history, topology
 from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 4  # raise when the document changes
+FORMAT = 5  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
@@ -38,6 +38,9 @@ NO_NAME = "Unnamed aerialway "  # the importer's placeholder
 SAME_PISTE_M = 2000
 SAME_REF_M = 50
 
+# Lifts and pistes that are gone from OSM (osm.history) belong to no area. Each "%s::timestamptz" below takes the
+# cutoff; without one it is NULL and the condition holds for every row.
+_READ = object()  # "read the cutoff here": a request that needs it more than once reads it once and passes it on
 # A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty
 LIFT_MEMBERS_SQL = """
     SELECT DISTINCT area.id, lift.id, lift.aerialway
@@ -46,7 +49,7 @@ LIFT_MEMBERS_SQL = """
     JOIN osm_station station ON station.node_id = node.id
     JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
     JOIN osm_aerialway lift ON lift.id = link.aerialway_id
-    WHERE area.id = ANY(%s) AND NOT lift.aerialway = ANY(%s)
+    WHERE area.id = ANY(%s) AND NOT lift.aerialway = ANY(%s) AND (lift.verified_on < %s::timestamptz) IS NOT TRUE
 """
 # The pistes of the maps; "piste" is the alias of osm_piste
 MAP_PISTES = """
@@ -79,7 +82,7 @@ PISTE_MEMBERS_SQL = f"""
     SELECT area.id, piste.id, COALESCE(piste.piste_type = 'downhill' AND piste.length > 100, false)
     FROM osm_skiarea area
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
-    WHERE area.id = ANY(%s) AND {MAP_PISTES}
+    WHERE area.id = ANY(%s) AND {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
 """
 # The pistes of each area, by the rule at SAME_PISTE_M, in two kinds of rows: (area, way, group, false) with the ways
 # chained by label (minpoints 1; a way with neither name nor ref is its own group), and (area, group, group, true) for
@@ -94,7 +97,7 @@ WHOLE_PISTES_SQL = f"""
         SELECT area.id AS area_id, piste.id, {piste_keys_sql("piste")},
             ST_Scale(ST_Transform(piste.geom, 3857), area.k, area.k) AS line
         FROM area JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
-        WHERE {MAP_PISTES}
+        WHERE {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
     ), chained AS (
         SELECT *, COALESCE(name_key, ref_key) AS label,
             ST_ClusterDBSCAN(line, %s, 1) OVER (PARTITION BY area_id, COALESCE(name_key, ref_key), grade) AS chain
@@ -150,15 +153,20 @@ def covered():
     return SkiArea.objects.filter(geom__isnull=False, name__gt="").exclude(name__icontains="unnamed")
 
 
-def members(area_ids):
-    """The lifts and pistes of the areas, in two queries. Lifts that only a user's settings exclude are included."""
+def members(area_ids, cutoff=_READ):
+    """The lifts and pistes of the areas, in two queries. Lifts that only a user's settings exclude are included.
+
+    Without the gone ones; ``cutoff`` is ``history.cutoff()``, if already read.
+    """
+    if cutoff is _READ:
+        cutoff = history.cutoff()
     area_ids = list(area_ids)
     found = Members({area_id: {} for area_id in area_ids}, {area_id: {} for area_id in area_ids})
     with connection.cursor() as cursor:
-        cursor.execute(LIFT_MEMBERS_SQL, [area_ids, list(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)])
+        cursor.execute(LIFT_MEMBERS_SQL, [area_ids, list(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES), cutoff])
         for area_id, lift_id, kind in cursor.fetchall():
             found.lifts[area_id][lift_id] = kind
-        cursor.execute(PISTE_MEMBERS_SQL, [area_ids])
+        cursor.execute(PISTE_MEMBERS_SQL, [area_ids, cutoff])
         for area_id, piste_id, counted in cursor.fetchall():
             found.pistes[area_id][piste_id] = counted
     return found
@@ -180,16 +188,19 @@ def join_parts(links):
     return {part: root(part) for part in list(parent)}
 
 
-def whole_pistes(area_ids):
+def whole_pistes(area_ids, cutoff=_READ):
     """{area id: {way id: piste id}} of the map pistes of the areas, in one query.
 
-    The piste id is the lowest way id of the piste within that area. The same rule as on the Day page.
+    The piste id is the lowest way id of the piste within that area. The same rule as on the Day page. Gone ways are
+    no parts, so they chain nothing either; ``cutoff`` as in ``members``.
     """
+    if cutoff is _READ:
+        cutoff = history.cutoff()
     area_ids = list(area_ids)
     found = {area_id: {} for area_id in area_ids}
     links = defaultdict(list)
     with connection.cursor() as cursor:
-        cursor.execute(WHOLE_PISTES_SQL, [area_ids, SAME_PISTE_M, SAME_REF_M])
+        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M])
         for area_id, first, second, joins_groups in cursor.fetchall():
             if joins_groups:
                 links[area_id].append((first, second))
@@ -221,9 +232,10 @@ def _collection(features):
 
 def _build(area_id, name, tolerance):
     """The document as JSON bytes."""
-    found = members([area_id])
+    cutoff = history.cutoff()
+    found = members([area_id], cutoff)
     lift_types, counted = found.lifts[area_id], found.pistes[area_id]
-    piste_of = whole_pistes([area_id])[area_id]
+    piste_of = whole_pistes([area_id], cutoff)[area_id]
     with connection.cursor() as cursor:
         cursor.execute(BOUNDARY_SQL, [BOUNDARY_TOLERANCE, DECIMALS, area_id])
         boundary = json.loads(cursor.fetchone()[0])

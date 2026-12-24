@@ -9,6 +9,9 @@ from django.db import connection, transaction
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Exists, OuterRef, Q
 
+from osm import history
+from osm.models import Aerialway
+
 from .models import Activity, Badge, ActivityBadge, LiftRide
 
 logger = logging.getLogger(__name__)
@@ -268,13 +271,25 @@ KEEP_BADGES_MIGRATION = "0034_keep_completeness_badges"
 
 
 def _available_lift_ids(activity, **options):
-    """Ids of the available lifts in the activity's ski area, or None if the lookup failed."""
+    """Ids of the available lifts in the activity's ski area, or None if the lookup failed.
+
+    A lift that is gone from OSM is among them if the user rode it there: else tearing it down would lower percentages.
+    """
     from .utils.completeness import get_available_lifts_in_ski_area
 
     try:
         # A savepoint, so a failed query doesn't break a surrounding transaction
         with transaction.atomic():
-            lifts = get_available_lifts_in_ski_area(activity.ski_area, user=activity.user, raise_errors=True, **options)
+            ridden = LiftRide.objects.filter(
+                lap__activity__user=activity.user, lap__activity__ski_area=activity.ski_area
+            )
+            lifts = get_available_lifts_in_ski_area(
+                activity.ski_area,
+                user=activity.user,
+                raise_errors=True,
+                keep_gone=ridden.values("aerialway"),
+                **options,
+            )
             return set(lifts.values_list("id", flat=True))
     except SoftTimeLimitExceeded:
         raise
@@ -321,10 +336,30 @@ def _old_badges(queryset, mapped_ids, lift_ids_cache):
     return queryset.filter(Exists(ride))
 
 
+def _held_over_own_total(activity, mapped_ids, held):
+    """Those of the activity's daily badges ``held`` that it still earns without the lifts gone from OSM that it didn't
+    ride. Its total would else grow when a gone lift is ridden on another day, and take the badge away.
+    """
+    limit = history.cutoff()
+    if limit is None or not held:
+        return set()
+    used = set(LiftRide.objects.filter(lap__activity=activity).values_list("aerialway", flat=True)) & mapped_ids
+    if not used:
+        return set()
+    unridden = Aerialway.objects.filter(pk__in=mapped_ids - used, verified_on__lt=limit).values_list("pk", flat=True)
+    total = len(mapped_ids) - len(unridden)
+    return {key for percent, key in DAILY_COMPLETENESS_TIERS if key in held and len(used) * 100 >= percent * total}
+
+
 def _keep_daily_badge(activity, day_badges, mapped_ids, lift_ids_cache):
-    """Keep the activity's old daily completeness badge in ``day_badges`` unless it now earns a higher tier."""
+    """Keep the activity's old daily completeness badge in ``day_badges`` unless it now earns a higher tier.
+
+    Also one of any age that it earns over its own total (see ``_held_over_own_total``).
+    """
     badges_of_activity = ActivityBadge.objects.filter(activity=activity, badge__natural_key__in=DAILY_COMPLETENESS_KEYS)
     old = set(_old_badges(badges_of_activity, mapped_ids, lift_ids_cache).values_list("badge__natural_key", flat=True))
+    held = set(badges_of_activity.values_list("badge__natural_key", flat=True))
+    old |= _held_over_own_total(activity, mapped_ids, held)
     # DAILY_COMPLETENESS_KEYS runs from the highest tier down
     for natural_key in DAILY_COMPLETENESS_KEYS:
         if natural_key in old:

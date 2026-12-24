@@ -16,6 +16,7 @@ from activities.tests.regression import resort, tracks
 from core.models import UserProfile
 from core.premium import get_current_season_label, grant_premium
 from cost.models import SeasonPass
+from osm import history
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
 
 from .support import make_activity, make_area, make_lap
@@ -573,6 +574,7 @@ class LineDays(DaysTestCase):
         lift, piste = make_lift(self.area), self.way()
         self.day_on(lift, piste)
         urls = [f"/days?lift_id={lift.pk}", f"/days?piste_id={piste.pk}"]
+        history.cutoff()  # read once, then cached: as in every request but the first after an import
         one = [self.queries(url) for url in urls]
         for _ in range(49):
             self.day_on(lift, piste)

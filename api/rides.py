@@ -10,6 +10,7 @@ from pydantic import ConfigDict, Field, StrictBool
 
 from activities import days, ride_edits
 from activities.models import Lap, LiftRide
+from activities.utils.seasons import local_date
 from osm import area_map as area_maps
 from osm.models import Aerialway, LiftFilterConfig
 from osm.nearby import lifts_near
@@ -154,7 +155,10 @@ def get_rides(request, day_id: int):
 @router.get("/days/{day_id}/runs/{run_id}/lifts", response=list[NearbyLiftOut])
 def list_nearby_lifts(request, day_id: int, run_id: int):
     """The lifts near the start of the run, nearest first. ``counts``: false for a type the user leaves out."""
-    lap = _run(request, _day(request, day_id), run_id)
+    # Lifts that are gone from the map are offered for the days on which they still existed
+    activity = _day(request, day_id)
+    lap = _run(request, activity, run_id)
+    on_day = request.scope.mine(LiftRide).filter(lap__activity=activity).values_list("aerialway_id", flat=True)
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     return [
         {
@@ -164,7 +168,7 @@ def list_nearby_lifts(request, day_id: int, run_id: int):
             "metres": round(metres),
             "counts": kind not in excluded,
         }
-        for pk, name, kind, metres in lifts_near(lap.start_position)
+        for pk, name, kind, metres in lifts_near(lap.start_position, local_date(activity), on_day)
     ]
 
 

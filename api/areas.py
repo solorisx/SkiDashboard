@@ -192,9 +192,15 @@ def _started_pistes(request, area_id, ways, period):
     ``ways`` is {way id: counted} of the area. ``id`` is the ``piste`` of the map document.
     """
     counted = {pk for pk, counts in ways.items() if counts}
-    piste_of = area_maps.whole_pistes([area_id])[area_id]
-    # With all parts of the area's pistes, so that a ride outside the area counts too
-    found = days.piste_progress(_rides(request, PisteRide, period), days._whole_pistes(counted)).values()
+    cutoff = days.cutoff_of(request.scope)
+    piste_of = area_maps.whole_pistes([area_id], cutoff)[area_id]
+    rides = _rides(request, PisteRide, period)
+    if cutoff:
+        # From the ridden ways, as in the totals: a gone way that the user rode is a part too
+        found = days.piste_progress(rides, cutoff=cutoff).values()
+    else:
+        # With all parts of the area's pistes, so that a ride outside the area counts too
+        found = days.piste_progress(rides, days._whole_pistes(counted)).values()
     dates = local_dates({pk for piste in found for pk in (piste.started, piste.ridden) if pk})
     lines = {}
     for piste in found:
@@ -220,7 +226,7 @@ def area_ridden(request, area_id: int, season: str = ""):
     period = _period(request, season)
     if not area_maps.covered().filter(pk=area_id).exists():
         raise Http404
-    found = area_maps.members([area_id])
+    found = area_maps.members([area_id], days.cutoff_of(request.scope))
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     lifts = [pk for pk, kind in found.lifts[area_id].items() if kind not in excluded]
     return {
@@ -300,7 +306,7 @@ def _ridden_lift_ids(request, lift_ids, period):
 
 def _ridden_ways(request, period):
     """All counted ways of the whole pistes that the user has ridden."""
-    found = days.piste_progress(_rides(request, PisteRide, period)).values()
+    found = days.piste_progress(_rides(request, PisteRide, period), cutoff=days.cutoff_of(request.scope)).values()
     return set().union(*(piste.ways for piste in found if piste.ridden))
 
 
@@ -333,14 +339,15 @@ class _AreaLines(NamedTuple):
 
 
 def _area_lines(request, area_ids, period):
-    members = area_maps.members(area_ids)
+    cutoff = days.cutoff_of(request.scope)
+    members = area_maps.members(area_ids, cutoff)
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     lifts = {a: {pk for pk, kind in lines.items() if kind not in excluded} for a, lines in members.lifts.items()}
     pistes = {a: {pk for pk, counted in lines.items() if counted} for a, lines in members.pistes.items()}
     return _AreaLines(
         lifts,
         pistes,
-        area_maps.whole_pistes(pistes),
+        area_maps.whole_pistes(pistes, cutoff),
         _ridden_lift_ids(request, set().union(*lifts.values()), period),
         _ridden_ways(request, period),
     )
