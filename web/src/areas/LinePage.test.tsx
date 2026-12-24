@@ -102,6 +102,11 @@ function show(path: string, answers: Answers = {}) {
   return { asked, router };
 }
 
+const osmLinks = () =>
+  screen
+    .queryAllByRole("link")
+    .map((a) => a.getAttribute("href")!)
+    .filter((href) => href.startsWith("https://www.openstreetmap.org/"));
 const figures = () => document.querySelector("[data-figures]")?.textContent;
 const sentence = async () => {
   await vi.waitFor(() => expect(figures()).toBeDefined());
@@ -272,4 +277,48 @@ test("a failed area, ridden set or list each offers a retry", async () => {
     expect(await sentence()).toBe("First ridden 10 Jan 2025 · 23 rides on 2 days");
     cleanup();
   }
+});
+
+test("a lift links to its way and to a note at its middle", async () => {
+  show("/areas/3/lifts/1");
+  await sentence();
+  expect(await screen.findByText(t("osm.wrong"))).toBeDefined();
+  expect(osmLinks()).toEqual(["https://www.openstreetmap.org/way/1001", "https://www.openstreetmap.org/note/new#map=17/47.00500/8.00000"]);
+});
+
+test("a piste of several ways links to the longest and says so, and never to a way of another line", async () => {
+  const map = structuredClone(MAP);
+  map.pistes.features[1]!.geometry.coordinates = [
+    [8, 47],
+    [8, 47.2],
+  ];
+  show("/areas/3/pistes/11", { map: () => Response.json(map) });
+  await screen.findByText(t("osm.wrong"));
+  expect(osmLinks()[0]).toBe("https://www.openstreetmap.org/way/1012");
+  expect(osmLinks()[1]).toBe("https://www.openstreetmap.org/note/new#map=17/47.10000/8.00000");
+  expect(screen.getByText("Shows the longest of its 2 parts.")).toBeDefined();
+});
+
+test("a map from before the way ids has the note only", async () => {
+  const map = structuredClone(MAP);
+  for (const { properties } of map.lifts.features) delete (properties as { osm_way?: unknown }).osm_way;
+  show("/areas/3/lifts/1", { map: () => Response.json(map) });
+  await screen.findByText(t("osm.wrong"));
+  expect(osmLinks()).toEqual(["https://www.openstreetmap.org/note/new#map=17/47.00500/8.00000"]);
+});
+
+test("the block shows without rides and when the rides fail, not while they load", async () => {
+  const days = held();
+  show("/areas/3/lifts/4", { days: () => days.promise });
+  await title("Other");
+  await settle();
+  expect(osmLinks()).toEqual([]);
+  days.release(Response.json({ items: [], count: 0 }));
+  await screen.findByText(t("osm.wrong"));
+  expect(osmLinks()).toHaveLength(2);
+  cleanup();
+  show("/areas/3/lifts/1", { all: () => error(400) });
+  await screen.findByText(t("osm.wrong"));
+  expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
+  expect(osmLinks()).toHaveLength(2);
 });

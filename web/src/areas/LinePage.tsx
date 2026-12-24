@@ -12,6 +12,7 @@ import { formatDate } from "../format";
 import { beside, gradeOf, LiftSign, liftType, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
 import { isGone, NotCovered } from "./AreaPage";
+import { MapFoot, useOsm } from "./MapProblem";
 import { joinLines, type Line, middle } from "./pistes";
 
 type Kind = "lift" | "piste";
@@ -27,6 +28,12 @@ function findLine(map: AreaMap, ridden: Ridden, kind: Kind, id: number) {
   const lines = joinLines(map, { ...ridden, excluded_lift_types: [] });
   return lines.find((line) => "lift" in line === (kind === "lift") && line.id === (piste ?? id));
 }
+
+/** The ways of the line on the map. */
+const waysOf = (map: AreaMap, line: Line) =>
+  "lift" in line
+    ? map.lifts.features.filter((lift) => lift.id === line.id)
+    : map.pistes.features.filter((way) => way.properties.piste === line.id);
 
 /** The sign of the list, large. */
 function Sign({ line, scheme }: { line: Line; scheme: ReturnType<typeof schemeAt> }) {
@@ -62,6 +69,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   const current = useQuery(meQuery).data?.current_season;
   const map = useQuery(areaMapQuery(areaId));
   const all = useQuery(allRiddenQuery(areaId));
+  useOsm();
   // A limited plan shows this season, as the list does
   const limited = all.data === null;
   const season = useQuery({ ...seasonRiddenQuery(areaId, current ?? ""), enabled: limited && current !== undefined });
@@ -174,7 +182,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
         </Link>
       )}
       {/* Not while loading: the days would push it down */}
-      {(ready || error) && <p className="mt-8 border-t border-border pt-4 text-sm text-text-muted">{t("day.osm")}</p>}
+      {(ready || error) && <MapFoot problem={{ ways: waysOf(map.data, line) }} />}
     </Page>
   );
 }

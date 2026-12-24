@@ -19,7 +19,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 3  # raise when the document changes
+FORMAT = 4  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
@@ -113,25 +113,29 @@ WHOLE_PISTES_SQL = f"""
     WHERE named.name_key IS NOT NULL AND bare.name_key IS NULL AND ST_DWithin(named.line, bare.line, %s)
 """
 # A line with fewer than two points has no geometry to draw and is left out
+# "osm_way" is OSM's id of the way, read with the line: an import may run between two queries
 LIFT_LINES_SQL = """
-    SELECT id, name, ST_AsGeoJSON(ST_Simplify(line, %s, true), %s)
+    SELECT id, name, osm_way, ST_AsGeoJSON(ST_Simplify(line, %s, true), %s)
     FROM (
-        SELECT lift.id, lift.name, COALESCE(lift.geom, (
+        SELECT lift.id, lift.name, way.osm_id AS osm_way, COALESCE(lift.geom, (
             SELECT ST_MakeLine(node.geom ORDER BY waynode.sequence)
             FROM osm_waynode waynode JOIN osm_node node ON node.id = waynode.node_id
             WHERE waynode.way_id = lift.way_id
         )) AS line
         FROM osm_aerialway lift
+        LEFT JOIN osm_way way ON way.id = lift.way_id
         WHERE lift.id = ANY(%s)
     ) lines
     WHERE ST_NPoints(line) >= 2
     ORDER BY id
 """
 PISTE_LINES_SQL = """
-    SELECT id, name, ref, piste_difficulty, ST_AsGeoJSON(ST_Simplify(geom, %s, true), %s)
-    FROM osm_piste
-    WHERE id = ANY(%s) AND ST_NPoints(geom) >= 2
-    ORDER BY id
+    SELECT piste.id, piste.name, piste.ref, piste.piste_difficulty, way.osm_id,
+        ST_AsGeoJSON(ST_Simplify(piste.geom, %s, true), %s)
+    FROM osm_piste piste
+    JOIN osm_way way ON way.id = piste.way_id
+    WHERE piste.id = ANY(%s) AND ST_NPoints(piste.geom) >= 2
+    ORDER BY piste.id
 """
 BOUNDARY_SQL = "SELECT ST_AsGeoJSON(ST_Multi(ST_Simplify(geom, %s, true)), %s) FROM osm_skiarea WHERE id = %s"
 
@@ -201,7 +205,7 @@ def lines(lift_ids, piste_ids):
     """([{id, coordinates}] of the lifts, the same of the pistes), simplified as in the documents."""
     with connection.cursor() as cursor:
         cursor.execute(LIFT_LINES_SQL, [LINE_TOLERANCE, DECIMALS, list(lift_ids)])
-        lifts = [{"id": pk, "coordinates": json.loads(line)["coordinates"]} for pk, _, line in cursor.fetchall()]
+        lifts = [{"id": pk, "coordinates": json.loads(line)["coordinates"]} for pk, *_, line in cursor.fetchall()]
         cursor.execute(PISTE_LINES_SQL, [LINE_TOLERANCE, DECIMALS, list(piste_ids)])
         pistes = [{"id": pk, "coordinates": json.loads(line)["coordinates"]} for pk, *_, line in cursor.fetchall()]
     return lifts, pistes
@@ -230,8 +234,9 @@ def _build(area_id, name, tolerance):
                 line,
                 name=None if not lift_name or lift_name.startswith(NO_NAME) else lift_name,
                 type=lift_types[lift_id],
+                osm_way=osm_way,
             )
-            for lift_id, lift_name, line in cursor.fetchall()
+            for lift_id, lift_name, osm_way, line in cursor.fetchall()
         ]
         cursor.execute(PISTE_LINES_SQL, [tolerance, DECIMALS, list(counted)])
         pistes = [
@@ -243,8 +248,9 @@ def _build(area_id, name, tolerance):
                 difficulty=difficulty,
                 counted=counted[piste_id],
                 piste=piste_of.get(piste_id, piste_id),  # .get: an import may run between the two queries
+                osm_way=osm_way,
             )
-            for piste_id, piste_name, ref, difficulty, line in cursor.fetchall()
+            for piste_id, piste_name, ref, difficulty, osm_way, line in cursor.fetchall()
         ]
     document = {
         "id": area_id,
