@@ -1372,6 +1372,10 @@
             "title": "Id",
             "type": "integer"
           },
+          "read_again": {
+            "title": "Read Again",
+            "type": "boolean"
+          },
           "theme": {
             "enum": [
               "light",
@@ -1391,7 +1395,8 @@
           "theme",
           "time_zone",
           "current_season",
-          "flags"
+          "flags",
+          "read_again"
         ],
         "title": "MeOut",
         "type": "object"

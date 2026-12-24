@@ -86,6 +86,8 @@ export const en = {
   "new.pistes.one": "{count} new piste",
   "new.pistes.other": "{count} new pistes",
   "days.title": "Your ski days",
+  "days.readAgain": "Your days were read again with a better map: some figures and badges of older days have changed.",
+  "days.readAgain.close": "Close",
   "season.title": "This season",
   "season.more.one": "{count} day more than last season by {date}",
   "season.more.other": "{count} days more than last season by {date}",

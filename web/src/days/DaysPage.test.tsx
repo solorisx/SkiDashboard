@@ -28,11 +28,15 @@ type Answer = (page: number) => Response;
 const noSeason = () => Response.json({ now: { days: 0 }, before: null });
 const isSeason = (request: Request) => request.url.endsWith("/api/v1/season");
 let client = createQueryClient();
+const isMe = (request: Request) => request.url.endsWith("/api/v1/me");
+/** Who is signed in; nothing to be told unless a test says so. */
+let me: { id: number; read_again?: boolean } = { id: 1 };
 
 /** Answers each request with the next answer, which sees the page asked for. */
 function show(...answers: Answer[]) {
   const fetch = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
     if (isSeason(request)) return noSeason();
+    if (isMe(request)) return Response.json(me);
     const asked = Number(new URL(request.url).searchParams.get("page"));
     return answers.shift()?.(asked) ?? Response.error();
   });
@@ -48,14 +52,61 @@ function show(...answers: Answer[]) {
 }
 
 /** The requests for the list */
-const listed = (fetch: ReturnType<typeof show>) => fetch.mock.calls.filter(([request]) => !isSeason(request));
+const listed = (fetch: ReturnType<typeof show>) => fetch.mock.calls.filter(([request]) => !isSeason(request) && !isMe(request));
 const list = (items: DayRow[]) => () => Response.json({ items, count: items.length });
 /** A list longer than one page: each page has its own days. */
 const paged = (pages: DayRow[][]) => (asked: number) => Response.json({ items: pages[asked - 1] ?? [], count: 51 });
 const failure = () => Response.json({}, { status: 400 });
 const rowOf = async (name: string) => (await screen.findByText(name)).closest("a") as HTMLAnchorElement;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  me = { id: 1 };
+  localStorage.clear();
+});
+
+const refuse = () => {
+  throw new DOMException("refused");
+};
+const note = () => document.querySelector<HTMLElement>("[data-read-again]");
+const toldList = () => {
+  me = { id: 1, read_again: true };
+  return show(list([row(1)]));
+};
+
+test("days read again: told above the list until closed, and closed it stays", async () => {
+  toldList();
+  const close = await screen.findByRole("button", { name: "Close" });
+  expect(note()!.textContent).toBe(t("days.readAgain"));
+  expect(note()!.compareDocumentPosition(await rowOf("Area 1")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(close);
+  expect(note()).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector("h1"));
+  expect(localStorage.getItem("slopelog-read-again")).toBe("closed");
+
+  cleanup();
+  toldList();
+  await rowOf("Area 1");
+  await act(() => Promise.resolve());
+  expect(note()).toBeNull();
+});
+
+test("days read again: without storage it shows and closes", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(refuse);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(refuse);
+  toldList();
+  fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+  expect(note()).toBeNull();
+});
+
+test.each([[false], [undefined]])("days read again: nothing is told with %s", async (read_again) => {
+  me = read_again === undefined ? { id: 1 } : { id: 1, read_again };
+  const fetch = show(list([row(1)]));
+  await rowOf("Area 1");
+  await vi.waitFor(() => expect(fetch.mock.calls.some(([request]) => isMe(request))).toBe(true));
+  await act(() => Promise.resolve());
+  expect(note()).toBeNull();
+});
 
 test("the season is asked for together with the list, and its card stands above it", async () => {
   const season = {
@@ -70,6 +121,7 @@ test("the season is asked for together with the list, and its card stands above 
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   vi.stubGlobal("fetch", async (request: Request) => {
+    if (isMe(request)) return Response.json(me);
     asked.push(new URL(request.url).pathname);
     await held;
     return isSeason(request) ? Response.json(season) : list([row(1)])();
@@ -178,6 +230,7 @@ test.each([
   vi.stubGlobal("fetch", async (request: Request) => {
     await held;
     if (isSeason(request)) return noSeason();
+    if (isMe(request)) return Response.json(me);
     expect(request.url).toContain("/days");
     return answer();
   });
