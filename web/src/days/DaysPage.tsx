@@ -89,17 +89,21 @@ export function DayList({ query }: { query: DayListQuery }) {
 
 const welcome = (screen: typeof import("./Welcome")) => <screen.Welcome />;
 
+const hasDays = (data: DayListQuery["data"]) => data?.pages.some((page) => page.items.length);
+
 export function DaysPage() {
-  const query = useDayList(daysQuery);
-  if (query.isPending) return <Loading />;
-  if (query.isError && !query.data) {
+  // "No days" is only believed once asked for here: an import may have changed it since the list was last shown
+  const query = useInfiniteQuery({ ...daysQuery, refetchOnMount: ({ state }) => (hasDays(state.data) ? true : "always") });
+  const none = !!query.data && !hasDays(query.data);
+  if (query.isPending || (none && !query.isFetchedAfterMount)) return <Loading />;
+  if (query.isError && (none || !query.data)) {
     return (
       <Page>
         <Failed page error={query.error} retry={() => void query.refetch()} />
       </Page>
     );
   }
-  if (query.data && !query.data.pages.some((page) => page.items.length)) {
+  if (none) {
     return <OnDemand part="welcome" title={t("app.name")} show={welcome} />;
   }
   return (

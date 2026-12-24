@@ -3016,6 +3016,19 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+test("first run: the note about the files stays readable at 200 % text on a phone", async ({ page }) => {
+  await page.route(NO_DAYS, (route) => route.fulfill({ json: { items: [], count: 0 } }));
+  await page.route(IMPORTS, (route) =>
+    route.fulfill({ json: imports([importRow({ id: 1, state: "failed", reason: "no_track" })]) }),
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/app/");
+  await page.addStyleTag({ content: "html { font-size: 200% }" });
+  // Room for words, not a column of letters
+  const words = await page.getByText("1 file needs a look").boundingBox();
+  expect(words!.width).toBeGreaterThan(150);
+});
+
 test("first run: from the welcome to the help, which has the focus", async ({ page }) => {
   await page.route(NO_DAYS, (route) => route.fulfill({ json: { items: [], count: 0 } }));
   await page.goto("/app/");

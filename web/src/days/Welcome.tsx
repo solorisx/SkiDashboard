@@ -27,7 +27,7 @@ function useArrivals() {
   useEffect(() => {
     if (arrived) void queryClient.invalidateQueries({ queryKey: daysQuery.queryKey });
   }, [arrived, queryClient]);
-  return files.data;
+  return { files: files.data, syncing: !!strava.data && SYNCING.includes(strava.data.sync.state) };
 }
 
 /** Files on their way or in trouble stand where the button is. */
@@ -35,10 +35,10 @@ function FilesNote({ text }: { text: string }) {
   return (
     <Link
       to="/import"
-      className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border-strong bg-bg-card px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+      className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 rounded-xl border border-border-strong bg-bg-card px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
     >
       <span className="min-w-0 font-semibold">{text}</span>
-      <span className="shrink-0 text-sm text-link underline">{t("welcome.files")}</span>
+      <span className="text-sm text-link underline">{t("welcome.files")}</span>
     </Link>
   );
 }
@@ -119,7 +119,7 @@ function Example() {
 }
 
 export function Welcome() {
-  const files = useArrivals();
+  const { files, syncing } = useArrivals();
   const pending = files?.pending ?? 0;
   const failed = files && !pending && !files.done && !files.attached ? files.failed : 0;
   return (
@@ -135,6 +135,8 @@ export function Welcome() {
         <output className="block">
           {pending ? (
             <FilesNote text={tn("welcome.analysing", pending)} />
+          ) : syncing ? (
+            <FilesNote text={t("welcome.syncing")} />
           ) : failed ? (
             <FilesNote text={tn("welcome.attention", failed)} />
           ) : (

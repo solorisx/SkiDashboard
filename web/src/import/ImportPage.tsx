@@ -10,7 +10,7 @@ import { action, Failed, Heading, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber, formatTime } from "../format";
 import { t, tn } from "../messages/import";
 import { FileRows, type Row, Sign } from "./FileRows";
-import { beforeSending, useFirstDay } from "./firstRun";
+import { chosen, end, useFirstDay } from "./firstRun";
 import { add, forget, type Item, type Problem, recall, remove, sendAgain, sendRest, useSending, watch } from "./send";
 import { StravaCard } from "./StravaCard";
 import { WatchHelp } from "./WatchHelp";
@@ -116,7 +116,10 @@ function Choose({ compact, choose }: { compact: boolean; choose: (files: File[])
       )}
       <button
         type="button"
-        onClick={() => input.current?.click()}
+        onClick={() => {
+          end();
+          input.current?.click();
+        }}
         className={
           compact
             ? "min-h-11 w-full rounded-lg px-4 font-semibold text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
@@ -274,8 +277,9 @@ export function ImportPage() {
   const unsent = items.filter((item) => item.step === "held" || (item.problem === "offline" && item.file)).length;
   const rest = unsent > 1 || items.some((item) => item.step === "held");
 
-  // With several files, the result card's button is the way
-  useFirstDay(user, items.length === 1 && !inWork ? newest?.id : undefined);
+  // A day this file has made: neither one the server had before nor another file's
+  const made = new Map(mine.flatMap(({ item, row }) => (row?.state === "done" ? [[item.key, row.dayId!] as const] : [])));
+  useFirstDay(user, made);
   useHelpLink(!!me && !list.isPending && !strava.isPending);
 
   if (!me) return null;
@@ -289,10 +293,7 @@ export function ImportPage() {
         compact={rows.length > 0}
         choose={(files) => {
           setNotice("");
-          const send = () => add(files, me.id, queryClient);
-          const first = beforeSending(me, queryClient);
-          if (first) void first.then(send);
-          else send();
+          chosen(me.id, add(files, me.id, queryClient));
         }}
       />
       {sending.leftOut > 0 && items.length > 0 && (

@@ -97,6 +97,7 @@ export const { t, tn } = translator({
   "welcome.attention.one": "{count} file needs a look",
   "welcome.attention.other": "{count} files need a look",
   "welcome.files": "See your files",
+  "welcome.syncing": "Your Strava days are being imported",
   "help.title": "Where is my file?",
   "help.intro": "Get one file for each ski day from the watch or app that recorded it. Menus may be named differently.",
   "help.page": "Help from {name}",

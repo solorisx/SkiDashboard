@@ -138,6 +138,13 @@ test("a sync that runs brings the days too", async () => {
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Your ski days");
 });
 
+test("a sync that runs is named in place of the button", async () => {
+  sync = strava({ sync: stravaSync({ state: "importing", total: 3, ok: 0 }) });
+  await show();
+  expect(screen.getByRole("link", { name: /Your Strava days are being imported/ }).getAttribute("href")).toBe("/import");
+  expect(addButton()).toBeNull();
+});
+
 test("only failed files: one needs a look", async () => {
   files = [importRow({ state: "failed", reason: "no_track" })];
   await show();

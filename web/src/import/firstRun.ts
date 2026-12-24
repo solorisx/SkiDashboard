@@ -1,6 +1,6 @@
 /**
- * What the first files of a visit do besides being sent: a new account gets the browser's time zone, and the day of
- * the one file of an account without days opens by itself.
+ * The first files of a visit. A new account gets the browser's time zone before they go out, and the day of the one
+ * file of an account without days opens by itself.
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -10,85 +10,89 @@ import { csrfToken } from "../api/client";
 import { daysQuery } from "../api/days";
 import { meQuery } from "../api/me";
 
-type Me = { id: number; time_zone: string };
-
-/** How long a file waits for the time zone to be stored. It is sent then either way. */
-const ZONE_WAIT_MS = 3000;
+/** How long a file waits for what comes before it. It is sent then either way. */
+const WAIT_MS = 3000;
 /** The server refuses these: an account on one of them is still on none. */
 const UTC = /^(Etc\/)?(UTC|UCT|Universal|Zulu)$/;
 
 type Visit = {
   owner: number;
-  /** Whether there was no day when the first file was chosen. */
-  none: Promise<boolean>;
-  /** Unsettled while the time zone is on its way. */
-  zone: Promise<void> | undefined;
-  /** The user has left the screen, for the day or elsewhere: nothing opens by itself any more. */
-  over: boolean;
+  /** The one file whose day may open: none chosen yet, its key in the list, or `null` once nothing opens any more. */
+  one: number | null | undefined;
+  /** Whether there was no day before the first file went out; unknown while that couldn't be asked. */
+  none?: boolean;
+  /** The server has answered the time zone. */
+  zoned?: boolean;
 };
 let visit: Visit | undefined;
 
 export const forgetVisit = () => void (visit = undefined);
 
-const noDays = (queryClient: QueryClient) =>
-  queryClient.fetchInfiniteQuery({ ...daysQuery, staleTime: 0 }).then(
-    ({ pages }) => !pages[0]!.items.length,
-    () => false,
-  );
+const of = (owner: number) => (visit?.owner === owner ? visit : (visit = { owner, one: undefined }));
+
+/** `keys`: the files of one choice that will be sent. A day opens only if the visit's one choice had one file. */
+export function chosen(owner: number, keys: number[]) {
+  const mine = of(owner);
+  if (keys.length) mine.one = mine.one === undefined && keys.length === 1 ? keys[0]! : null;
+}
+
+/** Another file is being chosen, or the user has left the screen: nothing opens by itself any more. */
+export function end() {
+  if (visit && visit.one !== undefined) visit.one = null;
+}
+
+async function askDays(mine: Visit, queryClient: QueryClient) {
+  const { pages } = await queryClient.fetchInfiniteQuery({ ...daysQuery, staleTime: 0 });
+  mine.none ??= !pages[0]!.items.length;
+}
 
 /** A file has no time zone: on UTC, its day would show UTC times. The server keeps saved settings as they are. */
-async function sendZone(zone: string, queryClient: QueryClient) {
+async function sendZone(mine: Visit, queryClient: QueryClient) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (queryClient.getQueryData(meQuery.queryKey)?.time_zone !== "UTC" || !zone || UTC.test(zone)) return;
   const response = await fetch("/api/profile-timezone/", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
     body: JSON.stringify({ timezone: zone }),
   });
-  if (!((await response.json()) as { updated?: boolean }).updated) return;
+  if (response.status >= 500) return;
+  const { updated } = (await response.json()) as { updated?: boolean };
+  mine.zoned = true;
+  if (!updated) return;
   for (const queryKey of [meQuery.queryKey, daysQuery.queryKey]) void queryClient.invalidateQueries({ queryKey });
 }
 
-/** Call before files are sent. If something has to happen first, the promise of it; it never fails. */
-export function beforeSending(me: Me, queryClient: QueryClient): Promise<void> | undefined {
-  if (visit?.owner !== me.id) {
-    const first: Visit = (visit = { owner: me.id, none: noDays(queryClient), zone: undefined, over: false });
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (me.time_zone === "UTC" && zone && !UTC.test(zone)) {
-      const late = new Promise<void>((resolve) => window.setTimeout(resolve, ZONE_WAIT_MS));
-      first.zone = Promise.race([sendZone(zone, queryClient).catch(() => {}), late]).then(() => void (first.zone = undefined));
-    }
-  }
-  return visit.zone;
+/** Before each attempt to send a file: what wasn't answered yet is asked again. Never fails. */
+export async function beforeSending(owner: number, queryClient: QueryClient) {
+  const mine = of(owner);
+  const open = [
+    ...(mine.none === undefined ? [askDays(mine, queryClient)] : []),
+    ...(mine.zoned ? [] : [sendZone(mine, queryClient)]),
+  ];
+  let timer: number | undefined;
+  const late = new Promise((resolve) => (timer = window.setTimeout(resolve, WAIT_MS)));
+  await Promise.race([Promise.allSettled(open), late]);
+  window.clearTimeout(timer);
 }
 
-/** `dayId`: the day of the one file that was sent, once it is there. */
-export function useFirstDay(owner: number | undefined, dayId: number | undefined) {
+/** `done`: the day of each file of this visit that has just become one, by the file's key. */
+export function useFirstDay(owner: number | undefined, done: ReadonlyMap<number, number>) {
   const navigate = useNavigate();
 
   // Left before the day was there: coming back, the user finds the button
-  useEffect(
-    () => () => {
-      if (visit) visit.over = true;
-    },
-    [],
-  );
+  useEffect(() => end, []);
 
   useEffect(() => {
-    if (dayId === undefined) return;
-    let current = true;
     const open = () => {
-      const first = visit;
-      if (document.visibilityState !== "visible" || first?.owner !== owner) return;
-      void first?.none.then((none) => {
-        if (!current || !none || first.over) return;
-        void navigate(`/days/${dayId}`);
-      });
+      if (document.visibilityState !== "visible" || visit?.owner !== owner || !visit?.none) return;
+      const day = done.get(visit.one!);
+      if (day === undefined) return;
+      end();
+      void navigate(`/days/${day}`);
     };
     open();
     document.addEventListener("visibilitychange", open);
-    return () => {
-      current = false;
-      document.removeEventListener("visibilitychange", open);
-    };
-  }, [owner, dayId, navigate]);
+    return () => document.removeEventListener("visibilitychange", open);
+  }, [owner, done, navigate]);
 }

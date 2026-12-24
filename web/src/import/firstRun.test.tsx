@@ -23,12 +23,14 @@ let zoneAnswer: () => Response | Promise<Response>;
 /** Method and path of each request, but for the polling. */
 let log: string[] = [];
 let zonePosts: { body: unknown; token: string | null }[] = [];
+let offline = false;
 let client = createQueryClient();
 
 async function server(input: Request | string, init?: RequestInit) {
   const request = typeof input === "string" ? new Request(new URL(input, "http://localhost"), init) : input;
   const { pathname } = new URL(request.url);
   log.push(`${request.method} ${pathname}`);
+  if (offline) throw new TypeError("offline");
   if (pathname === "/api/profile-timezone/") {
     zonePosts.push({ body: await request.json(), token: request.headers.get("X-CSRFToken") });
     return zoneAnswer();
@@ -36,6 +38,10 @@ async function server(input: Request | string, init?: RequestInit) {
   if (pathname === "/api/v1/me") return Response.json({ ...me, time_zone: zone });
   if (pathname === "/api/v1/days") return Response.json({ items: days, count: days.length });
   if (pathname === "/api/v1/strava") return Response.json(strava({ connected: false, can_connect: false }));
+  if (pathname.startsWith("/api/v1/imports/") && request.method === "DELETE") {
+    files = files.filter((file) => !pathname.endsWith(`/${file.id}`));
+    return new Response(null, { status: 204 });
+  }
   if (pathname === "/api/v1/imports/files") {
     const name = ((await request.formData()).get("file") as File).name;
     const id = files.length + 1;
@@ -101,6 +107,7 @@ beforeEach(() => {
   zoneAnswer = () => Response.json({ updated: true });
   log = [];
   zonePosts = [];
+  offline = false;
   document.cookie = "csrftoken=first";
   client = createQueryClient();
   vi.stubGlobal("fetch", server);
@@ -158,6 +165,72 @@ test("left before the day was there: no jump, there or on coming back", async ()
   expect(at(router)).toBe("/import");
 });
 
+test("the file is added to a day that was there: no jump", async () => {
+  const router = await show();
+  await pick("day.gpx");
+  await sentFiles(1);
+  analysed();
+  files = files.map((row) => ({ ...row, state: "attached" }));
+  await poll();
+  expect(at(router)).toBe("/import");
+});
+
+test("a second file chosen later: no jump", async () => {
+  const router = await show();
+  await pick("a.gpx");
+  await pick("b.gpx");
+  await sentFiles(2);
+  analysed();
+  await poll();
+  expect(at(router)).toBe("/import");
+});
+
+test("a time zone the server couldn't take is sent again with the next file", async () => {
+  zone = "UTC";
+  browserIn("Europe/Zurich");
+  zoneAnswer = () => Response.json({}, { status: 503 });
+  await show();
+  await pick("a.gpx");
+  await sentFiles(1);
+  await pick("b.gpx");
+  await sentFiles(2);
+  expect(zonePosts).toHaveLength(2);
+});
+
+test("a failed file beside a day is removed: no jump", async () => {
+  const router = await show();
+  await pick("day.gpx", "broken.gpx");
+  await sentFiles(2);
+  analysed();
+  files = files.map((row) => (row.name === "broken.gpx" ? { ...row, state: "failed", reason: "no_track", day: null } : row));
+  await poll();
+  fireEvent.click(screen.getByRole("button", { name: /^Remove/ }));
+  await pass();
+  expect(screen.queryByText("broken.gpx")).toBeNull();
+  expect(at(router)).toBe("/import");
+});
+
+test("the picker is opened for another file: no jump", async () => {
+  const router = await show();
+  await pick("day.gpx");
+  await sentFiles(1);
+  fireEvent.click(screen.getByRole("button", { name: "Add more files" }));
+  analysed();
+  await poll();
+  expect(at(router)).toBe("/import");
+});
+
+test("a file refused at once, then a good one: its day opens", async () => {
+  const router = await show();
+  await pick("notes.txt");
+  fireEvent.click(screen.getByRole("button", { name: /Add more files|Choose/ }));
+  await pick("day.gpx");
+  await sentFiles(1);
+  analysed();
+  await poll();
+  expect(at(router)).toBe("/days/41");
+});
+
 test("a hidden page jumps only once it is seen", async () => {
   const router = await show();
   await pick("day.gpx");
@@ -189,6 +262,38 @@ test("on UTC: the browser's zone is stored before the first file, and once", asy
   await pick("other.gpx");
   await sentFiles(2);
   expect(zonePosts).toHaveLength(1);
+});
+
+test("chosen offline and sent again: the zone goes along then", async () => {
+  zone = "UTC";
+  browserIn("Europe/Zurich");
+  await show();
+  offline = true;
+  await pick("day.gpx");
+  const again = await vi.waitFor(async () => {
+    await pass(1000);
+    return screen.getByRole("button", { name: /^Try again/ });
+  });
+  expect(zonePosts).toEqual([]);
+  offline = false;
+  fireEvent.click(again);
+  await sentFiles(1);
+  expect(zonePosts).toEqual([{ body: { timezone: "Europe/Zurich" }, token: "first" }]);
+  expect(log.lastIndexOf("POST /api/profile-timezone/")).toBeLessThan(log.lastIndexOf("POST /api/v1/imports/files"));
+});
+
+test("while the zone is on its way the file is listed, and a reload warns", async () => {
+  zone = "UTC";
+  browserIn("Europe/Zurich");
+  zoneAnswer = () => new Promise<Response>(() => {});
+  await show();
+  await pick("day.gpx");
+  expect(screen.getByText("day.gpx")).toBeDefined();
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  await pass(3000);
+  await sentFiles(1);
 });
 
 test.each([
