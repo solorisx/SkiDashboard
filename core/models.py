@@ -1,5 +1,6 @@
 from django.contrib.gis.db import models
 from django.contrib.auth.models import User
+from django.db import transaction
 import logging
 
 logger = logging.getLogger(__name__)
@@ -117,5 +118,7 @@ class UserProfile(models.Model):
             )
             from activities.tasks import recalculate_completeness_task, reassign_badges_task
 
-            recalculate_completeness_task.delay(self.user.id)
-            reassign_badges_task.delay(self.user.id)
+            # After the commit, so that a worker reads the new setting; robust, so an unreachable broker doesn't fail
+            user_id = self.user_id
+            transaction.on_commit(lambda: recalculate_completeness_task.delay(user_id), robust=True)
+            transaction.on_commit(lambda: reassign_badges_task.delay(user_id), robust=True)
