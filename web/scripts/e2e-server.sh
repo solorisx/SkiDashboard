@@ -12,20 +12,7 @@ rm -rf web/e2e-results/screens web/e2e-results/before web/e2e-results/report.jso
 python3 manage.py migrate --noinput -v0
 python3 manage.py createcachetable
 python3 manage.py shell -c "from django.core.cache import cache; cache.clear()"  # sign-in limits don't expire when each run's clock starts over
-demo=$(python3 manage.py seed_demo_account | tail -1)
-# A second account for the test that changes the theme, so that no test beside it sees that. Light again on every run
-theme=$(python3 manage.py shell -c "
-from allauth.account.models import EmailAddress
-from django.contrib.auth.models import User
-from core.models import UserProfile
-email = 'theme@slopelog.invalid'
-user = User.objects.filter(email=email).first() or User.objects.create_user('theme', email)
-user.password = User.objects.get(pk=$demo).password
-user.save()
-EmailAddress.objects.update_or_create(user=user, email=email, defaults={'verified': True, 'primary': True})
-UserProfile.objects.update_or_create(user=user, defaults={'profile_confirmed': True, 'dark_mode': False})
-print(user.pk)" | tail -1)
-NEW_CLIENT_USER_IDS="$demo,$theme"
+NEW_CLIENT_USER_IDS=$(python3 manage.py seed_demo_account | tail -1)
 export NEW_CLIENT_USER_IDS NEW_CLIENT_ENABLED=true MAP_TILE_URL='http://tiles.invalid/{z}/{x}/{y}.png'
 python3 manage.py collectstatic --noinput -v0
 export NO_FAKE_STAT=1 TZ=UTC
