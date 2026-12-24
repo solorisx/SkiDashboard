@@ -12,6 +12,7 @@ import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
 import { AreaMap } from "./AreaMap";
+import { MapFoot, useOsm } from "./MapProblem";
 import { groupOf, joinLines, keyOf, LIFT_GROUPS, type Line, middle } from "./pistes";
 import { SeasonSwitch } from "./SeasonSwitch";
 
@@ -332,6 +333,7 @@ function AreaView({ id }: { id: number }) {
   const current = useQuery(meQuery).data?.current_season;
   const map = useQuery(areaMapQuery(id));
   const all = useQuery(allRiddenQuery(id));
+  useOsm();
   const limited = all.data === null;
   const thisSeason = asked || limited;
   const season = useQuery({ ...seasonRiddenQuery(id, current ?? ""), enabled: thisSeason && current !== undefined });
@@ -422,7 +424,10 @@ function AreaView({ id }: { id: number }) {
           lines.length ? (
             <>
               <Figures lines={lines} scheme={scheme} thisSeason={shownSeason} />
-              <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />
+              {/* The filter stays at the top only as far as the list goes, and never over the foot of the page */}
+              <div>
+                <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />
+              </div>
             </>
           ) : (
             <p className="pt-4">{t("areas.nothingMapped")}</p>
@@ -432,7 +437,8 @@ function AreaView({ id }: { id: number }) {
         ) : (
           <Loading />
         )}
-        <p className="mt-8 border-t border-border pt-4 text-sm text-text-muted">{t("day.osm")}</p>
+        {/* Not while loading: the list would push it down */}
+        <MapFoot problem={(!!lines || chosen.isError) && { at: middle(map.data.boundary) }} />
       </div>
     </main>
   );

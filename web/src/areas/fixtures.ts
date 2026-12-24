@@ -1,9 +1,15 @@
 import type { AreaMap, Ridden } from "../api/areas";
 
 type Lift = [id: number, name: string | null, type: string];
-type Way = [id: number, piste: number, name: string | null, difficulty: string | null, change?: { ref?: string; counted?: boolean }];
+type Way = [id: number, piste: number, name: string | null, difficulty: string | null, change?: { ref?: string; counted?: boolean; osm_way?: number | null }];
 
-const line = { type: "LineString" as const, coordinates: [] };
+const line = (lon: number, lat: number, length = 0.01) => ({
+  type: "LineString" as const,
+  coordinates: [
+    [lon, lat],
+    [lon, lat + length],
+  ],
+});
 
 /** A map document with its boundary in Europe unless `at` says otherwise. */
 export const areaMap = (lifts: Lift[], ways: Way[], [lon, lat] = [8, 47]): AreaMap => ({
@@ -13,15 +19,27 @@ export const areaMap = (lifts: Lift[], ways: Way[], [lon, lat] = [8, 47]): AreaM
   boundary: { type: "MultiPolygon", coordinates: [[[[lon!, lat!], [lon! + 0.2, lat!], [lon! + 0.2, lat! + 0.1], [lon!, lat!]]]] },
   lifts: {
     type: "FeatureCollection",
-    features: lifts.map(([id, name, type]) => ({ type: "Feature", id, geometry: line, properties: { name, type } })),
+    features: lifts.map(([id, name, type]) => ({
+      type: "Feature",
+      id,
+      geometry: line(lon!, lat!),
+      properties: { name, type, osm_way: 1000 + id },
+    })),
   },
   pistes: {
     type: "FeatureCollection",
     features: ways.map(([id, piste, name, difficulty, change = {}]) => ({
       type: "Feature",
       id,
-      geometry: line,
-      properties: { name, ref: change.ref ?? null, difficulty, counted: change.counted ?? true, piste },
+      geometry: line(lon!, lat!),
+      properties: {
+        name,
+        ref: change.ref ?? null,
+        difficulty,
+        counted: change.counted ?? true,
+        piste,
+        osm_way: change.osm_way === undefined ? 1000 + id : change.osm_way,
+      },
     })),
   },
 });

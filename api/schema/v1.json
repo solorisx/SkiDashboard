@@ -1034,6 +1034,17 @@
             ],
             "title": "Name"
           },
+          "osm_way": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Way"
+          },
           "type": {
             "title": "Type",
             "type": "string"
@@ -1041,7 +1052,8 @@
         },
         "required": [
           "name",
-          "type"
+          "type",
+          "osm_way"
         ],
         "title": "LiftProperties",
         "type": "object"
@@ -1833,6 +1845,17 @@
             ],
             "title": "Name"
           },
+          "osm_way": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Way"
+          },
           "piste": {
             "title": "Piste",
             "type": "integer"
@@ -1854,7 +1877,8 @@
           "ref",
           "difficulty",
           "counted",
-          "piste"
+          "piste",
+          "osm_way"
         ],
         "title": "PisteProperties",
         "type": "object"

@@ -297,4 +297,12 @@ export const en = {
   "next.noneNearlyOther": "No other area started yet.",
   "next.chosen": "{area}, {count} left to ride",
   "day.osm": "Lifts and pistes: © OpenStreetMap contributors",
+  "osm.wrong": "Wrong on the map?",
+  "osm.missing": "Something missing on the map?",
+  "osm.why": "Names and lines come from OpenStreetMap, which anyone can improve. Changes arrive here with a later map update.",
+  "osm.see": "See it on OpenStreetMap",
+  "osm.note": "Leave a note there",
+  "osm.retry": "Show the links",
+  "osm.newTab": "(openstreetmap.org, opens in a new tab)",
+  "osm.longest": "Shows the longest of its {count} parts.",
 } as const;
