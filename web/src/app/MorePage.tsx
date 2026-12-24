@@ -7,7 +7,6 @@ import { Heading, link, Page } from "./ui";
 // Screens the client doesn't have yet. A line goes when its screen is built
 const CURRENT_APP = [
   { href: "/trips/", label: t("more.trips") },
-  { href: "/activities/upload/", label: t("more.import") },
   { href: "/home/", label: t("more.home") },
 ];
 
@@ -32,7 +31,14 @@ export function MorePage() {
       <Heading title={t("nav.more")} className="pb-3 text-2xl font-bold">
         {t("nav.more")}
       </Heading>
-      <h2 className="pt-3 font-semibold text-text-secondary">{t("more.currentApp")}</h2>
+      <ul className="rounded-xl border border-border bg-bg-card">
+        <li>
+          <Link className={row} to="/import">
+            {t("more.import")}
+          </Link>
+        </li>
+      </ul>
+      <h2 className="pt-6 font-semibold text-text-secondary">{t("more.currentApp")}</h2>
       <p className="pb-2 text-sm text-text-muted">{t("more.currentAppText")}</p>
       <ul className="rounded-xl border border-border bg-bg-card">
         {CURRENT_APP.map(({ href, label }) => (
@@ -52,7 +58,8 @@ export function MorePage() {
           </li>
         ))}
         <li>
-          <a className={row} href="/accounts/logout/">
+          {/* What this tab has kept of the user goes with them */}
+          <a className={row} href="/accounts/logout/" onClick={() => sessionStorage.clear()}>
             {t("more.signOut")}
           </a>
         </li>

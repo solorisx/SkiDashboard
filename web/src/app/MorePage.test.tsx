@@ -14,8 +14,8 @@ test("leads to the screens of the current app, and to signing out", () => {
     </MemoryRouter>,
   );
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    [t("more.import"), "/import"],
     [t("more.trips"), "/trips/"],
-    [t("more.import"), "/activities/upload/"],
     [t("more.home"), "/home/"],
     [t("more.settings"), "/settings"],
     [t("feedback.title"), "/feedback"],
