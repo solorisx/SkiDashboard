@@ -683,6 +683,35 @@
         "title": "Flags",
         "type": "object"
       },
+      "History": {
+        "properties": {
+          "resume_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume At"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "waiting"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "History",
+        "type": "object"
+      },
       "ImportDay": {
         "properties": {
           "area": {
@@ -2085,6 +2114,29 @@
         "title": "SentOut",
         "type": "object"
       },
+      "Skipped": {
+        "properties": {
+          "already_imported": {
+            "title": "Already Imported",
+            "type": "integer"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "not_ski": {
+            "title": "Not Ski",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "not_ski",
+          "deleted",
+          "already_imported"
+        ],
+        "title": "Skipped",
+        "type": "object"
+      },
       "StartPoint": {
         "properties": {
           "lat": {
@@ -2101,6 +2153,135 @@
           "lon"
         ],
         "title": "StartPoint",
+        "type": "object"
+      },
+      "StravaOut": {
+        "properties": {
+          "can_connect": {
+            "title": "Can Connect",
+            "type": "boolean"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "first_import_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Import Days"
+          },
+          "history": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/History"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_synced": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SyncState"
+          }
+        },
+        "required": [
+          "connected",
+          "can_connect",
+          "first_import_days",
+          "last_synced",
+          "sync",
+          "history"
+        ],
+        "title": "StravaOut",
+        "type": "object"
+      },
+      "SyncState": {
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_connected",
+                  "reconnect",
+                  "strava_error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "resume_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume At"
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/Skipped"
+          },
+          "state": {
+            "enum": [
+              "idle",
+              "queued",
+              "listing",
+              "importing",
+              "waiting",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "total",
+          "ok",
+          "failed",
+          "skipped",
+          "reason",
+          "resume_at"
+        ],
+        "title": "SyncState",
         "type": "object"
       },
       "TicketDayOut": {
@@ -4673,6 +4854,199 @@
           }
         ],
         "summary": "Put Pass"
+      }
+    },
+    "/api/v1/strava": {
+      "get": {
+        "description": "Whether Strava is linked, and the current or last sync.",
+        "operationId": "strava",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StravaOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Strava"
+      }
+    },
+    "/api/v1/strava/sync": {
+      "post": {
+        "description": "Queue a sync of new activities. 409 ``not_connected``; 429 shares its limit with the current pages.",
+        "operationId": "sync_strava_now",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Sync Strava Now"
       }
     },
     "/api/v1/ticket-days": {
