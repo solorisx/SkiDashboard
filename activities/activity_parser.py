@@ -1131,6 +1131,10 @@ class ActivityParser:
             end_ends = end_stations + self._far_ends_near(graph, end)
             station_path = self.dijkstra(start_ends, end_ends, graph) if start_ends and end_ends else []
 
+        # The shortest path takes no account of how near it starts and ends
+        if station_path and start_stations and end_stations and min(station_path[0].pk, station_path[-1].pk) < 0:
+            station_path = self._prefer_stored_stations(graph, station_path, start, end, start_stations, end_stations)
+
         logger.debug(f"Station path: {station_path}")
 
         for station in station_path:
@@ -1176,6 +1180,34 @@ class ActivityParser:
         logger.debug(f"Aerialway path: {aerialway_path}")
         self.profiler.end_operation("get_aerialways")
         return aerialway_path
+
+    def _prefer_stored_stations(
+        self,
+        graph: Dict[Station, List],
+        path: List[Station],
+        start: Point,
+        end: Point,
+        start_stations: List[Station],
+        end_stations: List[Station],
+    ) -> List[Station]:
+        """
+        Instead of a ``path`` that begins or ends at a made-up far end, the path over stored stations only.
+
+        If that rides a lift and is about as near to the ride's two ends, or nearer: a lift with both stations known
+        beats a neighbour of which one end is only taken from its line.
+        """
+        stored = {
+            station: [edge for edge in edges if edge[1].pk > 0] for station, edges in graph.items() if station.pk > 0
+        }
+        other = self.dijkstra(start_stations, end_stations, stored)
+        rides = any(lift for a, b in zip(other, other[1:]) for _, neighbor, lift in stored[a] if neighbor == b)
+        if not rides:
+            return path
+
+        def away(stations):
+            return _metres_between(stations[0].node.geom, start) + _metres_between(stations[-1].node.geom, end)
+
+        return other if away(other) <= away(path) + EDGE_LIFT_METERS else path
 
     def _far_ends_near(self, graph: Dict[Station, List], point: Point) -> List[Station]:
         """The stations made up by ``_far_ends`` in a graph that are near ``point``, nearest first."""
