@@ -27,6 +27,12 @@ wkbfab = osmium.geom.WKBFactory()
 # Items a handler holds before it writes them, so memory does not grow with the file
 OSM_IMPORT_BATCH = 1000
 
+# A piste drawn on one of these shares its line with the road, whose name is not the piste's. Tracks and paths are
+# left out, and so are service roads: their name is mostly the piste's own
+STREET_HIGHWAYS = {
+    f"{kind}{suffix}" for kind in ("motorway", "trunk", "primary", "secondary", "tertiary") for suffix in ("", "_link")
+} | {"unclassified", "residential", "living_street", "pedestrian", "road"}
+
 # Lifts and pistes are confirmed only if the file holds at least this share of each that is not gone
 MIN_SHARE = 0.8
 
@@ -328,15 +334,26 @@ def _lift_defaults(osm_id, tags):
     }
 
 
+def _first_tag(tags, *keys):
+    """The first of these tags that says something, cut to the length of the column; None if none does."""
+    return next((tags[key].strip()[0:255] for key in keys if tags.get(key, "").strip()), None)
+
+
 def _piste_defaults(tags):
+    # The piste: tags are used exactly where the piste differs from the road or path it is drawn on
+    name_keys = ("piste:name",) if tags.get("highway") in STREET_HIGHWAYS else ("piste:name", "name")
+    name = _first_tag(tags, *name_keys)
+    ref = _first_tag(tags, "piste:ref", "ref")
+    if ref is None and name and re.fullmatch(r"\s*[0-9]+ ?[a-zA-Z]?\s*", name):
+        ref = name  # the name stays too, for pages that show only that
     return {
         "lit": tags.get("lit") == "yes",
-        "name": tags["name"][0:255] if "name" in tags else tags.get("piste:name"),
+        "name": name,
         "oneway": tags.get("oneway") == "yes",
         "piste_difficulty": tags.get("piste:difficulty"),
         "piste_grooming": tags.get("piste:grooming"),
         "piste_type": tags.get("piste:type"),
-        "ref": tags["ref"] if "ref" in tags else tags.get("piste:ref"),
+        "ref": ref,
     }
 
 

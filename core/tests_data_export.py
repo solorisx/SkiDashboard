@@ -81,6 +81,10 @@ def make_full_activity(user, world, number, when=WHEN, name="Ski day", trip=None
     RideCorrection.objects.create(
         activity=activity, kind="lift_delete", ride_id=number, before={"lap_index": number}, activity_version=1
     )
+    for kind in ("piste_add", "piste_edit"):
+        RideCorrection.objects.create(
+            activity=activity, kind=kind, ride_id=number, after={"lap_index": number}, activity_version=1
+        )
     return activity
 
 
@@ -284,7 +288,14 @@ class ExportContentTests(TestCase):
 
     def test_only_own_rows(self):
         data = self.data()
-        self.assertEqual([c["before"] for c in data["activities"][0]["corrections"]], [{"lap_index": 1}])
+        self.assertEqual(
+            [(c["kind"], c["before"], c["after"]) for c in data["activities"][0]["corrections"]],
+            [
+                ("lift_delete", {"lap_index": 1}, None),
+                ("piste_add", None, {"lap_index": 1}),
+                ("piste_edit", None, {"lap_index": 1}),
+            ],
+        )
         for section in ("activities", "trips", "ticket_prices", "ignored_sources", "uploads"):
             with self.subTest(section=section):
                 self.assertEqual(len(data[section]), 1)
