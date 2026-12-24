@@ -1387,6 +1387,9 @@ class ActivityParser:
             index, direction = turning_points[-1]
             if direction == "peak" and altitude[index] - altitude[-1] >= prominence:
                 turning_points.append((len(altitude) - 1, "valley"))
+        # A recording of one single descent has neither peak nor valley
+        elif altitude is not None and len(altitude) and altitude[0] - altitude[-1] >= prominence:
+            turning_points = [(0, "peak"), (len(altitude) - 1, "valley")]
 
         stretches = self._lift_stretches(activity_streams, [index for index, _ in turning_points])
         speed_stream = activity_streams.get("velocity_smooth")
