@@ -1,6 +1,7 @@
 """Gate, registration rules and per-user scope for every /api/v1/ operation."""
 
 import inspect
+import re
 from functools import cache, wraps
 
 from django.apps import apps
@@ -55,6 +56,11 @@ def accepts_gzip(request):
     """Whether to send a stored body compressed, as Django's GZipMiddleware decides. It only picks the encoding,
     never the data."""
     return bool(re_accepts_gzip.search(request.headers.get("accept-encoding", "")))
+
+
+def user_agent(request):
+    """The browser's name of itself, for a mail to the owner: printable ASCII, at most 300 characters."""
+    return re.sub(r"[^ -~]", "", request.headers.get("user-agent", ""))[:300]
 
 
 def _user_chains(model, seen=frozenset()):
