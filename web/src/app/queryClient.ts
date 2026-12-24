@@ -1,9 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "../api/client";
+import { offline } from "../offline/state";
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 60_000,
@@ -14,4 +15,7 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+  // All but the loaded code
+  offline.back = () => void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== "screen" });
+  return client;
 }
