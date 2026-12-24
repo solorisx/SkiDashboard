@@ -68,25 +68,43 @@ def piste_rides_of(lap, piste_id):
     return [ride for ride in rides if whole.get(ride.piste_id, ride.piste_id) == wanted]
 
 
+def _old_page_zone(activity):
+    try:
+        return ZoneInfo(activity.timezone) if activity.timezone else dt_timezone.utc
+    except (ZoneInfoNotFoundError, ValueError):
+        return dt_timezone.utc
+
+
 def _on_start_date(activity, time_of_day):
     """The old page's rule, which accepts any time: on the day's local date, without a timezone as UTC."""
-    try:
-        zone = ZoneInfo(activity.timezone) if activity.timezone else dt_timezone.utc
-    except (ZoneInfoNotFoundError, ValueError):
-        zone = dt_timezone.utc
+    zone = _old_page_zone(activity)
     date = activity.start_time.astimezone(zone).date()
     return datetime.combine(date, time_of_day, zone).astimezone(dt_timezone.utc)
+
+
+def _unchanged(activity, ride, time_of_day, seen):
+    """Whether ``time_of_day``, given without seconds, is the minute the ride already has.
+
+    The old page shows and sends the minute only. Setting it again would cut the seconds, and a ride taken at the end
+    of a run would then be before that end.
+    """
+    zone = activity_timezone(activity) if seen is not None else _old_page_zone(activity)
+    shown = ride.timestamp.astimezone(zone)
+    return not time_of_day.second and (shown.hour, shown.minute) == (time_of_day.hour, time_of_day.minute)
 
 
 def _within_run(activity, lap, time_of_day):
     """The instant of a local time of day, on the date that puts it within the run, or ``OutsideRun``.
 
-    A run lasts from the end of the run before, or the start of the day, to its own end.
+    A run lasts from the end of the run before, or the start of the day, to its own end, the last one to the end of
+    the recording: a lift can be taken after it.
     """
     zone = activity_timezone(activity)
     before = Lap.objects.filter(activity=activity, lap_index__lt=lap.lap_index).order_by("-lap_index").first()
     first = lap_end(before) if before else activity.start_time
     first, last = first.replace(second=0, microsecond=0), lap_end(lap)
+    if not Lap.objects.filter(activity=activity, lap_index__gt=lap.lap_index).exists():
+        last = max(last, activity.start_time + activity.total_elapsed_time)
     date = first.astimezone(zone).date()
     while date <= last.astimezone(zone).date():
         moment = datetime.combine(date, time_of_day, zone).astimezone(dt_timezone.utc)
@@ -195,7 +213,7 @@ def edit_lift_ride(
             ride.aerialway = aerialway
         if target:
             ride.lap = target
-        if time_of_day is not None:
+        if time_of_day is not None and not _unchanged(activity, ride, time_of_day, seen):
             ride.timestamp = _instant(activity, ride.lap, time_of_day, seen)
         if uphill is not None:
             ride.uphill = uphill
