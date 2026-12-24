@@ -1,17 +1,20 @@
 """The days API over HTTP, on parsed synthetic ski days."""
 
+import io
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, MultiPolygon
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from activities.activity_parser import process_track
-from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide
+from activities.models import Activity, ActivityBadge, Badge, IgnoredSource, Lap, LiftRide, PisteRide
+from activities.ride_edits import Busy
 from activities.tests.regression import resort, tracks
 from core.models import UserProfile
 from core.premium import get_current_season_label, grant_premium
@@ -580,3 +583,75 @@ class LineDays(DaysTestCase):
             self.day_on(lift, piste)
         self.assertEqual(self.get("/days", piste_id=piste.pk)["count"], 50)
         self.assertEqual([self.queries(url) for url in urls], one)
+
+
+class DeleteADay(DaysTestCase):
+    def setUp(self):
+        super().setUp()
+        task = mock.patch("activities.tasks.recalculate_completeness_task")
+        self.task = task.start()
+        self.addCleanup(task.stop)
+        self.activity = make_activity(self.user, strava_id=42)
+
+    def delete(self, pk, client=None):
+        return (client or self.client).delete(f"/api/v1/days/{pk}")
+
+    def left(self):
+        return (Activity.objects.count(), IgnoredSource.objects.count())
+
+    def test_deletes_the_day_and_notes_its_strava_id(self):
+        self.assertEqual(self.delete(self.activity.pk).status_code, 204)
+
+        self.assertEqual(Activity.objects.count(), 0)
+        self.assertEqual(list(IgnoredSource.objects.values_list("user", "external_id")), [(self.user.pk, "42")])
+        self.task.delay.assert_called_once_with(user_id=self.user.pk, skiarea_id=self.activity.ski_area_id)
+        self.assertEqual(self.delete(self.activity.pk).status_code, 404)
+
+    def test_a_busy_day_is_409_with_a_code(self):
+        with mock.patch("api.days.delete_day", side_effect=Busy):
+            response = self.delete(self.activity.pk)
+
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "day_busy"))
+
+    def test_the_picture_of_a_day_with_an_emoji_in_its_name_is_a_download(self):
+        Activity.objects.filter(pk=self.activity.pk).update(name="Powder \U0001f3bf\nday")
+
+        with mock.patch(
+            "activities.utils.image_generator.generate_activity_share_image_bytes", return_value=io.BytesIO(b"png")
+        ):
+            response = self.client.get(f"/activities/{self.activity.pk}/share-image/")
+
+        self.assertTrue(
+            response["Content-Disposition"].startswith("attachment; filename*=utf-8''Powder_%F0%9F%8E%BF_day")
+        )
+
+    def test_another_users_or_a_missing_day_is_not_found_and_nothing_changes(self):
+        other = make_activity(User.objects.create_user("b"), strava_id=43)
+
+        for pk in (other.pk, other.pk + 1000):
+            self.assertEqual(self.delete(pk).status_code, 404)
+
+        self.assertEqual(self.left(), (2, 0))
+        self.task.delay.assert_not_called()
+
+    def test_a_day_outside_the_plan_can_be_deleted(self):
+        with override_settings(PREMIUM_ENABLED=True):
+            self.day(self.activity, 403)
+            self.assertEqual(self.delete(self.activity.pk).status_code, 204)
+
+    def test_needs_the_csrf_token_and_a_sign_in(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        self.assertEqual(self.delete(self.activity.pk, client).status_code, 403)
+        self.assertEqual(self.delete(self.activity.pk, Client()).status_code, 401)
+        self.assertEqual(self.left(), (1, 0))
+
+    def test_a_queue_that_is_down_is_still_204_and_logs_the_type_only(self):
+        self.task.delay.side_effect = ConnectionError("redis://secret@host")
+
+        with self.assertLogs("activities.delete_day", "ERROR") as logs:
+            self.assertEqual(self.delete(self.activity.pk).status_code, 204)
+
+        self.assertEqual(self.left(), (0, 1))
+        self.assertIn("ConnectionError", logs.output[0])
+        self.assertNotIn("secret", logs.output[0])

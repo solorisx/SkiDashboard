@@ -19,7 +19,12 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   names = new Set(PROGRAM);
-  vi.stubGlobal("caches", { keys: async () => [...names], delete: async (name: string) => names.delete(name) });
+  vi.stubGlobal("caches", {
+    has: async (name: string) => names.has(name),
+    open: async () => ({ keys: async () => [] }),
+    keys: async () => [...names],
+    delete: async (name: string) => names.delete(name),
+  });
   sessionStorage.setItem("import-unsent:1", "2");
   sessionStorage.setItem("import-unsent:11", "2");
 });
@@ -151,6 +156,16 @@ test("an answer to somebody who has signed out here names no owner, and never co
   expect(localStorage.getItem("slopelog-owner")).toBe("1");
 });
 
+test("shared files go with a sign-out or a deleted account, and wait through a session's end", async () => {
+  keep(1);
+  names.add("slopelog-share");
+  await wipe(BUT_NOTES);
+  await claim(1, false);
+  expect([...names]).toContain("slopelog-share");
+  await wipe();
+  expect([...names]).toEqual(PROGRAM);
+});
+
 const both = async () => [await wipe(), await claim(1, false)];
 
 test("never throws: no caches, caches that fail, no storage", async () => {
@@ -193,6 +208,10 @@ test("nothing is kept that isn't known here", () => {
       "localStorage.removeItem(`${MARK}-probe`);",
     ],
     "../app/theme.ts": ['if (localStorage.getItem(MARK)) return device()?.matches ? "dark" : "light";'],
+    // `import-unsent:*`, as send.ts
+    "../import/bulk.ts": ["if (count) sessionStorage.setItem(note, String(count + Number(sessionStorage.getItem(note))));"],
+    // `slopelog-read-again`, so it goes with the rest
+    "../days/DaysPage.tsx": ['return localStorage.getItem(READ_AGAIN) === "closed";', 'localStorage.setItem(READ_AGAIN, "closed");'],
     "../import/send.ts": [
       "if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));",
       "const count = Number(sessionStorage.getItem(`${LOST}:${user}`));",
@@ -216,6 +235,12 @@ test("nothing is kept that isn't known here", () => {
       "const saveAreas = (ids: number[]) => localStorage.setItem(AREAS, JSON.stringify(ids.slice(0, MOST_AREAS)));",
       "const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
     ],
+    // The cache `slopelog-share` (SHARED of wipe.ts): deleted by wipe(), and file by file here
+    "../import/shared.ts": [
+      "if (!(await caches.has(SHARED))) return [];",
+      "const cache = await caches.open(SHARED);",
+      "if (await caches.has(SHARED)) await (await caches.open(SHARED)).delete(key);",
+    ],
     // `slopelog-install`, so it goes with the rest
     "../install/prompt.ts": [
       "if (!marked() && !localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify({ first: new Date().toDateString(), shown: [] }));",
@@ -236,5 +261,6 @@ test("nothing is kept that isn't known here", () => {
   expect(sources["./store.ts"]).toContain('const AREAS = "slopelog-areas";');
   expect(sources["./store.ts"]).toContain('const CHANGED = "slopelog-changed";');
   expect(sources["./ahead.ts"]).toContain('const ASKED = "slopelog-persist";');
+  expect(sources["../days/DaysPage.tsx"]).toContain('const READ_AGAIN = "slopelog-read-again";');
   expect(sources["../install/prompt.ts"]).toContain('const KEY = "slopelog-install";');
 });

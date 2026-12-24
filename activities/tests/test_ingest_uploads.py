@@ -94,7 +94,7 @@ class UploadTestCase(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             return store_upload(user or self.user, filename, make_gpx() if data is None else data)
 
-    def age(self, upload, minutes=31):
+    def age(self, upload, minutes=uploads.PENDING_STALE_MINUTES + 1):
         created = upload.created_on - timedelta(minutes=minutes)
         UploadedFile.objects.filter(pk=upload.pk).update(created_on=created)
 
@@ -271,7 +271,7 @@ class StoreUploadTests(UploadTestCase):
 
     def test_recent_and_other_users_pending_rows_are_kept(self):
         recent = self.store().upload
-        self.age(recent, minutes=29)
+        self.age(recent, minutes=uploads.PENDING_STALE_MINUTES - 1)
         other = User.objects.create_user("b", "b@example.com")
         theirs = self.store(user=other).upload
         self.age(theirs)

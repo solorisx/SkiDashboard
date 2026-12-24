@@ -173,3 +173,13 @@ class ClientManifestTests(TestCase):
             self.assertEqual(new[key], old[key])
         css = (Path(settings.BASE_DIR) / "static" / "css" / "design-tokens.css").read_text()
         self.assertEqual(new["background_color"], re.search(r"--sl-bg-page:\s*(#[0-9a-f]{6})", css).group(1))
+
+    def test_other_apps_can_share_gpx_and_fit_files_with_it(self):
+        target = self.fetch()["share_target"]
+        self.assertEqual(
+            (target["action"], target["method"], target["enctype"]), ("/app/share", "POST", "multipart/form-data")
+        )
+        files = target["params"]["files"]
+        self.assertEqual([entry["name"] for entry in files], ["files"])
+        for kind in (".gpx", ".fit", "application/gpx+xml", "application/vnd.ant.fit", "application/octet-stream"):
+            self.assertIn(kind, files[0]["accept"])

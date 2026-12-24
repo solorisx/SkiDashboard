@@ -1,0 +1,26 @@
+{# Older days were read again. Closed once for both apps: the new one keeps the same key (web/src/days/DaysPage.tsx). #}
+{% load read_again %}
+{% days_read_again as told %}
+{% if told %}
+<div class="alert alert-info d-none align-items-center gap-3 mb-4" data-read-again>
+  <span class="me-auto">Your days were read again with a better map: some figures and badges of older days have changed.</span>
+  <button type="button" class="btn-close flex-shrink-0 p-0" style="width: 2.75rem; height: 2.75rem" aria-label="Close"></button>
+</div>
+<script>
+  (function (user) {
+    var note = document.currentScript.previousElementSibling;
+    try {
+      if (localStorage.getItem('slopelog-read-again') === 'closed') return note.remove();
+    } catch (error) {}
+    note.classList.replace('d-none', 'd-flex');
+    note.querySelector('button').onclick = function () {
+      note.remove();
+      try {
+        // Without an owner the next page would delete the key again (includes/device_owner.html)
+        localStorage.setItem('slopelog-owner', user);
+        localStorage.setItem('slopelog-read-again', 'closed');
+      } catch (error) {}
+    };
+  })('{{ request.user.pk|stringformat:"d" }}');
+</script>
+{% endif %}
