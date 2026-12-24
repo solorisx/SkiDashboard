@@ -463,9 +463,9 @@ class PisteBesideTests(PisteCase):
 
     def test_only_where_the_two_are_side_by_side(self):
         # The run goes along O, then past the end of the next piste up, a little beside it
-        self.piste("Next", (0, 580), (0, 500))
+        self.piste("Next", (0, 560), (0, 500))
         self.piste("O", (0, 500), (0, 0))
-        self.assertEqual(self.ride((27, 545), (27, 505), (0, 495), (0, 0)), ["Next", "O"])
+        self.assertEqual(self.ride((28, 530), (28, 505), (0, 495), (0, 0)), ["Next", "O"])
 
     def test_a_bend_with_many_vertices_does_not_change_the_share(self):
         self.piste("Bend", (0, 1000), *[(0, 100 - i / 2) for i in range(200)], (0, 0))
