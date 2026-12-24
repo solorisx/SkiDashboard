@@ -1144,8 +1144,8 @@ class ActivityParser:
             station_path = self.dijkstra(start_ends, end_ends, graph) if start_ends and end_ends else []
 
         # The shortest path takes no account of how near it starts and ends
-        made_up = start_ends[len(start_stations) :] + end_ends[len(end_stations) :]
-        if station_path and start_stations and end_stations and {station_path[0], station_path[-1]} & set(made_up):
+        made_up = {station for station in graph if station.pk < 0}
+        if station_path and start_stations and end_stations and made_up & set(station_path):
             station_path = self._prefer_stored_stations(graph, station_path, start, end, start_stations, end_stations)
 
         logger.debug(f"Station path: {station_path}")
@@ -1204,17 +1204,26 @@ class ActivityParser:
         end_stations: List[Station],
     ) -> List[Station]:
         """
-        Instead of a ``path`` that begins or ends at a made-up far end, the path over stored stations only.
+        Instead of a ``path`` over a made-up far end, the path over stored stations only.
 
-        If that rides a lift and is about as near to the ride's two ends, or nearer: a lift with both stations known
-        beats a neighbour of which one end is only taken from its line.
+        If that rides as many lifts, is not much longer and is about as near to the ride's two ends, or nearer: a lift
+        with both stations known beats a neighbour of which one end is only taken from its line.
         """
         stored = {
             station: [edge for edge in edges if edge[1].pk > 0] for station, edges in graph.items() if station.pk > 0
         }
         other = self.dijkstra(start_stations, end_stations, stored)
-        rides = any(lift for a, b in zip(other, other[1:]) for _, neighbor, lift in stored[a] if neighbor == b)
-        if not rides:
+
+        def lifts_and_metres(stations):
+            lifts, metres = set(), 0.0
+            for a, b in zip(stations, stations[1:]):
+                edges = [(distance, lift) for distance, neighbor, lift in graph[a] if neighbor == b]
+                lifts.update(lift.id for _, lift in edges if lift)
+                metres += min(distance for distance, _ in edges)
+            return len(lifts), metres
+
+        (lifts, metres), (other_lifts, other_metres) = lifts_and_metres(path), lifts_and_metres(other)
+        if not other_lifts or other_lifts < lifts or other_metres > metres + self.config.DEFAULT_MAX_DISTANCE:
             return path
 
         def away(stations):
