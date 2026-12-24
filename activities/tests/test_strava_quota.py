@@ -373,7 +373,7 @@ class TaskBackstopTests(QuotaTestMixin, TestCase):
         self.api["sync"].side_effect = ValueError("boom")
         user = User.objects.create_user(username="skier", email="s@example.com", password="x")
         with mock.patch.object(sync_strava_activity_task, "retry") as retry, worker_request(sync_strava_activity_task):
-            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "ERROR"):
+            with self.assertRaises(ValueError), self.assertLogs("activities.tasks", "WARNING"):
                 sync_strava_activity_task.run(user.id, 2)
         retry.assert_not_called()
 

@@ -297,7 +297,14 @@ class StoredRowsTests(TestCase):
             pistes(),
             {
                 **expected_pistes,
-                PISTE: piste_row(geom=line(1, 2, 3), length=12.5, piste_difficulty="advanced", segments_generated=True),
+                PISTE: piste_row(
+                    geom=line(1, 2, 3),
+                    length=12.5,
+                    piste_difficulty="advanced",
+                    segments_generated=True,
+                    name="N" * 255,  # the way has lost its name and number
+                    ref="8",
+                ),
             },
         )
         outdated = Piste.objects.filter(geom_updated_on=None)
