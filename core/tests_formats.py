@@ -100,7 +100,7 @@ class NoLegacyFormatTests(SimpleTestCase):
         offenders = []
         for path in TEMPLATES.rglob("*.html"):
             relative = path.relative_to(TEMPLATES).as_posix()
-            if relative.startswith("admin/") or relative == "emails/activity_summary.html":
+            if relative.startswith("admin/"):
                 continue
             for number, line in enumerate(path.read_text().splitlines(), 1):
                 if legacy.search(line):
