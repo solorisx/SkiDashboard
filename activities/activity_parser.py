@@ -71,6 +71,8 @@ LIFT_GRAPH_FORMAT = 4
 # to them: then it is the same run, drawn again. A newer one, never in the map together with it, may be farther off
 REDRAWN_PISTE_METERS = 15
 NEWER_PISTE_METERS = 40
+# A shorter gone piste may be another run that near a newer one: only the nearer distance counts for it
+NEWER_PISTE_MIN_LENGTH = 150
 REDRAWN_PISTE_SHARE = 0.6
 
 # A run follows a piste way if its points near the way span more than this share of the way's length
@@ -456,6 +458,8 @@ class ActivityParser:
         self._absent_lifts: frozenset = frozenset()
         self._gone_limit: Optional[datetime] = None
         self._gone_pistes_expired_before: Optional[datetime] = None
+        # Other recordings of the day that lost a ride to the parsed one, see _drop_guessed_ride
+        self._changed_days: List[Activity] = []
 
     def _set_history(self, activity: Activity, activity_streams: Dict[str, Any]) -> None:
         """Leave out the lifts and pistes that did not exist on the activity's day."""
@@ -1636,6 +1640,7 @@ class ActivityParser:
     def _process_lift_rides(self, activity_instance: Activity, activity_streams) -> None:
         """Process and create lift ride instances for each lap, and for the way after the last one."""
         self.profiler.start_operation("process_lift_rides")
+        self._changed_days = []
         tied = []  # lifts that may equally have brought the skier to the first run
 
         for lap in activity_instance.laps.all():
@@ -1748,6 +1753,19 @@ class ActivityParser:
             return [], []
         if _metres_between(first_sample, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
             return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream)), []
+        return self._guess_first_lift(lifts)
+
+    def _guess_first_lift(
+        self, lifts: List[Tuple[float, Aerialway, Station, Station]]
+    ) -> Tuple[List[Tuple[Aerialway, bool]], List[Aerialway]]:
+        """
+        Which of the lifts from ``_lifts_ending_near`` was taken, if nothing of the ride is recorded.
+
+        As ``_lift_before_first_run`` returns it. Beginners' lifts are never guessed.
+        """
+        lifts = [entry for entry in lifts if entry[1].aerialway not in LiftFilterConfig.DEFAULT_EXCLUDED_LIFT_TYPES]
+        if not lifts:
+            return [], []
         nearest_distance, nearest, _, nearest_bottom = lifts[0]
         close = [entry for entry in lifts if entry[0] < nearest_distance + EDGE_LIFT_METERS]
         # Lifts that start at the same station count as one
@@ -1757,16 +1775,16 @@ class ActivityParser:
 
     def _take_lift_ridden_again(self, activity_instance: Activity, tied: List[Aerialway]) -> None:
         """
-        Of the tied lifts for the first run, take the nearest one that is ridden in a later lap of the recording.
+        Of the tied lifts for the first run, take the nearest one that is ridden again after it in the recording.
 
         It replaces what else was found for the start of the recording. Without one, nothing changes.
         """
-        later = LiftRide.objects.filter(lap__activity=activity_instance, lap__lap_index__gt=1)
+        lap = activity_instance.laps.order_by("lap_index").first()
+        later = LiftRide.objects.filter(lap__activity=activity_instance, timestamp__gte=lap.end_time)
         ridden = set(later.values_list("aerialway_id", flat=True))
         lift = next((lift for lift in tied if self.apply_exceptions(lift).pk in ridden), None)
         if lift is None:
             return
-        lap = activity_instance.laps.order_by("lap_index").first()
         LiftRide.objects.filter(lap=lap, timestamp=activity_instance.start_time).delete()
         self._create_lift_rides(lap, [(lift, True)], activity_instance.start_time)
 
@@ -1828,8 +1846,9 @@ class ActivityParser:
         """
         Count a ride once if a recording was stopped during or after it and another one of the day began on it.
 
-        The earlier recording holds it after its last run, the later one as the ride it starts on. Whichever of the two
-        is parsed second leaves it out, so the order of the imports and parsing one of them again do not matter.
+        The earlier recording holds it after its last run, the later one as the ride it starts on. It stays on the
+        earlier one, which recorded the way up if the later one only guessed it. Else whichever of the two is parsed
+        second leaves it out. So the order of the imports and parsing one of them again do not matter.
         """
         laps = list(activity_instance.laps.order_by("lap_index"))
         if not laps:
@@ -1872,12 +1891,44 @@ class ActivityParser:
                 lap = other.laps.order_by("lap_index").first()
                 held = lap and LiftRide.objects.filter(lap=lap, timestamp=other.start_time).order_by("id").first()
                 if held and self._is_same_ride(last_ride, held, last_point, other.first_point, lap.start_position):
-                    last_ride.delete()
-                    last_ride = None
+                    # Starting at its first run, the later one has nothing of the ride: it guessed it
+                    guessed = _metres_between(other.first_point, lap.start_position) <= self.config.DEFAULT_MAX_DISTANCE
+                    if not (guessed and self._drop_guessed_ride(other, held)):
+                        last_ride.delete()
+                        last_ride = None
+
+    def _drop_guessed_ride(self, other: Activity, ride: LiftRide) -> bool:
+        """
+        Delete the guessed first ride of another recording of the user, to be finished by _finish_changed_days.
+
+        False, with nothing changed, for a day that was corrected by hand or that something else is changing.
+        """
+        # Not waiting for the lock: two parses of the day's recordings could wait for each other
+        day = (
+            Activity.objects.select_for_update(skip_locked=True, no_key=True)
+            .filter(pk=other.pk, manually_modified=False)
+            .first()
+        )
+        if day is None or not LiftRide.objects.filter(pk=ride.pk).delete()[0]:
+            return False
+        self._changed_days.append(day)
+        return True
+
+    def _finish_changed_days(self, activity_instance: Activity) -> None:
+        """Bring the lift count and badges of the days that lost a ride up to date."""
+        for day in self._changed_days:
+            day.user = activity_instance.user
+            day.version += 1
+            day.set_num_lift_rides()
+            assign_badges(day)
+            schedule_badge_refresh(day.user_id, day.start_time, day.timezone, [day.ski_area_id])
+        self._changed_days = []
 
     @staticmethod
     def _ride_after_last_run(lap: Lap) -> Optional[LiftRide]:
         """The latest ride from the end of a recording's last lap on, if any."""
+        if lap.end_time is None:
+            return None
         return LiftRide.objects.filter(lap=lap, timestamp__gte=lap.end_time).order_by("-timestamp", "-id").first()
 
     def _is_same_ride(self, ride: LiftRide, held: LiftRide, stopped: Point, resumed: Point, run_start: Point) -> bool:
@@ -2213,9 +2264,12 @@ class ActivityParser:
             living = [p for p in pistes if p.pk not in gone and p.piste_type == piste.piste_type]
             if piste.pk not in gone or not living:
                 return False
-            widths = [NEWER_PISTE_METERS if history.is_newer(p, piste) else REDRAWN_PISTE_METERS for p in living]
-            near = shapely.union_all(shapely.buffer([line(p) for p in living], widths))
             old = line(piste)
+            long = old.length > NEWER_PISTE_MIN_LENGTH
+            widths = [
+                NEWER_PISTE_METERS if long and history.is_newer(p, piste) else REDRAWN_PISTE_METERS for p in living
+            ]
+            near = shapely.union_all(shapely.buffer([line(p) for p in living], widths))
             return old.intersection(near).length >= REDRAWN_PISTE_SHARE * old.length
 
         return [piste for piste in pistes if not redrawn(piste)]
@@ -2479,6 +2533,9 @@ class ActivityParser:
         ]
         activity_instance.processed_on = timezone.now()
         activity_instance.save()
+
+        # After this day's figures are stored, which badges of the others compare with
+        self._finish_changed_days(activity_instance)
 
         self._calculate_completeness(activity_instance)
 

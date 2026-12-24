@@ -7,16 +7,18 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import LineString
 from django.core.cache import cache
+from django.db import connections
+from django.test import TransactionTestCase
 
 from activities.activity_parser import ActivityParser, process_track
 from activities.ingest.track import Track
-from activities.models import Activity, Lap, LiftRide
+from activities.models import Activity, ActivityBadge, Lap, LiftRide
 from osm.models import Aerialway, Station
 
 from .regression.resort import build_resort, lonlat
 from .regression.tracks import DAYS, _samples, day, gap, lift, pause, run
 from .test_lift_fallbacks import START, FallbackTestCase, track
-from .test_lift_ranking import BOTTOM, TOP
+from .test_lift_ranking import BOTTOM, TOP, LiftRankingTestCase
 
 VALLEY, SUMMIT = (0, 0, 1500), (0, 1000, 1900)
 # A climb on foot away from every lift: without a turning point there is no run
@@ -158,6 +160,12 @@ class TieTests(EdgeTestCase):
 
         self.assertEqual(self.first_run(far, far, far), [])
 
+    def test_the_one_ridden_after_the_only_run(self):
+        laps = self.lift_rides(track(SUMMIT, VALLEY, self.EAST, SUMMIT))
+
+        self.assertEqual([[ride[0] for ride in rides] for rides in laps], [["east", "east"]])
+        self.assertEqual(laps[0][0], ("east", True, START))
+
     def test_the_ride_is_as_if_found_at_once(self):
         laps = self.lift_rides(track(SUMMIT, self.EAST, SUMMIT, VALLEY, AWAY))
 
@@ -246,6 +254,16 @@ class EarlierRecordingTests(EdgeTestCase):
 
         self.assertEqual(self.lifts(), [])
 
+    def test_a_neighbour_whose_last_run_has_no_end_is_left_alone(self):
+        for hours_before in (1, -1):
+            with self.subTest(hours_before=hours_before):
+                self.recording(hours_before)
+                Lap.objects.update(end_time=None)
+
+                self.assertEqual(self.lifts(), ["lift"])
+
+                Activity.objects.all().delete()
+
     def test_another_users_recording_does_not_count(self):
         self.recording(1, user=get_user_model().objects.create_user("other", "other@example.com"))
 
@@ -300,6 +318,155 @@ class AfterTheLastRunTests(EdgeTestCase):
         self.lift("down here", bottom=(0, -1000), top=(10, -10))
 
         self.assertEqual(self.day_of(VALLEY, SUMMIT, VALLEY, (0, -600, 1580)), [["lift"]])
+
+
+class TwoRecordings:
+    """A day recorded in two parts, parsed whole: the first stops after its last ride up, the second starts later."""
+
+    # The first one stops at the top, the second one begins there: it has no more than a guess of the ride up
+    EARLIER, LATER = (VALLEY, SUMMIT, VALLEY, SUMMIT), (SUMMIT, VALLEY, AWAY)
+
+    def recording(self, name, corners, hours=0):
+        recorded = track(*corners)
+        points = [replace(point, time=point.time + timedelta(hours=hours)) for point in recorded.points]
+        return replace(recorded, points=points, external_id=name)
+
+    def parts(self, earlier=EARLIER, later=LATER):
+        return self.recording("earlier", earlier), self.recording("later", later, hours=1)
+
+    def parse(self, recorded, activity=None, user=None):
+        with patch("activities.tasks.refresh_badges_task.delay"):
+            return process_track(user or self.user, recorded, activity=activity, notify=False, notify_admin=False)
+
+    def rides(self, activity):
+        """The names of the lifts, in the order they were ridden, and the stored lift count."""
+        activity.refresh_from_db()
+        rides = LiftRide.objects.filter(lap__activity=activity).order_by("timestamp", "id")
+        return [ride.aerialway.name for ride in rides], activity.num_lift_rides
+
+
+class RecordedRideTests(TwoRecordings, FallbackTestCase):
+    """A ride that one recording holds and the other only guessed stays on the one that recorded it."""
+
+    def setUp(self):
+        super().setUp()
+        self.lift("lift")
+
+    def both_orders(self, earlier, later):
+        """The activities of (earlier, later) once for each order of parsing them."""
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(first=("earlier", "later")[order[0]]):
+                Activity.objects.all().delete()
+                cache.clear()
+                recordings, parsed = self.parts(earlier, later), {}
+                for index in order:
+                    parsed[index] = self.parse(recordings[index])
+                yield order, recordings, (parsed[0], parsed[1])
+
+    def test_the_ride_stays_on_the_recording_of_the_way_up(self):
+        # A badge for the lift count, so that the day which loses its ride loses the badge too
+        with patch("activities.badges.LIFT_RIDE_TIERS", ((1, "LIFTS_5_DAY"),)):
+            for order, recordings, (earlier, later) in self.both_orders(self.EARLIER, self.LATER):
+                for again in (None, 0, 1, 0):
+                    if again is not None:
+                        self.parse(recordings[again], activity=(earlier, later)[again])
+                    self.assertEqual(self.rides(earlier), (["lift", "lift"], 2))
+                    self.assertEqual(self.rides(later), ([], 0))
+                    badges = ActivityBadge.objects.filter(badge__natural_key="LIFTS_5_DAY")
+                    self.assertEqual(list(badges.values_list("activity", flat=True)), [earlier.pk])
+
+    def test_the_other_rides_of_the_later_day_stay(self):
+        for order, recordings, (earlier, later) in self.both_orders(
+            self.EARLIER, (SUMMIT, VALLEY, SUMMIT, *self.LATER[1:])
+        ):
+            self.assertEqual(self.rides(earlier), (["lift", "lift"], 2))
+            self.assertEqual(self.rides(later), (["lift"], 1))
+
+    def test_a_day_that_lost_its_guess_has_a_new_version(self):
+        recordings = self.parts()
+        later = self.parse(recordings[1])
+        version = later.version
+
+        self.parse(recordings[0])
+
+        later.refresh_from_db()
+        self.assertEqual(later.version, version + 1)
+
+    def test_a_later_one_that_recorded_part_of_the_ride_is_left_out_if_parsed_second(self):
+        halfway = (0, 600, 1740)
+        earlier_corners, later_corners = (VALLEY, SUMMIT, VALLEY, halfway), (halfway, SUMMIT, VALLEY, AWAY)
+        for order, recordings, activities in self.both_orders(earlier_corners, later_corners):
+            counts = [self.rides(activity)[1] for activity in activities]
+            self.assertEqual(counts, [2, 0] if order[0] == 0 else [1, 1])
+
+    def test_a_later_day_corrected_by_hand_stays(self):
+        recordings = self.parts()
+        later = self.parse(recordings[1])
+        Activity.objects.filter(pk=later.pk).update(manually_modified=True)
+        later.refresh_from_db()
+
+        earlier = self.parse(recordings[0])
+
+        self.assertEqual((self.rides(earlier), self.rides(later)), ((["lift"], 1), (["lift"], 1)))
+        self.assertEqual(Activity.objects.get(pk=later.pk).version, later.version)
+
+    def test_another_users_day_is_not_touched(self):
+        other = get_user_model().objects.create_user("other", "other@example.com")
+        theirs = self.parse(self.parts()[1], user=other)
+
+        earlier = self.parse(self.parts()[0])
+
+        self.assertEqual((self.rides(earlier), self.rides(theirs)), ((["lift", "lift"], 2), (["lift"], 1)))
+
+
+class LockedDayTests(TwoRecordings, TransactionTestCase):
+    setUp = LiftRankingTestCase.setUp
+    lift, station, node = LiftRankingTestCase.lift, LiftRankingTestCase.station, LiftRankingTestCase.node
+
+    def test_a_day_that_something_else_is_changing_is_not_waited_for(self):
+        self.user = get_user_model().objects.create_user("skier", "skier@example.com")
+        self.lift("lift")
+        recordings = self.parts()
+        later = self.parse(recordings[1])
+        other = connections.create_connection("default")
+        self.addCleanup(other.close)
+        other.set_autocommit(False)
+        with other.cursor() as cursor:
+            cursor.execute("SELECT id FROM activities_activity WHERE id = %s FOR UPDATE", [later.pk])
+
+        try:
+            earlier = self.parse(recordings[0])
+        finally:
+            other.rollback()
+
+        # As if the guess had been parsed first
+        self.assertEqual((self.rides(earlier), self.rides(later)), ((["lift"], 1), (["lift"], 1)))
+
+
+class GuessedLiftTests(EdgeTestCase):
+    """Beginners' lifts where the day starts at the top."""
+
+    def test_a_beginners_lift_whose_end_is_nearer_is_not_taken(self):
+        self.lift("chair", top=(30, 1060))
+        for kind in ("magic_carpet", "rope_tow"):
+            with self.subTest(kind=kind):
+                beginners = self.lift(kind, bottom=(100, 900), top=(0, 1005), kind=kind)
+
+                self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [["chair"]])
+
+                Activity.objects.all().delete()
+                beginners.delete()
+
+    def test_nothing_but_beginners_lifts_gives_none(self):
+        self.lift("carpet", kind="magic_carpet")
+        self.lift("tow", bottom=(300, 0), top=(20, 1000), kind="rope_tow")
+
+        self.assertEqual(self.day_of(SUMMIT, VALLEY, AWAY), [[]])
+
+    def test_one_that_was_partly_recorded_is_taken(self):
+        self.lift("carpet", kind="magic_carpet")
+
+        self.assertEqual(self.day_of((0, 500, 1700), SUMMIT, VALLEY, AWAY), [["carpet"]])
 
 
 class ResortDayTests(EdgeTestCase):
