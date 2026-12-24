@@ -9,23 +9,28 @@ const TAIL_DAYS = 7;
 const WIDTH = 320;
 const HEIGHT = 72;
 
+/** Last season's days that count in its figures: all of them without a day this season, whose line is in full. */
+const counted = ({ line }: Season) => (line.now.length ? line.before_until : Infinity);
+
 /** The first and the last day the line shows, counted from the start of a season. */
-export function range({ today, line }: Season): [number, number] {
-  const all = [...line.now, ...line.before].map((entry) => entry.day);
-  const start = Math.min(...all) - LEAD_DAYS;
-  // Without a day this season, last season's line is shown in full
-  if (!line.now.length) return [start, Math.max(...all) + TAIL_DAYS];
-  const last = Math.max(...all.filter((day) => day <= today));
-  return [start, Math.min(today, last + TAIL_DAYS)];
+export function range(season: Season): [number, number] {
+  const { now, before, end } = season.line;
+  const days = [...now, ...before.filter((entry) => entry.day <= counted(season))].map((entry) => entry.day);
+  const start = Math.min(...[...now, ...before].map((entry) => entry.day)) - LEAD_DAYS;
+  const last = Math.max(...days);
+  return [start, now.length ? Math.min(end, last + TAIL_DAYS) : last + TAIL_DAYS];
 }
 
-/** The metres down, added up, as steps: [day, sum] from the first day shown to the last. */
-export function steps(days: Days, [start, end]: [number, number]): [number, number][] {
+/**
+ * The metres down, added up, as steps: [day, sum] from the first day shown to the last, of the days up to `until`.
+ * With a 29 February in one season that day can lie one past the end: it is drawn at the end.
+ */
+export function steps(days: Days, [start, end]: [number, number], until = end): [number, number][] {
   const points: [number, number][] = [[start, 0]];
   let sum = 0;
   for (const { day, descent } of days) {
-    if (day > end) break;
-    points.push([day, sum], [day, (sum += descent)]);
+    if (day > until) break;
+    points.push([Math.min(day, end), sum], [Math.min(day, end), (sum += descent)]);
   }
   points.push([end, sum]);
   return points;
@@ -37,7 +42,7 @@ export function SeasonLine({ season }: { season: Season }) {
   const bounds = range(season);
   const [start, end] = bounds;
   const now = season.line.now.length ? steps(season.line.now, bounds) : null;
-  const before = season.before ? steps(season.line.before, bounds) : null;
+  const before = season.before ? steps(season.line.before, bounds, counted(season)) : null;
   const top = Math.max(total(now), total(before), 1);
   const path = (points: [number, number][]) =>
     points

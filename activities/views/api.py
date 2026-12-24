@@ -113,9 +113,9 @@ def season_stats(request):
     )
 
 
-def _km(metres):
-    """Both sides of a comparison are rounded here, so that equal distances stay equal."""
-    return round((metres or 0) / 1000, 2)
+def _descent(metres):
+    """Without the noise of adding floats in another order, so that equal descents stay equal."""
+    return round(metres or 0, 3)
 
 
 def _km(metres):
@@ -140,7 +140,7 @@ def _totals(activities):
     )
     totals = {
         "total_distance_km": _km(sum(row.total_distance or 0 for row in rows)),
-        "total_descent": sum(row.total_descent or 0 for row in rows),
+        "total_descent": _descent(sum(row.total_descent or 0 for row in rows)),
         "total_num_lift_rides": sum(row.num_lift_rides or 0 for row in rows),
         "total_num_activities": len(rows),
         "total_ski_days": len({local_date(row) for row in rows}),
@@ -194,6 +194,7 @@ def home_stats(request):
         if total_stats[key] is None:
             total_stats[key] = 0
     total_stats["total_distance_km"] = _km(total_stats["total_distance_km"])
+    total_stats["total_descent"] = _descent(total_stats["total_descent"])
     total_stats["total_ski_days"] = count_ski_days(activities)
 
     # Prior season totals for YoY deltas
@@ -207,6 +208,7 @@ def home_stats(request):
         if prev_stats[key] is None:
             prev_stats[key] = 0
     prev_stats["total_distance_km"] = _km(prev_stats["total_distance_km"])
+    prev_stats["total_descent"] = _descent(prev_stats["total_descent"])
     prev_stats["total_ski_days"] = count_ski_days(prev_activities)
 
     # Weekly descent for line chart (current + prior season)

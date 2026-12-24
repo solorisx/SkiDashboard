@@ -2429,6 +2429,14 @@
             "title": "Before",
             "type": "array"
           },
+          "before_until": {
+            "title": "Before Until",
+            "type": "integer"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
           "now": {
             "items": {
               "$ref": "#/components/schemas/LineDay"
@@ -2439,7 +2447,9 @@
         },
         "required": [
           "now",
-          "before"
+          "before",
+          "end",
+          "before_until"
         ],
         "title": "SeasonLines",
         "type": "object"
@@ -2500,10 +2510,6 @@
             "title": "Season",
             "type": "string"
           },
-          "today": {
-            "title": "Today",
-            "type": "integer"
-          },
           "until": {
             "format": "date",
             "title": "Until",
@@ -2512,7 +2518,6 @@
         },
         "required": [
           "season",
-          "today",
           "until",
           "first_before",
           "now",
@@ -6755,7 +6760,7 @@
     },
     "/api/v1/season": {
       "get": {
-        "description": "The season that holds today in the user's time zone. The one before is shown in every plan.\n\n``until``: the last day of the season before that counts in ``before``. ``before``: None without a ski day in that\nseason. ``today`` and ``line``: days counted from the first day of their own season, 0 for that day.",
+        "description": "The season that holds today in the user's time zone. The one before is shown in every plan.\n\n``until``: the last day of the season before that counts in ``before``. ``before``: None without a ski day in that\nseason. ``line``: days counted from the first day of their own season, 0 for that day. ``end``: the day of this\nseason at which the line ends: today, or a later day of ``now``, which can be dated ahead of the person's zone.\n``before_until``: ``until`` counted that way, the last day of ``line.before`` that is in ``before``.",
         "operationId": "get_season",
         "parameters": [],
         "responses": {

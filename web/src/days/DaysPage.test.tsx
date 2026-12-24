@@ -1,4 +1,4 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
@@ -58,12 +58,11 @@ afterEach(cleanup);
 test("the season is asked for together with the list, and its card stands above it", async () => {
   const season = {
     season: "2025-2026",
-    today: 100,
     until: "2025-03-20",
     first_before: null,
     now: { days: 5, descent: 100, new: { lifts: 0, pistes: 0 } },
     before: null,
-    line: { now: [{ day: 90, descent: 100 }], before: [] },
+    line: { now: [{ day: 90, descent: 100 }], before: [], end: 100, before_until: 100 },
   };
   const asked: string[] = [];
   let release!: () => void;
@@ -82,6 +81,21 @@ test("the season is asked for together with the list, and its card stands above 
     t("season.title"),
     "Season 2025/2026",
   ]);
+});
+
+test("the season is read again with the days, and when the app is looked at again", async () => {
+  const fetch = show(list([row(1)]), list([row(1)]), list([row(1)]));
+  await rowOf("Area 1");
+  const asked = () => fetch.mock.calls.filter(([request]) => isSeason(request)).length;
+  expect(asked()).toBe(1);
+  // What an import, a correction and a new season start do
+  await act(() => client.invalidateQueries({ queryKey: ["days"] }));
+  expect(asked()).toBe(2);
+  // Another tab, or the current app: nothing here is invalidated, and the figures are not old yet
+  act(() => focusManager.setFocused(false));
+  act(() => focusManager.setFocused(true));
+  await vi.waitFor(() => expect(asked()).toBe(3));
+  focusManager.setFocused(undefined);
 });
 
 test("groups by season and links each day", async () => {

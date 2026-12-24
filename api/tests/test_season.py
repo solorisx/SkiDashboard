@@ -61,7 +61,8 @@ class Season(SeasonTestCase):
 
         data = self.season()
 
-        self.assertEqual((data["season"], data["today"]), ("2026-2027", 176))
+        self.assertEqual(data["season"], "2026-2027")
+        self.assertEqual((data["line"]["end"], data["line"]["before_until"]), (176, 176))
         self.assertEqual((data["until"], data["first_before"]), ("2025-12-24", "2025-12-20"))
         self.assertEqual(data["now"], {"days": 2, "descent": 3300.0, "new": {"lifts": 0, "pistes": 0}})
         self.assertEqual(data["before"], {"days": 2, "descent": 1500.0})
@@ -115,13 +116,42 @@ class Season(SeasonTestCase):
         self.assertEqual((data["season"], data["until"]), ("2027-2028", "2027-02-28"))
         self.assertEqual((data["now"]["days"], data["before"]["days"]), (1, 1))
 
+    def test_today_is_the_persons_date(self):
+        UserProfile.objects.filter(user=self.user).update(timezone="Pacific/Auckland")
+        self.today(on(2026, 6, 30, 13))  # already 1 July in Auckland
+
+        data = self.season()
+
+        self.assertEqual((data["season"], data["until"], data["line"]["end"]), ("2026-2027", "2025-07-01", 0))
+
+    def test_a_day_dated_ahead_of_the_persons_zone_is_in_the_line_too(self):
+        # 25 December where it was skied, still the 24th for the person
+        self.day(2026, 12, 24, 11, timezone="Pacific/Kiritimati")
+
+        data = self.season()
+
+        self.assertEqual((data["now"]["days"], data["line"]["end"]), (1, 177))
+        self.assertEqual(data["line"]["now"], [{"day": 177, "descent": 1000.0}])
+
+    def test_the_line_is_cut_on_the_day_the_figure_is(self):
+        # A 29 February in the running season: 1 March is day 244 now and day 243 a year before
+        self.today(on(2028, 3, 1))
+        self.day(2027, 3, 2)
+
+        data = self.season()
+
+        self.assertEqual((data["line"]["end"], data["line"]["before_until"]), (244, 243))
+        self.assertEqual((data["line"]["before"][0]["day"], data["before"]["days"]), (244, 0))
+
     def test_every_plan_sees_last_season_and_the_figures_are_the_dashboards(self):
         for when in ((2025, 12, 1), (2025, 12, 24), (2026, 1, 1), (2026, 12, 1), (2026, 12, 2)):
             self.day(*when)
 
-        free = self.season()
-        grant_premium(self.user, "admin")
-        self.assertEqual(self.season(), free)
+        with override_settings(PREMIUM_ENABLED=True):
+            free = self.season()
+            grant_premium(self.user, "admin")
+            self.assertEqual(self.season(), free)
+        self.assertEqual(free["before"]["days"], 2)
 
         context = self.client.get("/home/").context
         self.assertEqual(free["now"]["days"], context["total_stats"]["total_ski_days"])

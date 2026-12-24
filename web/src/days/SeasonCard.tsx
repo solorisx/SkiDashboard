@@ -33,13 +33,14 @@ function Figures({ season: { now, before } }: { season: Season }) {
     [t("season.descent"), formatNumber(now.descent), change(now.descent, before?.descent)],
     [t("season.new"), formatNumber(now.new.lifts + now.new.pistes), null],
   ] as const;
+  // Side by side where they fit, else below each other: a number is never broken, so large text takes more rows
   return (
-    <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-border pt-2">
+    <dl className="mt-3 flex flex-wrap gap-x-3 gap-y-2 border-t border-border pt-2">
       {figures.map(([label, value, difference]) => (
-        <div key={label} className="flex min-w-0 flex-col">
-          <dt className="order-last text-xs text-text-muted">{label}</dt>
+        <div key={label} className="flex flex-1 basis-18 flex-col">
+          <dt className="order-last text-xs wrap-normal text-text-muted">{label}</dt>
           <dd className="flex flex-wrap items-baseline gap-x-1.5">
-            <strong className="text-xl tabular-nums">{value}</strong>
+            <strong className="text-xl whitespace-nowrap tabular-nums">{value}</strong>
             {difference && <span className="text-sm whitespace-nowrap text-text-secondary tabular-nums">{difference}</span>}
           </dd>
         </div>

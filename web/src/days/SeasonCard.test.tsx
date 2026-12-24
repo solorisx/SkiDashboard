@@ -8,7 +8,6 @@ import { SeasonCard } from "./SeasonCard";
 
 const season = (days: number, before: number | null, change: Partial<Season> = {}): Season => ({
   season: "2026-2027",
-  today: 176,
   until: "2025-12-24",
   first_before: before === null ? null : "2025-12-12",
   now: { days, descent: 12_000, new: { lifts: 2, pistes: 3 } },
@@ -16,6 +15,8 @@ const season = (days: number, before: number | null, change: Partial<Season> = {
   line: {
     now: days ? [{ day: 150, descent: 12_000 }] : [],
     before: before === null ? [] : [{ day: 164, descent: 15_200 }],
+    end: 176,
+    before_until: 176,
   },
   ...change,
 });

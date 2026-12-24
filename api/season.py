@@ -42,11 +42,12 @@ class LineDay(Schema):
 class SeasonLines(Schema):
     now: list[LineDay]
     before: list[LineDay]
+    end: int
+    before_until: int
 
 
 class SeasonOut(Schema):
     season: str
-    today: int
     until: datetime.date
     first_before: datetime.date | None
     now: SeasonNow
@@ -75,7 +76,9 @@ def get_season(request):
     """The season that holds today in the user's time zone. The one before is shown in every plan.
 
     ``until``: the last day of the season before that counts in ``before``. ``before``: None without a ski day in that
-    season. ``today`` and ``line``: days counted from the first day of their own season, 0 for that day.
+    season. ``line``: days counted from the first day of their own season, 0 for that day. ``end``: the day of this
+    season at which the line ends: today, or a later day of ``now``, which can be dated ahead of the person's zone.
+    ``before_until``: ``until`` counted that way, the last day of ``line.before`` that is in ``before``.
     """
     user = request.user
     today = timezone.localdate(timezone=_user_timezone(user))
@@ -91,10 +94,10 @@ def get_season(request):
     # Only last season's activities: its end can lie before ``until``
     by_then = list(until_day(previous, until)) if last_season else []
 
+    line_now = _line(this_season, first_day)
     rides = days.day_rides(request.scope, user, [activity.pk for activity in this_season])
     return {
         "season": _label(first_day),
-        "today": (today - first_day).days,
         "until": until,
         "first_before": min(map(local_date, last_season), default=None),
         "now": {
@@ -103,5 +106,10 @@ def get_season(request):
             "new": days.new_counts(lap for laps in rides.values() for lap in laps.values()),
         },
         "before": {"days": len(set(map(local_date, by_then))), "descent": _descent(by_then)} if last_season else None,
-        "line": {"now": _line(this_season, first_day), "before": _line(last_season, previous_first_day)},
+        "line": {
+            "now": line_now,
+            "before": _line(last_season, previous_first_day),
+            "end": max([(today - first_day).days] + [entry["day"] for entry in line_now]),
+            "before_until": (until - previous_first_day).days,
+        },
     }
