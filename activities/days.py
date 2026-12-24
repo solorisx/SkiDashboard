@@ -170,6 +170,7 @@ def _piste_items(rides, pistes, ever, season):
     for parts in groups.values():
         yield {
             "piste_ids": sorted({ride["piste_id"] for ride in parts}),
+            "ride_ids": [ride["id"] for ride in parts],
             "name": next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None),
             "ref": next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None),
             "difficulty": parts[0]["piste__piste_difficulty"] or None,
@@ -190,8 +191,9 @@ def day_rides(scope, user, activity_ids, bounds=None):
         .filter(lap__activity__in=activity_ids)
         .order_by("lap__lap_index", "timestamp", "id")
         .values(
-            "id", "lap_id", "lap__activity_id", "aerialway_id", "aerialway__name", "aerialway__aerialway", "timestamp"
-        )
+            "id", "lap_id", "lap__activity_id", "aerialway_id", "aerialway__name", "aerialway__aerialway", "timestamp",
+            "uphill",
+        )  # fmt: skip
     )
     piste_rides = list(
         scope.mine(PisteRide)
@@ -219,6 +221,8 @@ def day_rides(scope, user, activity_ids, bounds=None):
         counts = ride["aerialway__aerialway"] not in excluded
         days[ride["lap__activity_id"]][ride["lap_id"]]["lifts"].append(
             {
+                "ride_id": ride["id"],
+                "uphill": ride["uphill"],
                 "lift_id": ride["aerialway_id"],
                 "name": None if not name or name.startswith(area_map.NO_NAME) else name,
                 "type": ride["aerialway__aerialway"],
@@ -300,11 +304,11 @@ def _metres(a, b):
     return math.hypot((a[0] - b[0]) * lon, a[1] - b[1]) * METRES_PER_DEGREE
 
 
-def unrecorded_lifts(activity, laps, lift_ids_by_lap):
+def unrecorded_lifts(activity, laps, lift_ids_by_lap, after_run=False):
     """{(lap id, lift id)} of the rides without a recorded point near the lift.
 
     Such a ride follows from what came before and after. ``Activity.geom`` has one point per sample, so the
-    laps' stream indexes also index its points.
+    laps' stream indexes also index its points. With ``after_run`` the rides are those after their lap's run.
     """
     if not activity.geom:
         return set()
@@ -324,8 +328,11 @@ def unrecorded_lifts(activity, laps, lift_ids_by_lap):
         start, end = lap["start_index_stream"], lap["end_index_stream"]
         if start is None or end is None:
             continue
-        # The lifts of a lap are on the track between the run before and this one
-        track = points[before : start + 1] if start < len(points) else ()
+        # The lifts of a lap are on the track between the run before and this one, or after its run
+        if after_run:
+            track = points[end:]
+        else:
+            track = points[before : start + 1] if start < len(points) else ()
         # Without such a track nothing is known, and the rides count as recorded
         for lift_id in lift_ids_by_lap.get(lap["id"], ()) if track else ():
             marks = _marks(lines[lift_id])

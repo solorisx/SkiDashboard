@@ -8,14 +8,16 @@ import re
 import resource
 import tempfile
 import time
+from array import array
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.gis.geos import LineString
 from django.utils import timezone
 from .geodesy import line_length_m
-from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary
+from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary, LiftFilterConfig
 from .osm_segments import mark_outdated_pistes
-from . import topology
+from . import history, topology
 from django.db import connection, transaction
+from django.db.models import F
 
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
@@ -24,6 +26,9 @@ wkbfab = osmium.geom.WKBFactory()
 
 # Items a handler holds before it writes them, so memory does not grow with the file
 OSM_IMPORT_BATCH = 1000
+
+# Lifts and pistes are confirmed only if the file holds at least this share of the lifts that are not gone
+MIN_LIFT_SHARE = 0.8
 
 
 class OSMHandler(osmium.SimpleHandler):
@@ -43,6 +48,9 @@ class OSMHandler(osmium.SimpleHandler):
         self.batch_size = OSM_IMPORT_BATCH
         self.processed_count = 0
         self.progress = None
+        # OSM ids of the lifts and pistes in the file, confirmed when all ways are written
+        self.lift_ids = array("q")
+        self.piste_ids = array("q")
 
     def add(self, item):
         batch = getattr(self, self.kind)
@@ -227,8 +235,6 @@ def create_stations_from_way_endpoints(aerialway, way_obj, verification_time=Non
               list when the way has fewer than two nodes.
     """
 
-    from osm.models import LiftFilterConfig
-
     if aerialway.aerialway in LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES:
         logger.info(
             f"Aerialway {way_obj.osm_id} has type '{aerialway.aerialway}' which is excluded from station creation"
@@ -310,7 +316,7 @@ def _upsert(model, objs, key, defaults):
     )
 
 
-def _lift_defaults(osm_id, tags, verification_time):
+def _lift_defaults(osm_id, tags):
     return {
         "aerialway": tags.get("aerialway"),
         "aerialway_bubble": tags.get("bubble") == "yes",
@@ -319,11 +325,10 @@ def _lift_defaults(osm_id, tags, verification_time):
         "aerialway_heating": "yes" in (tags.get("aerialway:heating"), tags.get("heating")),
         "aerialway_occupancy": str_to_int(tags.get("aerialway:occupancy")),
         "name": tags["name"][0:255] if "name" in tags else f"Unnamed aerialway {osm_id}",
-        "verified_on": verification_time,
     }
 
 
-def _piste_defaults(tags, verification_time):
+def _piste_defaults(tags):
     return {
         "lit": tags.get("lit") == "yes",
         "name": tags["name"][0:255] if "name" in tags else tags.get("piste:name"),
@@ -332,12 +337,26 @@ def _piste_defaults(tags, verification_time):
         "piste_grooming": tags.get("piste:grooming"),
         "piste_type": tags.get("piste:type"),
         "ref": tags["ref"] if "ref" in tags else tags.get("piste:ref"),
-        "verified_on": verification_time,
     }
+
+
+def _without_kept_lifts(lift_ways):
+    """Leave out the retired ways of stored lifts with another type, so type, name and stations stay for old days."""
+    retired = {
+        way["osm_id"]: way["tags"]["aerialway"]
+        for way in lift_ways
+        if way["tags"]["aerialway"] in LiftFilterConfig.RETIRED_LIFT_TYPES
+    }
+    if not retired:
+        return lift_ways
+    stored = Aerialway.objects.filter(way__osm_id__in=retired).values_list("way__osm_id", "aerialway")
+    kept = {osm_id for osm_id, stored_type in stored if stored_type != retired[osm_id]}
+    return [way for way in lift_ways if way["osm_id"] not in kept]
 
 
 def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
     """Write the lifts of a batch with their stations. ``nodes_dict`` maps a node's OSM id to its (pk, tags)."""
+    lift_ways = _without_kept_lifts(lift_ways)
     if not lift_ways:
         return
 
@@ -368,7 +387,7 @@ def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
         own = sorted((stations[node_id] for node_id in station_node_ids[osm_id]), key=lambda station: station.pk)
         links.update((osm_id, station.pk) for station in own)
         defaults = {
-            **_lift_defaults(osm_id, way.get("tags", {}), verification_time),
+            **_lift_defaults(osm_id, way.get("tags", {})),
             "bottom_station": next((station for station in own if station.station == "bottom"), None),
             "top_station": next((station for station in own if station.station == "top"), None),
         }
@@ -397,7 +416,7 @@ def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
             logger.info(f"Created endpoint stations for aerialway without station nodes: {lift.way.osm_id}")
 
 
-def _write_pistes(piste_ways, ways_dict, nodes_dict, verification_time):
+def _write_pistes(piste_ways, ways_dict, nodes_dict):
     """Write the pistes of a batch, with the line of those that have none yet."""
     pistes = []
     for way in piste_ways:
@@ -405,7 +424,7 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict, verification_time):
             # TODO: add support for polygons
             logger.warning(f"Piste {way['osm_id']} has the same start and end node, probably a polygon - not supported")
             continue
-        defaults = _piste_defaults(way.get("tags", {}), verification_time)
+        defaults = _piste_defaults(way.get("tags", {}))
         pistes.append(Piste(way=ways_dict[way["osm_id"]], **defaults))
     if not pistes:
         return
@@ -431,12 +450,18 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict, verification_time):
     Piste.objects.bulk_update(without_line, ["geom", "geom_updated_on", "length"])
 
 
-def _write_lifts_and_pistes(ways, ways_dict, nodes_dict, verification_time):
+def _lifts_and_pistes(ways):
+    """The ways that are lifts and those that are pistes."""
     lift_ways = [way for way in ways if "aerialway" in way.get("tags", {})]
     piste_ways = [way for way in ways if "piste:type" in way.get("tags", {}) and "aerialway" not in way["tags"]]
+    return lift_ways, piste_ways
+
+
+def _write_lifts_and_pistes(ways, ways_dict, nodes_dict, verification_time):
+    lift_ways, piste_ways = _lifts_and_pistes(ways)
     with transaction.atomic():
         _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time)
-        _write_pistes(piste_ways, ways_dict, nodes_dict, verification_time)
+        _write_pistes(piste_ways, ways_dict, nodes_dict)
 
 
 def process_ways(handler):
@@ -524,11 +549,59 @@ def process_ways(handler):
                 except Exception as e:
                     logger.error(f"Error processing way {way['osm_id']} with tags {way.get('tags', {})}: {e}")
 
+        # Also a way that could not be written is in the file, so its stored row is confirmed with the others
+        lift_ways, piste_ways = _lifts_and_pistes(chunk)
+        handler.lift_ids.extend(
+            way["osm_id"] for way in lift_ways if way["tags"]["aerialway"] not in LiftFilterConfig.RETIRED_LIFT_TYPES
+        )
+        handler.piste_ids.extend(way["osm_id"] for way in piste_ways)
+
     # After the loop above, so that pistes it has just retagged as downhill are included
     marked = mark_outdated_pistes(Piste.objects.filter(way__osm_id__in=[way["osm_id"] for way in handler.ways]))
     logger.debug(f"Marked {marked} pistes with changed geometry")
 
     logger.debug("Finished processing ways")
+
+
+def confirm_lifts_and_pistes(handler):
+    """Date the lifts and pistes of the file, all at once and only after all its ways are written.
+
+    Rows that are not confirmed keep their date and so are gone (``osm.history``). A file that holds much less than
+    what is stored confirms nothing.
+    """
+    lift_ids, piste_ids = list(handler.lift_ids), list(handler.piste_ids)
+    if not lift_ids and not piste_ids:
+        logger.warning("No lifts or pistes confirmed: the file holds none")
+        return
+    with transaction.atomic():
+        # Read here and not from the cache: the decision is about the rows as they are now
+        living = Aerialway.objects.filter(verified_on__isnull=False).exclude(
+            aerialway__in=LiftFilterConfig.RETIRED_LIFT_TYPES
+        )
+        limit = history.compute_cutoff()
+        if limit is not None:
+            living = living.filter(verified_on__gte=limit)
+        stored, held = living.count(), living.filter(way__osm_id__in=lift_ids).count()
+        if held < stored * MIN_LIFT_SHARE:
+            logger.warning(
+                f"No lifts or pistes confirmed: the file holds {held} of the {stored} lifts that are not gone"
+            )
+            return
+
+        now = timezone.now()
+        with connection.cursor() as cursor:
+            for model, osm_ids in ((Aerialway, lift_ids), (Piste, piste_ids)):
+                table = connection.ops.quote_name(model._meta.db_table)
+                way_table = connection.ops.quote_name(Way._meta.db_table)
+                cursor.execute(
+                    f"UPDATE {table} AS stored SET verified_on = %s FROM {way_table} AS way "
+                    "WHERE way.id = stored.way_id AND way.osm_id IN (SELECT unnest(%s::bigint[]))",
+                    [now, osm_ids],
+                )
+        # What is still undated was not in this file: the first import that saw it is the last we know of
+        for model in (Aerialway, Piste):
+            model.objects.filter(way__isnull=False, verified_on__isnull=True).update(verified_on=F("created_on"))
+    logger.info(f"Confirmed the {len(lift_ids)} lifts and {len(piste_ids)} pistes of the file")
 
 
 def process_areas(handler):
@@ -702,6 +775,7 @@ def _run_pass(handler_class, file_path, progress, **apply_options):
     handler.apply_file(file_path, **apply_options)
     handler.flush()
     if kind == "ways":
+        confirm_lifts_and_pistes(handler)
         # Only now are all ways written; earlier, nodes of later ways would still look like orphans
         delete_orphan_nodes_batch()
     peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KiB on Linux
