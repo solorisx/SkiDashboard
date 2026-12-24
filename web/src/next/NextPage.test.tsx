@@ -227,7 +227,7 @@ test("no pass that day: the areas known, a link to add a pass, and no never visi
   show("/next?date=2026-01-10&order=never", { next: () => Response.json(next(known, { on_pass: false, unmapped: 1 })) });
   expect((await card()).textContent).toContain("The only area you know with something left.");
   expect(main()).toContain("No pass of yours is valid on 10 Jan 2026. These are areas you know.");
-  expect(screen.getByRole("link", { name: t("next.addPass") }).getAttribute("href")).toBe("/cost/");
+  expect(screen.getByRole("link", { name: t("next.addPass") }).getAttribute("href")).toBe("/passes/new");
   expect(screen.queryByRole("button", { name: "Never visited" })).toBeNull();
   expect(button("Most left").getAttribute("aria-pressed")).toBe("true");
   expect(main()).toContain("1 area you know has nothing to count here yet.");
@@ -257,7 +257,7 @@ test("a later pass: says when it starts, and goes there", async () => {
 test("no pass and no days: what to do, with both links", async () => {
   show("/next", { next: () => Response.json(next([], { on_pass: false })) });
   expect(await screen.findByText(t("next.start"))).toBeDefined();
-  expect(screen.getByRole("link", { name: t("next.addPass") }).getAttribute("href")).toBe("/cost/");
+  expect(screen.getByRole("link", { name: t("next.addPass") }).getAttribute("href")).toBe("/passes/new");
   expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/activities/");
   expect(main()).not.toContain(t("next.notOpen"));
 });

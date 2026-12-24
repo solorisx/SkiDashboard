@@ -6,7 +6,6 @@ import { Heading, Page } from "./ui";
 
 // Screens the client doesn't have yet. A line goes when its screen is built
 const CURRENT_APP = [
-  { href: "/cost/", label: t("more.passes") },
   { href: "/trips/", label: t("more.trips") },
   { href: "/activities/upload/", label: t("more.import") },
   { href: "/accounts/profile/", label: t("more.settings") },

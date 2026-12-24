@@ -143,3 +143,9 @@ test("an address that is no id", async () => {
   show(() => Response.json(passDetail()), "/passes/abc");
   expect(await screen.findByRole("heading", { name: t("app.notFound") })).toBeDefined();
 });
+
+test("leads to changing the pass", async () => {
+  show(() => Response.json(passDetail({ id: 7 })), "/passes/7");
+  const change = await screen.findByRole("link", { name: t("pass.changeThis") });
+  expect(change.getAttribute("href")).toBe("/passes/7/edit");
+});

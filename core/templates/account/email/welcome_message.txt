@@ -1,4 +1,4 @@
-Hi {% if user.first_name %}{{ user.first_name }}{% elif user.username and "@" not in user.username %}{{ user.username }}{% else %}there{% endif %}!
+Hi {% autoescape off %}{% if user.first_name %}{{ user.first_name|truncatewords:20 }}{% elif user.username and "@" not in user.username %}{{ user.username|truncatewords:20 }}{% else %}there{% endif %}{% endautoescape %}!
 
 Your account is ready. One ski day is enough to see what Slopelog does with it.
 
@@ -18,7 +18,7 @@ THEN YOU'LL SEE
 - what is left to ride in each area
 - what your season pass has saved you
 
-Something wrong or missing? Write to contact@slopelog.com. A person reads it.
+Something wrong or missing? Write to contact@slopelog.com.
 
 Slopelog
 {{ current_site.domain }}

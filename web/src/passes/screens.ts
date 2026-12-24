@@ -2,3 +2,4 @@
 export { PassesPage } from "./PassesPage";
 export { PassPage } from "./PassPage";
 export { TicketDaysPage } from "./TicketDaysPage";
+export { EditPassPage, NewPassPage } from "./PassForm";

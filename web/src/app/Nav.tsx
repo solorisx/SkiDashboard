@@ -13,7 +13,7 @@ const PLACES = [
   { to: "/areas", at: /^\/areas(\/.*)?$/, label: t("nav.areas"), stroke: "stroke-2", icon: <path d="M3 19 9.5 7l4.5 8 2.5-4L21 19Z" /> },
   // A signpost
   { to: "/next", at: /^\/next\/?$/, label: t("nav.next"), stroke: "stroke-2", icon: <path d={SIGNPOST} /> },
-  { to: "/passes", at: /^\/passes(\/(without|\d{1,15}))?\/?$/, label: t("nav.passes"), stroke: "stroke-2", icon: <path d={TICKET} /> },
+  { to: "/passes", at: /^\/passes(\/(without|new|\d{1,15}(\/edit)?))?\/?$/, label: t("nav.passes"), stroke: "stroke-2", icon: <path d={TICKET} /> },
   // Three dots, as thick as they are wide
   { to: "/more", at: /^\/(more|feedback)\/?$/, label: t("nav.more"), stroke: "stroke-[3.5]", icon: <path d="M5 12h.01M12 12h.01M19 12h.01" /> },
 ];
