@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 
 import { allAreasQuery, allTotalsQuery, type Area, searched, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
-import { api, navigation } from "../api/client";
+import { reloadOnceAnswered } from "../api/client";
 import { meQuery } from "../api/me";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
@@ -21,16 +21,6 @@ const searchScreen = queryOptions({
   retry: false,
 });
 
-/**
- * A reload, not another import: a browser may keep the failure, and after a deploy the file has another name. Only
- * once the server answers: offline a reload would leave the app.
- */
-const reload = () =>
-  void api.GET("/api/v1/me").then(
-    () => navigation.assign(window.location.href),
-    () => undefined,
-  );
-
 /** In the room of the search field, while it loads and where it didn't: nothing below moves. */
 function SearchRoom({ failed, searching }: { failed: boolean; searching: boolean }) {
   return (
@@ -40,7 +30,7 @@ function SearchRoom({ failed, searching }: { failed: boolean; searching: boolean
           {failed ? (
             <div role="alert" className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 px-3">
               <p>{t("search.failed")}</p>
-              <button type="button" className={link} onClick={reload}>
+              <button type="button" className={link} onClick={() => void reloadOnceAnswered()}>
                 {t("app.retry")}
               </button>
             </div>

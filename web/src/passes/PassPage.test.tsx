@@ -62,7 +62,7 @@ test("the card of the tab, and the days with their tickets", async () => {
   expect(texts("[data-day]")).toEqual([
     "15 FebFictive AlpsCHF 67your price",
     "14 FebFictive AlpsPrice missing",
-    "13 FebFictive AlpsEUR 60, not compared",
+    "13 FebFictive AlpsEUR 60not compared",
   ]);
   // The line stands above the day that paid it off
   expect(texts("ul > li")).toEqual([texts("[data-day]")[0], t("pass.paidHere"), ...texts("[data-day]").slice(1)]);
@@ -108,6 +108,12 @@ test("days counted for another pass, with a way to it", async () => {
   expect(main()).toContain(t("pass.otherDays"));
   expect(href(/^3 Jan/)).toBe("/passes/9");
   expect(document.querySelector("[data-note]")).toBeNull();
+});
+
+test("a pass without a name under the days counted for another", async () => {
+  await shown(passDetail({ days: [], other_days: [{ date: "2026-01-03", pass_id: 9, pass_name: "" }] }));
+  expect(href(/^3 Jan/)).toBe("/passes/9");
+  expect(texts("[data-other] li")).toEqual([`3 Jan${t("pass.anotherPass")}`]);
 });
 
 test("loading, a failure with another try", async () => {

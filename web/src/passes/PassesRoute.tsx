@@ -1,6 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
-import { navigation } from "../api/client";
+import { reloadOnceAnswered } from "../api/client";
 import { Failed, Heading, Loading, Page } from "../app/ui";
 import { t } from "../messages";
 
@@ -22,17 +22,9 @@ export function PassesRoute({ screen = "PassesPage" }: { screen?: keyof typeof T
     const Screen = loaded.data[screen];
     return <Screen />;
   }
-  /**
-   * Another import first. A browser may keep its failure, and after a deploy the file has another name, so then a
-   * reload: only while the server answers, as offline it would leave the app for the browser's error page.
-   */
+  // Another import first; if the browser keeps its failure, a reload
   const retry = async () => {
-    if ((await loaded.refetch()).data) return;
-    const answered = await fetch(window.location.href, { method: "HEAD", cache: "no-store" }).then(
-      (response) => response.ok,
-      () => false,
-    );
-    if (answered) navigation.assign(window.location.href);
+    if (!(await loaded.refetch()).data) await reloadOnceAnswered();
   };
   const title = t(TITLES[screen]);
   return (

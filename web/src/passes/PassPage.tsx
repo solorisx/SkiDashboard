@@ -20,9 +20,10 @@ function Ticket({ day }: { day: TicketDay }) {
   return (
     <span className="ml-auto max-w-36 text-right">
       <span className={`block tabular-nums ${ticket ? "font-bold" : "text-sm text-text-muted"}`}>
-        {ticket ? money(ticket) : other ? t("pass.notCompared", { amount: other }) : t("pass.noPrice")}
+        {ticket ? money(ticket) : (other ?? t("pass.noPrice"))}
       </span>
-      {ticket && other && <span className="block text-xs text-text-muted">{t("pass.alsoNotCounted", { amount: other })}</span>}
+      {!ticket && other && <span className="block text-xs text-text-muted">{t("pass.notCompared")}</span>}
+      {ticket && other && <span className="ml-auto block max-w-24 text-xs text-text-muted">{t("pass.alsoNotCounted", { amount: other })}</span>}
       {source === "own" && <span className="block text-xs text-text-muted">{t("pass.yourPrice")}</span>}
     </span>
   );

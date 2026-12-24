@@ -120,12 +120,14 @@ class SkiDays:
         self.ids = defaultdict(list)  # (date, area id) -> activity ids, by start
         self.names = {}  # area id -> name
         without_area, with_area = set(), set()
+        self.order = {}  # activity id -> place by start
         for activity in activities:
             day = local_date(activity)
             if activity.ski_area_id is None:
                 without_area.add(day)
                 continue
             with_area.add(day)
+            self.order[activity.pk] = len(self.order)
             self.ids[day, activity.ski_area_id].append(activity.pk)
             self.names[activity.ski_area_id] = activity.ski_area.name
         self.without_area = without_area - with_area
@@ -145,13 +147,13 @@ class SkiDays:
         return next((pk for pk, days in self.assignment.counted.items() if day in days), None)
 
     def row(self, day, area_ids, found):
-        """A day of the response: the named areas, all their activities and the ``DayTicket``."""
+        """A day of the response: the named areas, all their activities by start and the ``DayTicket``."""
         return {
             "date": day,
             "areas": sorted(
                 ({"id": a, "name": self.names[a]} for a in area_ids), key=lambda area: (area["name"], area["id"])
             ),
-            "day_ids": sorted(i for a in area_ids for i in self.ids[day, a]),
+            "day_ids": sorted((i for a in area_ids for i in self.ids[day, a]), key=self.order.get),
             **found._asdict(),
         }
 

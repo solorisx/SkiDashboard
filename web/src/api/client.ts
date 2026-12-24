@@ -54,3 +54,13 @@ export const api = createClient<paths>({
   fetch: (request) => globalThis.fetch(request),
 });
 api.use(session);
+
+/**
+ * For a part of the app that didn't load: a browser may keep the failure, and after a deploy the file has another name.
+ * Only once the server answers, as offline a reload would leave the app for the browser's error page.
+ */
+export const reloadOnceAnswered = () =>
+  api.GET("/api/v1/me").then(
+    () => navigation.assign(window.location.href),
+    () => undefined,
+  );

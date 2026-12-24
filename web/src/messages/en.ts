@@ -220,7 +220,7 @@ export const en = {
   "rarity.gold": "Gold",
   "rarity.platinum": "Platinum",
   "rarity.legendary": "Legendary",
-  "day.pass": "Covered by your pass: {name}",
+  "day.pass": "Counts for your pass: {name}",
   "day.corrected": "You corrected this day by hand.",
   "day.correct": "Correct this day in the current app",
   "day.strava": "View on Strava",

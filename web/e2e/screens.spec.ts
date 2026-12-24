@@ -1149,7 +1149,7 @@ test.describe("navigation", () => {
     await expect(page.getByRole("alert")).toContainText("Something went wrong.");
     await context.setOffline(true);
     // The check of the server is the last step of a try: only after it is the page at rest
-    const checked = page.waitForEvent("requestfailed", (request) => request.method() === "HEAD");
+    const checked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/me"));
     await page.getByRole("button", { name: "Try again" }).tap();
     await checked;
     await expect(page.getByRole("alert")).toContainText("Something went wrong.");
@@ -1192,7 +1192,7 @@ test.describe("navigation", () => {
     await mockDay(page, busy(16));
     await page.route(PASS, (route) => route.fulfill({ json: paidPass }));
     await page.goto("/app/days/1");
-    await page.getByRole("link", { name: "Covered by your pass: Fictive Pass" }).tap();
+    await page.getByRole("link", { name: "Counts for your pass: Fictive Pass" }).tap();
     await expect(page.getByRole("heading", { level: 1, name: "Fictive Alps" })).toBeVisible();
     await expect(page.locator("[data-day]")).toHaveCount(18);
   });

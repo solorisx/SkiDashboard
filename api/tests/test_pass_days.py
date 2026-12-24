@@ -70,7 +70,7 @@ class Page(PassDays):
         later = self.activity(area, 10, 14)
         earlier = self.activity(other, 10, 9)
         [row] = self.page(season_pass)["days"]
-        self.assertEqual(row["day_ids"], sorted([later.pk, earlier.pk]))
+        self.assertEqual(row["day_ids"], [earlier.pk, later.pk])
         self.assertEqual([a["name"] for a in row["areas"]], ["A side", "B side"])
 
     def test_own_price_missing_price_and_another_currency(self):
@@ -222,7 +222,7 @@ class WithoutAPass(PassDays):
         self.activity(area, 30, month=6, year=2025)
         self.activity(area, 1, month=7, year=2025)
         self.activity(None, 2, month=7, year=2025)
-        self.activity(None, 30, month=6, year=2025, hour=11)
+        self.activity(None, 29, month=6, year=2025)
         found = self.without(season="2025-2026")
         self.assertEqual(([r["date"] for r in found["days"]], found["days_without_area"]), (["2025-07-01"], 1))
         self.assertEqual(len(self.without()["days"]), 2)
@@ -256,6 +256,13 @@ class TheDayPage(PassDays):
         second = self.season_pass(self.network("Later", area), valid_from=date(2025, 12, 1))
         one, two = self.activity(area, 10), self.activity(area, 11)
         self.assertEqual([self.day(one), self.day(two)], [(first.pk, "Pool"), (second.pk, "Later")])
+
+    def test_the_local_date_of_the_activity_counts(self):
+        area = make_covered_area("A")
+        season_pass = self.season_pass(area, valid_from=date(2026, 1, 10), valid_until=date(2026, 1, 10))
+        # The 11th in UTC
+        activity = self.activity(area, 11, 4, timezone="America/Los_Angeles")
+        self.assertEqual(self.day(activity), (season_pass.pk, "A"))
 
     def test_another_users_pass_does_not_show(self):
         area = make_covered_area()
