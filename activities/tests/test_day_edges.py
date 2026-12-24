@@ -161,6 +161,35 @@ class GuessRuleTests(EdgeTestCase):
 
                 self.remove(longer)
 
+    def test_of_lifts_at_one_station_the_longest_counts_as_the_nearest(self):
+        # 1.4 times as long: not enough for a lift that ends farther off, whichever was stored first
+        for order in ((1000, 1400), (1400, 1000)):
+            with self.subTest(stored=order):
+                lifts = [self.lift(f"{length} m", bottom=(0, 1000 - length), top=SUMMIT[:2]) for length in order]
+
+                self.assertEqual(self.first_run(), ["1400 m"])
+
+                for stored in lifts:
+                    self.remove(stored)
+
+    def test_ends_up_to_5_m_apart_are_equally_near(self):
+        self.lift("short", bottom=(0, 0), top=(0, 1000))
+        for x, expected in ((4, "longer"), (6, "short")):
+            with self.subTest(x=x):
+                longer = self.lift("longer", bottom=(x, -400), top=(x, 1000))
+
+                self.assertEqual(self.first_run(), [expected])
+
+                self.remove(longer)
+
+    def test_the_longer_of_equally_near_ones_is_the_measure_for_a_longer_one(self):
+        self.lift("short", bottom=(0, 0), top=SUMMIT[:2])
+        self.lift("middle", bottom=(0, -400), top=SUMMIT[:2])
+        # 1.5 times the short one, not the middle one
+        self.lift("far", bottom=(60, -900), top=(60, 1000))
+
+        self.assertEqual(self.first_run(), ["middle"])
+
     def test_the_length_is_that_of_the_line(self):
         self.lift("near", bottom=(0, 0), top=(0, 1000))
         # Its stations are 1000 m apart too, its line is 1800 m long
@@ -216,7 +245,7 @@ class GuessRuleTests(EdgeTestCase):
 
     def test_in_a_later_recording_of_the_day_the_nearest_is_taken(self):
         self.lift("upper section", bottom=(100, 600), top=SUMMIT[:2])
-        self.lift("from the valley", bottom=(0, -800), top=SUMMIT[:2])
+        self.lift("from the valley", bottom=(0, -800), top=(40, 1000))
 
         for hours, expected in ((1, "upper section"), (30, "from the valley")):
             with self.subTest(hours_before=hours):
@@ -456,6 +485,16 @@ class RecordedRideTests(TwoRecordings, FallbackTestCase):
         later.refresh_from_db()
         self.assertEqual(later.version, version + 1)
 
+    def test_the_badges_of_the_day_that_lost_its_guess_are_refreshed(self):
+        recordings = self.parts()
+        later = self.parse(recordings[1])
+
+        with patch("activities.activity_parser.schedule_badge_refresh") as refresh:
+            self.parse(recordings[0])
+
+        refreshed = [call.args[1] for call in refresh.call_args_list]
+        self.assertIn(later.start_time, refreshed)
+
     def test_a_later_one_that_recorded_part_of_the_ride_is_left_out_if_parsed_second(self):
         halfway = (0, 600, 1740)
         earlier_corners, later_corners = (VALLEY, SUMMIT, VALLEY, halfway), (halfway, SUMMIT, VALLEY, AWAY)
@@ -481,6 +520,91 @@ class RecordedRideTests(TwoRecordings, FallbackTestCase):
         earlier = self.parse(self.parts()[0])
 
         self.assertEqual((self.rides(earlier), self.rides(theirs)), ((["lift", "lift"], 2), (["lift"], 1)))
+
+
+class SecondRecordingGuessTests(TwoRecordings, FallbackTestCase):
+    """The later recording starts at the top and only guesses; the earlier one ends in the valley."""
+
+    EARLIER, LATER = (VALLEY, SUMMIT, VALLEY, AWAY), (SUMMIT, VALLEY, AWAY)
+
+    def setUp(self):
+        super().setUp()
+        self.lift("upper section", bottom=(100, 600), top=SUMMIT[:2])
+        self.lift("from the valley", bottom=(0, -800), top=(40, 1000))
+
+    def day(self, order, gap_hours=1):
+        Activity.objects.all().delete()
+        cache.clear()
+        recordings = self.recording("earlier", self.EARLIER), self.recording("later", self.LATER, hours=gap_hours)
+        parsed = {index: self.parse(recordings[index]) for index in order}
+        return recordings, (parsed[0], parsed[1])
+
+    def test_the_guess_is_the_same_in_both_orders(self):
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(order=order):
+                recordings, (earlier, later) = self.day(order)
+
+                self.assertEqual(self.rides(later), (["upper section"], 1))
+                self.parse(recordings[0], activity=earlier)
+                self.parse(recordings[1], activity=later)
+                self.assertEqual(self.rides(later), (["upper section"], 1))
+
+    def test_at_one_station_a_later_recording_takes_the_longest_too(self):
+        self.lift("longest", bottom=(20, -1200), top=SUMMIT[:2])
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(order=order):
+                self.assertEqual(self.rides(self.day(order)[1][1]), (["longest"], 1))
+
+    def test_a_guess_judged_again_gives_the_day_a_new_version(self):
+        recorded = self.recording("later", self.LATER, hours=1)
+        later = self.parse(recorded)
+        self.assertEqual(self.rides(later), (["from the valley"], 1))
+        version = later.version
+
+        self.parse(self.recording("earlier", self.EARLIER))
+
+        later.refresh_from_db()
+        self.assertEqual((self.rides(later), later.version), ((["upper section"], 1), version + 1))
+
+    def test_a_day_corrected_by_hand_keeps_its_guess(self):
+        later = self.parse(self.recording("later", self.LATER, hours=1))
+        Activity.objects.filter(pk=later.pk).update(manually_modified=True)
+
+        self.parse(self.recording("earlier", self.EARLIER))
+
+        self.assertEqual(self.rides(later), (["from the valley"], 1))
+
+    def test_another_day_and_another_users_day_keep_their_guess(self):
+        other = get_user_model().objects.create_user("other", "other@example.com")
+        theirs = self.parse(self.recording("theirs", self.LATER, hours=1), user=other)
+        next_day = self.parse(self.recording("next day", self.LATER, hours=25))
+
+        self.parse(self.recording("earlier", self.EARLIER))
+
+        for activity in (theirs, next_day):
+            self.assertEqual(self.rides(activity), (["from the valley"], 1))
+
+    def test_a_ride_that_is_not_the_first_guess_is_left_alone(self):
+        later = self.parse(self.recording("later", self.LATER, hours=1))
+        self.lift("elsewhere", bottom=(900, 0), top=(900, 1000))
+        LiftRide.objects.filter(lap__activity=later).update(aerialway=Aerialway.objects.get(name="elsewhere"))
+
+        self.parse(self.recording("earlier", self.EARLIER))
+
+        self.assertEqual(self.rides(later), (["elsewhere"], 1))
+
+    def test_of_recordings_that_start_together_the_shorter_one_is_the_first(self):
+        # The longer one starts at the top as well, at the same moment
+        longer = self.LATER + (VALLEY,)
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(order=order):
+                Activity.objects.all().delete()
+                cache.clear()
+                recordings = self.recording("shorter", self.LATER), self.recording("longer", longer)
+                parsed = {index: self.parse(recordings[index]) for index in order}
+
+                self.assertEqual(self.rides(parsed[0])[0], ["from the valley"])
+                self.assertEqual(self.rides(parsed[1])[0], ["upper section"])
 
 
 class LockedDayTests(TwoRecordings, TransactionTestCase):
