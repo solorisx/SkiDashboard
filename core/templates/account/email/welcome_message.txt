@@ -8,7 +8,7 @@ Upload a recording: a GPX or FIT file from your watch or app.
 Import a ski day:
 http{% if request.is_secure %}s{% endif %}://{{ current_site.domain }}{% url 'activity_upload' %}
 
-Or connect Strava, and new days arrive by themselves. Places are limited for now.
+Or connect Strava, and new days arrive by themselves.
 Connect Strava:
 http{% if request.is_secure %}s{% endif %}://{{ current_site.domain }}{% url 'strava-connection' %}
 

@@ -218,7 +218,7 @@ class WelcomeEmailTests(SimpleTestCase):
         for fact in (
             "Your account is ready. One ski day is enough to see what Slopelog does with it.",
             "Upload a recording: a GPX or FIT file from your watch or app.",
-            "Or connect Strava, and new days arrive by themselves. Places are limited for now.",
+            "Or connect Strava, and new days arrive by themselves.",
             "the lifts and pistes you rode, by name",
             "what is left to ride in each area",
             "what your season pass has saved you",
