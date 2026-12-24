@@ -48,6 +48,15 @@ class AreaMap(MapTestCase):
         self.assertEqual(len(document.lifts.features), 5)
         self.assertEqual(document.model_dump(mode="json"), response.json())  # nothing outside the schema
 
+    def test_the_same_for_two_users(self):
+        first = self.client.get(self.url)
+        other = User.objects.create_user("other")
+        with override_settings(NEW_CLIENT_USER_IDS=frozenset({other.pk})):
+            self.client.force_login(other)
+            second = self.client.get(self.url)
+        self.assertEqual((second.content, second["ETag"]), (first.content, first["ETag"]))
+        self.assertIn(b'"osm_way":', first.content)
+
     def test_etag_without_gzip(self):
         first = self.client.get(self.url)
         again = self.client.get(self.url, headers={"if-none-match": first["ETag"]})

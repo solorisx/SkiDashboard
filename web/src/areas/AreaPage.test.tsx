@@ -586,3 +586,30 @@ test("until the map was drawn, a failed request for the rides counts for it", as
   await screen.findByRole("alert");
   expect(given().queries).toHaveLength(2);
 });
+
+const osmLinks = () =>
+  screen
+    .queryAllByRole("link")
+    .map((a) => a.getAttribute("href")!)
+    .filter((href) => href.startsWith("https://www.openstreetmap.org/"));
+
+test("something missing: a note at the middle of the area, once the list is there, and also when the rides fail", async () => {
+  const all = held();
+  show({ all: () => all.promise });
+  await settle();
+  expect(osmLinks()).toEqual([]);
+  all.release(Response.json(ALL));
+  await screen.findByText(t("osm.missing"));
+  expect(osmLinks()).toEqual(["https://www.openstreetmap.org/note/new#map=14/47.05000/8.10000"]);
+  cleanup();
+  show({ all: () => error(400) });
+  await screen.findByText(t("osm.missing"));
+  expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
+  expect(osmLinks()).toHaveLength(1);
+});
+
+test("an area that isn't covered has no block", async () => {
+  show({ map: () => error(404) });
+  await screen.findByRole("heading", { name: t("area.title") });
+  expect(osmLinks()).toEqual([]);
+});

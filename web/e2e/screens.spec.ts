@@ -183,7 +183,12 @@ const largeArea = {
       type: "Feature",
       id: i + 1,
       geometry: { type: "LineString", coordinates: course(i + 1, 1) },
-      properties: { name: i % 9 === 4 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Lift ${i + 1}`, type: TYPES[i % 10] },
+      properties: {
+        name: i % 9 === 4 ? null : i % 13 === 0 ? `${LONG} ${i + 1}` : `Fictive Lift ${i + 1}`,
+        type: TYPES[i % 10],
+        // The unnamed ones have no way
+        osm_way: i % 9 === 4 ? null : 100_000 + i,
+      },
     })),
   },
   pistes: {
@@ -198,10 +203,20 @@ const largeArea = {
         difficulty: ["easy", "intermediate", "advanced", "novice", null][i % 5],
         counted: true,
         piste: i + 1,
+        osm_way: 200_000 + i,
       },
     })),
   },
 };
+// The first piste has four parts
+largeArea.pistes.features.push(
+  ...[1, 2, 3].map((n) => ({
+    ...largeArea.pistes.features[0]!,
+    id: 600 + n,
+    geometry: { type: "LineString", coordinates: course(600 + n, 3) },
+    properties: { ...largeArea.pistes.features[0]!.properties, osm_way: 200_600 + n },
+  })),
+);
 const riddenOf = (step: number) => ({
   lifts: Array.from({ length: Math.ceil(200 / step) }, (_, i) => ({ id: i * step + 1, first_ridden: "2026-01-10", rides: 2 })),
   pistes: Array.from({ length: Math.ceil(600 / step) }, (_, i) => ({ id: i * step + 1, share: 100, started: "2025-12-27", first_ridden: "2025-12-27" })),
@@ -567,6 +582,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.goto(`/app/areas/1/${path}`);
         await expect(page.locator("[data-figures]")).toContainText(figures);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await expect(page.getByRole("link", { name: /^Leave a note there/ })).toBeVisible();
         await checkScreen(name);
         if (info.project.name === "phone") {
           await page.setViewportSize({ width: 320, height: 640 });
@@ -2149,5 +2165,31 @@ for (const [name, path, url, json] of [
       expect(scrolled).toBeGreaterThan(300);
       expect(hit).toEqual([]);
     }
+  });
+}
+
+for (const width of [360, 1280]) {
+  test(`wrong on the map: at ${width} px and twice the text size, the links are whole and reached by keyboard`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await mockLargeArea(page);
+    await mockDays(page, 2);
+    await page.goto("/app/areas/1/pistes/1");
+    const see = page.getByRole("link", { name: /^See it on OpenStreetMap/ });
+    const note = page.getByRole("link", { name: /^Leave a note there/ });
+    await expect(page.getByText("Shows the longest of its 4 parts.")).toBeVisible();
+    const fits = async () => {
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      const [first, second] = [(await see.boundingBox())!, (await note.boundingBox())!];
+      expect(Math.min(first.height, second.height)).toBeGreaterThanOrEqual(44);
+      return [first, second] as const;
+    };
+    const [first, second] = await fits();
+    // Below each other on a phone, side by side on a wide screen
+    expect(second.y >= first.y + first.height).toBe(width < 640);
+    await see.focus();
+    await page.keyboard.press("Tab");
+    await expect(note).toBeFocused();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    await fits();
   });
 }
