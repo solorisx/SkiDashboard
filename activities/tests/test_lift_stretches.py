@@ -6,7 +6,7 @@ from datetime import timedelta
 from activities.activity_parser import ActivityParser, _without_stretches, process_track
 from activities.ingest.track import track_to_streams
 from activities.models import LiftRide
-from osm.models import Aerialway, WayNode
+from osm.models import Aerialway, Station, WayNode
 
 from .regression.resort import lonlat
 from .test_lift_fallbacks import FallbackTestCase, track
@@ -88,6 +88,47 @@ class DipTests(StretchTestCase):
         [stretch] = ActivityParser()._lift_stretches(track_to_streams(day), [60])
 
         self.assertLessEqual(stretch[1], 181)
+
+    def stretches(self, day, turns):
+        return ActivityParser()._lift_stretches(track_to_streams(day), turns)
+
+    def test_a_run_and_a_chair_up_under_a_long_lift_stay(self):
+        # A run down that goes the lift's way, and a chair from where it ends
+        self.lift("chair", bottom=(20, 400), top=(20, 1000))
+        day = track((0, 0, 1800), (0, 400, 1400), (20, 1000, 1900))
+
+        self.assertEqual(self.stretches(day, [60]), [])
+
+    def test_two_chairs_and_the_run_between_them_beside_a_long_lift_stay(self):
+        self.lift("first chair", bottom=(20, 0), top=(20, 450))
+        self.lift("second chair", bottom=(20, 550), top=(20, 1000))
+        day = track(BOTTOM_, (20, 450, 1800), (20, 550, 1700), (20, 1000, 2100))
+
+        self.assertEqual(self.stretches(day, [60, 120]), [])
+
+    def test_a_one_station_lift_does_not_take_the_shared_stations_tag(self):
+        Aerialway.objects.all().delete()
+        Station.objects.all().delete()
+        self.stations.clear()
+        self.lift("below", bottom=(0, -800), top=(0, 0))
+        dipping = self.lift("from there", bottom=(0, 0), top=(0, 1000), via=[HUMP[:2], DIP[:2]])
+        dipping.station_nodes.remove(self.stations[(0, 1000)])
+
+        self.assertEqual(len(self.stretches(track(BOTTOM_, HUMP, DIP, TOP_), [60])), 1)
+
+    def test_a_stretch_ends_where_the_samples_leave_the_line(self):
+        day = track(BOTTOM_, HUMP, DIP, (0, 700, 1700), (300, 900, 1900))
+
+        [stretch] = self.stretches(day, [60])
+
+        self.assertLess(stretch[1], 200)
+
+    def test_waiting_after_the_ride_is_not_part_of_it(self):
+        day = track(BOTTOM_, HUMP, DIP, TOP_, TOP_)
+
+        [stretch] = self.stretches(day, [60])
+
+        self.assertLessEqual(stretch[1], 180)
 
     def test_a_turning_point_at_a_middle_station_stays(self):
         Aerialway.objects.all().delete()  # the gondola without that station

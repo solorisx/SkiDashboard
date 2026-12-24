@@ -40,7 +40,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, transaction
 import numpy as np
 import shapely
-from pyproj import Geod
+from pyproj import Geod, Transformer
 from . import summary_mail
 from .utils import get_turning_points, completeness, completeness_cache
 from .badges import assign_badges, schedule_badge_refresh
@@ -1403,7 +1403,8 @@ class ActivityParser:
         The first and last samples of the rides on lifts over turning points in their middle, sorted and apart.
 
         Such a turning point is none: you can't get off there. Recognised by the samples moving up the lift's line, while
-        a run below it goes back along the line. A ride down by lift is not looked for.
+        a run below it goes back along the line. A ride down by lift is not looked for. No stretch goes over a turning
+        point at a station: there you can get off one lift and on another.
         """
         latlng = activity_streams["latlng"].data
         turning_points = [index for index in turning_points if 0 < index < len(latlng) - 1]
@@ -1414,21 +1415,32 @@ class ActivityParser:
             return []
 
         srid = utm_srid(Point(latlng[0][1], latlng[0][0], srid=4326))
-        samples = shapely.points(np.array(_project(MultiPoint([Point(lon, lat) for lat, lon in latlng]), srid).coords))
+        # All at once: a day has thousands of samples
+        lats, lons = np.array(latlng).T
+        samples = shapely.points(*Transformer.from_crs(4326, srid, always_xy=True).transform(lons, lats))
         times = activity_streams["time"].data
         gaps = {i for i in range(len(times) - 1) if times[i + 1] - times[i] > self.config.RECORDING_GAP_SECONDS}
 
-        projected = []
+        projected, station_points = [], []
+        lifts_at = Counter(point.coords for _, stations in lines for point, _ in stations)
         for points, stations in lines:
             line = shapely.LineString(_project(LineString([point.coords for point in points]), srid).coords)
             marks, uphill = [0.0, line.length], set()
             for point, tag in stations:
-                marks.append(line.project(shapely.Point(_project(point.clone(), srid).coords)))
-                if tag in ("bottom", "top"):
+                station_points.append(shapely.Point(_project(point.clone(), srid).coords))
+                marks.append(line.project(station_points[-1]))
+                # The tag of the only station of a lift that it shares may be the other lift's
+                if tag in ("bottom", "top") and (len(stations) > 1 or lifts_at[point.coords] == 1):
                     uphill.add(1 if (marks[-1] < line.length / 2) == (tag == "bottom") else -1)
             # Without stations that tell, either way along the line
             projected.append((line, np.array(marks), tuple(uphill) if len(uphill) == 1 else (1, -1)))
         tree = shapely.STRtree([line for line, _, _ in projected])
+
+        at_station = [
+            at
+            for at in turning_points
+            if station_points and shapely.distance(samples[at], station_points).min() < STRETCH_CLEAR_METERS
+        ]
 
         found = []
         measured = {}
@@ -1446,6 +1458,8 @@ class ActivityParser:
                     continue
                 for direction in directions:
                     stretch = _stretch_around(at, direction, positions, on_line, gaps)
+                    if stretch and any(stretch[1] < turn < stretch[2] for turn in at_station):
+                        continue
                     if stretch and (best is None or stretch[0] > best[0]):
                         best = stretch
             if best:
