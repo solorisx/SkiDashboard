@@ -879,6 +879,25 @@
         "title": "MeOut",
         "type": "object"
       },
+      "MoneyOut": {
+        "description": "A djmoney value, e.g. {\"amount\": \"12.50\", \"currency\": \"CHF\"}.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "title": "MoneyOut",
+        "type": "object"
+      },
       "MultiPolygonOut": {
         "properties": {
           "coordinates": {
@@ -1393,6 +1412,44 @@
         "title": "RunOut",
         "type": "object"
       },
+      "SeasonPassOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "$ref": "#/components/schemas/MoneyOut"
+          },
+          "valid_from": {
+            "format": "date",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_until": {
+            "format": "date",
+            "title": "Valid Until",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/VerdictOut"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "price",
+          "valid_from",
+          "valid_until",
+          "verdict"
+        ],
+        "title": "SeasonPassOut",
+        "type": "object"
+      },
       "StartPoint": {
         "properties": {
           "lat": {
@@ -1452,6 +1509,128 @@
           "valid_from"
         ],
         "title": "UpcomingPass",
+        "type": "object"
+      },
+      "VerdictOut": {
+        "properties": {
+          "at_latest": {
+            "title": "At Latest",
+            "type": "boolean"
+          },
+          "break_even_ticket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_per_day": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "days_on_other_pass": {
+            "title": "Days On Other Pass",
+            "type": "integer"
+          },
+          "more_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Days"
+          },
+          "paid_off_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Off Day"
+          },
+          "paid_off_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Off On"
+          },
+          "saving": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "paid_off",
+              "unpriced",
+              "not_paid_off",
+              "open",
+              "no_days",
+              "not_started"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tickets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unpriced_days": {
+            "title": "Unpriced Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "days",
+          "days_on_other_pass",
+          "cost_per_day",
+          "tickets",
+          "saving",
+          "paid_off_on",
+          "paid_off_day",
+          "at_latest",
+          "more_days",
+          "unpriced_days",
+          "break_even_ticket"
+        ],
+        "title": "VerdictOut",
         "type": "object"
       }
     },
@@ -2707,6 +2886,105 @@
           }
         ],
         "summary": "Me"
+      }
+    },
+    "/api/v1/passes": {
+      "get": {
+        "description": "All passes of the user, newest first, whatever the plan.\n\nA ski day counts for one pass and is compared with one full-day ticket. ``verdict.saving`` is tickets minus price\n(negative when short; at least that much if ``unpriced_days`` is not 0). Today is in the profile's time zone.",
+        "operationId": "season_passes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SeasonPassOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Season Passes"
       }
     }
   },
