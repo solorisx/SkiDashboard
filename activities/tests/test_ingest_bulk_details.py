@@ -892,7 +892,7 @@ class BusyTests(TransactionTestCase):
 
     def test_restore_with_a_link_does_not_wait_for_an_import(self):
         self.user.socialaccount_set.create(provider="strava", uid="111")
-        with patch("activities.views.sync.refund") as refund:
+        with patch("activities.restore.refund") as refund:
             with patch("activities.views.sync.sync_strava_activity_task") as task:
                 self.restore_while_importing()
 
