@@ -4,10 +4,8 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-import pytz
 import requests
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
 from django.db.models import Count, F, Sum
 from django.db.models.functions import Round
 from django.http import HttpResponse, JsonResponse
@@ -20,14 +18,14 @@ from core.ratelimit import hit, wait_text
 from cost.models import SeasonPass
 from osm.models import Aerialway, SkiArea
 
-from ..corrections import record, snapshot
+from .. import ride_edits
 from ..utils.completeness import (
     calculate_activity_completeness,
     calculate_batch_activity_completeness,
     calculate_activity_piste_completeness,
     calculate_batch_activity_piste_completeness,
 )
-from ..models import Activity, Lap, LiftRide, PisteRide, RideCorrection
+from ..models import Activity, Lap, LiftRide, PisteRide
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import count_ski_days, get_season_dates, get_season_dates_containing, local_date
 
@@ -513,36 +511,6 @@ def _parse_uphill(value):
     raise ValueError("invalid uphill value")
 
 
-def _local_time_to_utc(activity, time_of_day):
-    """Combine the activity's (UTC) date with a local time of day and convert it to UTC.
-
-    Uses the activity's timezone when set and valid, otherwise treats the time as UTC.
-    """
-    naive_dt = datetime.combine(activity.start_time.date(), time_of_day)
-    if activity.timezone:
-        try:
-            return pytz.timezone(activity.timezone).localize(naive_dt).astimezone(pytz.UTC)
-        except Exception as e:
-            logger.error(f"Error converting timestamp to timezone: {e}")
-    return pytz.UTC.localize(naive_dt)
-
-
-def _lock_activity(activity_id, user):
-    """The user's activity, row-locked until the transaction ends, or None. Lock it before its rides, as the parser does."""
-    # no_key: a re-parse of another day may insert rows pointing at this activity; their FK check must not wait (deadlock)
-    return Activity.objects.select_for_update(no_key=True).filter(pk=activity_id, user=user).first()
-
-
-def _ride_of(model, ride_id, activity):
-    """Re-read a ride after the activity lock: a re-parse or another edit may have replaced it."""
-    return model.objects.filter(id=ride_id, lap__activity_id=activity.pk).select_related("lap").first()
-
-
-def _mark_modified(activity):
-    activity.manually_modified = True
-    activity.save(update_fields=["manually_modified"])
-
-
 def _lift_ride_not_found():
     return JsonResponse({"error": "Lift ride not found or does not belong to user."}, status=404)
 
@@ -557,6 +525,10 @@ def _lap_not_found():
 
 def _move_target_not_found():
     return JsonResponse({"error": "Lap not found or does not belong to this activity."}, status=404)
+
+
+def _day_busy():
+    return JsonResponse({"error": "This day is being updated. Please try again in a moment."}, status=409)
 
 
 @require_http_methods(["POST", "PATCH", "DELETE"])
@@ -580,15 +552,12 @@ def lift_ride_api(request, lift_ride_id=None):
             return JsonResponse({"error": "Request body must be a JSON object."}, status=400)
 
     if request.method == "DELETE":
-        with transaction.atomic():
-            activity = _lock_activity(lift_ride.lap.activity_id, request.user)
-            lift_ride = activity and _ride_of(LiftRide, lift_ride.pk, activity)
-            if not lift_ride:
-                return _lift_ride_not_found()
-            record(activity, RideCorrection.Kind.LIFT_DELETE, lift_ride.pk, snapshot(lift_ride), None)
-            _mark_modified(activity)
-            lift_ride.delete()
-            activity.set_num_lift_rides()
+        try:
+            ride_edits.delete_lift_ride(request.user, lift_ride.lap.activity_id, lift_ride.pk)
+        except ride_edits.Busy:
+            return _day_busy()
+        except ride_edits.Gone:
+            return _lift_ride_not_found()
         return HttpResponse(status=204)
 
     elif request.method == "PATCH":
@@ -637,29 +606,20 @@ def lift_ride_api(request, lift_ride_id=None):
                 return _move_target_not_found()
             target_lap_id = target_lap.id
 
-        with transaction.atomic():
-            activity = _lock_activity(lift_ride.lap.activity_id, request.user)
-            lift_ride = activity and _ride_of(LiftRide, lift_ride.pk, activity)
-            if not lift_ride:
-                return _lift_ride_not_found()
-            target_lap = None
-            if target_lap_id:
-                target_lap = Lap.objects.filter(id=target_lap_id, activity_id=activity.pk).first()
-                if not target_lap:
-                    return _move_target_not_found()
-
-            before = snapshot(lift_ride)
-            if aerialway:
-                lift_ride.aerialway = aerialway
-            if time_of_day is not None:
-                lift_ride.timestamp = _local_time_to_utc(activity, time_of_day)
-            if target_lap:
-                lift_ride.lap = target_lap
-            if uphill is not None:
-                lift_ride.uphill = uphill
-            lift_ride.save()
-            record(activity, RideCorrection.Kind.LIFT_EDIT, lift_ride.pk, before, snapshot(lift_ride))
-            _mark_modified(activity)
+        try:
+            ride_edits.edit_lift_ride(
+                request.user,
+                lift_ride.lap.activity_id,
+                lift_ride.pk,
+                aerialway=aerialway,
+                time_of_day=time_of_day,
+                uphill=uphill,
+                lap_id=target_lap_id,
+            )
+        except ride_edits.Busy:
+            return _day_busy()
+        except ride_edits.Gone as gone:
+            return _move_target_not_found() if str(gone) == "target" else _lift_ride_not_found()
         return HttpResponse(status=204)
 
     elif request.method == "POST":
@@ -693,16 +653,12 @@ def lift_ride_api(request, lift_ride_id=None):
         if not lap:
             return _lap_not_found()
 
-        with transaction.atomic():
-            activity = _lock_activity(lap.activity_id, request.user)
-            lap = activity and Lap.objects.filter(id=lap_id, activity_id=activity.pk).first()
-            if not lap:
-                return _lap_not_found()
-            utc_dt = _local_time_to_utc(activity, time_of_day)
-            ride = LiftRide.objects.create(aerialway=aerialway, timestamp=utc_dt, lap=lap, uphill=uphill)
-            record(activity, RideCorrection.Kind.LIFT_ADD, ride.pk, None, snapshot(ride))
-            _mark_modified(activity)
-            activity.set_num_lift_rides()
+        try:
+            ride_edits.add_lift_ride(request.user, lap.activity_id, lap.pk, aerialway, time_of_day, uphill)
+        except ride_edits.Busy:
+            return _day_busy()
+        except ride_edits.Gone:
+            return _lap_not_found()
         return HttpResponse(status=201)
 
 
@@ -714,13 +670,10 @@ def piste_ride_api(request, piste_ride_id):
     if not piste_ride:
         return _piste_ride_not_found()
 
-    if request.method == "DELETE":
-        with transaction.atomic():
-            activity = _lock_activity(piste_ride.lap.activity_id, request.user)
-            piste_ride = activity and _ride_of(PisteRide, piste_ride.pk, activity)
-            if not piste_ride:
-                return _piste_ride_not_found()
-            record(activity, RideCorrection.Kind.PISTE_DELETE, piste_ride.pk, snapshot(piste_ride), None)
-            _mark_modified(activity)
-            piste_ride.delete()
-        return HttpResponse(status=204)
+    try:
+        ride_edits.delete_piste_ride(request.user, piste_ride.lap.activity_id, piste_ride.pk)
+    except ride_edits.Busy:
+        return _day_busy()
+    except ride_edits.Gone:
+        return _piste_ride_not_found()
+    return HttpResponse(status=204)
