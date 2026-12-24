@@ -550,15 +550,31 @@ ownSession("a session that ended in one tab: the other says after sign-in which 
   await expect(other.getByRole("alert")).toContainText("2 files weren't sent.");
 });
 
+/** From now on, or once `/season` is asked for, every answer is the next user's, as the server gives them: the id in `/me` and the header agree. */
+const nextUser = (page: Page, id: number, fromSeason = false) => {
+  let changed = !fromSeason;
+  return page.route("**/api/v1/**", async (route) => {
+    changed ||= route.request().url().endsWith("/season");
+    if (!changed) return route.continue();
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch an answer");
+    });
+    const headers = { ...response.headers(), "x-slopelog-user": String(id) };
+    if (!route.request().url().endsWith("/me")) return route.fulfill({ response, headers });
+    await route.fulfill({ response, headers, json: { ...(await response.json()), id } });
+  });
+};
+const starts = (page: Page) => {
+  const seen = { count: 0 };
+  page.on("domcontentloaded", () => seen.count++);
+  return seen;
+};
+
 ownSession("somebody else's session in this browser: the days of the one before go from the screen", async ({ page, owner }) => {
   await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  const started = starts(page);
   // As after a sign-in on a page that deletes nothing itself
-  await page.route("**/api/v1/me", async (route) => {
-    const response = await route.fetch().catch(() => {
-      throw new Error("could not fetch /api/v1/me");
-    });
-    await route.fulfill({ response, json: { ...(await response.json()), id: Number(owner) + 1 } });
-  });
+  await nextUser(page, Number(owner) + 1);
   await page.route("**/api/v1/days?*", (route) => route.abort());
   // Coming back to the tab an hour later
   await page.clock.setFixedTime(Date.now() + 3_600_000);
@@ -566,6 +582,24 @@ ownSession("somebody else's session in this browser: the days of the one before 
   await expect(page.getByRole("alert")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(DAY)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("slopelog-owner"))).toBe(String(Number(owner) + 1));
+  expect(started.count).toBe(1);
+});
+
+ownSession("the session changes while the page loads: it starts again once, and keeps nothing of the one before", async ({ page, owner }) => {
+  const next = Number(owner) + 1;
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/season");
+  const started = starts(page);
+  // `/me` still answers the one before, the season already the next user
+  await nextUser(page, next, true);
+  await page.goto("/app/");
+  await expect.poll(() => started.count).toBe(2);
+  await expect(page.locator("main h1")).toBeVisible();
+  await expect.poll(() => answers(page, String(next))).toContain("/api/v1/season");
+  await page.waitForTimeout(2000);
+  // The load itself, and one more
+  expect(started.count).toBe(2);
+  expect(await answers(page, owner)).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem("slopelog-owner"))).toBe(String(next));
 });
 
 const offlineLine = (page: Page) => page.locator("p", { has: page.getByRole("status") }).filter({ hasText: /^(Offline|Can't reach Slopelog)/ });
