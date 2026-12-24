@@ -80,6 +80,33 @@ class DipTests(StretchTestCase):
 
         self.assertEqual(len(ActivityParser()._lift_stretches(day, [60])), 1)
 
+    def test_a_stretch_ends_where_the_samples_turn_back(self):
+        # Up to 900 m, a run back under the line, and farther up than before
+        self.lift("long", bottom=(0, 0), top=(0, 1300))
+        day = track(BOTTOM_, HUMP, DIP, (0, 900, 1900), BOTTOM_, (0, 1200, 2100))
+
+        [stretch] = ActivityParser()._lift_stretches(track_to_streams(day), [60])
+
+        self.assertLessEqual(stretch[1], 181)
+
+    def test_a_turning_point_at_a_middle_station_stays(self):
+        Aerialway.objects.all().delete()  # the gondola without that station
+        lift = self.lift("in two sections", bottom=(0, 0), top=(0, 1000), via=[DIP[:2]])
+        lift.station_nodes.add(self.station(DIP[:2], "mid"))
+        streams = track_to_streams(track(BOTTOM_, HUMP, DIP, TOP_))
+
+        self.assertEqual(ActivityParser()._lift_stretches(streams, [120]), [])
+
+    def test_of_two_lifts_that_fit_the_longer_stretch_counts(self):
+        self.lift("short", bottom=(10, 200), top=(10, 800))
+        self.lift("long", bottom=(0, 0), top=(0, 1000))
+        streams = track_to_streams(track(BOTTOM_, HUMP, DIP, TOP_))
+
+        [(first, last)] = ActivityParser()._lift_stretches(streams, [60])
+
+        self.assertLess(first, 5)
+        self.assertGreater(last, 175)
+
     def test_a_recording_gap_ends_the_stretch(self):
         day = track(BOTTOM_, HUMP, DIP, TOP_, *RUN_BESIDE)
         # 10 minutes are missing in the middle of the drop
