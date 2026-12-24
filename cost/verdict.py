@@ -8,6 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_EVEN, ROUND_UP, Decimal
+from typing import NamedTuple
 
 from django.db.models import Q
 from djmoney.money import Money
@@ -69,11 +70,17 @@ def verdict(price, tickets, valid_from, valid_until, today):
     return Verdict("open", saving=saving, more_days=more, **common)
 
 
+class Assignment(NamedTuple):
+    counted: dict  # {pass pk: {day: area ids}}
+    elsewhere: dict  # {pass pk: the days it covers that count for another pass}
+    uncovered: dict  # {day: area ids that no pass could take, so they cost a ticket}
+
+
 def assign(passes, visits):
     """Give each ski day to one pass: a single-area pass before a network, then the earlier start, then the id.
 
-    ``visits`` is [(day, area id)]; ``passes`` come with their network members loaded. Returns
-    ({pass pk: {day: area ids}}, {pass pk: the days it covers that count for another pass}).
+    ``visits`` is [(day, area id)]; ``passes`` come with their network members loaded. An area of a day is uncovered
+    if no pass covers it that day, or each that does has used up its days there.
     """
     order = sorted(passes, key=lambda p: (p.skiarea_id is None, p.valid_from, p.pk))
     limits = {
@@ -87,31 +94,33 @@ def assign(passes, visits):
     for day, area_id in visits:
         by_day[day].add(area_id)
     used = defaultdict(int)  # (pass pk, area id) -> days counted there
-    counted, elsewhere = defaultdict(dict), defaultdict(set)
+    counted, elsewhere, uncovered = defaultdict(dict), defaultdict(set), {}
     for day, areas in sorted(by_day.items()):
-        taken = False
+        taken, held = False, set()
         for season_pass in order:
             covered = {a for a in areas if season_pass.covers_day(a, day)}
             if not covered:
-                continue
-            if taken:
-                elsewhere[season_pass.pk].add(day)
                 continue
             allowed = {
                 a
                 for a in covered
                 if (season_pass.pk, a) not in limits or used[season_pass.pk, a] < limits[season_pass.pk, a]
             }
-            if allowed:
+            held |= allowed
+            if taken:
+                elsewhere[season_pass.pk].add(day)
+            elif allowed:
                 for area_id in allowed:
                     used[season_pass.pk, area_id] += 1
                 counted[season_pass.pk][day] = allowed
                 taken = True
-    return counted, elsewhere
+        if areas - held:
+            uncovered[day] = areas - held
+    return Assignment(counted, elsewhere, uncovered)
 
 
 def ticket_prices(user, area_ids):
-    """(area id, day) -> the user's own full-day ticket, else the general one, else None.
+    """(area id, day) -> the user's own full-day ``TicketPrice``, else the general one, else None.
 
     Never another user's: the rows are filtered here.
     """
@@ -122,28 +131,57 @@ def ticket_prices(user, area_ids):
         found.sort(key=lambda ticket: ticket.user_id is None)
 
     def price_of(area_id, day):
-        return next((ticket.price for ticket in rows.get(area_id, ()) if ticket.is_valid(day)), None)
+        return next((ticket for ticket in rows.get(area_id, ()) if ticket.is_valid(day)), None)
 
     return price_of
 
 
-def day_ticket(area_ids, day, price_of, currency):
-    """The dearest known ticket in the pass's currency among the day's areas, or None."""
-    found = [t for t in (price_of(a, day) for a in area_ids) if t is not None and t.currency == currency]
-    return max(found, key=lambda ticket: ticket.amount, default=None)
+class DayTicket(NamedTuple):
+    ticket: Money | None  # in the currency asked for
+    other_ticket: Money | None  # one in another currency; never converted
+    source: str | None  # "own" or "listed": where the ticket shown comes from
 
 
-def pass_verdicts(user, passes, visits, today):
-    """{pass pk: (Verdict, number of days that count for another pass)} for the user's ``passes``."""
-    counted, elsewhere = assign(passes, visits)
-    price_of = ticket_prices(user, {a for days in counted.values() for areas in days.values() for a in areas})
-    result = {}
-    for season_pass in passes:
-        currency = season_pass.price.currency
-        tickets = [
-            (day, day_ticket(areas, day, price_of, currency))
-            for day, areas in sorted(counted.get(season_pass.pk, {}).items())
-        ]
-        found = verdict(season_pass.price, tickets, season_pass.valid_from, season_pass.valid_until, today)
-        result[season_pass.pk] = (found, len(elsewhere.get(season_pass.pk, ())))
-    return result
+def day_ticket(area_ids, day, price_of, currency=None):
+    """The one full-day ticket of a day: the dearest known among its areas in ``currency``.
+
+    Without a ``currency`` (no pass) it is the CHF one if there is one, else the first by code, and ``other_ticket``
+    is the dearest in the next currency. For a pass ``other_ticket`` is set only if its currency has no ticket.
+    """
+    dearest = {}
+    for area_id in sorted(area_ids):
+        row = price_of(area_id, day)
+        if row is None:
+            continue
+        code = str(row.price.currency)
+        best = dearest.get(code)
+        # At the same amount the user's own price
+        if best is None or (row.price.amount, row.user_id is not None) > (best.price.amount, best.user_id is not None):
+            dearest[code] = row
+    codes = sorted(dearest, key=lambda code: (code != "CHF", code))
+    wanted = str(currency) if currency else next(iter(codes), None)
+    found = dearest.get(wanted)
+    other = next((dearest[code] for code in codes if code != wanted), None)
+    if currency and found:
+        other = None
+    shown = found or other
+    return DayTicket(
+        found.price if found else None,
+        other.price if other else None,
+        ("listed" if shown.user_id is None else "own") if shown else None,
+    )
+
+
+def pass_days(season_pass, counted, price_of):
+    """[(day, DayTicket)] by day: the days counted for the pass, as ``assign`` gave them."""
+    currency = season_pass.price.currency
+    return [
+        (day, day_ticket(areas, day, price_of, currency))
+        for day, areas in sorted(counted.get(season_pass.pk, {}).items())
+    ]
+
+
+def pass_verdict(season_pass, days, today):
+    """The verdict on a pass from its ``pass_days``."""
+    tickets = [(day, found.ticket) for day, found in days]
+    return verdict(season_pass.price, tickets, season_pass.valid_from, season_pass.valid_until, today)

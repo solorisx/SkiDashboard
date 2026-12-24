@@ -1,7 +1,7 @@
 """The cross-user walk: run over the real API, and checked against endpoints that leak on purpose."""
 
 import tempfile
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from django.contrib.auth.models import User
@@ -167,6 +167,44 @@ def passes_case(b=None):
     return Case(make=make, shared_setup=setup)
 
 
+def pass_case():
+    """The page of the owner's pass: a day under it, one that counts for a second pass and an own ticket price."""
+    made = {}
+
+    def setup():
+        made["area"] = make_area("Tickets")
+        return {}
+
+    def make(owner, shared):
+        make_activity(owner, ski_area_id=made["area"].pk)
+        TicketPrice.objects.create(
+            skiarea=made["area"], price=60, user=owner, valid_from=date(2020, 1, 1), valid_until=date(2030, 1, 1)
+        )
+        first, _ = (make_pass(owner, skiarea=made["area"]) for _ in range(2))
+        return {"path.pass_id": first.pk}
+
+    return Case(make=make, shared_setup=setup, owned=frozenset({"path.pass_id"}))
+
+
+def ticket_days_case(season=""):
+    """A day that no pass covers, with an own price, and a day without an area."""
+    made = {}
+
+    def setup():
+        made["area"] = make_area("Tickets")
+        return {}
+
+    def make(owner, shared):
+        make_activity(owner, ski_area_id=made["area"].pk)
+        make_activity(owner, start_time=NOON + timedelta(days=1), ski_area_id=None)
+        TicketPrice.objects.create(
+            skiarea=made["area"], price=60, user=owner, valid_from=date(2020, 1, 1), valid_until=date(2030, 1, 1)
+        )
+        return {}
+
+    return Case(make=make, shared_setup=setup, plain={"query.season": season})
+
+
 ASSET = "walk.js"
 
 # Every operation of the real API needs a case here
@@ -177,6 +215,8 @@ CASES = {
     ),
     ("GET", "/api/v1/map-config"): Case(make=plain_make),
     ("GET", "/api/v1/passes"): passes_case(),
+    ("GET", "/api/v1/passes/{pass_id}"): pass_case(),
+    ("GET", "/api/v1/ticket-days"): ticket_days_case(),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
     ("GET", "/api/v1/areas/next"): Case(make=on_new_area, plain={"query.date": "2026-01-10", "query.season": ""}),
@@ -221,6 +261,12 @@ class RealApiWalk(TestCase):
         a = User.objects.create_user("a", first_name="Ann")
         b = User.objects.create_user("b")
         cases = {**CASES, ("GET", "/api/v1/passes"): passes_case(b)}
+        self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
+    def test_ticket_days_of_a_season(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        cases = {**CASES, ("GET", "/api/v1/ticket-days"): ticket_days_case("2025-2026")}
         self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
     def test_days_of_a_lift_and_of_a_piste(self):

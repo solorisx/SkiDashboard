@@ -33,6 +33,7 @@ const day = {
   runs: [],
   badges: [],
   season_pass: null,
+  season_pass_id: null,
   corrected: false,
   strava_url: null,
   uncovered_start: null,

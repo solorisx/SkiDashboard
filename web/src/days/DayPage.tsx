@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 
 import { type Day, dayQuery } from "../api/days";
 import { NotFoundPage } from "../app/NotFoundPage";
@@ -128,7 +128,11 @@ function DayView({ id }: { id: number }) {
           </section>
         )}
         <footer className="mt-8 border-t border-border pt-4 text-sm text-text-muted">
-          {day.season_pass && <p className="text-base text-text-primary">{t("day.pass", { name: day.season_pass })}</p>}
+          {day.season_pass_id !== null && (
+            <Link className={`${link} text-base`} to={`/passes/${day.season_pass_id}`}>
+              {t("day.pass", { name: day.season_pass || t("next.aPass") })}
+            </Link>
+          )}
           {day.corrected && <p>{t("day.corrected")}</p>}
           <a className={`${link} mr-4`} href={`/activities/${day.id}/`}>
             {t("day.correct")}

@@ -5,16 +5,23 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { SeasonPass } from "../api/passes";
 import { createQueryClient } from "../app/queryClient";
-import { t } from "../messages";
-import { chf, seasonPass } from "./fixtures";
+import { t } from "../messages/passes";
+import { chf, seasonPass, ticketDay, ticketDays } from "./fixtures";
 import { PassesPage } from "./PassesPage";
 
+let without: () => Response;
+const asked: string[] = [];
+
 function show(answer: () => Response | Promise<Response>, timeZone = "Europe/Zurich") {
-  vi.stubGlobal("fetch", async (request: Request) =>
-    new URL(request.url).pathname === "/api/v1/me"
-      ? Response.json({ id: 1, display_name: "Lea", theme: "light", time_zone: timeZone, current_season: "2025-2026", flags: {} })
-      : answer(),
-  );
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { pathname, search } = new URL(request.url);
+    if (pathname === "/api/v1/me") {
+      return Response.json({ id: 1, display_name: "Lea", theme: "light", time_zone: timeZone, current_season: "2025-2026", flags: {} });
+    }
+    if (pathname !== "/api/v1/ticket-days") return answer();
+    asked.push(search);
+    return without();
+  });
   render(
     <QueryClientProvider client={createQueryClient()}>
       <RouterProvider router={createMemoryRouter([{ path: "*", element: <PassesPage /> }], { initialEntries: ["/passes"] })} />
@@ -36,6 +43,8 @@ const large = () => texts("[data-verdict]")[0];
 const rows = () => texts("[data-earlier] li");
 
 beforeEach(() => {
+  without = () => Response.json(ticketDays());
+  asked.length = 0;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-03-20T12:00:00Z"));
 });
@@ -218,4 +227,54 @@ test("loading, then a failure with another try", async () => {
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   await vi.waitFor(() => expect(large()).toBe("Paid off on 14 Feb, day 15"));
+});
+
+const line = () => texts("[data-without]")[0];
+const days = (count: number) => Array.from({ length: count }, (_, i) => ticketDay({ date: `2026-01-${String(20 - i)}` }));
+
+test.each([
+  ["all priced", ticketDays({ days: days(4), totals: [chf("268.00")] }), "4 days, CHF 268 in day tickets"],
+  [
+    "prices missing",
+    ticketDays({ days: days(4), totals: [chf("134.00")], unpriced_days: 2 }),
+    "4 days, at least CHF 134, 2 prices missing",
+  ],
+  [
+    "two currencies, never added up",
+    ticketDays({ days: days(2), totals: [chf("67.00"), { amount: "60.00", currency: "EUR" }] }),
+    "2 days, CHF 67 and EUR 60 in day tickets",
+  ],
+  ["no price at all", ticketDays({ days: days(1), unpriced_days: 1 }), "1 day, 1 price missing"],
+  ["a free ticket", ticketDays({ days: days(1), totals: [chf("0.00")] }), "1 day, CHF 0 in day tickets"],
+])("the days without a pass, %s", async (_, found, what) => {
+  without = () => Response.json(found);
+  await shown(seasonPass());
+  await vi.waitFor(() => expect(line()).toBe(`Without a pass this season: ${what}`));
+  expect(asked).toEqual(["?season=2025-2026"]);
+  expect(document.querySelector("[data-without]")!.getAttribute("href")).toBe("/passes/without");
+});
+
+test("no day without a pass: no line; also without any pass there is one", async () => {
+  await shown(seasonPass());
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  expect(line()).toBeUndefined();
+  cleanup();
+  without = () => Response.json(ticketDays({ days: days(2), unpriced_days: 2 }));
+  show(() => Response.json([]));
+  await vi.waitFor(() => expect(line()).toContain("2 days"));
+});
+
+test("the days without a pass that can't be loaded offer another try", async () => {
+  without = () => Response.json({}, { status: 400 });
+  await shown(seasonPass());
+  await vi.waitFor(() => expect(main()).toContain(t("passes.withoutFailed")));
+  without = () => Response.json(ticketDays({ days: days(1), unpriced_days: 1 }));
+  fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
+  await vi.waitFor(() => expect(line()).toContain("1 price missing"));
+});
+
+test("cards and earlier rows open the page of their pass", async () => {
+  await shown(seasonPass({ id: 7 }), seasonPass({ id: 9, name: "Old Hill", valid_until: "2026-01-31" }));
+  expect(screen.getByRole("link", { name: "Fictive Alps" }).getAttribute("href")).toBe("/passes/7");
+  expect(screen.getByRole("link", { name: "Old Hill" }).getAttribute("href")).toBe("/passes/9");
 });

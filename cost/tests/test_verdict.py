@@ -136,7 +136,7 @@ class Assignment(TestCase):
         )
 
     def assign(self, *visits):
-        counted, elsewhere = assign(user_season_passes(self.user), [(day(n), area.pk) for n, area in visits])
+        counted, elsewhere, _ = assign(user_season_passes(self.user), [(day(n), area.pk) for n, area in visits])
         return (
             {pk: {number(d): areas for d, areas in days.items()} for pk, days in counted.items()},
             {pk: {number(d) for d in days} for pk, days in elsewhere.items()},
@@ -228,7 +228,8 @@ class Tickets(TestCase):
 
     def of(self, area=None, on=TODAY):
         area = area or self.a
-        return ticket_prices(self.user, [self.a.pk, self.b.pk])(area.pk, on)
+        found = ticket_prices(self.user, [self.a.pk, self.b.pk])(area.pk, on)
+        return found and found.price
 
     def test_own_before_general_and_never_another_users(self):
         self.price(99, user=self.other)
@@ -257,20 +258,21 @@ class Tickets(TestCase):
         self.price(60)
         price_of = ticket_prices(self.user, [self.a.pk, self.b.pk])
         both = [self.a.pk, self.b.pk]
-        self.assertEqual(day_ticket(both, TODAY, price_of, chf(0).currency), chf("60"))  # B has none
+        self.assertEqual(day_ticket(both, TODAY, price_of, chf(0).currency).ticket, chf("60"))  # B has none
         self.price(75, area=self.b)
         price_of = ticket_prices(self.user, both)
-        self.assertEqual(day_ticket(both, TODAY, price_of, chf(0).currency), chf("75"))
+        self.assertEqual(day_ticket(both, TODAY, price_of, chf(0).currency).ticket, chf("75"))
 
     def test_another_currency_is_not_converted(self):
         self.price(60)
         self.price(90, area=self.b, currency="EUR")
         both = [self.a.pk, self.b.pk]
         price_of = ticket_prices(self.user, both)
-        self.assertEqual(day_ticket(both, TODAY, price_of, chf(0).currency), chf("60"))
-        self.assertIsNone(day_ticket([self.b.pk], TODAY, price_of, chf(0).currency))
+        self.assertEqual(day_ticket(both, TODAY, price_of, chf(0).currency).ticket, chf("60"))
+        self.assertIsNone(day_ticket([self.b.pk], TODAY, price_of, chf(0).currency).ticket)
 
     def test_an_own_price_in_another_currency_is_not_replaced_by_the_general_one(self):
         self.price(60)
         self.price(55, user=self.user, currency="EUR")
-        self.assertIsNone(day_ticket([self.a.pk], TODAY, ticket_prices(self.user, [self.a.pk]), chf(0).currency))
+        price_of = ticket_prices(self.user, [self.a.pk])
+        self.assertIsNone(day_ticket([self.a.pk], TODAY, price_of, chf(0).currency).ticket)
