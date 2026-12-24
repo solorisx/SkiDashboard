@@ -210,6 +210,8 @@ test("nothing is kept that isn't known here", () => {
     "./store.ts": [
       "const cache = await caches.open(name);",
       "if (holder() !== user) await caches.delete(name);",
+      "const changed = Number(localStorage.getItem(CHANGED));",
+      "localStorage.setItem(CHANGED, String(Date.now()));",
       'const ids = JSON.parse(localStorage.getItem(AREAS) ?? "[]") as unknown;',
       "const saveAreas = (ids: number[]) => localStorage.setItem(AREAS, JSON.stringify(ids.slice(0, MOST_AREAS)));",
       "const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
@@ -232,6 +234,7 @@ test("nothing is kept that isn't known here", () => {
   expect(sources["../app/worker.ts"]).toContain('const THEME = "slopelog-theme";');
   expect(sources["../import/send.ts"]).toContain('const LOST = "import-unsent";');
   expect(sources["./store.ts"]).toContain('const AREAS = "slopelog-areas";');
+  expect(sources["./store.ts"]).toContain('const CHANGED = "slopelog-changed";');
   expect(sources["./ahead.ts"]).toContain('const ASKED = "slopelog-persist";');
   expect(sources["../install/prompt.ts"]).toContain('const KEY = "slopelog-install";');
 });

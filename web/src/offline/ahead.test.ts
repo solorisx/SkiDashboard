@@ -191,6 +191,17 @@ test("stops when the app is hidden, and goes on 5 seconds after it is shown agai
   expect(asked).toHaveLength(LISTS.length + 20 + (asked.length - new Set(asked).size));
 });
 
+test("of two windows only one asks", async () => {
+  const request = vi.fn<(name: string, options: LockOptions, work: (lock: unknown) => unknown) => unknown>((_name, _options, work) => work(null));
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  await startApp();
+  expect(asked).toEqual([]);
+  request.mockImplementation((_name, _options, work) => work({}));
+  await startApp();
+  expect(asked).not.toEqual([]);
+  Reflect.deleteProperty(navigator, "locks");
+});
+
 test("a failed request ends the round, and no screen is told", async () => {
   answer = (path) => (path === "/api/v1/areas" ? refusal(500) : byDefault(path));
   await startApp();

@@ -5,7 +5,7 @@
  * Which user: every answer about somebody says whose it is (`X-Slopelog-User`). It is kept only for the user who holds
  * the device, and that is looked at again after writing, as a sign-out or another sign-in can come in between.
  */
-import { api, ApiError } from "../api/client";
+import { api, ApiError, sentAt } from "../api/client";
 // Nothing is stored that couldn't be deleted: this file only loads together with signing out without a signal
 import "./SignedOut";
 import { offline, type State } from "./state";
@@ -64,11 +64,22 @@ async function forget(url: string, cache: Cache) {
 /** The lists and sums a day counts in. */
 const COUNTED = /\/(days|season|areas(\/totals|\/\d+\/ridden)?)$/;
 
+/** When a day was last changed, in any tab. An answer about days that was asked for before may not know of it. */
+const CHANGED = "slopelog-changed";
+
+function isOutdated(url: string, sent: number) {
+  const path = pathOf(url);
+  const changed = Number(localStorage.getItem(CHANGED));
+  // A time in the future is from a clock that was wrong
+  return (COUNTED.test(path) || /\/days\/\d/.test(path)) && sent <= changed && changed <= Date.now();
+}
+
 /** After every write to a day (api/client.ts): it goes, and with it every list and sum that still has it as it was. Never throws. */
 export async function dropDay(id: string): Promise<void> {
   try {
     const user = holder();
     if (!user) return;
+    localStorage.setItem(CHANGED, String(Date.now()));
     await change(user, async (cache) => {
       await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
       for (const { url } of await cache.keys()) if (COUNTED.test(pathOf(url))) await cache.delete(url);
@@ -79,7 +90,7 @@ export async function dropDay(id: string): Promise<void> {
 }
 
 /** A good answer to a GET, or one that `isGone`. Never throws: a full or refused storage leaves the app as it is. */
-export async function keep(url: string, response: Response): Promise<void> {
+export async function keep(url: string, response: Response, sent = Date.now()): Promise<void> {
   try {
     const user = holder();
     const about = response.headers.get("X-Slopelog-User");
@@ -87,7 +98,7 @@ export async function keep(url: string, response: Response): Promise<void> {
     if (isGone(response)) return await change(user, (cache) => forget(url, cache));
     if (!response.ok) return;
     const body = await response.arrayBuffer();
-    if (body.byteLength > LIMIT) return;
+    if (body.byteLength > LIMIT || isOutdated(url, sent)) return;
     const headers = {
       "Content-Type": "application/json",
       "X-Slopelog-User": user,
@@ -97,6 +108,8 @@ export async function keep(url: string, response: Response): Promise<void> {
     };
     await change(user, async (cache) => {
       await cache.put(url, new Response(body, { headers }));
+      // Changed while it was written
+      if (isOutdated(url, sent)) await cache.delete(url);
       await shrink(cache);
     });
   } catch {
@@ -256,7 +269,7 @@ export async function answer(request: Request, live: Promise<Response>, page: st
   if (kept) {
     if (first !== "silent" || answers === before) lose(down);
     // Too late for the screen, but newer than what is stored
-    if (first === "silent") live.then((response) => keep(url, response)).catch(() => {});
+    if (first === "silent") live.then((response) => keep(url, response, sentAt.get(request))).catch(() => {});
     return show(kept, url, page);
   }
   // Slow, and there is nothing else
