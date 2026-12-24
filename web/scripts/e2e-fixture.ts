@@ -1,4 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
+import { mkdir, writeFile } from "node:fs/promises";
 import { test as base, expect, type Page } from "@playwright/test";
 
 export const E2E_NOW = "2026-03-20 12:00:00";
@@ -51,11 +52,21 @@ export const test = base.extend<Fixtures>({
     await provide(async (name) => {
       await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark)/);
       await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({
-        path: `e2e-results/screens/${name}-${info.project.name}-${theme}.png`,
-        fullPage: true,
-        animations: "disabled",
-      });
+      const shoot = () => page.screenshot({ fullPage: true, animations: "disabled" });
+      let picture = await shoot();
+      // A map's canvas can be empty for a moment after a change of size, such as the one for a picture of the whole
+      // page: it is taken again until two in a row are the same
+      if (await page.locator("[data-ready] canvas").count()) {
+        await expect
+          .poll(async () => {
+            const last = picture;
+            picture = await shoot();
+            return picture.equals(last);
+          })
+          .toBe(true);
+      }
+      await mkdir("e2e-results/screens", { recursive: true });
+      await writeFile(`e2e-results/screens/${name}-${info.project.name}-${theme}.png`, picture);
       await checkAccessibility(page);
     });
   },
