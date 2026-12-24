@@ -595,7 +595,9 @@ def lift_ride_api(request, lift_ride_id=None):
     if request.method in ("PATCH", "DELETE") and not lift_ride_id:
         return JsonResponse({"error": "Lift ride id is required."}, status=400)
     if lift_ride_id:
-        lift_ride = LiftRide.objects.filter(id=lift_ride_id, lap__activity__user=request.user).first()
+        lift_ride = (
+            LiftRide.objects.filter(id=lift_ride_id, lap__activity__user=request.user).select_related("lap").first()
+        )
         if not lift_ride:
             return _lift_ride_not_found()
 
@@ -660,6 +662,9 @@ def lift_ride_api(request, lift_ride_id=None):
                 activity__user=request.user,
             ).first()
             if not target_lap:
+                # The whole day may have gone since the ride was read: then it is the ride that is not found
+                if not LiftRide.objects.filter(pk=lift_ride.pk).exists():
+                    return _lift_ride_not_found()
                 return _move_target_not_found()
             target_lap_id = target_lap.id
 
@@ -723,7 +728,9 @@ def lift_ride_api(request, lift_ride_id=None):
 @login_required
 def piste_ride_api(request, piste_ride_id):
     """API endpoint to delete a piste ride by ID."""
-    piste_ride = PisteRide.objects.filter(id=piste_ride_id, lap__activity__user=request.user).first()
+    piste_ride = (
+        PisteRide.objects.filter(id=piste_ride_id, lap__activity__user=request.user).select_related("lap").first()
+    )
     if not piste_ride:
         return _piste_ride_not_found()
 

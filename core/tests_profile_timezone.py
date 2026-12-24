@@ -121,11 +121,11 @@ class ProfileSaveRefreshTests(ProfileTestCase):
 
     def assert_refreshes(self, **overrides):
         version = completeness_cache.user_version(self.user.id)
-        with mock.patch("core.profile_settings.cluster_activities_into_trips") as cluster:
+        with mock.patch("core.profile_settings.recluster_user_trips") as cluster:
             self.post(**overrides)
 
         self.assertNotEqual(completeness_cache.user_version(self.user.id), version)
-        cluster.assert_called_once_with(self.user)
+        cluster.assert_called_once_with(self.user.pk)
         self.delay.assert_called_once_with(self.user.id)
 
     def test_saving_a_zone_stores_it_and_moves_the_season_bounds(self):
@@ -161,7 +161,7 @@ class ProfileSaveRefreshTests(ProfileTestCase):
     def test_unrelated_save_refreshes_nothing(self):
         version = completeness_cache.user_version(self.user.id)
 
-        with mock.patch("core.profile_settings.cluster_activities_into_trips") as cluster:
+        with mock.patch("core.profile_settings.recluster_user_trips") as cluster:
             self.post(username="renamed", opt_in_newsletter="on")
 
         self.assertEqual(completeness_cache.user_version(self.user.id), version)
@@ -204,7 +204,7 @@ class DetectTimezoneTests(ProfileTestCase):
         delay = mock.patch("cost.tasks.recompute_activity_costs.delay")
         self.delay = delay.start()
         self.addCleanup(delay.stop)
-        cluster = mock.patch("core.profile_settings.cluster_activities_into_trips")
+        cluster = mock.patch("core.profile_settings.recluster_user_trips")
         self.cluster = cluster.start()
         self.addCleanup(cluster.stop)
         self.version = completeness_cache.user_version(self.user.id)
@@ -233,7 +233,7 @@ class DetectTimezoneTests(ProfileTestCase):
         self.assertEqual(self.profile.timezone, "Europe/Zurich")
         self.assertFalse(self.profile.profile_confirmed)
         self.assertNotEqual(completeness_cache.user_version(self.user.id), self.version)
-        self.cluster.assert_called_once_with(self.user)
+        self.cluster.assert_called_once_with(self.user.pk)
         self.delay.assert_called_once_with(self.user.id)
 
     def test_a_confirmed_profile_is_left_alone(self):
