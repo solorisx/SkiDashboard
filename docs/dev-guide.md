@@ -94,7 +94,7 @@ If the page says “The map can't be shown,” check WebGL2 in the browser conso
 
 After a client build, a local server with `DJANGO_DEBUG=False` needs `python3 manage.py collectstatic --noinput` from the project root and a server restart. With Docker Compose, `docker compose restart web` runs `collectstatic` during startup. Reload the page after the restart. A stale collection can leave the map worker missing even when the rest of the Day page loads.
 
-In the browser's Network tab, check that `drawMap-*.js`, `drawMap-*.css`, and `maplibre-gl-worker-*.mjs` return 200. The `.js` and `.mjs` responses need a JavaScript content type. Check `/api/v1/days/<id>/map` and `/api/v1/map-config` next. If the track draws and only the background is missing, check the raster tile requests for network or CORS errors.
+In the browser's Network tab, check that `createMap-*.js`, `createMap-*.css`, `drawMap-*.js` (on an area page `drawArea-*.js`), and `maplibre-gl-worker-*.mjs` return 200. The `.js` and `.mjs` responses need a JavaScript content type. Check `/api/v1/days/<id>/map` and `/api/v1/map-config` next. If the track draws and only the background is missing, check the raster tile requests for network or CORS errors.
 
 #### Browser tests (screenshots)
 
