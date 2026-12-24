@@ -5,7 +5,6 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
-from django.db import transaction
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
@@ -18,7 +17,8 @@ from ..batch import parse_strava_activity
 from ..forms import BadgeReassignmentForm, GlobalSyncForm, PerUserSyncForm, StravaSyncForm
 from ..models import Activity, ActivitySource, IgnoredSource
 from ..reprocess import reprocess_provider
-from ..sources import ImportsRunning, restore_ignored
+from ..restore import Limited, restore_deleted
+from ..sources import ImportsRunning
 from ..tasks import (
     scheduled_strava_sync,
     sync_strava_activity_task,
@@ -160,32 +160,9 @@ def restore_deleted_activity(request, pk):
     With a Strava link the import is queued. Without one the block is only removed: the user imports the file again.
     """
     get_object_or_404(IgnoredSource, pk=pk, user=request.user)
-    if not SocialAccount.objects.filter(user=request.user, provider="strava").exists():
-        try:
-            ignored = restore_ignored(request.user, pk)
-        except ImportsRunning:
-            messages.warning(request, MSG_IMPORT_RUNNING)
-            return redirect("strava-connection")
-        if ignored is None:
-            raise Http404("No such deleted activity")
-        messages.success(request, "Import the archive or the file again to bring the day back.")
-        return redirect("strava-connection")
-    limit = hit("strava_sync", request.user)
-    if not limit.allowed:
-        messages.warning(
-            request,
-            f"You synced with Strava recently. You can try again in {wait_text(limit)}.",
-        )
-        return redirect("strava-connection")
 
-    def queue_import(ignored):
-        try:
-            sync_strava_activity_task.delay(request.user.id, int(ignored.external_id))
-        except Exception as e:
-            # Put the row back so the user can try again
-            IgnoredSource.objects.bulk_create([ignored], ignore_conflicts=True)
-            refund(limit)
-            logger.error(f"Failed to queue a restore for user {request.user.id}: {type(e).__name__}")
+    def say(restored):
+        if restored.failed:
             messages.error(request, "Could not restore the activity. Please try again later.")
             return
         messages.success(
@@ -195,15 +172,20 @@ def restore_deleted_activity(request, pk):
         )
 
     try:
-        with transaction.atomic():
-            ignored = restore_ignored(request.user, pk)
-            if ignored is None:
-                refund(limit)
-                raise Http404("No such deleted activity")
-            transaction.on_commit(lambda: queue_import(ignored))
+        restored = restore_deleted(request.user, pk, delay=sync_strava_activity_task.delay, on_queued=say)
     except ImportsRunning:
-        refund(limit)
         messages.warning(request, MSG_IMPORT_RUNNING)
+        return redirect("strava-connection")
+    except Limited as refused:
+        messages.warning(
+            request,
+            f"You synced with Strava recently. You can try again in {wait_text(refused.limit)}.",
+        )
+        return redirect("strava-connection")
+    if restored is None:
+        raise Http404("No such deleted activity")
+    if not restored.importing:
+        messages.success(request, "Import the archive or the file again to bring the day back.")
     return redirect("strava-connection")
 
 
