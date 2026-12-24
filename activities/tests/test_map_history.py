@@ -19,7 +19,6 @@ from osm.models import Aerialway, Piste, Way, WayNode
 
 from .regression.resort import lonlat
 from .test_lift_fallbacks import START, FallbackTestCase, track
-from .test_lift_ranking import BOTTOM, TOP
 
 # The gone rows were last seen in SEEN; the newest import is later than any of the days
 SEEN = datetime(2025, 10, 1, 12, 0, tzinfo=timezone.utc)
@@ -142,6 +141,17 @@ class LiftTests(HistoryTestCase):
         self.import_done()
 
         self.assertEqual(self.lifts(self.parse(OLD_DAY, *UP_AND_DOWN)), ["former"])
+
+    def test_ends_in_the_next_cell_of_the_search_are_near(self):
+        # 20 m apart, on the two sides of 46.51 degrees north, where the search changes cells
+        for up, at in (("former", 1100), ("again", 1120)):
+            row = self.lift(up, bottom=(0, at), top=(0, at + 900))
+            self.gone(row) if up == "former" else self.stored(row, SEEN + timedelta(days=1))
+        self.import_done()
+
+        absent = history.absent_lifts(OLD_DAY, (7.0, 46.0, 8.0, 47.0))
+
+        self.assertEqual(list(Aerialway.objects.filter(pk__in=absent).values_list("name", flat=True)), ["former"])
 
     def test_of_two_that_were_both_in_the_map_the_ridden_one_is_taken(self):
         self.gone(self.lift("gone since", via=[(0, 500)]))

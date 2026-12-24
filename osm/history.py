@@ -4,6 +4,7 @@ The import dates them only when it has read all ways of a complete file (``confi
 kept an older date was not in that file. Rows without a date are not yet confirmed and count as existing.
 """
 
+from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
 from typing import NamedTuple
 
@@ -95,8 +96,9 @@ def absent_lifts(day, box, limit=None):
     living = [lift for lift in lifts if not (lift.verified_on and lift.verified_on < limit)]
     absent = {old.id for old in gone if old.verified_on < expired_before(day)}
     redrawn, replaced_by_other = set(), []
+    nearby = _by_end(living)
     for old in gone:
-        for new in living:
+        for new in _with_an_end_near(old, nearby):
             # Both in the map at the same time: they are two lifts
             if new.created_on <= old.verified_on or not _same_ends(old, new):
                 continue
@@ -131,6 +133,28 @@ def _lifts_in(box):
         cursor.execute(sql, box)
         cursor.nextset()  # past the result of SET
         return [_Lift(*row[:4], ((row[4], row[5]), (row[6], row[7])) if row[4] is not None else ()) for row in cursor]
+
+
+def _cell(point):
+    """The cell of a (lon, lat) point. Cells are wider than SAME_END_M, up to 84 degrees of latitude."""
+    return int(point[0] // 0.01), int(point[1] // 0.01)
+
+
+def _by_end(lifts):
+    """{cell: the lifts with an end in it}, so that a box of any size is compared in little time."""
+    cells = defaultdict(set)
+    for lift in lifts:
+        for end in lift.ends:
+            cells[_cell(end)].add(lift)
+    return cells
+
+
+def _with_an_end_near(lift, cells):
+    """The lifts of ``_by_end`` that may have an end within SAME_END_M of the first end of ``lift``."""
+    if not lift.ends:
+        return set()
+    x, y = _cell(lift.ends[0])
+    return set().union(*(cells.get((x + dx, y + dy), ()) for dx in (-1, 0, 1) for dy in (-1, 0, 1)))
 
 
 def _same_ends(a, b):
