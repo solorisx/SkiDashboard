@@ -32,9 +32,13 @@ export const deletedDaysQuery = queryOptions({
   },
   staleTime: Infinity,
   gcTime: 0,
-  refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
 });
+
+/**
+ * The same for the row in the settings, kept apart: with one key the next screen would take over what the last one had,
+ * and `gcTime: 0` would never drop it.
+ */
+export const deletedCountQuery = queryOptions({ ...deletedDaysQuery, queryKey: ["deleted-days-count"] });
 
 export type Restored = { result: "importing" | "unblocked" } | { again: number };
 

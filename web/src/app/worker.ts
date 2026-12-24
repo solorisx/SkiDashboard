@@ -1,4 +1,5 @@
 /** The page's side of the service worker (core/templates/pwa/app-sw.js): registering, updates and a new version. */
+import { followedTheme } from "./theme";
 
 const HOUR = 3_600_000;
 const THEME = "slopelog-theme";
@@ -108,7 +109,7 @@ export function applyStoredTheme(): void {
   const root = document.documentElement;
   if (!("stored" in root.dataset)) return;
   try {
-    if (localStorage.getItem(THEME) === "dark") root.classList.add("dark");
+    if ((followedTheme() ?? localStorage.getItem(THEME)) === "dark") root.classList.add("dark");
   } catch {
     // As above
   }

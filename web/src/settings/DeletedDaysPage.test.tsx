@@ -1,6 +1,6 @@
 import { onlineManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "../app/queryClient";
@@ -17,6 +17,17 @@ const days = (count: number, total = count) => ({
     deleted_on: `2026-01-${String(14 - i).padStart(2, "0")}T12:00:00Z`,
   })),
 });
+
+const settings = {
+  time_zone: "Europe/Zurich",
+  time_zones: ["Europe/Zurich"],
+  season_start: { month: 7, day: 1 },
+  excluded_lift_types: [],
+  lift_types: [],
+  summary_email: false,
+  newsletter: false,
+  theme: "light",
+};
 
 let client: QueryClient;
 let sent: string[];
@@ -139,20 +150,41 @@ test.each([
   [0, null],
 ])("the settings lead to them only when there are some: %s", async (total, name) => {
   show(days(0, total), undefined, <SettingsPage />);
-  client.setQueryData(["settings"], {
-    time_zone: "Europe/Zurich",
-    time_zones: ["Europe/Zurich"],
-    season_start: { month: 7, day: 1 },
-    excluded_lift_types: [],
-    lift_types: [],
-    summary_email: false,
-    newsletter: false,
-    theme: "light",
-  });
+  client.setQueryData(["settings"], settings);
   await screen.findByRole("heading", { level: 2, name: t("settings.more") });
-  await vi.waitFor(() => expect(client.getQueryData(["deleted-days"])).toBeDefined());
+  await vi.waitFor(() => expect(client.getQueryData(["deleted-days-count"])).toBeDefined());
+  // Also drawn, where there is something to draw
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
   await vi.waitFor(() =>
     expect(screen.queryByRole("link", { name: /Deleted days/ })?.getAttribute("href") ?? null).toBe(name && "/settings/deleted-days"),
   );
   expect(screen.queryByRole("link", { name: /Deleted days/ })?.textContent ?? null).toBe(name);
+});
+
+test("after a restore neither the settings nor the list, seen again, has that day", async () => {
+  let left = days(2);
+  show(
+    {},
+    async () => {
+      left = days(1);
+      return Response.json({ result: "importing" });
+    },
+    <Routes>
+      <Route path="/" element={<SettingsPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/settings/deleted-days" element={<DeletedDaysPage />} />
+    </Routes>,
+  );
+  const serve = window.fetch;
+  vi.stubGlobal("fetch", async (request: Request) =>
+    request.method === "GET" && request.url.endsWith("/deleted-days") ? Response.json(left) : serve(request),
+  );
+  client.setQueryData(["settings"], settings);
+  fireEvent.click(await screen.findByRole("link", { name: "Deleted days (2)" }));
+  const [row] = await rows();
+  fireEvent.click(button(row!));
+  await vi.waitFor(() => expect(said(row!)).toBe(t("deleted.importing")));
+  fireEvent.click(screen.getByRole("link", { name: t("deleted.back") }));
+  fireEvent.click(await screen.findByRole("link", { name: "Deleted days (1)" }));
+  await vi.waitFor(async () => expect(await rows()).toHaveLength(1));
 });
