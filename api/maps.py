@@ -30,6 +30,7 @@ class MultiPolygonOut(Schema):
 class LiftProperties(Schema):
     name: str | None
     type: str
+    osm_way: int | None  # OpenStreetMap's id of the way
 
 
 class LiftFeature(Schema):
@@ -50,6 +51,7 @@ class PisteProperties(Schema):
     difficulty: str | None
     counted: bool
     piste: int  # the same for all ways of one piste: the lowest way id among them
+    osm_way: int | None
 
 
 class PisteFeature(Schema):
