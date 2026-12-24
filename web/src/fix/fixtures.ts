@@ -1,5 +1,5 @@
 import type { Day } from "../api/days";
-import type { FixRun, NearbyLift, Ride, Rides, RunPiste } from "../api/rides";
+import type { FixRun, NearbyLift, NearbyPiste, Ride, Rides, RunPiste } from "../api/rides";
 
 export const fixDay = (change: Partial<Day> = {}): Day => ({
   id: 7,
@@ -79,5 +79,14 @@ export const nearby = (change: Partial<NearbyLift> = {}): NearbyLift => ({
   type: "gondola",
   metres: 40,
   counts: true,
+  ...change,
+});
+
+export const nearbyPiste = (change: Partial<NearbyPiste> = {}): NearbyPiste => ({
+  piste_ids: [8, 9],
+  name: "Long Run",
+  ref: "8",
+  difficulty: "easy",
+  metres: 30,
   ...change,
 });
