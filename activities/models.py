@@ -269,6 +269,8 @@ class RideCorrection(models.Model):
         LIFT_DELETE = "lift_delete", "Lift ride deleted"
         LIFT_EDIT = "lift_edit", "Lift ride edited"
         PISTE_DELETE = "piste_delete", "Piste ride deleted"
+        PISTE_ADD = "piste_add", "Piste ride added"
+        PISTE_EDIT = "piste_edit", "Piste ride edited"
 
     activity = models.ForeignKey(Activity, on_delete=models.CASCADE, related_name="corrections")
     kind = models.CharField(max_length=16, choices=Kind.choices)
