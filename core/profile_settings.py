@@ -3,7 +3,7 @@
 from django.db import transaction
 
 from activities.tasks import reassign_badges_task
-from activities.trips import cluster_activities_into_trips
+from activities.trips import recluster_user_trips
 from activities.utils import completeness_cache
 from core.forms import timezone_names
 from core.models import UserProfile
@@ -33,7 +33,7 @@ def refresh(user, changed):
         completeness_cache.bump(user.id)
     user_id = user.id
     try:
-        cluster_activities_into_trips(user)
+        recluster_user_trips(user.pk)
     finally:
         # Queued also if the trips fail: the setting is stored, and saving it again would refresh nothing.
         # Local dates and seasons shift for every activity, so the badges are all reassigned

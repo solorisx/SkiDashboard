@@ -231,7 +231,7 @@ class TokenRefreshTests(TransactionTestCase):
     def test_a_failed_refresh_changes_nothing_and_releases_the_row(self):
         self.strava.used.add("refresh-0")
 
-        with self.assertLogs("activities.strava_interface", "ERROR"), self.assertRaises(Fault):
+        with self.assertLogs("activities.strava_interface", "WARNING"), self.assertRaises(Fault):
             self.get_token()
 
         self.assertEqual(self.row(), ("old", "refresh-0"))
@@ -315,7 +315,7 @@ class HungRefreshTests(TransactionTestCase):
 
     def test_a_hung_refresh_ends_and_releases_the_row(self):
         def get_token():
-            with self.assertLogs("activities.strava_interface", "ERROR"):
+            with self.assertLogs("activities.strava_interface", "WARNING"):
                 strava_interface.get_access_token(self.user)
 
         with mock.patch.object(strava_interface, "TOKEN_REFRESH_TIMEOUT", (1, 1)):

@@ -5,7 +5,7 @@ from django.views import View
 from django.http import JsonResponse
 from django.core.paginator import Paginator
 from django.core.serializers import serialize
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.contrib.gis.geos import LineString, Point
 from django.db.models import F
 from django.db.models.functions import Round
@@ -61,6 +61,8 @@ def activity_list(request):
     # Get filter parameters
     ski_area_filter = request.GET.get("ski_area")
     season_filter = request.GET.get("season")
+    if not is_valid_season_label(season_filter):
+        season_filter = None  # an unreadable season counts as none, also for premium users
     group_by_ski_area = request.GET.get("group_by") == "ski_area"
     group_sort = request.GET.get("group_sort", "name")  # 'name' or 'visits'
 
@@ -70,13 +72,11 @@ def activity_list(request):
     current_season_label = None
     if not is_premium:
         current_season_label = get_current_season_label(request.user)
-        if season_filter and is_valid_season_label(season_filter) and season_filter != current_season_label:
+        if season_filter and season_filter != current_season_label:
             messages.warning(request, "Upgrade to Premium to view past seasons.")
             return redirect("premium_info")
-        # No season or a malformed one: fall back to the current season
+        # No season: the current one
         effective_season = current_season_label
-        if season_filter != current_season_label:
-            season_filter = None
 
     activities = get_user_activities_base_query(request.user).order_by("-timestamp")
 
@@ -543,8 +543,11 @@ class ActivityAPI(LoginRequiredMixin, View):
         """Handle PATCH requests to update an activity."""
         import json
 
+        not_found = JsonResponse({"success": False, "error": "Activity not found"}, status=404)
         try:
-            activity = get_object_or_404(Activity, id=activity_id, user=request.user)
+            activity = Activity.objects.filter(id=activity_id, user=request.user).first()
+            if activity is None:
+                return not_found
             data = json.loads(request.body)
 
             # Update activity name if provided
@@ -558,7 +561,14 @@ class ActivityAPI(LoginRequiredMixin, View):
                     )
 
                 activity.name = new_name
-                activity.save(update_fields=["name"])
+                try:
+                    # A savepoint, so that the row can still be looked up after a failed save
+                    with transaction.atomic():
+                        activity.save(update_fields=["name"])
+                except DatabaseError:
+                    if Activity.objects.filter(pk=activity.pk).exists():
+                        raise
+                    return not_found
 
                 logging.getLogger(__name__).info(f"Activity name updated (ID: {activity_id}) by user {request.user.id}")
 

@@ -24,6 +24,12 @@ export function formatDate(value: string | Date, timeZone: string): string {
   return `${day} ${month} ${year}`;
 }
 
+/** "24 Dec" */
+export function formatDayMonth(value: string | Date, timeZone: string): string {
+  const { day, month } = parts(value, timeZone);
+  return `${day} ${month}`;
+}
+
 /** "09:30" */
 export function formatTime(value: string | Date, timeZone: string): string {
   const { hour, minute } = parts(value, timeZone);
