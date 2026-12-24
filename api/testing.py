@@ -10,8 +10,10 @@ from typing import Callable
 
 from django.apps import apps
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Q
 from django.test import Client, override_settings
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
 from activities.models import StravaSyncSettings
 from core.models import PremiumConfig
@@ -24,6 +26,7 @@ ID_NAME = re.compile(r"((?<![a-zA-Z0-9])(?i:ids?|pks?)|(?<=[a-z0-9])(Ids?|IDs?|P
 GLOBAL_MODELS = (StravaSyncSettings, PremiumConfig)
 PAGING = {"query.page", "query.page_size"}
 MISSING_ID = 10**9
+MULTIPART = "multipart/form-data"
 
 
 def _nothing(*args):
@@ -89,7 +92,7 @@ def request_fields(operation, schema):
             continue
         visit(parameter["schema"], f"{parameter['in']}.{parameter['name']}")
     for content_type, content in operation.get("requestBody", {}).get("content", {}).items():
-        if content_type != "application/json":
+        if content_type not in ("application/json", MULTIPART):
             problems.append(f"body: {content_type} is not supported by the walk")
         else:
             visit(content["schema"], "body")
@@ -129,13 +132,19 @@ def _put(target, parts, value):
         target[name] = value
 
 
-def _call(client, method, path, values, has_body):
+def _call(client, method, path, values, operation):
     parts = {"path": {}, "query": {}, "body": {}}
     for where, value in values.items():
         location, _, rest = where.partition(".")
         _put(parts[location], rest.split("."), copy.deepcopy(value))
-    data = json.dumps(parts["body"]) if has_body else ""  # "{}" when every optional field is left out
     url = path.format(**parts["path"])
+    content = operation.get("requestBody", {}).get("content", {})
+    if MULTIPART in content:
+        # A file is (name, bytes) in the case
+        body = {name: SimpleUploadedFile(*v) if isinstance(v, tuple) else v for name, v in parts["body"].items()}
+        data = encode_multipart(BOUNDARY, body)
+        return client.generic(method, url, data, content_type=MULTIPART_CONTENT, query_params=parts["query"])
+    data = json.dumps(parts["body"]) if content else ""  # "{}" when every optional field is left out
     return client.generic(method, url, data, content_type="application/json", query_params=parts["query"])
 
 
@@ -187,7 +196,7 @@ def check_case(key, operation, schema, case, user_a, user_b, no_user_data=False)
     def call(client, values, warm=False):
         if not warm:
             cache.clear()
-        return _call(client, method, path, {**base, **values}, "requestBody" in operation)
+        return _call(client, method, path, {**base, **values}, operation)
 
     own = case.make(user_b, shared) if case.owned else {}
     # An owned id may be optional: leave each one out, then all of them. A required one just fails both times.
