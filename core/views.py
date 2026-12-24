@@ -24,24 +24,20 @@ from activities import history_import
 from activities.views import home_stats, season_stats
 
 from activities.strava_interface import deauthorize_strava
-from activities.tasks import reassign_badges_task
-from activities.trips import cluster_activities_into_trips
-from activities.utils import completeness_cache
-from cost.tasks import recompute_activity_costs
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.contrib.auth import logout
-from django.db import transaction
 from django.urls import reverse
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 from allauth.socialaccount.models import SocialAccount, SocialToken
 
+from . import profile_settings
 from .account_deletion import delete_account, disconnect_strava, is_busy
 from .export import EXPORT_SECONDS, ExportTooLarge, build_export
-from .forms import UserDeleteForm, UserProfileForm, timezone_names
+from .forms import UserDeleteForm, UserProfileForm
 from .map_tiles import get_map_tile_config
 from .models import UserProfile
 from .ratelimit import hit, refund, wait_text
@@ -294,19 +290,6 @@ def terms_of_service(request):
     return render(request, "base/terms.html")
 
 
-def _refresh_date_dependent_data(user, timezone_changed):
-    """Refresh what depends on the profile time zone or the season start."""
-    # UserProfile.save() already bumps the completeness cache when the season start changes
-    if timezone_changed:
-        completeness_cache.bump(user.id)
-    cluster_activities_into_trips(user)
-    user_id = user.id
-    # Local dates and seasons shift for every activity, so the badges are all reassigned
-    transaction.on_commit(lambda: reassign_badges_task.delay(user_id), robust=True)
-    # Robust, so an unreachable broker doesn't fail the save
-    transaction.on_commit(lambda: recompute_activity_costs.delay(user_id), robust=True)
-
-
 @csrf_exempt  # RFC 8058 one-click POSTs carry no token. The POST may only ever switch this one opt-in off.
 def summary_email_unsubscribe(request, token):
     """Turn off activity summary emails from the signed link in the email. No login; GET changes nothing."""
@@ -344,8 +327,7 @@ def profile_management(request):
         if form.is_valid():
             updated_profile = form.save()
 
-            if {"timezone", "season_start_month", "season_start_day"} & set(form.changed_data):
-                _refresh_date_dependent_data(request.user, timezone_changed="timezone" in form.changed_data)
+            profile_settings.refresh(request.user, form.changed_data)
 
             # Mark profile as confirmed on first save
             if is_first_time:
@@ -417,10 +399,6 @@ def toggle_dark_mode(request):
     return JsonResponse({"dark_mode": profile.dark_mode})
 
 
-# Storing one of these would end detection while the profile is effectively still on UTC
-UTC_ALIASES = frozenset({"UTC", "Etc/UTC", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "UCT", "Universal", "Zulu"})
-
-
 @require_http_methods(["POST"])
 @login_required
 def detect_timezone(request):
@@ -429,15 +407,10 @@ def detect_timezone(request):
         zone = json.loads(request.body)["timezone"]
     except (ValueError, KeyError, TypeError):
         zone = None
-    if not isinstance(zone, str) or zone in UTC_ALIASES or zone not in timezone_names():
+    if not profile_settings.is_detectable(zone):
         return JsonResponse({"error": "invalid timezone"}, status=400)
-    # One conditional update, so a settings save that lands first is not overwritten
-    updated = UserProfile.objects.filter(user=request.user, timezone="UTC", profile_confirmed=False).update(
-        timezone=zone
-    )
-    if updated:
-        _refresh_date_dependent_data(request.user, timezone_changed=True)
-    return JsonResponse({"updated": bool(updated)})
+    updated = profile_settings.store_detected_time_zone(request.user, zone)
+    return JsonResponse({"updated": updated})
 
 
 # ---------------------------------------------------------------------------
