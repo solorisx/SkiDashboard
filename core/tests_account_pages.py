@@ -89,6 +89,15 @@ class AccountPageTests(TestCase):
             self.assertIn(f"{field['id']}_error", described)
             self.assertLessEqual(set(described), ids)
 
+    def assert_summary_takes_the_focus(self, page):
+        summaries = [a for a in page.all("div") if "summary" in a.get("class", "").split()]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual((summaries[0]["role"], summaries[0]["tabindex"]), ("alert", "-1"))
+        self.assertIn("autofocus", summaries[0])
+        for field in page.all("input"):
+            if field.get("aria-invalid") == "true":
+                self.assertIn(f"#{field['id']}", page.links())
+
     # ── Every page in every state ──
 
     def test_sign_in(self, _mail):
@@ -105,6 +114,7 @@ class AccountPageTests(TestCase):
         for response in (wrong, unknown):
             self.assert_page(response, "Sign in")
             self.assertContains(response, "The email address and/or password you specified are not correct.")
+            self.assert_summary_takes_the_focus(Page(response))
         self.assert_errors_are_tied_to_fields(Page(self.client.post(url, {})))
 
     def test_sign_up(self, _mail):
@@ -118,8 +128,12 @@ class AccountPageTests(TestCase):
         self.assertIn("right: -99999px", website["style"])
         self.assertNotIn(website["id"], [a.get("for") for a in page.all("label")])
 
+        self.assertNotContains(self.client.get(url), "autofocus")
         response = self.client.post(url, {"email": "not-an-address", "password1": "a", "password2": "b"})
-        self.assert_errors_are_tied_to_fields(self.assert_page(response, "Create account"))
+        page = self.assert_page(response, "Create account")
+        self.assert_errors_are_tied_to_fields(page)
+        self.assert_summary_takes_the_focus(page)
+        self.assertContains(response, ">Email: Enter a valid email address.</a>")
 
     @override_settings(TURNSTILE_SITE_KEY="site", TURNSTILE_SECRET_KEY="secret")
     def test_sign_up_with_the_bot_check(self, _mail):
@@ -257,6 +271,19 @@ class AccountPageTests(TestCase):
         url = reverse("account_reset_password") + f"?next={NEXT}"
         page = self.assert_page(self.client.get(url), "Forgot password")
         self.assertEqual(page.hidden_next(), [])
+
+    def test_no_next_in_the_new_password_form(self, sent):
+        self.user()
+        self.client.post(reverse("account_reset_password"), {"email": "skier@example.com"})
+        body = sent.call_args.kwargs["body"]
+        link = urlsplit(next(word for word in body.split() if "/password/reset/key/" in word)).path
+        url = self.client.get(link)["Location"] + f"?next={NEXT}"
+        self.assertEqual(self.assert_page(self.client.get(url), "New password").hidden_next(), [])
+
+    def test_no_next_in_the_sign_out_form(self, _mail):
+        self.client.force_login(self.user()[0])
+        response = self.client.get(reverse("account_logout"), {"next": NEXT})
+        self.assertEqual(self.assert_page(response, "Sign out").hidden_next(), [])
 
     def test_other_addresses_are_in_no_link(self, _mail):
         _, address = self.user(verified=False)
