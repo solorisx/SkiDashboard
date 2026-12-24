@@ -1,9 +1,6 @@
-import type { MouseEvent } from "react";
 import { Link } from "react-router";
 
-import { navigation } from "../api/client";
 import { t } from "../messages";
-import { wipe } from "../offline/wipe";
 import { Mark } from "./Mark";
 import { Heading, Page } from "./ui";
 
@@ -16,16 +13,6 @@ const CURRENT_APP = [
 
 const row =
   "flex min-h-14 items-center px-4 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
-
-/** What the device has kept of the user goes first, and then the page. */
-async function signOut(event: MouseEvent<HTMLAnchorElement>) {
-  // Into another tab: this one stays, and hears of the sign-out
-  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-  event.preventDefault();
-  const { href } = event.currentTarget;
-  await wipe();
-  navigation.assign(href);
-}
 
 export function MorePage() {
   return (
@@ -58,7 +45,8 @@ export function MorePage() {
           </Link>
         </li>
         <li>
-          <a className={row} href="/accounts/logout/" onClick={(event) => void signOut(event)}>
+          {/* Only asks. The answer signs out, and has the device cleared: here and in the other tabs */}
+          <a className={row} href="/accounts/logout/">
             {t("more.signOut")}
           </a>
         </li>

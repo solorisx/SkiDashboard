@@ -109,7 +109,7 @@ test("nothing is kept that isn't known here", () => {
   expect(found).toEqual({
     // Read only: Django sets it
     "../api/client.ts": ['return /(?:^|;\\s*)csrftoken=([^;]+)/.exec(document.cookie)?.[1] ?? "";'],
-    "../app/App.tsx": ["sessionStorage.clear();"],
+    "../app/App.tsx": ["if (left) sessionStorage.clear();"],
     "../app/worker.ts": ["localStorage.setItem(THEME, theme);", 'if (localStorage.getItem(THEME) === "dark") root.classList.add("dark");'],
     "../import/send.ts": [
       "if (count) sessionStorage.setItem(`${LOST}:${state.owner}`, String(count));",

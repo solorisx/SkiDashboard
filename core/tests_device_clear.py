@@ -123,7 +123,7 @@ class OwnerScriptTests(TestCase):
         self.assertEqual(re.findall(r"<(\w+)", head), ["head", "meta", "script"])
 
     def test_pages_name_their_user_only(self):
-        for path in ("/", "/coverage/", "/nothing-here/"):
+        for path in ("/", "/accounts/login/", "/coverage/", "/nothing-here/"):
             with self.subTest(path=path):
                 self.assertNames(self.client.get(path).content.decode(), "")
         self.client.force_login(self.user)

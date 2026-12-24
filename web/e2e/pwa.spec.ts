@@ -183,6 +183,18 @@ const store = (page: Page, owner: string) =>
     localStorage.setItem("slopelog-owner", user);
   }, owner);
 
+/** Fills in the sign-in page. */
+async function signInOn(page: Page) {
+  await page.locator('input[name="login"]').fill("demo@slopelog.invalid");
+  await page
+    .locator('input[name="password"]')
+    .fill(process.env.DEMO_PASSWORD!)
+    .catch(() => {
+      throw new Error("could not fill in the password");
+    });
+  await page.locator('input[name="password"]').press("Enter");
+}
+
 const DAY = /10 Jan 2026/;
 
 ownSession("the client keeps nothing of the user that isn't known", async ({ page, context }) => {
@@ -207,8 +219,6 @@ ownSession("signing out in the client clears the device, also for another tab an
   await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
   await page.getByRole("link", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/accounts\/logout\/$/);
-  // Before the question is answered
-  expect((await kept(page)).filter((name) => name.startsWith("slopelog-data-") || name === "slopelog-areas")).toEqual([]);
   await page.locator('form[action="/accounts/logout/"] button').click();
   await expect(page).toHaveURL(/:8001\/$/);
   await expect(other).toHaveURL(/\/accounts\/login\//);
@@ -244,14 +254,7 @@ ownSession("a session that has ended: nothing is left once somebody has signed i
   await context.clearCookies({ name: "sessionid" });
   await page.goto("/home/");
   await expect(page).toHaveURL(/\/accounts\/login\//);
-  await page.locator('input[name="login"]').fill("demo@slopelog.invalid");
-  await page
-    .locator('input[name="password"]')
-    .fill(process.env.DEMO_PASSWORD!)
-    .catch(() => {
-      throw new Error("could not fill in the password");
-    });
-  await page.locator('input[name="password"]').press("Enter");
+  await signInOn(page);
   await expect(page).toHaveURL(/\/home\/$/);
   await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual([]);
 });
@@ -283,4 +286,64 @@ ownSession("brought back by the browser as it was, the page shows nothing before
   });
   expect(shown).toBe("hidden");
   await expect(page).toHaveURL(/\/accounts\/login\//);
+});
+
+/** Chooses two files on the import screen, neither of which gets sent: the first has no answer. */
+async function chooseFiles(page: Page) {
+  await page.route("**/api/v1/imports/files", () => {});
+  await page.goto("/app/import");
+  await page.locator('input[type="file"]').setInputFiles(
+    ["a.gpx", "b.gpx"].map((name) => ({ name, mimeType: "application/gpx+xml", buffer: Buffer.from("<gpx/>") })),
+  );
+  await expect(page.getByText("Sending…")).toBeVisible();
+  await expect(page.getByText("Waiting")).toBeVisible();
+}
+
+ownSession("the question before signing out changes nothing: another tab keeps its files until the answer", async ({ page, context, owner }) => {
+  await store(page, owner);
+  const other = await context.newPage();
+  await chooseFiles(other);
+  const before = await kept(page);
+  await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+  await page.getByRole("link", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/accounts\/logout\/$/);
+  await other.waitForTimeout(1000);
+  expect(await kept(page)).toEqual(before);
+  await expect(other.getByText("Sending…")).toBeVisible();
+  await expect(other.getByText("Waiting")).toBeVisible();
+
+  await page.locator('form[action="/accounts/logout/"] button').click();
+  await expect(other).toHaveURL(/\/accounts\/login\//);
+  expect(await kept(other)).toEqual([]);
+  await expect.poll(() => kept(page)).toEqual([]);
+});
+
+ownSession("a session that ended in one tab: the other says after sign-in which files weren't sent", async ({ page, context }) => {
+  const other = await context.newPage();
+  await chooseFiles(other);
+  await context.clearCookies({ name: "sessionid" });
+  await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
+  await expect(page).toHaveURL(/\/accounts\/login\//);
+  await expect(other).toHaveURL(/\/accounts\/login\/\?next=\/app\/import$/);
+  await signInOn(other);
+  await expect(other).toHaveURL(/\/app\/import$/);
+  await expect(other.getByRole("alert")).toContainText("2 files weren't sent.");
+});
+
+ownSession("somebody else's session in this browser: the days of the one before go from the screen", async ({ page, owner }) => {
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  // As after a sign-in on a page that deletes nothing itself
+  await page.route("**/api/v1/me", async (route) => {
+    const response = await route.fetch().catch(() => {
+      throw new Error("could not fetch /api/v1/me");
+    });
+    await route.fulfill({ response, json: { ...(await response.json()), id: Number(owner) + 1 } });
+  });
+  await page.route("**/api/v1/days?*", (route) => route.abort());
+  // Coming back to the tab an hour later
+  await page.clock.setFixedTime(Date.now() + 3_600_000);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(DAY)).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("slopelog-owner"))).toBe(String(Number(owner) + 1));
 });

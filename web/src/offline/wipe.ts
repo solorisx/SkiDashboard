@@ -1,7 +1,8 @@
 /**
- * What this device keeps of the user, and how it goes: on signing out, when the session has ended and when somebody
- * else is signed in. The pages of the server do the same (core/templates/includes/device_owner.html). On the device
- * every key starts with `slopelog-` and every cache of answers with `slopelog-data-`.
+ * What this device keeps of the user, and how it goes when the session has ended or somebody else is signed in. Signing
+ * out is the server's: its answer has the browser delete everything, and its pages do as this file does
+ * (core/templates/includes/device_owner.html). On the device every key starts with `slopelog-` and every cache of
+ * answers with `slopelog-data-`.
  */
 
 /** Whose data is on the device: a user's id. */

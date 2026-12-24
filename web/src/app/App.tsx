@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 
 import { ApiError, session } from "../api/client";
@@ -14,26 +14,38 @@ import { navigation, rememberTheme } from "./worker";
 
 const hide = () => void (document.documentElement.style.visibility = "hidden");
 
-/** Shows nothing until the page has started again and asked who is signed in. */
-function restart() {
+/**
+ * Shows nothing until the page has started again and asked who is signed in. How many files weren't sent is noted for
+ * the user's next sign-in, unless they `left`.
+ */
+function restart(left: boolean) {
   hide();
   // Files still to be sent would hold the reload with a question
   session.ended();
   navigation.reload();
   // After the reload is on its way, as it throws where the browser refuses storage
-  sessionStorage.clear();
+  if (left) sessionStorage.clear();
 }
 
-window.addEventListener("storage", () => isOther() && restart());
+// Without a key, the server had everything deleted: signed out. Else the session may have ended in another tab
+window.addEventListener("storage", ({ key }) => isOther() && restart(key === null));
 // The browser may keep the page as it is, and bring it back with "Back"
 window.addEventListener("pagehide", hide);
-window.addEventListener("pageshow", ({ persisted }) => persisted && restart());
+window.addEventListener("pageshow", ({ persisted }) => persisted && restart(isOther()));
 
 /** Loads the user once, applies the theme, then shows the screen. */
 export function App() {
   const me = useQuery(meQuery);
   const theme = me.data?.theme;
   const { pathname } = useLocation();
+
+  // Somebody else has signed in, and the screens still have what they loaded before: gone before the next paint
+  const id = me.data?.id;
+  const before = useRef(id);
+  useLayoutEffect(() => {
+    if (before.current && id && before.current !== id) restart(true);
+    before.current = id;
+  }, [id]);
 
   useEffect(() => {
     // The shell view already set the class; this follows a later change
