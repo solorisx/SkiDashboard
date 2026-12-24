@@ -1,4 +1,4 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -197,6 +197,20 @@ test.each([
 function refusal(path: readonly string[], code: string) {
   return Response.json({ error: { code: "validation_error", message: "", fields: [{ path, code }] } }, { status: 422 });
 }
+
+test("known to be offline, the save is still tried and fails at once, not held until later", async () => {
+  show(gaps, () => Promise.reject(new TypeError("Failed to fetch")));
+  await openRow("14 Feb");
+  type("60");
+  onlineManager.setOnline(false);
+  try {
+    save();
+    await vi.waitFor(() => expect(screen.getByRole("alert").textContent).toBe(t("price.offline")));
+    expect(sent).toHaveLength(1);
+  } finally {
+    onlineManager.setOnline(true);
+  }
+});
 
 test("while saving: one request, and the form stays", async () => {
   const held: ((answer: Response) => void)[] = [];
