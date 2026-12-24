@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PassDetail } from "../api/passes";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/passes";
-import { chf, passDay, passDetail } from "./fixtures";
+import { area, chf, passDay, passDetail } from "./fixtures";
 import { PassPage } from "./PassPage";
 
 const eur = (amount: string) => ({ amount, currency: "EUR" });
@@ -26,7 +26,13 @@ function show(answer: () => Response, path = "/passes/7") {
 
 const clean = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
 const main = () => clean(document.querySelector("main")!.textContent!);
-const texts = (selector: string) => [...document.querySelectorAll(selector)].map((found) => clean(found.textContent!));
+/** What shows: without what only a screen reader hears. */
+const texts = (selector: string) =>
+  [...document.querySelectorAll(selector)].map((found) => {
+    const visible = found.cloneNode(true) as Element;
+    for (const hidden of visible.querySelectorAll(".sr-only")) hidden.remove();
+    return clean(visible.textContent!);
+  });
 const href = (name: string | RegExp) => screen.queryByRole("link", { name })?.getAttribute("href");
 
 async function shown(pass: PassDetail) {
@@ -76,7 +82,7 @@ test("paid off at the latest says so also at the line", async () => {
 });
 
 test("two recordings on a day: two links", async () => {
-  await shown(passDetail({ days: [passDay({ day_ids: [4, 5], areas: [{ id: 1, name: "A" }, { id: 2, name: "B" }] })] }));
+  await shown(passDetail({ days: [passDay({ day_ids: [4, 5], areas: [area(1, "A"), area(2, "B")] })] }));
   expect(texts("[data-day]")[0]).toBe("14 FebA, BCHF 67Recording 1Recording 2");
   expect(href("Recording 1 of 14 Feb")).toBe("/days/4");
   expect(href("Recording 2 of 14 Feb")).toBe("/days/5");
