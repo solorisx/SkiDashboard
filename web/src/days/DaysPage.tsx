@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "react-router";
 
 import { type DayRow, daysQuery } from "../api/days";
@@ -95,8 +95,11 @@ export function DaysPage() {
   // "No days" is only believed once asked for here: an import may have changed it since the list was last shown
   const query = useInfiniteQuery({ ...daysQuery, refetchOnMount: ({ state }) => (hasDays(state.data) ? true : "always") });
   const none = !!query.data && !hasDays(query.data);
+  // Once shown, the welcome stays when a later request fails
+  const [welcomed, setWelcomed] = useState(false);
+  if (none && query.isFetchedAfterMount && !query.isError && !welcomed) setWelcomed(true);
   if (query.isPending || (none && !query.isFetchedAfterMount)) return <Loading />;
-  if (query.isError && (none || !query.data)) {
+  if (query.isError && (!query.data || (none && !welcomed))) {
     return (
       <Page>
         <Failed page error={query.error} retry={() => void query.refetch()} />

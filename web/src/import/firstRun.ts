@@ -23,12 +23,14 @@ type Visit = {
   none?: boolean;
   /** The server has answered the time zone. */
   zoned?: boolean;
+  /** Requests not settled yet: a file has waited for them, and the next one doesn't. */
+  busy: Set<"days" | "zone">;
 };
 let visit: Visit | undefined;
 
 export const forgetVisit = () => void (visit = undefined);
 
-const of = (owner: number) => (visit?.owner === owner ? visit : (visit = { owner, one: undefined }));
+const of = (owner: number) => (visit?.owner === owner ? visit : (visit = { owner, one: undefined, busy: new Set() }));
 
 /** `keys`: the files of one choice that will be sent. A day opens only if the visit's one choice had one file. */
 export function chosen(owner: number, keys: number[]) {
@@ -66,10 +68,14 @@ async function sendZone(mine: Visit, queryClient: QueryClient) {
 /** Before each attempt to send a file: what wasn't answered yet is asked again. Never fails. */
 export async function beforeSending(owner: number, queryClient: QueryClient) {
   const mine = of(owner);
-  const open = [
-    ...(mine.none === undefined ? [askDays(mine, queryClient)] : []),
-    ...(mine.zoned ? [] : [sendZone(mine, queryClient)]),
-  ];
+  const open: Promise<void>[] = [];
+  const ask = (name: "days" | "zone", request: typeof askDays) => {
+    if (mine.busy.has(name)) return;
+    mine.busy.add(name);
+    open.push(request(mine, queryClient).finally(() => mine.busy.delete(name)));
+  };
+  if (mine.none === undefined) ask("days", askDays);
+  if (!mine.zoned) ask("zone", sendZone);
   let timer: number | undefined;
   const late = new Promise((resolve) => (timer = window.setTimeout(resolve, WAIT_MS)));
   await Promise.race([Promise.allSettled(open), late]);

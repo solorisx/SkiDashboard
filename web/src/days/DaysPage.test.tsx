@@ -139,6 +139,16 @@ test.each([
   expect(screen.queryByRole("heading", { name: "Welcome to Slopelog" })).toBeNull();
 });
 
+test("the welcome stays when a later request fails", async () => {
+  show(list([]), failure);
+  await screen.findByRole("heading", { level: 1, name: "Welcome to Slopelog" });
+  await act(() => client.refetchQueries({ queryKey: ["days"] }));
+  expect(client.getQueryState(["days"])!.status).toBe("error");
+  // The screen hears of it a moment later
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Slopelog");
+});
+
 test("with days, only the days are asked for", async () => {
   const fetch = show(list([row(1)]));
   await rowOf("Area 1");

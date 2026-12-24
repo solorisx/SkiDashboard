@@ -282,6 +282,17 @@ test("chosen offline and sent again: the zone goes along then", async () => {
   expect(log.lastIndexOf("POST /api/profile-timezone/")).toBeLessThan(log.lastIndexOf("POST /api/v1/imports/files"));
 });
 
+test("while the zone request hangs, only the first file waits and none asks again", async () => {
+  zone = "UTC";
+  browserIn("Europe/Zurich");
+  zoneAnswer = () => new Promise<Response>(() => {});
+  await show();
+  await pick("a.gpx", "b.gpx", "c.gpx");
+  await pass(3000);
+  await sentFiles(3);
+  expect(zonePosts).toHaveLength(1);
+});
+
 test("while the zone is on its way the file is listed, and a reload warns", async () => {
   zone = "UTC";
   browserIn("Europe/Zurich");
