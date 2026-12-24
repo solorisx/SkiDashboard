@@ -65,7 +65,7 @@ from .strava_interface import (
 logger = logging.getLogger("core")
 
 # Raise on any change to how the lift graph is built, so graphs cached by the previous code are not used.
-LIFT_GRAPH_FORMAT = 4
+LIFT_GRAPH_FORMAT = 5
 
 # A gone piste is not counted beside living ones of its type ridden on the same lap, if this share of it lies near
 # to them: then it is the same run, drawn again. A newer one, never in the map together with it, may be farther off
@@ -409,6 +409,35 @@ def _stations_along_lifts(aerialways: QuerySet) -> Dict[int, List[Station]]:
         else:
             stations.sort(key=lambda s: (s.altitude is None, s.altitude or 0))
     return stations_by_lift
+
+
+def _far_ends(aerialways: QuerySet) -> Dict[int, Station]:
+    """
+    A second station, for the graph only, by lift id for each lift that has one: at the farther end of its line.
+
+    It is not saved and must never reach a query. Its id is the negative lift id, so no stored station has it. Lifts
+    without a line of at least 2 nodes get none. ``aerialways`` need their ``station_nodes`` and the stations' nodes
+    prefetched.
+    """
+    one_station = {
+        lift: lift.station_nodes.all()[0] for lift in aerialways if lift.way_id and len(lift.station_nodes.all()) == 1
+    }
+    if not one_station:
+        return {}
+    lines = defaultdict(list)
+    way_nodes = WayNode.objects.filter(way_id__in=[lift.way_id for lift in one_station])
+    for way_id, geom in way_nodes.order_by("way_id", "sequence", "id").values_list("way_id", "node__geom"):
+        lines[way_id].append(geom)
+
+    far_ends = {}
+    for lift, station in one_station.items():
+        line = lines[lift.way_id]
+        if len(line) < 2:
+            continue
+        end = max((line[0], line[-1]), key=lambda point: _metres_between(point, station.node.geom))
+        tag = {"bottom": "top", "top": "bottom"}.get(station.station, "")
+        far_ends[lift.id] = Station(id=-lift.id, node=Node(geom=end), station=tag)
+    return far_ends
 
 
 def _pick_lift(
@@ -939,6 +968,11 @@ class ActivityParser:
         logger.info("Number of nearby stations: %s", len(nearby_stations))
         logger.info("Adding direct lift connections")
         stations_by_lift = _stations_along_lifts(nearby_aerialways)
+        far_ends = _far_ends(nearby_aerialways)
+        for lift_id, far_end in far_ends.items():
+            stations_by_lift[lift_id].append(far_end)
+        # After the stored ones, so that these get their walking connections as before
+        nearby_stations += sorted(far_ends.values(), key=lambda station: station.id)
         for aerialway in nearby_aerialways:
             stations = stations_by_lift[aerialway.id]
             for station_a, station_b in zip(stations, stations[1:]):
@@ -1072,14 +1106,10 @@ class ActivityParser:
 
         if not start_stations or not end_stations:
             logger.debug("No valid stations found, trying to find aerialway without stations")
-
             lift = self._find_aerialway_fallback(start, end, start_stations, end_stations)
-
-            self.profiler.end_operation("get_aerialways")
             if lift:
+                self.profiler.end_operation("get_aerialways")
                 return [(lift, uphill)]
-            else:
-                return []  # No valid stations found
 
         if start_activity:
             graph = self.build_lift_graph(start_activity)
@@ -1088,13 +1118,18 @@ class ActivityParser:
             graph = self.build_lift_graph(start)
             logger.debug("graph built from start point")
 
+        # The far ends of one-station lifts count as stations too, after the stored ones
+        start_ends = start_stations + self._far_ends_near(graph, start)
+        end_ends = end_stations + self._far_ends_near(graph, end)
         # Get the shortest station path from multiple start and end stations
-        station_path = self.dijkstra(start_stations, end_stations, graph)
+        station_path = self.dijkstra(start_ends, end_ends, graph) if start_ends and end_ends else []
         if not station_path and start_activity:
             # try again with start point if path not found on graph centered on activity start
             logger.debug("No path found, trying again with graph centered on start point")
             graph = self.build_lift_graph(start)
-            station_path = self.dijkstra(start_stations, end_stations, graph)
+            start_ends = start_stations + self._far_ends_near(graph, start)
+            end_ends = end_stations + self._far_ends_near(graph, end)
+            station_path = self.dijkstra(start_ends, end_ends, graph) if start_ends and end_ends else []
 
         logger.debug(f"Station path: {station_path}")
 
@@ -1133,9 +1168,21 @@ class ActivityParser:
                     stretches.append([connection, station_a, station_b])
 
         aerialway_path = [(lift, _leg_uphill(first, last)) for lift, first, last in stretches]
+        # Not for a path without a lift: its ends are beside one station, or it is a walk
+        if not station_path and start_stations and end_stations:
+            lift = self._find_aerialway_fallback(start, end, start_stations, end_stations)
+            if lift:
+                aerialway_path = [(lift, True)]
         logger.debug(f"Aerialway path: {aerialway_path}")
         self.profiler.end_operation("get_aerialways")
         return aerialway_path
+
+    def _far_ends_near(self, graph: Dict[Station, List], point: Point) -> List[Station]:
+        """The stations made up by ``_far_ends`` in a graph that are near ``point``, nearest first."""
+        near = sorted(
+            (_metres_between(station.node.geom, point), station.pk, station) for station in graph if station.pk < 0
+        )
+        return [station for distance, _, station in near if distance <= self.config.DEFAULT_MAX_DISTANCE]
 
     def _find_aerialway_fallback(
         self, start: Point, end: Point, start_stations: List[Station], end_stations: List[Station]
