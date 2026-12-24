@@ -54,7 +54,7 @@ def along(start, end, step=20):
     return [tuple(a + (b - a) * i / steps for a, b in zip(start, end)) for i in range(steps + 1)]
 
 
-class PisteMatchingTests(TestCase):
+class PisteCase(TestCase):
     def setUp(self):
         self.parser = ActivityParser()
         self.osm_ids = count(1)
@@ -111,6 +111,16 @@ class PisteMatchingTests(TestCase):
         links = ActivityPisteSegment.objects.filter(activity=self.activity)
         return sorted(piste.name for link in links for piste in link.piste_segment.piste.all())
 
+    def clear(self):
+        """Removes laps, rides and pistes, for the next subtest."""
+        Lap.objects.all().delete()
+        ActivityPisteSegment.objects.all().delete()
+        Piste.objects.all().delete()
+        PisteSegment.objects.all().delete()
+        self.samples = []
+
+
+class PisteMatchingTests(PisteCase):
     def test_noisy_run_rides_its_piste_but_not_one_60_m_away(self):
         self.piste("Skied", (0, 1000), (0, 0))
         self.piste("Parallel", (60, 1000), (60, 0))
@@ -188,14 +198,6 @@ class PisteMatchingTests(TestCase):
 
         self.assertEqual(queries(), alone)
         self.assertEqual(self.ridden(), ["Blue 1"])
-
-    def clear(self):
-        """Removes laps, rides and pistes, for the next subtest."""
-        Lap.objects.all().delete()
-        ActivityPisteSegment.objects.all().delete()
-        Piste.objects.all().delete()
-        PisteSegment.objects.all().delete()
-        self.samples = []
 
     def crossing(self, length, angle=90.0, at=0.5, reach=300):
         """A run that crosses a way of ``length`` m from (0, 0) to the north, ``at`` this share of it."""
@@ -391,3 +393,109 @@ class PisteMatchingTests(TestCase):
         ActivityPisteSegment.objects.create(activity=self.activity, piste_segment=old)
         call_command("update_segments", "--reset")
         self.assertFalse(PisteSegment.objects.filter(pk=old.pk).exists())
+
+
+def run_through(*corners, step=20):
+    """(x, y) metres every ``step`` m from each corner to the next."""
+    points = [corners[0]]
+    for a, b in zip(corners, corners[1:]):
+        points += along(a, b, step)[1:]
+    return points
+
+
+class PisteBesideTests(PisteCase):
+    """One run doesn't count for the piste beside it."""
+
+    def ride(self, *corners):
+        self.lap(run_through(*corners))
+        self.match()
+        return sorted(self.ridden())
+
+    def two(self, *corners, x=40):
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.piste("Red 2", (x, 1000), (x, 0))
+        return self.ride(*corners)
+
+    def test_only_the_piste_the_run_was_on(self):
+        self.assertEqual(self.two((0, 1000), (0, 0)), ["Blue 1"])
+        self.assertEqual(self.linked(), ["Blue 1", "Red 2"])  # segments are another rule
+
+    def test_between_them_both_stay(self):
+        self.assertEqual(self.two((20, 1000), (20, 0)), ["Blue 1", "Red 2"])
+
+    def test_from_one_to_the_other_halfway_both_stay(self):
+        self.assertEqual(self.two((0, 1000), (0, 500), (40, 500), (40, 0)), ["Blue 1", "Red 2"])
+
+    def test_a_single_piste_35_m_beside_its_line_stays(self):
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.assertEqual(self.ride((35, 1000), (35, 0)), ["Blue 1"])
+
+    def test_the_piste_must_run_beside(self):
+        # Bad GPS on the lower one, and one higher up that fits
+        self.piste("Upper", (0, 900), (0, 500))
+        self.piste("Lower", (0, 400), (0, 0))
+        self.assertEqual(self.ride((0, 900), (0, 500), (35, 400), (35, 0)), ["Lower", "Upper"])
+        self.clear()
+        # Fits, but lies beside less than half of it
+        self.piste("Long", (0, 1000), (0, 0))
+        self.piste("Below", (35, 400), (35, -300))
+        self.assertEqual(self.ride((35, 1000), (35, -300)), ["Below", "Long"])
+
+    def test_the_other_is_at_least_half_as_long(self):
+        for length, expected in ((90, ["Long", "Short"]), (110, ["Short"])):
+            with self.subTest(length=length):
+                self.piste("Long", (0, 200), (0, 0))
+                self.piste("Short", (35, 40 + length), (35, 40))
+                self.assertEqual(self.ride((35, 200), (35, 0)), expected)
+                self.clear()
+
+    def test_the_other_is_at_least_10_m_nearer(self):
+        self.assertEqual(self.two((28, 1000), (28, 0), x=48), ["Blue 1", "Red 2"])  # 8 m
+        self.clear()
+        self.assertEqual(self.two((30, 1000), (30, 0), x=48), ["Red 2"])  # 12 m
+
+    def test_a_piste_that_was_the_nearer_one_for_a_good_part_stays(self):
+        self.assertEqual(self.two((0, 1000), (0, 600), (40, 600), (40, 0)), ["Blue 1", "Red 2"])
+
+    def test_points_up_to_100_m_from_the_piste_are_compared(self):
+        # 26 % nearer to Blue 1, but 32 % if the part 60 m from it were left out
+        self.assertEqual(self.two((8, 1000), (8, 740), (40, 740), (40, 200), (60, 200), (60, 0)), ["Red 2"])
+
+    def test_only_where_the_two_are_side_by_side(self):
+        # The run goes along O, then past the end of the next piste up, a little beside it
+        self.piste("Next", (0, 580), (0, 500))
+        self.piste("O", (0, 500), (0, 0))
+        self.assertEqual(self.ride((27, 545), (27, 505), (0, 495), (0, 0)), ["Next", "O"])
+
+    def test_a_bend_with_many_vertices_does_not_change_the_share(self):
+        self.piste("Bend", (0, 1000), *[(0, 100 - i / 2) for i in range(200)], (0, 0))
+        self.piste("Red 2", (35, 1000), (35, 0))
+        self.assertEqual(self.ride((35, 1000), (35, 100), (0, 100), (0, 0)), ["Red 2"])
+
+    def test_areas_are_left_alone(self):
+        self.piste("Area", (0, 500), (0, 0), (-5, 0), (0, 500))
+        self.piste("Red 2", (40, 500), (40, 0))
+        area, red = Piste.objects.order_by("name")
+        run = LineString([(x, y) for x, y in ((0, 500), (0, 0))], srid=4326)
+        for x, expected in ((40, [area, red]), (0, [area, red])):
+            with self.subTest(x=x):
+                track = LineString([lonlat(x, 500), lonlat(x, 0)], srid=4326)
+                run = track.transform(32632, clone=True)
+                with self.assertNumQueries(0):
+                    self.assertEqual(self.parser._without_pistes_beside([area, red], run, 32632), expected)
+
+    def test_a_kept_ride_keeps_its_time(self):
+        for with_streams in (True, False):
+            with self.subTest(with_streams=with_streams):
+                self.piste("Red 2", (40, 1000), (40, 0))
+                self.piste("Blue 1", (0, 1000), (0, 0))
+                lap = self.lap(run_through((0, 1100), (0, 0)))
+                streams = self.streams() if with_streams else None
+                red, blue = Piste.objects.order_by("-name")
+                expected = {r.piste: r.timestamp for r in self.parser._timed_piste_rides(lap, [red, blue], streams)}
+
+                self.match(streams)
+
+                ride = PisteRide.objects.get()
+                self.assertEqual((ride.piste, ride.timestamp), (blue, expected[blue]))
+                self.clear()
