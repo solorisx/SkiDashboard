@@ -42,6 +42,8 @@ export const session = { ended: () => {}, left: () => {}, other: () => {} };
 const KEPT = /\/api\/v1\/(me|map-config|season|days(\/\d+(\/map)?)?|areas(\/totals|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
 const isKept = ({ method, url }: Request) => method === "GET" && KEPT.test(url) && "caches" in window;
 const store = () => import("../offline/store");
+/** A day, or a part of it: deleted, corrected, or found to be gone while doing so. */
+const DAY = /\/api\/v1\/days\/(\d+)/;
 
 /** Only what the server says now. Looked up per call, so tests can replace it. */
 export const live = (request: Request) => globalThis.fetch(request);
@@ -73,6 +75,9 @@ const auth: Middleware = {
       session.other();
       return await new Promise<never>(() => {});
     }
+    const day = !SAFE.has(request.method) && (response.ok || response.status === 404) && DAY.exec(request.url)?.[1];
+    // Before the screen goes on and asks again
+    if (day) await store().then(({ dropDay }) => dropDay(day)).catch(() => {});
     const stored = response.headers.has("X-Stored-At");
     const copy = !stored && isKept(request) ? response.clone() : null;
     // Which of them stay or go: offline/store.ts

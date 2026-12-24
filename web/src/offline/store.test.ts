@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, type ApiError, live, session } from "../api/client";
 import { signedInAs } from "../api/imports";
 import { offline } from "./state";
-import { ASK_MS, dropDay, keep, LIMIT, MAX_AGE_MS, sweep, WAIT_MS } from "./store";
+import { ASK_MS, keep, LIMIT, MAX_AGE_MS, sweep, WAIT_MS } from "./store";
 import { cacheOf, claim, MARK } from "./wipe";
 
 /** The browser's caches, in memory. `onPut` runs in the middle of a write. */
@@ -197,14 +197,27 @@ test("a day that is gone takes its map along, and no other day", async () => {
   expect(storedPaths()).toEqual(["/api/v1/days", "/api/v1/days/70", "/api/v1/days/70/map"]);
 });
 
-test("a day the user deleted goes with every list and sum it counts in", async () => {
+test.each([
+  ["DELETE", "days/7", 204, true],
+  ["DELETE", "days/7", 404, true],
+  ["POST", "days/7/rides", 200, true],
+  ["DELETE", "days/7", 500, false],
+  ["DELETE", "days/7", 403, false],
+  ["POST", "feedback", 200, false],
+])("%s %s answers %i: the day, and every list and sum it counts in, go before the screen goes on: %s", async (method, path, status, gone) => {
   const stay = ["me", "map-config", "days/70", "days/70/map", "areas/3/map"];
   const go = ["days?page=1&page_size=50", "days/7", "days/7/map", "season", "areas", "areas?season=2025-2026", "areas/totals", "areas/3/ridden"];
-  for (const path of [...stay, ...go]) await keep(at(`/api/v1/${path}`), answerOf(1, {}));
-  await dropDay(7);
-  expect(storedPaths()).toEqual(stay.map((path) => `/api/v1/${path}`));
+  for (const each of [...stay, ...go]) await keep(at(`/api/v1/${each}`), answerOf(1, {}));
+  server = async () => new Response(status === 204 ? null : "{}", { status, headers: { "X-Slopelog-User": "1" } });
+  const write = method === "POST" ? api.POST : api.DELETE;
+  await (write as (path: string) => Promise<unknown>)(`/api/v1/${path}`).catch(() => {});
+  expect(storedPaths()).toEqual((gone ? stay : [...stay, ...go]).map((each) => `/api/v1/${each}`));
+});
+
+test("a write works also where nothing can be deleted", async () => {
   vi.spyOn(caches, "open").mockRejectedValue(new DOMException("refused", "SecurityError"));
-  await expect(dropDay(70)).resolves.toBeUndefined();
+  server = async () => new Response(null, { status: 204 });
+  await expect((api.DELETE as (path: string) => Promise<unknown>)("/api/v1/days/7")).resolves.toBeDefined();
 });
 
 test("after 7 days without being loaded an answer is neither shown nor kept", async () => {

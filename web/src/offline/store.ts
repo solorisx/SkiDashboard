@@ -59,8 +59,8 @@ async function forget(url: string, cache: Cache) {
 /** The lists and sums a day counts in. */
 const COUNTED = /\/(days|season|areas(\/totals|\/\d+\/ridden)?)$/;
 
-/** The user has deleted a day: it goes at once, and with it every list and sum that still has it. Never throws. */
-export async function dropDay(id: number): Promise<void> {
+/** After every write to a day (api/client.ts): it goes, and with it every list and sum that still has it as it was. Never throws. */
+export async function dropDay(id: string): Promise<void> {
   try {
     const user = holder();
     if (!user) return;
