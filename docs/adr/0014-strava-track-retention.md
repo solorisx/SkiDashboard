@@ -40,7 +40,7 @@ The 7 days count from the last load from Strava (stored). What pages read from t
 
 **4. Corrections.** The fix screen loads the track like the Day page. Without it, it searches near the lifts and pistes of the run, else in the day's ski area. Saving a correction never needs the track.
 
-**5. Parsing again.** As today, from Strava; a day that can't be loaded keeps its rides. A reprocess may be limited to the areas a change affects, and a day that is still waiting is parsed when it is opened, from the same load. Corrected days are still skipped (ADR-0011). Matching only their pistes again needs the track loaded first.
+**5. Parsing again.** As today, from Strava; a day that can't be loaded keeps its rides. A reprocess may be limited to the areas a change affects, and a waiting day is parsed when it is opened, from the same load. Corrected days are still skipped (ADR-0011). Matching only their pistes again needs the track loaded first.
 
 **6. Uploads are untouched.** Files and the tracks of their days stay, with heart rate and calories (ADR-0001, ADR-0013). If a Strava day has a file attached, its line comes from the file, without a call.
 
@@ -50,8 +50,8 @@ The 7 days count from the last load from Strava (stored). What pages read from t
 
 **9. Order.** Nothing is deleted before the planned reprocess and the one-time matching of corrected days (slopelog-planning #424, #479) are finished.
 1. Pages work without a track.
-2. Loading on opening, behind a switch that treats old tracks as gone. Nothing is deleted.
-3. After a trial and a backup, and with the owner's yes: delete what is older, then daily.
+2. Loading on opening, behind a switch that only hides tracks that §1, §3 or §7 would delete.
+3. After a trial, a backup and the owner's yes: delete them, then daily.
 
 **10. Way back.** Until step 3, turning the switch off restores today's behaviour. After it, tracks come back one call per day, and heart rate and calories with a reprocess. For days gone from Strava and for disconnected users only the backup has them.
 
