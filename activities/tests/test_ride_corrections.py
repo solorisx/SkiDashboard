@@ -127,10 +127,12 @@ class CorrectionWriteTests(CorrectionFixtureMixin, TestCase):
                 locks = [q["sql"] for q in queries if " FOR " in q["sql"] and "UPDATE" in q["sql"].split(" FOR ")[-1]]
                 # Badge rows aside, which the badge assignment locks itself
                 locks = [lock for lock in locks if 'FROM "activities_badge"' not in lock]
-                self.assertEqual(len(locks), 2)
-                self.assertIn('FROM "auth_user"', locks[0])
-                self.assertIn('FROM "activities_activity"', locks[1])
-                self.assertTrue(all(lock.endswith("FOR NO KEY UPDATE") for lock in locks))
+                # The user, the activity, then the version of the user's cached results
+                user, activity, cached = locks
+                self.assertIn('FROM "auth_user"', user)
+                self.assertIn('FROM "activities_activity"', activity)
+                self.assertTrue(user.endswith("FOR NO KEY UPDATE") and activity.endswith("FOR NO KEY UPDATE"))
+                self.assertIn('FROM "django_cache_table"', cached)
 
     def test_rejected_requests_write_nothing(self):
         requests = {

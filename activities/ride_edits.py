@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.contrib.auth.models import User
+from django.core.cache import caches
+from django.core.cache.backends.db import DatabaseCache
 from django.db import OperationalError, connection, transaction
 
 from .badges import assign_badges, schedule_badge_refresh
@@ -105,6 +107,21 @@ def _lock_activity(activity_id, user):
     return Activity.objects.select_for_update(no_key=True).filter(pk=activity_id, user=user).first()
 
 
+def _lock_cache_version(user_id):
+    """Lock the version of the user's cached results, which every write below replaces.
+
+    An import of another day holds that row of the cache table until its end. Met there, the lock timeout would be
+    dropped silently by the database cache, and the bump after the commit would wait without one.
+    """
+    backend = caches["default"]
+    if not isinstance(backend, DatabaseCache):
+        return
+    key = backend.make_key(completeness_cache._version_key(user_id))
+    with connection.cursor() as cursor:
+        table = connection.ops.quote_name(backend._table)
+        cursor.execute(f"SELECT 1 FROM {table} WHERE cache_key = %s FOR UPDATE", [key])
+
+
 @contextmanager
 def _correction(user, activity_id, seen):
     """The locked day, for one correction. ``seen`` is the revision the writer has seen, or None (the old page)."""
@@ -122,6 +139,7 @@ def _correction(user, activity_id, seen):
                     raise Busy
                 if seen != revision(activity):
                     raise Changed
+            _lock_cache_version(user.pk)
             yield activity
             _finish(activity)
     # Outside the transaction: inside, it is broken by then
@@ -138,9 +156,6 @@ def _finish(activity):
     activity.set_num_lift_rides()
     assign_badges(activity)
     schedule_badge_refresh(activity.user_id, activity.start_time, activity.timezone, [activity.ski_area_id])
-    # Again after the commit: the cache is a table, and a bump that meets the lock timeout is dropped silently
-    user_id = activity.user_id
-    transaction.on_commit(lambda: completeness_cache.bump(user_id), robust=True)
 
 
 def _ride_of(ride_id, activity):
