@@ -109,9 +109,9 @@ FIT_MIN_SAMPLES = 5
 BAD_FIT_METERS = 50
 # Those replace a doubtful whole only if they are this much nearer the track
 BETTER_FIT_METERS = 20
-# Metres a second, for whether lifts can have been ridden while nothing was recorded
 # A climb that begins and ends this near the ends of its lifts counts for more than a few samples beside their lines
 AT_STATION_METERS = 100
+# Metres a second, for whether lifts can have been ridden while nothing was recorded
 LIFT_SPEED = 7
 LIFT_SPEEDS = {"cable_car": 12}
 
@@ -2174,7 +2174,9 @@ class ActivityParser:
         if not any(bad):
             return as_whole
         few = sum(len(samples) for _, _, samples in judged) < FIT_MIN_SAMPLES
-        if few and self._at_stations(activity_streams, first, last, whole):
+        # However well the ends fit, a sample far from the lifts was not taken on them
+        near = all(distance <= self.config.DEFAULT_MAX_DISTANCE for distance in distances)
+        if few and near and self._at_stations(activity_streams, first, last, whole):
             found = (self._match_stretch(activity_instance, activity_streams, a, b) or [] for a, b in stretches[::2])
             if {lift.pk for rides in found for lift, _ in rides} <= {lift.pk for lift, _ in whole}:
                 return as_whole
