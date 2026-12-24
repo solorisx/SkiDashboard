@@ -7,6 +7,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.views import redirect_to_login
+from django.contrib.messages import get_messages
 from django.http import Http404, HttpResponse, HttpResponseNotAllowed
 from django.template.loader import render_to_string
 from django.utils.safestring import mark_safe
@@ -36,6 +37,8 @@ def client_shell(request):
     except FileNotFoundError:
         logger.error("The client has not been built (see docs/dev-guide.md)")
         return HttpResponse("The app is not built.", status=503, content_type="text/plain")
+    # The client shows no messages: left waiting, they would turn up on some later page, for whoever is there
+    list(get_messages(request))
     profile = getattr(request.user, "userprofile", None)
     if profile and profile.dark_mode:
         html = html.replace(HTML_TAG, '<html lang="en" class="dark">', 1)
