@@ -1,0 +1,124 @@
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+from django.contrib.auth.models import User
+from django.test import Client, TestCase, override_settings
+
+from core import client_shell
+
+URL = "/app/sw.js"
+SHELL = '<!doctype html><html lang="en"><script type="module" src="/static/app/assets/index-a1.js"></script></html>'
+
+
+def value(body, name):
+    return json.loads(re.search(rf"^const {name} = (.*?);(?: //.*)?$", body, re.M).group(1))
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset())
+class ClientWorkerTests(TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.index = self.root / "app" / "index.html"
+        (self.index.parent / "assets").mkdir(parents=True)
+        (self.root / "brand").mkdir()
+        self.index.write_text(SHELL)
+        for name in ("index-a1.js", "index-a1.js.gz", "index-a1.js.br", "map-b2.css", "worker-c3.mjs"):
+            (self.index.parent / "assets" / name).write_text("x")
+        for name in ("mark.svg", "mark-dark.svg", "mark-dark.png", "tab.svg"):
+            (self.root / "brand" / name).write_text("x")
+        for patch in (
+            mock.patch.object(client_shell, "INDEX", self.index),
+            mock.patch.object(client_shell, "MARKS", self.root / "brand"),
+            mock.patch.dict(os.environ, {"NEW_CLIENT_WORKER": ""}),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def body(self):
+        response = self.client.get(URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/javascript")
+        self.assertEqual(response["Cache-Control"], "no-cache")
+        return response.content.decode()
+
+    def test_holds_the_built_page_and_exactly_the_program_files(self):
+        body = self.body()
+        self.assertEqual(value(body, "SHELL"), SHELL)
+        self.assertEqual(
+            value(body, "ASSETS"),
+            [
+                "/static/app/assets/index-a1.js",
+                "/static/app/assets/map-b2.css",
+                "/static/app/assets/worker-c3.mjs",
+                "/static/brand/mark-dark.svg",
+                "/static/brand/mark.svg",
+            ],
+        )
+        self.assertTrue(value(body, "CACHE").startswith("slopelog-app-"))
+
+    def test_every_change_of_the_build_names_another_cache(self):
+        names = [value(self.body(), "CACHE")]
+        for change in (
+            lambda: self.index.write_text(SHELL + "\n"),
+            lambda: (self.index.parent / "assets" / "new-d4.js").write_text("x"),
+            lambda: (self.root / "brand" / "mark.svg").write_text("y"),
+        ):
+            change()
+            names.append(value(self.body(), "CACHE"))
+        self.assertEqual(len(set(names)), 4)
+
+    def test_same_for_everyone_and_reads_no_user(self):
+        listed = User.objects.create_user("listed", password="pw-not-a-secret")
+        unlisted = User.objects.create_user("unlisted", password="pw-not-a-secret")
+        bodies = {self.body()}
+        with override_settings(NEW_CLIENT_USER_IDS=frozenset([listed.pk])):
+            for user in (listed, unlisted):
+                client = Client()
+                client.force_login(user)
+                response = client.get(URL)
+                self.assertNotIn("Cookie", response.get("Vary", ""))
+                bodies.add(response.content.decode())
+        self.assertEqual(len(bodies), 1)
+
+    def test_only_get_and_head(self):
+        self.assertEqual(self.client.post(URL).status_code, 405)
+        self.assertEqual(self.client.head(URL).status_code, 200)
+
+    def assert_off(self):
+        body = self.body()
+        self.assertIn("self.registration.unregister()", body)
+        self.assertNotIn("fetch", body)
+        self.assertNotIn("SHELL", body)
+
+    def test_switched_off_by_its_own_variable(self):
+        for spelling in ("off", "OFF", " off "):
+            with self.subTest(spelling=spelling), mock.patch.dict(os.environ, {"NEW_CLIENT_WORKER": spelling}):
+                self.assert_off()
+
+    def test_switched_off_with_the_client(self):
+        with override_settings(NEW_CLIENT_ENABLED=False):
+            self.assert_off()
+
+    def test_switched_off_needs_no_build(self):
+        self.index.unlink()
+        with override_settings(NEW_CLIENT_ENABLED=False):
+            self.assert_off()
+
+    def test_without_a_build_the_old_worker_stays(self):
+        self.index.unlink()
+        with self.assertLogs("core.client_shell", "ERROR"):
+            self.assertEqual(self.client.get(URL).status_code, 503)
+
+    def test_the_client_pages_keep_their_gate(self):
+        unlisted = User.objects.create_user("unlisted", password="pw-not-a-secret")
+        self.assertRedirects(
+            self.client.get("/app/areas"), "/accounts/login/?next=/app/areas", fetch_redirect_response=False
+        )
+        self.client.force_login(unlisted)
+        self.assertEqual(self.client.get("/app/areas").status_code, 404)

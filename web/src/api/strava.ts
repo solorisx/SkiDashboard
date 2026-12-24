@@ -1,0 +1,40 @@
+import { queryOptions } from "@tanstack/react-query";
+
+import type { components } from "../generated/api";
+import { api, ApiError } from "./client";
+
+export type Strava = components["schemas"]["StravaOut"];
+export type Sync = components["schemas"]["SyncState"];
+
+/** How long an answer of this list is followed while a sync runs. */
+export const POLL_MS = 5000;
+export const GIVE_UP_MS = 15 * 60_000;
+
+export const stravaQuery = queryOptions({
+  queryKey: ["strava"],
+  queryFn: async ({ signal }) => {
+    const { data } = await api.GET("/api/v1/strava", { signal });
+    if (!data) throw new Error("Empty response");
+    return data;
+  },
+  staleTime: 0,
+  refetchOnWindowFocus: "always",
+});
+
+/** Starts a sync. If one was started too recently: the time from which the next is allowed, 0 if the server didn't say. */
+export async function startSync(): Promise<number | undefined> {
+  let retryAfter = 0;
+  try {
+    await api.POST("/api/v1/strava/sync", {
+      fetch: async (request) => {
+        const response = await globalThis.fetch(request);
+        retryAfter = Number(response.headers.get("Retry-After")) || 0;
+        return response;
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 429)) throw error;
+    return retryAfter && Date.now() + retryAfter * 1000;
+  }
+  return undefined;
+}

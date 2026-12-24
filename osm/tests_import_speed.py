@@ -10,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from osm import osm_parser
 from osm.geodesy import line_length_m
 from osm.models import Aerialway, Node, Piste, Station, Way, WayNode
-from osm.osm_parser import OSMHandler, process_nodes, process_ways
+from osm.osm_parser import OSMHandler, confirm_lifts_and_pistes, process_nodes, process_ways
 from osm.osm_segments import mark_outdated_pistes
 from osm.tests_streaming import ALL, FIXTURE, stored_rows
 
@@ -85,6 +85,7 @@ def run_import(ways, nodes=NODES):
     handler.ways = [{"osm_id": i, "nodes": refs, "tags": tags} for i, (refs, tags) in ways.items()]
     process_nodes(handler)
     process_ways(handler)
+    confirm_lifts_and_pistes(handler)
 
 
 def fields(obj):
@@ -302,7 +303,7 @@ class StoredRowsTests(TestCase):
         outdated = Piste.objects.filter(geom_updated_on=None)
         self.assertEqual(set(outdated.values_list("way__osm_id", flat=True)), {PISTE, SHARED_NODES})
 
-        # Same rows as before; only the ways keep their modified_on, and the skipped piste is untouched
+        # Same rows as before; only the ways keep their modified_on, and the skipped piste is only confirmed
         rewritten = [(stamps(model), before[model]) for model in before] + [
             (stamps(Station, "node__osm_id"), stations_before)
         ]
@@ -310,7 +311,11 @@ class StoredRowsTests(TestCase):
             for osm_id, row in old.items():
                 self.assertEqual(after[osm_id]["id"], row["id"])
                 self.assertEqual(after[osm_id]["created_on"], row["created_on"])
-                if osm_id in (SHARED_NODES, 10, 21):
+                if osm_id == SHARED_NODES:
+                    # Skipped, but in the file: only confirmed
+                    self.assertEqual(after[osm_id], {**row, "verified_on": after[osm_id]["verified_on"]})
+                    self.assertGreater(after[osm_id]["verified_on"], row["verified_on"])
+                elif osm_id in (10, 21):
                     self.assertEqual(after[osm_id], row)
                 else:
                     self.assertGreater(after[osm_id]["modified_on"], row["modified_on"])
