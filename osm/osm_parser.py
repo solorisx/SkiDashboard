@@ -27,8 +27,8 @@ wkbfab = osmium.geom.WKBFactory()
 # Items a handler holds before it writes them, so memory does not grow with the file
 OSM_IMPORT_BATCH = 1000
 
-# Lifts and pistes are confirmed only if the file holds at least this share of the lifts that are not gone
-MIN_LIFT_SHARE = 0.8
+# Lifts and pistes are confirmed only if the file holds at least this share of each that is not gone
+MIN_SHARE = 0.8
 
 
 class OSMHandler(osmium.SimpleHandler):
@@ -341,16 +341,16 @@ def _piste_defaults(tags):
 
 
 def _without_kept_lifts(lift_ways):
-    """Leave out the retired ways of stored lifts with another type, so type, name and stations stay for old days."""
-    retired = {
+    """Leave out the ways of an excluded type whose stored lift has another: type, name and stations stay for old days."""
+    excluded = {
         way["osm_id"]: way["tags"]["aerialway"]
         for way in lift_ways
-        if way["tags"]["aerialway"] in LiftFilterConfig.RETIRED_LIFT_TYPES
+        if way["tags"]["aerialway"] in LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES
     }
-    if not retired:
+    if not excluded:
         return lift_ways
-    stored = Aerialway.objects.filter(way__osm_id__in=retired).values_list("way__osm_id", "aerialway")
-    kept = {osm_id for osm_id, stored_type in stored if stored_type != retired[osm_id]}
+    stored = Aerialway.objects.filter(way__osm_id__in=excluded).values_list("way__osm_id", "aerialway")
+    kept = {osm_id for osm_id, stored_type in stored if stored_type != excluded[osm_id]}
     return [way for way in lift_ways if way["osm_id"] not in kept]
 
 
@@ -552,7 +552,9 @@ def process_ways(handler):
         # Also a way that could not be written is in the file, so its stored row is confirmed with the others
         lift_ways, piste_ways = _lifts_and_pistes(chunk)
         handler.lift_ids.extend(
-            way["osm_id"] for way in lift_ways if way["tags"]["aerialway"] not in LiftFilterConfig.RETIRED_LIFT_TYPES
+            way["osm_id"]
+            for way in lift_ways
+            if way["tags"]["aerialway"] not in LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES
         )
         handler.piste_ids.extend(way["osm_id"] for way in piste_ways)
 
@@ -567,26 +569,31 @@ def confirm_lifts_and_pistes(handler):
     """Date the lifts and pistes of the file, all at once and only after all its ways are written.
 
     Rows that are not confirmed keep their date and so are gone (``osm.history``). A file that holds much less than
-    what is stored confirms nothing.
+    what is stored, of either kind, confirms nothing. Returns whether it confirmed.
     """
     lift_ids, piste_ids = list(handler.lift_ids), list(handler.piste_ids)
     if not lift_ids and not piste_ids:
         logger.warning("No lifts or pistes confirmed: the file holds none")
-        return
+        return False
     with transaction.atomic():
         # Read here and not from the cache: the decision is about the rows as they are now
-        living = Aerialway.objects.filter(verified_on__isnull=False).exclude(
-            aerialway__in=LiftFilterConfig.RETIRED_LIFT_TYPES
-        )
         limit = history.compute_cutoff()
-        if limit is not None:
-            living = living.filter(verified_on__gte=limit)
-        stored, held = living.count(), living.filter(way__osm_id__in=lift_ids).count()
-        if held < stored * MIN_LIFT_SHARE:
+        shares = []  # (held, stored) of the lifts and of the pistes that are not gone
+        for rows, osm_ids in (
+            (Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES), lift_ids),
+            (Piste.objects.all(), piste_ids),
+        ):
+            living = rows.filter(verified_on__isnull=False)
+            if limit is not None:
+                living = living.filter(verified_on__gte=limit)
+            shares.append((living.filter(way__osm_id__in=osm_ids).count(), living.count()))
+        if any(held < stored * MIN_SHARE for held, stored in shares):
+            (lifts_held, lifts), (pistes_held, pistes) = shares
             logger.warning(
-                f"No lifts or pistes confirmed: the file holds {held} of the {stored} lifts that are not gone"
+                f"No lifts or pistes confirmed: the file holds {lifts_held} of the {lifts} lifts "
+                f"and {pistes_held} of the {pistes} pistes that are not gone"
             )
-            return
+            return False
 
         now = timezone.now()
         with connection.cursor() as cursor:
@@ -602,6 +609,7 @@ def confirm_lifts_and_pistes(handler):
         for model in (Aerialway, Piste):
             model.objects.filter(way__isnull=False, verified_on__isnull=True).update(verified_on=F("created_on"))
     logger.info(f"Confirmed the {len(lift_ids)} lifts and {len(piste_ids)} pistes of the file")
+    return True
 
 
 def process_areas(handler):
@@ -766,7 +774,7 @@ def delete_orphan_nodes_batch(batch_size=1000, dry_run=False):
         return total_deleted
 
 
-def _run_pass(handler_class, file_path, progress, **apply_options):
+def _run_pass(handler_class, file_path, progress, refused=None, **apply_options):
     """Read the file once for one kind of item; return how many were handed on."""
     kind = handler_class.kind
     started = time.time()
@@ -775,7 +783,8 @@ def _run_pass(handler_class, file_path, progress, **apply_options):
     handler.apply_file(file_path, **apply_options)
     handler.flush()
     if kind == "ways":
-        confirm_lifts_and_pistes(handler)
+        if not confirm_lifts_and_pistes(handler) and refused:
+            refused()
         # Only now are all ways written; earlier, nodes of later ways would still look like orphans
         delete_orphan_nodes_batch()
     peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KiB on Linux
@@ -785,10 +794,11 @@ def _run_pass(handler_class, file_path, progress, **apply_options):
     return handler.processed_count
 
 
-def parse_osm_file(file_path, scope, progress=None):
+def parse_osm_file(file_path, scope, progress=None, refused=None):
     """Import the enabled scopes (nodes, ways, relations, areas), one pass each; return the number of items per kind.
 
     ``progress(kind, count)``, if given, is called after each batch with the items of that pass done so far.
+    ``refused()``, if given, is called if the lifts and pistes of the file were not confirmed.
     """
     logger.info(f"Starting to parse OSM file: {file_path}")
     logger.info(
@@ -803,7 +813,7 @@ def parse_osm_file(file_path, scope, progress=None):
             counts["nodes"] = _run_pass(NodeHandler, file_path, progress)
 
         if scope[1]:
-            counts["ways"] = _run_pass(WayHandler, file_path, progress)
+            counts["ways"] = _run_pass(WayHandler, file_path, progress, refused=refused)
             if progress:
                 # The last batch reported before the orphan nodes were deleted, which can take long as well
                 progress("ways", counts["ways"])

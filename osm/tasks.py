@@ -85,13 +85,19 @@ def _import_osm_file(osm_file_path, parse_options, only_if_changed):
         check_time_limit()
         import_status.progress(run, phase, count)
 
+    refusals = []
     try:
         logger.debug(f"Working directory: {os.getcwd()}")
         if not load_osm() and only_if_changed:
             import_status.finish(run, import_status.SKIPPED)
             return False
         logger.debug("Loaded OSM data")
-        counts = parse_osm_file(osm_file_path, parse_options, progress=progress)
+        counts = parse_osm_file(
+            osm_file_path,
+            parse_options,
+            progress=progress,
+            refused=lambda: refusals.append("no lifts or pistes confirmed"),
+        )
         check_time_limit()
     except SoftTimeLimitExceeded:
         import_status.finish(run, import_status.FAILED, reason="time limit")
@@ -101,7 +107,7 @@ def _import_osm_file(osm_file_path, parse_options, only_if_changed):
         import_status.finish(run, import_status.FAILED, reason=type(e).__name__)
         logger.error(f"Error parsing OSM file {osm_file_path}: {e}")
         raise
-    import_status.finish(run, import_status.DONE, counts=counts)
+    import_status.finish(run, import_status.DONE, counts=counts, reason=next(iter(refusals), None))
     logger.info(f"Successfully parsed OSM file: {osm_file_path}")
     return True
 

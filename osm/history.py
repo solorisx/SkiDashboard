@@ -10,7 +10,7 @@ from django.core.cache import cache
 from django.db.models import Count, Max, Q
 
 from . import topology
-from .models import Aerialway
+from .models import Aerialway, LiftFilterConfig
 
 # The former import dated rows batch by batch, so those of one import are not all equal
 SPREAD = timedelta(days=1)
@@ -18,12 +18,14 @@ SPREAD = timedelta(days=1)
 
 def compute_cutoff():
     """``cutoff()`` read from the database."""
-    newest = Aerialway.objects.aggregate(newest=Max("verified_on"))["newest"]
+    # The import never confirms lifts of an excluded type, so their dates say nothing
+    lifts = Aerialway.objects.exclude(aerialway__in=LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
+    newest = lifts.aggregate(newest=Max("verified_on"))["newest"]
     if newest is None:
         return None
     limit = newest - SPREAD
     # The former import could stop half way and leave most rows with an older date
-    dated = Aerialway.objects.aggregate(all=Count("verified_on"), recent=Count("pk", filter=Q(verified_on__gte=limit)))
+    dated = lifts.aggregate(all=Count("verified_on"), recent=Count("pk", filter=Q(verified_on__gte=limit)))
     return limit if dated["recent"] * 2 >= dated["all"] else None
 
 
