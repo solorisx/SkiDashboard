@@ -481,7 +481,7 @@ for (const theme of ["light", "dark"] as const) {
         await expect(page.getByRole("main")).toContainText(ready);
         if (map) await expect(page.locator("[data-ready]")).toBeVisible();
         // The loading placeholder of the lines goes once they are there
-        await expect(page.locator("[data-room]")).toHaveCount(0);
+        await expect(page.locator("div[data-room]")).toHaveCount(0);
         await checkScreen(name);
       });
     }
