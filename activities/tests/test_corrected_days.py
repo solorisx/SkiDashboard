@@ -12,7 +12,7 @@ from django.utils import timezone as django_timezone
 
 from activities import corrected_days, ride_edits
 from activities.models import Activity, Lap, LiftRide, PisteRide, RideCorrection
-from osm.models import Piste
+from osm.models import Piste, Way
 from core.tests_account_deletion import Worker, after, blocked_backends
 
 from .regression.resort import lonlat
@@ -267,36 +267,46 @@ class CorrectionAtOnceTests(DayMixin, TransactionTestCase):
     def captureOnCommit(self):
         return patch("activities.tasks.recalculate_completeness_task.delay")  # autocommit: nothing to capture
 
-    def test_waits_for_a_correction_and_then_leaves_its_run_alone(self):
+    def setUp(self):
         self.user = User.objects.create_user("skier", "skier@example.com")
         points = [lonlat(0, y) for y in (1000, 0)]
-        from osm.models import Way
-
         piste = Piste.objects.create(
             way=Way.objects.create(osm_id=1), name="Blue", piste_type="downhill", geom=LineString(points, srid=4326)
         )
-        activity = self.day()
-        lap = self.run_(activity)
-        ride = self.ridden(lap, piste)
+        self.activity = self.day()
+        self.lap = self.run_(self.activity)
+        self.ride = self.ridden(self.lap, piste)
+        patcher = patch("activities.tasks.refresh_badges_task.delay")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-        with patch("activities.tasks.refresh_badges_task.delay"):
-            person = Worker(
-                lambda: ride_edits.delete_piste_ride(self.user, activity.pk, ride.pk),
-                after('"activities_activity"', "FOR NO KEY UPDATE"),
-            )
-            campaign = Worker(lambda: corrected_days.reprocess(activity.pk, django_timezone.now()))
-            person.thread.start()
-            try:
-                self.assertTrue(person.paused.wait(15), f"never reached the pause: {person.error!r}")
-                campaign.thread.start()
-                campaign.thread.join(1)
-                waited = campaign.thread.is_alive() and blocked_backends()
-            finally:
-                person.release.set()
-            for worker in (person, campaign):
-                worker.thread.join(40)
-                self.assertFalse(worker.thread.is_alive(), "a thread hangs")
+    def person(self):
+        ride_edits.delete_piste_ride(self.user, self.activity.pk, self.ride.pk)
 
-        self.assertEqual([person.error, campaign.error], [None, None])
-        self.assertTrue(waited, "the campaign did not wait")
-        self.assertEqual(self.rides(lap), [])
+    def campaign(self):
+        corrected_days.reprocess(self.activity.pk, django_timezone.now())
+
+    def overlap(self, first, second):
+        """Run ``second`` while ``first`` pauses; returns whether it had to wait. The person's piste stays removed."""
+        first.thread.start()
+        try:
+            self.assertTrue(first.paused.wait(15), f"never reached the pause: {first.error!r}")
+            second.thread.start()
+            second.thread.join(1)
+            waited = second.thread.is_alive() and blocked_backends()
+        finally:
+            first.release.set()
+        for worker in (first, second):
+            worker.thread.join(40)
+            self.assertFalse(worker.thread.is_alive(), "a thread hangs")
+        self.assertEqual([first.error, second.error], [None, None])
+        self.assertEqual(self.rides(self.lap), [])
+        return waited
+
+    def test_the_campaign_waits_for_a_correction(self):
+        person = Worker(self.person, after('"activities_activity"', "FOR NO KEY UPDATE"))
+        self.assertTrue(self.overlap(person, Worker(self.campaign)))
+
+    def test_a_correction_waits_for_the_campaign(self):
+        campaign = Worker(self.campaign, after('FROM "activities_ridecorrection"'))
+        self.assertTrue(self.overlap(campaign, Worker(self.person)))
