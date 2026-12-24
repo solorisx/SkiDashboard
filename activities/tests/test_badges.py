@@ -583,7 +583,7 @@ class LookupCountTests(RefreshTestCase):
         for n in range(3):
             self._activity(WHEN + n * DAY, self.lifts)
 
-        def lookup(area, user=None, raise_errors=False, include_ridden_fallback=True):
+        def lookup(area, user=None, raise_errors=False, include_ridden_fallback=True, keep_gone=None):
             ids = [lift.pk for lift in self.lifts] if include_ridden_fallback else []
             return Aerialway.objects.filter(pk__in=ids)
 
