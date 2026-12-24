@@ -32,7 +32,7 @@ ADR-0001 keeps no raw Strava answers, but the track itself stays for good: as th
 |---|---|---|
 | The day's line, the runs' lines, start and end points | Heart rate, calories, `summary_polyline` | Lift and piste rides, segments, badges, trips, costs, corrections; name, date, times, distance, descent, speed, device; the runs with their figures and their positions in the track |
 
-The 7 days count from the last load from Strava, whose time is stored. What pages read from the track today is stored as a result first, such as whether a lift was recorded and the area of a run. A day outside every known ski area keeps its start, rounded to about 1 km.
+The 7 days count from the last load from Strava (stored). What pages read from the track today is stored as a result first, such as whether a lift was recorded and the area of a run. A day outside every known ski area keeps its start, rounded to about 1 km.
 
 **2. Loading on opening.** The page never waits for Strava: the day and its map come first, the line follows. One call restores the day's line, and the runs' lines from their stored positions. If the track has changed on Strava (another number of points), only the day's line is shown. Nothing is loaded in bulk or ahead.
 
@@ -58,7 +58,7 @@ The 7 days count from the last load from Strava, whose time is stored. What page
 ## Consequences
 
 - Schema: a load time and a point count on the day, results that were read from the track, and points that may be empty. Additive until step 3, which deletes user data (tier 2, Opus review).
-- With few users the extra calls hardly matter: 50 people who each open three old days a day need about 150 calls. With 1,000 people it would be 3,000, more than the default limits, so many days would have no line.
+- With few users the extra calls hardly matter: 50 people who each open three old days a day need about 150 calls. 1,000 people would need 3,000, more than the default limits: many days would have no line.
 - A full reprocess gets no slower, but stays bound by the limits: at 300 days each, hours for one and weeks for 50. Hence the limit to affected areas.
 - Matching pistes again without Strava is no longer possible for old days.
 - The privacy page changes with steps 2 and 3.
