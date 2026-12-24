@@ -9,6 +9,7 @@ import time
 from contextlib import contextmanager
 from unittest.mock import patch
 
+import requests
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
@@ -149,10 +150,148 @@ class RefusedTests(FeedbackTestCase):
         self.assertTrue(message.body.startswith(self.context(number=other.pk)))
 
 
+class MailServer:
+    """A local SMTP server. ``step`` names the reply that is late: silent, slow or dripping byte by byte."""
+
+    STEPS = ("greeting", "ehlo", "mail", "rcpt", "data", "message", "quit")
+
+    def __init__(self, step=None, pause=0.0, drip=0.0, close=False, refuse=False):
+        self.step, self.pause, self.drip, self.close_there, self.refuse = step, pause, drip, close, refuse
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.received = threading.Event()  # the whole message arrived
+        self.finished = threading.Event()
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def say(self, connection, step, line):
+        if step == self.step:
+            if self.close_there:
+                raise ConnectionAbortedError
+            time.sleep(self.pause)
+        reply = f"{line}\r\n".encode()
+        if step == self.step and self.drip:
+            for byte in reply:
+                connection.sendall(bytes([byte]))
+                time.sleep(self.drip)
+        else:
+            connection.sendall(reply)
+
+    def serve(self):
+        try:
+            connection = self.listener.accept()[0]
+            with connection, connection.makefile("rb") as lines:
+                self.say(connection, "greeting", "220 local")
+                for step, answer in (("ehlo", "250 local"), ("mail", "250 ok"), ("rcpt", "250 ok"), ("data", "354 go")):
+                    if not lines.readline():
+                        return
+                    self.say(connection, step, answer)
+                while (line := lines.readline()) != b".\r\n":
+                    if not line:
+                        return
+                self.received.set()
+                self.say(connection, "message", "554 no" if self.refuse else "250 taken")
+                lines.readline()
+                self.say(connection, "quit", "221 bye")
+        except OSError:
+            pass
+        finally:
+            self.finished.set()
+
+
 class FailureTests(FeedbackTestCase):
-    def assert_503(self, response):
+    def assert_503(self, response, code="mail_failed"):
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json()["error"]["code"], "mail_failed")
+        self.assertEqual(response.json()["error"]["code"], code)
+
+    @contextmanager
+    def mailgun(self, **request):
+        with (
+            override_settings(
+                EMAIL_BACKEND="anymail.backends.mailgun.EmailBackend",
+                ANYMAIL={"MAILGUN_API_KEY": "key", "MAILGUN_SENDER_DOMAIN": "example.com"},
+            ),
+            patch("requests.Session.request", **request) as sent,
+        ):
+            yield sent
+
+    @contextmanager
+    def smtp(self, timeout=0.4, deadline=0.6, **server):
+        server = MailServer(**server)
+        self.addCleanup(server.listener.close)
+        cache.clear()  # each step is a send of its own
+        settings = {
+            "EMAIL_BACKEND": SMTP,
+            "EMAIL_HOST": "127.0.0.1",
+            "EMAIL_PORT": server.port,
+            "EMAIL_HOST_USER": "",
+            "EMAIL_HOST_PASSWORD": "",
+            "EMAIL_USE_TLS": False,
+            "EMAIL_USE_SSL": False,
+        }
+        with (
+            override_settings(**settings),
+            patch.object(feedback, "TIMEOUT", timeout),
+            patch.object(feedback, "DEADLINE", deadline),
+        ):
+            yield server
+
+    def timed(self, seconds=2.0):
+        start = time.monotonic()
+        response = self.post()
+        self.assertLess(time.monotonic() - start, seconds)
+        return response
+
+    def test_the_bounds(self):
+        self.assertEqual((feedback.TIMEOUT, feedback.DEADLINE), (5, 10))
+
+    def test_a_server_that_takes_it(self):
+        with self.smtp() as server:
+            self.assertEqual(self.post().status_code, 204)
+        self.assertTrue(server.received.is_set())
+
+    def test_a_server_that_refuses_the_message(self):
+        with self.smtp(refuse=True):
+            self.assert_503(self.post())
+
+    def test_a_silent_step(self):
+        # Longer than each step's timeout
+        for step in MailServer.STEPS:
+            with self.subTest(step), self.smtp(step=step, pause=1.5, timeout=0.2, deadline=5) as server:
+                response = self.timed(1.2)
+                if step == "quit":
+                    self.assertEqual(response.status_code, 204)
+                else:
+                    self.assert_503(response, "mail_unclear" if step == "message" else "mail_failed")
+                self.assertEqual(server.received.is_set(), step in ("message", "quit"))
+
+    def test_a_dripping_step_ends_at_the_deadline(self):
+        # Each byte is within the step's timeout, the whole reply is not within the deadline
+        for step in MailServer.STEPS:
+            with self.subTest(step), self.smtp(step=step, drip=0.15) as server:
+                response = self.timed(1.5)
+                if step == "quit":
+                    self.assertEqual(response.status_code, 204)
+                else:
+                    self.assert_503(response, "mail_unclear" if step == "message" else "mail_failed")
+                # Given up before the message means that it never goes
+                self.assertTrue(server.finished.wait(5))
+                self.assertEqual(server.received.is_set(), step in ("message", "quit"))
+
+    def test_slow_steps_add_up(self):
+        for step in ("greeting", "rcpt", "message"):
+            with self.subTest(step), self.smtp(step=step, pause=0.5, timeout=2, deadline=0.3) as server:
+                self.assert_503(self.timed(0.45), "mail_unclear" if step == "message" else "mail_failed")
+                self.assertTrue(server.finished.wait(5))
+                self.assertEqual(server.received.is_set(), step == "message")
+
+    def test_a_dropped_connection(self):
+        for step in MailServer.STEPS:
+            with self.subTest(step), self.smtp(step=step, close=True):
+                response = self.post()
+                if step == "quit":
+                    self.assertEqual(response.status_code, 204)
+                else:
+                    self.assert_503(response, "mail_unclear" if step == "message" else "mail_failed")
 
     def test_a_mail_error_logs_its_type_only(self):
         error = smtplib.SMTPRecipientsRefused({ADDRESS: (550, TEXT.encode())})
@@ -173,28 +312,28 @@ class FailureTests(FeedbackTestCase):
         with patch("django.core.mail.EmailMessage.send", return_value=0):
             self.assert_503(self.post())
 
-    def test_a_silent_server(self):
-        server = socket.create_server(("127.0.0.1", 0))
-        self.addCleanup(server.close)
-        held = []
-        self.addCleanup(lambda: [connection.close() for connection in held])
-        threading.Thread(target=lambda: held.append(server.accept()[0]), daemon=True).start()
-        self.assertEqual(feedback.TIMEOUT, 5)
-        with (
-            override_settings(
-                EMAIL_BACKEND=SMTP,
-                EMAIL_HOST="127.0.0.1",
-                EMAIL_PORT=server.getsockname()[1],
-                EMAIL_HOST_USER="",
-                EMAIL_HOST_PASSWORD="",
-                EMAIL_USE_TLS=False,
-                EMAIL_USE_SSL=False,
-                EMAIL_TIMEOUT=4,
-            ),
-            patch.object(feedback, "TIMEOUT", 0.2),
+    def test_a_mail_service_that_gives_no_clear_answer(self):
+        for error, code in (
+            (requests.ConnectTimeout(), "mail_failed"),
+            (requests.ReadTimeout(), "mail_unclear"),
+            (requests.ConnectionError(), "mail_unclear"),
         ):
+            with self.subTest(type(error).__name__), self.mailgun(side_effect=error):
+                self.assert_503(self.post(), code)
+
+    def test_what_a_mail_service_answers(self):
+        for status, code in ((400, "mail_failed"), (502, "mail_unclear")):
+            response = requests.Response()
+            response.status_code, response._content, response.reason = status, b"{}", "x"
+            with self.subTest(status), self.mailgun(return_value=response):
+                self.assert_503(self.post(), code)
+
+    def test_a_mail_service_past_the_deadline(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with self.mailgun(side_effect=lambda *a, **k: release.wait(5)), patch.object(feedback, "DEADLINE", 0.2):
             start = time.monotonic()
-            self.assert_503(self.post())
+            self.assert_503(self.post(), "mail_unclear")
         self.assertLess(time.monotonic() - start, 2)
 
     def test_the_mail_service_gets_the_timeout_too(self):

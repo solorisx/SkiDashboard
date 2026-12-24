@@ -51,9 +51,9 @@ def _bump(key, timeout):
     return value + 1
 
 
-def _windows(action, user, now, limits):
-    """Yield (key, timeout, limit, retry_after) for each window of an action."""
-    for limit, window in limits:
+def _windows(action, user, now, limits=None):
+    """Yield (key, timeout, limit, retry_after) for each window of an action, by default those of the setting."""
+    for limit, window in settings.USER_ACTION_RATE_LIMITS[action] if limits is None else limits:
         window_end = (int(now // window) + 1) * window
         key = f"{KEY_PREFIX}:{action}:{user.id}:{window}:{int(now // window)}"
         yield key, int(window_end - now + _EXPIRY_MARGIN), limit, max(1, math.ceil(window_end - now))
