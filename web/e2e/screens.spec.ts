@@ -628,7 +628,7 @@ for (const width of [320, 360]) {
   });
 }
 
-async function answer(page: Page) {
+async function confirmByPassword(page: Page) {
   await expect(page.getByRole("heading", { level: 1, name: "Confirm it's you" })).toBeVisible();
   await page
     .locator('input[name="password"]')
@@ -665,7 +665,7 @@ test.describe("the account pages", () => {
     for (const [row, heading] of pages) {
       await page.goto("/app/settings");
       await page.getByRole("region", { name: "Account" }).getByRole("link", { name: row }).click();
-      if (row === "Delete account") await answer(page);
+      if (row === "Delete account") await confirmByPassword(page);
       await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await page.getByRole("link", { name: "Back to settings" }).click();
@@ -676,7 +676,7 @@ test.describe("the account pages", () => {
   test("two quick taps on delete send one request", async ({ page }, info) => {
     test.skip(info.project.name !== "phone", "one project is enough");
     await page.goto("/accounts/delete/");
-    await answer(page);
+    await confirmByPassword(page);
     // Nothing is deleted: the request never reaches the server, and "no content" keeps the page as it is
     let sent = 0;
     await page.route("**/accounts/delete/", (route) => {
