@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import type { Day } from "../api/days";
 import { createQueryClient } from "../app/queryClient";
-import { t as texts } from "../messages";
+import { t as texts, tn } from "../messages";
 import { t } from "../messages/delete";
 import { DayPage } from "./DayPage";
 import { DaysPage } from "./DaysPage";
@@ -47,7 +47,7 @@ const day: Day = {
   uncovered_start: null,
 };
 
-const STALE = [["days"], ["days", "lift", 3], ["areas"], ["passes"], ["imports"], ["deleted-days"], ["deleted-days-count"]];
+const STALE = [["days"], ["days", "lift", 3], ["days", "season"], ["areas"], ["passes"], ["imports"], ["deleted-days"], ["deleted-days-count"]];
 
 /** The day's page over a list; `answer` is what a DELETE gets. */
 function show(change: Partial<Day> = {}, answer: () => Promise<Response> = async () => new Response(null, { status: 204 })) {
@@ -60,6 +60,10 @@ function show(change: Partial<Day> = {}, answer: () => Promise<Response> = async
       const response = await answer();
       gone = response.ok || response.status === 404;
       return response;
+    }
+    if (path === "/api/v1/season") {
+      const now = { days: gone ? 1 : 2, descent: 0, new: { lifts: 0, pistes: 0 } };
+      return Response.json({ season: "2025-2026", until: "2026-03-20", now, before: null, first_before: null });
     }
     if (path === "/api/v1/days") {
       return Response.json({ count: 1, items: [{ ...day, id: gone ? 8 : 7, date: gone ? "2026-01-03" : day.date }] });
@@ -129,7 +133,7 @@ test.each([204, 404])("answered %i it leads to the days, says so once, and keeps
   expect(client.getQueryData(["days", 7])).toBeUndefined();
   for (const key of STALE.slice(1)) expect(client.getQueryData(key)).toBeUndefined();
   // The day isn't asked for again on the way out
-  expect(sent.slice(sent.indexOf("DELETE /api/v1/days/7") + 1)).toEqual(["GET /api/v1/days"]);
+  expect(sent.slice(sent.indexOf("DELETE /api/v1/days/7") + 1).sort()).toEqual(["GET /api/v1/days", "GET /api/v1/season"]);
   expect(text()).toContain("3 Jan 2026");
   await vi.waitFor(() => expect(router.state.location.state).toBeNull());
   // Back doesn't show the day
@@ -201,9 +205,13 @@ test("leaving while it is deleting doesn't leave the day in the list", async () 
   await confirm();
   // The stand-in isn't a list
   client.removeQueries({ queryKey: ["days"], exact: true });
+  client.removeQueries({ queryKey: ["days", "season"] });
   await act(() => router.navigate("/"));
   await vi.waitFor(() => expect(text()).toContain("10 Jan 2026"));
+  expect(await screen.findByText(tn("season.soFar", 2))).toBeDefined();
   await act(async () => held.done!(new Response(null, { status: 204 })));
   await vi.waitFor(() => expect(text()).toContain("3 Jan 2026"));
+  // The season card's figures too
+  expect(await screen.findByText(tn("season.soFar", 1))).toBeDefined();
   expect(text()).not.toContain("10 Jan 2026");
 });

@@ -221,6 +221,39 @@ class DashboardComparisonTests(SeasonSoFarTestCase):
         self.assertContains(response, "up vs last season:", count=5)
         self.assertNotContains(response, "vs last season by")
 
+    def test_two_recordings_on_one_day_last_season_are_one_day(self):
+        self.day(2025, 12, 20, 10)
+        self.day(2025, 12, 20, 14)
+        self.this_season()
+
+        self.assertEqual(self.page().context["compare_stats"]["total_ski_days"], 1)
+
+    def test_equal_distances_are_no_change(self):
+        # 37.035 km: at a half, the database and Python can round apart
+        self.day(2025, 12, 20, 10, total_distance=37035)
+        self.day(2026, 12, 20, 10, total_distance=37035)
+
+        response = self.page()
+
+        context = response.context
+        self.assertEqual(context["total_stats"]["total_distance_km"], context["compare_stats"]["total_distance_km"])
+        self.assertContains(response, "no change vs last season by 24 Dec:", count=4)
+        self.assertNotContains(response, 'bi-arrow-up"')
+        self.assertNotContains(response, 'bi-arrow-down"')
+
+    def test_equal_descents_are_no_change(self):
+        # Floats added in another order differ in their last digit
+        for number, metres in enumerate((0.1, 0.2, 0.3)):
+            self.day(2025, 12, 1 + number, 10, total_descent=metres)
+        for number, metres in enumerate((0.3, 0.2, 0.1)):
+            self.day(2026, 12, 1 + number, 10, total_descent=metres)
+
+        response = self.page()
+
+        self.assertEqual(
+            response.context["total_stats"]["total_descent"], response.context["compare_stats"]["total_descent"]
+        )
+
     def test_at_most_two_queries_more(self):
         self.this_season()
         for day in range(1, 21):
