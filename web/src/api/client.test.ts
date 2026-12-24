@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 
 import { api, ApiError, navigation, signInUrl } from "./client";
+import { cacheOf } from "../offline/wipe";
 
 function answer(status: number, body: string) {
   const fetch = vi.fn<(request: Request) => Promise<Response>>(async () => new Response(body, { status }));
@@ -42,7 +43,7 @@ const slowly = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 /** Answers with `status`, and tells what of user 1 was left when the page went to sign-in. */
 async function wiped(path: "/api/v1/me" | "/api/v1/areas", status: number, body = error("no")) {
-  const names = new Set(["slopelog-data-1-a.js"]);
+  const names = new Set([cacheOf("1")]);
   vi.stubGlobal("caches", {
     keys: () => slowly().then(() => [...names]),
     delete: (name: string) => slowly().then(() => names.delete(name)),

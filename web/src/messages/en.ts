@@ -4,6 +4,8 @@ export const en = {
   "app.title": "{page} – Slopelog",
   "app.loading": "Loading…",
   "app.error": "Something went wrong. Check your connection and try again.",
+  "app.offline": "You're offline, and this page isn't stored on this device yet.",
+  "app.unreachable": "Slopelog can't be reached, and this page isn't stored on this device yet.",
   "app.retry": "Try again",
   "app.unavailable": "The new app isn't available for your account.",
   "app.oldApp": "Go to the current app",

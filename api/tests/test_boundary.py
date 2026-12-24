@@ -48,6 +48,23 @@ class Gate(TestCase):
                     self.assertTrue(response["Content-Type"].startswith("application/json"))
                     self.assertEqual(response["Cache-Control"], PRIVATE)
 
+    def check_owner(self, client, user):
+        """An answer about somebody names them; one for everyone doesn't, also when it fails."""
+        for path, status, named in (
+            ("me", 200, True),
+            ("days", 200, True),
+            ("days/1", 404, True),
+            ("nope", 404, True),
+            ("map-config", 200, False),
+            ("networks", 200, False),
+            ("areas/1/map", 404, False),
+        ):
+            with self.subTest(path=path):
+                response = client.get(f"/api/v1/{path}")
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.get("X-Slopelog-User"), str(user.pk) if named else None)
+        self.assertEqual(client.post("/api/v1/feedback")["X-Slopelog-User"], str(user.pk))
+
     def test_gate(self):
         listed, other = User.objects.create_user("listed"), User.objects.create_user("other")
         client = Client(enforce_csrf_checks=True)
@@ -58,10 +75,12 @@ class Gate(TestCase):
             client.logout()
             with override_settings(NEW_CLIENT_ENABLED=True):
                 self.check_all(client, 401)
+                self.assertNotIn("X-Slopelog-User", client.get("/api/v1/me"))
                 client.force_login(other)
                 self.check_all(client, 404)
                 client.force_login(listed)
                 self.assertEqual(client.get("/api/v1/me").status_code, 200)
+                self.check_owner(client, listed)
                 self.assertEqual(client.get("/api/v1/x%0Ay").status_code, 404)
 
 
