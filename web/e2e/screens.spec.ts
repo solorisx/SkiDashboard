@@ -12,7 +12,7 @@ import {
 } from "../src/import/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
-import { expect, test } from "../scripts/e2e-fixture";
+import { expect, test } from "./helpers";
 
 // `ready`: text that only this screen shows
 // `map`: the screen has a map; the picture waits until it is drawn

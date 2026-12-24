@@ -19,15 +19,7 @@ export default defineConfig({
     timezoneId: "Europe/Zurich",
     serviceWorkers: "block",
     reducedMotion: "reduce",
-    launchOptions: {
-      // The last three: without them the same page can differ by one level of colour at rounded edges between runs
-      args: [
-        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
-        "--disable-partial-raster",
-        "--disable-skia-runtime-opts",
-        "--num-raster-threads=1",
-      ],
-    },
+    launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] },
     trace: "off",
   },
   projects: [
