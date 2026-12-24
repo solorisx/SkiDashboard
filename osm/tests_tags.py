@@ -132,3 +132,42 @@ class PisteLabelTests(TestCase):
         self.assertEqual(self.label(name="Forest Road", piste__name="Easy Mile"), ("Easy Mile", None))
 
         self.assertEqual(Piste.objects.get(way__osm_id=WAY).pk, stored)
+
+
+class SeveralUsesTests(TestCase):
+    """A piste:type that lists several uses."""
+
+    def stored_type(self, value):
+        run_import({"piste:type": value})
+        return Piste.objects.get(way__osm_id=WAY).piste_type
+
+    def test_downhill_then_connection_wins(self):
+        cases = {
+            "downhill;sled": "downhill",
+            "sled; downhill": "downhill",
+            "Downhill;hike": "downhill",
+            "connection;nordic": "connection",
+            "nordic; Connection ": "connection",
+            "connection;downhill": "downhill",
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(self.stored_type(value), expected)
+
+    def test_other_values_are_stored_as_they_are(self):
+        for value in ("sled;hike", "downhill_bike;sled", "nordic", "Downhill", "Sled; Hike"):
+            with self.subTest(value=value):
+                self.assertEqual(self.stored_type(value), value)
+
+    def test_a_stored_piste_becomes_downhill(self):
+        run_import({"piste:type": "nordic"})
+        piste = Piste.objects.get(way__osm_id=WAY)
+        piste.update_geometry()
+        Piste.objects.filter(pk=piste.pk).update(piste_type="downhill;sled")
+
+        run_import({"piste:type": "downhill;sled"}, refs=(1, 3))
+
+        after = Piste.objects.get(way__osm_id=WAY)
+        self.assertEqual((after.pk, after.piste_type), (piste.pk, "downhill"))
+        self.assertIsNone(after.geom_updated_on)
+        self.assertEqual(after.way.tags["piste:type"], "downhill;sled")

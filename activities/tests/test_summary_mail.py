@@ -63,6 +63,22 @@ class Headlines(SummaryMailTestCase):
         )
         self.assert_headline(self.in_area(self.ride(at(2026, 1, 11), other)), "First this season: 1 lift at Test Area")
 
+    def test_only_unlabelled_pistes_are_new(self):
+        lift = make_lift()
+        self.ride(at(2025, 1, 10), lift)
+        self.ride(at(2026, 1, 9), lift)
+        activity = self.in_area(self.ride(at(2026, 1, 10), lift, make_piste()))
+        self.assert_headline(activity, "1 run, 1 lift at Test Area")
+        _, text, html = self.send(activity)
+        self.assertNotIn("new", self.send(activity)[0])
+        self.assertNotIn("Unnamed piste", text + html)
+
+    def test_an_unnamed_new_lift_is_still_listed(self):
+        activity = self.in_area(self.ride(at(2026, 1, 10), make_lift("Unnamed aerialway 1"), make_piste()))
+        subject, text, _ = self.send(activity)
+        self.assertEqual(subject, "1 new lift at Test Area")
+        self.assertIn("- Unnamed lift\n", text)
+
     def test_nothing_new(self):
         lift, other, piste = make_lift(), make_lift(), make_piste("A")
         self.ride(at(2026, 1, 10), lift, other, piste)
@@ -142,11 +158,12 @@ class Content(SummaryMailTestCase):
         self.user = User.objects.get(pk=self.user.pk)
         self.user.email = "skier@example.test"
         _, text, html = self.send(self.ride(at(2026, 1, 10), unnamed, carpet, make_piste(ref="5"), make_piste()))
-        for name in ("Piste 5", "Unnamed piste", "Unnamed lift"):
+        for name in ("Piste 5", "Unnamed lift"):
             self.assertIn(f"- {name}\n", text)
             self.assertIn(f">{name}</li>", html)
         self.assertNotIn("Carpet", text + html)
-        self.assertIn("2 new pistes, 1 new lift", text)
+        self.assertNotIn("Unnamed piste", text + html)
+        self.assertIn("1 new piste, 1 new lift", text)
 
     def test_names_are_escaped_in_html_only_and_keep_the_subject_on_one_line(self):
         area = SkiArea.objects.create(osm_id=2, name="Tom's\r\nAlp & <b>Co</b>")
