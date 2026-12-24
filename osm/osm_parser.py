@@ -388,6 +388,17 @@ def _without_kept_lifts(lift_ways):
     return [way for way in lift_ways if way["osm_id"] not in kept]
 
 
+def _stored_lift_names(lift_ways):
+    """{way OSM id: name} of the stored lifts whose way has lost its name but not changed its type."""
+    unnamed = {
+        way["osm_id"]: way["tags"].get("aerialway") for way in lift_ways if not way["tags"].get("name", "").strip()
+    }
+    if not unnamed:
+        return {}
+    stored = Aerialway.objects.filter(way__osm_id__in=unnamed).values_list("way__osm_id", "aerialway", "name")
+    return {osm_id: name for osm_id, kind, name in stored if name and kind == unnamed[osm_id]}
+
+
 def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
     """Write the lifts of a batch with their stations. ``nodes_dict`` maps a node's OSM id to its (pk, tags)."""
     lift_ways = _without_kept_lifts(lift_ways)
@@ -413,6 +424,7 @@ def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
             )
     _upsert(Station, list(stations.values()), "node", ["name", "altitude", "station", "verified_on"])
 
+    kept_names = _stored_lift_names(lift_ways)
     lifts = []
     links = set()  # wanted (way OSM id, station pk)
     for way in lift_ways:
@@ -425,6 +437,8 @@ def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
             "bottom_station": next((station for station in own if station.station == "bottom"), None),
             "top_station": next((station for station in own if station.station == "top"), None),
         }
+        if osm_id in kept_names:
+            defaults["name"] = kept_names[osm_id]
         lifts.append(Aerialway(way=ways_dict[osm_id], **defaults))
     _upsert(Aerialway, lifts, "way", defaults)
 
@@ -450,19 +464,48 @@ def _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time):
             logger.info(f"Created endpoint stations for aerialway without station nodes: {lift.way.osm_id}")
 
 
+def _keep_stored_labels(rows):
+    """Where a tag is gone, keep the label and grade of a stored piste; ``rows`` holds (way pk, tags, defaults).
+
+    Days show both, and parts of a piste are joined by them. Only for a piste of the same type, never a "freeride"
+    grade, which hides a piste from the counts, and no label on a street, where the stored one may be the road's.
+    """
+    lacking = {
+        way_id: (tags, defaults)
+        for way_id, tags, defaults in rows
+        if not (defaults["name"] or defaults["ref"]) or not defaults["piste_difficulty"]
+    }
+    if not lacking:
+        return
+    stored = Piste.objects.filter(way__in=lacking).values_list(
+        "way_id", "piste_type", "name", "ref", "piste_difficulty"
+    )
+    for way_id, piste_type, name, ref, difficulty in stored:
+        tags, defaults = lacking[way_id]
+        if _piste_type(piste_type) != defaults["piste_type"]:
+            continue
+        # Name and number go together: if the map gives one of them, both come from the map
+        if not (defaults["name"] or defaults["ref"]) and tags.get("highway") not in STREET_HIGHWAYS:
+            defaults.update(name=name, ref=ref)
+        if not defaults["piste_difficulty"] and difficulty != "freeride":
+            defaults["piste_difficulty"] = difficulty
+
+
 def _write_pistes(piste_ways, ways_dict, nodes_dict):
     """Write the pistes of a batch, with the line of those that have none yet."""
-    pistes = []
+    rows = []
     for way in piste_ways:
         if len({ref for ref in way["nodes"] if ref in nodes_dict}) < 2:
             # TODO: add support for polygons
             logger.warning(f"Piste {way['osm_id']} has the same start and end node, probably a polygon - not supported")
             continue
-        defaults = _piste_defaults(way.get("tags", {}))
-        pistes.append(Piste(way=ways_dict[way["osm_id"]], **defaults))
-    if not pistes:
+        tags = way.get("tags", {})
+        rows.append((way["osm_id"], tags, _piste_defaults(tags)))
+    if not rows:
         return
-    _upsert(Piste, pistes, "way", defaults)
+    _keep_stored_labels([(ways_dict[osm_id].pk, tags, defaults) for osm_id, tags, defaults in rows])
+    pistes = [Piste(way=ways_dict[osm_id], **defaults) for osm_id, _, defaults in rows]
+    _upsert(Piste, pistes, "way", rows[0][2])
 
     # The database knows which pistes lack a line: the new ones, and stored ones that never got one
     without_line = list(Piste.objects.filter(id__in=[piste.pk for piste in pistes], geom__isnull=True))
