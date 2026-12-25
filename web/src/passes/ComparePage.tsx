@@ -54,7 +54,7 @@ function Top({ found }: { found: Comparison }) {
           : tn("passes.days", found.days, { count: formatNumber(found.days) })}
       </p>
       <h2 className={large}>{headline(found)}</h2>
-      {found.verdict === "incomplete" && <p className="pt-1 text-sm text-text-secondary">{t("compare.noWinner")}</p>}
+      {found.verdict === "incomplete" && <p className="pt-1 text-sm text-text-secondary">{tn("compare.noWinner", found.missing.length)}</p>}
       {found.left_out.length > 0 && (
         <p className="pt-1 text-sm font-semibold">{t("compare.leftOut", { names: found.left_out.join(", ") })}</p>
       )}
@@ -169,7 +169,7 @@ function Row({ row, badge, mine = false }: { row: ComparisonRow; badge?: string 
         .filter((pass) => pass.presale_until)
         .map((pass) => (
           <p key={pass.name} className="text-sm text-text-muted">
-            {t("compare.presale", {
+            {t(row.passes.length > 1 ? "compare.presale" : "compare.presaleOne", {
               name: pass.name,
               amount: money(pass.price),
               date: fullDate(pass.presale_until!),

@@ -61,7 +61,7 @@ test("cheapest: its total as a range, the pre-sale price with its day and the la
   show(() => comparison());
   await shown("Cheapest would have been Fictive Card: CHF 1 957 to 2 157");
   expect(texts("[data-rows] [data-row]")[0]).toContain("24 days on the pass, 3 day tickets");
-  expect(texts("[data-rows] [data-row]")[0]).toContain("Fictive Card: pre-sale CHF 899 until 30 Nov 2025, later CHF 999");
+  expect(texts("[data-rows] [data-row]")[0]).toContain("Pre-sale CHF 899 until 30 Nov 2025, later CHF 999");
   expect(texts("[data-rows] [data-row]")[0]).toContain(t("compare.badge"));
   expect(texts("[data-rows] [data-row]")[1]).toContain("27 day tickets");
   // Without an own pass, the tickets are what was done
