@@ -212,21 +212,24 @@ COMPLETENESS_TIERS = (
 )
 
 
+# Of the badges of ``area_badges``: of areas, pass networks, regions and countries
+SHOWN_PREFIXES = ("AREA:", "NETWORK:", "REGION:", "COUNTRY:")
+
+
 def is_retired(natural_key):
     """Whether badges of this key are no longer awarded or shown. Their rows stay.
 
     By the names of the kept ones, so that an old key nobody knows counts as retired.
     """
-    return natural_key != "FIRST_SKI_AREA" and not natural_key.startswith(("AREA:", "NETWORK:"))
+    return natural_key != "FIRST_SKI_AREA" and not natural_key.startswith(SHOWN_PREFIXES)
 
 
 def shown():
     """The filter for the ``ActivityBadge`` rows that are shown and counted: those that are not ``is_retired``."""
-    return (
-        Q(badge__natural_key="FIRST_SKI_AREA")
-        | Q(badge__natural_key__startswith="AREA:")
-        | Q(badge__natural_key__startswith="NETWORK:")
-    )
+    found = Q(badge__natural_key="FIRST_SKI_AREA")
+    for prefix in SHOWN_PREFIXES:
+        found |= Q(badge__natural_key__startswith=prefix)
+    return found
 
 
 def assign_badges(activity: Activity):

@@ -266,7 +266,8 @@ test("loads older days and keeps each day once", async () => {
   fireEvent.click(await screen.findByRole("button", { name: t("days.more") }));
   await screen.findByText("Area 3");
   // Three days, under the one heading of their season, which leads to the season's page
-  expect(screen.getAllByRole("link")).toHaveLength(4);
+  // And the button that adds one
+  expect(screen.getAllByRole("link")).toHaveLength(5);
   const heading = screen.getByRole("heading", { level: 2 });
   expect(heading.querySelector("a")?.getAttribute("href")).toBe(`/season?season=${pages[0]![0]!.season}`);
   expect(listed(fetch).map(([request]) => new URL(request.url).search)).toEqual([
@@ -317,4 +318,12 @@ test.each([
   show(() => Response.json({ items, count: days }));
   await screen.findByRole("heading", { level: 1 });
   expect(document.querySelectorAll("[data-install-card]")).toHaveLength(cards);
+});
+
+test("with days, a button beside the title leads to adding one; the title keeps the focus", async () => {
+  show(list([row(1)]));
+  const add = await screen.findByRole("link", { name: t("days.add") });
+  expect(add.getAttribute("href")).toBe("/import");
+  expect(add.parentElement).toBe(screen.getByRole("heading", { level: 1 }).parentElement);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
 });

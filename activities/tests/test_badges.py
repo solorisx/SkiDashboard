@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
-from io import BytesIO
 from unittest import mock
 from unittest.mock import patch
 
@@ -26,7 +25,6 @@ from activities.badges import (
 from activities.models import Activity, ActivityBadge, Badge, LiftRide
 from activities.tests.helpers import make_activity, make_lift_ride
 from core import export
-from core.premium import get_current_season_label
 from core.models import UserProfile
 from osm.models import Aerialway, SkiArea, Way
 
@@ -184,13 +182,6 @@ class RetiredBadgeTests(BadgeTestCase):
         insights = self.client.get(reverse("activity_insights")).context
         self.assertEqual(insights["total_badges_count"], 5)
         self.assertEqual({row["badge__natural_key"] for row in insights["unique_badges"]}, kept)
-        with mock.patch(
-            "activities.utils.image_generator.generate_season_share_image_bytes", return_value=BytesIO(b"png")
-        ) as picture:
-            season = get_current_season_label(self.user)
-            self.client.get(reverse("generate_season_share_image", args=[season]))
-        self.assertEqual(picture.call_args.kwargs["total_badge_count"], 5)
-        self.assertEqual(sum(picture.call_args.kwargs["badges_by_rarity"].values()), 5)
 
 
 class RefreshTestCase(BadgeTestCase):

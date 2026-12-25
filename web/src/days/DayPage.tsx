@@ -5,10 +5,12 @@ import { Link, useParams } from "react-router";
 import { type Day, dayQuery } from "../api/days";
 import { tripName } from "../api/trips";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
+import { Up } from "../app/up";
 import { formatDate, formatTime } from "../format";
 import { t } from "../messages";
 import { AreaProgress } from "./AreaProgress";
+import { DayActions, Picture } from "./DayActions";
 import { DayMap } from "./DayMap";
 import { Medals } from "./Medals";
 import { newText, plainText } from "./newText";
@@ -73,19 +75,6 @@ function Headline({ day, title }: { day: Day; title: string }) {
   );
 }
 
-/** Saving the day as a picture and deleting it, which aren't part of the first load. */
-function Actions({ day }: { day: Day }) {
-  const part = useQuery({
-    queryKey: ["screen", "day-actions"],
-    queryFn: () => import("./DayActions"),
-    staleTime: Infinity,
-    gcTime: Infinity,
-    structuralSharing: false,
-    retry: false,
-  });
-  return part.data && <part.data.DayActions day={day} />;
-}
-
 export function DayPage() {
   const { id = "" } = useParams();
   return /^\d{1,15}$/.test(id) ? <DayView key={id} id={Number(id)} /> : <NotFoundPage />;
@@ -94,10 +83,17 @@ export function DayPage() {
 function DayView({ id }: { id: number }) {
   const query = useQuery(dayQuery(id));
   const [noMap, setNoMap] = useState(false);
-  if (query.isPending) return <Loading />;
+  if (query.isPending) {
+    return (
+      <Page up={{ to: "/", label: t("days.title") }}>
+        <Loading />
+      </Page>
+    );
+  }
   if (!query.data) {
     return (
       <Page>
+        <Up to="/" label={t("days.title")} />
         <Failed page error={query.error} retry={() => void query.refetch()} />
       </Page>
     );
@@ -109,7 +105,8 @@ function DayView({ id }: { id: number }) {
   const times = `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`;
   const mapFailed = day.processed && noMap && <p className="py-1 text-sm text-text-muted">{t("map.failed")}</p>;
   return (
-    <main className="mx-auto max-w-2xl wrap-anywhere">
+    <main className="relative mx-auto max-w-2xl wrap-anywhere">
+      <Up to="/" label={t("days.title")} map />
       {day.processed && <DayMap day={day} onFail={setNoMap} />}
       {/* A sheet over the foot of the map */}
       <div className="relative rounded-t-2xl bg-bg-page px-4 pt-3 pb-12">
@@ -125,6 +122,7 @@ function DayView({ id }: { id: number }) {
             <AreaProgress day={day} />
           </>
         )}
+        {day.processed && <Picture day={day} />}
         {day.processed && <Stats day={day} />}
         {!day.runs.length && mapFailed}
         <Medals badges={day.badges} />
@@ -158,18 +156,20 @@ function DayView({ id }: { id: number }) {
             </p>
           )}
           {day.corrected && <p>{t("day.corrected")}</p>}
-          {day.processed && !day.uncovered_start && (
-            <Link className={`${link} mr-4`} to={`/days/${day.id}/fix`}>
-              {t("day.correct")}
-            </Link>
-          )}
-          {day.strava_url && (
-            <a className={`${link} font-bold`} href={day.strava_url} target="_blank" rel="noopener noreferrer">
-              {t("day.strava")}
-            </a>
-          )}
-          <Actions day={day} />
-          <p className="pt-2">{t("day.osm")}</p>
+          <div className="flex flex-wrap items-center gap-x-4 pt-2 empty:hidden">
+            {day.processed && !day.uncovered_start && (
+              <Link className={`${secondary} text-base text-text-primary`} to={`/days/${day.id}/fix`}>
+                {t("day.correct")}
+              </Link>
+            )}
+            {day.strava_url && (
+              <a className={`${link} font-bold`} href={day.strava_url} target="_blank" rel="noopener noreferrer">
+                {t("day.strava")}
+              </a>
+            )}
+          </div>
+          <p className="pt-4">{t("day.osm")}</p>
+          <DayActions day={day} />
         </footer>
       </div>
     </main>

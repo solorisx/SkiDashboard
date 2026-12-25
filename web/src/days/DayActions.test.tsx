@@ -172,6 +172,8 @@ test("the picture is a link to the server, held back without a signal", async ()
   const link = await screen.findByRole("link", { name: t("delete.picture") });
   expect(link.getAttribute("href")).toBe("/activities/7/share-image/");
   expect(link.hasAttribute("download")).toBe(false);
+  // Where the sentence without a signal is said: right below
+  expect(link.nextElementSibling?.tagName).toBe("OUTPUT");
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   expect(fireEvent.click(link)).toBe(false);
   expect(await screen.findByText(t("delete.pictureOffline"))).toBeDefined();

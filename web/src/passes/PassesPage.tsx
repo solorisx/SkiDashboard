@@ -248,6 +248,20 @@ function Without({ season: label }: { season: string }) {
   );
 }
 
+/** The way to the comparison, for the newest season that has listed prices and ski days. */
+function Compare({ season: label }: { season: string }) {
+  const found = useQuery(ticketDaysQuery(label)).data?.compare_season;
+  if (!found) return null;
+  return (
+    <Link to={`/passes/compare?season=${found}`} data-compare className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
+      <span className="flex flex-wrap items-center justify-between gap-x-3">
+        <span className="min-w-0 flex-1 basis-40 font-semibold">{t("compare.title")}</span>
+        <Chevron />
+      </span>
+    </Link>
+  );
+}
+
 function Earlier({ passes }: { passes: SeasonPass[] }) {
   return (
     <>
@@ -299,6 +313,7 @@ function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[
           {add}
         </Note>
         <Without season={thisSeason} />
+        <Compare season={thisSeason} />
       </>
     );
   }
@@ -316,6 +331,7 @@ function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[
         </Note>
       )}
       <Without season={thisSeason} />
+      <Compare season={thisSeason} />
       <div className="pt-3">{add}</div>
       {earlier.length > 0 && <Earlier passes={earlier} />}
     </>

@@ -1,6 +1,7 @@
 import type { components } from "../generated/api";
 
 export type Recap = components["schemas"]["RecapOut"];
+export type SeasonCost = components["schemas"]["CostOut"];
 export type RecapArea = components["schemas"]["RecapArea"];
 export type BestDay = components["schemas"]["BestDay"];
 
@@ -128,3 +129,22 @@ export const noRecap = (season: string): Recap => ({
   distance: 0,
   dates: [],
 });
+
+/** What the season of `recap` cost, on the pass of `seasonPass` */
+export const seasonCost = (change: Partial<SeasonCost> = {}): SeasonCost => ({
+  per_day: { amount: "41.09", currency: "CHF" },
+  reason: null,
+  from_lowest: false,
+  passes: [{ amount: "890.00", currency: "CHF" }],
+  tickets: [{ amount: "959.00", currency: "CHF" }],
+  pass_ids: [1],
+  unused_pass_ids: [],
+  days: 45,
+  ticket_days: 15,
+  unpriced_days: 0,
+  days_without_area: 0,
+  ...change,
+});
+
+/** No pass and no day ticket: the page has no card */
+export const noCost = seasonCost({ per_day: null, passes: [], tickets: [], pass_ids: [], ticket_days: 0 });

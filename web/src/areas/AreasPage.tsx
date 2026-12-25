@@ -8,6 +8,7 @@ import { meQuery } from "../api/me";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
+import { MovedNote } from "./MovedNote";
 import { isPast, labelOf, type Period, periodOf, searchOf, short, when } from "./period";
 import { SeasonSelect } from "./SeasonSelect";
 import { AllRidden, Bar, isVisited, ridden, share, total, Totals } from "./Totals";
@@ -211,6 +212,12 @@ export function AreasPage() {
   );
   const search = useCallback((text: string) => choose("q", text), [choose]);
 
+  // What an old address left for this opening. It goes out of the address, so that a reload or Back finds none
+  const [moved] = useState(() => params.getAll("from").join() === "statistics");
+  useEffect(() => {
+    if (params.has("from")) choose("from", "");
+  }, [params, choose]);
+
   const q = searched(params.get("q") ?? "");
   const searchModule = useQuery(searchScreen);
 
@@ -256,6 +263,7 @@ export function AreasPage() {
         {t("areas.title")}
       </Heading>
       <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
+      {moved && <MovedNote />}
       {searchModule.data ? (
         <searchModule.data.default
           q={q}

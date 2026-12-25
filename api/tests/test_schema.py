@@ -30,6 +30,10 @@ class Drift(SimpleTestCase):
         responses = schema["paths"]["/api/v1/me"]["get"]["responses"]
         self.assertLessEqual({200, 400, 401, 403, 404, 422, 429, 500}, set(responses))
 
+    def test_a_stored_day_without_family_and_area_of_a_badge_is_valid(self):
+        required = api.schema()["components"]["schemas"]["BadgeOut"]["required"]
+        self.assertEqual(sorted(required), ["description", "name", "rarity"])
+
 
 class Types(SimpleTestCase):
     def test_instant_metres_money(self):
