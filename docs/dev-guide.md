@@ -509,6 +509,7 @@ In the app, staff start the import on `/osm/admin/`; it runs as `osm.tasks.parse
 
 No row of a lift or piste is deleted. After the last way the import sets `verified_on` of all lifts and pistes in the file to one time; those with an older one are gone from OSM (`osm/history.py`). An aborted run changes no date. If the file holds less than 80 % of the lifts or of the pistes that are not gone, nothing is confirmed: the worker logs a warning `No lifts or pistes confirmed` with the numbers of both, and the staff page shows `done (no lifts or pistes confirmed)`. Rows stored before dates were kept got `verified_on` 1 December 2025, or their `created_on` if later (`osm` migration 0024).
 A way retagged to a type that is never a ski lift (`disused`, `goods`, `no` and the others of `GLOBAL_EXCLUDED_LIFT_TYPES`) does not change a stored lift of another type: its type, name and stations stay for old days, and it counts as gone.
+After each import the rides on a gone lift that was redrawn (`history.replacements`) move to the new lift, also on manually corrected days (`activities/redrawn_lifts.py`; a day that is busy waits for the next import).
 
 ### Update Piste Segments
 
