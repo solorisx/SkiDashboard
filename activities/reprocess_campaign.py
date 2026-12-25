@@ -8,7 +8,9 @@ A manually corrected day is not parsed again, which would undo the corrections: 
 and rides on redrawn lifts moved (``corrected_days``), from what is stored.
 
 An activity is pending until it was processed after the marker: the time of the migration plus ``ROLLOUT_SECONDS``,
-by when all workers should run the new code. Workers that import during the rollout may still run the old code, so
+by when all workers should run the new code.
+At the end it goes ``EXTRA_ROUNDS`` times more over what is still pending and has a source: a queued task can be lost, to
+a killed worker or a rollback. Workers that import during the rollout may still run the old code, so
 those activities are synced a second time. That costs quota but is harmless.
 
 The state is in the cache, so losing it costs time, not correctness: the marker keeps processed activities out.
@@ -36,8 +38,10 @@ logger = logging.getLogger(__name__)
 MIGRATION: Optional[str] = "0037_reprocess_after_parser_fixes"
 ROLLOUT_SECONDS = 600
 
-# What is kept in the cache: the highest activity id queued so far, whether all are, and who holds the chain of steps
-CURSOR, DONE, LEASE = "cursor", "done", "lease"
+# What is kept in the cache: the highest activity id queued so far, the extra round, whether all is done, and who
+# holds the chain of steps
+CURSOR, ROUND, DONE, LEASE = "cursor", "round", "done", "lease"
+EXTRA_ROUNDS = 1  # fixed, so that a day that always fails can't keep the campaign going
 LEASE_SECONDS = 3600  # longer than any wait between two steps
 
 BATCH_SIZE = 10
@@ -125,7 +129,15 @@ def step() -> None:
 
     batch = list(_pending(before).filter(pk__gt=cache.get(cache_key(CURSOR)) or 0)[:BATCH_SIZE])
     if not batch:
-        _finish(before)
+        left = [activity.pk for activity in _pending(before) if reprocess_provider(activity)]
+        rounds = cache.get(cache_key(ROUND)) or 0
+        if not left or rounds >= EXTRA_ROUNDS:
+            _finish(before, left)
+            return
+        cache.set(cache_key(ROUND), rounds + 1, None)
+        cache.delete(cache_key(CURSOR))
+        logger.info("Reprocess campaign: going over %s days again", len(left))
+        _queue_step(USAGE_WAIT_SECONDS)  # the tasks queued last may still be waiting or running
         return
     strava = _dispatch(batch)
     cache.set(cache_key(CURSOR), batch[-1].pk, None)
@@ -161,7 +173,7 @@ def _dispatch(batch) -> int:
     return strava
 
 
-def _finish(before: datetime) -> None:
+def _finish(before: datetime, left: list) -> None:
     cache.set(cache_key(DONE), True, None)
     cache.delete(cache_key(LEASE))
     # Their runs without a line keep their pistes, and their piste segments can't be recomputed either:
@@ -176,6 +188,7 @@ def _finish(before: datetime) -> None:
         _pending(before).count(),
         Activity.objects.filter(manually_modified=True).count(),
     )
+    logger.info("Reprocess campaign: %s days with a source left: %s", len(left), left)
     logger.info(
         "Reprocess campaign: %s manually corrected activities have laps without geometry: %s",
         len(without_geometry),

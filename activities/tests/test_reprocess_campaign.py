@@ -82,6 +82,14 @@ class CampaignTestCase(TestCase):
             ensure_source(activity, provider, str(strava_id or activity.pk), canonical=True)
         return activity
 
+    def finish(self):
+        """Step until the campaign is done; the number of steps."""
+        for number in range(1, 20):
+            campaign.step()
+            if cache.get(campaign.cache_key(campaign.DONE)):
+                return number
+        self.fail("The campaign does not end")
+
     def queued(self):
         """Ids queued for Strava and for a stored file."""
         return [c.kwargs["args"][0] for c in self.strava.call_args_list], [c.args[0] for c in self.files.call_args_list]
@@ -170,6 +178,7 @@ class ShippedCampaignTests(CampaignTestCase):
         self.migrated.update(applied=timezone.now() - timedelta(seconds=610))
         campaign.kick()
         campaign.step()
+        Activity.objects.update(processed_on=timezone.now())
         campaign.step()
 
         self.assertEqual(self.queued()[0], [day_.pk for day_ in self.days])
@@ -190,9 +199,7 @@ class ShippedCampaignTests(CampaignTestCase):
 
     def test_a_second_start_after_the_end_queues_nothing(self):
         self.migrated.update(applied=timezone.now() - timedelta(hours=1))
-        campaign.step()
-        campaign.step()
-        self.assertTrue(cache.get(campaign.cache_key(campaign.DONE)))
+        self.finish()
         for queue in (self.steps, self.strava):
             queue.reset_mock()
 
@@ -321,6 +328,7 @@ class StepTests(CampaignTestCase):
             self.assertIsNone(cache.get(campaign.cache_key(campaign.DONE)))
         self.assertEqual(self.queued()[0], ids)
 
+        Activity.objects.update(processed_on=self.now)
         self.steps.reset_mock()
         campaign.step()
         self.assertEqual(self.queued()[0], ids)
@@ -417,12 +425,60 @@ class StepTests(CampaignTestCase):
                 geom=geom,
             )
         with self.assertLogs("activities.reprocess_campaign", "INFO") as logs:
-            campaign.step()
-            campaign.step()
+            self.finish()
 
-        self.assertIn("processed=1 not_processed=4 manual=3", logs.output[-2])
+        self.assertIn("processed=1 not_processed=4 manual=3", logs.output[-3])
+        self.assertIn(f"3 days with a source left: {[listed.pk, complete.pk, no_laps.pk]}", logs.output[-2])
         self.assertIn(f"1 manually corrected activities have laps without geometry: [{listed.pk}]", logs.output[-1])
         self.assertNotRegex("".join(logs.output), "(?i)zebra")
+
+
+class ExtraRoundTests(CampaignTestCase):
+    """A queued task can be lost: what is still pending at the end is queued once more."""
+
+    def setUp(self):
+        super().setUp()
+        self.ids = [self.activity(n, "strava").pk for n in range(1, 13)]
+        self.activity(None)  # no source: pending for good
+
+    def parsed(self, *ids):
+        Activity.objects.filter(pk__in=ids).update(processed_on=timezone.now())
+
+    def test_days_dropped_by_a_rollback_are_queued_again(self):
+        campaign.step()  # the old code, back for a while, drops these ten
+        campaign.step()
+        self.parsed(*self.ids[10:])
+        self.strava.reset_mock()
+
+        with self.assertLogs("activities.reprocess_campaign", "INFO") as logs:
+            campaign.step()  # the end of the first round
+            self.steps.assert_called_with(countdown=900)
+            campaign.step()
+            self.assertEqual(self.queued()[0], self.ids[:10])
+            self.parsed(*self.ids)
+            self.finish()
+
+        self.assertIn("0 days with a source left: []", logs.output[-2])
+
+    def test_a_day_of_a_killed_worker_is_queued_again(self):
+        campaign.step()
+        campaign.step()
+        self.parsed(*self.ids[:4], *self.ids[5:])
+        self.strava.reset_mock()
+
+        campaign.step()
+        campaign.step()
+
+        self.assertEqual(self.queued()[0], [self.ids[4]])
+
+    def test_a_day_that_always_fails_ends_the_campaign_after_one_more_round(self):
+        self.parsed(*self.ids[1:])
+
+        with self.assertLogs("activities.reprocess_campaign", "INFO") as logs:
+            self.assertEqual(self.finish(), 4)  # queued, round's end, queued, done
+
+        self.assertEqual(self.queued()[0], [self.ids[0]] * 2)
+        self.assertIn(f"1 days with a source left: [{self.ids[0]}]", logs.output[-2])
 
 
 class StravaTaskTests(CampaignTestCase):
