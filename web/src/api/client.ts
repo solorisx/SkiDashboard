@@ -62,8 +62,12 @@ async function liveOrStored(request: Request): Promise<Response> {
   return choose ? choose(request, answer, page) : answer;
 }
 
+/** When each request was sent: a day may be changed before its answer comes. */
+export const sentAt = new WeakMap<Request, number>();
+
 const auth: Middleware = {
   onRequest({ request }) {
+    sentAt.set(request, Date.now());
     if (!SAFE.has(request.method)) request.headers.set("X-CSRFToken", csrfToken());
     return request;
   },
@@ -82,7 +86,7 @@ const auth: Middleware = {
     const copy = !stored && isKept(request) ? response.clone() : null;
     // Which of them stay or go: offline/store.ts
     const remember = () => {
-      if (copy) void store().then(({ keep }) => keep(request.url, copy)).catch(() => {});
+      if (copy) void store().then(({ keep }) => keep(request.url, copy, sentAt.get(request))).catch(() => {});
     };
     if (response.ok) {
       // Before anything of the answer is shown

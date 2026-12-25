@@ -214,6 +214,83 @@ test.each([
   expect(storedPaths()).toEqual((gone ? stay : [...stay, ...go]).map((each) => `/api/v1/${each}`));
 });
 
+/** Reads `path`; its answer, as things were when it was asked for, comes when the returned function is called. */
+function askEarly(path: string) {
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  server = async (request) => {
+    if (request.method === "GET") await held;
+    return request.method === "GET" ? answerOf(1, ["old"]) : new Response(null, { status: 204, headers: { "X-Slopelog-User": "1" } });
+  };
+  const answered = api.GET(path as typeof DAYS);
+  return async () => {
+    release!();
+    await answered;
+    await settle();
+  };
+}
+const remove = () => (api.DELETE as (path: string) => Promise<unknown>)("/api/v1/days/7");
+
+test.each(["days/7", "days/7/map", "days?page=1&page_size=50", "season", "areas/totals", "areas/3/ridden"])(
+  "asked for before a day was changed, answered after: %s isn't stored; asked for again, it is",
+  async (path) => {
+    const release = askEarly(`/api/v1/${path}`);
+    await settle();
+    vi.advanceTimersByTime(100);
+    await remove();
+    vi.advanceTimersByTime(100);
+    await release();
+    expect(storedPaths()).toEqual([]);
+    await api.GET(`/api/v1/${path}` as typeof DAYS);
+    await settle();
+    expect(storedPaths()).toEqual([`/api/v1/${path}`]);
+  },
+);
+
+test("what no day changes is stored all the same", async () => {
+  const release = askEarly("/api/v1/areas/3/map");
+  await settle();
+  await remove();
+  await release();
+  expect(storedPaths()).toEqual(["/api/v1/areas/3/map"]);
+});
+
+test("an answer from before the change doesn't take the place of the one from after it", async () => {
+  const sent = Date.now();
+  vi.advanceTimersByTime(1000);
+  await remove();
+  vi.advanceTimersByTime(1000);
+  await keep(at(DAYS), answerOf(1, ["new"]));
+  await keep(at(DAYS), answerOf(1, ["old"]), sent);
+  expect(await (await all.get(cacheOf("1"))!.match(at(DAYS)))!.json()).toEqual(["new"]);
+});
+
+test("so slow that the stored answer was shown, and the day changed meanwhile: not stored either", async () => {
+  await read();
+  await settle();
+  const release = askEarly(DAYS);
+  await vi.advanceTimersByTimeAsync(WAIT_MS);
+  await remove();
+  vi.advanceTimersByTime(100);
+  await release();
+  expect(storedPaths()).not.toContain(DAYS);
+});
+
+test("a day changed in the middle of the write, or in another tab, or with a clock that was ahead", async () => {
+  onPut = () => localStorage.setItem("slopelog-changed", String(Date.now()));
+  await keep(at("/api/v1/days/7"), answerOf(1, {}));
+  expect(storedPaths()).toEqual([]);
+  onPut = () => {};
+  const sent = Date.now();
+  vi.advanceTimersByTime(1000);
+  localStorage.setItem("slopelog-changed", String(sent + 500));
+  await keep(at("/api/v1/days/7"), answerOf(1, {}), sent);
+  expect(storedPaths()).toEqual([]);
+  localStorage.setItem("slopelog-changed", String(sent + 1e9));
+  await keep(at("/api/v1/days/7"), answerOf(1, {}), sent);
+  expect(storedPaths()).toEqual(["/api/v1/days/7"]);
+});
+
 test("a write works also where nothing can be deleted", async () => {
   vi.spyOn(caches, "open").mockRejectedValue(new DOMException("refused", "SecurityError"));
   server = async () => new Response(null, { status: 204 });
@@ -437,16 +514,18 @@ test("who is signed in now is never answered from the store", async () => {
   await expect(api.GET("/api/v1/me", { fetch: live })).rejects.toThrow("Failed to fetch");
 });
 
-test("no more than the limit: the oldest go, but not who it is about", async () => {
+test("no more than the limit: the oldest go, but not who it is about, nor the lists", async () => {
+  const lists = ["/api/v1/days?page=1", "/api/v1/areas"];
+  for (const list of lists) await keep(at(list), answerOf(1, []));
   await keep(at("/api/v1/me"), answerOf(1, { id: 1 }));
   const big = "x".repeat(LIMIT / 4);
   for (const id of [1, 2, 3, 4]) {
     vi.advanceTimersByTime(1000);
     await keep(at(`/api/v1/days/${id}`), answerOf(1, big));
   }
-  expect(storedPaths()).toEqual(["/api/v1/me", "/api/v1/days/2", "/api/v1/days/3", "/api/v1/days/4"]);
+  expect(storedPaths()).toEqual([...lists, "/api/v1/me", "/api/v1/days/2", "/api/v1/days/3", "/api/v1/days/4"]);
   await keep(at("/api/v1/days/5"), answerOf(1, "x".repeat(LIMIT)));
-  expect(storedPaths()).toHaveLength(4);
+  expect(storedPaths()).toHaveLength(6);
 });
 
 test("full, refused or missing storage: works as without", async () => {
