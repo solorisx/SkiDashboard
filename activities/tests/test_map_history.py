@@ -289,19 +289,19 @@ class LiftTests(HistoryTestCase):
         lift = self.gone(self.lift("Drag"))
         with mock.patch("osm.models.get_country_code", return_value=None):  # it asks an outside service
             area = SkiArea.objects.create(osm_id=next(self.osm_ids), name="Area")
-        area.ways.add(lift.way)
-        self.import_done()
+            area.ways.add(lift.way)
+            self.import_done()
 
-        for name, parse in (
-            ("file", lambda day, parser: self.parse(day, *UP_AND_DOWN, parser=parser)),
-            ("strava", lambda day, parser: self.strava_import(day, UP_AND_DOWN, parser=parser)),
-        ):
-            with self.subTest(source=name):
-                parser = ActivityParser()
-                parse(NEW_DAY, parser).delete()
+            for name, parse in (
+                ("file", lambda day, parser: self.parse(day, *UP_AND_DOWN, parser=parser)),
+                ("strava", lambda day, parser: self.strava_import(day, UP_AND_DOWN, parser=parser)),
+            ):
+                with self.subTest(source=name):
+                    parser = ActivityParser()
+                    parse(NEW_DAY, parser).delete()
 
-                self.assertEqual(parse(OLD_DAY, parser).ski_area, area)
-                Activity.objects.all().delete()
+                    self.assertEqual(parse(OLD_DAY, parser).ski_area, area)
+                    Activity.objects.all().delete()
 
     def test_a_replacement_that_did_not_exist_is_not_taken(self):
         # A known fault of the map is mended by taking the neighbour of one lift

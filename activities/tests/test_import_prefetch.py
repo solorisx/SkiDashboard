@@ -204,6 +204,17 @@ class ImportPrefetchTests(StravaApiMixin, TestCase):
         self.assertEqual((entry["ok"], entry["failed"]), (0, 1))
         self.assertEqual(Activity.objects.get().user, other)
 
+    def test_a_numbered_import_counts_for_its_own_listing_only(self):
+        sync_status.start(self.user.id, sync_status.LISTING, run=2000)
+        sync_status.listed(self.user.id, 2, {}, run=2000)
+
+        for track in (1000, True):
+            sync_strava_activity_task(self.user.id, 42, track=track)
+        self.assertEqual(sync_status.get(self.user.id)["ok"], 0)
+        sync_strava_activity_task(self.user.id, 42, track=2000)
+
+        self.assertEqual(sync_status.get(self.user.id)["ok"], 1)
+
     def test_an_attached_source_makes_no_strava_call_on_update(self):
         activity = make_activity(self.user)
         ensure_source(activity, "strava", "42", canonical=False)
