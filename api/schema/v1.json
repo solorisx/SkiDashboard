@@ -381,7 +381,7 @@
           },
           "pistes": {
             "items": {
-              "$ref": "#/components/schemas/MapLine"
+              "$ref": "#/components/schemas/PisteMapLine"
             },
             "title": "Pistes",
             "type": "array"
@@ -2112,6 +2112,41 @@
         "title": "PisteLine",
         "type": "object"
       },
+      "PisteMapLine": {
+        "properties": {
+          "coordinates": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Coordinates",
+            "type": "array"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "coordinates"
+        ],
+        "title": "PisteMapLine",
+        "type": "object"
+      },
       "PisteProperties": {
         "properties": {
           "counted": {
@@ -2155,6 +2190,17 @@
             "title": "Piste",
             "type": "integer"
           },
+          "piste_difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Piste Difficulty"
+          },
           "ref": {
             "anyOf": [
               {
@@ -2173,6 +2219,7 @@
           "difficulty",
           "counted",
           "piste",
+          "piste_difficulty",
           "osm_way"
         ],
         "title": "PisteProperties",
@@ -2197,6 +2244,10 @@
           },
           "is_new_season": {
             "title": "Is New Season",
+            "type": "boolean"
+          },
+          "listed": {
+            "title": "Listed",
             "type": "boolean"
           },
           "name": {
@@ -2235,7 +2286,8 @@
           "ref",
           "difficulty",
           "is_new_ever",
-          "is_new_season"
+          "is_new_season",
+          "listed"
         ],
         "title": "PisteRideOut",
         "type": "object"
@@ -2501,6 +2553,10 @@
             "title": "Is New Season",
             "type": "boolean"
           },
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          },
           "name": {
             "anyOf": [
               {
@@ -2545,6 +2601,7 @@
           "difficulty",
           "is_new_ever",
           "is_new_season",
+          "listed",
           "ride_ids"
         ],
         "title": "RunPisteOut",

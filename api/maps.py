@@ -51,6 +51,7 @@ class PisteProperties(Schema):
     difficulty: str | None
     counted: bool
     piste: int  # the same for all ways of one piste: the lowest way id among them
+    piste_difficulty: str | None  # the grade shown for the whole piste; ``difficulty`` is this way's
     osm_way: int | None
 
 

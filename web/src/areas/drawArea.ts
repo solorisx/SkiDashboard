@@ -24,9 +24,9 @@ function lighten(colour: string, share: number) {
 }
 
 /** The fill of a ridden piste and the edge of one left to ride. */
-function coloursOf(line: Line, scheme: AreaData["scheme"], dark: boolean) {
+function coloursOf(line: Line, scheme: AreaData["scheme"], dark: boolean, difficulty: string | null = null) {
   if (!("piste" in line)) return { colour: "", edge: "" };
-  const { key, token: name } = gradeOf(line.piste.difficulty, scheme);
+  const { key, token: name } = gradeOf(difficulty, scheme);
   const colour = token(name);
   if (!dark) return { colour, edge: colour };
   const light = lighten(colour, LIGHTEN[key]);
@@ -43,14 +43,15 @@ const TAP = 14;
  */
 export function areaFeatures({ geometry, lines, matching, scheme }: AreaData, dark = false) {
   const byKey = new globalThis.Map(lines.map((line) => [keyOf(line), line]));
-  const feature = (coordinates: number[][], kind: "lift" | "piste" | "link", key: string, line?: Line) => ({
+  // `difficulty`: a piste is drawn way by way, each in its own grade
+  const feature = (coordinates: number[][], kind: "lift" | "piste" | "link", key: string, line?: Line, difficulty?: string | null) => ({
     type: "Feature" as const,
     properties: {
       kind,
       key,
       ridden: Boolean(line?.firstRidden),
       dim: line !== undefined && !matching.has(key),
-      ...(line ? coloursOf(line, scheme, dark) : { colour: "", edge: "" }),
+      ...(line ? coloursOf(line, scheme, dark, difficulty) : { colour: "", edge: "" }),
     },
     geometry: { type: "LineString" as const, coordinates },
   });
@@ -59,9 +60,9 @@ export function areaFeatures({ geometry, lines, matching, scheme }: AreaData, da
       const line = byKey.get(`lift-${id}`);
       return line ? [feature(coordinates, "lift", keyOf(line), line)] : [];
     }),
-    ...geometry.pistes.features.map(({ geometry: { coordinates }, properties: { piste } }) => {
+    ...geometry.pistes.features.map(({ geometry: { coordinates }, properties: { piste, difficulty } }) => {
       const line = byKey.get(`piste-${piste}`);
-      return feature(coordinates, line ? "piste" : "link", `piste-${piste}`, line);
+      return feature(coordinates, line ? "piste" : "link", `piste-${piste}`, line, difficulty);
     }),
   ];
 }

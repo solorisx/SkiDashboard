@@ -36,6 +36,16 @@ test("a part with only the number takes the name of its piste, whichever comes f
   expect(pistes(map, ridden())).toEqual([{ id: 1, name: "Named", firstRidden: null, piste: { name: "Named", ref: "5", difficulty: "easy" } }]);
 });
 
+test("a piste takes the grade shown for it, and that of its first way in a document stored without it", () => {
+  const map = areaMap([], [
+    [1, 1, "Long Run", "easy", { piste_difficulty: "advanced" }],
+    [2, 1, "Long Run", "advanced", { piste_difficulty: "advanced" }],
+  ]);
+  expect(pistes(map, ridden())).toMatchObject([{ id: 1, piste: { difficulty: "advanced" } }]);
+  for (const { properties } of map.pistes.features) delete (properties as Partial<typeof properties>).piste_difficulty;
+  expect(pistes(map, ridden())).toMatchObject([{ id: 1, piste: { difficulty: "easy" } }]);
+});
+
 test("an empty name or number is none", () => {
   const map = areaMap([], [[1, 1, "", "easy", { ref: "" }]]);
   expect(pistes(map, ridden())[0]).toMatchObject({ name: null, piste: { name: null, ref: null } });
