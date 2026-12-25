@@ -426,6 +426,24 @@ class AbstractSkiArea(models.Model):
         return f"https://www.openstreetmap.org/relation/{self.osm_id}"
 
 
+class Region(models.Model):
+    """A country (code "CH") or a region of one ("CH-VS"), from ``osm/boundaries`` (ADR-0015).
+
+    The outlines are large: queries that don't need ``geom`` must leave it out.
+    """
+
+    code = models.CharField(max_length=10, unique=True)  # ISO 3166; "XK" for Kosovo
+    country = models.CharField(max_length=2)
+    name = models.CharField(max_length=255)  # in the local language
+    name_en = models.CharField(max_length=255)
+    name_de = models.CharField(max_length=255)
+    name_fr = models.CharField(max_length=255)
+    geom = models.MultiPolygonField(srid=4326)
+
+    def __str__(self):
+        return f"{self.code} {self.name}"
+
+
 # SkiArea Model
 class SkiArea(AbstractSkiArea):
     osm_id = models.BigIntegerField(unique=True)  # osm_id of relation or of boundary way of area
@@ -439,6 +457,13 @@ class SkiArea(AbstractSkiArea):
     daypass_price = MoneyField(max_digits=6, decimal_places=2, blank=True, null=True, default_currency="CHF")
     seasonpass_price = MoneyField(max_digits=6, decimal_places=2, blank=True, null=True, default_currency="CHF")
     country = CountryField(null=True)
+    # The next four: ADR-0015. db_default, as the previous release inserts areas without them
+    region = models.ForeignKey(Region, on_delete=models.SET_NULL, null=True, blank=True, related_name="ski_areas")
+    place_fixed = models.BooleanField(
+        default=False, db_default=False, help_text="Set by staff: the import leaves country and region alone."
+    )
+    lift_count = models.PositiveIntegerField(default=0, db_default=0)
+    counted_since = models.DateField(null=True, blank=True)  # empty: doesn't count for badges in its region
     created_on = models.DateTimeField(auto_now_add=True)
     modified_on = models.DateTimeField(auto_now=True)
     verified_on = models.DateTimeField(null=True, blank=True)

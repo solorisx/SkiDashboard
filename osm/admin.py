@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.db import transaction
 
 from . import topology
-from .models import Node, Way, Station, Aerialway, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
+from .models import Node, Way, Station, Aerialway, Piste, Region, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 
 class MapAdmin(admin.ModelAdmin):
@@ -50,6 +50,19 @@ class AerialwayAdmin(TopologyAdmin):
 admin.site.register(Node, TopologyAdmin)
 admin.site.register(Way, TopologyAdmin)
 admin.site.register(Piste, MapAdmin)
-admin.site.register(SkiArea, MapAdmin)
+
+
+@admin.register(SkiArea)
+class SkiAreaAdmin(MapAdmin):
+    # Staff correct country and region and tick "place fixed"; the other two come from the import
+    readonly_fields = ["lift_count", "counted_since"]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "region":
+            # Without the outlines: hundreds of large rows
+            kwargs["queryset"] = Region.objects.defer("geom").order_by("code")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
 admin.site.register(SkiAreaNetwork)
 admin.site.register(SkiAreaNetworkMember)
