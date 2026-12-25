@@ -49,8 +49,14 @@ export const areaMap = (lifts: Lift[], ways: Way[], [lon, lat] = [8, 47]): AreaM
 type Piste = string | { share: number; started: string; first?: string };
 
 /** Lift ids with the day each was first ridden, and piste ids. */
-export const ridden = (lifts: Record<number, string> = {}, pistes: Record<number, Piste> = {}, excluded: string[] = []): Ridden => {
+export const ridden = (
+  lifts: Record<number, string> = {},
+  pistes: Record<number, Piste> = {},
+  excluded: string[] = [],
+  piste_share: number | null = null,
+): Ridden => {
   return {
+    piste_share,
     lifts: Object.entries(lifts).map(([id, first_ridden]) => ({ id: Number(id), first_ridden, rides: 1 })),
     pistes: Object.entries(pistes).map(([id, piste]) =>
       typeof piste === "string"

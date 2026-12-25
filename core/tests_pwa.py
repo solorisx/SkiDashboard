@@ -90,6 +90,7 @@ class ForEveryoneTests(TestCase):
     )
 
     def states(self):
+        self.enterContext(override_settings())  # a failing case would else leave its settings on
         for enabled, ids, everyone in self.CASES:
             with (
                 self.subTest(enabled=enabled, ids=ids),
@@ -119,7 +120,7 @@ class ForEveryoneTests(TestCase):
                 self.client.get(reverse("account_login")),  # base/account.html
                 self.client.get(reverse("privacy_policy")),  # base/head.html
                 signed_in.get(reverse("account_email")),
-                signed_in.get(reverse("trip_list")),
+                signed_in.get(reverse("coverage")),
             ]
             for page in pages:
                 self.assertEqual(re.findall(r'<link rel="manifest" href="([^"]+)"', page.content.decode()), [expected])

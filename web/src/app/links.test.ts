@@ -10,7 +10,7 @@ const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts
 /** A string that starts like a path, without its query. */
 const LITERAL = /(["'`])(\/[^"'`\s?#]*)([?#][^"'`]*)?\1/g;
 /** Where the server's pages are: an address there counts with and without the final slash. */
-const SERVER = /^\/(accounts|activities|admin|cost|coverage|email|home|manage|old-app|osm|premium|privacy|terms|trips|webhooks)(\/|$)/;
+const SERVER = /^\/(accounts|activities|admin|cost|coverage|email|home|manage|old-app|osm|premium|privacy|terms|webhooks)(\/|$)/;
 /** The start page, which leads a signed-in user into the client: where the browser is sent there. */
 const START = /(?:href=\{?|href:\s*|navigation\.assign\(|location\.replace\()\s*(["'`])\/\1/;
 
@@ -41,6 +41,5 @@ test("leads only to pages that stay", () => {
     "/more/", // a pattern, not an address
     "/privacy/",
     "/terms/",
-    "/trips/",
   ]);
 });

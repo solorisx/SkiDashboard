@@ -2,3 +2,4 @@
 export { AreaPage } from "./AreaPage";
 export { AreasPage } from "./AreasPage";
 export { LinePage } from "./LinePage";
+export { MostRiddenPage } from "./MostRiddenPage";

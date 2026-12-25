@@ -9,10 +9,11 @@ from django.http import Http404
 from ninja import Schema, Status
 
 from activities import days
+from activities.badges import BADGE_CONFIGS
 from activities.delete_day import delete_day
 from activities.ride_edits import Busy
 from activities.devices import shown_device
-from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide
+from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide, Trip
 from activities.utils.seasons import activity_timezone, local_date
 from core.premium import get_current_season_label, is_premium_user
 from cost.models import SeasonPass
@@ -86,6 +87,12 @@ class RunOut(Schema):
 class BadgeOut(Schema):
     name: str
     rarity: Literal["bronze", "silver", "gold", "platinum", "legendary"]
+    description: str  # what the badge is awarded for; empty if there is no text
+
+    @staticmethod
+    def resolve_description(badge):
+        # The stored text is only brought up to date when the badge is next awarded: the code's is newer
+        return BADGE_CONFIGS.get(badge.natural_key, {}).get("description", badge.description).strip()
 
 
 class StartPoint(Schema):
@@ -97,7 +104,15 @@ class AreaLifts(Completeness):
     new: int
 
 
+class TripRef(Schema):
+    id: int
+    name: str | None  # the user's own; null if the trip has its automatic name
+    areas: list[NamedArea]  # in the order visited
+    days: int  # ski days: two recordings on a date are one
+
+
 class DayOut(DayRow):
+    trip: TripRef | None = None  # optional for stored answers
     time_zone: str
     started_at: Instant
     ended_at: Instant
@@ -166,6 +181,40 @@ class _Rows:
         activities = list(self.activities[page])
         rides = days.day_rides(self.request.scope, self.request.user, [activity.pk for activity in activities])
         return [_row(activity, rides[activity.pk].values()) for activity in activities]
+
+
+def trip_days(request):
+    """The user's recordings that belong to a trip; without premium features only those of the current season."""
+    activities = _activities(request).filter(trip__in=request.scope.mine(Trip)).select_related("trip")
+    if not is_premium_user(request.user):
+        activities = activities.filter(start_time__range=request.scope.season(get_current_season_label(request.user)))
+    return activities.only(*LIST_FIELDS, "trip__name", "trip__name_modified")
+
+
+def trip_summary(activities):
+    """What the list, the trip's page and the day's page say about a trip. ``activities``: its ``trip_days``, not none."""
+    visited = sorted(((local_date(a), a.start_time, a.pk, a) for a in activities))
+    dates = [date for date, *_ in visited]
+    first = visited[0][-1]
+    areas = {a.ski_area.pk: a.ski_area.name for *_, a in visited if a.ski_area}
+    descents = [a.total_descent for a in activities if a.total_descent is not None]
+    return {
+        "id": first.trip_id,
+        "name": first.trip.name if first.trip.name_modified else None,
+        "areas": [{"id": pk, "name": name} for pk, name in areas.items()],
+        "start": dates[0],
+        "end": dates[-1],
+        "season": days.season_of(first)[0],
+        "days": len(set(dates)),
+        "descent": sum(descents) if descents else None,
+    }
+
+
+def _day_trip(request, activity):
+    if activity.trip_id is None:
+        return None
+    activities = list(trip_days(request).filter(trip=activity.trip_id))
+    return trip_summary(activities) if activities else None
 
 
 def _piste_rides(scope, piste_id):
@@ -297,6 +346,7 @@ def get_day(request, day_id: int):
     start = activity.start_position
     return {
         **row,
+        "trip": _day_trip(request, activity),
         "time_zone": str(activity_timezone(activity)),
         "started_at": activity.start_time,
         "ended_at": activity.start_time + activity.total_elapsed_time,

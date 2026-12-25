@@ -30,6 +30,7 @@ function show(find: (ask: Ask) => Response | Promise<Response>, path = "/areas",
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname, searchParams } = new URL(request.url);
     if (pathname === "/api/v1/me") return Response.json(me);
+    if (pathname === "/api/v1/seasons") return Response.json({ seasons: [] });
     const q = searchParams.get("q");
     const season = searchParams.get("season") ?? "";
     if (q === null) {
@@ -203,7 +204,7 @@ test("under a plan limit results and their links are of this season", async () =
   await screen.findByText("Alpha");
   expect(asked).toEqual([{ q: "al", season: "2025-2026" }]);
   expect(document.querySelector("li a")!.getAttribute("href")).toBe("/areas/7?season=this");
-  expect(rows()[0]).toContain(t("areas.notVisitedSeason"));
+  expect(rows()[0]).toContain(t("areas.notVisitedSeason", { when: "this season" }));
 });
 
 test("an area ridden from next door is not called unvisited", async () => {

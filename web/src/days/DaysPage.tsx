@@ -12,7 +12,7 @@ import { t, tn } from "../messages";
 import { newText } from "./newText";
 import { SeasonCard } from "./SeasonCard";
 
-function Row({ day }: { day: DayRow }) {
+export function Row({ day }: { day: DayRow }) {
   const isNew = newText(day.new);
   // A row has no start point: the API calls a day uncovered when it is analysed and has neither area nor lift ride
   const uncovered = day.processed && !day.area && !day.lift_rides;

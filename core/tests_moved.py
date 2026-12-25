@@ -53,7 +53,7 @@ STAYS = {
     *("season_stats_api toggle_dark_mode detect_timezone lift_ride_api piste_ride_api season_pass_api".split()),
     "delete_season_pass",
     # No equivalent yet
-    *("trip_list trip_detail rename_trip recluster_trips".split()),
+    *("rename_trip recluster_trips".split()),
     # The client, its files and the way back
     *("service_worker web_manifest client_worker client_manifest client_share client_shell".split()),
     *("old_app old_app_off".split()),
@@ -66,6 +66,8 @@ ROWS = [
     ("activity_list", [], "/app/"),
     ("activity_detail", [7], "/app/days/7"),
     ("activity_upload", [], "/app/import"),
+    ("trip_list", [], "/app/trips"),
+    ("trip_detail", [5], "/app/trips/5"),
     ("skiarea_detail", [3], "/app/areas/3"),
     ("skiarea_detail_season", [3, "2025-2026"], "/app/areas/3"),
     ("ski_area_completeness_detail", [3], "/app/areas/3"),
@@ -108,6 +110,9 @@ BACK = [
     ("/app/passes/4", "season_pass_detail", [4]),
     ("/app/passes/4/edit", "season_pass_detail", [4]),
     ("/app/import?shared=0", "activity_upload", []),
+    ("/app/trips", "trip_list", []),
+    ("/app/trips/", "trip_list", []),
+    ("/app/trips/5", "trip_detail", [5]),
     ("/app/settings", "profile_management", []),
     ("/app/settings/strava", "strava-connection", []),
     ("/app/settings/deleted-days", "strava-connection", []),
@@ -223,7 +228,7 @@ class ThereTests(Base):
 
     def test_other_pages_stay(self):
         self.client.force_login(self.user)
-        for name in ("coverage", "privacy_policy", "terms_of_service", "trip_list", "account_email"):
+        for name in ("coverage", "privacy_policy", "terms_of_service", "account_email"):
             with self.subTest(name):
                 self.assertNotIn("/app/", self.client.get(reverse(name)).get("Location", ""))
 
