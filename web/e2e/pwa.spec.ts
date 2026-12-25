@@ -683,10 +683,10 @@ ownSession("after an update whose install didn't finish, what was stored is ther
   await page.goto(day);
   await expect(page.locator("main h1")).toHaveText(headline);
 
-  // The build that no worker has goes at the next start of another
+  // The build that no worker has goes once this one has fetched its list and last days again
   await context.setOffline(false);
   await page.goto("/app/");
-  await expect.poll(() => builds(page)).toEqual([installed]);
+  await expect.poll(() => builds(page), { timeout: 30_000 }).toEqual([installed]);
 });
 
 ownSession("what was opened opens again without a signal, says how old it is, and is fresh once the signal is back", async ({ page, context, owner }) => {

@@ -245,13 +245,16 @@ test("nothing is kept that isn't known here", () => {
       "const cache = await caches.open(name);",
       "if (holder() !== user) await caches.delete(name);",
       "const buildsOf = async (user: string) => (await caches.keys()).filter((name) => name.startsWith(cachesOf(user)));",
+      "await Promise.all(names.map((name) => change(user, by, name).catch(() => caches.delete(name))));",
       "const changed = Number(localStorage.getItem(CHANGED));",
       "localStorage.setItem(CHANGED, String(Date.now()));",
       'const ids = JSON.parse(localStorage.getItem(AREAS) ?? "[]") as unknown;',
       "const saveAreas = (ids: number[]) => localStorage.setItem(AREAS, JSON.stringify(ids.slice(0, MOST_AREAS)));",
       "return !!(await caches.match(entry.href, { ignoreVary: true }));",
-      "else await caches.delete(name);",
-      "const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
+      "const hit = await caches.match(url, { cacheName: name });",
+      "if (name !== cacheOf(user) && !(await canStart(user, name))) await caches.delete(name);",
+      "if (!starts && !(await (await caches.open(name)).matchAll()).some(isReadable)) await caches.delete(name);",
+      "let hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
     ],
     // The cache `slopelog-share` (SHARED of wipe.ts): deleted by wipe(), and file by file here
     "../import/shared.ts": [

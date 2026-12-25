@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, type ApiError, live, session } from "../api/client";
 import { signedInAs } from "../api/imports";
 import { offline } from "./state";
-import { ASK_MS, keep, LIMIT, MAX_AGE_MS, MOST_OF_SEASONS, sweep, WAIT_MS } from "./store";
+import { ASK_MS, dropOlder, keep, LIMIT, MAX_AGE_MS, MOST_OF_SEASONS, SHAPE, stored as lookUp, sweep, WAIT_MS } from "./store";
 import { cacheOf, claim, MARK, wipe } from "./wipe";
 
 /** The browser's caches, in memory. `onPut` runs in the middle of a write. */
@@ -717,4 +717,59 @@ test("signed out while what is gone is taken from the other builds: no cache com
   });
   await keep(at("/api/v1/days/7"), answerOf(1, {}, 404));
   expect([...all.keys()]).toEqual([]);
+});
+
+/** As `stored`, but in the shape that this build reads. */
+function readable(build: string, paths: string[], age = 0, body = build) {
+  stored(build, paths, 1, age);
+  const cache = all.get(`slopelog-data-1-${build}`)!;
+  for (const [url, entry] of cache.entries) {
+    cache.entries.set(url, new Response(JSON.stringify([body]), { headers: { ...Object.fromEntries(entry.headers), "X-Stored-Shape": SHAPE } }));
+  }
+}
+
+test("a new build whose worker took over while the app was closed shows what the one before stored", async () => {
+  readable("index-old.js", [DAYS, "/api/v1/days/7"]);
+  // No worker has the old files any more, and there is no signal
+  await sweep();
+  server = noNetwork;
+  expect(await read()).toEqual(["index-old.js"]);
+  expect(pathsOf("index-old.js")).toEqual([DAYS, "/api/v1/days/7"]);
+});
+
+test("borrowed: the newest, never of another shape or too old, and its own answer before any", async () => {
+  readable("index-a.js", [DAYS], 2000);
+  readable("index-b.js", [DAYS], 1000);
+  stored("index-c.js", [DAYS]);
+  const url = at(DAYS);
+  expect(await (await lookUp(url))!.json()).toEqual(["index-b.js"]);
+  expect(await lookUp(url, true)).toBeUndefined();
+  await keep(url, answerOf(1, ["own"]));
+  expect(await (await lookUp(url))!.json()).toEqual(["own"]);
+  vi.advanceTimersByTime(MAX_AGE_MS + 1);
+  expect(await lookUp(url)).toBeUndefined();
+});
+
+test("of another shape, or too old, and no build's files: it goes at the start", async () => {
+  stored("index-c.js", [DAYS]);
+  readable("index-d.js", [DAYS], MAX_AGE_MS + 1);
+  await sweep();
+  expect([...all.keys()]).toEqual([cacheOf("1")]);
+});
+
+test("once this build has its list and days, the others go, but for one that can still start", async () => {
+  readable("index-old.js", [DAYS]);
+  readable("index-on.js", [DAYS]);
+  programs.add("index-on.js");
+  await dropOlder();
+  expect([...all.keys()].filter((name) => name !== cacheOf("1"))).toEqual(["slopelog-data-1-index-on.js"]);
+});
+
+test("a change that fails in one build still reaches the others, and that build's answers go", async () => {
+  readable("index-old.js", [DAYS, "/api/v1/days/7"]);
+  await keep(at("/api/v1/days/7"), answerOf(1, {}));
+  all.get("slopelog-data-1-index-old.js")!.delete = () => Promise.reject(new DOMException("refused", "UnknownError"));
+  await keep(at("/api/v1/days/7"), answerOf(1, {}, 404));
+  expect([...all.keys()]).toEqual([cacheOf("1")]);
+  expect(storedPaths()).toEqual([]);
 });

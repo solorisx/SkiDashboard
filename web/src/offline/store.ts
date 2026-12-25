@@ -21,6 +21,12 @@ export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const MOST_OF_SEASONS = 100;
 const OF_A_SEASON = /[?&]season=/;
 
+/**
+ * The shape of the answers (api/schema/v1.json): a build may read what another one stored in the same shape. A test
+ * fails when the schema changes, and says what to put here.
+ */
+export const SHAPE = "af470786a579";
+
 /** The same for everyone: these answers name no user. */
 const SHARED = /\/(map-config|areas\/\d+\/map)$/;
 /** Their age says nothing about what is shown. */
@@ -56,9 +62,10 @@ async function change(user: string, by: (cache: Cache) => Promise<unknown>, name
 /** The names of the user's stored answers, of every build. */
 const buildsOf = async (user: string) => (await caches.keys()).filter((name) => name.startsWith(cachesOf(user)));
 
-/** The same change for every build: none may go on showing what is gone. */
+/** The same change for every build: none may go on showing what is gone. Where it fails, that build's answers go. */
 async function everywhere(user: string, by: (cache: Cache) => Promise<unknown>) {
-  for (const name of await buildsOf(user)) await change(user, by, name);
+  const names = await buildsOf(user);
+  await Promise.all(names.map((name) => change(user, by, name).catch(() => caches.delete(name))));
 }
 
 /** Gone, or no longer for this user: the stored answer goes too, and with a day or an area what belongs to it. */
@@ -128,6 +135,7 @@ export async function keep(url: string, response: Response, sent = Date.now()): 
       "X-Stored-At": String(Date.now()),
       "X-Stored-Size": String(body.byteLength),
       "X-Stored-Url": url,
+      "X-Stored-Shape": SHAPE,
     };
     await change(user, async (cache) => {
       await cache.put(url, new Response(body, { headers }));
@@ -195,6 +203,29 @@ async function canStart(user: string, name: string): Promise<boolean> {
   return !!(await caches.match(entry.href, { ignoreVary: true }));
 }
 
+const isReadable = (entry: Response) => entry.headers.get("X-Stored-Shape") === SHAPE && !isOld(entry);
+
+/** The newest answer to `url` that another build of the user stored and this one can read. */
+async function borrowed(user: string, url: string) {
+  let newest: Response | undefined;
+  for (const name of await buildsOf(user)) {
+    const hit = await caches.match(url, { cacheName: name });
+    if (hit && isReadable(hit) && (!newest || timeOf(hit) > timeOf(newest))) newest = hit;
+  }
+  return newest;
+}
+
+/**
+ * This build has its own list and last days (ahead.ts): the answers of builds that can't start any more are of no use.
+ */
+export async function dropOlder() {
+  const user = holder();
+  if (!user) return;
+  for (const name of await buildsOf(user)) {
+    if (name !== cacheOf(user) && !(await canStart(user, name))) await caches.delete(name);
+  }
+}
+
 /** At the start of the app, which loads this file. */
 export async function sweep() {
   try {
@@ -206,9 +237,11 @@ export async function sweep() {
     await change(user, shrink);
     for (const name of await buildsOf(user)) {
       if (name === cacheOf(user)) continue;
-      // Kept while an update isn't complete, and no longer than any stored answer
-      if (await canStart(user, name)) await change(user, shrink, name);
-      else await caches.delete(name);
+      // Kept while that build can still start without a signal, or this one can read them (`dropOlder`), and no
+      // longer than any stored answer
+      const starts = await canStart(user, name);
+      await change(user, shrink, name);
+      if (!starts && !(await (await caches.open(name)).matchAll()).some(isReadable)) await caches.delete(name);
     }
   } catch {
     // Nothing can be read then either
@@ -216,10 +249,12 @@ export async function sweep() {
 }
 void sweep();
 
-export async function stored(url: string): Promise<Response | undefined> {
+/** This build's answer; else, unless `own`, one that another build stored. */
+export async function stored(url: string, own = false): Promise<Response | undefined> {
   try {
     const user = holder();
-    const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;
+    let hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;
+    if (!hit && user && !own) hit = await borrowed(user, url);
     if (hit && isOld(hit)) {
       await change(user!, (cache) => cache.delete(url));
       return undefined;
