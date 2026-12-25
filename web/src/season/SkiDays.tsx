@@ -23,9 +23,10 @@ const size = "max(44px, 2em)";
 const mark = "relative flex items-center justify-center rounded-lg border border-transparent text-sm font-bold tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
 const swatch = "flex size-3.5 shrink-0 items-center justify-center rounded border border-border-strong text-on-new";
 
-/** Tells a day with something new without its colour; a border, so that it stays where colours are forced */
+/** Tells a day with something new without its colour; a border, so that it stays where colours are forced. In px: it
+ * stays clear of the number with large text */
 function Sign({ style }: { style?: CSSProperties }) {
-  return <span aria-hidden="true" data-sign="" className="rounded-full" style={{ border: "0.1875rem solid", ...style }} />;
+  return <span aria-hidden="true" data-sign="" className="rounded-full" style={{ border: "3px solid", ...style }} />;
 }
 
 function Legend({ color, text, sign }: { color: string; text: string; sign?: boolean }) {
@@ -64,7 +65,7 @@ export function SkiDays({ dates }: { dates: SkiDate[] | null | undefined }) {
               <li key={day.date}>
                 <Link to={`/days/${day.day_id}`} style={{ width: size, height: size }} aria-label={fullName(day)} className={`${mark} ${day.new ? "bg-new text-on-new" : "bg-text-primary text-bg-card"}`}>
                   {Number(day.date.slice(8))}
-                  {day.new > 0 && <Sign style={{ position: "absolute", bottom: "0.25rem" }} />}
+                  {day.new > 0 && <Sign style={{ position: "absolute", bottom: "4px" }} />}
                 </Link>
               </li>
             ))}
