@@ -112,7 +112,7 @@ def invalidate_completeness_cache_on_ride_change(sender, instance, origin=None, 
 @receiver(social_account_added)
 def import_history_on_strava_connect(sender, request, sociallogin, **kwargs):
     if sociallogin.account.provider == "strava":
-        queue_first_import(sociallogin.user)
+        queue_first_import(sociallogin.user, sociallogin.account.pk)
 
 
 # "updated" for an account that was linked already, "added" for a new link
@@ -133,4 +133,4 @@ def note_strava_signup_without_reading(sender, request, sociallogin, **kwargs):
 def import_history_on_strava_signup(sender, request, user, sociallogin=None, **kwargs):
     # Email signups send no sociallogin
     if sociallogin is not None and sociallogin.account.provider == "strava":
-        queue_first_import(user)
+        queue_first_import(user, sociallogin.account.pk)

@@ -17,9 +17,12 @@ logger = logging.getLogger(__name__)
 DEDUP_TIMEOUT = 600
 
 
-def queue_first_import(user):
-    """Queue the full import for ``user``. Never raises: this runs inside the OAuth and signup requests."""
-    dedup_key = f"zz-first-import:{user.id}"
+def queue_first_import(user, account_pk):
+    """Queue the full import for ``user``. Never raises: this runs inside the OAuth and signup requests.
+
+    ``account_pk`` names the link: a new link gets the import, however soon after the last one.
+    """
+    dedup_key = f"zz-first-import:{user.id}:{account_pk}"
     try:
         if not cache.add(dedup_key, 1, DEDUP_TIMEOUT):
             return

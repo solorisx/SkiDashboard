@@ -5,22 +5,25 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
+from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from allauth.socialaccount.signals import social_account_added
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from activities import sync_status
+from activities import first_import, strava_link, sync_status
 from activities.models import StravaSyncSettings
 from activities.tasks import (
     drain_strava_sync_task,
+    handle_strava_deauthorization_task,
     parse_strava_activities_task,
     run_scheduled_strava_sync,
 )
+from activities.tests.test_strava_link import ANOTHER, ATHLETE, READ, FakedStrava
 from core.models import UserProfile
 from core.ratelimit import hit
 
@@ -38,7 +41,8 @@ class FirstImportTests(TestCase):
         self.request.session = {}
 
     def login(self, provider="strava"):
-        return SimpleNamespace(account=SimpleNamespace(provider=provider, user=self.user), user=self.user)
+        account = SimpleNamespace(pk=1, provider=provider, user=self.user)
+        return SimpleNamespace(account=account, user=self.user)
 
     def send(self, signal=social_account_added, provider="strava"):
         kwargs = {"request": self.request, "sociallogin": self.login(provider)}
@@ -112,15 +116,6 @@ class FirstImportTests(TestCase):
         delay.assert_not_called()
         self.assertNotIn("s3cret", "\n".join(logs.output))
 
-    def test_reconnecting_after_the_dedup_key_expires_queues_again(self):
-        account = SocialAccount.objects.create(user=self.user, provider="strava", uid="123")
-        with mock.patch(DELAY) as delay:
-            self.send()
-            account.delete()
-            cache.delete(f"zz-first-import:{self.user.id}")  # as after its 10 minutes
-            self.send()
-        self.assertEqual(delay.call_count, 2)
-
     def test_sync_now_is_throttled_right_after(self):
         with mock.patch(DELAY):
             self.send()
@@ -134,6 +129,86 @@ class ConnectLinkTests(TestCase):
         response = self.client.get(reverse("strava-connection"))
         link = re.search(r'href="([^"]*process=connect[^"]*)"', response.content.decode()).group(1)
         self.assertEqual(parse_qs(urlsplit(unescape(link)).query)["next"], [reverse("home")])
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, HISTORY_IMPORT_DAILY_ALLOWANCE=None)
+class ConnectAgainTests(FakedStrava, TestCase):
+    """Links made and removed through the real views; every request to Strava is faked."""
+
+    def setUp(self):
+        super().setUp()
+        # The receivers' own function behind the mock, so that only the task is faked
+        self.queue.side_effect = first_import.queue_first_import
+        self.delay = self.patch(DELAY)
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True, primary=True)
+
+    def connect(self, athlete=ATHLETE):
+        """To Strava and back. Returns the import's state."""
+        with self.captureOnCommitCallbacks(execute=True):
+            self.back(READ, athlete=athlete)
+        self.assertTrue(SocialAccount.objects.filter(user=self.user, uid=str(athlete)).exists())
+        return sync_status.get(self.user.id)["state"]
+
+    def disconnect(self):
+        with mock.patch("requests.Session.request", return_value=self.reply({})):
+            self.assertTrue(strava_link.disconnect(self.user))
+        # What the import was at is over, so that "queued" afterwards is new
+        sync_status.start(self.user.id, sync_status.IDLE)
+
+    def deauthorized(self):
+        """Strava says that the access was revoked there."""
+        with mock.patch("requests.Session.request", return_value=self.reply({"message": "Unauthorized"}, 401)):
+            handle_strava_deauthorization_task(self.user.id, ATHLETE)
+        self.assertFalse(SocialAccount.objects.filter(user=self.user).exists())
+        sync_status.start(self.user.id, sync_status.IDLE)
+
+    def assert_full_imports(self, count):
+        self.assertEqual(self.delay.call_args_list, [mock.call(self.user.id, all=True, update=False)] * count)
+
+    def test_connecting_again_after_disconnecting(self):
+        for athlete in (ATHLETE, ANOTHER):
+            with self.subTest(another_strava_account=athlete != ATHLETE):
+                cache.clear()
+                self.delay.reset_mock()
+                self.client.force_login(self.user)
+                self.assertEqual(self.connect(), "queued")
+                self.disconnect()
+                self.assertEqual(self.connect(athlete), "queued")
+                self.assert_full_imports(2)
+                self.disconnect()
+
+    def test_connecting_again_after_revoking_at_strava(self):
+        self.client.force_login(self.user)
+        self.connect()
+        self.deauthorized()
+        self.assertEqual(self.connect(), "queued")
+        self.assert_full_imports(2)
+
+    def test_signing_in_with_a_linked_account_queues_nothing(self):
+        self.client.force_login(self.user)
+        self.connect()
+        cache.clear()  # no key is left to hold anything back
+        for process in ("login", "connect"):
+            with self.subTest(process=process), self.captureOnCommitCallbacks(execute=True):
+                self.client.force_login(self.user)
+                self.back(READ, process=process)
+        self.assert_full_imports(1)
+
+    def test_a_sign_up_queues_once_for_its_link(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.back(READ, process="login", athlete=ANOTHER)
+            response = self.client.post(reverse("socialaccount_signup"), {"email": "new@example.test"})
+        self.assertEqual(response.status_code, 302)
+        account = SocialAccount.objects.get(uid=str(ANOTHER))
+        self.queue.assert_called_once_with(account.user, account.pk)
+        self.delay.assert_called_once_with(account.user_id, all=True, update=False)
+        # Allauth's other signal for the same link
+        login = SimpleNamespace(account=account, user=account.user)
+        request = RequestFactory().get("/")
+        request.user, request.session = account.user, {}
+        with self.captureOnCommitCallbacks(execute=True):
+            social_account_added.send(sender=User, request=request, sociallogin=login)
+        self.delay.assert_called_once()
 
 
 class ScheduledSweepDuringImportTests(TestCase):
