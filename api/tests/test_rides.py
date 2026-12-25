@@ -339,7 +339,10 @@ class Writing(RideTestCase):
                 self.assertEqual(assign.call_args.args[0].pk, self.activity.pk)
                 [(user_id, changes)] = [call.args for call in refresh.call_args_list]
                 self.assertEqual(user_id, self.user.pk)
-                self.assertIn([self.activity.start_time.isoformat(), "Asia/Tokyo", [self.area.pk], [], True], changes)
+                self.assertIn(
+                    [self.activity.start_time.isoformat(), "Asia/Tokyo", [self.area.pk, -(2 * self.area.pk + 1)]],
+                    changes,
+                )
                 transaction.set_rollback(True)
 
     def test_area_totals_and_next_right_after_a_write(self):

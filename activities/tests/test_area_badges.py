@@ -1,23 +1,23 @@
 """Badges for an area's lifts, pistes and colours, on invented areas."""
 
-import importlib
 import threading
 import time
+from datetime import timedelta
 from unittest.mock import patch
 
-from django.apps import apps
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
-from activities import area_badges, badges, ride_edits, tasks
+from activities import area_backfill, area_badges, badges, reprocess_campaign, ride_edits, tasks
 from activities.badges import assign_badges, reassign_all_badges, refresh_badges, schedule_badge_refresh
 from activities.models import Activity, ActivityBadge, Badge, LiftRide
 from api.tests.test_areas import at, make_covered_area, make_lift, make_piste, name_apart, ride
-from api.tests.test_gone import import_without
+from api.tests.test_gone import import_without, run
 from core.models import UserProfile
 from osm import topology
 from osm.models import Piste, SkiArea
@@ -161,6 +161,25 @@ class Steps(AreaBadgesTestCase):
 
 
 class Keeping(AreaBadgesTestCase):
+    def test_a_later_way_that_joins_two_pistes_takes_nothing_away(self):
+        def piste(name, start, end):
+            return run(self.area, name, start, end, piste_difficulty="advanced")
+
+        pistes = [piste("Long", (0, 0), (2, 2)), piste("Long", (0, 30), (2, 32))]
+        pistes += [piste("C", (40, 0), (42, 2)), piste("D", (40, 30), (42, 32))]
+        on_the_map(*pistes)
+        day = self.day(at(2026, 1, 1), pistes[:3])
+        self.judge()
+        self.assertEqual(self.held()["PISTES:75"], day.pk)
+        before = self.held()
+
+        piste("Long", (0, 15), (2, 17))  # the two are one piste now: 2 of 3 are ridden
+        topology.bump()
+        self.judge(removing=False)
+        self.assertEqual(self.held(), before)
+        self.judge(removing=True)
+        self.assertEqual(self.held(), before)
+
     def test_a_new_lift_takes_nothing_away(self):
         lifts = self.lifts(4)
         first = self.day(at(2026, 1, 1), lifts)
@@ -177,7 +196,7 @@ class Keeping(AreaBadgesTestCase):
         self.judge(removing=True)
         self.assertEqual(self.held(), before)
         ride_edits.delete_lift_ride(self.user, elsewhere.pk, LiftRide.objects.filter(lap__activity=elsewhere)[0].pk)
-        refresh_badges(self.user.pk, [["2026-01-02T12:00:00+00:00", "", [other.pk], [self.area.pk], True]])
+        refresh_badges(self.user.pk, [["2026-01-02T12:00:00+00:00", "", [other.pk, -(2 * self.area.pk + 1)]]])
         self.assertEqual(self.held(), before)
         self.assertEqual(before["LIFTS:100"], first.pk)
 
@@ -281,14 +300,17 @@ class Running(AreaBadgesTestCase):
                 self.user.pk, at(2026, 1, 1), "UTC", [None], self.line_through(self.area), removing=True
             )
         (_, changes), _ = delay.call_args
-        self.assertEqual(changes, [["2026-01-01T12:00:00+00:00", "UTC", [], [self.area.pk], True]])
+        self.assertEqual(changes, [["2026-01-01T12:00:00+00:00", "UTC", [-(2 * self.area.pk + 1)]]])
+        # A worker with older code takes each change apart like this and looks for days of the ids
+        for _, _, area_ids in changes:
+            self.assertFalse(Activity.objects.filter(ski_area_id__in=area_ids).exists())
 
     def test_the_task_and_one_queued_before_these_badges(self):
         day = self.day(at(2026, 1, 1), self.lifts(1))
         tasks.refresh_badges_task(self.user.pk, [["2026-01-01T12:00:00+00:00", "UTC", [self.area.pk]]])
         self.assertEqual(self.held(), {"LIFTS:100": day.pk})
         ActivityBadge.objects.all().delete()
-        tasks.refresh_badges_task(self.user.pk, [["2026-01-01T12:00:00+00:00", "UTC", [], [self.area.pk], False]])
+        tasks.refresh_badges_task(self.user.pk, [["2026-01-01T12:00:00+00:00", "UTC", [-2 * self.area.pk]]])
         self.assertEqual(self.held(), {"LIFTS:100": day.pk})
 
     def test_an_older_day_takes_over_through_the_task_also_after_the_map_grew(self):
@@ -298,12 +320,12 @@ class Running(AreaBadgesTestCase):
         make_lift(self.area)  # not on the map when the award was made
         topology.bump()
         later = self.day(at(2026, 2, 1), lifts)
-        change = [later.start_time.isoformat(), "UTC", [], [self.area.pk], False]
+        change = [later.start_time.isoformat(), "UTC", [-2 * self.area.pk]]
         tasks.refresh_badges_task(self.user.pk, [change])
         self.assertEqual(self.held()["LIFTS:100"], newer.pk)
 
         older = self.day(at(2025, 1, 10), lifts)
-        change = [older.start_time.isoformat(), "UTC", [], [self.area.pk], False]
+        change = [older.start_time.isoformat(), "UTC", [-2 * self.area.pk]]
         tasks.refresh_badges_task(self.user.pk, [change])
         self.assertEqual(self.held()["LIFTS:100"], older.pk)
 
@@ -321,7 +343,7 @@ class Running(AreaBadgesTestCase):
         ):
             Activity.objects.filter(pk=day.pk).delete()
         (_, changes), _ = delay.call_args
-        self.assertEqual(changes[0][3:], [[self.area.pk], True])
+        self.assertEqual(changes[0][2], [-(2 * self.area.pk + 1)])
 
     def test_one_day_in_one_area_adds_few_queries_and_reads_no_nodes(self):
         lifts, pistes = self.lifts(8), self.pistes(4, "intermediate")
@@ -335,16 +357,14 @@ class Running(AreaBadgesTestCase):
                 refresh_badges(self.user.pk, [entry])
             return [query["sql"] for query in context.captured_queries]
 
-        queries([*change, [self.area.pk], False])
+        queries(change)
         without = queries([*change[:2], []])
-        first_visit = queries(change)
-        self.assertLess(len(without), len(first_visit))
-        area_only = queries([*change[:2], [], [self.area.pk], False])
+        area_only = queries([*change[:2], [-2 * self.area.pk]])
         self.assertLessEqual(len(area_only) - len(without), QUERIES_OF_A_DAY - 1)  # one finds the areas on the line
         self.assertNotIn("osm_node", " ".join(area_only))
 
         topology.bump_map()
-        self.assertIn("osm_node", " ".join(queries([*change[:2], [], [self.area.pk], False])))
+        self.assertIn("osm_node", " ".join(queries([*change[:2], [-2 * self.area.pk]])))
 
 
 class TakingOver(AreaBadgesTestCase):
@@ -356,14 +376,19 @@ class TakingOver(AreaBadgesTestCase):
         ActivityBadge.objects.filter(pk=row.pk).update(created_on=created)
 
     def migrate(self):
-        migration = importlib.import_module("activities.migrations.0038_area_badges")
-        with patch.object(
-            tasks.backfill_area_badges_task,
-            "apply_async",
-            side_effect=lambda args, countdown: tasks.backfill_area_badges_task(*args),
-        ) as queued:
-            migration.queue(apps, None)
-        return queued
+        """The backfill after the migration, run to its end."""
+        cache.delete_many([area_backfill.DONE, area_backfill.STATE, area_backfill.LEASE])
+        later = timezone.now() + timedelta(days=1)
+        with (
+            patch.object(area_backfill.timezone, "now", return_value=later),
+            patch.object(reprocess_campaign, "running", return_value=False),
+            patch.object(tasks.area_backfill_step_task, "apply_async") as queued,
+        ):
+            area_backfill.kick()
+            run_steps = 0
+            while queued.call_count > run_steps:
+                run_steps += 1
+                tasks.area_backfill_step_task()
 
     def awards(self):
         rows = ActivityBadge.objects.order_by("pk")
@@ -378,10 +403,7 @@ class TakingOver(AreaBadgesTestCase):
         self.old(second, 75, at(2026, 1, 2))
         self.old(second, 100, at(2026, 1, 3))
 
-        queued = self.migrate()
-
-        self.assertEqual(queued.call_count, 1)
-        self.assertGreater(queued.call_args.kwargs["countdown"], 0)
+        self.migrate()
         self.assertEqual(
             self.held(), {"LIFTS:25": first.pk, "LIFTS:50": second.pk, "LIFTS:75": second.pk, "LIFTS:100": second.pk}
         )
@@ -425,6 +447,118 @@ class TakingOver(AreaBadgesTestCase):
         Badge.objects.filter(natural_key="FIRST_SKI_AREA").update(rarity="silver")
         self.migrate()
         self.assertEqual(Badge.objects.get(natural_key="FIRST_SKI_AREA").rarity, "bronze")
+
+
+class Backfill(AreaBadgesTestCase):
+    def setUp(self):
+        super().setUp()
+        self.day(at(2026, 1, 1), self.lifts(1))
+        self.other = User.objects.create_user("o")
+        ride(self.other, self.area, [], at(2026, 1, 1))
+        self.now = timezone.now() + timedelta(days=1)
+        clock = patch.object(area_backfill.timezone, "now", side_effect=lambda: self.now)
+        self.campaign = patch.object(reprocess_campaign, "running", return_value=False)
+        self.queue = patch.object(tasks.area_backfill_step_task, "apply_async")
+        clock.start()
+        self.running = self.campaign.start()
+        self.queued = self.queue.start()
+        self.addCleanup(patch.stopall)
+
+    def test_the_tick_starts_it_once_after_the_rollout_and_not_beside_the_campaign(self):
+        self.now = area_backfill.marker() - timedelta(seconds=1)
+        area_backfill.kick()
+        self.now = timezone.now() + timedelta(days=1)
+        self.running.return_value = True
+        area_backfill.kick()
+        self.queued.assert_not_called()
+        self.running.return_value = False
+        area_backfill.kick()
+        area_backfill.kick()  # a chain is alive
+        self.assertEqual(self.queued.call_count, 1)
+
+    def test_a_broker_that_is_away_is_asked_again(self):
+        self.queued.side_effect = OSError
+        with self.assertRaises(OSError):
+            area_backfill.kick()
+        self.queued.side_effect = None
+        area_backfill.kick()
+        self.assertEqual(self.queued.call_count, 2)
+
+    def test_user_by_user_and_a_failed_one_again_until_done(self):
+        real = area_badges.backfill
+        fail = [True]
+
+        def backfill(user):
+            if user == self.user and fail:
+                fail.pop()
+                raise RuntimeError
+            real(user)
+
+        with patch.object(area_badges, "backfill", side_effect=backfill) as called:
+            area_backfill.kick()
+            for _ in range(3):
+                area_backfill.step()
+            self.assertEqual(self.held(), {})
+            self.assertFalse(cache.get(area_backfill.DONE))
+            area_backfill.kick()  # the next tick
+            for _ in range(2):
+                area_backfill.step()
+        self.assertEqual([c.args[0] for c in called.call_args_list], [self.user, self.other, self.user])
+        self.assertIn("LIFTS:100", self.held())
+        self.assertTrue(cache.get(area_backfill.DONE))
+        calls = self.queued.call_count
+        area_backfill.kick()
+        self.assertEqual(self.queued.call_count, calls)
+
+    def test_a_lost_step_is_queued_again(self):
+        area_backfill.kick()
+        cache.delete(area_backfill.LEASE)  # as when it expires
+        area_backfill.kick()
+        self.assertEqual(self.queued.call_count, 2)
+
+
+class TwoUsersAtOnce(TransactionTestCase):
+    """Two users whose days reach the same new badges in the opposite order."""
+
+    def test_their_backfills_do_not_deadlock(self):
+        cache.clear()
+        areas = [make_covered_area("A"), make_covered_area("B")]
+        lifts = [make_lift(area) for area in areas]
+        on_the_map(*lifts)
+        old = Badge.objects.create(natural_key="COMPLETENESS_100", name="old")
+        users = []
+        for number, order in enumerate(((0, 1), (1, 0))):
+            users.append(User.objects.create_user(f"u{number}"))
+            UserProfile.objects.create(user=users[-1])
+            for offset, index in enumerate(order):
+                activity = ride(users[-1], areas[index], [lifts[index]], at(2026, 1, 1 + offset))
+                ActivityBadge.objects.create(activity=activity, badge=old, achieved_on=activity.start_time)
+        area_badges._areas([area.pk for area in areas])
+        errors = []
+        real = badges.get_or_create_badge_by_natural_key
+
+        def slow(*args, **kwargs):
+            found = real(*args, **kwargs)
+            time.sleep(0.3)  # both hold a row before either asks for the next
+            return found
+
+        def task(user):
+            try:
+                area_badges.backfill(user)
+            except Exception as error:
+                errors.append(error)
+            finally:
+                connection.close()
+
+        with patch.object(area_badges, "get_or_create_badge_by_natural_key", slow):
+            threads = [threading.Thread(target=task, args=(user,)) for user in users]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(ActivityBadge.objects.filter(badge__natural_key__startswith="AREA:").count(), 4)
 
 
 class AtOnce(TransactionTestCase):

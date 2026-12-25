@@ -321,15 +321,24 @@ def _buffer_user_changes(user_id, change=None):
         transaction.on_commit(_flush_changes, robust=True)
 
 
+def _area_code(area_id, removing):
+    """An area to judge, in the list of area ids of a change: negative, so that no day is found by it.
+
+    A task's arguments keep their shape this way: a worker with older code reads them as before, during a rollout.
+    """
+    return -(2 * area_id + bool(removing))
+
+
 def schedule_badge_refresh(user_id, start_time, timezone, area_ids, line=None, removing=False):
     """Refresh the badges of other activities after one was added, changed or deleted.
 
     ``line`` is the activity's: the areas it meets are judged too. ``removing`` allows an area badge to be taken away,
     after a correction, a deletion or a re-read; never for a new day.
     """
-    covered = list(area_map.covered().filter(geom__intersects=line).values_list("pk", flat=True)) if line else []
-    change = [start_time.isoformat(), timezone, [area_id for area_id in area_ids if area_id], covered, removing]
-    _buffer_user_changes(user_id, change)
+    own = [area_id for area_id in area_ids if area_id]
+    covered = area_map.covered().filter(geom__intersects=line).values_list("pk", flat=True) if line else []
+    codes = [_area_code(area_id, removing) for area_id in sorted({*own, *covered})]
+    _buffer_user_changes(user_id, [start_time.isoformat(), timezone, own + codes])
 
 
 def schedule_account_deletion(user_id):
@@ -359,13 +368,15 @@ def refresh_badges(user_id, changes):
     first_visits = set()  # area ids
     areas = {}  # area id: whether removing is allowed
     starts = []
-    for change in changes:
-        starts.append(datetime.fromisoformat(change[0]))
-        # A task queued before the area badges holds the first three only
-        _, _, area_ids, covered, removing = change if len(change) > 3 else [*change, [], False]
-        first_visits.update(area_ids)
-        for area_id in (*area_ids, *covered):
-            areas[area_id] = areas.get(area_id, False) or removing
+    for start_time, _, area_ids in changes:
+        starts.append(datetime.fromisoformat(start_time))
+        for area_id in area_ids:
+            removing = False  # a change queued by older code names its days' areas only
+            if area_id < 0:
+                area_id, removing = divmod(-area_id, 2)
+            else:
+                first_visits.add(area_id)
+            areas[area_id] = areas.get(area_id, False) or bool(removing)
 
     # Assigning the area's earliest activity places the first visit again
     target_ids = set()

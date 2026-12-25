@@ -18,7 +18,7 @@ from osm.models import Aerialway, LiftFilterConfig, Piste
 
 from . import days
 from .badges import COMPLETENESS_TIERS, get_or_create_badge_by_natural_key
-from .models import Activity, ActivityBadge, LiftRide, PisteRide
+from .models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 
 PREFIX = "AREA:"
 FORMAT = 1  # raise when the kept lines of an area change their shape
@@ -150,6 +150,19 @@ def _key(area, family, step):
     return f"{PREFIX}{area['osm_id']}:{family}" + (f":{step}" if step else "")
 
 
+def _badge(key, config):
+    """The shared row of the badge. Who writes such rows holds one lock for all of them until the commit.
+
+    Without it, two users' tasks that write the same rows in the order of each user's days would deadlock.
+    """
+    badge = Badge.objects.filter(natural_key=key).first()
+    if badge is None or any(getattr(badge, field) != value for field, value in config.items()):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", [LOCK_NAMESPACE])  # no user has the id 0
+        badge, _ = get_or_create_badge_by_natural_key(key, **config)
+    return badge
+
+
 class _Rides:
     """The user's first rides on the lines of some areas."""
 
@@ -241,16 +254,31 @@ class _Area:
         if unknown:  # parts that only gone ways join
             created.update(Piste.objects.filter(pk__in=unknown).values_list("pk", "created_on"))
         ways = {way: key for way, key in self.ways.items() if created[way] <= time}
-        # Nothing of the pistes came later: they are ridden as today
-        ridden = self.ridden_pistes if len(ways) == len(self.ways) else rides.pistes(ways)
         gone = set(rides.gone)
-        pistes = {
-            self.ways.get(way, way) for way in area["own"] if way in ways and (not area["ways"][way][2] or way in gone)
-        }
-        return self._families(lifts, rides.lifts, pistes, self.ways, ridden)
-
-    def _families(self, lifts, ridden_lifts, pistes, ways, ridden_pistes):
+        own = [way for way in area["own"] if way in ways and (not area["ways"][way][2] or way in gone)]
         colours = dict(self.area["colours"])
+        # Nothing of the pistes came later: they are ridden as today
+        ridden = self.ridden_pistes
+        if len(ways) != len(self.ways):
+            ways, colours = self._grouped_then(ways, colours)
+            ridden = rides.pistes(ways)
+        pistes = {ways[way] for way in own}
+        return self._families(lifts, rides.lifts, pistes, ways, ridden, colours)
+
+    def _grouped_then(self, ways, colours):
+        """(``ways`` as they were grouped without the later ones, the colours by those pistes).
+
+        A later way can have joined two pistes into one, of which the badge counted each.
+        """
+        gone = set(self.rides.gone)
+        then = piste_groups.as_if_only([way for way in ways if way not in gone], self.rides.cutoff)
+        # A gone way goes with the living ones it is with today
+        joined = {ways[way]: piste for way, piste in then.items() if way in ways}
+        grouped = {way: then.get(way, joined.get(key, way)) for way, key in ways.items()}
+        return grouped, {grouped[way]: colours[key] for way, key in ways.items() if key in colours}
+
+    def _families(self, lifts, ridden_lifts, pistes, ways, ridden_pistes, colours=None):
+        colours = dict(self.area["colours"] if colours is None else colours)
         # A piste that gone ways joined has the colour of any of its living ways
         for way, key in ways.items():
             living = self.area["ways"].get(way)
@@ -298,7 +326,7 @@ def _judge(user, areas, found, since=None):
                 day = _crossing(ridden, total, step)
                 if key not in held:
                     if day and _exists(total, step):
-                        badge, _ = get_or_create_badge_by_natural_key(key, **_config(area, family, step, total))
+                        badge = _badge(key, _config(area, family, step, total))
                         ActivityBadge.objects.create(activity_id=day[1], badge=badge, achieved_on=day[0])
                     continue
                 pk, holder, created = held[key]
@@ -368,7 +396,7 @@ def _take_over(user):
         area = areas.get(area_id) or {"osm_id": ski_area.osm_id, "name": ski_area.name or "Ski area", "lifts": {}}
         key = _key(area, "LIFTS", step)
         total = sum(1 for kind, _, gone in area["lifts"].values() if not gone and kind not in excluded)
-        badge, _ = get_or_create_badge_by_natural_key(key, **_config(area, "LIFTS", step, total or SMALL))
+        badge = _badge(key, _config(area, "LIFTS", step, total or SMALL))
         held = ActivityBadge.objects.filter(activity__user=user, badge=badge).select_related("activity").first()
         if held is None:
             held = ActivityBadge.objects.create(activity=row.activity, badge=badge, achieved_on=row.achieved_on)
