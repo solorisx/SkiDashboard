@@ -9,16 +9,24 @@ import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
 
-/** "CHF 1 206", "CHF 54.44". The text of the API, never calculated with; a minus sign is left to the sentence. */
-export function money({ amount, currency }: Money) {
+function figure({ amount }: Money) {
   const value = amount.replace(/^-/, "");
-  return `${currency}\u00a0${formatNumber(value, /\.0*$|^\d+$/.test(value) ? 0 : 2)}`;
+  return formatNumber(value, /\.0*$|^\d+$/.test(value) ? 0 : 2);
 }
+
+/** "CHF 1 206", "CHF 54.44". The text of the API, never calculated with; a minus sign is left to the sentence. */
+export const money = (value: Money) => `${value.currency}\u00a0${figure(value)}`;
+
+/** A day ticket: "CHF 65 to 89" where the highest price is told too. */
+export const priceText = (lowest: Money, highest: Money | null) =>
+  highest ? t("price.range", { amount: money(lowest), high: figure(highest) }) : money(lowest);
 
 export const isZero = ({ amount }: Money) => /^-?0*(\.0*)?$/.test(amount);
 
-/** With tickets missing, a sum of them is only a lower bound. */
+/** With tickets missing or counted at the lowest price of a range, a sum of them is only a lower bound. */
 const sum = (value: Money, atLeast: boolean) => (atLeast ? t("passes.atLeast", { amount: money(value) }) : money(value));
+
+const lowerBound = ({ unpriced_days, from_lowest }: SeasonPass["verdict"]) => unpriced_days > 0 || from_lowest;
 
 export const fullDate = (date: string) => formatDate(date, "UTC");
 
@@ -64,15 +72,16 @@ function noDays({ verdict }: SeasonPass, ended: boolean) {
 
 /** What a pass that ended came to, in one line. */
 export function result(pass: SeasonPass) {
-  const { state, days, saving } = pass.verdict;
+  const { state, days, saving, from_lowest } = pass.verdict;
   if (state === "paid_off") return paidOff(pass);
   if (state === "unpriced") return missing(pass, true);
-  return days ? tn("passes.moreThanTickets", days, { amount: money(saving!) }) : noDays(pass, true);
+  const more = from_lowest ? "passes.upToMoreThanTickets" : "passes.moreThanTickets";
+  return days ? tn(more, days, { amount: money(saving!) }) : noDays(pass, true);
 }
 
 /** The large line of a current card. */
 export function headline(pass: SeasonPass) {
-  const { state, more_days, cost_per_day } = pass.verdict;
+  const { state, more_days, cost_per_day, from_lowest } = pass.verdict;
   switch (state) {
     case "paid_off":
       return paidOff(pass);
@@ -80,7 +89,9 @@ export function headline(pass: SeasonPass) {
       return t("passes.aDay", { amount: money(cost_per_day!) });
     case "open":
       // Unknown while the tickets cost nothing
-      return more_days === null ? t("passes.notYet") : tn("passes.moreDays", more_days, { count: formatNumber(more_days) });
+      return more_days === null
+        ? t("passes.notYet")
+        : tn(from_lowest ? "passes.atMostDays" : "passes.moreDays", more_days, { count: formatNumber(more_days) });
     case "not_started":
       return t("passes.starts", { date: fullDate(pass.valid_from) });
     default:
@@ -90,13 +101,13 @@ export function headline(pass: SeasonPass) {
 
 /** "18 days · CHF 54.44 a day · CHF 226 saved" */
 export function figures({ verdict }: SeasonPass) {
-  const { state, days, cost_per_day, saving, unpriced_days } = verdict;
+  const { state, days, cost_per_day, saving } = verdict;
   if (!days) return "";
   const parts = [tn("passes.days", days, { count: formatNumber(days) })];
   // Without prices the large line says it already
   if (state !== "unpriced") parts.push(t("passes.perDay", { amount: money(cost_per_day!) }));
   if (state === "paid_off" && saving && !isZero(saving)) {
-    parts.push(t("passes.saved", { amount: sum(saving, unpriced_days > 0) }));
+    parts.push(t("passes.saved", { amount: sum(saving, lowerBound(verdict)) }));
   }
   return parts.join(" · ");
 }
@@ -139,7 +150,7 @@ const hasBar = ({ price, verdict }: SeasonPass) =>
 
 /** The large line, the bar and the figures. An ended pass speaks of the past. */
 export function Verdict({ pass, ended }: { pass: SeasonPass; ended: boolean }) {
-  const { state, tickets, unpriced_days } = pass.verdict;
+  const { state, tickets } = pass.verdict;
   const counted = figures(pass);
   return (
     <>
@@ -147,7 +158,7 @@ export function Verdict({ pass, ended }: { pass: SeasonPass; ended: boolean }) {
         {ended ? result(pass) : headline(pass)}
       </p>
       {state === "unpriced" && !ended && <p className="pt-1 text-sm font-semibold">{missing(pass, false)}</p>}
-      {hasBar(pass) && <Bar price={pass.price} tickets={tickets!} atLeast={unpriced_days > 0} />}
+      {hasBar(pass) && <Bar price={pass.price} tickets={tickets!} atLeast={lowerBound(pass.verdict)} />}
       {counted && <p className="pt-2 text-sm text-text-secondary tabular-nums">{counted}</p>}
     </>
   );
@@ -196,12 +207,17 @@ export const totalsText = (totals: Money[]) => totals.map(money).join(t("passes.
 
 export const missingText = (count: number) => tn("passes.missing", count, { count: formatNumber(count) });
 
-/** "4 days, CHF 268 in day tickets"; with prices missing a sum is a lower bound. */
-function withoutText({ days, totals, unpriced_days }: TicketDays) {
+/** Whether the totals are a lower bound: a price is missing, or a counted one is the lowest of a range. */
+export const atLeastTotals = ({ days, unpriced_days }: TicketDays) =>
+  unpriced_days > 0 || days.some((day) => day.ticket_high);
+
+/** "4 days, CHF 268 in day tickets"; a sum can be a lower bound. */
+function withoutText(found: TicketDays) {
+  const { days, totals, unpriced_days } = found;
   const parts = [tn("passes.days", days.length, { count: formatNumber(days.length) })];
   if (totals.length) {
     const amount = totalsText(totals);
-    parts.push(unpriced_days ? t("passes.atLeast", { amount }) : t("passes.inTickets", { amount }));
+    parts.push(t(atLeastTotals(found) ? "passes.atLeast" : "passes.inTickets", { amount }));
   }
   if (unpriced_days) parts.push(missingText(unpriced_days));
   return parts.join(", ");
