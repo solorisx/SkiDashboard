@@ -357,6 +357,28 @@ class CountryLookupTests(CountryLookupTestCase):
         self.assertEqual(self.lookup.call_count, 2)
         self.assertEqual(self.amounts(first), (EUR60, EUR60))
 
+    def test_an_answer_that_is_no_country_code_counts_as_none(self):
+        activity = self.day()
+
+        for answer in ("Switzerland", "C", "4x", ""):
+            with self.subTest(answer=answer):
+                self.country = answer
+                with self.assertLogs("core", level="WARNING"):
+                    fill_area_country(self.area.pk)  # raises nothing
+                self.assertIsNone(self.stored_country())
+
+        cache.clear()
+        self.lookup.reset_mock()
+        self.country = "Switzerland"
+        with self.assertLogs("core", level="WARNING"):
+            self.price(activity)
+            self.price(activity)
+
+        self.assertEqual(self.lookup.call_count, 1)
+        self.assertEqual(self.amounts(activity), (CHF75, CHF75))
+        self.recompute.assert_not_called()
+        self.assertTrue(cache.get(f"zz-area-country:{self.area.pk}"))  # asked again once this expires
+
     def test_a_service_timing_out_is_asked_once(self):
         self.lookup.side_effect = get_country_code
         activity = self.day()

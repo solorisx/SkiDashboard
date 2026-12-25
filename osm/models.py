@@ -452,7 +452,8 @@ class SkiArea(AbstractSkiArea):
             country_code = get_country_code(self.way.osm_id, "Way")
         else:
             country_code = get_country_code(self.osm_id, "Relation")
-        if country_code:
+        # A map tag can hold anything, such as a country's name: that is no answer
+        if country_code and len(country_code) == 2 and country_code.isascii() and country_code.isalpha():
             # Not save(): that writes the whole row back from the copy loaded before the lookup
             SkiArea.objects.filter(models.Q(country__isnull=True) | models.Q(country=""), pk=self.pk).update(
                 country=country_code, modified_on=timezone.now()
