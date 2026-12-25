@@ -693,6 +693,14 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Static files served via WhiteNoise (no separate static server needed)
 - Railway production services deploy the `production` branch (see Git Workflow)
 
+### Rolling back
+
+- The database stays migrated; the older code runs on it.
+- While the older version runs, deleting a day or an account can fail with an `IntegrityError`: the older code does not know `activities_activitysource` (`activities` 0027; also 0029, 0030 and 0032, which point at days or users). Nothing is lost, the day stays. Delete it again after promoting.
+- Days imported by a version before `activities` 0027 have no source row. After promoting again, once the older worker has stopped, run `python3 manage.py backfill_activity_sources --dry-run`, then `python3 manage.py backfill_activity_sources`. A second dry run reports 0.
+- Such days can hold `root='AlpineSki'` as their type. This is harmless. A new query that filters on `type` needs the type update of migration 0035 again (see `activities/sport_types.py`).
+- For the new client's service worker (`/app/sw.js`), see `NEW_CLIENT_WORKER` in the environment variables above.
+
 ## Support
 
 ### A user without access to their mailbox
