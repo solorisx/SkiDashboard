@@ -1,6 +1,5 @@
 """What an activity cost its user (0 when a season pass covers it) and what it was worth."""
 
-from django.core.cache import cache
 from django.db import transaction
 from djmoney.money import Money
 
@@ -8,25 +7,14 @@ from activities.utils.seasons import local_date
 from osm.models import SkiArea
 from .models import TicketPrice
 from .prices import get_daypass_price
-from .tasks import fill_area_country, recompute_activity_costs
-
-COUNTRY_LOOKUP_INTERVAL = 24 * 60 * 60  # at most one lookup per area in this many seconds
+from .tasks import recompute_activity_costs
 
 
 def _follow_up_country(user_id, area_id):
     """After a day was priced without knowing its area's country."""
-    # Read again: the country may have arrived since the area was loaded
+    # Read again: an import may have set it since the area was loaded. If not, ``osm.places`` recomputes when it does
     if SkiArea.objects.filter(pk=area_id).values_list("country", flat=True).first():
         recompute_activity_costs.delay(user_id)
-        return
-    # "zz-": the database cache culls in key order, so this key is among the last to go
-    key = f"zz-area-country:{area_id}"
-    if cache.add(key, True, COUNTRY_LOOKUP_INTERVAL):
-        try:
-            fill_area_country.delay(area_id)
-        except Exception:
-            cache.delete(key)
-            raise
 
 
 def queue_country_follow_up(user_id, area_id):
