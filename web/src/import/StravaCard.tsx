@@ -1,10 +1,11 @@
 /**
  * The second way in, below the files: connect Strava, or see the sync and start one. Connecting and disconnecting are
- * the current app's pages, so they are plain links that leave this app.
+ * the current app's pages, so they are plain links that leave this app. If connecting didn't work, the way back says
+ * why in the address (`?strava=`).
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
@@ -79,7 +80,41 @@ const Card = ({ title, heading, children }: { title: string; heading?: Ref<HTMLH
 
 const note = "pt-1 text-sm text-text-muted";
 
+/** Why connecting didn't work, said once: read at mount, then taken out of the address. */
+function useReturned() {
+  const [params, setParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const [why] = useState(() => params.get("strava"));
+  useEffect(() => {
+    if (!params.has("strava")) return;
+    const rest = new URLSearchParams(params);
+    rest.delete("strava");
+    // In place of this entry: not again on Back or a reload
+    setParams(rest, { replace: true });
+  }, [params, setParams]);
+
+  if (why !== "other" && why !== "cancelled") return null;
+  const [before, after] = t("strava.elsewhere").split("{write}");
+  return (
+    <p role="alert" className="mt-2 rounded-lg border border-border-strong px-3 py-2 text-sm">
+      {why === "cancelled" ? (
+        t("strava.cancelled")
+      ) : (
+        <>
+          {before}
+          {/* Inside the sentence: the padding makes the target tall enough without opening up the lines */}
+          <Link to="/feedback" state={{ from: pathname }} className="py-3.5 whitespace-nowrap text-link underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link">
+            {t("strava.write")}
+          </Link>
+          {after}
+        </>
+      )}
+    </p>
+  );
+}
+
 export function StravaCard() {
+  const returned = useReturned();
   const queryClient = useQueryClient();
   const timeZone = useQuery(meQuery).data?.time_zone;
   const [watched, setWatched] = useState(false);
@@ -132,6 +167,7 @@ export function StravaCard() {
     if (!query.isError) return null;
     return (
       <Card title={t("help.strava")}>
+        {returned}
         <p className="py-2 text-sm">{t("strava.unknown")}</p>
         <button type="button" className={`${action} py-2`} onClick={() => void query.refetch()}>
           {t("app.retry")}
@@ -175,6 +211,7 @@ export function StravaCard() {
   const title = offer ? "strava.connect" : reconnect ? "strava.connectAgain" : "strava.connected";
   return (
     <Card title={t(title)} heading={heading}>
+      {returned}
       {offer && (
         <p className={note}>
           {days === null

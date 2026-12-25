@@ -3567,6 +3567,45 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+// Back from Strava without success: the card says why, with a link of one's own and without
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, connecting failed`, () => {
+    test.use({ theme });
+    test.slow();
+
+    for (const why of ["other", "cancelled"] as const) {
+      for (const [state, json] of Object.entries({ connect: stravaStates.connect, connected: stravaAnswer() })) {
+        test(`import-strava-${why}-${state}`, async ({ page, checkScreen }, info) => {
+          await page.route(STRAVA, (route) => route.fulfill({ json }));
+          await page.goto(`/app/import?strava=${why}`);
+          await expect(page.locator("[data-strava]").getByRole("alert")).toBeVisible();
+          await expect(page.getByText("Loading…")).toHaveCount(0);
+          await expect(page).toHaveURL(/\/app\/import$/);
+          await checkImport(page, checkScreen, `import-strava-${why}-${state}`, info.project.name === "phone");
+        });
+      }
+    }
+  });
+}
+
+test("import: why connecting failed is not said again after a reload or Back", async ({ page }) => {
+  await page.route(STRAVA, (route) => route.fulfill({ json: stravaStates.connect }));
+  await page.goto("/app/import?strava=other");
+  const stravaCard = page.locator("[data-strava]");
+  await expect(stravaCard.getByRole("alert")).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/import$/);
+  await stravaCard.getByRole("link", { name: "write to us" }).press("Enter");
+  // Its box, not only the address: the import screen is left once the page is there
+  await expect(page.getByRole("textbox")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/import$/);
+  await expect(stravaCard).toBeVisible();
+  await expect(stravaCard.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await expect(stravaCard).toBeVisible();
+  await expect(stravaCard.getByRole("alert")).toHaveCount(0);
+});
+
 test("import: Sync now twice starts one sync and then says when the next may start", async ({ page }) => {
   let posts = 0;
   await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer() }));
