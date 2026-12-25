@@ -1,20 +1,19 @@
 import type { RouteObject } from "react-router";
 
-import { DayPage } from "../days/DayPage";
 import { DaysPage } from "../days/DaysPage";
 import { FixRoute } from "../fix/FixRoute";
 import { t } from "../messages";
 import { App } from "./App";
 import { MorePage } from "./MorePage";
 import { NotFoundPage } from "./NotFoundPage";
-import { OnDemand } from "./onDemand";
+import { DayRoute, OnDemand } from "./onDemand";
 
 export const routes: RouteObject[] = [
   {
     element: <App />,
     children: [
       { index: true, element: <DaysPage /> },
-      { path: "days/:id", element: <DayPage /> },
+      { path: "days/:id", element: <DayRoute part="day" /> },
       { path: "days/:id/fix", element: <FixRoute part="fix" /> },
       { path: "season", element: <OnDemand part="season" title={t("recap.name")} show={(screen) => <screen.SeasonPage />} /> },
       { path: "areas", element: <OnDemand part="areas" title={t("areas.title")} show={(areas) => <areas.AreasPage />} /> },
