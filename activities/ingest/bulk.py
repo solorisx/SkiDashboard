@@ -25,6 +25,7 @@ from django.utils import timezone
 
 from activities.models import ActivitySource, UploadedFile
 from activities.sources import (
+    ImportsRunning,
     delete_failed_uploads,
     find_strava_imports,
     ignored_external_ids,
@@ -39,9 +40,10 @@ logger = logging.getLogger(__name__)
 
 # "zz-" keys are culled last (see core/ratelimit.py). These two are the only ones, however many files are waiting
 LEASE_KEY = "zz-bulk:lease"  # token of the chain that is alive
-ATTEMPT_KEY = "zz-bulk:attempt"  # {"pk", "tries"} of the file being imported
+ATTEMPT_KEY = "zz-bulk:attempt"  # {"pk", "tries"} of the file being imported; "held": {pk: tries} of busy ones
 LEASE_SECONDS = 900  # longer than one step plus the usual wait in the queue
 MAX_TRIES = 2  # a file whose import did not finish this often is marked failed
+BUSY_WAIT_SECONDS = 15  # before the next step, when the user's import lock was taken
 
 FILE_EXTENSIONS = (".gpx", ".fit", ".gpx.gz", ".fit.gz")
 MAX_KNOWN_IDS = 2000
@@ -59,10 +61,13 @@ def _pending() -> QuerySet:
     return UploadedFile.objects.filter(bulk=True, status=UploadedFile.Status.PENDING)
 
 
-def _queue_step(token: str, after_user: int) -> None:
+def _queue_step(token: str, after_user: int, countdown: int = 0) -> None:
     from activities.tasks import import_bulk_file_task
 
-    import_bulk_file_task.delay(token, after_user=after_user)
+    if countdown:
+        import_bulk_file_task.apply_async((token,), {"after_user": after_user}, countdown=countdown)
+    else:
+        import_bulk_file_task.delay(token, after_user=after_user)
 
 
 def _release(token: str) -> None:
@@ -92,11 +97,11 @@ def step(token: str, after_user: int = 0) -> None:
         return
     try:
         cache.set(LEASE_KEY, token, LEASE_SECONDS)
-        user_id = _import_next(after_user)
+        user_id, busy = _import_next(after_user)
         waiting = _pending().count()
-        logger.info("Bulk import: step done for user %s, %s waiting", user_id, waiting)
+        logger.info("Bulk import: step %s for user %s, %s waiting", "busy" if busy else "done", user_id, waiting)
         if waiting and settings.BULK_IMPORT_ENABLED:
-            _queue_step(token, user_id)
+            _queue_step(token, user_id, BUSY_WAIT_SECONDS if busy else 0)
         else:
             _release(token)
             kick()  # a file stored while the lease was still held
@@ -115,20 +120,26 @@ def _next_file(after_user: int) -> Optional[tuple]:
     return _pending().filter(user_id=user_id).order_by("pk").values_list("pk", "user_id").first()
 
 
-def _import_next(after_user: int) -> int:
-    """Import one file, an unfinished one first. Returns its user id, or ``after_user`` if there was none."""
-    attempt = cache.get(ATTEMPT_KEY)
+def _import_next(after_user: int) -> tuple[int, bool]:
+    """Import one file, an unfinished one first.
+
+    Returns its user id, or ``after_user`` if there was none, and whether the user's import lock was taken.
+    """
+    attempt = cache.get(ATTEMPT_KEY) or {}
+    held = attempt.get("held", {})
     file = tries = None
-    if attempt:
+    if attempt.get("pk"):
         file = _pending().filter(pk=attempt["pk"]).values_list("pk", "user_id").first()
         tries = attempt["tries"]
     if file is None:
-        file, tries = _next_file(after_user), 0
+        file = _next_file(after_user)
+        tries = held.pop(file[0], 0) if file else 0
     if file is None:
         cache.delete(ATTEMPT_KEY)
-        return after_user
+        return after_user, False
 
     pk, user_id = file
+    busy = False
     if tries >= MAX_TRIES:
         logger.error("Bulk import: upload %s did not finish %s times, giving up", pk, tries)
         _pending().filter(pk=pk).update(
@@ -136,10 +147,18 @@ def _import_next(after_user: int) -> int:
         )
     else:
         # Written before the import and without expiry: it must outlive a killed worker
-        cache.set(ATTEMPT_KEY, {"pk": pk, "tries": tries + 1}, None)
-        import_upload(pk)
-    cache.delete(ATTEMPT_KEY)
-    return user_id
+        cache.set(ATTEMPT_KEY, {"pk": pk, "tries": tries + 1, "held": held}, None)
+        try:
+            import_upload(pk)
+        except ImportsRunning:
+            busy = True  # not a try, and no longer the unfinished file: the next step takes the next user's
+            if tries:
+                held[pk] = tries  # it did not finish before: that still counts
+    if held:
+        cache.set(ATTEMPT_KEY, {"pk": None, "tries": 0, "held": held}, None)
+    else:
+        cache.delete(ATTEMPT_KEY)
+    return user_id, busy
 
 
 def parse_strava_id(value: object) -> int:
