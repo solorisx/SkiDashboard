@@ -19,6 +19,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from activities.days import _whole_pistes
+from activities.utils.completeness import get_available_lifts_in_ski_area
 from activities.models import ActivityPisteSegment
 from activities.tests.regression.resort import build_resort, lonlat
 from api.tests.support import make_activity
@@ -94,6 +95,13 @@ class Membership(ResortTestCase):
         for name, kind in (("carpet", "magic_carpet"), ("tow", "rope_tow"), ("zip", "zip_line"), ("goods", "goods")):
             make_lift(name, [(100, 100), (100, 300)], kind)
         self.assertEqual(self.names("lifts"), PEAK_LIFTS | {"carpet", "tow"})
+
+    def test_a_mast_is_no_lift(self):
+        total = get_available_lifts_in_ski_area(self.area).count()
+        mast = make_lift("mast", [(100, 100), (100, 300)], "pylon")
+        self.assertEqual(self.names("lifts"), PEAK_LIFTS)
+        lifts = get_available_lifts_in_ski_area(self.area)
+        self.assertEqual((lifts.count(), lifts.filter(pk=mast.pk).exists()), (total, False))
 
     def test_one_station_inside_is_enough(self):
         make_lift("in and out", [(2900, 100), (3500, 100)])
