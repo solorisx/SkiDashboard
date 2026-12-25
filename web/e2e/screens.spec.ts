@@ -1869,9 +1869,15 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Add a lift/ }).click();
       await expect(page.locator("[data-frame]")).toBeVisible();
       await picture("lifts-loading");
+      // Cancel doesn't move as the list arrives, so a tap meant for it picks nothing
+      const cancel = page.getByRole("button", { name: "Cancel" });
+      const at = (await cancel.boundingBox())!;
       answer!(null);
       const rows = page.locator("[data-choices] button");
       await expect(rows).toHaveCount(50);
+      expect((await cancel.boundingBox())!.y).toBe(at.y);
+      await expect(cancel).toBeInViewport();
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
       await allInView(page, () => checkScreen("fix-add-long"));
       // The name stands beside the sign, also one too short to fill the row
       const beside = await rows.nth(0).evaluate((node) => {
@@ -1893,6 +1899,7 @@ for (const theme of ["light", "dark"] as const) {
       const more = page.getByRole("button", { name: "Show 50 more" });
       await more.click();
       await expect(rows).toHaveCount(100);
+      await expect(rows.nth(50)).toBeFocused();
       await page.getByRole("button", { name: "Show 20 more" }).focus();
       await page.keyboard.press("Enter");
       await expect(rows).toHaveCount(120);

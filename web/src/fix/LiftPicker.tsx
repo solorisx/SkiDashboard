@@ -119,7 +119,7 @@ export function Picker<T>({
   const [kept, setKept] = useState(query.data);
   if (kept === undefined ? query.data !== undefined : query.data === undefined) setKept(query.data);
   const list = useRef<HTMLUListElement>(null);
-  // The row that takes the focus once it is drawn: the button that had it is gone
+  // The first of the new rows takes the focus once it is drawn: the button stands behind them, or is gone
   const next = useRef<number | null>(null);
   useEffect(() => {
     if (next.current === null) return;
@@ -184,7 +184,7 @@ export function Picker<T>({
           type="button"
           className={`${secondary} mt-2 w-full scroll-mb-28`}
           onClick={() => {
-            if (rest <= PAGE) next.current = shown.length;
+            next.current = shown.length;
             setLimit(limit + PAGE);
           }}
         >

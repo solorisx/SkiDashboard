@@ -258,9 +258,9 @@ export function FixPage({ id }: { id: number }) {
     const run = rides.runs[index]!;
     const { entries, ride: changed } = open;
     const { lift, time, down } = entries;
-    const refuse = (field: "lift" | "time", text: string) => setOpen({ ...open, error: { field, text } });
-    if (!lift) return refuse("lift", t("fix.noLift"));
-    if (!time) return refuse("time", t("fix.noTime"));
+    // No Save button before a lift is chosen
+    if (!lift) return;
+    if (!time) return setOpen({ ...open, error: { field: "time", text: t("fix.noTime") } });
     const what = { name: liftLabel(lift), time };
     if (!changed) {
       const body = { run_id: run.id, lift_id: lift.id, time, uphill: !down, revision: rides.revision };
@@ -343,8 +343,7 @@ export function FixPage({ id }: { id: number }) {
     if (open?.kind !== "piste" || !rides || busy) return;
     const run = rides.runs[runOf(open, rides.runs)]!;
     const { item, chosen } = open;
-    const refuse = (text: string) => setOpen({ ...open, error: { text } });
-    if (!chosen) return refuse(t("fix.noPiste"));
+    if (!chosen) return;
     if (item && chosen === item) return cancel();
     const way = item?.piste_ids[0];
     const ids = chosen.piste_ids;
