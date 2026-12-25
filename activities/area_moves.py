@@ -2,7 +2,8 @@
 
 A new day goes to the polygon, so the history of a place would else be split. This runs after every map import
 (``osm.tasks``) and writes nothing if there is nothing to move. A day only ever moves from an area without a boundary
-to one with a boundary. Only the area of the day changes: its runs and rides stay, also the corrected ones.
+to one with a boundary. Only the area of the day changes, and with it its cost and value: its runs and rides stay,
+also the corrected ones. The amounts are written with the area, so that no queued task can get lost between the two.
 
 A day stays where it is if a season pass of its user covers it there, and none covers it at the polygon.
 """
@@ -14,8 +15,8 @@ from time import monotonic
 from django.contrib.auth.models import User
 from django.db import OperationalError, connection, transaction
 
+from cost.costing import compute_activity_cost
 from cost.models import user_season_passes
-from cost.tasks import recompute_activity_costs
 from osm.same_areas import polygon_of
 
 from .badges import assign_badges, schedule_badge_refresh
@@ -44,28 +45,24 @@ def move_days():
         return
     deadline = monotonic() + BUDGET_SECONDS
     counts = Counter()
-    moved_areas, moved_users = set(), set()
-    try:
-        for activity_id, user_id, area_id in days:
-            if monotonic() >= deadline:
-                counts["skipped"] += 1
-                continue
-            try:
-                result = _move_day(activity_id, user_id, area_id, polygons[area_id])
-            except OperationalError as error:
-                if getattr(error.__cause__, "sqlstate", None) not in LOCK_ERRORS:
-                    logger.error("A day of ski area %s not moved: %s", area_id, type(error).__name__)
-                counts["skipped"] += 1
-            except Exception as error:
+    moved_areas = set()
+    for activity_id, user_id, area_id in days:
+        if monotonic() >= deadline:
+            counts["skipped"] += 1
+            continue
+        try:
+            result = _move_day(activity_id, user_id, area_id, polygons[area_id])
+        except OperationalError as error:
+            if getattr(error.__cause__, "sqlstate", None) not in LOCK_ERRORS:
                 logger.error("A day of ski area %s not moved: %s", area_id, type(error).__name__)
-                counts["skipped"] += 1
-            else:
-                counts[result] += 1
-                if result == MOVED:
-                    moved_areas.add(area_id)
-                    moved_users.add(user_id)
-    finally:
-        _queue_costs(moved_users)
+            counts["skipped"] += 1
+        except Exception as error:
+            logger.error("A day of ski area %s not moved: %s", area_id, type(error).__name__)
+            counts["skipped"] += 1
+        else:
+            counts[result] += 1
+            if result == MOVED:
+                moved_areas.add(area_id)
     # A move can't be undone by itself: the ids are what a wrong one can be traced by
     pairs = ", ".join(f"{area_id}->{polygons[area_id]}" for area_id in sorted(moved_areas)[:LOGGED_PAIRS])
     if len(moved_areas) > LOGGED_PAIRS:
@@ -78,14 +75,6 @@ def move_days():
         counts["skipped"],
         pairs or "-",
     )
-
-
-def _queue_costs(user_ids):
-    for user_id in user_ids:
-        try:
-            recompute_activity_costs.delay(user_id)
-        except Exception as error:
-            logger.error("Costs not queued after moving days: %s", type(error).__name__)
 
 
 def _move_day(activity_id, user_id, area_id, polygon_id):
@@ -106,8 +95,9 @@ def _move_day(activity_id, user_id, area_id, polygon_id):
             return KEPT
         _lock_cache_version(user_id)
         activity.ski_area_id = polygon_id
+        activity.cost, activity.value = compute_activity_cost(activity, passes)
         # The signal of this save clusters the user's trips again, whose names go by the areas
-        activity.save(update_fields=["ski_area"])
+        activity.save(update_fields=["ski_area", "cost", "cost_currency", "value", "value_currency"])
         assign_badges(activity)
         schedule_badge_refresh(user_id, activity.start_time, activity.timezone, [area_id, polygon_id])
     return MOVED

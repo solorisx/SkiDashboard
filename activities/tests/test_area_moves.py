@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
+from djmoney.money import Money
 
 from activities import area_moves
 from activities.activity_parser import ActivityParser
@@ -17,7 +18,7 @@ from activities.models import Activity, ActivityBadge, LiftRide, RideCorrection,
 from activities.tests.regression.resort import lonlat
 from activities.trips import cluster_activities_into_trips
 from api.tests.support import make_activity, make_lap
-from cost.models import SeasonPass
+from cost.models import SeasonPass, TicketPrice
 from osm import topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 from osm.tests_same_areas import around, make_polygon, make_relation
@@ -35,7 +36,11 @@ class MovesMixin:
     def setUp(self):
         cache.clear()
         super().setUp()
-        for target in ("activities.tasks.refresh_badges_task.delay", "cost.tasks.recompute_activity_costs.delay"):
+        for target in (
+            "activities.tasks.refresh_badges_task.delay",
+            "cost.tasks.recompute_activity_costs.delay",
+            "cost.tasks.fill_area_country.delay",
+        ):
             patcher = patch(target)
             mock = patcher.start()
             self.addCleanup(patcher.stop)
@@ -189,7 +194,7 @@ class AreaMoveTests(MovesMixin, TestCase):
         self.assertEqual(list(LiftRide.objects.order_by("pk").values()), rides)
         self.assertEqual(RideCorrection.objects.count(), 1)
 
-    def test_trips_take_the_name_of_the_polygon_and_costs_are_recomputed_once(self):
+    def test_trips_take_the_name_of_the_polygon(self):
         # Run what the saves leave for the commit, or the move would only join that
         with self.captureOnCommitCallbacks(execute=True):
             self.skied(0)
@@ -200,7 +205,38 @@ class AreaMoveTests(MovesMixin, TestCase):
         self.move()
 
         self.assertIn(self.new.name, Trip.objects.get().name)
-        self.recompute_activity_costs.assert_called_once_with(self.user.pk)
+
+    def test_a_moved_day_has_its_new_cost_even_if_the_run_is_killed_and_no_task_can_be_queued(self):
+        for area, price in ((self.old, 50), (self.new, 60)):
+            TicketPrice.objects.create(skiarea=area, price=price, valid_from=date(2025, 11, 1), valid_until=day(90))
+        first, second = self.skied(0, cost=Money(50, "CHF")), self.skied(1, cost=Money(50, "CHF"))
+        self.recompute_activity_costs.side_effect = OSError
+
+        class Killed(BaseException):
+            pass
+
+        def killed(activity):
+            if activity.pk == second.pk:
+                raise Killed
+
+        with patch.object(area_moves, "assign_badges", killed), self.assertRaises(Killed):
+            self.move()
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual((first.ski_area, first.cost, first.value), (self.new, Money(60, "CHF"), Money(60, "CHF")))
+        self.assertEqual((second.ski_area, second.cost), (self.old, Money(50, "CHF")))
+
+    def test_a_moved_day_that_a_pass_covers_costs_nothing(self):
+        for area in (self.old, self.new):
+            self.season_pass(skiarea=area)
+        activity = self.skied(0, cost=Money(50, "CHF"))
+
+        self.move()
+
+        activity.refresh_from_db()
+        self.assertEqual(activity.cost.amount, 0)
+        self.assertGreater(activity.value.amount, 0)
 
     def test_a_second_run_writes_nothing(self):
         self.season_pass(skiarea=self.old, valid_until=day(0).date())
@@ -213,7 +249,6 @@ class AreaMoveTests(MovesMixin, TestCase):
 
         written = [q["sql"] for q in queries if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))]
         self.assertEqual([sql for sql in written if "django_cache_table" not in sql], [])
-        self.assertEqual(self.recompute_activity_costs.call_count, 1)
 
     def test_without_days_on_an_area_without_a_boundary_it_is_one_query(self):
         self.skied(0, area=self.new)
@@ -249,15 +284,6 @@ class AreaMoveTests(MovesMixin, TestCase):
         self.assertIn(f"A day of ski area {self.old.pk} not moved: ValueError", log.output[0])
         self.assertNotIn("private detail", "".join(log.output))
         self.assertIn("1 days of 1 areas moved, 0 days kept for a pass, 1 days skipped", log.output[-1])
-
-    def test_costs_that_cannot_be_queued_do_not_undo_the_move(self):
-        activity = self.skied(0)
-        self.recompute_activity_costs.side_effect = OSError
-
-        with self.assertLogs(area_moves.logger, "ERROR"):
-            self.move()
-
-        self.assertEqual(self.area_of(activity), self.new.pk)
 
     def test_the_days_beyond_the_time_budget_wait(self):
         activity = self.skied(0)
