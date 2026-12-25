@@ -52,7 +52,8 @@ def reprocess(activity_id, before):
 def _redo(activity):
     laps = list(activity.laps.order_by("lap_index"))
     touched = _touched_runs(activity)
-    lines = {lap.pk: _run_line(lap) for lap in laps if lap.geom}
+    # Stored points that all lie at one place are no line: nothing can be measured along it
+    lines = {lap.pk: _run_line(lap) for lap in laps if lap.geom and len(set(lap.geom.coords)) > 1}
     # Without the recording: the runs' lines, and where each lap starts and ends
     track = [point for line in lines.values() for point in line.coords]
     track += [point.coords for lap in laps for point in (lap.start_position, lap.end_position)]
