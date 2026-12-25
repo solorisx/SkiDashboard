@@ -3500,6 +3500,12 @@ async function expectPane(page: Page, up: string) {
   await link.click({ trial: true });
 }
 
+/** As the card of `NewVersion`, which only another build of the client brings (pwa.spec.ts). */
+const newVersion = (page: Page) =>
+  page.locator("div ~ [aria-live]").last().evaluate((region) => {
+    region.innerHTML = `<span class="m-2 flex items-center gap-2 rounded-xl border border-border bg-bg-card py-2 pr-2 pl-4 shadow-lg min-[992px]:max-w-96"><span class="flex flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1"><span class="font-semibold">A new version is ready.</span><button type="button" class="min-h-11 px-4">Reload</button></span><button type="button" class="size-11 shrink-0">x</button></span>`;
+  });
+
 test.describe("the map beside the text", () => {
   // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
   test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "sets its own window size"));
@@ -3605,6 +3611,58 @@ test.describe("the map beside the text", () => {
       await expect.poll(() => besides(page)).toBe(false);
       expect(await overflow(page)).toBe(0);
     }
+  });
+
+  for (const [width, text] of [
+    [1280, "100%"],
+    [1100, "200%"],
+  ] as const) {
+    test(`the card for a new version leaves the map where it is at the end of the page, ${width} px at ${text} text`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      for (const path of ["day", "area"] as const) {
+        if (path === "day") await openDay(page);
+        else await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        await page.evaluate((size) => (document.documentElement.style.fontSize = size), text);
+        await newVersion(page);
+        await toEnd(page);
+        await expectPane(page, path === "day" ? "Your ski days" : "Your ski areas");
+        // Beside the map, and over neither the last of the text nor the link below it
+        const prompt = await box(page, "div ~ [aria-live] > span");
+        expect(prompt.x).toBeGreaterThanOrEqual((await box(page, "main > div:last-child")).x);
+        expect(prompt.y + prompt.height).toBeLessThanOrEqual(800);
+        const last = path === "day" ? page.getByRole("button", { name: "Delete this day" }) : page.locator("main > div:last-child > :last-child");
+        const at = (await last.boundingBox())!;
+        expect(at.y + at.height, path).toBeLessThanOrEqual(prompt.y);
+        const below = page.getByRole("link", { name: /Tell us/ });
+        if (await below.count()) await below.click({ trial: true });
+      }
+    });
+  }
+
+  for (const width of [1100, 1140, 1180]) {
+    test(`an area does not scroll sideways with 200 % text at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await mockLargeArea(page);
+      await page.goto("/app/areas/1");
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+      await expect.poll(() => overflow(page)).toBe(0);
+      await expect(page.getByRole("combobox", { name: "Show" })).toBeVisible();
+    });
+  }
+
+  test("the rail brings the marked place into view, and the page stays", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto("/app/passes");
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    // Not by a tap: that would scroll the rail before the tap
+    await page.evaluate(() => {
+      history.pushState(null, "", "/app/more");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await expect(page.getByRole("navigation").locator("[aria-current=page]")).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
   test("with the line without a signal above, the foot of the map stays in the window", async ({ page }) => {

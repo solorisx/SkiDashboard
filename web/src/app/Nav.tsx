@@ -1,4 +1,4 @@
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
 
 import { t } from "../messages";
@@ -53,6 +53,12 @@ export function Nav() {
   const places = PLACES.filter((place) => rail || !place.of);
   // A path that has a place of its own in the rail is marked there, not at the one that holds it in the bar
   const moved = places.find((place) => place.of && place.at.test(pathname))?.of;
+  const list = useRef<HTMLUListElement>(null);
+  // With large text in a low window the rail scrolls: the marked place is brought into it, the page stays
+  const marked = places.findIndex((place) => place.at.test(pathname) && place.to !== moved);
+  useEffect(() => {
+    if (rail) list.current?.children[marked]?.scrollIntoView?.({ block: "nearest" });
+  }, [marked, rail]);
   return (
     <nav
       aria-label={t("nav.title")}
@@ -61,7 +67,7 @@ export function Nav() {
       <div className="hidden justify-center pb-3 min-[992px]:flex">
         <Mark alt={t("app.name")} />
       </div>
-      <ul className="flex h-full min-[992px]:h-auto min-[992px]:flex-col">
+      <ul ref={list} className="flex h-full min-[992px]:h-auto min-[992px]:flex-col">
         {places.map(({ to, at, label, stroke, icon }) => (
           <li key={to} className="flex-1">
             <Link

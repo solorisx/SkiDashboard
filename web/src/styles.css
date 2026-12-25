@@ -65,12 +65,26 @@
   /* The link below the page stands under the text, in its column: after the page it would push the map up */
   div:has(> main .hero) + p {
     position: relative;
-    margin: -3.25rem 0 0 auto;
+    /* Exactly as high as the link: a line box would add a few pixels, and they would push the map up */
+    display: flex;
+    justify-content: center;
+    margin: calc(-3.25rem - var(--sl-card, 0px)) 0 var(--sl-card, 0px) auto;
     width: min(34rem, 46%);
   }
-  /* The card for a new version stays beside the map, however large the text */
+  /* The card for a new version stays beside the map, however large the text. It has no height of its own there, which
+     would push the map up at the end of the page: it lies over the end of the text column, which has room for it */
   div:has(> main .hero) ~ [aria-live] {
+    display: flex;
+    height: 0;
     max-width: min(34rem, 46%);
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  :has(> div > main .hero):has(> [aria-live] > *) {
+    --sl-card: 9rem;
+  }
+  main:has(.hero) > div:last-child {
+    padding-bottom: calc(4rem + var(--sl-card, 0px));
   }
   /* The line without a signal is above the page: the foot of the map stays in the window */
   div:not(:first-child):has(> main .hero) {
