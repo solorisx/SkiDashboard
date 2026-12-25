@@ -39,7 +39,6 @@ class MovesMixin:
         for target in (
             "activities.tasks.refresh_badges_task.delay",
             "cost.tasks.recompute_activity_costs.delay",
-            "cost.tasks.fill_area_country.delay",
         ):
             patcher = patch(target)
             mock = patcher.start()
