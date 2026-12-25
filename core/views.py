@@ -44,6 +44,7 @@ from .export import EXPORT_SECONDS, ExportTooLarge, build_export
 from .forms import UserDeleteForm, UserProfileForm
 from .map_tiles import get_map_tile_config
 from .models import UserProfile
+from .new_client import client_for_everyone
 from .ratelimit import hit, refund, wait_text
 from .tasks import clean_up_deleted_user
 from .unsubscribe import read_token
@@ -56,9 +57,11 @@ logger = logging.getLogger(__name__)
 def service_worker(request):
     """Serve the PWA service worker from the site root so its scope is "/".
 
-    The body must not depend on the user: it is identical for everyone.
+    The body must not depend on the user: it is identical for everyone. Once the client is for all, it is the worker
+    that removes this one: never a 404, which would leave it on the devices.
     """
-    response = render(request, "pwa/sw.js", content_type="application/javascript")
+    template = "pwa/sw-off.js" if client_for_everyone() else "pwa/sw.js"
+    response = render(request, template, content_type="application/javascript")
     response["Cache-Control"] = "no-cache"
     return response
 

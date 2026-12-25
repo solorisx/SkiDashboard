@@ -34,7 +34,8 @@ const show = (content: ReactNode) =>
 session.left = () =>
   void signedOut().then(
     ({ SignedOut }) => show(<SignedOut />),
-    () => navigation.assign("/"),
+    // Not "/": that leads a signed-in user back into the client
+    () => navigation.assign("/coverage/"),
   );
 
 if (marked()) {

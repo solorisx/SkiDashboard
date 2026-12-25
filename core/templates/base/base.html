@@ -40,6 +40,10 @@
 
         {% include 'base/messages.html' %}
 
+        {% if old_app_chosen %}
+        <p class="text-center small text-muted mt-2 mb-0">This is the old app. <a href="{% url 'old_app_off' %}">Open the new one</a></p>
+        {% endif %}
+
         <main>
 {% else %}
 <!-- ── Public layout: top navbar ───────────────────── -->
