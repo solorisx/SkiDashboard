@@ -453,11 +453,14 @@ def _pass_name(season_pass):
     return (covered and covered.name) or ""
 
 
-def _limit(season_pass, area_id):
-    """The days the pass allows in the area, or None without a limit under a year. 0 means no limit."""
+def _limit(season_pass, area_id, day):
+    """The days the pass allows in the area on a day it covers, or None without a limit under a year.
+
+    That of the period that holds the day. 0 means no limit.
+    """
     if season_pass.skiarea_id is not None:
         return None
-    days = next(m.max_days for m in season_pass.skiarea_network.members.all() if m.member_id == area_id)
+    days = season_pass.member_on(area_id, day).max_days
     return days if 0 < days < 365 else None
 
 
@@ -472,7 +475,7 @@ def _covered_on(passes, day):
         name = _pass_name(season_pass)
         for area_id in area_ids:
             if season_pass.covers_day(area_id, day):
-                names, limit = found.setdefault(area_id, {}), _limit(season_pass, area_id)
+                names, limit = found.setdefault(area_id, {}), _limit(season_pass, area_id, day)
                 # An area and a network can share a name: then the looser limit counts
                 if name in names and (names[name] is None or limit is None):
                     limit = None

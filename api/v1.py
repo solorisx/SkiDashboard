@@ -13,6 +13,7 @@ from . import (
     me,
     most_ridden,
     passes,
+    recap,
     rides,
     season,
     settings,
@@ -28,6 +29,7 @@ api.add_router("", areas.router)
 api.add_router("", most_ridden.router)
 api.add_router("", days.router)
 api.add_router("", season.router)
+api.add_router("", recap.router)
 api.add_router("", rides.router)
 api.add_router("", passes.router)
 api.add_router("", imports.router)

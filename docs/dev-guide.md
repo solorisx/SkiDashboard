@@ -230,11 +230,14 @@ SkiDashboard/
 - **SkiArea** — Ski resort: `osm_id`, `geom` MultiPolygon, `ways` M2M, `country` (CountryField), price fields
 - **SkiAreaBoundary** — Alternative boundary representation (abstract base `AbstractSkiArea`)
 - **SkiAreaNetwork** — Ski pass network (e.g. Epic Pass): name, `season_pass_price`
-- **SkiAreaNetworkMember** — SkiArea membership in a network with `valid_from`, `valid_to`, `max_days`, `valid_during`
+- **SkiAreaNetworkMember** — one period of a SkiArea in a network: `valid_from`, `valid_to` (both included, empty is open), `max_days`, `valid_during`. An area can have several periods that don't overlap (database constraint, forms, admin); the period that holds a day covers it and its limit applies, and days are counted over the whole pass. In the admin, on the page of the network, enter only changes: the last day of an area that leaves, a new row for one that comes back or joins, both for another limit
 - **LiftFilterConfig** — Not a DB model; a config class that manages global + per-user aerialway type exclusions
 
 ### Cost App
-- **TicketPrice** — Day/season pass pricing per ski area and date range
+- **TicketPrice** — Day-ticket price per ski area and date range: without a user the general (listed) price, with `price_high` where it changes from day to day (`price` is then the lowest, and what calculations read); with a user what they paid
+- **PassOffer** — Listed price of a pass for one season: a `SkiArea` or a `SkiAreaNetwork`, optional pre-sale price and last day, source. No calculation reads it yet
+- **ComparisonRate** — CHF value of one unit of a currency from a day on, only to compare listed offers: the latest that started on or before the last day of the season, or today if that is earlier. Stored amounts and verdicts are never converted
+- Listed prices are adult list prices, entered in the Django admin. "Prices to check" (linked from the ticket prices) lists areas skied in this or last season without a general price on 1 February of this season (`cost/price_check.py`)
 - **SeasonPass** — User season pass: covers a `SkiArea` OR a `SkiAreaNetwork`. Includes `cost_per_day` property
 
 ## Key URL Routes
@@ -292,6 +295,7 @@ SkiDashboard/
 - `GET /api/v1/areas/<id>/ridden?season=` — `lifts` the user has ridden, with first date and ride count; `pistes`: `[{id, share, started, first_ridden}]` per whole piste with a ride (`id` is the map's `piste`, the lowest way of the piste inside the area; `share` in whole percent, rounded down, at least 1; `first_ridden` is the day the share passed half, null up to half); `piste_share`, the area's `pistes.share` of `/areas`; and the user's excluded lift types
 - `season` is `YYYY-YYYY`; missing or empty means all time, which needs premium features (403 `plan_limit`)
 - `GET /api/v1/seasons` — `{seasons}`: the labels of the seasons with at least one ski day, newest first, each day in the season whose bounds contain its start, as the `season` filters count it; without premium features only the current one. The select of "Areas", of an area and of "Most ridden" offers the earlier ones; its choice is `?season=` in the address (`this` or a label), which the page of a lift or piste reads too
+- `GET /api/v1/recap?season=YYYY-YYYY` — one season (`/app/season`): `{season, first, last, days, new, areas, days_without_area, lift_rides, descent, distance}`. Ski days are local dates; `areas` (`{id, name, page, days, new, first_time}`, most days first) go by the area a day is assigned to; `page` false: not covered, so no page; `first_time`: no earlier day there. A day belongs to a season as in `/seasons`. 404 without a season, 403 `plan_limit` outside the plan
 - `GET /api/v1/days?season=&area_id=&lift_id=&piste_id=&page=` — the user's ski days (one per activity), newest first; `lift_id` keeps the days with a ride on the lift, `piste_id` those with a counted ride on any way of the same whole piste (an unknown id gives an empty list); each row with area, device, lift rides and how many lifts and named pistes were new; without premium features only the current season, also when `season` is missing
 - `GET /api/v1/days/<id>` — one day: runs in order with lifts and pistes, new ever and new this season, other areas, device, badges with their text, the day's trip (`{id, name, areas, days}` or null) and season pass; `recorded: false` marks a lift without a track point near it
 - `GET /api/v1/trips` — all trips, newest first, not paged: `id`, `name` (null while automatic), `areas` in the order visited, `start`, `end`, `season` (of the first day), `days` (ski days: two recordings on a date are one) and `descent` in metres; without premium features only days of the current season count, and a trip without one is left out

@@ -1,5 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { Season } from "../api/days";
@@ -22,7 +23,7 @@ const season = (days: number, before: number | null, change: Partial<Season> = {
 });
 
 function show(data: Season | undefined, rest: Partial<UseQueryResult<Season>> = {}) {
-  render(<SeasonCard query={{ data, isPending: false, ...rest } as UseQueryResult<Season>} />);
+  render(<SeasonCard query={{ data, isPending: false, ...rest } as UseQueryResult<Season>} />, { wrapper: MemoryRouter });
   return document.body;
 }
 
@@ -48,6 +49,14 @@ test.each([
   expect(screen.getByText(headline)).toBeDefined();
   expect(screen.getByRole("img")).toBeDefined();
   expect(figures().length).toBe(days ? 3 : 0);
+});
+
+test("leads to the season's page once it has a ski day", () => {
+  show(season(3, 1));
+  expect(screen.getByRole("link", { name: t("season.inFull") }).getAttribute("href")).toBe("/season");
+  cleanup();
+  show(season(0, 60));
+  expect(screen.queryByRole("link")).toBeNull();
 });
 
 test("no card without a day in either season", () => {
