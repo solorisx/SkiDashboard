@@ -76,6 +76,8 @@ test("says the number of days, not of recordings, and lists them by season", asy
   await loaded();
   expect(figures()).toBe("2 ski days");
   expect(rows()).toHaveLength(3);
+  // The date leads, and the area, which the title names, isn't repeated
+  expect(rows()[0]!.textContent).toBe("10 Jan 2026100 m downSuunto4 lift rides");
   expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Season 2025/26");
   expect(asked).toEqual(["page=1&page_size=50&area_id=3"]);
   expect(allTime()).toBeNull();
@@ -155,9 +157,11 @@ test("more than 50 days load on request", async () => {
   });
   await loaded();
   expect(rows()).toHaveLength(50);
+  screen.getByRole("button", { name: t("days.more") }).focus();
   fireEvent.click(screen.getByRole("button", { name: t("days.more") }));
   await settle();
   expect(rows()).toHaveLength(60);
+  expect(document.activeElement).toBe(rows()[50]);
   expect(asked.at(-1)).toBe("page=2&page_size=50&area_id=3");
 });
 

@@ -197,7 +197,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
           </Link>
         </p>
       )}
-      {ready && ready.count > 0 && <DayList query={days} />}
+      {ready && ready.count > 0 && <DayList query={days} area={areaId} />}
       {ready && !ready.count && (
         <Link className={`${action} mt-4 py-2`} to={areaPath}>
           {/* Nothing is left to ride in a season that is over */}

@@ -5776,9 +5776,8 @@ for (const theme of ["light", "dark"] as const) {
       await older.focus();
       await page.keyboard.press("Enter");
       await expect(page.locator("main li a")).toHaveCount(60);
-      // The keyboard goes on from where it was, not from the top of the page
-      await page.keyboard.press("Shift+Tab");
-      await expect(page.locator("main li a").last()).toBeFocused();
+      // The keyboard goes on with the first of the days that came
+      await expect(page.locator("main li a").nth(50)).toBeFocused();
       await page.goBack();
       await expect(row).toBeVisible();
       await page.goForward();

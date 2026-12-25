@@ -102,7 +102,7 @@ function AreaDaysView({ id }: { id: number }) {
           </Link>
         </p>
       )}
-      {ready && ready.rows > 0 && <DayList query={days} />}
+      {ready && ready.rows > 0 && <DayList query={days} area={id} />}
       {ready && !ready.rows && period === "" && (
         <Link className={`${action} mt-4 py-2`} to={areaPath}>
           {t("area.see")}
