@@ -2,7 +2,9 @@
 
 import json
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from celery import current_app
@@ -33,6 +35,17 @@ def change_postgis_version(value="0.1"):
         cursor.execute("UPDATE pg_extension SET extversion = %s WHERE extname = 'postgis'", [value])
 
 
+@contextmanager
+def clock(day, seconds_late=0):
+    """The time of the run on day ``day`` (1 is the first), for the check and for when cache entries expire."""
+    now = DAY_ONE + timedelta(days=day - 1, seconds=seconds_late)
+    with patch("django.utils.timezone.now", return_value=now):
+        # The database cache has its own names for the time: one to set an expiry, one to compare with it
+        with patch("django.core.cache.backends.db.tz_now", return_value=now):
+            with patch("django.core.cache.backends.base.time", SimpleNamespace(time=now.timestamp)):
+                yield
+
+
 def recorded_sorting_version():
     with connection.cursor() as cursor:
         cursor.execute("SELECT datcollversion FROM pg_database WHERE datname = current_database()")
@@ -49,8 +62,8 @@ class CheckTestCase(TestCase):
         self.addCleanup(error_reports.reset)
 
     def run_on(self, day):
-        """Run the check on day ``day`` (1 is the first); returns [(level, class name or None, message)]."""
-        with patch("django.utils.timezone.now", return_value=DAY_ONE + timedelta(days=day - 1)):
+        """Run the check on day ``day``; returns [(level, class name or None, message)]."""
+        with clock(day):
             with self.assertLogs("core.database_check", "INFO") as logs:
                 database_check.run()
         return [(r.levelname, r.exc_info[0].__name__ if r.exc_info else None, r.getMessage()) for r in logs.records]
@@ -94,12 +107,12 @@ class FindingTests(CheckTestCase):
         with patch.object(database_check, "SORTING_SQL", BROKEN_SQL):
             records = self.run_on(2)
         self.assertEqual(
-            [(level, name) for level, name, _ in records], [("ERROR", POSTGIS), ("ERROR", FAILED), ("INFO", None)]
+            [(level, name) for level, name, _ in records], [("WARNING", POSTGIS), ("ERROR", FAILED), ("INFO", None)]
         )
         self.assertEqual(records[1][2], "Database check: the query failed for: sorting")
         self.assertIsNotNone(cache.get(f"zz-database-check:{SORTING}"))
-        # Its memory is as before the failure: the second report is still due
-        self.assertEqual(self.level_on(3), "ERROR")
+        # Its memory is as before the failure: the second report is due on day 3, and none on day 5
+        self.assertEqual([self.level_on(day) for day in (3, 4, 5)], ["ERROR", "WARNING", "WARNING"])
 
     def test_both_queries_failing_are_one_finding(self):
         with patch.object(database_check, "SORTING_SQL", BROKEN_SQL):
@@ -124,19 +137,19 @@ class RepeatTests(CheckTestCase):
         super().setUp()
         change_sorting_version()
 
-    def test_error_on_days_1_2_9_16(self):
-        errors = [day for day in range(1, 24) if self.level_on(day) == "ERROR"]
-        self.assertEqual(errors, [1, 2, 9, 16, 23])
+    def test_error_on_days_1_3_10_17(self):
+        errors = [day for day in range(1, 25) if self.level_on(day) == "ERROR"]
+        self.assertEqual(errors, [1, 3, 10, 17, 24])
 
     def test_second_run_of_a_day_is_a_warning(self):
         self.assertEqual([self.level_on(1), self.level_on(1)], ["ERROR", "WARNING"])
 
-    def test_missed_second_day_is_made_up(self):
+    def test_missed_third_day_is_made_up(self):
         self.assertEqual([self.level_on(day) for day in (1, 4, 5, 11)], ["ERROR", "ERROR", "WARNING", "ERROR"])
 
     def test_gone_and_back_is_new(self):
         actual = recorded_sorting_version()
-        for day, level in ((1, "ERROR"), (2, "ERROR"), (3, "WARNING")):
+        for day, level in ((1, "ERROR"), (2, "WARNING"), (3, "ERROR")):
             self.assertEqual(self.level_on(day), level)
         change_sorting_version(None)
         self.run_on(4)
@@ -154,7 +167,8 @@ class RepeatTests(CheckTestCase):
                 cache.clear()
                 self.level_on(1)
                 with patch.object(cache, method, side_effect=DatabaseError("cache is away")):
-                    self.assertEqual([self.level_on(day) for day in (2, 3)], ["ERROR", "ERROR"])
+                    # From day 3, when a report is due: a cache that only fails to store can't be told apart before
+                    self.assertEqual([self.level_on(day) for day in (3, 4)], ["ERROR", "ERROR"])
 
     def test_cache_that_stores_nothing_reports_every_day(self):
         with patch.object(cache, "add", return_value=False):
@@ -181,9 +195,9 @@ class MailTests(CheckTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def run_check(self, day=1):
+    def run_check(self, day=1, seconds_late=0):
         error_reports.reset()  # a new day: the process has queued nothing within the hour
-        with patch("django.utils.timezone.now", return_value=DAY_ONE + timedelta(days=day - 1)):
+        with clock(day, seconds_late):
             database_check.run()
 
     def test_one_mail_for_each_finding_without_names_addresses_or_errors(self):
@@ -211,13 +225,38 @@ class MailTests(CheckTestCase):
         for part in ("missing_table", "secret_column", "does not exist", connection.settings_dict["NAME"]):
             self.assertNotIn(part, everything)
 
-    def test_lost_first_mail_goes_out_on_day_two(self):
+    def test_mail_that_fails_to_send_is_repeated_on_day_three(self):
         change_sorting_version()
         with patch("django.core.mail.send_mail", side_effect=OSError("mail server away")):
             self.run_check(day=1)
-        self.assertEqual(mail.outbox, [])
         self.run_check(day=2)
+        self.assertEqual(mail.outbox, [])
+        self.run_check(day=3)
         self.assertEqual(len(mail.outbox), 1)
+
+    def test_first_mail_lost_after_a_late_run_is_repeated_on_day_three(self):
+        """The mail server takes the first mail, so it is held for 24 hours from then. Day 1 ran a few seconds late."""
+        change_sorting_version()
+        self.run_check(day=1, seconds_late=7)
+        [first] = mail.outbox
+        mail.outbox.clear()
+        # The hold is seen: a day later, on time, the same kind of report is still not mailed
+        report = {"key": "held", "exception": "Held", "frames": [{"path": "a.py", "line": 1, "function": "f"}]}
+        report.update(logger=None, url_pattern=None, task=None, service=None, commit=None)
+        for day, seconds_late, mails in ((1, 7, 1), (2, 0, 1), (3, 0, 2)):
+            with clock(day, seconds_late):
+                send_error_report(report)
+            self.assertEqual(len(mail.outbox), mails, day)
+        mail.outbox.clear()
+
+        days = []
+        for day in range(2, 18):
+            self.run_check(day=day)
+            if mail.outbox:
+                self.assertEqual([sent.subject for sent in mail.outbox], [first.subject])
+                days.append(day)
+                mail.outbox.clear()
+        self.assertEqual(days, [3, 10, 17])
 
 
 class ScheduleTests(TestCase):

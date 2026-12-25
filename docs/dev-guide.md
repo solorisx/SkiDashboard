@@ -731,7 +731,7 @@ With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of 
 
 `core.tasks.check_database` (`core/database_check.py`) runs daily and ends with one INFO line in the worker's log, `Database check: ok` or `Database check: N findings`. No line: it did not run. It needs no special database rights.
 
-A finding is an `ERROR`, so it is mailed with its class name, on the first day, the day after and then every 7 days; the runs in between log a `WARNING`. The log line has the two versions.
+A finding is an `ERROR`, so it is mailed with its class name, on the first day, two days later and then every 7 days; the runs in between log a `WARNING`. The log line has the two versions.
 
 - `DatabaseSortingVersionChanged`: the system library that sorts text is not the one the text indexes were built with (another database image), so a search by index can miss a row and a unique index can let a duplicate in. Repair, after a backup, not while a map import or a recalculation runs, with beat and worker stopped:
   ```sql

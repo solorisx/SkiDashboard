@@ -1,8 +1,9 @@
 """Daily check of the database for two conditions that need a repair by hand, reported by error mail.
 
-A finding is logged as ERROR, which mails it (core/error_reports.py), on the first run that sees it, again from the
-next day (the first mail may be lost) and then every 7 days. The runs in between log a WARNING. Repairs:
-docs/dev-guide.md, "Database check".
+A finding is logged as ERROR, which mails it (core/error_reports.py), on the first run that sees it, again two days
+later (the first mail may be lost) and then every 7 days. The runs in between log a WARNING. Not the next day: a mail
+of the same kind is held back for 24 hours, so a run a few seconds earlier in the day than the first would send none.
+Repairs: docs/dev-guide.md, "Database check".
 """
 
 import logging
@@ -16,6 +17,7 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 REMEMBER_FOR = 30 * 86400  # seconds
+SECOND_REPORT_AFTER_DAYS = 2  # more than the 24 hours for which core/error_reports.py holds a kind back
 REPEAT_AFTER_DAYS = 7
 
 # Both need no special rights. A row means a finding: (recorded or installed version, the version there is now)
@@ -106,7 +108,7 @@ def _level(finding):
         if entry is None:
             return logging.ERROR
         last, count = entry
-        if (today - date.fromisoformat(last)).days < (1 if count == 1 else REPEAT_AFTER_DAYS):
+        if (today - date.fromisoformat(last)).days < (SECOND_REPORT_AFTER_DAYS if count == 1 else REPEAT_AFTER_DAYS):
             return logging.WARNING
         cache.set(key, (today.isoformat(), count + 1), REMEMBER_FOR)
     except Exception:
