@@ -5111,7 +5111,8 @@ test("trips: without a signal a new name is not saved, and the field keeps it", 
 test("trips: from More to a trip, renamed on the server and seen on list and day, then the automatic name", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "writes");
   await page.goto("/app/more");
-  await page.getByRole("main").getByRole("link", { name: "Trips" }).click();
+  // At this width the trips have a place of their own in the rail
+  await page.getByRole("navigation").getByRole("link", { name: "Trips" }).click();
   await page.getByRole("button", { name: /^With single days/ }).click();
   await page.locator("main li a").first().click();
   const title = page.getByRole("heading", { level: 1 });
