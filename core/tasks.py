@@ -1,4 +1,4 @@
-from celery import shared_task
+from celery import Task, shared_task
 from django.core.mail import BadHeaderError, EmailMultiAlternatives
 from datetime import timedelta
 import logging
@@ -51,7 +51,17 @@ def _is_mail_error(exc):
     return isinstance(exc, mail_errors)
 
 
-@shared_task(bind=True, max_retries=3, default_retry_delay=60)
+class HiddenArgumentsTask(Task):
+    """A task whose arguments monitoring never gets: its messages describe them with a placeholder.
+
+    A retry is published through ``apply_async`` too. The arguments the worker runs with are not changed.
+    """
+
+    def apply_async(self, *args, **options):
+        return super().apply_async(*args, **{**options, "argsrepr": "(hidden)", "kwargsrepr": "(hidden)"})
+
+
+@shared_task(base=HiddenArgumentsTask, bind=True, max_retries=3, default_retry_delay=60)
 def send_email_async(self, subject, body, from_email, to_emails, html_body=None):
     """
     Send email asynchronously via Celery to prevent blocking web workers.
@@ -223,6 +233,14 @@ def clean_up_deleted_user(user_id):
     cache.delete(sync_status.key(user_id))
     history_import.forget(user_id)
     completeness_cache.forget(user_id)
+
+
+@shared_task(ignore_result=True)
+def check_database():
+    """Daily task: report a database that needs a repair by hand (core/database_check.py)."""
+    from core import database_check
+
+    database_check.run()
 
 
 @shared_task(name="core.tasks.send_error_report", ignore_result=True)
