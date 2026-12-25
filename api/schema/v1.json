@@ -220,6 +220,10 @@
             ],
             "title": "Country"
           },
+          "has_page": {
+            "title": "Has Page",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -232,7 +236,8 @@
         "required": [
           "id",
           "name",
-          "country"
+          "country",
+          "has_page"
         ],
         "title": "BadgeArea",
         "type": "object"

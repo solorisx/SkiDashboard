@@ -201,7 +201,7 @@ class Earned(BadgesApiTestCase):
 
         rows = self.get()["earned"]
 
-        area = {"id": self.area.pk, "name": "Alp", "country": "CH"}
+        area = {"id": self.area.pk, "name": "Alp", "country": "CH", "has_page": True}
         self.assertEqual(
             [(row["family"], row["step"], row["day_id"], row["date"], row["area"]) for row in rows],
             [
@@ -271,6 +271,20 @@ class Earned(BadgesApiTestCase):
         found = self.get()
         self.assertEqual(found["earned"], [])
         self.assertEqual({row["family"] for row in found["next"]}, {"lifts"})
+
+    def test_an_area_without_a_page_is_still_named(self):
+        day = self.day(at(2026, 1, 1), self.of[self.area.pk])
+        self.judge()
+        visit, _ = Badge.objects.get_or_create(natural_key="FIRST_SKI_AREA")
+        ActivityBadge.objects.create(activity=day, badge=visit)
+        SkiArea.objects.filter(pk=self.area.pk).update(geom=None)
+        topology.bump()
+
+        rows = self.get()["earned"]
+
+        area = {"id": self.area.pk, "name": "Alp", "country": None, "has_page": False}
+        self.assertEqual({(row["family"], row["step"]) for row in rows}, {("lifts", 100), ("visit", None)})
+        self.assertEqual([row["area"] for row in rows], [area, area])
 
     def test_a_deleted_area_and_network_keep_the_name(self):
         self.visit_all()
