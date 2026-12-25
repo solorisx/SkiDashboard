@@ -78,6 +78,14 @@ def piste_progress(rides, pistes=None, cutoff=None):
     ``pistes`` ({way id: piste key}, with all parts), they are those of the ridden ways. With ``cutoff``, a way that
     is gone from OSM counts only if one of the rides was on it.
     """
+    return piste_lengths(rides, pistes, cutoff)[0]
+
+
+def piste_lengths(rides, pistes=None, cutoff=None):
+    """``piste_progress``, and {piste key: (metres ridden, metres left)} of the counted ways of every whole piste.
+
+    Also of the pistes without a ride. Each way is in one of the two once, however often it was ridden.
+    """
     rides = rides.filter(_counted_q("piste__"))
     if pistes is not None:
         rides = rides.filter(piste__in=list(pistes))
@@ -90,12 +98,15 @@ def piste_progress(rides, pistes=None, cutoff=None):
         for row in first:
             pistes.setdefault(row[0], row[0])  # not of a type that has parts
     length, ways = defaultdict(float), defaultdict(set)
+    rode, left = {row[0] for row in first}, defaultdict(float)
     parts = Piste.objects.filter(_counted_q(), pk__in=list(pistes))
     if cutoff:
         parts = parts.exclude(Q(verified_on__lt=cutoff) & ~Q(pk__in=[row[0] for row in first]))
     for way, metres in parts.values_list("pk", "length"):
         length[pistes[way]] += metres
         ways[pistes[way]].add(way)
+        if way not in rode:
+            left[pistes[way]] += metres
     done, started, passed = defaultdict(float), {}, {}
     for way, metres, _, activity, _, ride, *_ in sorted(first, key=lambda row: row[2:6]):
         key = pistes[way]
@@ -103,10 +114,11 @@ def piste_progress(rides, pistes=None, cutoff=None):
         done[key] += metres
         if key not in passed and done[key] > length[key] / 2:
             passed[key] = (activity, ride)
-    return {
+    progress = {
         key: PisteProgress(done[key] / length[key], activity, *passed.get(key, (None, None)), frozenset(ways[key]))
         for key, activity in started.items()
     }
+    return progress, {key: (done.get(key, 0.0), left.get(key, 0.0)) for key in ways}
 
 
 def _first_piste_rides(rides, pistes, bounds=None, cutoff=None):

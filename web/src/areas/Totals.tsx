@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 
 import type { Area, Totals as TotalsData } from "../api/areas";
 import { action, link } from "../app/ui";
 import { t, tn } from "../messages";
+import { type Period, searchOf, when } from "./period";
 
 /** What an area, a pass or all areas together count. */
 type Figures = Pick<Area, "lifts" | "pistes">;
@@ -14,6 +16,13 @@ export const total = ({ lifts, pistes }: Figures) => lifts.total + pistes.total;
 export const isVisited = (area: Figures & Pick<Area, "last_visit">) => area.last_visit !== null || ridden(area) > 0;
 /** Areas with nothing mapped come after those with nothing ridden. */
 export const share = (of: Figures) => (total(of) ? ridden(of) / total(of) : -1);
+
+/** Says that a row opens a page. */
+export const Chevron = () => (
+  <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m9 5 7 7-7 7" />
+  </svg>
+);
 
 /** In the room of a figure that isn't there yet: as large as `children`, which are neither seen nor read. */
 function Placeholder({ children }: { children: ReactNode }) {
@@ -27,11 +36,15 @@ function Placeholder({ children }: { children: ReactNode }) {
 /** The same for a bar. Without an outline: an empty bar would say that nothing is ridden. */
 const barRoom = <span className="mt-2 block h-2.5 rounded-full bg-border" />;
 
+const track = "mt-2 block h-2.5 overflow-hidden rounded-full border border-text-faint";
+const filled = (percent: number) =>
+  percent > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${percent}%` }} />;
+
 /** Filled is ridden, empty is left. The sentence above says the same. */
 export function Bar({ of }: { of: Figures }) {
   return (
-    <span aria-hidden="true" data-bar className="mt-2 block h-2.5 overflow-hidden rounded-full border border-text-faint">
-      {ridden(of) > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${share(of) * 100}%` }} />}
+    <span aria-hidden="true" data-bar className={track}>
+      {filled(ridden(of) && share(of) * 100)}
     </span>
   );
 }
@@ -60,13 +73,13 @@ function counted({ lifts, pistes }: Figures, key: "ridden" | "total") {
 function Headline({
   totals,
   pending,
-  thisSeason,
+  period,
   failed,
   retry,
 }: {
   totals: TotalsData;
   pending: boolean;
-  thisSeason: boolean;
+  period: Period;
   failed: boolean;
   retry: () => void;
 }) {
@@ -78,10 +91,10 @@ function Headline({
     </button>
   );
   // Room for the words of the season also in all time, so that both periods take the same lines
-  const season = thisSeason && !pending ? (
-    <span className="whitespace-nowrap"> {t("totals.season")}</span>
+  const season = period && !pending ? (
+    <span className="whitespace-nowrap"> {when(period)}</span>
   ) : (
-    <span data-room={t("totals.season")} className="whitespace-nowrap after:invisible after:content-[attr(data-room)] before:content-['_']" />
+    <span data-room={when("this")} className="whitespace-nowrap after:invisible after:content-[attr(data-room)] before:content-['_']" />
   );
   return (
     <div className="grid *:[grid-area:1/1]">
@@ -110,6 +123,46 @@ function Headline({
           {retryLink}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The foot of the totals: the share of the piste length, by length where the count goes by whole pistes (a stored answer
+ * can be older than the figure), and the way to "Most ridden". On a phone both share one line without a second bar, so
+ * that the list stays in view; `unseen` while the failure to load the figures is said instead.
+ */
+function Foot({ totals, pending, unseen, period }: { totals: TotalsData; pending: boolean; unseen: boolean; period: Period }) {
+  const percent = totals.pistes.share;
+  const label = t("most.entry");
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-3 max-sm:pt-1 sm:block">
+      {percent != null && (
+        <div className={unseen ? "invisible" : undefined}>
+          <p className="text-sm font-semibold tabular-nums sm:pt-3">
+            {pending ? <Placeholder>{t("areas.length", { share: percent })}</Placeholder> : t("areas.length", { share: percent })}
+          </p>
+          <div className="max-sm:hidden">
+            {pending ? (
+              barRoom
+            ) : (
+              <span aria-hidden="true" data-length className={track}>
+                {filled(percent)}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {/* On a phone as large a target as any, in the room of one line */}
+      <Link
+        to={`/areas/most-ridden${searchOf(period)}`}
+        aria-label={label}
+        className="flex items-center justify-between gap-1 font-semibold focus-visible:outline-2 focus-visible:outline-link max-sm:-my-3 max-sm:ml-auto max-sm:py-3 max-sm:text-sm sm:-mx-4 sm:-mb-3 sm:mt-3 sm:min-h-12 sm:gap-3 sm:rounded-b-xl sm:border-t sm:border-border sm:px-4 sm:py-2 sm:focus-visible:-outline-offset-2"
+      >
+        <span className="sm:hidden">{t("most.entryShort")}</span>
+        <span className="max-sm:hidden">{label}</span>
+        <Chevron />
+      </Link>
     </div>
   );
 }
@@ -177,7 +230,7 @@ export function Totals({
   pending,
   passes,
   chosen,
-  thisSeason,
+  period,
   failed,
   fetching,
   retry,
@@ -187,7 +240,7 @@ export function Totals({
   pending: boolean;
   passes: Pass[];
   chosen: string | null;
-  thisSeason: boolean;
+  period: Period;
   failed: boolean;
   fetching: boolean;
   retry: () => void;
@@ -212,8 +265,9 @@ export function Totals({
   return (
     <>
       {total(totals) > 0 && (
-        <section data-totals aria-busy={busy || undefined} className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-3">
-          <Headline totals={totals} pending={pending} thisSeason={thisSeason} failed={failed} retry={retry} />
+        <section data-totals aria-busy={busy || undefined} className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-3 max-sm:mt-3 max-sm:py-2">
+          <Headline totals={totals} pending={pending} period={period} failed={failed} retry={retry} />
+          <Foot totals={totals} pending={pending} unseen={pending && failed} period={period} />
         </section>
       )}
       {passes.length > 0 && (

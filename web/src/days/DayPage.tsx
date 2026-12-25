@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { type Day, dayQuery } from "../api/days";
+import { tripName } from "../api/trips";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatTime } from "../format";
@@ -141,6 +142,14 @@ function DayView({ id }: { id: number }) {
           </section>
         )}
         <footer className="mt-8 border-t border-border pt-4 text-sm text-text-muted">
+          {/* A single day is listed as a trip only once it has a name */}
+          {day.trip && (day.trip.days > 1 || day.trip.name !== null) && (
+            <p>
+              <Link className={`${link} text-base`} to={`/trips/${day.trip.id}`}>
+                {t("day.trip", { name: tripName(day.trip) })}
+              </Link>
+            </p>
+          )}
           {day.season_pass_id !== null && (
             <p>
               <Link className={`${link} text-base`} to={`/passes/${day.season_pass_id}`}>

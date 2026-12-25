@@ -31,7 +31,8 @@ class RecomputeActivitySegmentsTaskTests(TestCase):
         self.addCleanup(patcher.stop)
 
     def test_chunks_of_50_and_requeue_with_countdown(self):
-        ids = list(range(1000, 1120))
+        # negative ids never exist (database ids are positive), whatever the id sequence is
+        ids = list(range(-1, -121, -1))
         recompute_activity_segments_task(ids)
         # none of the made-up ids exist, so nothing is recomputed, but the remainder is re-queued
         self.requeue.assert_called_once_with(args=(ids[50:],), countdown=30)
@@ -54,7 +55,7 @@ class RecomputeActivitySegmentsTaskTests(TestCase):
 
     def test_failure_does_not_stop_chunk_or_requeue(self):
         self.calc.side_effect = [RuntimeError("bad"), None, None]
-        recompute_activity_segments_task(self.ids + list(range(2000, 2060)))
+        recompute_activity_segments_task(self.ids + list(range(-1, -61, -1)))
         self.assertEqual(self.calc.call_count, 3)
         self.requeue.assert_called_once()
 
@@ -96,8 +97,9 @@ class RecomputeActivitySegmentsTaskTests(TestCase):
         self.assertIn(f"dropped {len(self.ids)}", logs.output[0])
 
     def test_clean_run_requeues_without_failure_counter(self):
-        recompute_activity_segments_task(list(range(1000, 1120)), _failures=3)
-        self.requeue.assert_called_once_with(args=(list(range(1050, 1120)),), countdown=30)
+        ids = list(range(-1, -121, -1))
+        recompute_activity_segments_task(ids, _failures=3)
+        self.requeue.assert_called_once_with(args=(ids[50:],), countdown=30)
 
 
 class RecomputeLeavesRidesUntouchedTests(TestCase):

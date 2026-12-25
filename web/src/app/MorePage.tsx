@@ -62,11 +62,10 @@ export function MorePage() {
             {t("more.import")}
           </Link>
         </li>
-        {/* A page of the server: the client has no screen for trips */}
         <li className="border-t border-border">
-          <a className={`${row} flex-wrap justify-between gap-x-4`} href="/trips/">
-            {t("more.trips")} <span className="text-sm font-normal text-text-muted">{t("more.oldLook")}</span>
-          </a>
+          <Link className={row} to="/trips">
+            {t("more.trips")}
+          </Link>
         </li>
       </ul>
       <ul className="mt-6 rounded-xl border border-border bg-bg-card">
