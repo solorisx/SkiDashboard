@@ -14,6 +14,32 @@ export const recapArea = (id: number, name: string, days: number, change: Partia
   ...change,
 });
 
+/** Made-up ski days: per month its dates, those with something new marked "*" */
+const MONTHS = [
+  ["2025-11", "22* 23 29 30"],
+  ["2025-12", "6* 7 13* 20* 27* 28* 29* 30* 31"],
+  ["2026-01", "1 2* 10 11 17* 24* 25 31"],
+  ["2026-02", "1 7 8 14* 15* 16* 17* 19* 20* 21* 28"],
+  ["2026-03", "1 7* 8 14* 15 21* 28 29"],
+  ["2026-04", "3* 4 5 11 12"],
+] as const;
+/** The days the best days lead to */
+const RECORDS: Record<string, number> = { "2026-02-14": 41, "2026-02-15": 42, "2026-02-17": 43 };
+
+/** The 45 days of `recap`: 22 lifts and pistes new on 14 February, 83 on the other marked days */
+export const skiDates: NonNullable<Recap["dates"]> = MONTHS.flatMap(([month, days]) =>
+  days.split(" ").map((day) => ({ date: `${month}-${day.replace("*", "").padStart(2, "0")}`, fresh: day.endsWith("*") })),
+).map(({ date, fresh }, i, all) => {
+  const others = all.filter((day) => day.fresh && day.date !== "2026-02-14");
+  const at = others.findIndex((day) => day.date === date);
+  return {
+    date,
+    day_id: RECORDS[date] ?? 100 + i,
+    area: date === "2026-02-17" ? null : "Fictive Peak",
+    new: !fresh ? 0 : date === "2026-02-14" ? 22 : at < 20 ? 4 : 3,
+  };
+});
+
 /** A made-up season that is over */
 export const recap: Recap = {
   season: "2025-2026",
@@ -39,6 +65,7 @@ export const recap: Recap = {
     { kind: "new", value: 22, date: "2026-02-14", day_id: 41, area: "Fictive Peak" },
     { kind: "descent", value: 8260, date: "2026-02-17", day_id: 43, area: null },
   ],
+  dates: skiDates,
 };
 
 /** Days of the months from November, of the season starting in `year`; 0 leaves a month out */
@@ -53,6 +80,7 @@ const allArea = (id: number, name: string, days: number, page = true) => recapAr
 /** Made-up seasons together */
 export const allSeasons: Recap = {
   season: null,
+  dates: null,
   first: "2019-12-21",
   last: "2026-12-20",
   days: 187,
@@ -98,4 +126,5 @@ export const noRecap = (season: string): Recap => ({
   lift_rides: 0,
   descent: 0,
   distance: 0,
+  dates: [],
 });

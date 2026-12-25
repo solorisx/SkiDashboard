@@ -1,4 +1,4 @@
-"""One season or all of them: what was new, in which areas, the best days and the metres."""
+"""One season or all of them: what was new, in which areas, on which dates, the best days and the metres."""
 
 import datetime
 from typing import Literal
@@ -37,6 +37,13 @@ class BestDay(Schema):
     area: str | None  # its area
 
 
+class RecapDate(Schema):
+    date: datetime.date
+    day_id: int  # the recording of the date with the most lift rides
+    area: str | None  # its area
+    new: int  # lifts and pistes first ridden on the date
+
+
 class RecapMonth(Schema):
     month: datetime.date  # its first day
     days: int
@@ -61,6 +68,7 @@ class RecapOut(Schema):
     distance: Metres
     best: list[BestDay] = []  # optional for stored answers, as is ``seasons``
     seasons: list[RecapSeason] | None = None  # only for all time, newest first
+    dates: list[RecapDate] | None = None  # only for a season: its ski days, oldest first
 
 
 def _day_pistes(scope, activity_ids):
@@ -110,6 +118,24 @@ def _best(activities, figures):
                 best = {"kind": kind, "value": value, "date": date, "day_id": recording.pk, "area": area or None}
         if best:
             found.append(best)
+    return found
+
+
+def _dates(activities, lift_rides, new):
+    """[{date, day_id, area, new}] of the ski days, oldest first.
+
+    A tap leads to the recording with the most lift rides, of those alike to the earliest.
+    """
+    dates = {}
+    for activity in sorted(activities, key=lambda activity: (activity.start_time, activity.pk)):
+        dates.setdefault(local_date(activity), []).append(activity)
+    found = []
+    for date, recordings in sorted(dates.items()):
+        main = max(recordings, key=lambda activity: lift_rides.get(activity.pk, 0))  # the first of those alike
+        counts = [new[activity.pk] for activity in recordings if activity.pk in new]
+        area = main.ski_area.name if main.ski_area_id else None
+        total = sum(count["lifts"] + count["pistes"] for count in counts)
+        found.append({"date": date, "day_id": main.pk, "area": area or None, "new": total})
     return found
 
 
@@ -218,6 +244,7 @@ def recap(scope, user, label):
             },
         ),
         "seasons": seasons,
+        "dates": _dates(activities, lift_rides, new) if bounds else None,
     }
 
 
@@ -227,7 +254,8 @@ def get_recap(request, season: str = ""):
 
     ``new``: lifts and pistes ridden for the first time ever, as on the days; ``first_time``: no earlier day there.
     ``best``: by ski day, the most lift rides, different pistes, new lifts and pistes, and metres down. ``seasons``:
-    days per month of each season. 404 for a malformed season, 403 ``plan_limit`` for one outside the plan, and for
+    days per month of each season. ``dates``: a
+    season's ski days with what was new on each. 404 for a malformed season, 403 ``plan_limit`` for one outside the plan, and for
     all time in a limited plan.
     """
     _period(request, season)

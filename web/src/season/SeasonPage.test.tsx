@@ -89,7 +89,7 @@ test.each([
   show("/season", answering({ days, areas, best: [] }));
   expect(await screen.findByText(sentence)).toBeDefined();
   // No area, no section for them
-  expect(screen.queryByRole("heading", { level: 2 }) === null).toBe(!areas.length);
+  expect(screen.queryByRole("heading", { name: "Areas" }) === null).toBe(!areas.length);
 });
 
 test("without anything new there is no line for it, and a figure of 0 is left out", async () => {
@@ -258,4 +258,63 @@ test("all time outside the plan says so", async () => {
   show("/season?season=all", () => Response.json({ error: { code: "plan_limit", message: "", fields: [] } }, { status: 403 }));
   expect(await screen.findByText(t("area.planLimit"))).toBeDefined();
   expect(screen.queryByRole("button", { name: t("app.retry") })).toBeNull();
+});
+
+const months = () => [...document.querySelectorAll('section[aria-labelledby="recap-dates"] ul')];
+const marks = () => [...document.querySelectorAll<HTMLAnchorElement>('section[aria-labelledby="recap-dates"] a')];
+const on = (date: string, day_id: number, fresh = 0, area: string | null = "Musterberg") => ({ date, day_id, area, new: fresh });
+
+test("the calendar: a list per month with a ski day, as many marks as days, what is new in all adding up", async () => {
+  show("/season?season=2025-2026");
+  expect(await screen.findByRole("heading", { name: "Ski days" })).toBeDefined();
+  expect(months().map((list) => [list.getAttribute("aria-label"), list.children.length])).toEqual([
+    ["November 2025", 4],
+    ["December 2025", 9],
+    ["January 2026", 8],
+    ["February 2026", 11],
+    ["March 2026", 8],
+    ["April 2026", 5],
+  ]);
+  expect(marks()).toHaveLength(recap.days);
+  const counted = marks().map((mark) => Number(/(\d+) new$/.exec(mark.getAttribute("aria-label")!)?.[1] ?? 0));
+  expect(counted.reduce((sum, count) => sum + count)).toBe(recap.new!.lifts + recap.new!.pistes);
+  // Between what was new and the best days
+  expect(main()!.indexOf("Something new")).toBeLessThan(main()!.indexOf("Best days"));
+});
+
+test("a mark: its number, its full name, its day, and yellow only with something new", async () => {
+  const dates = [on("2026-02-01", 7), on("2026-02-14", 8, 22), on("2026-02-15", 9, 1, null), on("2026-02-28", 10, 0, null)];
+  show("/season", answering({ days: 4, dates }));
+  await screen.findByRole("link", { name: "14 February 2026, Musterberg, 22 new" });
+  expect(marks().map((mark) => [mark.textContent, mark.getAttribute("aria-label"), mark.getAttribute("href")])).toEqual([
+    ["1", "1 February 2026, Musterberg", "/days/7"],
+    ["14", "14 February 2026, Musterberg, 22 new", "/days/8"],
+    ["15", "15 February 2026, 1 new", "/days/9"],
+    ["28", "28 February 2026", "/days/10"],
+  ]);
+  expect(marks().map((mark) => mark.className.includes("bg-new"))).toEqual([false, true, true, false]);
+});
+
+test("a season across the new year and one that starts and ends in the same month keeps the order of dates", async () => {
+  const dates = [on("2025-09-30", 1), on("2025-12-31", 2), on("2026-01-01", 3), on("2026-09-01", 4)];
+  show("/season", answering({ days: 4, dates }));
+  await screen.findByRole("heading", { name: "Ski days" });
+  expect(months().map((list) => list.getAttribute("aria-label"))).toEqual(["September 2025", "December 2025", "January 2026", "September 2026"]);
+  expect([...document.querySelectorAll('section[aria-labelledby="recap-dates"] [data-month]')].map((month) => month.textContent)).toEqual(["Sep", "Dec", "Jan", "Sep"]);
+  expect(marks().map((mark) => mark.textContent)).toEqual(["30", "31", "1", "1"]);
+});
+
+test.each([1, 3, 45, 120])("%i ski days are %i marks, a month of 31 days among them", async (count) => {
+  const dates = Array.from({ length: count }, (_, i) => on(new Date(Date.UTC(2025, 11, 1 + i)).toISOString().slice(0, 10), i + 1));
+  show("/season", answering({ days: count, dates }));
+  await screen.findByRole("heading", { name: "Ski days" });
+  expect(marks()).toHaveLength(count);
+  expect(months()[0]!.children).toHaveLength(Math.min(count, 31));
+});
+
+test.each([[[]], [null], [undefined]])("without dates, also in an answer stored before, there is no calendar: %#", async (dates) => {
+  show("/season", answering({ dates } as Partial<Recap>));
+  await screen.findByText("Fictive Peak");
+  expect(screen.queryByRole("heading", { name: "Ski days" })).toBeNull();
+  expect(screen.queryByText("Something new")).toBeNull();
 });
