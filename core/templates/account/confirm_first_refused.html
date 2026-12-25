@@ -1,5 +1,5 @@
 {% extends "base/account.html" %}
-{% load i18n %}
+{% load i18n account_back %}
 
 {% block title %}{% trans "Confirm your email address first" %} - Slopelog{% endblock %}
 {% block heading %}{% trans "Confirm your email address first" %}{% endblock %}
@@ -7,7 +7,8 @@
 {% block card %}
   <p>{% trans "Nothing was changed. Before you change how you sign in, open the link in the confirmation email we sent you." %}</p>
   <a class="button" href="{% url 'account_email' %}">{% trans "Your email addresses" %}</a>
-  <a class="more" href="/">{% trans "Back to Slopelog" %}</a>
+  {% cancel_path as came_from %}
+  <a class="more" href="{{ came_from }}">{% trans "Back to Slopelog" %}</a>
 {% endblock %}
 
 {% block below %}
