@@ -253,7 +253,10 @@ test("nothing is kept that isn't known here", () => {
       "return !!(await caches.match(entry.href, { ignoreVary: true }));",
       "const hit = await caches.match(url, { cacheName: name });",
       "if (name !== cacheOf(user) && !(await canStart(user, name))) await caches.delete(name);",
-      "if (!starts && !(await (await caches.open(name)).matchAll()).some(isReadable)) await caches.delete(name);",
+      "const readable = (await (await caches.open(name)).matchAll()).filter(isReadable);",
+      "if (newest) await caches.delete(newest.name);",
+      "} else await caches.delete(name);",
+      "if (served && newest) await caches.delete(newest.name);",
       "let hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
     ],
     // The cache `slopelog-share` (SHARED of wipe.ts): deleted by wipe(), and file by file here

@@ -23,9 +23,10 @@ const OF_A_SEASON = /[?&]season=/;
 
 /**
  * The shape of the answers (api/schema/v1.json): a build may read what another one stored in the same shape. A test
- * fails when the schema changes, and says what to put here.
+ * fails when the schemas change, and says what to put here. It sees the schemas only: change this by hand when an address
+ * gets another of them, or a field another meaning with the same type.
  */
-export const SHAPE = "af470786a579";
+export const SHAPE = "48c77d6ddbd2";
 
 /** The same for everyone: these answers name no user. */
 const SHARED = /\/(map-config|areas\/\d+\/map)$/;
@@ -226,6 +227,29 @@ export async function dropOlder() {
   }
 }
 
+/**
+ * Of other builds' answers: those of a build that can still start without a signal stay. If this build can read none of
+ * them, the newest that it can read stays too, until it has its own (`dropOlder`): without that round, as with data
+ * saving on, there would be one more after every update. None stays longer than any stored answer.
+ */
+async function thin(user: string) {
+  let served = false;
+  let newest: { name: string; at: number } | undefined;
+  for (const name of await buildsOf(user)) {
+    if (name === cacheOf(user)) continue;
+    const starts = await canStart(user, name);
+    await change(user, shrink, name);
+    const readable = (await (await caches.open(name)).matchAll()).filter(isReadable);
+    const at = Math.max(0, ...readable.map(timeOf));
+    if (starts) served ||= at > 0;
+    else if (at > (newest?.at ?? 0)) {
+      if (newest) await caches.delete(newest.name);
+      newest = { name, at };
+    } else await caches.delete(name);
+  }
+  if (served && newest) await caches.delete(newest.name);
+}
+
 /** At the start of the app, which loads this file. */
 export async function sweep() {
   try {
@@ -235,14 +259,7 @@ export async function sweep() {
     if (!user) return;
     // Makes this build's, if there is none yet
     await change(user, shrink);
-    for (const name of await buildsOf(user)) {
-      if (name === cacheOf(user)) continue;
-      // Kept while that build can still start without a signal, or this one can read them (`dropOlder`), and no
-      // longer than any stored answer
-      const starts = await canStart(user, name);
-      await change(user, shrink, name);
-      if (!starts && !(await (await caches.open(name)).matchAll()).some(isReadable)) await caches.delete(name);
-    }
+    await thin(user);
   } catch {
     // Nothing can be read then either
   }
