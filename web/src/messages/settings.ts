@@ -40,7 +40,6 @@ export const { t, tn } = translator({
   "deleted.older.one": "{count} older one isn't shown.",
   "deleted.older.other": "{count} older ones aren't shown.",
   "deleted.none": "No deleted days.",
-  "deleted.back": "Back to settings",
   "settings.account": "Account",
   "settings.email": "Email address",
   "settings.password": "Password",

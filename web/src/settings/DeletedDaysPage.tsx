@@ -84,9 +84,6 @@ export function DeletedDaysPage() {
       <Heading title={t("deleted.title")} className="text-2xl font-bold">
         {t("deleted.title")}
       </Heading>
-      <Link className={link} to="/settings">
-        {t("deleted.back")}
-      </Link>
       {days.data && timeZone ? (
         days.data.total === 0 ? (
           <p className="pt-3">{t("deleted.none")}</p>

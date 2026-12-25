@@ -1,6 +1,46 @@
 /** The link one level up, to the parent of a page. */
 import type { MouseEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
+
+import { t } from "../messages";
+
+export type Parent = {
+  to: string;
+  label: string;
+  /** The page knows that the entry before is the parent, also after a reload. */
+  behind?: boolean | undefined;
+  /** Where it isn't: the parent takes this page's place, as with "Cancel". */
+  replace?: boolean;
+};
+
+/**
+ * The parent of each page below the five places, where `Page` shows the link by itself (the pages of a day draw their
+ * own). `$1` is the first group of the path. A page that knows better passes `up` to `Page`.
+ */
+const PARENTS: [RegExp, string, string][] = [
+  [/^\/season$/, "/", t("days.title")],
+  [/^\/areas\/(most-ridden|badges|\d{1,15})$/, "/areas", t("areas.title")],
+  [/^(\/areas\/\d{1,15})\/(lifts|pistes)\/\d{1,15}$/, "$1", t("area.title")],
+  [/^\/passes\/(new|without|compare|next|\d{1,15})$/, "/passes", t("passes.title")],
+  [/^(\/passes\/\d{1,15})\/edit$/, "$1", t("pass.yours")],
+  [/^\/trips\/\d{1,15}$/, "/trips", t("trips.title")],
+  [/^\/(trips|import|settings|feedback)$/, "/more", t("nav.more")],
+  [/^\/settings\/[^/]+$/, "/settings", t("more.settings")],
+];
+
+export function parentOf(pathname: string): Parent | undefined {
+  const path = bare(pathname);
+  const found = PARENTS.find(([at]) => at.test(path));
+  if (!found) return undefined;
+  const [at, to, label] = found;
+  return { to: to === "$1" ? path.replace(at, to) : to, label };
+}
+
+/** The link of the address that is shown, where it has a parent. */
+export function PageUp() {
+  const parent = parentOf(useLocation().pathname);
+  return parent ? <Up {...parent} /> : null;
+}
 
 /** The path of every history entry this page has shown, by React Router's index. Empty after a reload. */
 const paths: (string | undefined)[] = [];
@@ -28,19 +68,19 @@ const onMap =
  * A plain tap goes back where the entry before is the parent, so that place, filters and season stay. Else it opens
  * `to`. `map`: on a page with a map at the top, whose `main` is `relative`.
  */
-export function Up({ to, label, map = false }: { to: string; label: string; map?: boolean }) {
+export function Up({ to, label, behind = false, replace = false, map = false }: Parent & { map?: boolean }) {
   const navigate = useNavigate();
   const click = (event: MouseEvent) => {
     // A modified click is the browser's: a new tab or window
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const at = index();
-    if (at === undefined || paths[at - 1] !== bare(to)) return;
+    if (at === undefined || !(behind || paths[at - 1] === bare(to))) return;
     event.preventDefault();
     if (!going) void navigate(-1);
     going = true;
   };
   return (
-    <Link to={to} onClick={click} className={`${base} ${map ? onMap : "-ml-2"}`}>
+    <Link to={to} replace={replace} onClick={click} className={`${base} ${map ? onMap : "-ml-2"}`}>
       <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">
         <path d="m15 5-7 7 7 7" />
       </svg>
