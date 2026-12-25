@@ -1,5 +1,6 @@
 """Badges for an area's lifts, pistes and colours, on invented areas."""
 
+import itertools
 import threading
 import time
 from datetime import date, timedelta
@@ -861,6 +862,40 @@ class Networks(NetworkTestCase):
         topology.bump()
         reassign_all_badges(self.user)
         self.assertEqual(self.network_held(), before)
+
+    def cross(self, area, day):
+        """Lay the day's line through the area, without a ride there."""
+        x0, y0, x1, _ = area.geom.extent
+        line = LineString((x0 - 0.01, y0 + 0.05), (x1 + 0.01, y0 + 0.05), srid=4326)
+        Activity.objects.filter(pk=day.pk).update(geom=line)
+
+    def test_a_reassignment_keeps_them_when_a_member_counts_only_later(self):
+        """Every area visited and half ridden: no day was corrected, so neither goes."""
+        for visit, change in itertools.product(("crossed", "under half"), ("covered", "end cleared")):
+            with self.subTest(visit=visit, change=change):
+                Activity.objects.filter(user=self.user).delete()
+                SkiAreaNetworkMember.objects.exclude(member__in=self.areas).delete()
+                fourth = make_covered_area("D")
+                lifts = self.lifts(3, fourth)
+                join(self.network, fourth, valid_to=date(2025, 1, 1) if change == "end cleared" else None)
+                if change == "covered":
+                    SkiArea.objects.filter(pk=fourth.pk).update(name="")
+                    topology.bump()
+                if visit == "under half":
+                    self.day(at(2025, 12, 1), lifts[:1], fourth)
+                self.visit_all()
+                other = self.visit(0, at(2026, 1, 9))
+                if visit == "crossed":
+                    self.cross(fourth, other)
+                self.judge_all()
+                before = self.network_held()
+                self.assertEqual(set(before), {"VISITED", "HALF"})
+
+                SkiArea.objects.filter(pk=fourth.pk).update(name="D")
+                SkiAreaNetworkMember.objects.filter(member=fourth).update(valid_to=None)
+                topology.bump()
+                reassign_all_badges(self.user)
+                self.assertEqual(self.network_held(), before)
 
     def test_an_end_date_cleared_after_the_award_takes_nothing_away(self):
         fourth = self.award_with_an_area_outside(valid_to=date(2025, 1, 1))

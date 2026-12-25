@@ -5,6 +5,7 @@ import tempfile
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from importlib import import_module
+from types import SimpleNamespace
 from unittest import mock
 
 from billiard.exceptions import SoftTimeLimitExceeded
@@ -309,6 +310,51 @@ class RefusedTests(TestCase):
         with self.assertLogs("osm.osm_parser", "WARNING"):
             import_file(ways(without=PISTES), refused=refused)
         refused.assert_called_once_with()
+
+
+class CameBackTests(HistoryTestCase):
+    def test_no_lift_that_was_gone_no_search(self):
+        with mock.patch.object(history, "_lifts_where") as search:
+            import_file(ways(without=(103,)))
+
+        search.assert_not_called()
+
+    def test_took_place(self):
+        day = datetime(2026, 1, 1, tzinfo=dt_timezone.utc)
+
+        def week(number):
+            return None if number is None else day + number * timedelta(weeks=1)
+
+        def lift(way, created, seen=None, kind="chair_lift"):
+            return SimpleNamespace(
+                aerialway=kind, way_created_on=week(way), created_on=week(created), verified_on=week(seen)
+            )
+
+        seconds = 0.00001  # of a week, as between the rows of one import
+        stayed = lift(1, 1, seen=3)
+        back = lift(1, 5, seen=7)
+        cases = {
+            "newer than the last sight": (lift(4, 4), stayed, True),
+            "came back while it was there": (lift(0, 2), stayed, True),
+            "came back before it was drawn": (lift(0, 0.5), stayed, False),
+            "its way is newer than the gone one": (lift(1.5, 2), stayed, False),
+            "came back, first drawn after the last sight": (lift(4, 6), stayed, True),
+            "came back after the last sight, drawn before it": (lift(1, 6), stayed, False),
+            "a twin of the first import that came back": (lift(1 - seconds, 2), stayed, False),
+            "stored with its way": (lift(2, 2), stayed, False),
+            "without a way": (lift(None, 2), stayed, False),
+            "there when the gone one came back": (lift(2, 2), back, True),
+            "of another type, there when it came back": (lift(2, 2, kind="t-bar"), back, False),
+            "a twin, there when the gone one came back": (lift(1 + seconds, 3), back, False),
+            "there when a lift came back that had not": (lift(2, 2), stayed, False),
+            "came back while one of another type was there": (lift(0, 2, kind="t-bar"), stayed, False),
+            "came back in the import that first held the other one": (lift(0, 1 + seconds), stayed, False),
+            "stored in the import that brought the gone one back": (lift(5 - seconds, 5 - seconds), back, False),
+            "drawn after the gone one came back": (lift(6, 6), back, False),
+        }
+        for name, (row, gone_one, expected) in cases.items():
+            with self.subTest(name):
+                self.assertIs(history.took_place(row, gone_one), expected)
 
 
 class ExcludedTypeTests(HistoryTestCase):
