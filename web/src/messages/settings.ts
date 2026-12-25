@@ -28,7 +28,7 @@ export const { t, tn } = translator({
   "deleted.restore": "Restore",
   "deleted.restoreNamed": "Restore, deleted on {date}",
   "deleted.restoring": "Restoring…",
-  "deleted.importing": "Being imported. It appears in your days in a few minutes. If it is no longer on Strava, import the file.",
+  "deleted.importing": "Being imported. It appears in your days in a few minutes. If it comes back to this list, try again. If it is no longer on Strava, import the file.",
   "deleted.unblocked": "Free again. Import the file once more.",
   "deleted.import": "Import",
   "deleted.running": "An import is running. Try again in a minute.",
