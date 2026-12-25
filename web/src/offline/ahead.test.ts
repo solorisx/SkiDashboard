@@ -11,6 +11,7 @@ import {
   seasonRiddenQuery,
   seasonTotalsQuery,
 } from "../api/areas";
+import { badgesQuery } from "../api/badges";
 import { api } from "../api/client";
 import { dayMapQuery, dayQuery, daysQuery, mapConfigQuery, seasonQuery } from "../api/days";
 import { createQueryClient } from "../app/queryClient";
@@ -113,7 +114,7 @@ afterEach(() => {
 });
 
 const area = (id: number) => [`/api/v1/areas/${id}/map`, `/api/v1/areas/${id}/ridden`, `/api/v1/areas/${id}/ridden?season=${SEASON}`];
-const LISTS = ["map-config", "days?page=1&page_size=50", "season", "areas", `areas?season=${SEASON}`, "areas/totals", `areas/totals?season=${SEASON}`, "areas/most-ridden", `areas/most-ridden?season=${SEASON}`].map(
+const LISTS = ["map-config", "days?page=1&page_size=50", "season", "areas", `areas?season=${SEASON}`, "areas/totals", `areas/totals?season=${SEASON}`, "areas/most-ridden", `areas/most-ridden?season=${SEASON}`, "badges"].map(
   (path) => `/api/v1/${path}`,
 );
 const openArea = (id: number) => api.GET("/api/v1/areas/{area_id}/map", { params: { path: { area_id: id } } });
@@ -141,7 +142,7 @@ test("the addresses are those of the screens", async () => {
   const client = createQueryClient();
   await client.fetchInfiniteQuery(daysQuery);
   const all = [mapConfigQuery, seasonQuery, allAreasQuery, seasonAreasQuery(SEASON), allTotalsQuery, seasonTotalsQuery(SEASON), dayQuery(100)];
-  all.push(allMostRiddenQuery as never, seasonMostRiddenQuery(SEASON) as never);
+  all.push(allMostRiddenQuery as never, seasonMostRiddenQuery(SEASON) as never, badgesQuery as never);
   all.push(dayMapQuery(100) as never, areaMapQuery(7) as never, allRiddenQuery(7) as never, seasonRiddenQuery(7, SEASON) as never);
   for (const query of all) await client.fetchQuery(query as typeof seasonQuery);
   expect(asked.toSorted()).toEqual(ahead);
@@ -269,7 +270,7 @@ test("a plan without all time: this season only, and the refusal is asked for on
   localStorage.setItem("slopelog-areas", "[7]");
   answer = (path) => (/areas(\/totals|\/7\/ridden)?$/.test(path) ? refusal(403, "plan_limit") : byDefault(path));
   await startApp();
-  const all = new Set(["/api/v1/areas/totals", "/api/v1/areas/7/ridden"]);
+  const all = new Set(["/api/v1/areas/totals", "/api/v1/areas/7/ridden", "/api/v1/badges"]);
   expect(asked.filter((path) => all.has(path))).toEqual([]);
   expect(asked.slice(-2)).toEqual(["/api/v1/areas/7/map", `/api/v1/areas/7/ridden?season=${SEASON}`]);
 });

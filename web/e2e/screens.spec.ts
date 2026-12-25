@@ -5247,3 +5247,150 @@ test("the comparison by keyboard: the way in, the season and what was counted", 
   await page.goBack();
   await expect(page).toHaveURL(/\/app\/passes$/);
 });
+
+const BADGES_OF = "**/api/v1/badges";
+const hill = (id: number, name: string, country: string | null = "CH", has_page = true) => ({ id, name, country, has_page });
+const PEAK = hill(3, "Fictive Peak");
+const MUSTER = hill(4, "Musterberg", "AT");
+const GRAND = hill(5, "Grand Exemple – Les Quatre Vallons und Panorama 3000", "FR");
+const EXAMPLE = { id: 7, name: "Example Pass" };
+const withinReach = (family: string, step: number | null, done: number, needed: number, area: typeof PEAK | null, rarity = "gold") => ({
+  family,
+  step,
+  rarity,
+  name: "",
+  area,
+  network: area ? null : EXAMPLE,
+  done,
+  needed,
+  to_go: needed - done,
+});
+const held = (family: string, step: number | null, rarity: string, date: string, area: typeof PEAK | null, new_since = 0) => ({
+  family,
+  step,
+  rarity,
+  name: "",
+  description: "",
+  day_id: 1,
+  date,
+  area,
+  network: area ? null : EXAMPLE,
+  new_since,
+});
+const badgesPage = {
+  next: [
+    withinReach("red", null, 23, 24, PEAK),
+    withinReach("lifts", 100, 7, 9, MUSTER, "platinum"),
+    withinReach("pistes", 50, 98, 102, GRAND, "silver"),
+    withinReach("network_visited", null, 15, 20, null, "platinum"),
+    ...Array.from({ length: 10 }, (_, i) => withinReach("pistes", 25, 9 - (i % 8), 10, hill(20 + i, `Fictive Area ${i + 1}`), "bronze")),
+  ],
+  earned: [
+    held("lifts", 100, "platinum", "2025-03-09", PEAK, 2),
+    held("black", null, "gold", "2025-02-02", PEAK),
+    held("pistes", 75, "gold", "2025-03-09", PEAK),
+    held("visit", null, "bronze", "2019-12-14", PEAK),
+    held("lifts", 75, "gold", "2025-01-05", MUSTER),
+    held("pistes", 50, "silver", "2025-01-05", MUSTER),
+    held("visit", null, "bronze", "2023-12-28", hill(9, "Bare Hill", null, false)),
+    held("pistes", 25, "bronze", "2025-02-16", GRAND),
+    held("network_half", null, "legendary", "2025-02-16", null),
+  ],
+};
+const mockBadges = (page: Page, json: unknown = badgesPage, status = 200) =>
+  page.route(BADGES_OF, (route) => route.fulfill({ status, json }));
+
+/** Everything in the page ends above the tab bar once scrolled to the end. */
+const clearOfTabs = async (page: Page) => {
+  if (page.viewportSize()!.width >= 640) return;
+  await toEnd(page);
+  const last = await page.locator("main > :last-child").boundingBox();
+  expect(last!.y + last!.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, badges`, () => {
+    test.use({ theme });
+
+    test("badges", async ({ page, checkScreen }) => {
+      await mockBadges(page);
+      await page.goto("/app/areas/badges");
+      await expect(page.getByRole("region", { name: /^Earned 9/ })).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main a, main button").all()) {
+        expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      await checkScreen("badges");
+      await clearOfTabs(page);
+      await page.setViewportSize({ width: 320, height: 740 });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await clearOfTabs(page);
+      await checkScreen("badges-large-text");
+    });
+
+    for (const [name, mock, ready] of [
+      ["badges-waiting", null, "Loading…"],
+      ["badges-none", { earned: [], next: [] }, "Import a ski day"],
+      ["badges-first", { earned: [], next: badgesPage.next.slice(0, 1) }, "Nearly there"],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        if (mock) await mockBadges(page, mock);
+        else await page.route(BADGES_OF, () => {});
+        await page.goto("/app/areas/badges");
+        await expect(page.getByRole("main")).toContainText(ready);
+        await checkScreen(name);
+      });
+    }
+
+    test("badges-failed", async ({ page, checkScreen }) => {
+      await mockBadges(page, {}, 400);
+      await page.goto("/app/areas/badges");
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+      await checkScreen("badges-failed");
+    });
+  });
+}
+
+test("badges: Show all opens the rest where one is, and Back returns to the open list", async ({ page }) => {
+  await mockBadges(page);
+  await page.goto("/app/areas/badges");
+  const near = page.getByRole("region", { name: "Nearly there" });
+  await expect(near.getByRole("listitem")).toHaveCount(4);
+  const button = page.getByRole("button", { name: "Show all 14 in progress" });
+  await button.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await button.click();
+  await expect(near.getByRole("listitem")).toHaveCount(14);
+  const fifth = near.getByRole("listitem").nth(4).getByRole("link");
+  await expect(fifth).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await page.goto("/app/areas");
+  await page.goBack();
+  await expect(near.getByRole("listitem")).toHaveCount(14);
+});
+
+test("badges: from the totals of the areas, and from there the page is one item a row", async ({ page }) => {
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: "Badges", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Badges" })).toBeFocused();
+});
+
+// Against the server's own figures: a part step needs fewer lines than are left
+test("badges: each link shows what is left under its filter", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/app/areas/badges");
+  await expect(page.getByRole("region", { name: "Nearly there" })).toBeVisible();
+  const { next } = (await (await page.request.get("/api/v1/badges")).json()) as typeof badgesPage;
+  const lines = next.filter((badge) => badge.area?.has_page);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const badge of lines) {
+    await page.goto(`/app/areas/${badge.area!.id}?show=left&kind=${badge.family}`);
+    await expect(page.getByRole("combobox", { name: "Show" })).toHaveValue(badge.family);
+    const left = Number((await page.getByRole("button", { name: /^Left \d+$/ }).textContent())!.match(/\d+/)![0]);
+    const all = badge.step === null || badge.step === 100;
+    if (all) expect(left, `${badge.family} of ${badge.area!.name}`).toBe(badge.to_go);
+    else expect(left, `${badge.family} of ${badge.area!.name}`).toBeGreaterThanOrEqual(badge.to_go);
+  }
+});

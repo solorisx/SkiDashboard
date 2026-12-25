@@ -39,7 +39,7 @@ export const navigation = {
 export const session = { ended: () => {}, left: () => {}, other: () => {} };
 
 /** What is stored for reading without a signal (offline/store.ts). Not a search, nor what is changed on its page. */
-const KEPT = /\/api\/v1\/(me|map-config|recap|seasons?|days(\/\d+(\/map)?)?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
+const KEPT = /\/api\/v1\/(me|map-config|recap|seasons?|days(\/\d+(\/map)?)?|trips(\/\d+)?|badges|areas(\/totals|\/most-ridden|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
 const isKept = ({ method, url }: Request) => method === "GET" && KEPT.test(url) && "caches" in window;
 const store = () => import("../offline/store");
 /** What is gone has to leave the stored answers. Without the file that keeps them nothing can pick it out: all go. */
