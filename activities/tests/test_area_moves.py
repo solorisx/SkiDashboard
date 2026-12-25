@@ -21,7 +21,7 @@ from api.tests.support import make_activity, make_lap
 from cost.models import SeasonPass, TicketPrice
 from osm import topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
-from osm.tests_same_areas import around, make_polygon, make_relation
+from osm.tests_same_areas import IMPORT, LONG_AGO, around, make_polygon, make_relation, seen
 
 FIRST = datetime(2026, 1, 15, 9, tzinfo=timezone.utc)
 
@@ -247,14 +247,19 @@ class AreaMoveTests(MovesMixin, TestCase):
         with CaptureQueriesContext(connection) as queries:
             self.move()
 
-        written = [q["sql"] for q in queries if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))]
-        self.assertEqual([sql for sql in written if "django_cache_table" not in sql], [])
+        self.assertEqual(self.written(queries), [])
 
-    def test_without_days_on_an_area_without_a_boundary_it_is_one_query(self):
+    def test_without_days_to_move_nothing_is_written(self):
         self.skied(0, area=self.new)
 
-        with self.assertNumQueries(1):
+        with CaptureQueriesContext(connection) as queries:
             self.move()
+
+        self.assertEqual(self.written(queries), [])
+
+    def written(self, queries):
+        written = [q["sql"] for q in queries if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))]
+        return [sql for sql in written if "django_cache_table" not in sql]
 
     def test_an_area_given_before_the_day_is_locked_stays(self):
         activity = self.skied(0)
@@ -292,6 +297,117 @@ class AreaMoveTests(MovesMixin, TestCase):
             self.move()
 
         self.assertEqual(self.area_of(activity), self.old.pk)
+
+
+class GoneOutlineDayTests(MovesMixin, TestCase):
+    """``self.gone`` is around all 20 lifts and ``self.new``, on the map, around 12 of them."""
+
+    def setUp(self):
+        super().setUp()
+        seen(self.new, IMPORT)
+        self.gone = seen(around(20, osm_id=300, name="Fictive Peak Former"), LONG_AGO)
+
+    move = AreaMoveTests.move
+    new_day_at = AreaMoveTests.new_day_at
+    written = AreaMoveTests.written
+
+    def far(self, osm_id, when, **fields):
+        """An outline away from all lifts."""
+        return seen(make_polygon(osm_id, 3000, 4000, **fields), when)
+
+    def test_a_new_day_takes_the_outline_on_the_map_also_with_the_higher_id(self):
+        gone, living = self.far(400, LONG_AGO), self.far(401, IMPORT)
+        self.assertLess(gone.pk, living.pk)
+
+        self.assertEqual(self.new_day_at(3500, 500), living.pk)
+
+    def test_a_new_day_in_a_gone_outline_takes_its_successor(self):
+        # Outside ``self.new``, inside the gone one
+        self.assertEqual(self.new_day_at(1800, 500), self.new.pk)
+
+    def test_a_new_day_in_a_gone_outline_without_a_successor_takes_it(self):
+        gone = self.far(400, LONG_AGO)
+        self.far(401, IMPORT, name="Elsewhere", north=-10)
+
+        self.assertEqual(self.new_day_at(3500, 500), gone.pk)
+
+    def test_two_outlines_on_the_map_the_lowest_id_for_a_new_and_a_moved_day(self):
+        second = seen(around(20, osm_id=301), IMPORT)
+        self.assertLess(self.new.pk, second.pk)
+        activity = self.skied(0, area=self.gone)
+
+        self.assertEqual(self.new_day_at(0, 0), self.new.pk)
+        self.move()
+
+        self.assertEqual(self.area_of(activity), self.new.pk)
+
+    def test_a_named_outline_before_an_unnamed_one_for_a_new_day(self):
+        unnamed = self.far(400, IMPORT, name=None)
+        named = self.far(401, IMPORT)
+        self.assertLess(unnamed.pk, named.pk)
+
+        self.assertEqual(self.new_day_at(3500, 500), named.pk)
+
+    def test_days_move_from_a_gone_outline_to_its_successor(self):
+        activity = self.skied(0, area=self.gone, cost=Money(50, "CHF"))
+        TicketPrice.objects.create(skiarea=self.new, price=60, valid_from=date(2025, 11, 1), valid_until=day(90))
+
+        self.move()
+
+        activity.refresh_from_db()
+        self.assertEqual((activity.ski_area_id, activity.cost), (self.new.pk, Money(60, "CHF")))
+
+    def test_days_stay_with_fewer_than_half_of_the_lifts(self):
+        SkiArea.objects.filter(pk=self.new.pk).delete()
+        seen(around(9, osm_id=301), IMPORT)
+        activity = self.skied(0, area=self.gone)
+
+        self.move()
+
+        self.assertEqual(self.area_of(activity), self.gone.pk)
+
+    def test_days_stay_for_a_pass_only_for_the_gone_outline(self):
+        self.season_pass(skiarea=self.gone)
+        activity = self.skied(0, area=self.gone)
+
+        self.move()
+
+        self.assertEqual(self.area_of(activity), self.gone.pk)
+
+    def test_a_second_run_writes_nothing_and_an_outline_that_comes_back_takes_no_day_back(self):
+        activity = self.skied(0, area=self.gone)
+        self.move()
+        with CaptureQueriesContext(connection) as queries:
+            self.move()
+        self.assertEqual(self.written(queries), [])
+
+        seen(self.gone, IMPORT)
+        self.move()
+
+        self.assertEqual(self.area_of(activity), self.new.pk)
+
+    def test_memberships_that_lack_the_outline_are_named(self):
+        network = SkiAreaNetwork.objects.create(name="Some")
+        for area in (self.old, self.gone):
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+
+        with self.assertLogs(area_moves.logger, "INFO") as log:
+            self.move()
+
+        named = [line for line in log.output if "memberships without" in line]
+        self.assertEqual(len(named), 1)
+        for area in (self.old, self.gone):
+            self.assertIn(f"{network.pk}: {area.pk}->{self.new.pk}", named[0])
+        self.assertNotIn("Some", named[0])
+        self.assertEqual(SkiAreaNetworkMember.objects.count(), 2)
+
+    def test_no_line_if_no_membership_lacks_it(self):
+        network = SkiAreaNetwork.objects.create(name="Some")
+        for area in (self.old, self.gone, self.new):
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+
+        with self.assertNoLogs(area_moves.logger, "INFO"):
+            self.move()
 
 
 class LockedDayTests(MovesMixin, TransactionTestCase):

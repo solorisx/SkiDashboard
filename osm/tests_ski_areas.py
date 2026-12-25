@@ -4,14 +4,18 @@ import os
 import tempfile
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
+from django.core.cache import cache
 from django.test import TestCase
 
+from activities.area_moves import move_days
 from activities.models import Activity
 from cost.models import TicketPrice
-from osm import osm_parser
+from osm import osm_parser, topology
+from osm.same_areas import gone_outline_q, outline_cutoff
 from osm.models import Piste, SkiArea, SkiAreaBoundary, SkiAreaNetwork, SkiAreaNetworkMember, Way, WayNode
 
 ALL = (True, True, True, True)
@@ -177,3 +181,122 @@ class ClosedWayAreaTests(TestCase):
         area = SkiArea.objects.get()
         self.assertEqual((area.pk, area.name, area.way.osm_id), (pk, "New name", 20))
         self.assertEqual(SkiAreaBoundary.objects.get().name, "New name")
+
+
+class OutlineDatingTests(TestCase):
+    """The outlines of a file are dated together after the areas pass."""
+
+    RING = [1, 2, 3, 4, 1]
+    LONG_AGO = datetime(2025, 1, 1, tzinfo=dt_timezone.utc)
+
+    def setUp(self):
+        cache.clear()
+        self.ways = {number: (self.RING, {**WINTER, "name": f"Place {number}"}) for number in range(20, 26)}
+        import_map(self.ways, scope=ALL)
+        self.age()
+
+    def age(self):
+        SkiArea.objects.update(verified_on=self.LONG_AGO, created_on=self.LONG_AGO)
+        topology.bump_map()
+
+    def dates(self):
+        return dict(SkiArea.objects.values_list("osm_id", "verified_on"))
+
+    def gone(self):
+        return sorted(SkiArea.objects.filter(gone_outline_q(outline_cutoff())).values_list("osm_id", flat=True))
+
+    def without(self, *numbers):
+        return {number: way for number, way in self.ways.items() if number not in numbers}
+
+    def test_all_outlines_of_the_file_get_one_date(self):
+        import_map(self.without(23), scope=ALL)
+
+        dates = self.dates()
+        self.assertEqual(len({dates[number] for number in self.without(23)}), 1)
+        self.assertGreater(dates[20], self.LONG_AGO)
+        self.assertEqual(dates[23], self.LONG_AGO)
+        self.assertEqual(self.gone(), [23])
+
+    def test_a_file_with_half_of_the_outlines_dates_nothing(self):
+        with self.assertLogs("osm.osm_parser", "ERROR") as logs:
+            import_map(self.without(22, 23, 24), scope=AREAS_ONLY)
+
+        self.assertEqual(set(self.dates().values()), {self.LONG_AGO})
+        self.assertEqual(self.gone(), [])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("3 of the 6 outlines", logs.output[0])
+
+    def test_new_outlines_do_not_make_up_for_missing_ones(self):
+        ways = self.without(22, 23, 24)
+        ways.update({number: (self.RING, WINTER) for number in range(30, 50)})
+
+        with self.assertLogs("osm.osm_parser", "ERROR"):
+            import_map(ways, scope=ALL)
+
+        self.assertEqual(self.dates()[20], self.LONG_AGO)
+        self.assertEqual(self.gone(), [])
+
+    def test_an_areas_pass_stopped_half_way_dates_nothing(self):
+        real = osm_parser.process_areas
+
+        def stopped(handler):
+            if handler.processed_count:
+                raise RuntimeError("stopped")
+            real(handler)
+
+        with (
+            mock.patch.object(osm_parser, "OSM_IMPORT_BATCH", 2),
+            mock.patch.object(osm_parser, "process_areas", stopped),
+            self.assertRaises(RuntimeError),
+        ):
+            import_map(self.ways, scope=AREAS_ONLY)
+
+        self.assertEqual(set(self.dates().values()), {self.LONG_AGO})
+        self.assertEqual(self.gone(), [])
+
+    def test_an_outline_that_cannot_be_stored_is_dated_too(self):
+        real = SkiArea.objects.update_or_create
+
+        def failing(**kwargs):
+            if kwargs["osm_id"] == 23:
+                raise ValueError("cannot store")
+            return real(**kwargs)
+
+        with mock.patch.object(SkiArea.objects, "update_or_create", failing), self.assertLogs("osm", "ERROR"):
+            import_map(self.ways, scope=AREAS_ONLY)
+
+        self.assertGreater(self.dates()[23], self.LONG_AGO)
+        self.assertEqual(self.gone(), [])
+
+    def test_a_site_relation_that_lost_its_outline_is_gone(self):
+        SkiArea.objects.all().delete()
+        others = {number: (self.RING, WINTER) for number in range(20, 25)}
+        import_map({**HALVES, **others}, {**MULTIPOLYGON, "site": "piste"})
+        self.age()
+
+        import_map({**HALVES, **others}, SITE)
+
+        self.assertEqual(self.gone(), [AREA])
+
+    def test_a_second_import_of_the_same_file_moves_no_day(self):
+        user = User.objects.create_user("skier")
+        start = datetime(2026, 1, 10, 9, tzinfo=dt_timezone.utc)
+        area = SkiArea.objects.get(osm_id=23)
+        day = Activity.objects.create(
+            user=user,
+            name="Day",
+            ski_area=area,
+            timestamp=start,
+            start_time=start,
+            total_elapsed_time=timedelta(hours=1),
+            total_timer_time=timedelta(hours=1),
+            total_distance=1000,
+            start_position=Point(7.01, 46.01),
+            sport_profile_name="ski",
+        )
+        for _ in range(2):
+            import_map(self.without(23), scope=ALL)
+            move_days()
+
+        day.refresh_from_db()
+        self.assertEqual(day.ski_area_id, area.pk)

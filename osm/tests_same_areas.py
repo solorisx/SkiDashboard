@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from django.contrib.gis.geos import MultiPolygon, Polygon
+from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase
@@ -11,7 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from activities.tests.regression.resort import lonlat
 from osm import history, topology
 from osm.models import Aerialway, SkiArea
-from osm.same_areas import polygon_of
+from osm.same_areas import outline_cutoff, outlines_at, polygon_of
 from osm.tests_area_map import make_lift
 
 IMPORT = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -37,6 +37,16 @@ def make_relation(lifts, osm_id=1):
 def around(count, osm_id=100, **fields):
     """A polygon around the first ``count`` lifts of ``make_relation``."""
     return make_polygon(osm_id, -50, count * 100 - 50, **fields)
+
+
+LONG_AGO = IMPORT - timedelta(days=300)
+
+
+def seen(area, when):
+    """Set when the import last confirmed an outline."""
+    SkiArea.objects.filter(pk=area.pk).update(verified_on=when)
+    topology.bump_map()
+    return area
 
 
 class SamePlaceTests(TestCase):
@@ -83,17 +93,28 @@ class SamePlaceTests(TestCase):
         self.assertIsNone(self.found(other))
         self.assertIsNotNone(self.found(area))
 
-    def test_the_most_lifts_win_then_the_smaller_then_the_lower_id(self):
+    def test_the_lowest_id_wins_not_the_most_lifts_or_the_smaller(self):
         area, _ = make_relation(10)
-        most = make_polygon(100, -500, 2000, south=-500)
-        around(8, osm_id=101)
-        self.assertEqual(self.found(area), most.pk)
+        fewer = around(5, osm_id=100)
+        around(10, osm_id=101)
+        self.assertEqual(self.found(area), fewer.pk)
 
-        smaller = around(10, osm_id=102)
-        self.assertEqual(self.found(area), smaller.pk)
-
+        fewer.delete()
+        SkiArea.objects.filter(osm_id=101).delete()
+        larger = make_polygon(102, -500, 2000, south=-500)
         around(10, osm_id=103)
-        self.assertEqual(self.found(area), smaller.pk)
+        self.assertEqual(self.found(area), larger.pk)
+
+    def test_an_area_without_a_boundary_is_not_led_to_a_gone_outline(self):
+        area, _ = make_relation(10)
+        seen(around(10), LONG_AGO)
+        living = seen(around(5, osm_id=101), IMPORT)
+        self.assertEqual(self.found(area), living.pk)
+
+        seen(living, LONG_AGO)
+        seen(make_polygon(102, 3000, 4000), IMPORT)
+        seen(make_polygon(103, 5000, 6000), IMPORT)
+        self.assertIsNone(self.found(area))
 
     def test_types_that_are_excluded_do_not_count(self):
         area, lifts = make_relation(8)
@@ -129,9 +150,108 @@ class SamePlaceTests(TestCase):
         polygon = around(3)
         topology.bump()
         history.cutoff()
+        outline_cutoff()
 
         with CaptureQueriesContext(connection) as queries:
             found = polygon_of([first.pk, second.pk])
 
         self.assertEqual(found, {first.pk: polygon.pk})
         self.assertEqual(len([q for q in queries if "osm_skiarea" in q["sql"]]), 1)
+
+
+class GoneOutlineTests(TestCase):
+    """A gone outline leads to an outline on the map by the lifts with a station inside it."""
+
+    def setUp(self):
+        cache.clear()
+        area, self.lifts = make_relation(10)
+        area.delete()
+        self.gone = seen(around(10), LONG_AGO)
+
+    def living(self, count, osm_id=101, **fields):
+        return seen(around(count, osm_id=osm_id, **fields), IMPORT)
+
+    def found(self):
+        topology.bump()
+        return polygon_of([self.gone.pk]).get(self.gone.pk)
+
+    def test_at_least_three_and_half_of_its_lifts(self):
+        fewer = self.living(4)
+        self.assertIsNone(self.found())
+
+        fewer.delete()
+        half = self.living(5)
+        self.assertEqual(self.found(), half.pk)
+
+    def test_it_does_not_lead_to_a_gone_outline(self):
+        other = seen(around(10, osm_id=101), LONG_AGO)
+        seen(make_polygon(102, 3000, 4000), IMPORT)
+        seen(make_polygon(103, 5000, 6000), IMPORT)
+        topology.bump()
+
+        self.assertEqual(polygon_of([self.gone.pk, other.pk]), {})
+
+    def test_an_outline_on_the_map_leads_nowhere(self):
+        first, second = self.living(10), self.living(10, osm_id=102)
+        topology.bump()
+
+        self.assertEqual(polygon_of([first.pk, second.pk]), {})
+
+    def test_the_lifts_inside_count_not_the_members_of_its_relation(self):
+        half = self.living(5)
+        elsewhere = SkiArea.objects.create(osm_id=50, name="Elsewhere")
+        for index in range(20):
+            lift = make_lift(f"Far {index}", [(5000 + index * 100, 0), (5000 + index * 100, 1000)], verified_on=IMPORT)
+            elsewhere.ways.add(lift.way)
+            self.gone.ways.add(lift.way)
+
+        self.assertEqual(self.found(), half.pk)
+
+
+class OutlineOrderTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def around_start(self):
+        return outlines_at(Point(*lonlat(0, 0), srid=4326))
+
+    def test_named_before_unnamed_then_the_lowest_id(self):
+        seen(around(3, osm_id=100, name="Unnamed area 100"), IMPORT)
+        seen(around(3, osm_id=101, name=None), IMPORT)
+        seen(around(3, osm_id=102, name=""), IMPORT)
+        named = seen(around(3, osm_id=103), IMPORT)
+        seen(around(3, osm_id=104), IMPORT)
+
+        self.assertEqual(self.around_start().first(), named)
+
+    def test_on_the_map_comes_before_named(self):
+        seen(around(3, osm_id=100), LONG_AGO)
+        unnamed = seen(around(3, osm_id=101, name=None), IMPORT)
+
+        self.assertEqual(self.around_start().first(), unnamed)
+
+    def test_nothing_is_gone_if_fewer_than_half_are_recent(self):
+        seen(around(3, osm_id=100), LONG_AGO)
+        seen(around(3, osm_id=101), LONG_AGO)
+        seen(around(3, osm_id=102), IMPORT)
+        self.assertIsNone(outline_cutoff())
+
+        seen(around(3, osm_id=103), IMPORT)
+        self.assertEqual(outline_cutoff(), IMPORT - history.SPREAD)
+
+    def test_an_outline_never_dated_counts_from_when_it_was_stored(self):
+        dated = seen(around(3, osm_id=101), IMPORT)
+        old = around(3, osm_id=100)
+        SkiArea.objects.filter(pk=old.pk).update(created_on=LONG_AGO)
+        topology.bump_map()
+
+        self.assertEqual(list(self.around_start()), [dated, old])
+
+    def test_the_limit_is_read_again_after_an_areas_import(self):
+        first = seen(around(3, osm_id=100), IMPORT)
+        self.assertEqual(outline_cutoff(), IMPORT - history.SPREAD)
+
+        SkiArea.objects.filter(pk=first.pk).update(verified_on=IMPORT + timedelta(days=7))
+        topology.bump_map()
+
+        self.assertEqual(outline_cutoff(), IMPORT + timedelta(days=7) - history.SPREAD)

@@ -16,6 +16,7 @@ from .geodesy import line_length_m
 from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary, LiftFilterConfig
 from .osm_segments import mark_outdated_pistes
 from . import history, topology
+from .same_areas import compute_outline_cutoff
 from django.db import connection, transaction
 from django.db.models import F
 
@@ -64,6 +65,8 @@ class OSMHandler(osmium.SimpleHandler):
         # OSM ids of the lifts and pistes in the file, confirmed when all ways are written
         self.lift_ids = array("q")
         self.piste_ids = array("q")
+        # OSM ids of the outlines in the file, confirmed when all areas are written
+        self.outline_ids = array("q")
 
     def add(self, item):
         batch = getattr(self, self.kind)
@@ -704,16 +707,40 @@ def confirm_lifts_and_pistes(handler):
     return True
 
 
+def confirm_outlines(handler):
+    """Date the outlines of the file, all at once and only after all its areas are processed.
+
+    Outlines that are not confirmed keep their date and so are gone (``osm.same_areas``). A file that holds much less
+    than the outlines on the map confirms nothing.
+    """
+    osm_ids = list(handler.outline_ids)
+    with transaction.atomic():
+        limit = compute_outline_cutoff()
+        # Those never dated are left out: the ones just stored would count for the file
+        living = SkiArea.objects.filter(geom__isnull=False, verified_on__isnull=False)
+        if limit is not None:
+            living = living.filter(verified_on__gte=limit)
+        held, stored = living.filter(osm_id__in=osm_ids).count(), living.count()
+        if held < stored * MIN_SHARE:
+            logger.error(f"No outlines confirmed: the file holds {held} of the {stored} outlines on the map")
+            return
+        SkiArea.objects.filter(osm_id__in=osm_ids).update(verified_on=timezone.now())
+    logger.info(f"Confirmed the {len(osm_ids)} outlines of the file")
+
+
 def process_areas(handler):
     logger.debug("Starting to process areas")
     verification_time = timezone.now()
     for area_data in handler.areas:
+        # Also an outline that can't be stored is in the file
+        handler.outline_ids.append(area_data["osm_id"])
         try:
             with transaction.atomic():
                 name = area_data["name"] or f"Unnamed area {area_data['osm_id']}"
                 # OSM numbers ways and relations separately, and a stored area without a way is from a relation
                 if area_data["from_way"] and SkiArea.objects.filter(osm_id=area_data["osm_id"], way=None).exists():
                     logger.warning(f"Way {area_data['osm_id']} has the number of a relation's ski area, not stored")
+                    handler.outline_ids.pop()  # the stored area of this number is another one
                     continue
                 way = Way.objects.filter(osm_id=area_data["osm_id"]).first()
                 if way is None:
@@ -741,7 +768,6 @@ def process_areas(handler):
                         "geom": area_data["geom"],
                         "name": area_data["name"] or f"Unnamed area {area_data['osm_id']}",
                         "tags": area_data.get("tags", {}),
-                        "verified_on": verification_time,
                     },
                 )
                 logger.debug(f"{'Created' if created else 'Updated'} ski area: {area_data['osm_id']}")
@@ -759,7 +785,6 @@ def process_areas(handler):
 
 def process_relations(handler):
     logger.debug("Starting to process relations")
-    verification_time = timezone.now()
     for relation_data in handler.relations:
         try:
             with transaction.atomic():
@@ -770,7 +795,6 @@ def process_relations(handler):
                         "url": relation_data["url"],
                         "wikipedia": relation_data["wikipedia"],
                         "tags": relation_data.get("tags", {}),
-                        "verified_on": verification_time,
                     },
                 )
                 if relation_data["name"] is None:
@@ -883,6 +907,8 @@ def _run_pass(handler_class, file_path, progress, refused=None, **apply_options)
             refused()
         # Only now are all ways written; earlier, nodes of later ways would still look like orphans
         delete_orphan_nodes_batch()
+    elif kind == "areas":
+        confirm_outlines(handler)
     peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KiB on Linux
     logger.info(
         f"Processed {handler.processed_count} {kind} in {time.time() - started:.1f} seconds, peak RSS {peak_mib:.0f} MiB"

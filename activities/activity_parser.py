@@ -28,7 +28,7 @@ from osm.models import (
     WayNode,
 )
 from osm.geodesy import line_length_m, metric_buffer, utm_srid
-from osm.same_areas import polygon_of
+from osm.same_areas import outlines_at, polygon_of
 from osm import history, topology
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
@@ -769,7 +769,7 @@ class ActivityParser:
 
     def get_ski_area(self, point: Point) -> Optional[SkiArea]:
         """
-        Finds the ski area containing the given point.
+        Finds the ski area containing the given point; of several, the first of ``same_areas.outlines_at``.
 
         :param point: A GeoDjango Point object (longitude, latitude)
         :return: SkiArea object or None if no match found
@@ -783,7 +783,7 @@ class ActivityParser:
             return self._cached_ski_areas[cache_key]
 
         # Find the ski area that directly contains the point
-        ski_area = SkiArea.objects.filter(geom__isnull=False, geom__contains=point).first()
+        ski_area = outlines_at(point).first()
 
         # Cache the result
         self._cached_ski_areas[cache_key] = ski_area
@@ -1880,7 +1880,7 @@ class ActivityParser:
             raise
 
     def _find_ski_area(self, start_point: Point, reference: str) -> Optional[SkiArea]:
-        """Ski area at the start point, else the one related to the nearest lift, or the polygon of the same place."""
+        """Ski area at the start point, else the one related to the nearest lift; its successor on the map, if any."""
         start_lift = self.get_closest_aerialway(start_point, in_ski_area=True, max_distance=2000)
         ski_area = self.get_ski_area(start_point)
 
@@ -1888,9 +1888,10 @@ class ActivityParser:
             logger.info(f"No ski area found for activity: {reference}, searching relations")
             ski_area = SkiArea.objects.filter(ways=start_lift.way).first()
             logger.debug(f"Found ski area from relation: {ski_area}")
-            polygon_id = polygon_of([ski_area.pk]).get(ski_area.pk) if ski_area and ski_area.geom is None else None
-            if polygon_id:
-                ski_area = SkiArea.objects.get(pk=polygon_id)
+        # Answers only for a gone outline or an area without a boundary
+        polygon_id = polygon_of([ski_area.pk]).get(ski_area.pk) if ski_area else None
+        if polygon_id:
+            ski_area = SkiArea.objects.get(pk=polygon_id)
         return ski_area
 
     def _ski_area_of_day(

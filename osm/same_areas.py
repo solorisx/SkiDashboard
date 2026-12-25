@@ -1,31 +1,49 @@
-"""Ski areas without a boundary that are the same place as one with a boundary.
+"""Which ski area counts where several could: outlines that are gone or overlap, and areas without a boundary.
 
-OSM often has both: a relation with the lifts as members and no boundary, and a polygon around them. They are stored
-as two areas, and the polygon is the one that counts: it has the map and the totals.
+An outline (an area with a boundary) is gone if the last imports of the areas no longer held it. Everywhere the same
+order applies: on the map before gone, named before unnamed, then the lowest id. Not by the number of lifts, which
+can change with each import.
 
-The same place: at least MIN_LIFTS and at least half of the area's living lifts have a station in a named polygon.
-Lifts of the types that are always excluded don't count; as in the parser, user preferences don't
-apply. Of several polygons, the one with most of them, then the smaller one, then the lower id.
+OSM often has a relation with the lifts as members and no boundary, and a polygon around them. They are stored as two
+areas, and the polygon is the one that counts: it has the map and the totals. The same place: at least MIN_LIFTS and
+at least half of the area's living lifts have a station in a named polygon. Lifts of the types that are always
+excluded don't count; as in the parser, user preferences don't apply.
 
-It only leads from an area without a boundary to one with a boundary, so nothing can be led back.
+A gone outline has a successor by the same rule, with the lifts that have a station inside it. Areas are only led to
+outlines on the map, so nothing can be led back.
 """
 
+from django.core.cache import cache
 from django.db import connection
+from django.db.models import Case, CharField, Count, Max, Q, Value, When
+from django.db.models.functions import Cast, Coalesce, Concat
 
-from . import history
+from . import history, topology
 from .models import Aerialway, LiftFilterConfig, Node, SkiArea, Station
 
 MIN_LIFTS = 3
 
 # A polygon without a name in OSM is stored as "Unnamed area <osm id>"
 _SQL = """
-WITH lift AS (
+WITH source AS (
     SELECT area_way.skiarea_id AS area_id, aerialway.id AS lift_id
     FROM {area_way} AS area_way
     JOIN {area} AS area ON area.id = area_way.skiarea_id AND area.geom IS NULL
     JOIN {aerialway} AS aerialway ON aerialway.way_id = area_way.way_id
     WHERE area_way.skiarea_id = ANY(%(areas)s)
-        AND COALESCE(aerialway.aerialway, '') <> ALL(%(excluded)s)
+    UNION
+    SELECT area.id, lift_station.aerialway_id
+    FROM {area} AS area
+    JOIN {node} AS node ON ST_Contains(area.geom, node.geom)
+    JOIN {station} AS station ON station.node_id = node.id
+    JOIN {lift_station} AS lift_station ON lift_station.station_id = station.id
+    WHERE area.id = ANY(%(areas)s)
+        AND COALESCE(area.verified_on, area.created_on) < %(outline_gone)s::timestamptz
+), lift AS (
+    SELECT source.area_id, aerialway.id AS lift_id
+    FROM source
+    JOIN {aerialway} AS aerialway ON aerialway.id = source.lift_id
+    WHERE COALESCE(aerialway.aerialway, '') <> ALL(%(excluded)s)
         AND (%(gone)s::timestamptz IS NULL OR aerialway.verified_on IS NULL OR aerialway.verified_on >= %(gone)s)
 ), total AS (
     SELECT area_id, COUNT(*) AS lifts FROM lift GROUP BY area_id
@@ -37,19 +55,63 @@ WITH lift AS (
     JOIN {node} AS node ON node.id = station.node_id
     JOIN {area} AS polygon ON ST_Contains(polygon.geom, node.geom)
     WHERE polygon.name <> '' AND polygon.name <> 'Unnamed area ' || polygon.osm_id
+        AND (%(outline_gone)s::timestamptz IS NULL
+            OR COALESCE(polygon.verified_on, polygon.created_on) >= %(outline_gone)s)
     GROUP BY lift.area_id, polygon.id
 )
 SELECT DISTINCT ON (inside.area_id) inside.area_id, inside.polygon_id
 FROM inside
 JOIN total ON total.area_id = inside.area_id
-JOIN {area} AS polygon ON polygon.id = inside.polygon_id
 WHERE inside.lifts >= %(min_lifts)s AND inside.lifts * 2 >= total.lifts
-ORDER BY inside.area_id, inside.lifts DESC, ST_Area(polygon.geom), polygon.id
+ORDER BY inside.area_id, inside.polygon_id
 """
 
 
+def compute_outline_cutoff():
+    """``outline_cutoff()`` read from the database."""
+    outlines = SkiArea.objects.filter(geom__isnull=False)
+    newest = outlines.aggregate(newest=Max("verified_on"))["newest"]
+    if newest is None:
+        return None
+    limit = newest - history.SPREAD
+    # As for lifts (``history``): the former import could stop half way and leave most rows with an older date
+    seen = outlines.alias(seen=Coalesce("verified_on", "created_on"))
+    counts = seen.aggregate(all=Count("pk"), recent=Count("pk", filter=Q(seen__gte=limit)))
+    return limit if counts["recent"] * 2 >= counts["all"] else None
+
+
+def outline_cutoff():
+    """Outlines last confirmed before this time are gone; None if none is."""
+    key = f"osm_outline_cutoff:{topology.map_version()}"
+    return cache.get_or_set(key, lambda: (compute_outline_cutoff(),))[0]
+
+
+def gone_outline_q(limit, prefix=""):
+    """Filter for the areas not confirmed since ``limit``; only those with a boundary are outlines."""
+    if limit is None:
+        return Q(**{f"{prefix}pk__in": []})
+    return Q(**{f"{prefix}verified_on__lt": limit}) | Q(
+        **{f"{prefix}verified_on__isnull": True, f"{prefix}created_on__lt": limit}
+    )
+
+
+def outlines_at(point):
+    """The outlines around ``point``, the one that counts first."""
+    # A polygon without a name in OSM is stored as "Unnamed area <osm id>"
+    made_up = Concat(Value("Unnamed area "), Cast("osm_id", CharField()))
+    order = [Case(When(Q(name__isnull=True) | Q(name="") | Q(name=made_up), then=1), default=0), "pk"]
+    limit = outline_cutoff()
+    # Without a limit nothing is gone, and a Case that never matches is not valid SQL to order by
+    if limit is not None:
+        order.insert(0, Case(When(gone_outline_q(limit), then=1), default=0))
+    return SkiArea.objects.filter(geom__isnull=False, geom__contains=point).order_by(*order)
+
+
 def polygon_of(area_ids):
-    """{id of an area without a boundary: id of the polygon that is the same place}, for those of ``area_ids``."""
+    """
+    {id of an area: id of the outline on the map that is the same place}, for those of ``area_ids`` that are without
+    a boundary or a gone outline and have one.
+    """
     if not area_ids:
         return {}
     tables = {
@@ -65,6 +127,7 @@ def polygon_of(area_ids):
         "areas": list(area_ids),
         "excluded": sorted(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES),
         "gone": history.cutoff(),
+        "outline_gone": outline_cutoff(),
         "min_lifts": MIN_LIFTS,
     }
     with connection.cursor() as cursor:

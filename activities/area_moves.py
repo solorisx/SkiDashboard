@@ -1,11 +1,13 @@
-"""Days on a ski area without a boundary move to the polygon of the same place (``osm.same_areas``).
+"""Days move to the outline on the map that is the same place (``osm.same_areas``): from an area without a boundary,
+and from an outline that is gone.
 
-A new day goes to the polygon, so the history of a place would else be split. This runs after every map import
-(``osm.tasks``) and writes nothing if there is nothing to move. A day only ever moves from an area without a boundary
-to one with a boundary. Only the area of the day changes, and with it its cost and value: its runs and rides stay,
+A new day goes to that outline, so the history of a place would else be split. This runs after every map import
+(``osm.tasks``) and writes nothing if there is nothing to move. Days only move towards an outline on the map, so none
+is taken back. Only the area of the day changes, and with it its cost and value: its runs and rides stay,
 also the corrected ones. The amounts are written with the area, so that no queued task can get lost between the two.
 
-A day stays where it is if a season pass of its user covers it there, and none covers it at the polygon.
+A day stays where it is if a season pass of its user covers it there, and none covers it at the other outline.
+Passes and network memberships are not changed; a membership that lacks the outline is logged.
 """
 
 import logging
@@ -14,10 +16,12 @@ from time import monotonic
 
 from django.contrib.auth.models import User
 from django.db import OperationalError, connection, transaction
+from django.db.models import Q
 
 from cost.costing import compute_activity_cost
 from cost.models import user_season_passes
-from osm.same_areas import polygon_of
+from osm.models import SkiAreaNetworkMember
+from osm.same_areas import gone_outline_q, outline_cutoff, polygon_of
 
 from .badges import assign_badges, schedule_badge_refresh
 from .models import Activity
@@ -35,8 +39,32 @@ MOVED, KEPT = "moved", "kept"
 
 
 def move_days():
-    """Move the days of all areas without a boundary that are the same place as a polygon, one per transaction."""
-    on_areas = Activity.objects.filter(ski_area__isnull=False, ski_area__geom__isnull=True)
+    """After an import: move the days, then name the memberships that lack the outline."""
+    _move_days()
+    _log_memberships()
+
+
+def _log_memberships():
+    """Name the memberships of a network in whose area's place another outline counts, which the network lacks."""
+    members = set(SkiAreaNetworkMember.objects.values_list("ski_area_network_id", "member_id"))
+    polygons = polygon_of({area_id for _network_id, area_id in members})
+    missing = sorted(
+        (network_id, area_id, polygons[area_id])
+        for network_id, area_id in members
+        if area_id in polygons and (network_id, polygons[area_id]) not in members
+    )
+    if not missing:
+        return
+    named = ", ".join(f"{network}: {area}->{polygon}" for network, area, polygon in missing[:LOGGED_PAIRS])
+    if len(missing) > LOGGED_PAIRS:
+        named += f" and {len(missing) - LOGGED_PAIRS} more"
+    logger.info("Same places: memberships without the outline (network: area->outline): %s", named)
+
+
+def _move_days():
+    """Move the days of all areas that have another outline in their place, one per transaction."""
+    sources = Q(ski_area__geom__isnull=True) | gone_outline_q(outline_cutoff(), "ski_area__")
+    on_areas = Activity.objects.filter(sources, ski_area__isnull=False)
     # The earliest day first, so that a badge for a threshold is placed once
     days = list(on_areas.order_by("start_time", "pk").values_list("pk", "user_id", "ski_area_id"))
     polygons = polygon_of({area_id for _pk, _user_id, area_id in days})
