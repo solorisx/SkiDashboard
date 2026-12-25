@@ -158,6 +158,36 @@ class AccountSettingsPageTests(TestCase):
                     with self.subTest(page=page, listed=listed):
                         self.assert_back(self.client.get(reverse(page), {"next": FOREIGN}), target)
 
+    def test_cancel_on_the_question_leads_back(self, _mail):
+        user = self.sign_in()
+        profile, connection = reverse("profile_management"), reverse("strava-connection")
+        asking = ("account_reauthenticate", "account_request_reauthentication_code")
+        for listed in (True, False):
+            home = "/app/settings" if listed else profile
+            cases = [
+                (reverse("account_delete"), home),
+                (reverse("account_email"), home),
+                ("/app/import", "/app/import" if listed else home),
+                ("/app/settings/strava", "/app/settings/strava" if listed else home),
+                (connection, connection),
+                (FOREIGN, home),
+                ("//example.org/app/import", home),
+                ("", home),
+            ]
+            with override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS={user.pk} if listed else set()):
+                for view in asking:
+                    for came_from, target in cases:
+                        with self.subTest(view=view, listed=listed, came_from=came_from):
+                            response = self.client.get(reverse(view), {"next": came_from})
+                            self.assertContains(response, f'<a class="more" href="{target}">Cancel</a>', html=True)
+
+    def test_the_refusal_leads_back_to_the_settings(self, _mail):
+        user = self.sign_in(password=False, address=False)
+        with override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS={user.pk}):
+            response = self.client.get(reverse("account_set_password"))
+        link = '<a class="more" href="/app/settings">Back to Slopelog</a>'
+        self.assertContains(response, link, status_code=403, html=True)
+
     def test_a_first_password(self, _mail):
         self.sign_in(password=False)
         confirmed(self.client)

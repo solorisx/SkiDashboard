@@ -1,5 +1,5 @@
 {% extends "base/account.html" %}
-{% load i18n %}
+{% load i18n account_back %}
 
 {% block title %}{% trans "Confirm it's you" %} - Slopelog{% endblock %}
 {% block heading %}{% trans "Confirm it's you" %}{% endblock %}
@@ -19,7 +19,8 @@
   {% for way in reauthentication_alternatives %}
     <a class="more" href="{{ way.url }}">{% trans "Get a code by email instead" %}</a>
   {% endfor %}
-  <a class="more" href="/">{% trans "Cancel" %}</a>
+  {% cancel_path as came_from %}
+  <a class="more" href="{{ came_from }}">{% trans "Cancel" %}</a>
 {% endblock %}
 
 {% block below %}
