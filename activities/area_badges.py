@@ -7,9 +7,11 @@ reached on today's map, or without the lines stored after the award.
 The lines of an area are read once per map version and kept: finding its lifts reads the nodes of the whole map.
 """
 
+from datetime import timedelta
+
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
 
 from api.base import Scope
@@ -21,6 +23,8 @@ from .badges import COMPLETENESS_TIERS, get_or_create_badge_by_natural_key
 from .models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 
 PREFIX = "AREA:"
+# An old badge is taken over once: that changes its modified_on, which before was set with created_on
+UNTOUCHED = timedelta(seconds=1)
 FORMAT = 1  # raise when the kept lines of an area change their shape
 LOCK_NAMESPACE = 0x534C4244  # "SLBD": with the user's id, the advisory lock of the user's awards
 
@@ -268,13 +272,16 @@ class _Area:
     def _grouped_then(self, ways, colours):
         """(``ways`` as they were grouped without the later ones, the colours by those pistes).
 
-        A later way can have joined two pistes into one, of which the badge counted each.
+        A later way can have joined two pistes into one, of which the badge counted each. Only a piste that a later
+        way is part of is grouped again.
         """
         gone = set(self.rides.gone)
-        then = piste_groups.as_if_only([way for way in ways if way not in gone], self.rides.cutoff)
+        split = {key for way, key in self.ways.items() if way not in ways}
+        again = [way for way, key in ways.items() if key in split and way not in gone]
+        then = piste_groups.as_if_only(again, self.rides.cutoff)
         # A gone way goes with the living ones it is with today
         joined = {ways[way]: piste for way, piste in then.items() if way in ways}
-        grouped = {way: then.get(way, joined.get(key, way)) for way, key in ways.items()}
+        grouped = {way: then.get(way, joined.get(key, way)) if key in split else key for way, key in ways.items()}
         return grouped, {grouped[way]: colours[key] for way, key in ways.items() if key in colours}
 
     def _families(self, lifts, ridden_lifts, pistes, ways, ridden_pistes, colours=None):
@@ -382,9 +389,11 @@ def _take_over(user):
         Scope(user)
         .mine(ActivityBadge)
         .filter(badge__natural_key__in=steps, activity__ski_area__isnull=False)
+        .filter(modified_on__lt=F("created_on") + UNTOUCHED)  # not those taken over before
         .select_related("badge", "activity", "activity__ski_area")
         .order_by("activity__start_time", "activity_id", "created_on")
     )
+    rows = list(rows)
     old = {}
     for row in rows:
         old.setdefault((row.activity.ski_area_id, steps[row.badge.natural_key]), row)
@@ -405,6 +414,7 @@ def _take_over(user):
         ActivityBadge.objects.filter(pk=held.pk).update(
             activity=held.activity, achieved_on=held.achieved_on, created_on=min(row.created_on, held.created_on)
         )
+    ActivityBadge.objects.filter(pk__in=[row.pk for row in rows]).update(modified_on=timezone.now())
 
 
 def backfill(user):

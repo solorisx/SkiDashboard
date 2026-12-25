@@ -19,7 +19,7 @@ from activities.models import Activity, ActivityBadge, Badge, LiftRide
 from api.tests.test_areas import at, make_covered_area, make_lift, make_piste, name_apart, ride
 from api.tests.test_gone import import_without, run
 from core.models import UserProfile
-from osm import topology
+from osm import piste_groups, topology
 from osm.models import Piste, SkiArea
 
 QUERIES_OF_A_DAY = 12  # the most that the area badges of one day in one area may add
@@ -175,6 +175,12 @@ class Keeping(AreaBadgesTestCase):
 
         piste("Long", (0, 15), (2, 17))  # the two are one piste now: 2 of 3 are ridden
         topology.bump()
+        with patch.object(piste_groups, "as_if_only", wraps=piste_groups.as_if_only) as again:
+            self.judge(removing=True)
+        # Not C and D, which no later way is part of
+        self.assertEqual(
+            {frozenset(call.args[0]) for call in again.call_args_list}, {frozenset(p.pk for p in pistes[:2])}
+        )
         self.judge(removing=False)
         self.assertEqual(self.held(), before)
         self.judge(removing=True)
@@ -373,7 +379,7 @@ class TakingOver(AreaBadgesTestCase):
             natural_key=f"COMPLETENESS_{step}", defaults={"name": "old", "rarity": "gold"}
         )
         row = ActivityBadge.objects.create(activity=activity, badge=badge, achieved_on=activity.start_time)
-        ActivityBadge.objects.filter(pk=row.pk).update(created_on=created)
+        ActivityBadge.objects.filter(pk=row.pk).update(created_on=created, modified_on=created)
 
     def migrate(self):
         """The backfill after the migration, run to its end."""
@@ -413,6 +419,19 @@ class TakingOver(AreaBadgesTestCase):
         before = self.awards()
         self.migrate()
         self.assertEqual(self.awards(), before)
+
+    def test_a_removed_badge_does_not_come_back_when_the_cache_was_cleared(self):
+        day = self.day(at(2026, 1, 1), self.lifts(2))
+        self.old(day, 100, at(2026, 1, 1))
+        self.migrate()
+        self.assertIn("LIFTS:100", self.held())
+        LiftRide.objects.filter(lap__activity=day).delete()
+        self.judge(removing=True)
+        self.assertEqual(self.held(), {})
+
+        cache.clear()
+        self.migrate()
+        self.assertEqual(self.held(), {})
 
     def test_an_area_no_longer_covered_keeps_its_badges(self):
         day = self.day(at(2026, 1, 1), self.lifts(2))
@@ -500,7 +519,8 @@ class Backfill(AreaBadgesTestCase):
                 area_backfill.step()
             self.assertEqual(self.held(), {})
             self.assertFalse(cache.get(area_backfill.DONE))
-            area_backfill.kick()  # the next tick
+            self.now += area_backfill.FIRST_PAUSE
+            area_backfill.kick()  # a tick after the pause
             for _ in range(2):
                 area_backfill.step()
         self.assertEqual([c.args[0] for c in called.call_args_list], [self.user, self.other, self.user])
@@ -509,6 +529,32 @@ class Backfill(AreaBadgesTestCase):
         calls = self.queued.call_count
         area_backfill.kick()
         self.assertEqual(self.queued.call_count, calls)
+
+    def test_a_user_who_always_fails_is_tried_after_growing_pauses(self):
+        def backfill(user):
+            if user == self.user:
+                raise RuntimeError
+
+        pauses = []
+        with (
+            patch.object(area_badges, "backfill", side_effect=backfill),
+            self.assertLogs(area_backfill.logger, "INFO") as logs,
+        ):
+            area_backfill.kick()
+            for _ in range(3):
+                area_backfill.step()
+            for _ in range(5):
+                failed_at, queued = self.now, self.queued.call_count
+                for _ in range(48):  # every tick asks, here every half hour
+                    self.now += timedelta(minutes=30)
+                    area_backfill.kick()
+                    if self.queued.call_count > queued:
+                        break
+                pauses.append((self.now - failed_at) // timedelta(hours=1))
+                for _ in range(2):
+                    area_backfill.step()
+        self.assertEqual(pauses, [1, 2, 4, 8, 8])
+        self.assertEqual(len(logs.records), 6, "one line for each round")
 
     def test_a_lost_step_is_queued_again(self):
         area_backfill.kick()
