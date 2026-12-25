@@ -110,6 +110,9 @@ export function App() {
       </main>
     );
   }
+  // Neither the server nor the device has an answer (offline/store.ts): as after an update whose build has nothing yet
+  const code = me.error instanceof ApiError && me.error.status === 0 ? me.error.code : "";
+  const text = code === "offline" ? t("app.offline") : t(code ? "app.unreachable" : "app.error");
   // With the navigation: without a signal the app has started and says so, it isn't a dead page
   return (
     <Frame>
@@ -118,8 +121,8 @@ export function App() {
         <div className="pb-3 min-[992px]:hidden">
           <Mark alt="" />
         </div>
-        <Heading title={t("app.error")} className={message}>
-          {t("app.error")}
+        <Heading title={text} className={message}>
+          {text}
         </Heading>
         <button type="button" className={action} onClick={() => void me.refetch()}>
           {t("app.retry")}

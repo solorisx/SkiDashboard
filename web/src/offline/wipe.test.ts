@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { BUT_NOTES, cacheOf, claim, holder, isAnother, isOther, MARK, marked, wipe } from "./wipe";
+import { BUT_NOTES, cacheOf, claim, dropOwnAnswers, holder, isAnother, isOther, MARK, marked, wipe } from "./wipe";
 
 const PROGRAM = ["slopelog-app-0", "slopelog-shell-v3"];
 let names: Set<string>;
@@ -64,12 +64,27 @@ test("an ended session leaves only the number of files that weren't sent", async
   expect(left()).toEqual([["sidebarCollapsed"], ["import-unsent:1", "import-unsent:11"], PROGRAM]);
 });
 
-test("the owner's own start deletes nothing but notes for others and the answers of older builds", async () => {
+test("the owner's own start deletes nothing but notes for others: the answers of every build stay", async () => {
   keep(1);
   names.add(cacheOf("1"));
-  const [before] = left();
+  const [before, , caches] = left();
   await claim(1, false);
-  expect(left()).toEqual([before, ["import-unsent:1"], [...PROGRAM, cacheOf("1")]]);
+  expect(left()).toEqual([before, ["import-unsent:1"], caches]);
+});
+
+test("the owner's start deletes what others left, of every build, also of a user whose number begins alike", async () => {
+  keep(1);
+  names.add("slopelog-data-11-a.js").add("slopelog-data-2-b.js");
+  await claim(1, false);
+  expect([...names]).toEqual([...PROGRAM, "slopelog-data-1-a.js", "slopelog-data-1-b.js"]);
+});
+
+test("without the file that keeps answers, this build's go, and those of other builds stay", async () => {
+  keep(1);
+  names.add(cacheOf("1"));
+  await claim(1, false);
+  await dropOwnAnswers();
+  expect([...names]).toEqual([...PROGRAM, "slopelog-data-1-a.js", "slopelog-data-1-b.js"]);
 });
 
 test("the stored answers are those of the device's user, if the page is theirs too", async () => {
@@ -231,11 +246,17 @@ test("nothing is kept that isn't known here", () => {
     "./store.ts": [
       "const cache = await caches.open(name);",
       "if (holder() !== user) await caches.delete(name);",
+      "const buildsOf = async (user: string) => (await caches.keys()).filter((name) => name.startsWith(cachesOf(user)));",
+      "await Promise.all(names.map((name) => change(user, by, name).catch(() => caches.delete(name))));",
       "const changed = Number(localStorage.getItem(CHANGED));",
       "localStorage.setItem(CHANGED, String(Date.now()));",
       'const ids = JSON.parse(localStorage.getItem(AREAS) ?? "[]") as unknown;',
       "const saveAreas = (ids: number[]) => localStorage.setItem(AREAS, JSON.stringify(ids.slice(0, MOST_AREAS)));",
-      "const hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
+      "return !!(await caches.match(entry.href, { ignoreVary: true }));",
+      "const hit = await caches.match(url, { cacheName: name });",
+      "if (name !== cacheOf(user) && !(await canStart(user, name))) await caches.delete(name);",
+      "if (!starts && !(await (await caches.open(name)).matchAll()).some(isReadable)) await caches.delete(name);",
+      "let hit = user ? await caches.match(url, { cacheName: cacheOf(user) }) : undefined;",
     ],
     // The cache `slopelog-share` (SHARED of wipe.ts): deleted by wipe(), and file by file here
     "../import/shared.ts": [
