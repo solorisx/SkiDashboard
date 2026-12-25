@@ -650,6 +650,12 @@ class NearbyPistes(PisteTestCase):
         self.assertNotIn(away.pk, [i for x in found for i in x["piste_ids"]])
         self.assertTrue(crossed.pk and sled.pk and route.pk)
 
+    def test_a_piste_in_two_grades_is_offered_once_in_the_longest_parts(self):
+        short = self.way("Twice", (0.001, 0), (0.001, 0.003), difficulty="advanced")
+        long = self.way("Twice", (0.001, 0.003), (0.001, 0.01))
+        (found,) = self.near()
+        self.assertEqual((found["piste_ids"], found["difficulty"]), ([short.pk, long.pk], "easy"))
+
     def test_without_a_line_it_is_near_the_start(self):
         Lap.objects.filter(pk=self.run.pk).update(geom=None)
         self.way("Near", (0.015, 0), (0.015, 0.001))  # 1.4 km from the start

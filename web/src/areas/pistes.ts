@@ -56,7 +56,9 @@ export function joinLines(map: AreaMap, ridden: Ridden): Line[] {
   const pistes = new Map<number, Extract<Line, { piste: object }>>();
   const listed = new Set<number>();
   for (const { properties } of map.pistes.features) {
-    const { piste, name, ref, difficulty, counted } = properties;
+    const { piste, name, ref, counted } = properties;
+    // A document stored for offline use may lack the whole piste's grade
+    const difficulty = properties.piste_difficulty !== undefined ? properties.piste_difficulty : properties.difficulty;
     const found = pistes.get(piste) ?? { id: piste, name: null, firstRidden: null, piste: { name: null, ref: null, difficulty } };
     pistes.set(piste, found);
     // A part may carry only the number: the name is the piste's. An empty name or number is none

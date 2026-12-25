@@ -2076,6 +2076,17 @@
             "title": "Piste",
             "type": "integer"
           },
+          "piste_difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Piste Difficulty"
+          },
           "ref": {
             "anyOf": [
               {
@@ -2094,6 +2105,7 @@
           "difficulty",
           "counted",
           "piste",
+          "piste_difficulty",
           "osm_way"
         ],
         "title": "PisteProperties",

@@ -19,7 +19,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 7  # raise when the document changes
+FORMAT = 8  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
@@ -37,6 +37,8 @@ NO_NAME = "Unnamed aerialway "  # the importer's placeholder
 # and a ref, the other only that ref, and they are at most SAME_REF_M apart. Parts are chained. Here and on the Day page.
 SAME_PISTE_M = 2000
 SAME_REF_M = 50
+# Two ways with one name and different grades that touch (TOUCH_M) are one piste too, unless the name is only a
+# number (NUMBER_NAME_PATTERN, on the compared text). The grade shown for a piste is ``shown_grade``.
 # Ways with neither name nor ref that touch (at most TOUCH_M apart) and have the same grade form a group, which is part
 # of the piste it touches if the labelled ways of that grade it touches are all of one piste (``join_pistes``).
 TOUCH_M = 5
@@ -45,6 +47,8 @@ TOUCH_M = 5
 # at most two letters. A fun park or a timed track beside a piste stays its own.
 NUMBER_PATTERN = r"^\s*[A-Za-z]{0,2}[0-9]"
 OWN_PISTE_PATTERN = "funpark|snowpark|funslope|speedcheck|zeitmess|chrono"
+NUMBER_NAME_PATTERN = r"^[a-z]{0,2}[0-9][0-9.,/;+-]*[a-z]?$"
+GRADE_ORDER = ("novice", "easy", "intermediate", "advanced", "expert")  # easiest first; any other is easier still
 
 # Lifts and pistes that are gone from OSM (osm.history) belong to no area. Each "%s::timestamptz" below takes the
 # cutoff; without one it is NULL and the condition holds for every row.
@@ -84,6 +88,21 @@ def piste_keys_sql(alias):
     )
 
 
+def same_name_sql(a, b):
+    """Whether the rows ``a`` and ``b``, with ``name_key`` and ``grade``, are one piste of two grades if they touch."""
+    return f"{a}.name_key = {b}.name_key AND {a}.name_key !~ '{NUMBER_NAME_PATTERN}' AND {a}.grade <> {b}.grade"
+
+
+def shown_grade(ways):
+    """The difficulty shown for a piste of the (length, difficulty) ``ways``: the longest's, of two the harder."""
+
+    def rank(difficulty):
+        key = (difficulty or "").replace(" ", "").lower()
+        return GRADE_ORDER.index(key) if key in GRADE_ORDER else -1
+
+    return max(ways, key=lambda way: (way[0] or 0, rank(way[1])))[1] or None
+
+
 def same_number_sql(a, b):
     """Whether the rows ``a`` and ``b``, with ``name_key``, ``ref_key`` and ``ref``, can join their pistes by number."""
     each = " AND ".join(
@@ -99,9 +118,9 @@ PISTE_MEMBERS_SQL = f"""
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
     WHERE area.id = ANY(%s) AND {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
 """
-# The pistes of each area, by the rules at SAME_PISTE_M, TOUCH_M and NUMBER_PATTERN, in five kinds of rows (area,
+# The pistes of each area, by the rules at SAME_PISTE_M, TOUCH_M and NUMBER_PATTERN, in six kinds of rows (area,
 # first, second, kind, number): a labelled way and its group, chained by label (minpoints 1), with its number; two
-# groups that a part with only a ref joins to a named one; an unlabelled way, twice; an unlabelled way and a way it
+# groups that a part with only a ref joins to a named one, or one name in two grades; an unlabelled way, twice; an unlabelled way and a way it
 # touches; two touching ways that can join their pistes by number. The members are filtered before the window
 # functions.
 # Mercator metres times the cosine of the area's latitude are about true metres.
@@ -147,6 +166,10 @@ WHOLE_PISTES_SQL = f"""
     SELECT area_id, one.id, two.id, 4, NULL
     FROM part one JOIN part two USING (area_id, ref_key, grade)
     WHERE one.id < two.id AND {same_number_sql("one", "two")} AND ST_DWithin(one.line, two.line, %s)
+    UNION ALL
+    SELECT area_id, one.group_id, two.group_id, 1, NULL
+    FROM grouped one JOIN grouped two USING (area_id, name_key)
+    WHERE one.id < two.id AND {same_name_sql("one", "two")} AND ST_DWithin(one.line, two.line, %s)
 """
 # A line with fewer than two points has no geometry to draw and is left out
 # "osm_way" is OSM's id of the way, read with the line: an import may run between two queries
@@ -166,7 +189,7 @@ LIFT_LINES_SQL = """
     ORDER BY id
 """
 PISTE_LINES_SQL = """
-    SELECT piste.id, piste.name, piste.ref, piste.piste_difficulty, way.osm_id,
+    SELECT piste.id, piste.name, piste.ref, piste.piste_difficulty, piste.length, way.osm_id,
         ST_AsGeoJSON(ST_Simplify(piste.geom, %s, true), %s)
     FROM osm_piste piste
     JOIN osm_way way ON way.id = piste.way_id
@@ -261,7 +284,7 @@ def whole_pistes(area_ids, cutoff=_READ):
     area_ids = list(area_ids)
     rows = {area_id: ([], set(), [], [], {}) for area_id in area_ids}  # as the arguments of join_pistes
     with connection.cursor() as cursor:
-        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M, TOUCH_M, TOUCH_M])
+        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M, TOUCH_M, TOUCH_M, TOUCH_M])
         for area_id, first, second, kind, number in cursor.fetchall():
             label_links, unlabelled, touching, same_number, numbers = rows[area_id]
             if kind == 0:
@@ -316,19 +339,25 @@ def _build(area_id, name, tolerance):
             for lift_id, lift_name, osm_way, line in cursor.fetchall()
         ]
         cursor.execute(PISTE_LINES_SQL, [tolerance, DECIMALS, list(counted)])
-        pistes = [
-            _feature(
-                piste_id,
-                line,
-                name=piste_name,
-                ref=ref,
-                difficulty=difficulty,
-                counted=counted[piste_id],
-                piste=piste_of.get(piste_id, piste_id),  # .get: an import may run between the two queries
-                osm_way=osm_way,
-            )
-            for piste_id, piste_name, ref, difficulty, osm_way, line in cursor.fetchall()
-        ]
+        rows = cursor.fetchall()
+    grades = defaultdict(list)
+    for piste_id, _, _, difficulty, length, *_ in rows:
+        grades[piste_of.get(piste_id, piste_id)].append((length, difficulty))  # .get: an import may run meanwhile
+    grades = {piste: shown_grade(ways) for piste, ways in grades.items()}
+    pistes = [
+        _feature(
+            piste_id,
+            line,
+            name=piste_name,
+            ref=ref,
+            difficulty=difficulty,
+            counted=counted[piste_id],
+            piste=piste_of.get(piste_id, piste_id),
+            piste_difficulty=grades[piste_of.get(piste_id, piste_id)],
+            osm_way=osm_way,
+        )
+        for piste_id, piste_name, ref, difficulty, _, osm_way, line in rows
+    ]
     document = {
         "id": area_id,
         "name": name,

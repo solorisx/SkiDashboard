@@ -16,7 +16,7 @@ from django.core.cache import caches
 from django.core.cache.backends.db import DatabaseCache
 from django.db import OperationalError, connection, transaction
 
-from osm import history
+from osm import area_map, history
 from osm.models import Piste
 from osm.nearby import along, gone_parts, pistes_near
 
@@ -131,7 +131,7 @@ def nearby_pistes(activity, lap):
             "piste_ids": [piste.pk for piste in ways],
             "name": next(filter(None, (_text(piste.name) for piste in ways)), None),
             "ref": next(filter(None, (_text(piste.ref) for piste in ways)), None),
-            "difficulty": ways[0].piste_difficulty or None,
+            "difficulty": area_map.shown_grade([(piste.length, piste.piste_difficulty) for piste in ways]),
             "metres": min(found[piste.pk] for piste in ways if piste.pk in found),
         }
         for key, ways in groups.items()

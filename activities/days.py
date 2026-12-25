@@ -90,15 +90,21 @@ PARTS_SQL = f"""
                         %(touch)s / 100000.0
                     )
                     AND {area_map.MAP_PISTES}
-                    AND {area_map.grade_sql("piste")} = part.grade
+                    AND (
+                        {area_map.grade_sql("piste")} = part.grade
+                        OR {area_map.key_sql("piste.name")} = part.name_key
+                    )
                     AND {_LIVING.format("piste")}
                 OFFSET 0
             ) other
-            -- Two with a label are compared only if their number can join them
+            -- Two with a label are compared only if their number or their name can join them
             WHERE (
-                    COALESCE(other.name_key, other.ref_key) IS NULL
-                    OR COALESCE(part.name_key, part.ref_key) IS NULL
-                    OR {area_map.same_number_sql("part", "other")}
+                    other.grade = part.grade AND (
+                        COALESCE(other.name_key, other.ref_key) IS NULL
+                        OR COALESCE(part.name_key, part.ref_key) IS NULL
+                        OR {area_map.same_number_sql("part", "other")}
+                    )
+                    OR {area_map.same_name_sql("part", "other")}
                 )
                 -- Degrees of longitude shortened to those of latitude: as good over 5 m, and far cheaper than geography
                 AND ST_DWithin(
@@ -354,7 +360,9 @@ def _piste_items(rides, pistes, borrowed, ever, season, changed):
             "ride_ids": [ride["id"] for ride in parts],
             "name": name,
             "ref": ref,
-            "difficulty": parts[0]["piste__piste_difficulty"] or None,
+            "difficulty": area_map.shown_grade(
+                [(ride["piste__length"], ride["piste__piste_difficulty"]) for ride in parts]
+            ),
             # The ride with which the whole piste was ridden is one of this item's
             "is_new_ever": labelled and any(ride["id"] in ever for ride in parts),
             "is_new_season": labelled and any(ride["id"] in season for ride in parts),

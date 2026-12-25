@@ -121,11 +121,21 @@ class Membership(ResortTestCase):
                 "difficulty": "easy",
                 "counted": False,
                 "piste": link,
+                "piste_difficulty": "easy",
                 "osm_way": Piste.objects.get(pk=link).way.osm_id,
             },
         )
         self.assertFalse(features["short"]["counted"])
         self.assertTrue(features["crossing"]["counted"])
+
+    def test_the_ways_of_a_piste_in_two_grades_keep_theirs_and_name_the_pistes(self):
+        make_piste("twice", [(100, 100), (100, 500)], piste_difficulty="easy")
+        make_piste("twice", [(100, 500), (100, 700)], piste_difficulty="advanced")
+        found = [f["properties"] for f in self.read()[0]["pistes"]["features"] if f["properties"]["name"] == "twice"]
+        self.assertEqual(sorted(x["difficulty"] for x in found), ["advanced", "easy"])
+        self.assertEqual(
+            {(x["piste_difficulty"], x["piste"]) for x in found}, {("easy", min(x["piste"] for x in found))}
+        )
 
     def test_every_piste_has_its_whole_piste(self):
         upper = make_piste("cut", [(100, 100), (100, 500)])
@@ -264,7 +274,7 @@ class WholePistes(TestCase):
         area = self.make_area()
         ways = [
             self.piste(area, 0, 200),
-            self.piste(area, 200, 400, piste_difficulty="advanced"),
+            self.piste(area, 206, 400, piste_difficulty="advanced"),  # another grade, 6 m off
             self.piste(area, 400, 600, "Other"),
             self.piste(area, 610, 800, None),
             self.piste(area, 810, 1000, None),
@@ -277,6 +287,54 @@ class WholePistes(TestCase):
         a, b = self.piste(area, 0, 100), self.piste(area, 3600, 3700)
         middle = self.piste(area, 1800, 1900, piste_difficulty="advanced")
         self.assertEqual(self.groups(area), [{a.pk}, {b.pk}, {middle.pk}])
+
+    def test_one_name_in_two_grades_is_one_piste_if_the_parts_touch(self):
+        for name, south, grade, joined in (
+            ("Long Run", 204, "advanced", True),
+            ("Long Run", 206, "advanced", False),
+            ("Long Run", 204, None, True),
+            ("4", 204, "advanced", False),
+            ("A 12b", 204, "advanced", False),
+            ("10-12", 204, "advanced", False),
+            ("Run 4", 204, "advanced", True),
+        ):
+            with self.subTest(name=name, south=south, grade=grade):
+                Piste.objects.all().delete()
+                area = self.make_area()
+                upper = self.piste(area, 0, 200, name)
+                lower = self.piste(area, south, 400, name, piste_difficulty=grade)
+                expected = [{upper.pk, lower.pk}] if joined else [{upper.pk}, {lower.pk}]
+                self.assertEqual(self.groups(area), expected)
+                found = _whole_pistes([upper.pk, lower.pk])
+                self.assertEqual(found[upper.pk] == found[lower.pk], joined)
+                # One way leads to the other also when the day page asks for it alone
+                for way in (upper, lower):
+                    self.assertEqual(len(_whole_pistes([way.pk])), 2 if joined else 1)
+
+    def test_an_unlabelled_way_that_touches_one_piste_of_two_grades_belongs_to_it(self):
+        area = self.make_area()
+        ways = [
+            self.piste(area, 0, 200),
+            self.piste(area, 200, 400, piste_difficulty="advanced"),
+            self.piste(area, 400, 500, None, piste_difficulty="advanced"),
+        ]
+        self.assertEqual(self.groups(area), [{way.pk for way in ways}])
+        self.assertEqual(len(set(_whole_pistes([way.pk for way in ways]).values())), 1)
+
+    def test_the_grade_shown_is_the_longest_ways_of_two_the_harder(self):
+        for ways, shown in (
+            (((300, "easy"), (200, "expert")), "easy"),
+            (((200, "easy"), (300, "intermediate")), "intermediate"),
+            (((200, "intermediate"), (200, "easy")), "intermediate"),
+            (((200, "easy"), (200, "advanced")), "advanced"),
+            (((200, None), (200, "novice")), "novice"),
+            (((200, "odd"), (200, "novice")), "novice"),
+            (((None, "expert"), (100, "easy")), "easy"),
+            (((300, None), (200, "easy")), None),
+            (((200, "Advanced"), (200, "easy")), "Advanced"),
+        ):
+            with self.subTest(ways=ways):
+                self.assertEqual(area_map.shown_grade(ways), shown)
 
     def test_ref_stands_in_for_the_name_and_no_grade_is_one_grade(self):
         area = self.make_area()
@@ -478,7 +536,7 @@ class WholePistes(TestCase):
         for way, piste in _whole_pistes(ids).items():
             days.setdefault(piste, set()).add(way)
         self.assertEqual(self.groups(area), sorted((ways for ways in days.values() if ways - off_map), key=min))
-        self.assertEqual(len(days), 18)
+        self.assertEqual(len(days), 17)
 
     def test_a_ref_only_part_joins_a_named_one_within_50_metres(self):
         for latitude in (0.0, 46.0, 69.0):
@@ -541,7 +599,7 @@ class WholePistes(TestCase):
                     area,
                     north,
                     north + length,
-                    rng.choice((None, None, " ", "Run", "run", "Far", "Far Funpark")),
+                    rng.choice((None, None, " ", "Run", "run", "Far", "Far Funpark", "4")),
                     ref=rng.choice((None, "7", "7", "7 a", "7A")),
                     piste_difficulty=rng.choice(("easy", "easy", "Easy", "advanced", None)),
                     piste_type=rng.choice(("downhill", "connection")),

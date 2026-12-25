@@ -142,7 +142,9 @@ class NewRides(DayRidesTestCase):
         self.assertEqual(self.counts(self.ride(at(2026, 1, 10), upper))["pistes"], 1)
 
     def test_same_name_another_difficulty_is_another_piste(self):
-        activity = self.ride(at(2026, 1, 10), make_piste("Run"), make_piste("Run", difficulty="advanced"))
+        # Ten metres beside it: two that touch are one piste (TwoGrades)
+        other = make_piste("Run", difficulty="advanced", line=((7.0002, 46.0), (7.0012, 46.001)))
+        activity = self.ride(at(2026, 1, 10), make_piste("Run"), other)
         self.assertEqual(len(self.day(activity)[1]), 2)
         self.assertEqual(self.counts(activity)["pistes"], 2)
 
@@ -331,6 +333,45 @@ class ShortPieces(DayRidesTestCase):
         self.assertEqual([x["listed"] for x in self.day(activity)[1]], [True, False])
         for flag in ("is_new_ever", "is_new_season"):
             self.assertEqual(self.counts(activity, flag), {"lifts": 0, "pistes": 1})
+
+
+class TwoGrades(DayRidesTestCase):
+    """One name in two grades, touching, is one piste."""
+
+    def parts(self, gap=0.0, name="Long Run", kind="downhill", lengths=(300, 200)):
+        first = make_piste(
+            name, difficulty="intermediate", kind=kind, length=lengths[0], line=((7.0, 46.0), (7.0, 46.002))
+        )
+        south = 46.002 + gap / 111_200
+        second = make_piste(name, difficulty="easy", kind=kind, length=lengths[1], line=((7.0, south), (7.0, 46.004)))
+        return first, second
+
+    def test_one_on_the_day_and_in_the_totals_in_the_grade_of_what_was_ridden(self):
+        first, second = self.parts()
+        activity = self.ride(at(2026, 1, 10), first, second)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["piste_ids"], item["difficulty"]), ([first.pk, second.pk], "intermediate"))
+        self.assertEqual(self.counts(activity)["pistes"], 1)
+        (progress,) = days.piste_progress(self.scope.mine(PisteRide)).values()
+        self.assertEqual((progress.share, progress.ways), (1, {first.pk, second.pk}))
+        (item,) = self.day(self.ride(at(2026, 1, 11), second))[1]
+        self.assertEqual(item["difficulty"], "easy")
+
+    def test_six_metres_apart_or_named_by_a_number_they_are_two(self):
+        for gap, name in ((6, "Long Run"), (0, "4")):
+            with self.subTest(gap=gap, name=name):
+                PisteRide.objects.all().delete()
+                Piste.objects.all().delete()
+                activity = self.ride(at(2026, 1, 10), *self.parts(gap, name))
+                self.assertEqual(len(self.day(activity)[1]), 2)
+
+    def test_the_short_rule_takes_both_parts_together(self):
+        first, second = self.parts(kind="connection", lengths=(60, 60))
+        run = make_piste("Run", north=1)
+        for lines, listed in (((run, first), [True, False]), ((run, first, second), [True, True])):
+            with self.subTest(parts=len(lines) - 1):
+                items = self.day(self.ride(at(2026, 1, 10), *lines))[1]
+                self.assertEqual([item["listed"] for item in items], listed)
 
 
 class UnlabelledParts(DayRidesTestCase):
