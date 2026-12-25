@@ -421,6 +421,30 @@ test("a list that fails offers another try, also with a state", async () => {
   expect(where()).toBe("/passes/7/edit");
 });
 
+const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+test.each([
+  ["a 500", () => refused(500), { fromTab: true, fromPass: true }],
+  ["a 429", () => refused(429), { fromTab: true }],
+  ["no network", unreachable, { fromPass: true }],
+  ["a 500", () => refused(500), null],
+  ["no network", unreachable, null],
+])("an older list without the pass and then %s offers another try, state %#", async (_, answer, state) => {
+  show("/passes", [mine]);
+  await screen.findByText(t("passes.title"));
+  // At once, without the waits between tries
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
+  client.setQueryData(passesQuery.queryKey, [mine]);
+  await client.invalidateQueries({ queryKey: passesQuery.queryKey });
+  const answered = globalThis.fetch;
+  vi.stubGlobal("fetch", async (request: Request) =>
+    new URL(request.url).pathname === "/api/v1/passes" ? answer() : answered(request),
+  );
+  await act(() => router.navigate("/passes/8/edit", { state }));
+  expect(await screen.findByRole("button", { name: t("app.retry") })).toBeDefined();
+  expect(where()).toBe("/passes/8/edit");
+  expect(screen.queryByRole("heading", { name: t("pass.notFound") })).toBeNull();
+});
+
 const button = (name: string) => screen.getByRole("button", { name });
 const ask = async () => {
   await ready();

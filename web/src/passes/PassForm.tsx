@@ -412,7 +412,8 @@ function PassFormPage({ id }: { id?: number }) {
   const title = t(id === undefined ? "pass.add" : "pass.edit");
   // Forward after deleting it
   const [gone] = useState(() => id !== undefined && deleted.has(id));
-  const missing = !start && passes.data && !passes.isFetching;
+  // Not after a failed request: an older list may lack a pass that is there
+  const missing = !start && passes.data && !passes.isFetching && !passes.isError;
   // Opened from the tab or the pass's page and not there now: deleted, also where a reload has forgotten that
   const origin = useLocation().state as From;
   if (gone || (missing && (origin?.fromTab || origin?.fromPass))) return <Navigate to="/passes" replace />;
