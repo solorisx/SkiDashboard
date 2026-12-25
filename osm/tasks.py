@@ -39,6 +39,7 @@ def update_piste_segments_task(osm_id=None):
     longer than the time limit.
     """
     from activities.tasks import recompute_activity_segments_task
+    from .area_map import without_lines
     from .osm_segments import update_piste_segments
 
     started = monotonic()
@@ -50,6 +51,7 @@ def update_piste_segments_task(osm_id=None):
             f"Updated piste segments for {osm_id or 'all pistes'}: {len(affected_ids)} activities queued "
             f"({monotonic() - started:.0f}s)"
         )
+        without_lines()  # the last step of an import: keep it now, so that no page has to
     finally:
         cache.delete(segment_update_lock_key(osm_id))
 

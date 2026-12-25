@@ -154,6 +154,17 @@ OUTSIDE_GRADES_SQL = f"""
 BOUNDARY_SQL = "SELECT ST_AsGeoJSON(ST_Multi(ST_Simplify(geom, %s, true)), %s) FROM osm_skiarea WHERE id = %s"
 
 
+# The rule of ``members``, stopping at the first lift or piste of each area: listing them all takes five times as long
+_ANY_AREA = "area.id = ANY(%s)"
+WITH_LINES_SQL = f"""
+    SET LOCAL jit = off;
+    SELECT wanted.id FROM unnest(%s::bigint[]) AS wanted(id)
+    WHERE EXISTS ({PISTE_MEMBERS_SQL.replace(_ANY_AREA, "area.id = wanted.id")})
+        OR EXISTS ({LIFT_MEMBERS_SQL.replace(_ANY_AREA, "area.id = wanted.id")})
+"""
+WITHOUT_LINES_KEY = "areas_without_lines"
+
+
 class Members(NamedTuple):
     lifts: dict  # {area id: {lift id: aerialway type}}
     pistes: dict  # {area id: {piste id: counted for completeness}}
@@ -162,6 +173,31 @@ class Members(NamedTuple):
 def covered():
     """The ski areas the app covers: named, with a boundary."""
     return SkiArea.objects.filter(geom__isnull=False, name__gt="").exclude(name__icontains="unnamed")
+
+
+def without_lines():
+    """Ids of the covered areas with neither a lift nor a piste on the map now.
+
+    Kept per map version: working it out takes about a second for the whole world.
+    """
+    version = topology.map_version()  # before the reads, as in ``_store``
+    entry = cache.get(WITHOUT_LINES_KEY)
+    if entry and entry[0] == version:
+        return entry[1]
+    ids = list(covered().values_list("pk", flat=True))
+    cutoff = history.cutoff()
+    with connection.cursor() as cursor:
+        excluded = list(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
+        cursor.execute(WITH_LINES_SQL, [ids, cutoff, excluded, cutoff])
+        cursor.nextset()  # past the result of SET
+        empty = set(ids) - {row[0] for row in cursor.fetchall()}
+    cache.set(WITHOUT_LINES_KEY, (version, empty), CACHE_SECONDS)
+    return empty
+
+
+def covered_with_lines():
+    """The covered areas as the public list and number name them: with something to ride."""
+    return covered().exclude(pk__in=without_lines())
 
 
 def members(area_ids, cutoff=_READ):
