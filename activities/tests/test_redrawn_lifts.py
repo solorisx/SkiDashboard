@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString, MultiPolygon, Polygon
 from django.core.cache import cache
 from django.db import connection
 from django.db.models import F
@@ -13,7 +14,7 @@ from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from activities import days, redrawn_lifts, ride_edits, summary_mail
-from activities.badges import assign_badges
+from activities.badges import assign_badges, refresh_badges
 from activities.models import Activity, ActivityBadge, LiftRide, RideCorrection
 from activities.utils.completeness import calculate_activity_completeness, calculate_ski_area_completeness
 from api.base import Scope
@@ -23,6 +24,7 @@ from osm.models import Aerialway, SkiArea, Way
 from osm.tests_area_map import make_lift
 from osm.tests_history import ALL, age
 
+from .regression.resort import lonlat
 from .test_map_history import IMPORT, SEEN, HistoryTestCase
 
 FIRST = datetime(2026, 1, 15, 9, tzinfo=timezone.utc)
@@ -48,12 +50,23 @@ class RedrawnMixin:
         return old, new
 
     def ridden(self, lift, start=FIRST, **fields):
-        activity = make_activity(self.user, start_time=start, ski_area=self.area, num_lift_rides=1, **fields)
+        fields.setdefault("ski_area", self.area)
+        activity = make_activity(self.user, start_time=start, num_lift_rides=1, **fields)
         LiftRide.objects.create(lap=make_lap(activity), aerialway=lift, uphill=True, timestamp=start)
         return activity
 
     def lift_of(self, activity):
         return LiftRide.objects.get(lap__activity=activity).aerialway
+
+    def cover(self, box=None):
+        """Give the area a boundary around the lifts, which its badges need, and judge them as the worker does."""
+        box = box or (*lonlat(-500, -500), *lonlat(5000, 5000))
+        SkiArea.objects.filter(pk=self.area.pk).update(geom=MultiPolygon(Polygon.from_bbox(box), srid=4326))
+        topology.bump()
+        self.refresh.side_effect = refresh_badges
+
+    def keys(self):
+        return sorted(ActivityBadge.objects.values_list("badge__natural_key", flat=True))
 
 
 class RedrawnLiftTests(RedrawnMixin, HistoryTestCase):
@@ -131,16 +144,26 @@ class RedrawnLiftTests(RedrawnMixin, HistoryTestCase):
 
     def test_badges_of_a_moved_day_are_brought_up_to_date(self):
         old, new = self.redrawn()
+        self.cover()
         activity = self.ridden(old)
         assign_badges(activity)
-        keys = lambda: sorted(ActivityBadge.objects.values_list("badge__natural_key", flat=True))
-        self.assertNotIn("DAILY_COMPLETENESS_100", keys())
+        refresh_badges(self.user.pk, [[FIRST.isoformat(), "UTC", [self.area.pk]]])
+        self.assertNotIn("AREA:1:LIFTS:100", self.keys())
 
         self.move()
 
-        self.assertIn("DAILY_COMPLETENESS_100", keys())
-        self.assertIn("COMPLETENESS_100", keys())
-        self.assertEqual(len(keys()), len(set(keys())))
+        self.assertEqual(self.keys(), ["AREA:1:LIFTS:100", "FIRST_SKI_AREA"])
+
+    def test_the_badges_of_a_crossed_area_are_brought_up_to_date_too(self):
+        old, new = self.redrawn()
+        self.cover()
+        # Assigned to the area next door, with a line through both
+        line = LineString(lonlat(0, 500), lonlat(20, 500), srid=4326)
+        self.ridden(old, geom=line, ski_area=SkiArea.objects.create(osm_id=2, name="Next Peak"))
+
+        self.move()
+
+        self.assertIn("AREA:1:LIFTS:100", self.keys())
 
     def test_a_moved_day_has_the_other_days_badges_refreshed(self):
         old, new = self.redrawn()
@@ -150,7 +173,8 @@ class RedrawnLiftTests(RedrawnMixin, HistoryTestCase):
 
         (user_id, changes), _ = self.refresh.call_args
         self.assertEqual((self.refresh.call_count, user_id), (1, self.user.pk))
-        self.assertEqual(changes, [[FIRST.isoformat(), None, [self.area.pk]]])
+        # The area of the day, and the same as an area to judge, where nothing may be taken away
+        self.assertEqual(changes, [[FIRST.isoformat(), None, [self.area.pk, -2 * self.area.pk]]])
 
     def test_the_log_names_the_old_and_new_lifts(self):
         old, new = self.redrawn()
@@ -488,16 +512,14 @@ class ComingBackTests(RedrawnMixin, TestCase):
         self.assertEqual(RideCorrection.objects.count(), 1)
 
     def test_badges_are_up_to_date_after_the_way_back(self):
+        self.cover((6.9, 46.4, 7.5, 46.6))  # around the imported lifts, without the far ones
         self.week(A)
         self.week(B)
         self.ridden(self.lift(B))
 
         self.week(A)
 
-        keys = list(ActivityBadge.objects.values_list("badge__natural_key", flat=True))
-        self.assertIn("DAILY_COMPLETENESS_100", keys)
-        self.assertIn("COMPLETENESS_100", keys)
-        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(self.keys(), ["AREA:1:LIFTS:100", "FIRST_SKI_AREA"])
 
     def clear(self):
         LiftRide.objects.all().delete()

@@ -1,11 +1,14 @@
 from collections import defaultdict
 from datetime import date
 
+from django import forms
 from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F
 from django.forms.models import BaseInlineFormSet
+from django.utils import timezone
+from django_countries import countries
 
 from . import topology
 from .models import (
@@ -69,6 +72,19 @@ admin.site.register(Way, TopologyAdmin)
 admin.site.register(Piste, MapAdmin)
 
 
+class SkiAreaForm(forms.ModelForm):
+    """Kosovo has no ISO code, so ``django_countries`` does not know the "XK" the import stores."""
+
+    country = forms.ChoiceField(required=False, choices=[("", "---------"), *countries, ("XK", "Kosovo")])
+
+    def clean_country(self):
+        return self.cleaned_data["country"] or None
+
+    def _get_validation_exclusions(self):
+        # The model would refuse "XK"
+        return super()._get_validation_exclusions() | {"country"}
+
+
 @admin.register(SkiArea)
 class SkiAreaAdmin(MapAdmin):
     search_fields = ["name"]  # also lets other forms find an area by typing instead of loading them all
@@ -77,6 +93,13 @@ class SkiAreaAdmin(MapAdmin):
     # way and ways as inputs would each list every way of the map. ways and tags would be required to save, and areas
     # without an outline have neither
     readonly_fields = ["way", "ways", "tags", "lift_count", "counted_since"]
+    form = SkiAreaForm
+
+    def save_model(self, request, obj, form, change):
+        # An area that staff move to another region counts there from now on
+        if "region" in form.changed_data and obj.counted_since:
+            obj.counted_since = timezone.now().date()
+        super().save_model(request, obj, form, change)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "region":

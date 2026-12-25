@@ -1,6 +1,6 @@
 # ADR-0014: Listed prices, and the areas of a pass by period
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Milestone:** 2.0
 - **Issues:** slopelog-planning #86 (decision, prices), #549 (periods), #507 (showing ranges)

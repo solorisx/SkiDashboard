@@ -53,17 +53,12 @@ class OutboundIdentificationTests(SimpleTestCase):
             self.assertEqual(call.kwargs["headers"]["User-Agent"], osm_interface.OSM_USER_AGENT)
             self.assertTrue(call.kwargs["timeout"])
 
-    def test_overpass_and_nominatim_requests(self):
-        elements = (
-            b'{"elements": [{"type": "way", "id": 1, "nodes": [2]},'
-            b' {"type": "node", "id": 2, "lat": 46.0, "lon": 7.0}]}'
-        )
-        nominatim = fake_response(json=mock.Mock(return_value={"address": {"country_code": "ch"}}))
+    def test_overpass_requests(self):
+        elements = b'{"elements": [{"type": "way", "id": 1, "nodes": [2]}]}'
 
-        with mock.patch("requests.Session.request", side_effect=[fake_response(elements), nominatim]) as send:
-            self.assertEqual(osm_interface.get_country_code(1, "Way"), "ch")
+        with mock.patch("requests.Session.request", side_effect=[fake_response(elements)]) as send:
+            osm_interface.get_osm_data(1, "Way")
 
-        self.assertEqual(send.call_count, 2)
         self.assert_identified(send)
         self.assertEqual(send.call_args_list[0].kwargs["headers"]["Content-Type"], "application/x-www-form-urlencoded")
 

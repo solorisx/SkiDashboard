@@ -682,6 +682,12 @@ def scheduled_strava_sync(manual=False):
     except Exception as exc:
         logger.error(f"Reprocess campaign: could not start: {type(exc).__name__}")
     try:
+        from . import area_backfill
+
+        area_backfill.kick()
+    except Exception as exc:
+        logger.error(f"Area badge backfill: could not start: {type(exc).__name__}")
+    try:
         bulk.kick()
     except Exception as exc:
         logger.error(f"Bulk import: could not start: {type(exc).__name__}")
@@ -713,6 +719,13 @@ def refresh_badges_task(user_id, changes):
     from .badges import refresh_badges
 
     refresh_badges(user_id, changes)
+
+
+@shared_task(ignore_result=True)
+def area_backfill_step_task():
+    from . import area_backfill
+
+    area_backfill.step()
 
 
 @shared_task

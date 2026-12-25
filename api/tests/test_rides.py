@@ -17,10 +17,10 @@ from django.db import connection, connections, transaction
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
-from activities import ride_edits
+from activities import tasks, ride_edits
 from activities.activity_parser import process_track
 from activities.ingest.track import Track, TrackPoint
-from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide, RideCorrection
+from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide, RideCorrection
 from activities.utils import completeness_cache
 from core.models import UserProfile
 from osm import piste_groups, topology
@@ -339,7 +339,10 @@ class Writing(RideTestCase):
                 self.assertEqual(assign.call_args.args[0].pk, self.activity.pk)
                 [(user_id, changes)] = [call.args for call in refresh.call_args_list]
                 self.assertEqual(user_id, self.user.pk)
-                self.assertIn([self.activity.start_time.isoformat(), "Asia/Tokyo", [self.area.pk]], changes)
+                self.assertIn(
+                    [self.activity.start_time.isoformat(), "Asia/Tokyo", [self.area.pk, -(2 * self.area.pk + 1)]],
+                    changes,
+                )
                 transaction.set_rollback(True)
 
     def test_area_totals_and_next_right_after_a_write(self):
@@ -352,10 +355,12 @@ class Writing(RideTestCase):
         make_pass(self.user, skiarea=self.area)
         half, whole = {"ridden": 1, "total": 2}, {"ridden": 2, "total": 2}
         self.assertEqual(seen(), ({**half, "new": 1}, 1, half, [half]))
-        self.add()
+        with patch("activities.tasks.refresh_badges_task.delay", side_effect=tasks.refresh_badges_task):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.add()
         self.assertEqual(seen()[:3], ({**whole, "new": 2}, 2, whole))
         badges = set(ActivityBadge.objects.filter(activity=self.activity).values_list("badge__natural_key", flat=True))
-        self.assertIn("COMPLETENESS_100", badges)
+        self.assertIn(f"AREA:{self.area.osm_id}:LIFTS:100", badges)
 
 
 class AfterTheLastRun(RideTestCase):
@@ -1266,6 +1271,14 @@ class AtOnce(Days, TransactionTestCase):
     def another_day_that_earns_a_badge(self):
         other, [lap] = self.day("Asia/Tokyo", utc(1, 23, 30), utc(2, 0))
         self.lift_ride(lap, utc(1, 23, 40))
+        badge = Badge.objects.create(natural_key="AREA:1:LIFTS:100", name="All lifts")
+        # A write whose badges put a row on another day: the area badges themselves come after the commit
+        writes = patch(
+            "activities.ride_edits.assign_badges",
+            side_effect=lambda activity: ActivityBadge.objects.create(activity=other, badge=badge),
+        )
+        writes.start()
+        self.addCleanup(writes.stop)
         return other
 
     def test_another_day_is_locked_when_a_badge_goes_to_it(self):
