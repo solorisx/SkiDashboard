@@ -50,12 +50,13 @@ function show(path = "/areas/3/days", answers: Answers = {}) {
     ],
     { initialEntries: [path] },
   );
+  const client = createQueryClient();
   render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { asked, router };
+  return { asked, router, client };
 }
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -158,6 +159,20 @@ test("more than 50 days load on request", async () => {
   await settle();
   expect(rows()).toHaveLength(60);
   expect(asked.at(-1)).toBe("page=2&page_size=50&area_id=3");
+});
+
+test("follows an import or a deleted day without a reload", async () => {
+  let days = 2;
+  const { client } = show("/areas/3/days", { all: () => skied(days)(), days: () => total(days)() });
+  await loaded();
+  days = 1;
+  // As after an import, a correction or a deleted day
+  await act(async () => {
+    for (const key of ["days", "areas"]) await client.invalidateQueries({ queryKey: [key] });
+  });
+  await settle();
+  expect(figures()).toBe("1 ski day");
+  expect(rows()).toHaveLength(1);
 });
 
 test("an id that is none has no page", () => {
