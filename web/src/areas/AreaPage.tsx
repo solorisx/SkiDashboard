@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { type FocusEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigationType, useParams, useSearchParams } from "react-router";
 
 import { allRiddenQuery, areaMapQuery, seasonRiddenQuery } from "../api/areas";
@@ -13,7 +13,7 @@ import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/sign
 import { textBleed, textPane } from "../map/panes";
 import { t, tn } from "../messages";
 import { DaysRow } from "./AreaDaysPage";
-import { AreaMap } from "./AreaMap";
+import { AreaMap, type Point } from "./AreaMap";
 import { MapFoot, useOsm } from "./MapProblem";
 import { firstRidden, isPast, labelOf, type Period, periodOf, searchOf, short, when } from "./period";
 import { groupOf, joinLines, keyOf, LIFT_GROUPS, type Line, middle } from "./pistes";
@@ -128,7 +128,7 @@ function Row({ line, scheme, period }: { line: Line; scheme: Scheme; period: Per
       : "";
   return (
     // The outline of the first and last row follows the card's corners
-    <li data-row className="first:*:rounded-t-xl last:*:rounded-b-xl">
+    <li data-row data-line={keyOf(line)} className="first:*:rounded-t-xl last:*:rounded-b-xl">
       <Link
         to={`${isLift(line) ? "lifts" : "pistes"}/${line.id}${searchOf(period)}`}
         className="flex min-h-11 items-center gap-3 px-4 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link @max-[14rem]:flex-wrap @max-[14rem]:gap-y-1 @max-[14rem]:px-2"
@@ -298,6 +298,37 @@ function List({
   );
 }
 
+// The nearest row from where the event is; a heading and the filter have none
+const rowOf = (target: EventTarget) => (target as Element).closest("[data-line]");
+
+/**
+ * The map lights the line of the row under a mouse or pen, or reached with the keyboard: the last of the two. No state,
+ * so that no row renders for it: a list has hundreds.
+ */
+function usePointing() {
+  const point = useRef<Point>(null);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const light = (row: Element | null, wait?: number) => {
+    clearTimeout(timer.current);
+    // Only where the map stands beside the list
+    const key = row && matchMedia("(width >= 1100px)").matches ? row.getAttribute("data-line") : null;
+    const set = () => point.current?.(key);
+    // The pointer on its way down the list: only the row it rests on
+    if (key && wait) timer.current = window.setTimeout(set, wait);
+    else set();
+  };
+  const handlers = {
+    onPointerOver: (event: PointerEvent) => event.pointerType !== "touch" && light(rowOf(event.target), 50),
+    onPointerLeave: (event: PointerEvent) =>
+      event.pointerType !== "touch" && light(event.currentTarget.querySelector("li:has(:focus-visible)")),
+    // A tap or click that focuses a link shows no focus, and lights nothing
+    onFocus: ({ target }: FocusEvent) => target.matches(":focus-visible") && light(rowOf(target)),
+    onBlur: () => light(null),
+  };
+  return [point, handlers] as const;
+}
+
 /** What a choice brought, for screen readers. */
 function announcement(lines: Line[], scheme: Scheme, period: Period, show: Show, kind: string | null) {
   const { shown, rows } = pick(lines, scheme, show, kind);
@@ -386,6 +417,7 @@ function AreaView({ id }: { id: number }) {
   }, [map.data, lines, scheme, kind]);
   const [noMap, setNoMap] = useState(false);
   const [drawnOnce, setDrawnOnce] = useState(false);
+  const [point, handlers] = usePointing();
   if (drawn && !drawnOnce) setDrawnOnce(true);
 
   // The address follows a choice a moment later: a second choice builds on the first, not on the address still shown
@@ -432,7 +464,7 @@ function AreaView({ id }: { id: number }) {
     <main className="relative mx-auto max-w-2xl wrap-anywhere">
       <Up to="/areas" label={t("areas.title")} map />
       {/* Once drawn, the map stays when the rides of the other period fail: the page says so below */}
-      <AreaMap data={drawn} queries={drawnOnce ? [map] : [map, chosen]} period={shownPeriod} onFail={setNoMap} />
+      <AreaMap ref={point} data={drawn} queries={drawnOnce ? [map] : [map, chosen]} period={shownPeriod} onFail={setNoMap} />
       {/* A sheet over the foot of the map, or beside it */}
       <div className={`${textPane} ${mapped ? "pt-3" : "pt-4"}`}>
         {mapped && drawnOnce && <Legend period={shownPeriod} />}
@@ -458,7 +490,7 @@ function AreaView({ id }: { id: number }) {
               <Figures lines={lines} length={ridden?.piste_share} scheme={scheme} period={shownPeriod} />
               <DaysRow areaId={id} days={ridden?.days} period={shownPeriod} search={limited ? "" : searchOf(shownPeriod)} />
               {/* The filter stays at the top only as far as the list goes, and never over the foot of the page */}
-              <div>
+              <div {...handlers}>
                 <List lines={lines} scheme={scheme} period={shownPeriod} show={show} kind={kind} choose={choose} />
               </div>
             </>

@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { StrictMode } from "react";
+import { createRef, StrictMode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -11,7 +11,7 @@ import { reportError } from "../app/errorReport";
 import { schemeAt } from "../lines/signs";
 import { WAIT_MS } from "../map/MapBox";
 import { t } from "../messages";
-import { AreaMap } from "./AreaMap";
+import { AreaMap, type Point } from "./AreaMap";
 import { type AreaData, drawArea } from "./drawArea";
 import { areaMap, ridden } from "./fixtures";
 import { joinLines } from "./pistes";
@@ -37,6 +37,8 @@ const config = { url: "http://t/{z}", attribution: "A", subdomains: "", max_zoom
 const handle = { update: vi.fn<(data: AreaData) => void>(), light: vi.fn<(key: string | null) => void>(), remove: vi.fn<() => void>() };
 const onFail = vi.fn<(failed: boolean) => void>();
 let tap: (key: string | null) => void;
+const pointer = createRef<Point>();
+const point = (key: string | null) => act(() => pointer.current!(key));
 
 type Props = { data: AreaData | undefined; period?: string; failed?: boolean };
 
@@ -55,6 +57,7 @@ function show(first: Props = { data }, { configStatus = 200 } = {}) {
               path="/areas/:id"
               element={
                 <AreaMap
+                  ref={pointer}
                   data={given}
                   queries={[{ data: {}, errorUpdateCount: 0 }, { data: failed ? undefined : {}, errorUpdateCount: failed ? 1 : 0 }]}
                   period={period}
@@ -245,6 +248,50 @@ test("a map made anew, as for another theme, lights the line of the open card", 
   await vi.waitFor(() => expect(vi.mocked(drawArea).mock.calls.length).toBe(made + 1));
   expect(handle.light).toHaveBeenCalledWith("lift-1");
   expect(vi.mocked(drawArea).mock.lastCall![1].dark).toBe(true);
+});
+
+test("the line pointed at is lit, and after it the line of the open card, which stays", async () => {
+  show();
+  await drawn();
+  await point("piste-11");
+  expect(handle.light).toHaveBeenLastCalledWith("piste-11");
+  await point(null);
+  expect(handle.light).toHaveBeenLastCalledWith(null);
+  await touch("lift-1");
+  await point("piste-11");
+  expect(handle.light).toHaveBeenLastCalledWith("piste-11");
+  expect(card().textContent).toContain("Cabin");
+  await point(null);
+  expect(handle.light).toHaveBeenLastCalledWith("lift-1");
+  await point("piste-11");
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(card().textContent).toBe("");
+});
+
+test("other lines on the map put the light of a pointed row out", async () => {
+  const view = show();
+  await drawn();
+  await touch("lift-1");
+  await point("piste-15");
+  view.show({ data: { ...data, matching: new Set(["lift-1"]) } });
+  await vi.waitFor(() => expect(handle.update).toHaveBeenCalled());
+  expect(handle.light).toHaveBeenLastCalledWith("lift-1");
+});
+
+test("a map made anew lights the row pointed at, and no map is no error", async () => {
+  const { client } = show();
+  await drawn();
+  await point("piste-13");
+  const made = vi.mocked(drawArea).mock.calls.length;
+  handle.light.mockReset();
+  act(() => void client.setQueryData(meQuery.queryKey, { theme: "dark" } as never));
+  await vi.waitFor(() => expect(vi.mocked(drawArea).mock.calls.length).toBe(made + 1));
+  expect(handle.light).toHaveBeenCalledWith("piste-13");
+  cleanup();
+  show({ data: undefined });
+  handle.light.mockReset();
+  await point("lift-1");
+  expect(handle.light).not.toHaveBeenCalled();
 });
 
 test("the card stands above the credits, however high they are", async () => {

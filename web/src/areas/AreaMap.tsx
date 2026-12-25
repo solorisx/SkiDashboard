@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import type { MapConfig } from "../api/days";
@@ -15,6 +15,8 @@ const load = () => import("./drawArea");
 
 type Handle = ReturnType<typeof drawArea>;
 type Query = Pick<UseQueryResult, "data" | "errorUpdateCount">;
+/** Lights the line of the row pointed at, none for null. The open card's line is lit again after it. */
+export type Point = (key: string | null) => void;
 
 /** What the card says of a line: since when it is ridden, how far it got, or that it is left. */
 function status(line: Line, period: Period) {
@@ -80,7 +82,9 @@ export function AreaMap({
   queries,
   period,
   onFail,
+  ref,
 }: {
+  ref?: Ref<Point>;
   data: AreaData | undefined;
   queries: [Query, ...Query[]];
   period: Period;
@@ -92,23 +96,36 @@ export function AreaMap({
   const [selected, setSelected] = useState<string | null>(null);
   const handle = useRef<Handle>(undefined);
   const latest = useRef(kept);
-  const lit = useRef(selected);
+  const chosenKey = useRef(selected);
+  const pointed = useRef<string | null>(null);
   const card = useRef<HTMLOutputElement>(null);
   const title = kept && t("map.areaTitle", { area: kept.geometry.name });
 
+  const relight = useCallback(() => handle.current?.light(pointed.current ?? chosenKey.current), []);
+  useImperativeHandle(
+    ref,
+    () => (key) => {
+      pointed.current = key;
+      relight();
+    },
+    [relight],
+  );
   useEffect(() => {
     latest.current = kept;
     if (kept) handle.current?.update(kept);
-  }, [kept]);
+    // Other lines: the row pointed at may be gone
+    pointed.current = null;
+    relight();
+  }, [kept, relight]);
   useEffect(() => {
-    lit.current = selected;
-    handle.current?.light(selected);
-  }, [selected]);
+    chosenKey.current = selected;
+    relight();
+  }, [selected, relight]);
 
   const draw = useCallback(
     ({ drawArea }: Awaited<ReturnType<typeof load>>, container: HTMLElement, config: MapConfig, dark: boolean, fail: () => void, drawn: () => void) => {
       const made = drawArea(container, { title: title!, data: latest.current!, config, dark, onTap: setSelected }, fail, drawn);
-      made.light(lit.current);
+      made.light(pointed.current ?? chosenKey.current);
       handle.current = made;
       const unstack = above(card.current, container);
       return () => {
