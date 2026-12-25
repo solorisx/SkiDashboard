@@ -166,7 +166,9 @@ class SeasonImageTests(SkiDaysBase):
         for index, rarity in enumerate(("bronze", "silver", "gold", "platinum", "legendary")):
             area = SkiArea.objects.create(name=f"Area {index}", osm_id=index + 1)
             activity = self.add(2026, 1, index + 1, 9, ski_area=area, total_descent=3000 + index)
-            badge = Badge.objects.create(natural_key=rarity, name=rarity, description="Test", rarity=rarity)
+            badge = Badge.objects.create(
+                natural_key=f"COMPLETENESS_{rarity}", name=rarity, description="Test", rarity=rarity
+            )
             ActivityBadge.objects.create(activity=activity, badge=badge)
         without = self.draw()
         Activity.objects.update(device_name="Garmin fēnix 6X")

@@ -79,7 +79,7 @@ class ActivityDetailQueryCountTests(QueryCountBase):
         cls.user = make_user("dora")
         cls.area = make_area()
         cls.badges = [
-            Badge.objects.create(natural_key=f"qc-{i}", name=f"Badge {i}", description="d", rarity="gold")
+            Badge.objects.create(natural_key=f"COMPLETENESS_qc-{i}", name=f"Badge {i}", description="d", rarity="gold")
             for i in range(3)
         ]
         cls.small = cls.make_day(1, rides=1, first_osm_id=1000)

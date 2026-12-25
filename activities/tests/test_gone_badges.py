@@ -16,7 +16,7 @@ from api.tests.test_gone import LAST_SEEN, import_without
 from core.models import UserProfile
 from osm.models import Aerialway, Piste
 
-KINDS = ("COMPLETENESS_", "DAILY_COMPLETENESS_", "LIFT_VARIETY_")
+KINDS = ("COMPLETENESS_",)
 
 
 class GoneBadgeTestCase(TestCase):
@@ -35,7 +35,7 @@ class GoneBadgeTestCase(TestCase):
         return activity
 
     def held(self):
-        """The completeness and variety badges of the user, whichever day holds them."""
+        """The completeness badges of the user, whichever day holds them."""
         keys = ActivityBadge.objects.filter(activity__user=self.user).values_list("badge__natural_key", flat=True)
         return {key for key in keys if key.startswith(KINDS)}
 
@@ -54,7 +54,7 @@ class Badges(GoneBadgeTestCase):
         activity = self.day(at(2026, 1, 10), lifts[:5])
         self.assign(activity)
         before = self.of(activity)
-        self.assertLessEqual({"COMPLETENESS_50", "DAILY_COMPLETENESS_50", "LIFT_VARIETY_5"}, before)
+        self.assertIn("COMPLETENESS_50", before)
         import_without(lifts[0])
         self.assign(activity)
         self.assertEqual(self.of(activity), before)
@@ -100,24 +100,6 @@ class Badges(GoneBadgeTestCase):
                     reassign_all_badges(self.user)
                     self.assertLessEqual(before, self.held(), step)
 
-    def test_a_daily_badge_survives_an_older_day_on_a_gone_lift(self):
-        lifts = self.lifts(5)
-        gone = lifts[4]
-        import_without(gone)
-        # Two of four: nobody rode the gone one yet
-        activity = self.day(at(2026, 1, 11), lifts[:2])
-        self.assign(activity)
-        self.assertIn("DAILY_COMPLETENESS_50", self.of(activity))
-        older = self.day(at(2026, 1, 10), [gone])
-        for _ in range(2):
-            self.assign(older, activity)
-            self.assertIn("DAILY_COMPLETENESS_50", self.of(activity))
-        reassign_all_badges(self.user)
-        self.assertIn("DAILY_COMPLETENESS_50", self.of(activity))
-        # A correction that leaves too few still takes it
-        ride_edits.delete_lift_ride(self.user, activity.pk, LiftRide.objects.filter(lap__activity=activity).first().pk)
-        self.assertNotIn("DAILY_COMPLETENESS_50", self.of(activity))
-
     def test_reparse_and_correction_keep_the_badges(self):
         lifts = self.lifts(5)
         gone = lifts[0]
@@ -133,20 +115,9 @@ class Badges(GoneBadgeTestCase):
         self.assign(activity)
         self.assertEqual(self.held(), before)
         ride_edits.add_lift_ride(self.user, activity.pk, lap.pk, lifts[3], lap.start_time.time(), True)
-        # Four of five now: a higher daily badge takes the place of the lower one
-        self.assertLessEqual(before - {"DAILY_COMPLETENESS_50"}, self.held())
-        self.assertIn("DAILY_COMPLETENESS_75", self.of(activity))
-
-    def test_the_variety_badge_follows_a_correction(self):
-        lifts = self.lifts(5)
-        activity = self.day(at(2026, 1, 10), lifts)
-        import_without(lifts[0])
-        self.assign(activity)
-        self.assertIn("LIFT_VARIETY_5", self.of(activity))
-
-        ride_edits.delete_lift_ride(self.user, activity.pk, LiftRide.objects.get(aerialway=lifts[0]).pk)
-
-        self.assertNotIn("LIFT_VARIETY_5", self.of(activity))
+        # Four of five now
+        self.assertLessEqual(before, self.held())
+        self.assertIn("COMPLETENESS_75", self.of(activity))
 
     def test_the_badge_total(self):
         lifts = self.lifts(10)
@@ -154,7 +125,7 @@ class Badges(GoneBadgeTestCase):
         # One gone lift that was ridden and one that was not: 5 of 9
         import_without(lifts[0], lifts[9])
         self.assign(activity)
-        self.assertLessEqual({"COMPLETENESS_50", "DAILY_COMPLETENESS_50"}, self.of(activity))
+        self.assertIn("COMPLETENESS_50", self.of(activity))
         self.assertNotIn("COMPLETENESS_75", self.of(activity))
 
 

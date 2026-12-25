@@ -42,6 +42,7 @@ from core.premium import get_current_season_label, is_premium_user, is_valid_sea
 from core.ratelimit import hit, refund, wait_text
 
 from ..models import Activity
+from ..badges import shown
 from ..delete_day import delete_day
 from ..ride_edits import Busy
 from ..utils.queries import get_user_activities_base_query
@@ -303,7 +304,9 @@ def activity_detail(request, activity_id):
     aerialways_dropdown = get_aerialways_with_distance(
         lat=activity.start_position.y, lon=activity.start_position.x, distance_km=20
     )
-    badges = sorted(activity.badges.select_related("badge"), key=lambda x: (-x.badge.rarity_order, x.badge.name))
+    badges = sorted(
+        activity.badges.filter(shown()).select_related("badge"), key=lambda x: (-x.badge.rarity_order, x.badge.name)
+    )
 
     # Check if user has opted in to Strava write
     user_opt_in_strava_write = False

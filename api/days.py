@@ -9,7 +9,7 @@ from django.http import Http404
 from ninja import Schema, Status
 
 from activities import days
-from activities.badges import BADGE_CONFIGS
+from activities.badges import BADGE_CONFIGS, shown
 from activities.delete_day import delete_day
 from activities.ride_edits import Busy
 from activities.devices import shown_device
@@ -338,7 +338,7 @@ def get_day(request, day_id: int):
     # Areas show all time, which a limited plan doesn't include
     area = activity.ski_area_id if is_premium_user(request.user) else None
     badges = sorted(
-        (row.badge for row in scope.mine(ActivityBadge).filter(activity=activity).select_related("badge")),
+        (row.badge for row in scope.mine(ActivityBadge).filter(shown(), activity=activity).select_related("badge")),
         key=lambda badge: (-badge.rarity_order, badge.name),
     )
     row = _row(activity, rides.values())

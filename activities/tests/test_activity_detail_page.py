@@ -229,7 +229,7 @@ class ActivityDetailRedesignTests(TestCase):
         for index, difficulty in enumerate(difficulties):
             name = HOSTILE if difficulty is None else None
             PisteRide.objects.create(lap=cls.lap, piste=make_piste(9200 + index, difficulty, name), timestamp=start)
-        badge = Badge.objects.create(natural_key="t-gold", name="Test Badge", description="d", rarity="gold")
+        badge = Badge.objects.create(natural_key="COMPLETENESS_75", name="Test Badge", description="d", rarity="gold")
         ActivityBadge.objects.create(activity=cls.activity, badge=badge, achieved_on=start)
 
     def render(self, activity=None):

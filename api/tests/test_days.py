@@ -13,7 +13,7 @@ from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from activities.activity_parser import process_track
-from activities.badges import BADGE_CONFIGS, get_streak_badge_config
+from activities.badges import BADGE_CONFIGS, is_retired
 from activities.models import Activity, ActivityBadge, Badge, IgnoredSource, Lap, LiftRide, PisteRide
 from activities.ride_edits import Busy
 from activities.tests.regression import resort, tracks
@@ -85,7 +85,7 @@ class ParsedDays(DaysTestCase):
             user=self.user, skiarea=area, valid_from="2025-11-01", valid_until="2026-04-30", price=100
         )
         ActivityBadge.objects.filter(activity=activity).delete()
-        for key, name, rarity in (("b", "Bronze one", "bronze"), ("g", "Gold one", "gold")):
+        for key, name, rarity in (("COMPLETENESS_b", "Bronze one", "bronze"), ("COMPLETENESS_g", "Gold one", "gold")):
             badge = Badge.objects.create(natural_key=key, name=name, rarity=rarity)
             ActivityBadge.objects.create(activity=activity, badge=badge)
 
@@ -502,45 +502,36 @@ class BadgeTexts(DaysTestCase):
         for key in BADGE_CONFIGS:
             self.badge(activity, key, description="An older text")
 
-        self.assertEqual(self.texts(activity), {key: config["description"] for key, config in BADGE_CONFIGS.items()})
+        kept = {key: config["description"] for key, config in BADGE_CONFIGS.items() if not is_retired(key)}
+        self.assertEqual(len(kept), 5)
+        self.assertEqual(self.texts(activity), kept)
 
     def test_the_stored_text_of_a_badge_the_code_does_not_list(self):
         activity = make_activity(self.user)
-        key, config = get_streak_badge_config(7)
-        self.badge(activity, key, description=config["description"], name="streak")
-        self.badge(activity, "NO_LONGER_AWARDED", description="  Once upon a time!\n", name="gone")
-        self.badge(activity, "EMPTY", description="", name="empty")
-        self.badge(activity, "SPACES", description="  \n ", name="spaces")
+        self.badge(activity, "COMPLETENESS_1", description="  Once upon a time!\n", name="gone")
+        self.badge(activity, "COMPLETENESS_2", description="", name="empty")
+        self.badge(activity, "COMPLETENESS_3", description="  \n ", name="spaces")
 
-        self.assertEqual(
-            self.texts(activity),
-            {"streak": "You skied 7 days in a row!", "gone": "Once upon a time!", "empty": "", "spaces": ""},
-        )
+        self.assertEqual(self.texts(activity), {"gone": "Once upon a time!", "empty": "", "spaces": ""})
 
-    def test_a_season_best_of_an_earlier_season_does_not_say_this_season(self):
-        activity = make_activity(self.user, start_time=on(2023, 1, 10))
-        for key in ("SEASON_BEST_LIFTS", "SEASON_BEST_DISTANCE"):
-            self.badge(activity, key, description="Your day this season!")
+    def test_retired_and_unknown_keys_are_not_shown(self):
+        activity = make_activity(self.user)
+        for key in ("LIFTS_5_DAY", "STREAK_GENERAL_7D", "SEASON_BEST_LIFTS", "NOBODY_KNOWS_IT", "COMPLETENESS_25"):
+            self.badge(activity, key)
 
-        self.assertEqual(
-            self.texts(activity),
-            {
-                "SEASON_BEST_LIFTS": "Your best lift rides day of the season!",
-                "SEASON_BEST_DISTANCE": "Your longest distance day of the season!",
-            },
-        )
+        self.assertEqual(list(self.texts(activity)), ["COMPLETENESS_25"])
 
     def test_rarest_first_and_no_query_per_badge(self):
         activity = make_activity(self.user)
-        self.badge(activity, "LIFTS_5_DAY")
+        self.badge(activity, "COMPLETENESS_25")
         self.day(activity)  # the first request fills the caches
         one = self.queries(f"/days/{activity.pk}")
         for n, rarity in enumerate(("gold", "legendary", "silver", "platinum", "gold", "bronze", "silver")):
-            self.badge(activity, f"X{n}", rarity=rarity, name=f"x{n}")
+            self.badge(activity, f"COMPLETENESS_x{n}", rarity=rarity, name=f"x{n}")
 
         self.assertEqual(
             [badge["name"] for badge in self.day(activity)["badges"]],
-            ["x1", "x3", "x0", "x4", "x2", "x6", "LIFTS_5_DAY", "x5"],
+            ["x1", "x3", "x0", "x4", "x2", "x6", "COMPLETENESS_25", "x5"],
         )
         self.assertEqual(self.queries(f"/days/{activity.pk}"), one)
 
