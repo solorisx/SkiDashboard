@@ -29,6 +29,7 @@ from django.db import DatabaseError, transaction
 from django.utils import timezone
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
+from core.cache_lock import add_if_free
 from core.models import UserProfile
 
 from . import reprocess_campaign, strava_quota
@@ -119,7 +120,7 @@ def _release(token: str) -> None:
 
 def _claim(token: str) -> bool:
     """Take or extend the lease for the chain of ``token``, unless another chain holds it."""
-    if cache.add(LEASE_KEY, token, LEASE_SECONDS):
+    if add_if_free(LEASE_KEY, token, LEASE_SECONDS):
         return True
     if cache.get(LEASE_KEY) != token:
         return False
@@ -136,7 +137,7 @@ def kick() -> None:
     if not enabled() or _allowance_used() or _next_user(0) is None:
         return
     token = uuid.uuid4().hex
-    if cache.add(LEASE_KEY, token, LEASE_SECONDS):
+    if add_if_free(LEASE_KEY, token, LEASE_SECONDS):
         try:
             _queue_step(token)
         except Exception:
