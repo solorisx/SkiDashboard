@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** The three service workers Django serves, run with a fake `self`, `caches` and `fetch`. */
+/** The service workers Django serves, run with a fake `self`, `caches` and `fetch`. */
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -15,7 +15,7 @@ const VALUES: Record<string, unknown> = { cache: MINE, shell: SHELL, assets: ASS
 type Listener = (event: unknown) => void;
 
 /** Runs a worker's script; `store` is the names of the caches and the addresses in each. */
-function load(name: "app-sw" | "app-sw-off" | "sw", store = new Map<string, Set<string>>(), missing: string[] = []) {
+function load(name: "app-sw" | "app-sw-off" | "sw" | "sw-off", store = new Map<string, Set<string>>(), missing: string[] = []) {
   const source = readFileSync(`../core/templates/pwa/${name}.js`, "utf8").replace(/\{\{ (\w+) \}\}/g, (_, key: string) =>
     JSON.stringify(VALUES[key]),
   );
@@ -136,6 +136,16 @@ test("switched off it deletes what the client stored and itself", async () => {
   await worker.run("install");
   await worker.run("activate");
   expect([...worker.store.keys()]).toEqual(["slopelog-shell-v3"]);
+  expect(worker.self.skipWaiting).toHaveBeenCalled();
+  expect(worker.self.registration.unregister).toHaveBeenCalled();
+  expect(Object.keys(worker.listeners)).toEqual(["install", "activate"]);
+});
+
+test("the old site's worker, switched off, deletes its own cache and itself, nothing of the client's", async () => {
+  const worker = load("sw-off", filled("slopelog-shell-v2", "slopelog-shell-v3", MINE, "slopelog-data-1", "slopelog-share"));
+  await worker.run("install");
+  await worker.run("activate");
+  expect([...worker.store.keys()]).toEqual([MINE, "slopelog-data-1", "slopelog-share"]);
   expect(worker.self.skipWaiting).toHaveBeenCalled();
   expect(worker.self.registration.unregister).toHaveBeenCalled();
   expect(Object.keys(worker.listeners)).toEqual(["install", "activate"]);
