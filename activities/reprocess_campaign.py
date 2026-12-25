@@ -32,14 +32,12 @@ from .reprocess import reprocess_provider
 
 logger = logging.getLogger(__name__)
 
-# No reprocess is planned. To start one, set this to the name of a new, empty migration in this app
-MIGRATION: Optional[str] = None
+# To start another reprocess, set this to the name of a new, empty migration in this app. None: none is planned
+MIGRATION: Optional[str] = "0037_reprocess_after_parser_fixes"
 ROLLOUT_SECONDS = 600
 
-# "zz-" keys are culled last (see core/ratelimit.py)
-CURSOR_KEY = "zz-reprocess:cursor"  # highest activity id queued so far
-DONE_KEY = "zz-reprocess:done"
-LEASE_KEY = "zz-reprocess:lease"  # held while a chain of steps is alive
+# What is kept in the cache: the highest activity id queued so far, whether all are, and who holds the chain of steps
+CURSOR, DONE, LEASE = "cursor", "done", "lease"
 LEASE_SECONDS = 3600  # longer than any wait between two steps
 
 BATCH_SIZE = 10
@@ -50,6 +48,11 @@ MAX_DAILY_USAGE = 0.6
 USAGE_WAIT_SECONDS = 900
 # How long people are told that their days were read again
 READ_AGAIN_DAYS = 30
+
+
+def cache_key(kind: str) -> str:
+    """With the migration's name, so that keys left over from one campaign don't cut a later one short."""
+    return f"zz-reprocess:{MIGRATION}:{kind}"  # "zz-" keys are culled last (see core/ratelimit.py)
 
 
 def marker() -> Optional[datetime]:
@@ -94,16 +97,16 @@ def _queue_step(countdown: int = 0) -> None:
 
 def kick() -> None:
     """Start the chain of steps, or start it again if it was lost. Cheap to call when there is nothing to do."""
-    if settings.DEBUG or cache.get(DONE_KEY):
+    if settings.DEBUG or cache.get(cache_key(DONE)):
         return
     before = marker()
     if before is None or timezone.now() < before or not _switched_on():
         return
-    if cache.add(LEASE_KEY, True, LEASE_SECONDS):
+    if cache.add(cache_key(LEASE), True, LEASE_SECONDS):
         try:
             _queue_step()
         except Exception:
-            cache.delete(LEASE_KEY)  # nothing was started, so the next tick may try again
+            cache.delete(cache_key(LEASE))  # nothing was started, so the next tick may try again
             raise
 
 
@@ -111,21 +114,21 @@ def step() -> None:
     """Queue the next batch and the next step."""
     before = marker()
     if settings.DEBUG or before is None or not _switched_on():
-        cache.delete(LEASE_KEY)
+        cache.delete(cache_key(LEASE))
         logger.info("Reprocess campaign: stopped")
         return
-    cache.set(LEASE_KEY, True, LEASE_SECONDS)
+    cache.set(cache_key(LEASE), True, LEASE_SECONDS)
     if usage_high():
         logger.info("Reprocess campaign: Strava API usage high, waiting %s s", USAGE_WAIT_SECONDS)
         _queue_step(USAGE_WAIT_SECONDS)
         return
 
-    batch = list(_pending(before).filter(pk__gt=cache.get(CURSOR_KEY) or 0)[:BATCH_SIZE])
+    batch = list(_pending(before).filter(pk__gt=cache.get(cache_key(CURSOR)) or 0)[:BATCH_SIZE])
     if not batch:
         _finish(before)
         return
     strava = _dispatch(batch)
-    cache.set(CURSOR_KEY, batch[-1].pk, None)
+    cache.set(cache_key(CURSOR), batch[-1].pk, None)
     _queue_step(max(MIN_STEP_SECONDS, strava * settings.STRAVA_FANOUT_STAGGER_SECONDS))
 
 
@@ -159,8 +162,8 @@ def _dispatch(batch) -> int:
 
 
 def _finish(before: datetime) -> None:
-    cache.set(DONE_KEY, True, None)
-    cache.delete(LEASE_KEY)
+    cache.set(cache_key(DONE), True, None)
+    cache.delete(cache_key(LEASE))
     # Their runs without a line keep their pistes, and their piste segments can't be recomputed either:
     # some of their laps were parsed before laps had a geometry
     laps = Lap.objects.filter(activity=OuterRef("pk"), geom__isnull=True)
