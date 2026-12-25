@@ -114,7 +114,7 @@ Recorded weekly in the orchestrator run log (ADR-0007):
 
 ## Labels
 
-- Status: `needs-spec` → `agent-ready` (no label means it's in progress or has a PR); `needs-human` means waiting on the owner's decision
+- Status: `needs-spec` → `agent-ready` → `in-progress` (set with the claim, `agent-ready` comes off; it stays until the change is merged and the issue closed); `needs-human` means waiting on the owner's decision
 - Role: `role:architect`, `role:implement`, `role:review`, `role:grunt`
 - Model hint: `model:opus`, `model:sonnet`, `model:haiku`
 - Area: `area:model`, `area:ingest`, `area:live`, `area:perf`, `area:ui`, `area:security`, `area:infra`
