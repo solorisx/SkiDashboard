@@ -3,12 +3,13 @@ from celery import shared_task
 from celery.signals import worker_ready
 from django.conf import settings
 from django.core.cache import cache
+from django.db.models import Exists, Max, OuterRef
 from time import monotonic
 import logging
 
 from core.cache_lock import add_if_free
 from osm.osm_downloader import load_osm
-from . import import_status, piste_groups, places, topology
+from . import area_map, import_status, piste_groups, places, topology
 from .osm_parser import parse_osm_file, create_stations_from_way_endpoints
 from .models import Aerialway, Piste
 import os
@@ -31,6 +32,16 @@ OSM_IMPORT_FOLLOWUPS_TIME_LIMIT = 3600
 PLACES_DONE_KEY = "zz-places:done"
 FIRST_PLACES_DELAY = 600  # until all services run the new code and its migrations
 
+WARM_UP_LOCK_KEY = "zz-lock:warm-up-maps"
+WARM_UP_SECONDS = piste_groups.LOCK_SECONDS
+WARM_UP_START_DELAY = 120  # until the worker of the previous release, which would drop the task, is gone
+# A build of the grouping that is queued or has failed holds its lock; look again until that lock has expired
+WARM_UP_RETRY_SECONDS = 60
+WARM_UP_RETRIES = piste_groups.LOCK_SECONDS // WARM_UP_RETRY_SECONDS + 1
+# The most areas whose lines are warmed, well within the entries of the cache; ``WARM_UP_BATCH`` of them at a time
+WARM_UP_AREAS = 500
+WARM_UP_BATCH = 50
+
 
 def segment_update_lock_key(osm_id=None):
     return f"zz-lock:update-segments:{osm_id or 'all'}"
@@ -48,7 +59,10 @@ def update_piste_segments_task(osm_id=None):
 
     started = monotonic()
     try:
-        affected_ids = update_piste_segments(osm_id, build_missing=osm_id is not None)
+        try:
+            affected_ids = update_piste_segments(osm_id, build_missing=osm_id is not None)
+        finally:
+            _queue_warm_up()  # the last step that changes the map; ahead of the recompute in the queue
         if affected_ids:
             recompute_activity_segments_task.delay(sorted(affected_ids))
         logger.info(
@@ -77,6 +91,7 @@ def parse_osm_file_task(osm_file_path, parse_options, only_if_changed=False):
         osm_import_followups_task.delay()
     elif imported and parse_options[2]:
         update_places_task.delay()
+        _queue_warm_up()
 
 
 def _import_osm_file(osm_file_path, parse_options, only_if_changed):
@@ -206,6 +221,72 @@ def build_piste_groups_task():
         piste_groups.build()
         logger.info(f"Grouped the pistes ({monotonic() - started:.0f}s)")
     cache.delete(piste_groups.LOCK_KEY)
+
+
+def _visited_areas():
+    """Ids of the covered areas that somebody's days are assigned to, latest visit first, then those only crossed."""
+    from activities.models import Activity
+
+    covered = area_map.covered()
+    assigned = (
+        Activity.objects.filter(ski_area__in=covered)
+        .values("ski_area_id")
+        .annotate(last=Max("start_time"))
+        .order_by("-last")
+        .values_list("ski_area_id", flat=True)
+    )
+    crossed = covered.filter(Exists(Activity.objects.filter(geom__intersects=OuterRef("geom"))))
+    return list(dict.fromkeys([*assigned, *crossed.values_list("pk", flat=True)]))[:WARM_UP_AREAS]
+
+
+def _warm_grouping():
+    """Build the grouping of pistes if this map version has none; False if a build is already queued or running."""
+    if piste_groups.kept() is not None:
+        return True
+    # With the lock, no web request queues a build of its own
+    if not add_if_free(piste_groups.LOCK_KEY, 1, piste_groups.LOCK_SECONDS):
+        return False
+    piste_groups.build()
+    cache.delete(piste_groups.LOCK_KEY)
+    return True
+
+
+@shared_task(soft_time_limit=WARM_UP_SECONDS - 60, time_limit=WARM_UP_SECONDS, ignore_result=True)
+def warm_up_maps_task(retries=0):
+    """Keep what pages would otherwise build first: the grouping of pistes, then the lines of the visited areas.
+
+    Only what is missing for this map version and these formats is built, so it may be queued at any time. One run at
+    a time: a run that finds another does nothing, and that one looks again if the map has changed since it began.
+    """
+    while add_if_free(WARM_UP_LOCK_KEY, 1, WARM_UP_SECONDS):
+        started = monotonic()
+        try:
+            version = topology.map_version()
+            grouped = _warm_grouping()
+            areas = _visited_areas()
+            for start in range(0, len(areas), WARM_UP_BATCH):
+                area_map.members(areas[start : start + WARM_UP_BATCH])
+        finally:
+            cache.delete(WARM_UP_LOCK_KEY)
+        logger.info(f"Warmed up the maps of {len(areas)} areas ({monotonic() - started:.0f}s)")
+        if topology.map_version() == version:
+            if not grouped and retries < WARM_UP_RETRIES:
+                _queue_warm_up(kwargs={"retries": retries + 1}, countdown=WARM_UP_RETRY_SECONDS)
+            return
+
+
+def _queue_warm_up(**options):
+    try:
+        warm_up_maps_task.apply_async(**options)
+    except Exception as exc:
+        # Pages then build what they need. No exception text: it can contain the broker URL
+        logger.warning(f"Could not queue the warm-up of the maps: {type(exc).__name__}")
+
+
+@worker_ready.connect
+def queue_warm_up_after_start(**kwargs):
+    """After a deploy that changed a format, or a lost cache, without a manual step."""
+    _queue_warm_up(countdown=WARM_UP_START_DELAY)
 
 
 @shared_task

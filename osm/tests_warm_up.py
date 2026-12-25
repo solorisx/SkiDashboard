@@ -1,0 +1,253 @@
+"""The kept lines of the areas and the warm-up after an import (``area_map.members``, ``tasks.warm_up_maps_task``)."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+from celery.signals import worker_ready
+from django.contrib.auth.models import User
+from django.contrib.gis.geos import LineString
+from django.core.cache import cache
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from activities.tests.regression.resort import build_resort, lonlat
+from api.tests.support import make_activity
+from osm import area_map, piste_groups, tasks, topology
+from osm.models import Aerialway, Piste, SkiArea
+from osm.tests_area_map import make_lift, make_piste
+
+NO_PISTE_GROUP_QUERY = "WITH RECURSIVE link"
+
+
+def member_queries(queries):
+    return [q["sql"] for q in queries if "FROM osm_skiarea area" in q["sql"]]
+
+
+class Base(TestCase):
+    def setUp(self):
+        piste_groups._held = None
+        cache.clear()
+        build_resort()
+        self.area = SkiArea.objects.get(name="Fictive Peak")
+        self.other = SkiArea.objects.exclude(pk=self.area.pk).filter(geom__isnull=False).first()
+
+    def read(self, ids=None, **kwargs):
+        with CaptureQueriesContext(connection) as queries:
+            found = area_map.members(ids or [self.area.pk], **kwargs)
+        return found, len(member_queries(queries))
+
+
+class KeptMembers(Base):
+    def test_the_second_read_takes_no_member_query(self):
+        first, read = self.read(cutoff=None)
+        self.assertEqual(read, 2)
+        self.assertEqual(self.read(cutoff=None), (first, 0))
+        self.assertTrue(first.lifts[self.area.pk] and first.pistes[self.area.pk])
+
+    def test_one_entry_answers_every_cutoff(self):
+        gone = make_lift("Gone", [(10, 10), (20, 20)], verified_on=timezone.now() - timedelta(days=900))
+        seen = make_piste("Old", [(10, 10), (200, 200)], verified_on=timezone.now() - timedelta(days=900))
+        everything, _ = self.read(cutoff=None)
+        living, read = self.read(cutoff=timezone.now() - timedelta(days=1))
+        self.assertEqual(read, 0)
+        self.assertIn(gone.pk, everything.lifts[self.area.pk])
+        self.assertIn(seen.pk, everything.pistes[self.area.pk])
+        self.assertNotIn(gone.pk, living.lifts[self.area.pk])
+        self.assertNotIn(seen.pk, living.pistes[self.area.pk])
+
+    def test_a_new_map_version_or_format_reads_again(self):
+        self.read()
+        lift = make_lift("New", [(10, 10), (20, 20)])
+        topology.bump_map()
+        found, read = self.read()
+        self.assertEqual(read, 2)
+        self.assertIn(lift.pk, found.lifts[self.area.pk])
+        with patch.object(area_map, "MEMBERS_FORMAT", area_map.MEMBERS_FORMAT + 1):
+            self.assertEqual(self.read()[1], 2)
+
+    def test_only_the_areas_without_an_entry_are_read(self):
+        self.read()
+        with CaptureQueriesContext(connection) as queries:
+            area_map.members([self.area.pk, self.other.pk])
+        read = member_queries(queries)
+        self.assertEqual(len(read), 2)
+        for sql in read:
+            self.assertIn(str(self.other.pk), sql)
+            self.assertNotIn(str(self.area.pk), sql.split("ANY(")[1].split(")")[0])
+
+    def test_one_entry_per_area_that_does_not_expire(self):
+        for _ in range(3):
+            topology.bump_map()
+            self.read()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT expires FROM django_cache_table WHERE cache_key LIKE %s", ["%area-members:%"])
+            expires = [row[0] for row in cursor.fetchall()]
+        self.assertEqual(len(expires), 1)
+        self.assertEqual(expires[0].year, 9999)
+
+
+class WarmUp(Base):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user("skier")
+        self.queued = patch.object(tasks.warm_up_maps_task, "apply_async").start()
+        self.addCleanup(patch.stopall)
+        patch.object(tasks.piste_groups, "_queue").start()
+
+    def visit(self, area, **fields):
+        return make_activity(self.user, ski_area=area, **fields)
+
+    def cross(self):
+        """A day that runs through the area but is assigned to none."""
+        track = LineString(lonlat(0, 0), lonlat(300, 300), srid=4326)
+        return make_activity(self.user, geom=track)
+
+    def warmed(self):
+        return [
+            pk
+            for pk in SkiArea.objects.values_list("pk", flat=True)
+            if cache.get(area_map.MEMBERS_KEY.format(pk)) is not None
+        ]
+
+    def test_it_keeps_the_grouping_and_the_lines_of_the_visited_areas(self):
+        self.visit(self.area)
+        tasks.warm_up_maps_task()
+        self.assertEqual(self.warmed(), [self.area.pk])
+        self.assertIsNotNone(piste_groups.kept())
+        with CaptureQueriesContext(connection) as queries:
+            found = area_map.whole_pistes([self.area.pk])
+        self.assertTrue(found[self.area.pk])
+        self.assertEqual(member_queries(queries), [])
+        self.assertFalse([q for q in queries if NO_PISTE_GROUP_QUERY in q["sql"]])
+        self.queued.assert_not_called()
+
+    def test_an_area_that_was_only_crossed_counts_as_visited(self):
+        self.cross()
+        tasks.warm_up_maps_task()
+        self.assertIn(self.area.pk, self.warmed())
+
+    def test_no_visit_no_lines(self):
+        tasks.warm_up_maps_task()
+        self.assertEqual(self.warmed(), [])
+
+    def test_the_latest_visits_come_first_up_to_the_cap(self):
+        now = timezone.now()
+        self.visit(self.area, start_time=now - timedelta(days=9))
+        self.visit(self.other, start_time=now)
+        with patch.object(tasks, "WARM_UP_AREAS", 1):
+            tasks.warm_up_maps_task()
+        self.assertEqual(self.warmed(), [self.other.pk])
+
+    def test_the_areas_are_read_in_batches(self):
+        self.visit(self.area)
+        self.visit(self.other)
+        with patch.object(tasks, "WARM_UP_BATCH", 1), patch.object(area_map, "members") as members:
+            tasks.warm_up_maps_task()
+        self.assertEqual([len(call.args[0]) for call in members.call_args_list], [1, 1])
+
+    def test_the_grouping_comes_first_under_its_lock(self):
+        self.visit(self.area)
+        order = []
+
+        def build():
+            order.append(("grouping", cache.get(piste_groups.LOCK_KEY)))
+
+        with patch.object(piste_groups, "build", build):
+            with patch.object(area_map, "members", side_effect=lambda ids: order.append("lines")):
+                tasks.warm_up_maps_task()
+        self.assertEqual(order, [("grouping", 1), "lines"])
+        self.assertIsNone(cache.get(piste_groups.LOCK_KEY))
+
+    def test_a_second_run_for_the_same_map_builds_nothing(self):
+        self.visit(self.area)
+        tasks.warm_up_maps_task()
+        with patch.object(piste_groups, "build") as build, CaptureQueriesContext(connection) as queries:
+            tasks.warm_up_maps_task()
+        build.assert_not_called()
+        self.assertEqual(member_queries(queries), [])
+
+    def test_a_run_beside_another_does_nothing(self):
+        self.visit(self.area)
+        cache.add(tasks.WARM_UP_LOCK_KEY, 1)
+        with patch.object(piste_groups, "build") as build:
+            tasks.warm_up_maps_task()
+        build.assert_not_called()
+        self.assertEqual(self.warmed(), [])
+
+    def test_a_map_that_changes_during_a_run_is_warmed_again(self):
+        self.visit(self.area)
+        build = piste_groups.build
+        runs = []
+
+        def change_once():
+            build()
+            if not runs:
+                topology.bump_map()
+            runs.append(1)
+
+        with patch.object(piste_groups, "build", change_once):
+            tasks.warm_up_maps_task()
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(cache.get(area_map.MEMBERS_KEY.format(self.area.pk))["version"], topology.map_version())
+        self.assertIsNotNone(piste_groups.kept())
+
+    def test_a_queued_build_of_the_grouping_is_left_alone_and_looked_at_again(self):
+        self.visit(self.area)
+        cache.add(piste_groups.LOCK_KEY, 1)
+        with patch.object(piste_groups, "build") as build:
+            tasks.warm_up_maps_task()
+        build.assert_not_called()
+        self.assertEqual(self.warmed(), [self.area.pk])
+        self.assertIsNotNone(cache.get(piste_groups.LOCK_KEY))
+        self.queued.assert_called_once_with(kwargs={"retries": 1}, countdown=tasks.WARM_UP_RETRY_SECONDS)
+        self.queued.reset_mock()
+        tasks.warm_up_maps_task(retries=tasks.WARM_UP_RETRIES)
+        self.queued.assert_not_called()
+
+    def test_a_broken_off_run_frees_its_lock(self):
+        self.visit(self.area)
+        with patch.object(piste_groups, "build", side_effect=ValueError), self.assertRaises(ValueError):
+            tasks.warm_up_maps_task()
+        self.assertIsNone(cache.get(tasks.WARM_UP_LOCK_KEY))
+        # As after a build that fails in its own task: a pause before the next try
+        self.assertIsNotNone(cache.get(piste_groups.LOCK_KEY))
+
+
+class Queued(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.queued = patch.object(tasks.warm_up_maps_task, "apply_async").start()
+        self.addCleanup(patch.stopall)
+
+    def test_after_the_segment_update_and_ahead_of_the_recompute(self):
+        order = []
+        self.queued.side_effect = lambda **kwargs: order.append("warm-up")
+        with patch("osm.osm_segments.update_piste_segments", side_effect=lambda *a, **k: order.append("update") or {1}):
+            with patch("activities.tasks.recompute_activity_segments_task.delay") as recompute:
+                recompute.side_effect = lambda ids: order.append("recompute")
+                tasks.update_piste_segments_task()
+        self.assertEqual(order, ["update", "warm-up", "recompute"])
+
+    def test_also_after_a_segment_update_that_failed(self):
+        with patch("osm.osm_segments.update_piste_segments", side_effect=ValueError), self.assertRaises(ValueError):
+            tasks.update_piste_segments_task()
+        self.queued.assert_called_once_with()
+
+    def test_after_an_import_of_relations_alone(self):
+        with patch.object(tasks, "_import_osm_file", return_value=True):
+            with patch.object(tasks.update_places_task, "delay"):
+                tasks.parse_osm_file_task("file", [False, False, True, False])
+        self.queued.assert_called_once_with()
+
+    def test_when_a_worker_starts(self):
+        with patch.object(tasks.update_places_task, "apply_async"):
+            worker_ready.send(sender=None)
+        self.queued.assert_called_once_with(countdown=tasks.WARM_UP_START_DELAY)
+
+    def test_a_broker_that_is_down_harms_nothing(self):
+        self.queued.side_effect = ConnectionError("redis://secret")
+        with self.assertLogs("osm.tasks", "WARNING") as logs:
+            tasks._queue_warm_up()
+        self.assertNotIn("secret", "".join(logs.output))
