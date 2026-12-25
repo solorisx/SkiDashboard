@@ -4869,14 +4869,16 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }) => {
+test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }, info) => {
   await page.goto("/app/");
   await page.getByRole("link", { name: "The season in full" }).click();
   await expect(page).toHaveURL(/\/app\/season$/);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText("Season 2025/26");
   await expect(heading).toBeFocused();
-  await expect(page.getByRole("navigation").getByRole("link", { name: "Days" })).toHaveAttribute("aria-current", "page");
+  // In the rail the season has a place of its own
+  const place = info.project.name === "desktop" ? "Season" : "Days";
+  await expect(page.getByRole("navigation").getByRole("link", { name: place })).toHaveAttribute("aria-current", "page");
   const season = page.getByRole("combobox", { name: "Period" });
   await expect(season).toHaveValue("this");
   await season.selectOption("2024-2025");
@@ -4892,6 +4894,93 @@ test("the season's page is reached from the days, and keeps its season through a
   await page.getByRole("link", { name: "Season 2024/25" }).click();
   await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
   await expect(heading).toHaveText("Season 2024/25");
+});
+
+const BAR = ["Days", "Areas", "Next", "Passes", "More"];
+const RAIL = ["Days", "Season", "Trips", "Areas", "Next", "Passes", "More"];
+const marked = (page: Page) => nav(page).locator("[aria-current=page]");
+
+test.describe("the rail's own places", () => {
+  // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "sets its own window size"));
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme, () => {
+      test.use({ theme });
+      test("at 992 x 600 seven places fit, and one of them is marked on every path", async ({ page, checkScreen }) => {
+        await page.setViewportSize({ width: 992, height: 600 });
+        for (const [path, place] of [
+          ["/app/", "Days"],
+          ["/app/season", "Season"],
+          ["/app/season?season=all", "Season"],
+          ["/app/trips", "Trips"],
+          ["/app/trips/999999", "Trips"],
+          ["/app/areas", "Areas"],
+          ["/app/next", "Next"],
+          ["/app/passes", "Passes"],
+          ["/app/more", "More"],
+          ["/app/settings", "More"],
+        ] as const) {
+          await page.goto(path);
+          await expect(page.getByRole("heading", { level: 1 }), path).toBeVisible();
+          await expect(nav(page).getByRole("link"), path).toHaveText(RAIL);
+          await expect(marked(page), path).toHaveText([place]);
+        }
+        for (const link of await nav(page).getByRole("link").all()) await expect(link).toBeInViewport({ ratio: 1 });
+        await page.goto("/app/season");
+        await expect(page.getByRole("main")).toContainText("ski days in");
+        await checkScreen("rail-season");
+      });
+    });
+  }
+
+  test("with 200 % text the rail scrolls in itself and nothing in it is cut", async ({ page }) => {
+    await page.setViewportSize({ width: 992, height: 600 });
+    await page.goto("/app/more");
+    await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    for (const link of await nav(page).getByRole("link").all()) {
+      expect(await link.evaluate((at) => [at.scrollHeight - at.clientHeight, at.scrollWidth - at.clientWidth])).toEqual([0, 0]);
+      await link.focus();
+      await expect(link).toBeInViewport({ ratio: 1 });
+    }
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+
+  test("the pages with a place of their own have no link up, and a resize brings both back without a reload", async ({ page }) => {
+    const rows = page.getByRole("main").getByRole("link", { name: "Trips", exact: true });
+    for (const [path, up, place, bar] of [
+      ["/app/season", "Your ski days", "Season", "Days"],
+      ["/app/trips", "More", "Trips", "More"],
+    ] as const) {
+      await page.setViewportSize({ width: 992, height: 600 });
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await page.evaluate(() => (document.body.dataset.same = ""));
+      const link = page.getByRole("main").getByRole("link", { name: up, exact: true });
+      await expect(link).toHaveCount(0);
+      await expect(marked(page)).toHaveText([place]);
+      await page.setViewportSize({ width: 991, height: 600 });
+      await expect(link).toBeVisible();
+      await expect(nav(page).getByRole("link")).toHaveText(BAR);
+      await expect(marked(page)).toHaveText([bar]);
+      await page.setViewportSize({ width: 992, height: 600 });
+      await expect(link).toHaveCount(0);
+      await expect(marked(page)).toHaveText([place]);
+      await expect(page.locator("body[data-same]")).toHaveCount(1);
+    }
+    // The row of More, out of reach where the rail has the place
+    await page.goto("/app/more");
+    await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await page.setViewportSize({ width: 991, height: 600 });
+    await expect(rows).toBeVisible();
+  });
+
+  test("a trip keeps its link to the trips", async ({ page }) => {
+    await page.goto("/app/trips/999999");
+    await expect(page.getByRole("main").getByRole("link", { name: "Your trips" })).toBeVisible();
+  });
 });
 
 const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });

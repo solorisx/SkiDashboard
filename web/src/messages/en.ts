@@ -15,6 +15,7 @@ export const en = {
   "version.reload": "Reload",
   "nav.title": "Main",
   "nav.days": "Days",
+  "nav.season": "Season",
   "nav.areas": "Areas",
   "nav.next": "Next",
   "nav.passes": "Passes",

@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { t } from "../messages";
 import { Nav } from "./Nav";
@@ -17,7 +17,30 @@ function show(path: string) {
   render(<RouterProvider router={createMemoryRouter([{ path: "*", element }], { initialEntries: [path] })} />);
 }
 
-afterEach(cleanup);
+// The bar, unless a test asks for the rail: the window of jsdom is 1024 px wide
+beforeEach(() => void window992(false));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** A window of the rail's width, or not; `resize` changes it. */
+function window992(wide: boolean) {
+  const listeners = new Set<() => void>();
+  const query = {
+    matches: wide,
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  };
+  const asked: string[] = [];
+  vi.stubGlobal("matchMedia", (text: string) => (asked.push(text), query));
+  const resize = (now: boolean) =>
+    act(() => {
+      query.matches = now;
+      listeners.forEach((listener) => listener());
+    });
+  return { asked, resize };
+}
 
 const current = () => screen.queryAllByRole("link", { current: "page" }).map((link) => link.textContent);
 
@@ -106,4 +129,54 @@ test.each(["/more", "/more/"])("tapping More on %s moves the focus to the headin
   more.focus();
   fireEvent.click(more);
   expect(document.activeElement).toBe(screen.getByRole("heading"));
+});
+
+const names = () => screen.getAllByRole("link").map((link) => link.textContent);
+
+test("the rail has places for the season and the trips, after the days", () => {
+  const { asked } = window992(true);
+  show("/");
+  const rail = [t("nav.days"), t("nav.season"), t("more.trips"), t("nav.areas"), t("nav.next"), t("nav.passes"), t("nav.more")];
+  expect(names()).toEqual(rail);
+  expect(screen.getByRole("link", { name: t("nav.season") }).getAttribute("href")).toBe("/season");
+  expect(screen.getByRole("link", { name: t("more.trips") }).getAttribute("href")).toBe("/trips");
+  // The same width as the style sheet's
+  expect(new Set(asked)).toEqual(new Set(["(min-width: 992px)"]));
+});
+
+test.each([
+  ["/trips", "Trips"],
+  ["/trips/", "Trips"],
+  ["/trips/5", "Trips"],
+  ["/tripsx", undefined],
+  ["/season", "Season"],
+  ["/season/", "Season"],
+  ["/seasonx", undefined],
+  ["/", "Days"],
+  ["/days/7", "Days"],
+  ["/more", "More"],
+  ["/settings", "More"],
+  ["/import", "More"],
+])("in the rail on %s the active place is %o", (path, expected) => {
+  window992(true);
+  show(path);
+  expect(current()).toEqual(expected ? [expected] : []);
+});
+
+test("a resize moves the trips between their place and More, without a reload", () => {
+  const { resize } = window992(false);
+  show("/trips/5");
+  expect([names().length, current()]).toEqual([5, [t("nav.more")]]);
+  resize(true);
+  expect([names().length, current()]).toEqual([7, [t("more.trips")]]);
+  resize(false);
+  expect([names().length, current()]).toEqual([5, [t("nav.more")]]);
+});
+
+test("a resize moves the season between its place and Days", () => {
+  const { resize } = window992(false);
+  show("/season?season=all");
+  expect([names().length, current()]).toEqual([5, [t("nav.days")]]);
+  resize(true);
+  expect([names().length, current()]).toEqual([7, [t("nav.season")]]);
 });
