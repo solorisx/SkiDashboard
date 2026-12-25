@@ -63,6 +63,7 @@ export const en = {
   "most.title": "Most ridden",
   "most.intro": "Your lifts and pistes, over all ski areas.",
   "most.entry": "Most ridden lifts and pistes",
+  "most.entryShort": "Most ridden",
   "most.lifts": "Lifts",
   "most.pistes": "Pistes",
   "most.rides.one": "ride",

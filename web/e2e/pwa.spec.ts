@@ -622,7 +622,7 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   const day = new URL(page.url()).pathname;
   const headline = await page.locator("main h1").innerText();
   await page.goto("/app/areas");
-  const area = page.locator('main a[href^="/app/areas/"]').first();
+  const area = page.locator('main li a[href^="/app/areas/"]').first();
   const areaName = await area.textContent();
   await area.click();
   await expect(page).toHaveURL(/\/app\/areas\/\d+/);
@@ -641,7 +641,7 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   await expect(page.locator("main h1")).toHaveText(areaTitle);
   await expect(offlineLine(page)).toHaveText(/data from/);
   await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
-  await expect(page.locator('main a[href^="/app/areas/"]').first()).toHaveText(areaName!);
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toHaveText(areaName!);
   await page.goto("/app/days/999999");
   await expect(page.getByText("You're offline, and this page isn't stored on this device yet.")).toBeVisible();
 
@@ -722,7 +722,7 @@ ownSession("a silent server: the stored days after 5 seconds, the next page at o
   await expect(page.getByRole("link", { name: DAY })).toBeVisible({ timeout: 4000 });
   await expect(offlineLine(page)).toHaveText(/^Can't reach Slopelog · data from \d\d:\d\d$/);
   await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
-  await expect(page.locator('main a[href^="/app/areas/"]').first()).toBeVisible({ timeout: 1500 });
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible({ timeout: 1500 });
 });
 
 ownSession("the offline line: accessible, on every width and with large text", async ({ page, context, owner }) => {

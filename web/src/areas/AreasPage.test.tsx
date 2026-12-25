@@ -735,8 +735,9 @@ test("a row and the totals say the share of the piste length, the count beside i
     () => Response.json(totals),
   );
   expect((await rowOf("Able")).textContent).toBe("Able1 of 4 lifts · 1 of 4 pistes58 % of the piste lengthLast visit 10 Jan 2026");
-  expect((await rowOf("Bravo")).textContent).toContain("0 % of the piste length");
-  await vi.waitFor(() => expect(sentence()).toContain("51 % of the piste length"));
+  // At 0 a row says nothing about the length; the totals and the area's page do
+  expect((await rowOf("Bravo")).textContent).not.toContain("piste length");
+  await vi.waitFor(() => expect(document.querySelector("[data-totals]")?.textContent).toContain("51 % of the piste length"));
   expect(document.querySelector<HTMLElement>("[data-length] > span")!.style.width).toBe("51%");
   // The card of a pass has none
   expect(screen.getByRole("button", { name: /Fictive Pass/ }).textContent).not.toContain("piste length");

@@ -213,6 +213,30 @@ class Areas(MostRiddenTestCase):
         document = self.get(f"/api/v1/areas/{beside.pk}/map")
         self.assertIn(row["id"], [way["id"] for way in document["pistes"]["features"]])
 
+    def test_an_area_where_no_way_of_the_piste_counts_is_not_chosen(self):
+        beside = self.beside()
+        west, east = self.across(beside)
+        Piste.objects.filter(pk=west.pk).update(length=700)
+        Piste.objects.filter(pk=east.pk).update(length=80)
+        topology.bump_map()
+        self.day(at(2026, 1, 3), [west], area=beside)
+        (row,) = self.pistes()
+        self.assertEqual((row["area"]["name"], row["id"]), ("Alp", west.pk))
+        self.assertEqual([line["id"] for line in self.ridden(self.area)["pistes"]], [row["id"]])
+
+    def test_name_and_number_are_those_of_the_ways_in_the_area(self):
+        beside = self.beside()
+        west, east = self.across(beside)
+        Piste.objects.filter(pk=east.pk).update(ref="7", length=900)
+        topology.bump_map()
+        self.day(at(2026, 1, 3), [west])
+        (row,) = self.pistes()
+        self.assertEqual((row["area"]["name"], row["name"], row["ref"]), ("Alp", "Over", None))
+        self.day(at(2026, 1, 4), [east], area=beside)
+        self.day(at(2026, 1, 5), [east], area=beside)
+        (row,) = self.pistes()
+        self.assertEqual((row["area"]["name"], row["name"], row["ref"]), ("Beside", "Over", "7"))
+
     def test_equal_days_take_the_lowest_id(self):
         beside = self.beside()
         west, east = self.across(beside)

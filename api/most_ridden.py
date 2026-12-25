@@ -68,6 +68,7 @@ class _Way(NamedTuple):
     length: float
     gone: bool
     mapped: bool  # on the map if it isn't gone (``area_map.MAP_PISTES``)
+    counted: bool  # for completeness if it is mapped and isn't gone (``days._counted_q``)
 
 
 class _Ridden:
@@ -141,6 +142,7 @@ def _piste_ways(request, ids, cutoff):
             length or 0,
             bool(cutoff and verified and verified < cutoff),
             kind in ("downhill", "connection") and difficulty != "freeride" and grooming != "backcountry",
+            kind == "downhill" and (length or 0) > days.MIN_COUNTED_PISTE_M,
         )
         for pk, name, ref, difficulty, length, verified, kind, grooming in rows
     }
@@ -152,6 +154,7 @@ class _Piste(NamedTuple):
     difficulty: str | None
     living: list  # ways on the map today; none: the piste is gone
     ways: list  # all ways of the piste, the living ones first, the longest first
+    info: dict  # {way id: _Way}, at least of ``ways``
 
 
 def _describe(members, ways):
@@ -165,6 +168,7 @@ def _describe(members, ways):
         area_maps.shown_grade([(way.length, way.difficulty) for way in graded]),
         living,
         ids,
+        ways,
     )
 
 
@@ -193,6 +197,16 @@ def _pistes_ridden(request, period, cutoff):
     ways = _piste_ways(request, set().union(*members.values()), cutoff) if members else {}
     pistes = {key: _describe(members[key], ways) for key in found}
     return _top(found.values(), lambda ridden: _labelled(pistes[ridden.key]))
+
+
+def _label_in(piste, inside):
+    """(name, number) as the page of the piste in an area has them: the first of its ways there, by id. Where those
+    have neither, the whole piste's, so that the row can be told apart.
+    """
+    ways = [piste.info[way] for way in sorted(inside)]
+    name = next((way.name for way in ways if way.name), None)
+    ref = next((way.ref for way in ways if way.ref), None)
+    return (name, ref) if name or ref else (piste.name, piste.ref)
 
 
 def _shapes(request, lifts, ways):
@@ -265,13 +279,18 @@ def most_ridden(request, season: str = ""):
 
     piste_items = []
     for ridden, piste in pistes:
+        name, ref = piste.name, piste.ref
         if piste.living:
             inside = {
                 a[0]: [way for way in piste.living if way in lines and a[3].intersects(lines[way])] for a in areas
             }
-            area = _most_days(ridden, [a for a in areas if inside[a[0]]])
+            # An area's page lists a piste only with a counted way there
+            listed = [a for a in areas if any(piste.info[way].counted for way in inside[a[0]])]
+            area = _most_days(ridden, listed)
             # A way inside the area, so that the page of the line in it finds the piste: the lowest, as on its map
             way = min(inside[area[0]]) if area else min(piste.living)
+            if area:
+                name, ref = _label_in(piste, inside[area[0]])
         else:
             area = _most_days(ridden, [a for a in areas if a[0] in ridden.by_area])
             way = min(piste.ways)
@@ -279,8 +298,8 @@ def most_ridden(request, season: str = ""):
         piste_items.append(
             {
                 **_line(ridden, way, area, not piste.living),
-                "name": piste.name,
-                "ref": piste.ref,
+                "name": name,
+                "ref": ref,
                 "difficulty": piste.difficulty,
                 "lon": round(lon, 1),
                 "lat": round(lat, 1),
