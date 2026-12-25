@@ -34,6 +34,7 @@ from osm.tests_area_map import make_lift, make_piste, make_way
 
 load_migration = importlib.import_module("osm.migrations.0027_load_regions")
 queue_migration = importlib.import_module("osm.migrations.0028_queue_places")
+names_migration = importlib.import_module("osm.migrations.0029_region_names")
 
 
 def square(west, south, size=1.0):
@@ -77,6 +78,36 @@ class NameTests(SimpleTestCase):
             self.assertEqual(make_boundaries.renamed(dict(record)), record, code)
         self.assertEqual((rows["IT-BZ"]["name_de"], rows["IT-TN"]["name_en"]), ("Südtirol", "Trentino"))
         self.assertEqual((rows["CH-VS"]["name_en"], rows["FR-73"]["name_de"]), ("Valais", "Savoie"))
+
+
+class NameMigrationTests(TestCase):
+    def rows(self):
+        return list(Region.objects.order_by("code").values_list("id", "code", "name", "name_en", "name_de", "name_fr"))
+
+    def run_it(self):
+        with CaptureQueriesContext(connection) as queries:
+            names_migration.reload(apps, None)
+        return [q["sql"][:60] for q in queries if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))]
+
+    def test_old_names_become_the_new_ones_and_nothing_else_changes(self):
+        load_regions()
+        new = self.rows()
+        Region.objects.filter(code="IT-BZ").update(name="Bolzano - Bozen", name_de="Bozen")
+        Region.objects.filter(code="CH-VS").update(name_en="Valais/Wallis")
+        valais = Region.objects.defer("geom").get(code="CH-VS")
+        area = SkiArea.objects.create(osm_id=1, region=valais, country="FR", place_fixed=True)
+        before = SkiArea.objects.values().get(pk=area.pk)
+
+        self.assertEqual(len(self.run_it()), 2)
+
+        self.assertEqual(self.rows(), new)  # ids too
+        self.assertEqual(SkiArea.objects.values().get(pk=area.pk), before)
+        self.assertEqual(self.run_it(), [])
+
+    def test_an_empty_table_is_left_empty(self):
+        Region.objects.all().delete()
+        self.assertEqual(self.run_it(), [])
+        self.assertFalse(Region.objects.exists())
 
 
 class EncodingTests(SimpleTestCase):
