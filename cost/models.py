@@ -4,7 +4,7 @@ from djmoney.models.fields import MoneyField
 from djmoney.settings import CURRENCY_CHOICES
 from osm.models import SkiArea, SkiAreaNetwork
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db.models import prefetch_related_objects
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from typing import NamedTuple
@@ -137,20 +137,24 @@ class PassOffer(models.Model):
 
     def clean(self):
         super().clean()
-        # Overlapping dates are refused here only; the database refuses the same start
-        if (self.skiarea_id is None) == (self.skiarea_network_id is None) or not (self.valid_from and self.valid_until):
+        if (self.skiarea_id is None) == (self.skiarea_network_id is None):
             return
-        if (
-            PassOffer.objects.filter(
-                skiarea_id=self.skiarea_id,
-                skiarea_network_id=self.skiarea_network_id,
-                valid_from__lte=self.valid_until,
-                valid_until__gte=self.valid_from,
+        others = PassOffer.objects.filter(
+            skiarea_id=self.skiarea_id, skiarea_network_id=self.skiarea_network_id
+        ).exclude(pk=self.pk)
+        errors = {}
+        # Overlapping dates are refused here only; the database refuses the same start
+        if self.valid_from and self.valid_until:
+            if others.filter(valid_from__lte=self.valid_until, valid_until__gte=self.valid_from).exists():
+                errors[NON_FIELD_ERRORS] = "Another offer for this ski area or network covers some of these days."
+        # "Save as new" keeps the old day unless it is changed
+        if self.presale_until and others.filter(presale_until=self.presale_until).exists():
+            errors["presale_until"] = (
+                "Another offer for this ski area or network already has this pre-sale day. "
+                "Enter the one of this offer, or clear the pre-sale price and day."
             )
-            .exclude(pk=self.pk)
-            .exists()
-        ):
-            raise ValidationError("Another offer for this ski area or network covers some of these days.")
+        if errors:
+            raise ValidationError(errors)
 
 
 class ComparisonRate(models.Model):

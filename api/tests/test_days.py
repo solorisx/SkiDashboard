@@ -23,7 +23,7 @@ from osm import history
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
 
 from .support import make_activity, make_area, make_lap
-from .test_areas import make_covered_area, make_lift, make_piste, ride
+from .test_areas import make_covered_area, make_lift, make_piste, ride, piste_groups_queued
 
 
 class DaysTestCase(TestCase):
@@ -128,6 +128,17 @@ class ParsedDays(DaysTestCase):
         )
         self.assertEqual({x["id"] for x in lines["pistes"]}, set(PisteRide.objects.values_list("piste_id", flat=True)))
         self.assertTrue(all(len(x["coordinates"]) >= 2 for x in lines["lifts"] + lines["pistes"]))
+        self.assertEqual({x["difficulty"] for x in lines["pistes"]}, {None})  # the resort's ways have none
+
+    def test_the_map_gives_each_way_its_own_grade(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        Piste.objects.filter(name="Bravo Red").update(piste_difficulty="advanced")
+        Piste.objects.filter(name="Bravo Blue").update(piste_difficulty="easy")
+        ids = dict(Piste.objects.values_list("name", "pk"))
+
+        grades = {x["id"]: x["difficulty"] for x in self.get(f"/days/{activity.pk}/map")["pistes"]}
+
+        self.assertEqual((grades[ids["Bravo Red"]], grades[ids["Bravo Blue"]]), ("advanced", "easy"))
 
     def test_two_areas(self):
         activity = self.ride(on(2026, 1, 15), "two_areas")
@@ -283,6 +294,22 @@ class ParsedDays(DaysTestCase):
         )
         self.assertEqual([x["id"] for x in self.get("/days", area_id=area.pk)["items"]], [without_lifts.pk])
         self.assertEqual([x["id"] for x in self.get("/days", page_size=1, page=2)["items"]], [uncovered.pk])
+
+    def test_a_short_piece_is_not_listed_and_still_drawn(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        lap = activity.laps.order_by("lap_index").first()
+        geom = Piste.objects.get(name="Ridge Traverse").geom
+        way = Way.objects.create(osm_id=3)
+        piece = Piste.objects.create(way=way, geom=geom, piste_type="downhill")
+        Piste.objects.filter(pk=piece.pk).update(length=150)
+        PisteRide.objects.create(lap=lap, piste=piece, timestamp=lap.start_time)
+
+        pistes = self.day(activity)["runs"][0]["pistes"]
+
+        self.assertEqual({x["name"]: x["listed"] for x in pistes}, {"Ridge Traverse": True, None: False})
+        self.assertIn(piece.pk, {x["id"] for x in self.get(f"/days/{activity.pk}/map")["pistes"]})
+        rides = self.get(f"/days/{activity.pk}/rides")["runs"][0]["pistes"]
+        self.assertIn([piece.pk], [x["piste_ids"] for x in rides])
 
     def test_device_in_the_list_and_on_the_day(self):
         activity = make_activity(self.user, device_name="garmin edge_530", processed_on=on(2026, 1, 10))
@@ -458,6 +485,10 @@ class Figures(DaysTestCase):
 
 
 class Queries(DaysTestCase):
+    def setUp(self):
+        super().setUp()
+        piste_groups_queued()
+
     def test_a_day_is_the_same_for_one_and_ten_days_in_the_season(self):
         activity = self.ride(on(2026, 1, 20), "gondola_and_chair")
         one = self.queries(f"/days/{activity.pk}")
@@ -498,6 +529,7 @@ class LineDays(DaysTestCase):
         self.area = make_covered_area("Lines")
         self.other = User.objects.create_user("other")
         self.days = 0
+        piste_groups_queued()
 
     def day_on(self, *lines, start=None, user=None, **fields):
         """A day with one ride per line, on a date of its own unless ``start`` says otherwise."""

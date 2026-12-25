@@ -74,6 +74,7 @@ class PisteRideOut(Schema):
     difficulty: str | None
     is_new_ever: bool
     is_new_season: bool
+    listed: bool  # false: a short piece beside another piste, drawn on the map but not named on the day
 
 
 class RunOut(Schema):
@@ -120,10 +121,14 @@ class MapLine(Schema):
     coordinates: list[list[float]]
 
 
+class PisteMapLine(MapLine):
+    difficulty: str | None = None  # the way's own: a piste of a run can have two; optional for stored answers
+
+
 class DayMapOut(Schema):
     track: list[list[list[float]]]
     lifts: list[MapLine]
-    pistes: list[MapLine]
+    pistes: list[PisteMapLine]
 
 
 def _row(activity, laps):

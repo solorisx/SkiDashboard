@@ -1,6 +1,7 @@
 from datetime import date
 from urllib.parse import urlencode
 
+from django import forms
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied
 from django.template.response import TemplateResponse
@@ -17,13 +18,28 @@ def season_of(day):
     return f"{start}/{(start + 1) % 100:02d}"
 
 
+def middle(valid_from, valid_until):
+    """The day that says which season an offer is for: a pass can start before the season does."""
+    return valid_from + (valid_until - valid_from) // 2
+
+
+class IsoDates:
+    """Says how to type a date when one is refused: which other ways are accepted depends on the language."""
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if isinstance(field, forms.DateField):
+            field.error_messages["invalid"] = "Enter the date as year-month-day, for example 2026-11-01."
+        return field
+
+
 @admin.register(SeasonPass)
 class SeasonPassAdmin(admin.ModelAdmin):
     autocomplete_fields = ["skiarea", "skiarea_network"]
 
 
 @admin.register(TicketPrice)
-class TicketPriceAdmin(admin.ModelAdmin):
+class TicketPriceAdmin(IsoDates, admin.ModelAdmin):
     """The general prices only: what a user entered as paid is theirs, neither listed nor editable here."""
 
     fields = ["skiarea", "name", "price", "price_high", "valid_from", "valid_until"]
@@ -66,19 +82,24 @@ class SeasonFilter(admin.SimpleListFilter):
     parameter_name = "season"
 
     def lookups(self, request, model_admin):
-        starts = model_admin.get_queryset(request).values_list("valid_from", flat=True)
-        years = {get_season_dates_containing(day)[0].year for day in starts}
+        dates = model_admin.get_queryset(request).values_list("valid_from", "valid_until")
+        years = {get_season_dates_containing(middle(*pair))[0].year for pair in dates}
         return [(str(year), season_of(date(year, 12, 1))) for year in sorted(years, reverse=True)]
 
     def queryset(self, request, queryset):
-        if not (self.value() or "").isdigit() or not 1900 <= int(self.value()) < 9999:
+        try:
+            year = int(self.value())
+        except (TypeError, ValueError):
             return queryset
-        start, end = get_season_dates_containing(date(int(self.value()), 12, 1))
-        return queryset.filter(valid_from__gte=start.date(), valid_from__lte=end.date())
+        if not 1900 <= year < 9999:
+            return queryset
+        start, end = (value.date() for value in get_season_dates_containing(date(year, 12, 1)))
+        dates = queryset.values_list("pk", "valid_from", "valid_until")
+        return queryset.filter(pk__in=[pk for pk, first, last in dates if start <= middle(first, last) <= end])
 
 
 @admin.register(PassOffer)
-class PassOfferAdmin(admin.ModelAdmin):
+class PassOfferAdmin(IsoDates, admin.ModelAdmin):
     """Listed pass prices. For the next season, open one and use "Save as new"."""
 
     fields = [
@@ -100,9 +121,26 @@ class PassOfferAdmin(admin.ModelAdmin):
     ordering = ["-valid_from", "skiarea_network__name", "skiarea__name"]
     save_as = True
 
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change=change, **kwargs)
+        for name, label, other in (
+            ("skiarea", "Ski area", "network"),
+            ("skiarea_network", "Ski area network", "ski area"),
+        ):
+            if name in form.base_fields:  # not for someone who may only view
+                form.base_fields[name].label = label
+                form.base_fields[name].help_text = f"Fill in this or the {other}, not both."
+        return form
+
+    def get_changeform_initial_data(self, request):
+        """A new offer starts with the dates of the last one entered."""
+        initial = super().get_changeform_initial_data(request)
+        last = PassOffer.objects.order_by("-pk").values("valid_from", "valid_until").first()
+        return {**(last or {}), **initial}
+
     @admin.display(ordering="valid_from")
     def season(self, offer):
-        return season_of(offer.valid_from)
+        return season_of(middle(offer.valid_from, offer.valid_until))
 
     @admin.display(description="area or network")
     def target(self, offer):
@@ -110,7 +148,7 @@ class PassOfferAdmin(admin.ModelAdmin):
 
 
 @admin.register(ComparisonRate)
-class ComparisonRateAdmin(admin.ModelAdmin):
+class ComparisonRateAdmin(IsoDates, admin.ModelAdmin):
     list_display = ["currency", "valid_from", "chf"]
     list_filter = ["currency"]
     ordering = ["currency", "-valid_from"]
