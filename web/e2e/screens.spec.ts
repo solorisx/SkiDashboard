@@ -4725,7 +4725,7 @@ test.describe("the link one level up", () => {
 const SUB_PAGES: [string, string, string][] = [
   ["season", "/app/season", "Your ski days"],
   ["most-ridden", "/app/areas/most-ridden", "Your ski areas"],
-  ["area-error", "/app/areas/1", "Your ski areas"],
+  ["area", "/app/areas/1", "Your ski areas"],
   ["area-gone", "/app/areas/999999", "Your ski areas"],
   ["pass-gone", "/app/passes/999999", "Your passes"],
   ["pass-new", "/app/passes/new", "Your passes"],
@@ -4752,7 +4752,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("link", { name: /^Alpha Gondola/ }).click();
       await expect(page.locator("[data-figures]")).toBeVisible();
       await checkScreen("up-lift");
-      const up = page.getByRole("main").getByRole("link", { name: "Fictive Peak" });
+      const up = page.getByRole("main").getByRole("link", { name: "Fictive Peak", exact: true });
       await expect(up).toHaveAttribute("href", /season=2024-2025/);
       await up.click();
       await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025/);
