@@ -313,6 +313,8 @@ class TwoConnectionsTests(TransactionTestCase):
             "cost.tasks.recompute_activity_costs.delay",
         ):
             self.patch(target)
+        # A day without a ticket price asks an outside service for the area's country
+        self.patch("osm.models.get_country_code", return_value=None)
         cache.clear()
         self.area = SkiArea.objects.create(osm_id=1, name="Test Area")
         self.user, self.first = self.make_day("a", START)
@@ -343,8 +345,21 @@ class TwoConnectionsTests(TransactionTestCase):
         UploadedFile.objects.filter(pk=upload.pk).update(source=source, status=UploadedFile.Status.DONE)
         return user, activity
 
+    def worker(self, work, pause=None):
+        """A ``Worker`` that has ended before the database is flushed, also when the test fails."""
+        worker = Worker(work, pause)
+        # Cleanups run last in, first out: the patches are still in place while the thread finishes
+        self.addCleanup(self.end, worker)
+        return worker
+
+    def end(self, worker):
+        worker.release.set()
+        if worker.thread.ident is not None:
+            worker.thread.join(40)
+            self.assertFalse(worker.thread.is_alive(), "a thread hangs")
+
     def reprocessing(self, activity, pause=None):
-        return Worker(lambda: reprocess_from_upload(activity.pk), pause)
+        return self.worker(lambda: reprocess_from_upload(activity.pk), pause)
 
     def cache_version_written(self):
         """Matches the write that holds the row of the user's cache version until the commit."""
@@ -366,8 +381,7 @@ class TwoConnectionsTests(TransactionTestCase):
         finally:
             first.release.set()
         for worker in (first, second):
-            worker.thread.join(40)
-            self.assertFalse(worker.thread.is_alive(), "a thread hangs")
+            self.end(worker)
         return waited
 
     def versions(self):
@@ -406,7 +420,7 @@ class TwoConnectionsTests(TransactionTestCase):
 
         self.patch("activities.activity_parser.ActivityParser.sync_strava_activity", autospec=True, side_effect=reparse)
         before = self.versions()
-        strava = Worker(lambda: tasks._reprocess_from_strava(self.first.pk), self.cache_version_written())
+        strava = self.worker(lambda: tasks._reprocess_from_strava(self.first.pk), self.cache_version_written())
         file = self.reprocessing(self.second)
 
         waited = self.run_during(strava, file)
@@ -434,15 +448,15 @@ class TwoConnectionsTests(TransactionTestCase):
         finally:
             first.release.set()
         for worker in (first, second):
-            worker.thread.join(40)
+            self.end(worker)
 
         self.assertEqual([first.error, second.error], [None, None])
         self.assertTrue(ended, "the other user waited")
 
     def assert_ends_quietly(self, deletion):
         """``deletion`` holds the user's import lock when the reprocess starts."""
-        first = Worker(deletion, IMPORT_LOCK)
-        second = Worker(lambda: reprocess_uploaded_activity_task(self.first.pk))
+        first = self.worker(deletion, IMPORT_LOCK)
+        second = self.worker(lambda: reprocess_uploaded_activity_task(self.first.pk))
 
         with self.assertLogs("activities", "WARNING") as logs:
             waited = self.run_during(first, second)
@@ -478,7 +492,7 @@ class TwoConnectionsTests(TransactionTestCase):
                 correct()
         finally:
             worker.release.set()
-        worker.thread.join(40)
+        self.end(worker)
 
         self.assertIsNone(worker.error)
         correct()
