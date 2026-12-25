@@ -33,7 +33,7 @@ from core.models import UserProfile
 from django.contrib.auth.models import User
 from django.contrib.gis.db.models import PointField
 from django.contrib.gis.geos import MultiLineString, MultiPoint, Point, LineString
-from django.db.models import Count, Func, Prefetch, QuerySet, prefetch_related_objects
+from django.db.models import Count, Func, Prefetch, Q, QuerySet, prefetch_related_objects
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Subquery
 from django.core.cache import cache
@@ -80,6 +80,23 @@ PISTE_FOLLOW_MIN_SPAN = 0.5
 # Longest step between the points of a run for that comparison; recorded points can be much farther apart
 PISTE_FOLLOW_STEP_METERS = 10
 
+# One run doesn't count for the piste beside it. Its share is the part of its length this near to the run
+PISTE_SHARE_METERS = 25
+# Another piste takes its place only if at least this share of it is this near to that one,
+BESIDE_PISTE_METERS = 50
+BESIDE_PISTE_SHARE = 0.5
+# that one's share is at least this, and that one is at least this many times as long
+FITTING_PISTE_SHARE = 0.5
+BESIDE_PISTE_LENGTH_SHARE = 0.5
+# Compared are the run's points this near to the piste, where the two run side by side: the median distance to the
+# other is smaller by this much, and the piste is the nearer one at fewer than this share of them
+COMPARED_PISTE_METERS = 100
+NEARER_PISTE_METERS = 10
+NEARER_PISTE_MAX_SHARE = 0.3
+MIN_COMPARED_POINTS = 3
+# Step between the points on pistes and runs, evenly spaced, for these comparisons
+PISTE_COMPARE_STEP_METERS = 10
+
 # Samples of a ride that are compared with the lines of the lifts it may have been on
 MAX_RIDE_SAMPLES = 30
 # A lift before the first or after the last run: the samples are this near its line on average. A later recording of
@@ -100,6 +117,9 @@ TWIN_LENGTH_SHARE = 0.05
 TWIN_BOTTOM_METERS = 100
 # A recording that starts this near to where an earlier one of the day ended goes on from it
 CONTINUED_RECORDING_METERS = 500
+# Only pistes of these types can be ridden, alone or in a ";" separated list. One without a type was made by hand
+RIDEABLE_PISTE_TYPES = ("downhill", "connection", "snow_park")
+_RIDEABLE_PISTE_TYPE_REGEX = r"(^|;)\s*(" + "|".join(RIDEABLE_PISTE_TYPES) + r")\s*(;|$)"
 
 # How well lifts fit a climb with recording gaps: the mean distance of a recorded part's samples to the nearest of their
 # lines. Nearer an end of the climb the skier may be walking to or from a lift; fewer samples tell nothing
@@ -271,6 +291,11 @@ def _dense_points(line: LineString, step: float) -> np.ndarray:
     """Points of a projected line, with more added so that none are more than ``step`` m apart."""
     dense = shapely.segmentize(shapely.LineString(line.coords), step)
     return shapely.points(shapely.get_coordinates(dense))
+
+
+def _even_points(line: shapely.LineString, step: float) -> np.ndarray:
+    """Points of a projected line, evenly spaced at most ``step`` m apart, both ends included."""
+    return shapely.line_interpolate_point(line, np.linspace(0, line.length, math.ceil(line.length / step) + 1))
 
 
 def _follow_line(lap: Lap, activity_streams=None) -> LineString:
@@ -2547,6 +2572,7 @@ class ActivityParser:
             # Find intersecting pistes for this lap
             intersecting_pistes = (
                 Piste.objects.filter(
+                    Q(piste_type__isnull=True) | Q(piste_type="") | Q(piste_type__iregex=_RIDEABLE_PISTE_TYPE_REGEX),
                     geom__intersects=buffered_lap_geom,
                     geom__isnull=False,
                 )
@@ -2579,9 +2605,12 @@ class ActivityParser:
             lap_ridden_pistes = self._without_redrawn_pistes(lap_ridden_pistes, srid)
 
             # Create PisteRides for this lap, in the order they were ridden
-            piste_rides_to_create += self._timed_piste_rides(lap, lap_ridden_pistes, activity_streams)
+            rides = self._timed_piste_rides(lap, lap_ridden_pistes, activity_streams)
+            # Timed first: without streams a ride's time depends on its place among all of them
+            kept = self._without_pistes_beside(lap_ridden_pistes, run_line, srid)
+            piste_rides_to_create += [ride for ride in rides if ride.piste in kept]
 
-            logger.debug(f"Lap {lap.lap_index}: {len(lap_ridden_pistes)} unique pistes qualified")
+            logger.debug(f"Lap {lap.lap_index}: {len(kept)} unique pistes qualified")
 
         # Bulk create all piste rides
         if piste_rides_to_create:
@@ -2625,6 +2654,59 @@ class ActivityParser:
             return old.intersection(near).length >= REDRAWN_PISTE_SHARE * old.length
 
         return [piste for piste in pistes if not redrawn(piste)]
+
+    def _without_pistes_beside(self, pistes: List[Piste], run_line: LineString, srid: int) -> List[Piste]:
+        """
+        The pistes of one lap without those that only lie beside the one the run was on.
+
+        A piste goes if its share is under half and another one fits: that one's share is at least half, it runs
+        beside the piste, is not much shorter and is clearly nearer to the run where the two are side by side. Areas
+        are left alone. A piste that takes another's place never goes itself, so a lap keeps at least one.
+
+        Args:
+            pistes: The pistes ridden on the lap
+            run_line: The run's track in the projection ``srid``
+            srid: A metric projection
+        """
+        if len(pistes) < 2:
+            return pistes
+        lines = {p.pk: shapely.LineString(p.geom.transform(srid, clone=True).coords) for p in pistes}
+        lines = {pk: line for pk, line in lines.items() if line.length > 0 and not line.is_closed}
+        run = shapely.LineString(run_line.coords)
+        shapely.prepare(run)
+        on_piste = {pk: _even_points(line, PISTE_COMPARE_STEP_METERS) for pk, line in lines.items()}
+        shares = {pk: shapely.dwithin(points, run, PISTE_SHARE_METERS).mean() for pk, points in on_piste.items()}
+        doubtful = [pk for pk, share in shares.items() if share < FITTING_PISTE_SHARE]
+        if not doubtful:
+            return pistes
+        run_points = _even_points(run, PISTE_COMPARE_STEP_METERS)
+
+        def takes_the_place_of(other, pk):
+            piste, beside = lines[pk], lines[other]
+            if shares[other] < FITTING_PISTE_SHARE:
+                return False
+            if shapely.dwithin(on_piste[pk], beside, BESIDE_PISTE_METERS).mean() < BESIDE_PISTE_SHARE:
+                return False
+            if beside.length < BESIDE_PISTE_LENGTH_SHARE * piste.length:
+                return False
+            points = run_points[shapely.dwithin(run_points, piste, COMPARED_PISTE_METERS)]
+            # Side by side: beyond neither end of the piste, and the other near to that part of it
+            positions = shapely.line_locate_point(piste, points)
+            inside = (positions > 0) & (positions < piste.length)
+            points, positions = points[inside], positions[inside]
+            points = points[
+                shapely.dwithin(shapely.line_interpolate_point(piste, positions), beside, BESIDE_PISTE_METERS)
+            ]
+            if len(points) < MIN_COMPARED_POINTS:
+                return False
+            to_piste, to_other = shapely.distance(points, piste), shapely.distance(points, beside)
+            return (
+                np.median(to_piste) - np.median(to_other) >= NEARER_PISTE_METERS
+                and (to_piste < to_other).mean() < NEARER_PISTE_MAX_SHARE
+            )
+
+        dropped = {pk for pk in doubtful if any(takes_the_place_of(other, pk) for other in lines if other != pk)}
+        return [piste for piste in pistes if piste.pk not in dropped]
 
     def _timed_piste_rides(self, lap: Lap, pistes: List[Piste], activity_streams=None) -> List[PisteRide]:
         """Unsaved PisteRides for a lap, sorted by timestamp. See _process_piste_rides for the timestamps."""
