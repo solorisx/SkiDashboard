@@ -174,6 +174,6 @@ class ParseStravaActivitiesReconcileTests(TestCase):
             parse_strava_activities_task(self.user.id)
 
         self.assertEqual(load.call_args.kwargs["after"], self.last_sync - SYNC_RECONCILE_OVERLAP)
-        drain.assert_called_once_with(self.user.id, [222], False)
+        drain.assert_called_once_with(self.user.id, [222], False, track=mock.ANY)
         self.profile.refresh_from_db()
         self.assertGreater(self.profile.last_strava_sync, self.last_sync)

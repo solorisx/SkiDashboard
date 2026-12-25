@@ -17,7 +17,7 @@ from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 from activities import strava_interface, sync_status
 from activities.activity_parser import ActivityParser
 from activities.ingest import bulk
-from activities.tasks import sync_strava_activity_task
+from activities.tasks import drain_strava_sync_task, sync_strava_activity_task
 from activities.tests.helpers import make_activity
 from activities.utils import completeness, image_generator
 from core import signals
@@ -59,6 +59,17 @@ class LevelsTestCase(TestCase):
     def levels(self, records, text):
         """The levels of the lines that hold ``text``."""
         return [record.levelname for record in records if text in record.getMessage()]
+
+
+class SupersededImportTests(LevelsTestCase):
+    def test_a_stopped_import_queue_is_one_info_line(self):
+        sync_status.start(self.user.id, sync_status.LISTING, run=2000, full=True)
+
+        with every_record() as records:
+            drain_strava_sync_task(self.user.id, [42], track=1000)
+
+        self.assertEqual(self.levels(records, "newer full import"), ["INFO"])
+        self.assertEqual([r.levelname for r in records if r.levelno >= logging.WARNING], [])
 
 
 class QueuedImportTests(LevelsTestCase):

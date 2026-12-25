@@ -4,6 +4,10 @@ One cache entry per user. The database cache may cull it, so the state is best e
 ``UserProfile.last_strava_sync`` is the persistent part.
 An active state that nothing has written to for ``SYNC_STALE_SECONDS`` was left behind by a lost run and reads as idle. Writes never raise: showing progress must not break a sync.
 Exception text is never stored.
+
+A listing that reports its progress has a number, its start in milliseconds. The entry keeps two of them: ``run``, the
+listing whose progress it shows, and ``full``, the newest listing of the whole history. Import chains older than
+``full`` stop. A chain carries its number as the value of ``track``; ``True`` comes from a message without one.
 """
 
 import logging
@@ -75,6 +79,35 @@ def get(user_id):
     return entry
 
 
+def _peek(user_id):
+    """The stored entry, stale or not, as the numbers in it stay valid. Empty if there is none."""
+    try:
+        return cache.get(key(user_id)) or {}
+    except Exception as exc:
+        logger.warning(f"Could not read the sync state of user {user_id}: {type(exc).__name__}")
+        return {}
+
+
+def superseded(user_id, run):
+    """Whether a listing of the whole history started after the listing ``run``. Never for a chain without one."""
+    if isinstance(run, bool) or not run:
+        return False
+    return _peek(user_id).get("full", 0) > run
+
+
+def _counts(entry, run):
+    """Whether ``run`` may write to ``entry``. ``None`` is a writer that is no import, such as a web request."""
+    if run is None or not entry:
+        return True
+    if run is True:
+        return "run" not in entry
+    return entry.get("run") == run
+
+
+def _numbers(entry):
+    return {name: entry[name] for name in ("run", "full") if name in entry}
+
+
 def _store(user_id, entry):
     cache.set(key(user_id), {**entry, "updated_at": time.time()}, TIMEOUT)
 
@@ -99,24 +132,40 @@ def _replace(user_id, entry):
         logger.warning(f"Could not store the sync state of user {user_id}: {type(exc).__name__}")
 
 
-def start(user_id, state):
-    """Begin a new sync in ``state``, dropping the previous one."""
-    _replace(user_id, _entry(state))
+def start(user_id, state, run=None, full=False):
+    """Begin a new sync in ``state``, dropping the previous one.
 
-
-def listed(user_id, total, skipped):
-    """The listing found ``total`` activities to import."""
-
-    entry = _entry(IMPORTING if total else DONE)
-    entry.update(total=total, skipped=dict(skipped))
+    A listing passes its number as ``run``, and ``full`` if it lists the whole history.
+    """
+    entry = _entry(state)
+    newest = _peek(user_id).get("full", 0)
+    if run is not None:
+        entry["run"] = run
+        if full:
+            newest = max(newest, run)
+    if newest:
+        entry["full"] = newest
     _replace(user_id, entry)
 
 
-def advance(user_id, ok=0, failed=0):
+def listed(user_id, total, skipped, run=None):
+    """The listing found ``total`` activities to import. Ignored if another listing has taken over."""
+    previous = _peek(user_id)
+    # An entry without a number was queued after this listing started: the next listing replaces it anyway
+    if run is not None and previous.get("run", run) != run:
+        return
+    entry = _entry(IMPORTING if total else DONE)
+    entry.update(_numbers(previous), total=total, skipped=dict(skipped))
+    if run is not None:
+        entry["run"] = run
+    _replace(user_id, entry)
+
+
+def advance(user_id, ok=0, failed=0, run=None):
     """Count finished imports. Ignored unless a listed sync is running, e.g. for leftovers of an earlier one."""
 
     def change(entry):
-        if not entry or entry["state"] not in (IMPORTING, WAITING) or not entry["total"]:
+        if not entry or entry["state"] not in (IMPORTING, WAITING) or not entry["total"] or not _counts(entry, run):
             return None
         entry["ok"] += ok
         entry["failed"] += failed
@@ -127,21 +176,25 @@ def advance(user_id, ok=0, failed=0):
     _write(user_id, change)
 
 
-def waiting(user_id, seconds):
+def waiting(user_id, seconds, run=None):
     """The sync is deferred for ``seconds`` because Strava API usage is high."""
     resume_at = (timezone.now() + timedelta(seconds=seconds)).isoformat()
 
     def change(entry):
+        if not _counts(entry, run):
+            return None
         if not entry or entry["state"] in (DONE, FAILED):
-            entry = _entry()
+            entry = {**_entry(), **_numbers(entry or {})}
         entry.update(state=WAITING, resume_at=resume_at)
         return entry
 
     _write(user_id, change)
 
 
-def fail(user_id, reason):
+def fail(user_id, reason, run=None):
     def change(entry):
+        if not _counts(entry, run):
+            return None
         entry = entry or _entry()
         entry.update(state=FAILED, reason=reason, resume_at=None)
         return entry
