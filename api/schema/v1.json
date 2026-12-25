@@ -209,6 +209,10 @@
       },
       "BadgeOut": {
         "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -227,7 +231,8 @@
         },
         "required": [
           "name",
-          "rarity"
+          "rarity",
+          "description"
         ],
         "title": "BadgeOut",
         "type": "object"

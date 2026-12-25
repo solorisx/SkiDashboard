@@ -117,7 +117,7 @@ const busy = day({
       ],
     },
   ],
-  badges: [{ name: "First Gondola", rarity: "gold" }],
+  badges: [{ name: "First Gondola", rarity: "gold", description: "You rode a gondola!" }],
   area_lifts: { ridden: 4, total: 5, new: 2 },
   season_pass: "Fictive Pass",
   season_pass_id: 1,
@@ -185,7 +185,7 @@ test("lists the runs in order with all markers, the badges and the pass", async 
   expect(second?.textContent).toBe(
     `10:40Ridge Gondola ${t("day.new")}12Piste 12 black ${t("day.new")}Valley green ${t("day.newSeason")}${t("day.unnamedPiste")} freeride `,
   );
-  expect(screen.getByText("First Gondola").closest("li")?.textContent).toBe("First GondolaGold");
+  expect(screen.getByText("First Gondola").closest("li")?.textContent).toBe("First GondolaYou rode a gondola!Gold");
   expect(screen.getByText(t("day.pass", { name: "Fictive Pass" }))).toBeDefined();
   expect(screen.getByText(t("day.corrected"))).toBeDefined();
   expect(screen.getByText(t("day.osm"))).toBeDefined();
@@ -377,12 +377,31 @@ test.each([
 });
 
 test.each(["bronze", "silver", "gold", "platinum", "legendary"] as const)("a %s badge is a medal with the rarity in words", async (rarity) => {
-  show(day({ badges: [{ name: "Fictive Badge", rarity }] }));
+  show(day({ badges: [{ name: "Fictive Badge", rarity, description: "You did a thing!" }] }));
   await heading();
   const item = screen.getByText("Fictive Badge").closest("li")!;
-  expect(item.textContent).toBe(`Fictive Badge${t(`rarity.${rarity}`)}`);
+  expect(item.textContent).toBe(`Fictive BadgeYou did a thing!${t(`rarity.${rarity}`)}`);
   expect(item.querySelector("svg circle")?.classList.contains(`fill-rarity-${rarity}`)).toBe(true);
   expect(item.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+});
+
+test.each([
+  ["without a text", ""],
+  // An answer stored before the change
+  ["without the field", undefined],
+])("a badge %s shows its name and rarity alone", async (_, description) => {
+  show(day({ badges: [{ name: "Fictive Badge", rarity: "bronze", description: description as string }] }));
+  await heading();
+  const item = screen.getByText("Fictive Badge").closest("li")!;
+  expect(item.textContent).toBe(`Fictive Badge${t("rarity.bronze")}`);
+});
+
+test("badges are the items of one list, in the order of the answer", async () => {
+  const badges = (["platinum", "bronze"] as const).map((rarity) => ({ name: `Fictive ${rarity}`, rarity, description: "" }));
+  show(day({ badges }));
+  await heading();
+  const items = screen.getByRole("region", { name: t("day.badges") }).querySelectorAll("li");
+  expect([...items].map((item) => item.textContent)).toEqual(badges.map((b) => `${b.name}${t(`rarity.${b.rarity}`)}`));
 });
 
 test("the heading takes the focus and the document is named after the day", async () => {

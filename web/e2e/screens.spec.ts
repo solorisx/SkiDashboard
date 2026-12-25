@@ -115,7 +115,7 @@ const busy = (total: number, fresh = 11) => ({
     { started_at: "2026-03-20T08:05:00Z", lifts: lifts.map((lift) => ({ ...lift, is_new_ever: fresh > 0 })), pistes: [] },
     { started_at: "2026-03-20T09:05:00Z", lifts: [], pistes: pistes.map((p) => ({ ...p, is_new_ever: fresh > 0 && p.is_new_ever })) },
   ],
-  badges: ["bronze", "silver", "gold", "platinum", "legendary"].map((rarity) => ({ name: `Fictive ${rarity} badge`, rarity })),
+  badges: ["bronze", "silver", "gold", "platinum", "legendary"].map((rarity) => ({ name: `Fictive ${rarity} badge`, rarity, description: `You did a ${rarity} thing!` })),
   season_pass: "Fictive Pass",
   season_pass_id: 1,
 });
@@ -508,6 +508,36 @@ for (const theme of ["light", "dark"] as const) {
         await expect(page.getByText("The map can't be shown.")).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
         await checkScreen(name);
+      });
+    }
+  });
+}
+
+/** Made-up days with the longest name and sentence of a badge; "Early Bird" has no text */
+const BADGES = [
+  ["Overall Best - Lifts", "platinum", "Your all-time best lift rides day!"],
+  ["30 days in a row in a Ski Area", "platinum", "You visited the same ski area 30 days in a row!"],
+  ["20 lifts in a Day", "gold", "You rode 20 lifts in a single day!"],
+  ["Season Best - Lifts", "gold", "Your best lift rides day of the season!"],
+  ["Daily Conqueror", "platinum", "You rode 100% of lifts in a ski area in one day"],
+  ["Area Scout", "silver", "You rode 50% of lifts in a ski area!"],
+  ["Lift Collector", "silver", "You used 10 different lifts in one day!"],
+  ["Early Bird", "bronze", ""],
+].map(([name, rarity, description]) => ({ name, rarity, description }));
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day's badges`, () => {
+    test.use({ theme });
+    for (const count of [1, 8]) {
+      test(`day-badges-${count}`, async ({ page, checkScreen }) => {
+        await mockDay(page, { ...busy(16), badges: BADGES.slice(0, count) });
+        await page.goto("/app/days/1");
+        const badges = page.getByRole("region", { name: "Badges earned" });
+        await expect(badges.getByRole("listitem")).toHaveCount(count);
+        await checkScreen(`day-badges-${count}`);
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(`day-badges-${count}-large-text`);
       });
     }
   });

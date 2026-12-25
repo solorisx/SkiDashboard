@@ -9,6 +9,7 @@ from django.http import Http404
 from ninja import Schema, Status
 
 from activities import days
+from activities.badges import BADGE_CONFIGS
 from activities.delete_day import delete_day
 from activities.ride_edits import Busy
 from activities.devices import shown_device
@@ -86,6 +87,12 @@ class RunOut(Schema):
 class BadgeOut(Schema):
     name: str
     rarity: Literal["bronze", "silver", "gold", "platinum", "legendary"]
+    description: str  # what the badge is awarded for; empty if there is no text
+
+    @staticmethod
+    def resolve_description(badge):
+        # The stored text is only brought up to date when the badge is next awarded: the code's is newer
+        return BADGE_CONFIGS.get(badge.natural_key, {}).get("description", badge.description).strip()
 
 
 class StartPoint(Schema):
