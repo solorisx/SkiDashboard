@@ -11,10 +11,13 @@ network is one with a period (``SkiAreaNetworkMember``, not one for summer only)
 the app covers and that has a lift for this user; a network needs three of them for an award. So the areas needed are
 those of the day the award is made: one that has left isn't needed any more, and one that returned isn't new if it was
 ever visited, in the network or before. Visited: a day in the area, or a ride on one of its lifts or pistes. The award
-hangs on the day of the last of these areas. Where removing is allowed it also stays if reached without what came later:
-by the areas of the day it was made, going by the periods stored by then, each with its lines as stored then. And it
-is only removed after a day was corrected or deleted, and one of the areas then unreached is one where removing is allowed: a change of the network or the map
-alone takes it away with no correction elsewhere.
+hangs on the day of the last of these areas.
+
+Where removing is allowed it also stays if reached without what came later: by the areas of the day it was made, going by
+the periods stored by then, each with its lines as stored then. A line first ridden before then was there, though it may
+be stored later: drawn anew or back, with the rides moved to it. A badge is only removed after a day was corrected or
+deleted, and one of the areas then unreached is one where removing is allowed: a change of the network or the map alone
+takes it away with no correction elsewhere.
 
 The lines of a network's areas are read only once all of them are visited, or a badge of it is held.
 """
@@ -259,19 +262,29 @@ class _Area:
         pistes = {self.ways.get(way, way) for way in area["own"] if not area["ways"][way][2]}
         return self._families(lifts, self.rides.lifts, pistes, self.ways, self.ridden_pistes)
 
-    def as_stored(self, time):
-        """``today`` without what was stored after ``time``. Gone lines count if ridden."""
+    def as_stored(self, time, ridden_by_then=True):
+        """``today`` without what was stored after ``time``. Gone lines count if ridden.
+
+        With ``ridden_by_then``, a line that the user first rode on a day before ``time`` counts too: it was there,
+        and was drawn anew or came back since, with the rides moved or matched to it.
+        """
         area, rides = self.area, self.rides
         lifts = {
             pk
             for pk, (kind, created, gone) in area["lifts"].items()
-            if created <= time and kind not in rides.excluded and (not gone or pk in rides.lifts)
+            if (created <= time or (ridden_by_then and pk in rides.lifts and rides.lifts[pk][0] <= time))
+            and kind not in rides.excluded
+            and (not gone or pk in rides.lifts)
         }
         created = {way: found[1] for way, found in area["ways"].items()}
         unknown = set(self.ways) - set(created)
         if unknown:  # parts that only gone ways join
             created.update(Piste.objects.filter(pk__in=unknown).values_list("pk", "created_on"))
-        ways = {way: key for way, key in self.ways.items() if created[way] <= time}
+        later = [way for way in self.ways if created[way] > time]
+        if later and ridden_by_then:
+            before = rides.scope.mine(PisteRide).filter(piste_id__in=later, lap__activity__start_time__lte=time)
+            later = set(later) - set(before.values_list("piste_id", flat=True))
+        ways = {way: key for way, key in self.ways.items() if way not in later}
         gone = set(rides.gone)
         own = [way for way in area["own"] if way in ways and (not area["ways"][way][2] or way in gone)]
         colours = dict(self.area["colours"])
@@ -526,12 +539,12 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
         return
     visits = _first_visits(rides, ids)
     now = {area: lines[area].today() for area in ids}
-    stored = {}  # (area, award time): its families as stored then
+    stored = {}  # (area, award time, ridden by then): its families as stored then
 
-    def as_stored(area, made):
-        if (area, made) not in stored:
-            stored[area, made] = lines[area].as_stored(made)
-        return stored[area, made]
+    def as_stored(area, made, ridden_by_then):
+        if (area, made, ridden_by_then) not in stored:
+            stored[area, made, ridden_by_then] = lines[area].as_stored(made, ridden_by_then)
+        return stored[area, made, ridden_by_then]
 
     for network, (name, periods) in networks.items():
         # Others can't be ridden
@@ -546,9 +559,9 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
 
         for kind in ("VISITED", "HALF"):
 
-            def then(created, holder):
+            def reached(created, holder, ridden_by_then):
                 was = _members(periods, timezone.localdate(created), created) & ids
-                was = {area: as_stored(area, created) for area in was}
+                was = {area: as_stored(area, created, ridden_by_then) for area in was}
                 was = {area: found for area, found in was.items() if found["LIFTS"][1]}
                 # Only a correction in an area that is now missing can take it away. None missing, or none left to ask
                 # for, as after an upload that made every row anew: it stays where it is
@@ -556,6 +569,9 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
                 if not was or (missing and not any(areas.get(area) for area in missing)):
                     return holder
                 return _network_day(kind, was, visits)
+
+            def then(created, holder):
+                return reached(created, holder, True) or reached(created, holder, False)
 
             day = _network_day(kind, needed, visits) if len(needed) >= NETWORK_MINIMUM else None
             key = f"{NETWORK_PREFIX}{network}:{kind}"
@@ -592,14 +608,17 @@ def _judge(user, areas, found, networks, since=None, corrected=True):
 
 
 def _judge_area(held, lines, removing, since):
-    stored = {}  # award time: the families as stored then
+    stored = {}  # (award time, ridden by then): the families as stored then
     for family, (ridden, total) in lines.today().items():
         for step in _steps(family):
 
+            def reached(created, ridden_by_then):
+                if (created, ridden_by_then) not in stored:
+                    stored[created, ridden_by_then] = lines.as_stored(created, ridden_by_then)
+                return _crossing(*stored[created, ridden_by_then][family], step)
+
             def then(created, holder):
-                if created not in stored:
-                    stored[created] = lines.as_stored(created)
-                return _crossing(*stored[created][family], step)
+                return reached(created, True) or reached(created, False)
 
             _settle(
                 held,

@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from activities import area_backfill, area_badges, badges, reprocess_campaign, ride_edits, tasks
 from activities.badges import assign_badges, reassign_all_badges, refresh_badges, schedule_badge_refresh
-from activities.models import Activity, ActivityBadge, Badge, LiftRide
+from activities.models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, make_piste, name_apart, ride
 from api.tests.test_gone import import_without, run
 from core.models import UserProfile
@@ -187,6 +187,11 @@ class Keeping(AreaBadgesTestCase):
         self.judge(removing=True)
         self.assertEqual(self.held(), before)
 
+        # Ridden on a day before the award, as after a re-read: with it too few, without it enough
+        self.day(at(2025, 12, 1), [Piste.objects.latest("pk")])
+        self.judge(removing=True)
+        self.assertEqual(self.held()["PISTES:75"], before["PISTES:75"])
+
     def test_a_new_lift_takes_nothing_away(self):
         lifts = self.lifts(4)
         first = self.day(at(2026, 1, 1), lifts)
@@ -291,6 +296,44 @@ class Keeping(AreaBadgesTestCase):
         topology.bump()
         self.judge(removing=True)
         self.assertEqual({self.held()["PISTES:100"], self.held()["BLACK"]}, {day.pk})
+
+
+class DrawnAnew(AreaBadgesTestCase):
+    """A ridden line is drawn anew after the award, with the rides on the new one, and the map grows."""
+
+    def redraw(self, old, make, rides, field):
+        new = make(self.area)  # stored now, after the awards
+        rides.objects.filter(**{field: old}).update(**{field: new})
+        import_without(old)
+        return new
+
+    def test_a_redrawn_lift_stays_counted_at_a_correction_elsewhere(self):
+        lifts = self.lifts(4)
+        self.day(at(2026, 1, 1), lifts[:2])
+        other = self.day(at(2026, 1, 2), lifts[:1])
+        self.judge()
+        self.assertIn("LIFTS:50", self.held())
+        self.redraw(lifts[1], make_lift, LiftRide, "aerialway")
+        make_lift(self.area)
+        make_lift(self.area)
+        topology.bump()
+        other.delete()
+        self.judge(removing=True)
+        self.assertIn("LIFTS:50", self.held())
+
+    def test_a_redrawn_piste_stays_counted_at_a_correction_elsewhere(self):
+        self.lifts(1)  # what is gone is told by the lifts that the latest import confirmed
+        pistes = self.pistes(4)
+        self.day(at(2026, 1, 1), pistes[:2])
+        other = self.day(at(2026, 1, 2), pistes[:1])
+        self.judge()
+        self.assertIn("PISTES:50", self.held())
+        new = self.redraw(pistes[1], make_piste, PisteRide, "piste")
+        name_apart(new, make_piste(self.area), make_piste(self.area))
+        topology.bump()
+        other.delete()
+        self.judge(removing=True)
+        self.assertIn("PISTES:50", self.held())
 
 
 class Running(AreaBadgesTestCase):
@@ -935,6 +978,23 @@ class Networks(NetworkTestCase):
         self.assertEqual(self.network_held(), {})
         self.visit(2, at(2026, 1, 3))
         self.assertEqual(read(self.areas[2]), {area.pk for area in self.areas})
+        self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
+
+    def test_a_redrawn_lift_takes_no_network_badge_away(self):
+        self.visit_all()
+        other = self.visit(1, at(2026, 1, 9))
+        self.judge_all()
+        self.assertIn("HALF", self.network_held())
+        area = self.areas[1]
+        old = self.of[area.pk][0]
+        new = make_lift(area)  # stored now, after the awards
+        LiftRide.objects.filter(aerialway=old).update(aerialway=new)
+        import_without(old)
+        for _ in range(2):
+            make_lift(area)
+        topology.bump()
+        other.delete()
+        self.judge(area, removing=True)
         self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
 
     def test_the_badges_are_shown(self):
