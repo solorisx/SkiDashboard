@@ -4,6 +4,9 @@ Off while ``MIGRATION`` is None. Once it names a migration, applying that migrat
 ``scheduled_strava_sync`` calls ``kick()`` on every tick, which queues a chain of steps. Each step queues a small batch
 and then the next step, and waits while Strava usage is high.
 
+A manually corrected day is not parsed again, which would undo the corrections: only its pistes are matched again
+and rides on redrawn lifts moved (``corrected_days``), from what is stored.
+
 An activity is pending until it was processed after the marker: the time of the migration plus ``ROLLOUT_SECONDS``,
 by when all workers should run the new code. Workers that import during the rollout may still run the old code, so
 those activities are synced a second time. That costs quota but is harmless.
@@ -80,9 +83,7 @@ def _switched_on() -> bool:
 
 
 def _pending(before: datetime) -> QuerySet:
-    return Activity.objects.filter(
-        Q(processed_on__isnull=True) | Q(processed_on__lt=before), manually_modified=False
-    ).order_by("pk")
+    return Activity.objects.filter(Q(processed_on__isnull=True) | Q(processed_on__lt=before)).order_by("pk")
 
 
 def _queue_step(countdown: int = 0) -> None:
@@ -130,12 +131,15 @@ def step() -> None:
 
 def _dispatch(batch) -> int:
     """Queue each activity by its source; returns the number of Strava activities."""
-    from .tasks import reprocess_strava_activity_task, reprocess_uploaded_activity_task
+    from .tasks import reprocess_corrected_day_task, reprocess_strava_activity_task, reprocess_uploaded_activity_task
 
-    strava = files = 0
+    strava = files = corrected = 0
     for activity in batch:
         provider = reprocess_provider(activity)
-        if provider == ActivitySource.Provider.STRAVA:
+        if provider and activity.manually_modified:
+            reprocess_corrected_day_task.delay(activity.pk)
+            corrected += 1
+        elif provider == ActivitySource.Provider.STRAVA:
             reprocess_strava_activity_task.apply_async(
                 args=(activity.pk,), countdown=strava * settings.STRAVA_FANOUT_STAGGER_SECONDS
             )
@@ -144,10 +148,11 @@ def _dispatch(batch) -> int:
             reprocess_uploaded_activity_task.delay(activity.pk, notify_admin=False)
             files += 1
     logger.info(
-        "Reprocess campaign: queued strava=%s file=%s, skipped=%s, up to activity %s",
+        "Reprocess campaign: queued strava=%s file=%s corrected=%s, skipped=%s, up to activity %s",
         strava,
         files,
-        len(batch) - strava - files,
+        corrected,
+        len(batch) - strava - files - corrected,
         batch[-1].pk,
     )
     return strava
@@ -156,7 +161,7 @@ def _dispatch(batch) -> int:
 def _finish(before: datetime) -> None:
     cache.set(DONE_KEY, True, None)
     cache.delete(LEASE_KEY)
-    # Kept as they are because of their manual corrections. Their piste segments can't be recomputed either:
+    # Their runs without a line keep their pistes, and their piste segments can't be recomputed either:
     # some of their laps were parsed before laps had a geometry
     laps = Lap.objects.filter(activity=OuterRef("pk"), geom__isnull=True)
     without_geometry = list(
@@ -164,7 +169,7 @@ def _finish(before: datetime) -> None:
     )
     logger.info(
         "Reprocess campaign: done. processed=%s not_processed=%s manual=%s",
-        Activity.objects.filter(manually_modified=False, processed_on__gte=before).count(),
+        Activity.objects.filter(processed_on__gte=before).count(),
         _pending(before).count(),
         Activity.objects.filter(manually_modified=True).count(),
     )

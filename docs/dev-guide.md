@@ -330,7 +330,7 @@ python3 manage.py reprocess <user_id> --segments   # Only recalculate their pist
 
 **Background reprocess of every activity** (`activities/reprocess_campaign.py`): off, as `MIGRATION` there is `None` (applying `activities` 0031 no longer starts it). To start one, ship a new, empty `activities` migration and put its name in `MIGRATION`: it then starts once, about 10 minutes after that migration is applied, on a tick of `scheduled_strava_sync`, with no manual step. What follows describes a running one.
 
-- It redoes every activity last processed before the migration time plus 10 minutes. Manually corrected activities and those without a source are skipped. Activities that workers import during those 10 minutes are synced a second time; that costs quota but is harmless.
+- It redoes every activity last processed before the migration time plus 10 minutes. On manually corrected activities only the pistes of runs where nobody changed one are matched again and rides on redrawn lifts moved; activities without a source are skipped. Activities that workers import during those 10 minutes are synced a second time; that costs quota but is harmless.
 - Strava activities are queued a minute apart. It waits while Strava usage is at 50 % of the 15-minute limit or 60 % of the daily limit. It never updates Strava descriptions. Failures are logged and not retried.
 - **Stop switch:** turn off both `enable_scheduled_sync` and `enable_webhook_sync` in Strava Sync Settings. Up to 10 activities that are already queued still run. Turning one of them on again resumes where it stopped. It never runs with `DEBUG` on.
 - The worker log ends with "Reprocess campaign: done" and the totals.
@@ -607,7 +607,7 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
-- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self'`
+- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self' blob:` (the map's own worker, `web/src/map/worker.ts`)
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on

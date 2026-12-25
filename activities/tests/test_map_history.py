@@ -34,6 +34,11 @@ UP_AND_DOWN = (VALLEY, SUMMIT, VALLEY, AWAY)
 DOWN = (SUMMIT, VALLEY, AWAY)
 
 
+def down_at(x):
+    """``DOWN``, run x m beside the line."""
+    return (x, 1000, 1900), (x, 0, 1500), (x, -400, 1560)
+
+
 class HistoryTestCase(FallbackTestCase):
     def setUp(self):
         super().setUp()
@@ -391,7 +396,8 @@ class PisteTests(HistoryTestCase):
                 self.stored(self.piste("Beside", (0, 1000), (0, 0), offset=offset), SEEN + stored)
                 self.import_done()
 
-                self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *DOWN))), expected)
+                # Between the two, so that the run fits both and only the redraw rule decides
+                self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *down_at(offset / 2)))), expected)
 
     def test_a_short_piste_is_only_taken_for_drawn_again_close_by(self):
         for length, offset, expected in (
@@ -408,7 +414,18 @@ class PisteTests(HistoryTestCase):
                 self.stored(self.piste("Beside", *corners, offset=offset), SEEN + timedelta(days=2))
                 self.import_done()
 
-                self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *DOWN))), expected)
+                self.assertEqual(sorted(self.pistes(self.parse(OLD_DAY, *down_at(offset / 2)))), expected)
+
+    def test_of_a_gone_and_a_living_one_side_by_side_the_one_under_the_run_is_ridden(self):
+        # Too far apart to be the same run drawn again
+        self.gone(self.piste("Gone", (0, 1000), (0, 0)))
+        self.piste("Living", (0, 1000), (0, 0), offset=40)
+        self.import_done()
+
+        for day, x, expected in ((OLD_DAY, 0, ["Gone"]), (OLD_DAY, 40, ["Living"]), (NEW_DAY, 40, ["Living"])):
+            with self.subTest(day=day, x=x):
+                Activity.objects.all().delete()
+                self.assertEqual(self.pistes(self.parse(day, *down_at(x))), expected)
 
     def test_an_older_and_a_newer_piste_together_cover_it(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))
@@ -425,9 +442,9 @@ class PisteTests(HistoryTestCase):
 
     def test_a_living_one_of_another_type_does_not_replace_it(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))
-        self.piste("Sled run", (0, 1000), (0, 0), kind="sled", offset=5)
+        self.piste("Link", (0, 1000), (0, 0), kind="connection", offset=5)
 
-        self.assertEqual(sorted(self.both_days(*DOWN)[0]), ["Gone", "Sled run"])
+        self.assertEqual(sorted(self.both_days(*DOWN)[0]), ["Gone", "Link"])
 
     def test_it_is_found_180_days_after_it_was_last_seen_and_not_181(self):
         self.gone(self.piste("Gone", (0, 1000), (0, 0)))

@@ -90,8 +90,8 @@ export function MapBox<Module>({ load, queries, ready, empty, draw, onFail, chil
     if (broken || !ready || !config.data || !container) return;
     let remove: (() => void) | undefined;
     let left = false;
-    load()
-      .then((module) => {
+    Promise.all([load(), import("./worker").then((worker) => worker.loadWorker())])
+      .then(([module]) => {
         if (left) return;
         remove = draw(module, container, config.data, theme === "dark", () => setFailed(true), () => setDrawn(true));
       })

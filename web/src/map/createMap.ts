@@ -8,13 +8,10 @@ import {
   setWorkerUrl,
   type SourceSpecification,
 } from "maplibre-gl";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 
 import type { MapConfig } from "../api/days";
 import { t } from "../messages";
-
-// The library's own address doesn't exist after bundling
-setWorkerUrl(workerUrl);
+import { freeAddress, takeAddress } from "./worker";
 
 /** Colours come from the tokens; the canvas can't read CSS variables. */
 export const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--sl-${name}`).trim();
@@ -52,6 +49,8 @@ export function createMap(
   container: HTMLElement,
   { config, dark, title, bounds, source, data, layers, fail, drawn, refit }: MapOptions,
 ) {
+  // The library's own address doesn't exist after bundling
+  setWorkerUrl(takeAddress());
   const map = new Map({
     container,
     bounds,
@@ -117,6 +116,7 @@ export function createMap(
   const remove = () => {
     observer.disconnect();
     map.remove();
+    freeAddress();
     delete container.dataset.ready;
   };
   return { map, remove };
