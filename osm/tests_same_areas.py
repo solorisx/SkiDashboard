@@ -241,6 +241,15 @@ class OutlineOrderTests(TestCase):
         seen(around(3, osm_id=103), IMPORT)
         self.assertEqual(outline_cutoff(), IMPORT - history.SPREAD)
 
+    def test_outlines_just_stored_and_not_confirmed_do_not_count_for_the_half(self):
+        seen(around(3, osm_id=100), LONG_AGO)
+        seen(around(3, osm_id=101), IMPORT)
+        for osm_id in range(102, 106):
+            around(3, osm_id=osm_id)
+        topology.bump_map()
+
+        self.assertEqual(outline_cutoff(), IMPORT - history.SPREAD)
+
     def test_an_outline_never_dated_counts_from_when_it_was_stored(self):
         old = around(3, osm_id=100)
         dated = seen(around(3, osm_id=101), IMPORT)
