@@ -4,6 +4,7 @@ import math
 import random
 import re
 import threading
+import time
 import zlib
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -103,7 +104,7 @@ class Entry(Base):
                 with CaptureQueriesContext(connection) as queries:
                     found = piste_groups.whole_pistes([lower.pk])
                 self.assertEqual((found, len(walks(queries))), ({upper.pk: upper.pk, lower.pk: upper.pk}, 1))
-        task.assert_called_once_with(retry=False)
+        task.assert_called_once()
 
     def test_the_task_builds_the_entry_and_frees_the_lock(self):
         upper, lower = self.two_parts()
@@ -170,6 +171,19 @@ class Entry(Base):
         with queued() as task:
             piste_groups.whole_pistes([upper.pk])
         task.assert_called_once()
+
+    def test_a_broker_that_is_down_holds_nothing_up(self):
+        app = build_piste_groups_task.app
+        down = app.connection_for_write("redis://127.0.0.1:1/0", transport_options={"max_retries": 0})
+        upper, lower = self.two_parts()
+        with patch.object(app, "connection_for_write", return_value=down) as connect:
+            started = time.monotonic()
+            with patch.object(piste_groups.logger, "warning") as warning:
+                found = piste_groups.whole_pistes([upper.pk])
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(found, {upper.pk: upper.pk, lower.pk: upper.pk})
+        self.assertEqual(connect.call_args_list[0].kwargs["transport_options"]["max_retries"], 0)
+        warning.assert_called_once()
 
     def test_without_a_broker_the_answer_is_right_and_the_next_request_does_not_try_again(self):
         upper, lower = self.two_parts()

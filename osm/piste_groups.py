@@ -301,7 +301,10 @@ def _queue():
     try:
         from .tasks import build_piste_groups_task
 
-        build_piste_groups_task.apply_async(retry=False)
+        # One try: by default a broker that is down holds the request up for some seconds
+        options = {"max_retries": 0, "socket_connect_timeout": 2}
+        with build_piste_groups_task.app.connection_for_write(connect_timeout=2, transport_options=options) as broker:
+            build_piste_groups_task.apply_async(connection=broker, retry=False)
     except Exception:  # without a broker the request is still answered; the lock keeps the next ones from waiting
         logger.warning("Could not queue the grouping of pistes", exc_info=True)
 
