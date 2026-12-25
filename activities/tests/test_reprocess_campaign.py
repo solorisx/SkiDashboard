@@ -1,6 +1,7 @@
 """The one-time background reprocess of every activity."""
 
 from datetime import timedelta
+from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -81,15 +82,23 @@ class CampaignTestCase(TestCase):
             ensure_source(activity, provider, str(strava_id or activity.pk), canonical=True)
         return activity
 
+    def finish(self):
+        """Step until the campaign is done; the number of steps."""
+        for number in range(1, 20):
+            campaign.step()
+            if cache.get(campaign.cache_key(campaign.DONE)):
+                return number
+        self.fail("The campaign does not end")
+
     def queued(self):
         """Ids queued for Strava and for a stored file."""
         return [c.kwargs["args"][0] for c in self.strava.call_args_list], [c.args[0] for c in self.files.call_args_list]
 
 
 class HeldBackTests(CampaignTestCase):
-    """With the shipped MIGRATION, whatever was applied and whenever."""
+    """Without a MIGRATION, whatever was applied and whenever."""
 
-    migration = campaign.MIGRATION
+    migration = None
 
     def setUp(self):
         super().setUp()
@@ -100,9 +109,9 @@ class HeldBackTests(CampaignTestCase):
     def test_nothing_is_queued_or_marked_as_done(self):
         left_over = {
             "fresh": {},
-            "cursor": {campaign.CURSOR_KEY: self.day.pk - 1},
-            "done": {campaign.DONE_KEY: True},
-            "lease": {campaign.LEASE_KEY: True},
+            "cursor": {campaign.cache_key(campaign.CURSOR): self.day.pk - 1},
+            "done": {campaign.cache_key(campaign.DONE): True},
+            "lease": {campaign.cache_key(campaign.LEASE): True},
         }
         for applied in (self.now - timedelta(hours=1), self.now - timedelta(days=365)):
             self.applied(applied)
@@ -117,7 +126,9 @@ class HeldBackTests(CampaignTestCase):
 
                         self.assertEqual(self.queued(), ([], []))
                         self.steps.assert_not_called()
-                        self.assertEqual(cache.get(campaign.DONE_KEY), values.get(campaign.DONE_KEY))
+                        self.assertEqual(
+                            cache.get(campaign.cache_key(campaign.DONE)), values.get(campaign.cache_key(campaign.DONE))
+                        )
 
     def test_a_task_still_queued_does_not_call_strava(self):
         detail = self.start_patch("activities.tasks.load_activity")
@@ -142,6 +153,60 @@ class LaterStartTests(CampaignTestCase):
         campaign.step()
 
         self.assertEqual(self.queued()[0], [activity.pk for activity in days])
+
+
+class ShippedCampaignTests(CampaignTestCase):
+    """The campaign that the shipped MIGRATION names."""
+
+    migration = campaign.MIGRATION
+
+    def setUp(self):
+        super().setUp()
+        self.days = [self.activity(n, "strava", processed_on=self.now - timedelta(days=30)) for n in (1, 2)]
+        self.migrated = MigrationRecorder(connection).migration_qs.filter(app="activities", name=self.migration)
+
+    def test_an_empty_migration(self):
+        module = import_module(f"activities.migrations.{self.migration}")
+
+        self.assertEqual(module.Migration.operations, [])
+
+    def test_every_pending_day_once_and_only_after_the_marker(self):
+        self.migrated.update(applied=timezone.now() - timedelta(seconds=590))
+        campaign.kick()
+        self.steps.assert_not_called()
+
+        self.migrated.update(applied=timezone.now() - timedelta(seconds=610))
+        campaign.kick()
+        campaign.step()
+        Activity.objects.update(processed_on=timezone.now())
+        campaign.step()
+
+        self.assertEqual(self.queued()[0], [day_.pk for day_ in self.days])
+
+    def test_keys_of_another_campaign_count_for_nothing(self):
+        self.migrated.update(applied=timezone.now() - timedelta(hours=1))
+        with patch.object(campaign, "MIGRATION", STARTED_BY):
+            cache.set_many({campaign.cache_key(campaign.CURSOR): 10**9, campaign.cache_key(campaign.DONE): True})
+            cache.set(campaign.cache_key(campaign.LEASE), True)
+        # And the ones without a name, as the first campaign wrote them
+        cache.set_many({"zz-reprocess:cursor": 10**9, "zz-reprocess:done": True, "zz-reprocess:lease": True})
+
+        campaign.kick()
+        self.steps.assert_called_once()
+        campaign.step()
+
+        self.assertEqual(self.queued()[0], [day_.pk for day_ in self.days])
+
+    def test_a_second_start_after_the_end_queues_nothing(self):
+        self.migrated.update(applied=timezone.now() - timedelta(hours=1))
+        self.finish()
+        for queue in (self.steps, self.strava):
+            queue.reset_mock()
+
+        campaign.kick()
+
+        self.steps.assert_not_called()
+        self.strava.assert_not_called()
 
 
 class MarkerTests(CampaignTestCase):
@@ -190,7 +255,7 @@ class KickTests(CampaignTestCase):
         self.steps.assert_not_called()
 
     def test_one_cache_read_when_done(self):
-        cache.set(campaign.DONE_KEY, True, None)
+        cache.set(campaign.cache_key(campaign.DONE), True, None)
         with patch.object(campaign, "cache", wraps=cache) as spy, self.assertNumQueries(0):
             campaign.kick()
 
@@ -225,8 +290,8 @@ class StepTests(CampaignTestCase):
 
         self.assertEqual(self.queued(), ([], []))
         self.steps.assert_called_once_with(countdown=0)  # by the kick
-        self.assertTrue(cache.get(campaign.DONE_KEY))
-        self.assertIsNone(cache.get(campaign.LEASE_KEY))
+        self.assertTrue(cache.get(campaign.cache_key(campaign.DONE)))
+        self.assertIsNone(cache.get(campaign.cache_key(campaign.LEASE)))
 
     def test_which_activities_are_queued(self):
         old = self.now - timedelta(days=30)
@@ -260,14 +325,15 @@ class StepTests(CampaignTestCase):
             self.steps.reset_mock()
             campaign.step()
             self.steps.assert_called_once_with(countdown=size * 60)
-            self.assertIsNone(cache.get(campaign.DONE_KEY))
+            self.assertIsNone(cache.get(campaign.cache_key(campaign.DONE)))
         self.assertEqual(self.queued()[0], ids)
 
+        Activity.objects.update(processed_on=self.now)
         self.steps.reset_mock()
         campaign.step()
         self.assertEqual(self.queued()[0], ids)
         self.steps.assert_not_called()
-        self.assertTrue(cache.get(campaign.DONE_KEY))
+        self.assertTrue(cache.get(campaign.cache_key(campaign.DONE)))
 
     def test_files_do_not_wait_for_strava(self):
         self.activity(None, "file")
@@ -292,7 +358,7 @@ class StepTests(CampaignTestCase):
                 campaign.step()
                 self.assertEqual(self.queued(), ([], []))
                 self.steps.assert_called_once_with(countdown=900)
-                self.assertIsNone(cache.get(campaign.CURSOR_KEY))
+                self.assertIsNone(cache.get(campaign.cache_key(campaign.CURSOR)))
 
         self.usage.return_value = {"short": 0.49, "daily": 0.59}
         campaign.step()
@@ -307,8 +373,8 @@ class StepTests(CampaignTestCase):
 
         self.assertEqual(self.queued(), ([], []))
         self.steps.assert_not_called()
-        self.assertIsNone(cache.get(campaign.LEASE_KEY))
-        self.assertIsNone(cache.get(campaign.DONE_KEY))
+        self.assertIsNone(cache.get(campaign.cache_key(campaign.LEASE)))
+        self.assertIsNone(cache.get(campaign.cache_key(campaign.DONE)))
 
     def test_a_lost_chain_resumes_at_the_cursor(self):
         ids = [self.activity(n, "strava").pk for n in range(1, 13)]
@@ -317,7 +383,7 @@ class StepTests(CampaignTestCase):
         campaign.kick()
         self.steps.assert_not_called()
 
-        cache.delete(campaign.LEASE_KEY)  # expired
+        cache.delete(campaign.cache_key(campaign.LEASE))  # expired
         campaign.kick()
         self.steps.assert_called_once()
         campaign.step()
@@ -328,13 +394,13 @@ class StepTests(CampaignTestCase):
         self.assertGreater(campaign.LEASE_SECONDS, campaign.BATCH_SIZE * 60)
         with patch.object(campaign, "cache", wraps=cache) as spy:
             campaign.step()
-        spy.set.assert_any_call(campaign.LEASE_KEY, True, 3600)
+        spy.set.assert_any_call(campaign.cache_key(campaign.LEASE), True, 3600)
 
     def test_with_a_lost_cursor_only_pending_activities_are_queued(self):
         done, open_ = (self.activity(n, "strava") for n in (1, 2))
         campaign.step()
         Activity.objects.filter(pk=done.pk).update(processed_on=timezone.now())
-        cache.delete(campaign.CURSOR_KEY)
+        cache.delete(campaign.cache_key(campaign.CURSOR))
         self.strava.reset_mock()
         campaign.step()
 
@@ -359,12 +425,60 @@ class StepTests(CampaignTestCase):
                 geom=geom,
             )
         with self.assertLogs("activities.reprocess_campaign", "INFO") as logs:
-            campaign.step()
-            campaign.step()
+            self.finish()
 
-        self.assertIn("processed=1 not_processed=4 manual=3", logs.output[-2])
+        self.assertIn("processed=1 not_processed=4 manual=3", logs.output[-3])
+        self.assertIn(f"3 days with a source left: {[listed.pk, complete.pk, no_laps.pk]}", logs.output[-2])
         self.assertIn(f"1 manually corrected activities have laps without geometry: [{listed.pk}]", logs.output[-1])
         self.assertNotRegex("".join(logs.output), "(?i)zebra")
+
+
+class ExtraRoundTests(CampaignTestCase):
+    """A queued task can be lost: what is still pending at the end is queued once more."""
+
+    def setUp(self):
+        super().setUp()
+        self.ids = [self.activity(n, "strava").pk for n in range(1, 13)]
+        self.activity(None)  # no source: pending for good
+
+    def parsed(self, *ids):
+        Activity.objects.filter(pk__in=ids).update(processed_on=timezone.now())
+
+    def test_days_dropped_by_a_rollback_are_queued_again(self):
+        campaign.step()  # the old code, back for a while, drops these ten
+        campaign.step()
+        self.parsed(*self.ids[10:])
+        self.strava.reset_mock()
+
+        with self.assertLogs("activities.reprocess_campaign", "INFO") as logs:
+            campaign.step()  # the end of the first round
+            self.steps.assert_called_with(countdown=900)
+            campaign.step()
+            self.assertEqual(self.queued()[0], self.ids[:10])
+            self.parsed(*self.ids)
+            self.finish()
+
+        self.assertIn("0 days with a source left: []", logs.output[-2])
+
+    def test_a_day_of_a_killed_worker_is_queued_again(self):
+        campaign.step()
+        campaign.step()
+        self.parsed(*self.ids[:4], *self.ids[5:])
+        self.strava.reset_mock()
+
+        campaign.step()
+        campaign.step()
+
+        self.assertEqual(self.queued()[0], [self.ids[4]])
+
+    def test_a_day_that_always_fails_ends_the_campaign_after_one_more_round(self):
+        self.parsed(*self.ids[1:])
+
+        with self.assertLogs("activities.reprocess_campaign", "INFO") as logs:
+            self.assertEqual(self.finish(), 4)  # queued, round's end, queued, done
+
+        self.assertEqual(self.queued()[0], [self.ids[0]] * 2)
+        self.assertIn(f"1 days with a source left: [{self.ids[0]}]", logs.output[-2])
 
 
 class StravaTaskTests(CampaignTestCase):
@@ -558,7 +672,7 @@ class StravaReprocessTests(CampaignTestCase):
             call.assert_not_called()
 
         campaign.step()
-        self.assertTrue(cache.get(campaign.DONE_KEY))
+        self.assertTrue(cache.get(campaign.cache_key(campaign.DONE)))
         self.assertEqual(self.queued()[0], [activity.pk])
 
 
