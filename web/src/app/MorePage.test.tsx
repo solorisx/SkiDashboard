@@ -8,7 +8,7 @@ import { MorePage } from "./MorePage";
 
 afterEach(cleanup);
 
-test("leads to the screens of the current app, and to signing out", () => {
+test("leads to the screens of this app, the trips and signing out", () => {
   render(
     <MemoryRouter>
       <MorePage />
@@ -16,8 +16,7 @@ test("leads to the screens of the current app, and to signing out", () => {
   );
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     [t("more.import"), "/import"],
-    [t("more.trips"), "/trips/"],
-    [t("more.home"), "/home/"],
+    [`${t("more.trips")} ${t("more.oldLook")}`, "/trips/"],
     [t("more.settings"), "/settings"],
     [t("feedback.title"), "/feedback"],
     [t("more.signOut"), "/accounts/logout/"],

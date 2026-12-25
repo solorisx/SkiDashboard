@@ -82,6 +82,23 @@ class ClientShellTests(TestCase):
         light, dark = re.findall(r"--sl-bg-page:\s*(#[0-9a-f]{6})", css)[:2]
         self.assertEqual(client_shell.PAGE_COLOURS, {False: light, True: dark})
 
+    def test_the_page_has_one_place_for_the_client_and_a_note_in_it_until_it_starts(self):
+        # web/index.html: the note goes into the one empty root, which the client's first render replaces
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertEqual((source.count('id="root"'), source.count(client_shell.ROOT)), (1, 1))
+        self.client.force_login(self.user)
+        page = self.client.get("/app/").content.decode()
+        self.assertIn(f'<div id="root">{client_shell.BOOT_NOTE}</div>', page)
+        self.assertEqual(page.count("boot-note{to{visibility:visible}}"), 1)
+        # Hidden, so also not read out, until the animation shows it after 8 s
+        self.assertIn(".boot-note{visibility:hidden;animation:boot-note 0s 8s forwards;", page)
+        self.assertIn(f'<a href="{reverse("old_app")}">Open the old app</a>', page)
+
+    def test_the_worker_page_of_no_answer_leads_to_the_old_app_too(self):
+        worker = (Path(settings.BASE_DIR) / "core/templates/pwa/app-sw.js").read_text(encoding="utf-8")
+        note = worker[worker.index("const NOTE") : worker.index("const match")]
+        self.assertIn(f'<a href="{reverse("old_app")}"', note)
+
     def test_missing_build_is_503(self):
         self.client.force_login(self.user)
         with (

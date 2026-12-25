@@ -24,13 +24,30 @@ HTML_TAG = '<html lang="en">'
 MARKS = Path(settings.BASE_DIR) / "static" / "brand"  # served from /static/brand/, outside the client build
 PAGE_COLOURS = {False: "#f8fafc", True: "#0f172a"}  # --sl-bg-page of static/css/design-tokens.css, by dark mode
 MANIFEST_URL = "/app/manifest.webmanifest"
+ROOT = '<div id="root"></div>'
+# What is read of a client that doesn't start: JavaScript off, a file blocked, a browser too old. CSS alone shows it,
+# after 8 s, and until then it is hidden from screen readers too. The first render replaces it.
+BOOT_NOTE = (
+    "<style>.boot-note{visibility:hidden;animation:boot-note 0s 8s forwards;max-width:24rem;margin:0 auto;"
+    "padding:3rem 1rem;text-align:center;font:1.125rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere}"
+    "@keyframes boot-note{to{visibility:visible}}"
+    ".boot-note img{display:block;margin:0 auto}.boot-note p{margin:1.5rem 0}"
+    ".boot-note .on-dark,.dark .boot-note .on-light{display:none}.dark .boot-note .on-dark{display:block}"
+    ".boot-note a{display:inline-block;box-sizing:border-box;min-height:2.75rem;padding:.5rem 1.5rem;"
+    "border:1px solid;border-radius:.5rem;color:inherit;font-weight:700}</style>"
+    '<div class="boot-note"><img class="on-light" src="/static/brand/mark.svg" alt="" width="48" height="48">'
+    '<img class="on-dark" src="/static/brand/mark-dark.svg" alt="" width="48" height="48">'
+    "<p>Slopelog doesn't start in this browser. It needs JavaScript and a recent version.</p>"
+    '<p><a href="/old-app/">Open the old app</a></p></div>'
+)
 
 
 def _page(dark=False):
-    """The built page with what Django adds to it: the manifest, the browser's theme colour and dark mode."""
+    """The built page with what Django adds to it: the manifest, theme colour, dark mode and the note for a failed start."""
     html = INDEX.read_text(encoding="utf-8")
     head = f'<link rel="manifest" href="{MANIFEST_URL}" /><meta name="theme-color" content="{PAGE_COLOURS[dark]}" />'
     html = html.replace("</head>", f"{head}</head>", 1)
+    html = html.replace(ROOT, f'<div id="root">{BOOT_NOTE}</div>', 1)
     if dark:
         html = html.replace(HTML_TAG, '<html lang="en" class="dark">', 1)
     return html

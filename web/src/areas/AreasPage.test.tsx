@@ -379,7 +379,7 @@ test.each([
 ])("with no areas %s says so and leads to the import", async (path, text) => {
   show(list(), path);
   expect(await screen.findByText(text)).toBeDefined();
-  expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/activities/");
+  expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/import");
 });
 
 test("loads under the heading", () => {

@@ -2,6 +2,7 @@ import json
 import re
 from pathlib import Path
 
+from allauth.socialaccount.models import SocialApp
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
@@ -74,6 +75,56 @@ class ServiceWorkerViewTests(TestCase):
             self.assertIn(prefix, body)
         # nothing is ever written to the cache at runtime
         self.assertNotIn("cache.put", body)
+
+
+class ForEveryoneTests(TestCase):
+    """Once the client is for all, the site's own worker and manifest make way for the client's."""
+
+    CASES = (
+        # NEW_CLIENT_ENABLED, NEW_CLIENT_USER_IDS, for everyone
+        (True, frozenset({"all"}), True),
+        (True, frozenset({"all", 5}), True),
+        (True, frozenset({5}), False),
+        (True, frozenset(), False),
+        (False, frozenset({"all"}), False),
+    )
+
+    def states(self):
+        for enabled, ids, everyone in self.CASES:
+            with (
+                self.subTest(enabled=enabled, ids=ids),
+                override_settings(NEW_CLIENT_ENABLED=enabled, NEW_CLIENT_USER_IDS=ids),
+            ):
+                yield everyone
+
+    def test_the_root_worker_removes_itself_and_comes_back(self):
+        signed_in = Client()
+        signed_in.force_login(make_user("a@example.test", True))
+        for everyone in self.states():
+            responses = [self.client.get("/sw.js"), signed_in.get("/sw.js")]
+            self.assertEqual(responses[0].content, responses[1].content)
+            for response in responses:
+                self.assertEqual((response.status_code, response["Cache-Control"]), (200, "no-cache"))
+                body = response.content.decode()
+                self.assertEqual("registration.unregister()" in body, everyone)
+                self.assertEqual("PRECACHE_URLS" in body, not everyone)
+
+    def test_both_layouts_link_the_manifest_of_the_client(self):
+        SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
+        signed_in = Client()
+        signed_in.force_login(make_user("a@example.test", True))
+        for everyone in self.states():
+            expected = reverse("client_manifest" if everyone else "web_manifest")
+            pages = [
+                self.client.get(reverse("account_login")),  # base/account.html
+                self.client.get(reverse("privacy_policy")),  # base/head.html
+                signed_in.get(reverse("account_email")),
+                signed_in.get(reverse("trip_list")),
+            ]
+            for page in pages:
+                self.assertEqual(re.findall(r'<link rel="manifest" href="([^"]+)"', page.content.decode()), [expected])
+            # Apps installed from it go on working
+            self.assertEqual(self.client.get(reverse("web_manifest")).json()["start_url"], "/home/")
 
 
 class ManifestTests(TestCase):

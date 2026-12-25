@@ -344,11 +344,11 @@ test("the focus stays on the filter after a change", async () => {
   expect(document.activeElement).toBe(select());
 });
 
-test.each(["map", "all"] as const)("an area the app doesn't cover (404 of %s) leads to the current app", async (what) => {
+test.each(["map", "all"] as const)("an area the app doesn't cover (404 of %s) says so and links nowhere", async (what) => {
   show({ [what]: () => error(404) });
   expect(await screen.findByRole("heading", { level: 1, name: t("area.title") })).toBeDefined();
   expect(screen.getByText(t("area.notCovered"))).toBeDefined();
-  expect(screen.getByRole("link", { name: t("area.oldPage") }).getAttribute("href")).toBe("/activities/skiarea/3/");
+  expect(screen.queryByRole("link")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
 });
 

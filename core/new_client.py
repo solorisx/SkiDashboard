@@ -15,6 +15,11 @@ def parse_user_ids(value):
     return frozenset(ids | {ALL for part in parts if part.lower() == ALL})
 
 
+def client_for_everyone():
+    """True once the client is for all: then it also takes over what belongs to the whole site."""
+    return settings.NEW_CLIENT_ENABLED and ALL in settings.NEW_CLIENT_USER_IDS
+
+
 def client_enabled_for(user):
     """True if the client is switched on and ``user`` is signed in and listed. An empty list means nobody."""
     ids = settings.NEW_CLIENT_USER_IDS
