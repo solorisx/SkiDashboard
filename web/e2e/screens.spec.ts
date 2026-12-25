@@ -1863,6 +1863,12 @@ for (const theme of ["light", "dark"] as const) {
       const rows = page.locator("[data-choices] button");
       await expect(rows).toHaveCount(50);
       await allInView(page, () => checkScreen("fix-add-long"));
+      // The name stands beside the sign, also one too short to fill the row
+      const beside = await rows.nth(0).evaluate((node) => {
+        const [sign, text] = node.firstElementChild!.children;
+        return sign!.getBoundingClientRect().right <= text!.getBoundingClientRect().left;
+      });
+      expect(beside).toBe(true);
       await picture("lifts-top");
       const search = page.getByRole("searchbox", { name: "Search 120 lifts" });
       // In view, and nothing over it, however far down the list is
