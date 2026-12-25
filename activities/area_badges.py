@@ -10,9 +10,13 @@ Pass networks have two badges of their own: every area visited, and every area a
 network is one with a period (``SkiAreaNetworkMember``, not one for summer only) that holds the day of judging, that
 the app covers and that has a lift for this user; a network needs three of them for an award. So the areas needed are
 those of the day the award is made: one that has left isn't needed any more, and one that returned isn't new if it was
-ever visited, in the network or before. The award hangs on the day of the last of these areas. Where removing is
-allowed it also stays if reached without what came later: by the areas of the day it was made, going by the periods
-stored by then, each with its lines as stored then.
+ever visited, in the network or before. Visited: a day in the area, or a ride on one of its lifts or pistes. The award
+hangs on the day of the last of these areas. Where removing is allowed it also stays if reached without what came later:
+by the areas of the day it was made, going by the periods stored by then, each with its lines as stored then. And it
+is only removed if one of the areas then unreached is one where removing is allowed: a change of the network or the map
+alone takes it away with no correction elsewhere.
+
+The lines of a network's areas are read only once all of them are visited, or a badge of it is held.
 """
 
 from datetime import timedelta
@@ -349,16 +353,109 @@ def _members(periods, day, made=None):
     }
 
 
+# The covered areas asked about, each with the user's first day in it or ride on one of its lifts or pistes. Lines are
+# found from the rides, which are few, and as ``area_map.members`` finds them: a lift by a station inside, a piste where
+# it crosses the boundary. JIT would take longer than the query.
+VISITS_SQL = """
+    SET LOCAL jit = off;
+    WITH area AS MATERIALIZED (
+        SELECT id, geom FROM osm_skiarea WHERE id IN (SELECT covered.area FROM ({covered}) AS covered)
+    ),
+    lift AS MATERIALIZED ({lifts}),
+    piste AS MATERIALIZED ({pistes}),
+    node AS MATERIALIZED (
+        SELECT node.geom, lift.start, lift.activity
+        FROM lift
+        JOIN osm_aerialway_station_nodes link ON link.aerialway_id = lift.line
+        JOIN osm_station station ON station.id = link.station_id
+        JOIN osm_node node ON node.id = station.node_id
+    ),
+    visit AS (
+        SELECT DISTINCT ON (area) area, start, activity
+        FROM (
+            SELECT day.line AS area, day.start, day.activity FROM ({days}) AS day
+            UNION ALL
+            SELECT area.id, node.start, node.activity FROM area JOIN node ON ST_Intersects(area.geom, node.geom)
+            UNION ALL
+            SELECT area.id, piste.start, piste.activity
+            FROM area
+            CROSS JOIN piste
+            JOIN osm_piste line ON line.id = piste.line AND line.piste_type IN ('downhill', 'connection')
+            WHERE ST_Intersects(area.geom, line.geom)
+        ) AS every
+        ORDER BY area, start, activity
+    )
+    SELECT area.id, visit.start, visit.activity, {columns}
+    FROM area LEFT JOIN visit ON visit.area = area.id
+"""
+
+
+def _visit_rows(scope, ids, columns="NULL", params=()):
+    """(area id, start, activity id, *``columns``) of the covered areas of ``ids``, the two empty without a visit."""
+
+    def firsts(model, line, start, activity):
+        rows = scope.mine(model).order_by(line, start, activity).distinct(line)
+        return rows.values(line=F(line), start=F(start), activity=F(activity))
+
+    ride = ("lap__activity__start_time", "lap__activity_id")
+    parts = {
+        "covered": area_map.covered().filter(pk__in=list(ids)).values(area=F("pk")),
+        "lifts": firsts(LiftRide, "aerialway_id", *ride),
+        "pistes": firsts(PisteRide, "piste_id", *ride),
+        "days": firsts(Activity, "ski_area_id", "start_time", "id").filter(ski_area_id__in=list(ids)),
+    }
+    compiled = {name: rows.query.sql_with_params() for name, rows in parts.items()}
+    sql = VISITS_SQL.format(columns=columns, **{name: part for name, (part, _) in compiled.items()})
+    values = [value for name in ("covered", "lifts", "pistes", "days") for value in compiled[name][1]]
+    with connection.cursor() as cursor:
+        cursor.execute(sql, [*values, *params])
+        cursor.nextset()  # past SET
+        return cursor.fetchall()
+
+
 def _first_visits(rides, ids):
     """{area id: (start, activity id)} of the first day in the area, or with a ride on a lift or piste of it."""
-    days_there = (
-        rides.scope.mine(Activity)
-        .filter(ski_area_id__in=list(ids))
-        .order_by("ski_area_id", "start_time", "pk")
-        .distinct("ski_area_id")
-        .values_list("ski_area_id", "start_time", "pk")
-    )
-    return {area: (start, activity) for area, start, activity in days_there}
+    return {area: (start, activity) for area, start, activity, _ in _visit_rows(rides.scope, ids) if activity}
+
+
+def _to_judge(user, networks, found):
+    """Of ``networks`` those whose lines are needed, in one query: a badge of it is held, or every area that it needs
+    today is visited. ``found`` is ``_areas`` of the touched areas.
+    """
+    scope = Scope(user)
+    # The one of the lines, if any were read: asking takes two queries
+    cutoff = next((area["cutoff"] for area in found.values()), None) if found else history.cutoff()
+    held = scope.mine(ActivityBadge).filter(badge__natural_key__startswith=NETWORK_PREFIX)
+    held_sql, held_params = held.values("badge__natural_key").query.sql_with_params()
+    columns = f"""
+        EXISTS (
+            SELECT 1
+            FROM osm_node node
+            JOIN osm_station station ON station.node_id = node.id
+            JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
+            JOIN osm_aerialway lift ON lift.id = link.aerialway_id
+            WHERE ST_Intersects(area.geom, node.geom) AND NOT lift.aerialway = ANY(%s)
+                AND (lift.verified_on < %s::timestamptz) IS NOT TRUE
+        ),
+        ARRAY({held_sql})
+    """
+    excluded = list(LiftFilterConfig.get_excluded_lift_types(user))
+    ids = {area for _, periods in networks.values() for area in periods}
+    rideable, unvisited, keys = set(), set(), []
+    for area, _, activity, has_lift, keys in _visit_rows(scope, ids, columns, [excluded, cutoff, *held_params]):
+        if has_lift:
+            rideable.add(area)
+            if not activity:
+                unvisited.add(area)
+    today = timezone.localdate()
+
+    def needed(network, periods):
+        if any(key.startswith(f"{NETWORK_PREFIX}{network}:") for key in keys):
+            return True
+        members = _members(periods, today) & rideable
+        return len(members) >= NETWORK_MINIMUM and not members & unvisited
+
+    return {pk: network for pk, network in networks.items() if needed(pk, network[1])}
 
 
 def _network_day(kind, families, visits):
@@ -368,8 +465,10 @@ def _network_day(kind, families, visits):
     """
     reached = []
     for area, found in families.items():
-        if kind == "VISITED":
-            day = visits.get(area)
+        if area not in visits:
+            day = None
+        elif kind == "VISITED":
+            day = visits[area]
         else:
             (lifts, lift_total), (pistes, piste_total) = found["LIFTS"], found["PISTES"]
             day = _crossing({**{("lift", k): v for k, v in lifts.items()}, **pistes}, lift_total + piste_total, 50)
@@ -426,13 +525,6 @@ def _judge_networks(rides, areas, lines, held, networks, since):
     if not ids:
         return
     visits = _first_visits(rides, ids)
-    for area in ids:
-        found, ridden = lines[area].area, lines[area].ways
-        firsts = [rides.lifts[lift] for lift in found["lifts"] if lift in rides.lifts]
-        firsts += [rides.ridden_pistes[p] for p in {ridden.get(w, w) for w in found["own"]} if p in rides.ridden_pistes]
-        if firsts:
-            visits[area] = min([*firsts, *([visits[area]] if area in visits else [])])
-
     now = {area: lines[area].today() for area in ids}
     stored = {}  # (area, award time): its families as stored then
 
@@ -458,8 +550,12 @@ def _judge_networks(rides, areas, lines, held, networks, since):
                 was = _members(periods, timezone.localdate(created), created) & ids
                 was = {area: as_stored(area, created) for area in was}
                 was = {area: found for area, found in was.items() if found["LIFTS"][1]}
-                # None left to ask for, as after an upload that made every row anew: it stays where it is
-                return _network_day(kind, was, visits) if was else holder
+                # Only a correction in an area that is now missing can take it away. None missing, or none left to ask
+                # for, as after an upload that made every row anew: it stays where it is
+                missing = {area for area, found in was.items() if _network_day(kind, {area: found}, visits) is None}
+                if not was or (missing and not any(areas.get(area) for area in missing)):
+                    return holder
+                return _network_day(kind, was, visits)
 
             day = _network_day(kind, needed, visits) if len(needed) >= NETWORK_MINIMUM else None
             key = f"{NETWORK_PREFIX}{network}:{kind}"
@@ -523,11 +619,16 @@ def _lock(user):
         cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [LOCK_NAMESPACE, user.pk])
 
 
-def _read(areas):
+def _read(user, areas):
     """(``_areas``, ``_networks``) to judge ``areas``. Outside a transaction: it would hold the written cache rows."""
+    found = _areas(list(areas))
     networks = _networks(areas)
-    members = {area for _, periods in networks.values() for area in periods}
-    return _areas(list({*areas, *members})), networks
+    if networks:
+        networks = _to_judge(user, networks, found)
+        members = {area for _, periods in networks.values() for area in periods} - set(areas)
+        if members:
+            found.update(_areas(list(members)))
+    return found, networks
 
 
 def refresh(user, areas, since=None):
@@ -538,7 +639,7 @@ def refresh(user, areas, since=None):
     """
     if not areas:
         return
-    found, networks = _read(areas)
+    found, networks = _read(user, areas)
     with transaction.atomic():
         _lock(user)
         _judge(user, areas, found, networks, since)
@@ -590,7 +691,7 @@ def _take_over(user):
 def backfill(user):
     """The user's badges for the days that were there before these badges. Rerunnable."""
     areas = dict.fromkeys(visited(user), False)
-    found, networks = _read(areas)
+    found, networks = _read(user, areas)
     with transaction.atomic():
         _lock(user)
         _take_over(user)
