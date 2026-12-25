@@ -2,6 +2,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
+import { dropUnusedMapStyles } from "./vite.maplibre-css";
+
 const django = process.env.DJANGO_ORIGIN ?? "http://localhost:8000";
 
 export default defineConfig(({ command }) => ({
@@ -9,7 +11,7 @@ export default defineConfig(({ command }) => ({
   base: command === "build" ? "/static/app/" : "/app/",
   plugins: [react(), tailwindcss()],
   // Inline, so that no PostCSS config or package.json key is looked up
-  css: { postcss: { plugins: [] } },
+  css: { postcss: { plugins: [dropUnusedMapStyles] } },
   build: {
     outDir: "../static/app",
     emptyOutDir: true,
