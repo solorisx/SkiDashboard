@@ -24,7 +24,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.test import override_settings
 
-from activities.activity_parser import ActivityParser
+from activities.activity_parser import ActivityParser, _without_stale_positions
 from activities.models import Activity, ActivityPisteSegment, ActivitySource, Lap, LiftRide, PisteRide
 from activities.reprocess import NO_STORED_FILE, load_stored_track, reprocess_provider
 from activities.sport_types import is_imported_type
@@ -114,6 +114,7 @@ def _reparse_file(activity, track, force=False):
 def _reparse_strava(activity, detail, streams):
     """What ``sync_strava_activity(update=True)`` does with these two, without badges, write-back or email."""
     parser = ActivityParser()
+    streams = _without_stale_positions(streams, parser.config.RECORDING_GAP_SECONDS)
     instance, created = parser._process_strava_activity(detail, streams, activity.user, activity.strava_id, update=True)
     parser._finalize_activity_processing(instance, streams, created, final=False, write_back=False)
 
