@@ -144,6 +144,7 @@ test("the automatic name again, offered only over an own one", async () => {
 test.each([
   ["only spaces", "   ", trips("trip.empty")],
   ["nothing", "", trips("trip.empty")],
+  ["only invisible characters", "\u200b\u3164", trips("trip.empty")],
   ["201 characters", "x".repeat(201), "Use at most 200 characters."],
 ])("%s: said at the field, nothing sent", async (_, value, problem) => {
   renaming();
@@ -167,7 +168,7 @@ test("200 characters of two units each are 200, and are sent", async () => {
 test.each([
   ["no signal", () => Promise.reject(new TypeError("Failed to fetch")), trips("trip.offline")],
   ["a server error", () => Response.json({}, { status: 500 }), trips("trip.failed")],
-  ["a refusal of the server", () => Response.json({}, { status: 422 }), "Use at most 200 characters."],
+  ["a refusal of the server", () => Response.json({}, { status: 422 }), trips("trip.refused")],
 ])("%s: the field keeps its text and says why", async (_, answer, problem) => {
   onlineManager.setOnline(false);
   show(() => named(), answer);

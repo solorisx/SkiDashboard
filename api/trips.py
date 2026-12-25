@@ -1,12 +1,13 @@
 """Trips: the groups of ski days that ``activities.trips`` clusters. Every figure is per ski day, not per recording."""
 
 import datetime
+import unicodedata
 from collections import defaultdict
 from typing import Annotated
 
 from django.http import Http404
 from ninja import Schema
-from pydantic import ConfigDict, StringConstraints
+from pydantic import AfterValidator, ConfigDict, StringConstraints
 
 from activities import days
 from activities.trips import rename_trip
@@ -16,6 +17,16 @@ from .days import DayRow, NewCounts, TripRef, _row, trip_days, trip_summary
 from .schemas import Metres
 
 router = ScopedRouter()
+
+# Letters and symbols that show as nothing: the Hangul fillers and the blank Braille pattern
+BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
+def _visible(name):
+    """``name`` if anything of it shows: not only format characters, spaces and marks."""
+    if all(char in BLANK or unicodedata.category(char) in ("Cf", "Mn", "Me", "Zs", "Zl", "Zp") for char in name):
+        raise ValueError("The name is blank.")
+    return name
 
 
 class TripRow(TripRef):
@@ -34,9 +45,13 @@ class TripOut(TripRow):
 class TripName(Schema):
     model_config = ConfigDict(extra="forbid")
 
-    # None: the automatic name again. PostgreSQL stores no NUL
+    # None: the automatic name again. No control characters; PostgreSQL stores no NUL anyway
     name: (
-        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]*$")]
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f-\x9f]*$"),
+            AfterValidator(_visible),
+        ]
         | None
     )
 

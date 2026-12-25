@@ -160,6 +160,16 @@ class Renaming(TripsTestCase):
 
         self.assertEqual(Trip.objects.get(pk=self.renamed.pk).name, "Fictive North – Jan 10-11, 2026")
 
+    def test_the_automatic_name_uses_only_the_trips_own_days(self):
+        Activity.objects.filter(user=self.user).update(ski_area=make_area("Fictive North"))
+        self.make_day(on(2026, 3, 1), make_area("Fictive South"))
+        self.cluster()
+        Trip.objects.filter(pk=self.renamed.pk).update(name="Mine", auto_name="", name_modified=True)
+
+        self.rename(self.renamed.pk, {"name": None})
+
+        self.assertEqual(Trip.objects.get(pk=self.renamed.pk).name, "Fictive North – Jan 10-11, 2026")
+
     def test_names_that_are_refused(self):
         self.rename(self.renamed.pk, {"name": "Kept"})
         before = Trip.objects.filter(pk=self.renamed.pk).values()[0]
@@ -169,6 +179,13 @@ class Renaming(TripsTestCase):
             {"name": " \t\n "},
             {"name": "x" * 201},
             {"name": "a\x00b"},
+            {"name": "a\x1fb"},
+            {"name": "a\tb"},
+            {"name": "a\x85b"},
+            {"name": "\u200b"},
+            {"name": "\ufeff \u200b"},
+            {"name": "\u3164"},
+            {"name": "\u2800\ufe0f"},
             {"name": "\ud800"},
             {"name": 5},
             {"name": "ok", "name_modified": False},
@@ -178,6 +195,9 @@ class Renaming(TripsTestCase):
                 self.rename(self.renamed.pk, body, 422)
         self.assertEqual(Trip.objects.filter(pk=self.renamed.pk).values()[0], before)
         self.assertEqual(self.rename(self.renamed.pk, {"name": f" {'x' * 200} "})["name"], "x" * 200)
+        # An invisible character beside visible ones stays, as in a joined emoji
+        joined = "\U0001f468\u200d\U0001f469 2026"
+        self.assertEqual(self.rename(self.renamed.pk, {"name": joined})["name"], joined)
 
     def test_another_users_trip_is_not_found(self):
         other = User.objects.create_user("o")

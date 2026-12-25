@@ -13,6 +13,8 @@ import { formatDateRange, formatDayMonth, formatNumber } from "../format";
 import { t } from "./TripsPage";
 
 const MOST_CHARACTERS = 200;
+/** Something that shows, as the server asks (api/trips.py): not only format characters, spaces, marks and blanks. */
+const VISIBLE = /[^\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Z}\u115f\u1160\u3164\uffa0\u2800]/u;
 
 const secondary =
   "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
@@ -81,7 +83,7 @@ function useRename(id: number) {
 function reason(error: unknown): string {
   if (!(error instanceof ApiError)) return t("trip.offline");
   if (error.status === 404) return t("trip.notFound");
-  if (error.status === 422) return t("trip.tooLong", { count: MOST_CHARACTERS });
+  if (error.status === 422) return t("trip.refused");
   return t("trip.failed");
 }
 
@@ -103,8 +105,9 @@ function RenameForm({ trip, close }: { trip: Trip; close: (saved: boolean) => vo
     const typed = name.trim();
     // Counted as the server counts them
     const length = [...typed].length;
-    setWrong(!length ? t("trip.empty") : length > MOST_CHARACTERS ? t("trip.tooLong", { count: MOST_CHARACTERS }) : "");
-    if (!length || length > MOST_CHARACTERS) {
+    const problem = !VISIBLE.test(typed) ? t("trip.empty") : length > MOST_CHARACTERS ? t("trip.tooLong", { count: MOST_CHARACTERS }) : "";
+    setWrong(problem);
+    if (problem) {
       rename.reset();
       field.current?.focus();
       return;

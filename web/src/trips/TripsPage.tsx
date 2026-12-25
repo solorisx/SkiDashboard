@@ -36,6 +36,7 @@ export const { t, tn } = translator({
   "trip.saved": "Name saved",
   "trip.empty": "Enter a name.",
   "trip.tooLong": "Use at most {count} characters.",
+  "trip.refused": "This name can't be used. Change it and try again.",
   "trip.offline": "The name wasn't saved. Check your connection and try again.",
   "trip.failed": "The name couldn't be saved. Try again.",
 } as const);
