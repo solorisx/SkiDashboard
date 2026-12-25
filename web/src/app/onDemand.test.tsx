@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { navigation } from "../api/client";
 import { t } from "../messages";
 import { DayRoute, loadEarly, OnDemand, PARTS } from "./onDemand";
+import { FixRoute } from "../fix/FixRoute";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
 
@@ -177,6 +178,16 @@ test("a day whose screen fails: the error is the heading, and another try loads 
   expect(screen.getByRole("link", { name: t("days.title") }).getAttribute("href")).toBe("/");
   fireEvent.click(again);
   await vi.waitFor(() => expect(shown()).not.toBeNull());
+});
+
+test("the Fix screen whose code is late has its link back to the day", () => {
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={createMemoryRouter([{ path: "/days/:id/fix", element: <FixRoute part="fix" /> }], { initialEntries: ["/days/7/fix"] })} />
+    </QueryClientProvider>,
+  );
+  expect(loading()).not.toBeNull();
+  expect(document.querySelector("main a")?.getAttribute("href")).toBe("/days/7");
 });
 
 test("an address that is no day asks for no day", async () => {

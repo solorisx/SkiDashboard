@@ -135,7 +135,13 @@ export function FixPage({ id }: { id: number }) {
       <Failed page error={error} retry={() => void dayResult.refetch()} />
     </Page>
   );
-  if (dayResult.isPending) return <Loading />;
+  if (dayResult.isPending) {
+    return (
+      <Page up={{ to: `/days/${id}`, label: t("fix.back") }}>
+        <Loading />
+      </Page>
+    );
+  }
   if (!day) return gonePage(dayResult.error);
   if (fix.dayGone) return gonePage(dayResult.error ?? new ApiError(404));
 

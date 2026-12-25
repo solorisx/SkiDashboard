@@ -83,7 +83,13 @@ export function DayPage() {
 function DayView({ id }: { id: number }) {
   const query = useQuery(dayQuery(id));
   const [noMap, setNoMap] = useState(false);
-  if (query.isPending) return <Loading />;
+  if (query.isPending) {
+    return (
+      <Page up={{ to: "/", label: t("days.title") }}>
+        <Loading />
+      </Page>
+    );
+  }
   if (!query.data) {
     return (
       <Page>

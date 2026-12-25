@@ -306,6 +306,8 @@ describe.each([
   ["for something that is gone", async () => Response.json({ error: { code: "not_found", message: "no", fields: [] } }, { status: 404 })],
 ])("%s", (_, answer) => {
   test.each([
+    "/days/7",
+    "/days/7/fix",
     "/season",
     "/areas/most-ridden",
     "/areas/3",
@@ -334,7 +336,7 @@ describe.each([
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     await vi.waitFor(() => expect(firstControl()).not.toBeNull());
     expect(firstControl()?.tagName).toBe("A");
-    expect(["/", "/areas", "/areas/3", "/passes", "/passes/7", "/trips", "/more", "/settings"]).toContain(firstControl()?.getAttribute("href"));
+    expect(["/", "/days/7", "/areas", "/areas/3", "/passes", "/passes/7", "/trips", "/more", "/settings"]).toContain(firstControl()?.getAttribute("href"));
     // Where there is a heading yet, it has the focus
     await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector("main h1") ?? document.body));
   });
