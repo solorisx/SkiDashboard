@@ -6,9 +6,11 @@ from typing import Literal
 from django.contrib.gis.db.models.functions import Area
 from django.db.models import OuterRef, Subquery
 from django.http import Http404
-from ninja import Schema
+from ninja import Schema, Status
 
 from activities import days
+from activities.delete_day import delete_day
+from activities.ride_edits import Busy
 from activities.devices import shown_device
 from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide
 from activities.utils.seasons import activity_timezone, local_date
@@ -19,6 +21,7 @@ from osm.models import SkiArea
 
 from .areas import Completeness
 from .base import ScopedRouter
+from .errors import ApiError, ErrorOut
 from .passes import SkiDays
 from .schemas import Instant, Metres, NamedArea, paged
 
@@ -307,6 +310,18 @@ def get_day(request, day_id: int):
         "strava_url": activity.get_strava_url(),
         "uncovered_start": {"lat": round(start.y, 2), "lon": round(start.x, 2)} if uncovered else None,
     }
+
+
+@router.delete("/days/{day_id}", response={204: None, 409: ErrorOut})
+def remove_day(request, day_id: int):
+    """Delete the user's day; no sync imports it again. Also a day of a season outside the plan. 409 ``day_busy``."""
+    try:
+        found = delete_day(request.user, day_id)
+    except Busy:
+        raise ApiError(409, "day_busy") from None
+    if not found:
+        raise Http404
+    return Status(204, None)
 
 
 @router.get("/days/{day_id}/map", response=DayMapOut)

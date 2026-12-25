@@ -34,6 +34,7 @@ class Me(TestCase):
             "time_zone": "Europe/Zurich",
             "flags": {"beta_tester": True},
             "current_season": "2025-2026",
+            "read_again": False,
         }
         expected_b = {
             "id": b.pk,
@@ -42,6 +43,7 @@ class Me(TestCase):
             "time_zone": "UTC",
             "flags": {"beta_tester": False},
             "current_season": "2025-2026",
+            "read_again": False,
         }
         with patch("django.utils.timezone.localdate", return_value=date(2026, 1, 10)):
             self.assertEqual(self.get(a).json(), expected_a)

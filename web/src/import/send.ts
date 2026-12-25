@@ -32,6 +32,8 @@ export type Item = {
   step: "waiting" | "sending" | "sent" | "problem" | "held";
   problem?: Problem | undefined;
   sent?: Sent;
+  /** Told once the file is done with: the server has answered about it, or it is refused or removed. */
+  done?: (() => void) | undefined;
   /** When the answer came, and the number of the last list request made by then. */
   sentAt?: number;
   askedBefore?: number;
@@ -137,7 +139,7 @@ function refusal(file: File): Problem | undefined {
 }
 
 /** Returns the keys of the files that will be sent: those not refused here. */
-export function add(files: File[], owner: number, queryClient: QueryClient) {
+export function add(files: File[], owner: number, queryClient: QueryClient, settled?: (file: File) => void) {
   if (state.owner !== null && state.owner !== owner) reset();
   client = queryClient;
   const busy = new Set(state.items.filter((item) => ["waiting", "sending"].includes(item.step)).map((item) => item.mark));
@@ -145,8 +147,10 @@ export function add(files: File[], owner: number, queryClient: QueryClient) {
   const fresh = [...chosen].filter(([mark]) => !busy.has(mark));
   const added = fresh.slice(0, MAX_FILES).map(([mark, file]): Item => {
     const problem = refusal(file);
-    const item = { key: ++lastKey, name: file.name, mark };
-    return problem ? { ...item, file: null, step: "problem", problem } : { ...item, file, step: "waiting" };
+    const item = { key: ++lastKey, name: file.name, mark, done: settled && (() => settled(file)) };
+    if (!problem) return { ...item, file, step: "waiting" };
+    item.done?.();
+    return { ...item, file: null, step: "problem", problem };
   });
   const marks = new Set(added.map((item) => item.mark));
   set({
@@ -176,7 +180,12 @@ export function sendAgain(key: number) {
   void run();
 }
 
-export const forget = (key: number) => set({ items: state.items.filter((item) => item.key !== key) });
+const settle = (key: number) => state.items.find((item) => item.key === key)?.done?.();
+
+export function forget(key: number) {
+  settle(key);
+  set({ items: state.items.filter((item) => item.key !== key) });
+}
 
 /** Removes a file from the server's list, and from this one. */
 export async function remove(id: number, queryClient: QueryClient) {
@@ -259,9 +268,10 @@ async function send(item: Item, mine: number, secondTry = false): Promise<void> 
     // A sign-in since the check: see who it was, and once more
     if (code === 403 && !secondTry) return send(item, mine, true);
     if (code === 429) return hold(retryAfter);
-    if (code === 413) return update(item.key, { step: "problem", problem: "too_large", file: null });
-    if (code === 422 && (error as ApiError).code === "wrong_type") {
-      return update(item.key, { step: "problem", problem: "wrong_type", file: null });
+    const wrongType = code === 422 && (error as ApiError).code === "wrong_type";
+    if (code === 413 || wrongType) {
+      settle(item.key);
+      return update(item.key, { step: "problem", problem: wrongType ? "wrong_type" : "too_large", file: null });
     }
     // Without an answer the connection is gone: the others wouldn't get through either
     if (!code) {
@@ -290,8 +300,10 @@ function accept(key: number, sent: Sent) {
   if (sent.result === "rejected") {
     const problem = sent.reason ?? "failed";
     const again = problem === "failed" || problem === "busy";
+    if (!again) settle(key);
     return update(key, { step: "problem", problem, ...(again ? {} : { file: null }) });
   }
+  settle(key);
   const items = state.items
     // Chosen again: the server's one file has one line
     .filter((item) => item.key === key || sent.id === null || item.sent?.id !== sent.id)

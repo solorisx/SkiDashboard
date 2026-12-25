@@ -72,6 +72,19 @@ function Headline({ day, title }: { day: Day; title: string }) {
   );
 }
 
+/** Saving the day as a picture and deleting it, which aren't part of the first load. */
+function Actions({ day }: { day: Day }) {
+  const part = useQuery({
+    queryKey: ["screen", "day-actions"],
+    queryFn: () => import("./DayActions"),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    structuralSharing: false,
+    retry: false,
+  });
+  return part.data && <part.data.DayActions day={day} />;
+}
+
 export function DayPage() {
   const { id = "" } = useParams();
   return /^\d{1,15}$/.test(id) ? <DayView key={id} id={Number(id)} /> : <NotFoundPage />;
@@ -146,7 +159,8 @@ function DayView({ id }: { id: number }) {
               {t("day.strava")}
             </a>
           )}
-          <p>{t("day.osm")}</p>
+          <Actions day={day} />
+          <p className="pt-2">{t("day.osm")}</p>
         </footer>
       </div>
     </main>

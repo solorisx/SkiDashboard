@@ -77,3 +77,7 @@ export const mapConfigQuery = queryOptions({
   },
   staleTime: Infinity,
 });
+
+export async function deleteDay(id: number) {
+  await api.DELETE("/api/v1/days/{day_id}", { params: { path: { day_id: id } } });
+}
