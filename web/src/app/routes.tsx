@@ -20,6 +20,7 @@ export const routes: RouteObject[] = [
       { path: "areas/badges", element: <OnDemand part="areas" title={t("badges.title")} show={(areas) => <areas.BadgesPage />} /> },
       { path: "areas/most-ridden", element: <OnDemand part="areas" title={t("most.title")} show={(areas) => <areas.MostRiddenPage />} /> },
       { path: "areas/:id", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.AreaPage />} /> },
+      { path: "areas/:id/days", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.AreaDaysPage />} /> },
       { path: "areas/:id/lifts/:line", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.LinePage kind="lift" />} /> },
       { path: "areas/:id/pistes/:line", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.LinePage kind="piste" />} /> },
       { path: "next", element: <OnDemand part="next" title={t("next.title")} show={(next) => <next.NextPage />} /> },

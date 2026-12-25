@@ -66,7 +66,7 @@ ID = "([0-9]{1,15})"
 BACK = [
     (rf"days/{ID}(?:/fix)?", "activity_detail"),
     (r"areas", "ski_area_completeness_all"),
-    (rf"areas/{ID}(?:/(?:lifts|pistes)/[0-9]{{1,15}})?", "ski_area_completeness_detail"),
+    (rf"areas/{ID}(?:/days|/(?:lifts|pistes)/[0-9]{{1,15}})?", "ski_area_completeness_detail"),
     (r"passes(?:/new|/without|/compare)?", "cost"),
     (rf"passes/{ID}(?:/edit)?", "season_pass_detail"),
     (r"import", "activity_upload"),
