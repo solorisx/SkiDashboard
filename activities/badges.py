@@ -294,7 +294,7 @@ def reassign_all_badges(user=None):
         for activity in activities:
             assign_badges(activity)
             total_activities += 1
-        area_badges.refresh(user_obj, dict.fromkeys(area_badges.visited(user_obj), True))
+        area_badges.refresh(user_obj, dict.fromkeys(area_badges.visited(user_obj), True), corrected=False)
 
     badges_after = ActivityBadge.objects.count()
 

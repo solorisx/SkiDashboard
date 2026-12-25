@@ -13,7 +13,7 @@ those of the day the award is made: one that has left isn't needed any more, and
 ever visited, in the network or before. Visited: a day in the area, or a ride on one of its lifts or pistes. The award
 hangs on the day of the last of these areas. Where removing is allowed it also stays if reached without what came later:
 by the areas of the day it was made, going by the periods stored by then, each with its lines as stored then. And it
-is only removed if one of the areas then unreached is one where removing is allowed: a change of the network or the map
+is only removed after a day was corrected or deleted, and one of the areas then unreached is one where removing is allowed: a change of the network or the map
 alone takes it away with no correction elsewhere.
 
 The lines of a network's areas are read only once all of them are visited, or a badge of it is held.
@@ -518,7 +518,7 @@ def _settle(held, key, day, config, *, removing, since, then, rode):
         ActivityBadge.objects.filter(pk=pk).update(activity_id=day[1], achieved_on=day[0], modified_on=timezone.now())
 
 
-def _judge_networks(rides, areas, lines, held, networks, since):
+def _judge_networks(rides, areas, lines, held, networks, since, corrected):
     """The badges of the networks. ``lines`` is {area id: ``_Area``} of all their areas that the app covers."""
     today = timezone.localdate()
     ids = {area for _, periods in networks.values() for area in periods} & set(lines)
@@ -536,7 +536,7 @@ def _judge_networks(rides, areas, lines, held, networks, since):
     for network, (name, periods) in networks.items():
         # Others can't be ridden
         needed = {area: now[area] for area in _members(periods, today) & ids if now[area]["LIFTS"][1]}
-        removing = any(areas.get(area) for area in periods)
+        removing = corrected and any(areas.get(area) for area in periods)
 
         def rode(activity_id):
             there = rides.scope.mine(Activity).filter(pk=activity_id, ski_area_id__in=list(periods))
@@ -563,7 +563,7 @@ def _judge_networks(rides, areas, lines, held, networks, since):
             _settle(held, key, day, config, removing=removing, since=since, then=then, rode=rode)
 
 
-def _judge(user, areas, found, networks, since=None):
+def _judge(user, areas, found, networks, since=None, corrected=True):
     """Award, move and remove the badges of the areas, {area id: whether removing is allowed}, and of their networks.
     Holds the user's lock.
 
@@ -588,7 +588,7 @@ def _judge(user, areas, found, networks, since=None):
     for area_id in found:
         if area_id in areas:
             _judge_area(held, lines[area_id], areas[area_id], since)
-    _judge_networks(rides, areas, lines, held, networks, since)
+    _judge_networks(rides, areas, lines, held, networks, since, corrected)
 
 
 def _judge_area(held, lines, removing, since):
@@ -631,18 +631,18 @@ def _read(user, areas):
     return found, networks
 
 
-def refresh(user, areas, since=None):
+def refresh(user, areas, since=None, corrected=True):
     """Bring the badges of ``areas``, {area id: whether removing is allowed}, and of their networks up to date.
     Rerunnable.
 
-    ``since`` as in ``_judge``.
+    ``since`` as in ``_judge``. Without ``corrected``, no day was corrected or deleted: no network badge is removed.
     """
     if not areas:
         return
     found, networks = _read(user, areas)
     with transaction.atomic():
         _lock(user)
-        _judge(user, areas, found, networks, since)
+        _judge(user, areas, found, networks, since, corrected)
 
 
 def visited(user):
