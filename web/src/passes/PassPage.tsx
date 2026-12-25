@@ -26,7 +26,8 @@ function Ticket({ day }: { day: TicketDay }) {
       </span>
       {!ticket && other && <span className="block text-xs text-text-muted">{t("pass.notCompared")}</span>}
       {ticket && other && <span className="ml-auto block max-w-24 text-xs text-text-muted">{t("pass.alsoNotCounted", { amount: other })}</span>}
-      {source === "own" && <span className="block text-xs text-text-muted">{t("pass.yourPrice")}</span>}
+      {/* Not beside a range: another area of the day can cost more than the user's own price */}
+      {source === "own" && !(ticket ? ticket_high : other_ticket_high) && <span className="block text-xs text-text-muted">{t("pass.yourPrice")}</span>}
     </>
   );
 }

@@ -106,7 +106,7 @@ class TicketDayOut(Schema):
     ticket: MoneyOut | None
     other_ticket: MoneyOut | None
     source: Literal["own", "listed"] | None
-    ticket_high: MoneyOut | None  # the highest price, where ``ticket`` is the lowest of a range
+    ticket_high: MoneyOut | None  # the highest price among the day's areas, if above ``ticket``
     other_ticket_high: MoneyOut | None
 
 
@@ -297,7 +297,8 @@ def get_season_pass(request, pass_id: int):
 def ticket_days(request, season: str = ""):
     """The days with an area that no pass covers, newest first; without ``season`` all time.
 
-    ``totals`` adds up the known tickets, the lowest price of a range, one amount per currency; ``days_without_area`` counts the dates whose
+    ``totals`` adds up the known tickets, the lowest price of a range, one amount per currency;
+    ``days_without_area`` counts the dates whose
     activities have no ski area at all.
     """
     bounds = request.scope.season(season) if season else None

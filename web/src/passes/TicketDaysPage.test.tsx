@@ -113,3 +113,11 @@ test("a range: the row shows it, and the total is at least the lowest prices", a
   expect(texts("[data-total]")).toEqual(["at least CHF 65"]);
   expect(main()).toContain("EUR 62.50 to 80");
 });
+
+test("an own price beside a range isn't called the user's own", async () => {
+  const days = [ticketDay({ ticket: chf("70.00"), ticket_high: chf("89.00"), source: "own" })];
+  show(() => Response.json(ticketDays({ days, totals: [chf("70.00")] })));
+  await screen.findByRole("heading", { level: 1 });
+  await vi.waitFor(() => expect(main()).toContain("CHF 70 to 89"));
+  expect(main()).not.toContain(t("pass.yourPrice"));
+});

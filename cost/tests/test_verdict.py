@@ -337,7 +337,18 @@ class RangedTickets(TestCase):
     def test_the_dearest_area_is_chosen_by_its_lowest_price(self):
         self.ticket(self.a, 65, 89)
         self.ticket(self.b, 70)
-        self.assertEqual((self.found().ticket, self.found().ticket_high), (chf("70"), None))
+        self.assertEqual((self.found().ticket, self.found().ticket_high), (chf("70"), chf("89")))
+
+    def test_an_own_price_beside_a_range(self):
+        self.ticket(self.a, 70, user=self.user)
+        self.ticket(self.b, 65, 89)
+        found = self.found()
+        self.assertEqual((found.source, found.ticket, found.ticket_high), ("own", chf("70"), chf("89")))
+
+    def test_a_range_that_ends_below_the_ticket(self):
+        self.ticket(self.a, 90)
+        self.ticket(self.b, 65, 89)
+        self.assertEqual((self.found().ticket, self.found().ticket_high), (chf("90"), None))
 
     def test_at_the_same_lowest_price_the_higher_range(self):
         self.ticket(self.a, 65)

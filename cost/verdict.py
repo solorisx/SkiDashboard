@@ -2,6 +2,7 @@
 
 All amounts are ``Decimal`` in the pass's currency; nothing is converted. A missing ticket price stays missing.
 Where a day ticket has a range, the lowest price counts.
+A day with several areas can cost as much as the highest price among them.
 """
 
 import math
@@ -151,7 +152,7 @@ class DayTicket(NamedTuple):
     ticket: Money | None  # in the currency asked for
     other_ticket: Money | None  # one in another currency; never converted
     source: str | None  # "own" or "listed": where the ticket shown comes from
-    ticket_high: Money | None = None  # the highest price, where ``ticket`` is the lowest of a range
+    ticket_high: Money | None = None  # the highest price among the day's areas, if above ``ticket``
     other_ticket_high: Money | None = None  # the same for ``other_ticket``
 
 
@@ -162,26 +163,26 @@ def highest_price(row):
     return Money(row.price_high, row.price.currency)
 
 
-def _dearness(row):
-    """The lowest price decides; at the same one the user's own price, then the highest price."""
-    return row.price.amount, row.user_id is not None, highest_price(row) is not None and row.price_high
-
-
 def day_ticket(area_ids, day, price_of, currency=None):
     """The one full-day ticket of a day: the dearest known among its areas in ``currency``, by the lowest price.
+
+    Its highest price is the highest among all of them, also one that starts lower than the chosen ticket.
 
     Without a ``currency`` (no pass) it is the CHF one if there is one, else the first by code, and ``other_ticket``
     is the dearest in the next currency. For a pass ``other_ticket`` is set only if its currency has no ticket.
     """
-    dearest = {}
+    dearest, highest = {}, {}
     for area_id in sorted(area_ids):
         row = price_of(area_id, day)
         if row is None:
             continue
         code = str(row.price.currency)
         best = dearest.get(code)
-        if best is None or _dearness(row) > _dearness(best):
+        # At the same amount the user's own price
+        if best is None or (row.price.amount, row.user_id is not None) > (best.price.amount, best.user_id is not None):
             dearest[code] = row
+        top = highest_price(row) or row.price
+        highest[code] = max(highest.get(code, top), top)
     codes = sorted(dearest, key=lambda code: (code != "CHF", code))
     wanted = str(currency) if currency else next(iter(codes), None)
     found = dearest.get(wanted)
@@ -189,12 +190,18 @@ def day_ticket(area_ids, day, price_of, currency=None):
     if currency and found:
         other = None
     shown = found or other
+
+    def above(row):
+        """The highest price of the day in the currency of ``row``, if it is above the price of ``row``."""
+        top = highest[str(row.price.currency)] if row else None
+        return top if top and top > row.price else None
+
     return DayTicket(
         found.price if found else None,
         other.price if other else None,
         ("listed" if shown.user_id is None else "own") if shown else None,
-        highest_price(found),
-        highest_price(other),
+        above(found),
+        above(other),
     )
 
 
