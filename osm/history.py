@@ -49,14 +49,15 @@ LEFT JOIN LATERAL (
 ) AS last ON TRUE
 WHERE """
 
-# Those with a station in the box
-_IN_BOX_SQL = """lift.id IN (
+# Those with a station in the box. As an array, not IN: the ids are looked up first, and only their lifts are read.
+# With IN, Postgres reads the ends of every lift on the map before it keeps those in the box
+_IN_BOX_SQL = """lift.id = ANY(ARRAY(
     SELECT link.aerialway_id
     FROM {link} AS link
     JOIN {station} AS station ON station.id = link.station_id
     JOIN {node} AS node ON node.id = station.node_id
     WHERE node.geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
-)
+))
 """
 
 

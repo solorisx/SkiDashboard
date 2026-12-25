@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { allAreasQuery } from "../api/areas";
 import type { Day } from "../api/days";
-import type { NearbyLift, NearbyPiste, Rides, RunPiste } from "../api/rides";
+import { type NearbyLift, nearbyQuery, type NearbyPiste, type Rides, type RunPiste } from "../api/rides";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/fix";
 import { fixDay, nearby, nearbyPiste, ride, rides, run, runPiste } from "./fixtures";
@@ -965,7 +965,7 @@ test("Escape and Cancel give the focus back, and only one form is open", async (
 const rows = () => [...document.querySelectorAll("[data-choices] button")].map((found) => found.textContent);
 const found = () => document.querySelector("[data-found]")!.textContent;
 
-test("the picker: the 8 nearest of 300, search without accents and case, equal and unnamed lifts, excluded types", async () => {
+test("the picker: all 300 in pages of 50, search over all without accents and case, equal and unnamed lifts, excluded types", async () => {
   lifts = Array.from({ length: 300 }, (_, i) => nearby({ id: i + 1, name: `Lift ${i + 1}`, metres: 40 + i * 10 }));
   lifts[0] = nearby({ id: 1, name: null, type: "chair_lift", metres: 40 });
   lifts[1] = nearby({ id: 2, name: "Étoile", type: "t-bar", metres: 1234, counts: false });
@@ -973,18 +973,31 @@ test("the picker: the 8 nearest of 300, search without accents and case, equal a
   show();
   await loaded();
   press(ADD);
-  await vi.waitFor(() => expect(rows()).toHaveLength(8));
+  await vi.waitFor(() => expect(rows()).toHaveLength(50));
   expect(rows().slice(0, 2)).toEqual(["Unnamed chairliftchairlift · 40 m", "ÉtoileT-bar · 1.2 kmNot counted, by your settings"]);
-  expect(screen.getByText("Search all 300 lifts nearby.")).toBeDefined();
-  const search = screen.getByRole("searchbox", { name: t("fix.search") });
+  const search = screen.getByRole("searchbox", { name: "Search 300 lifts" });
+  // Nothing is said before anything is typed
+  expect(found()).toBe("");
   // Opening the form opens no keyboard
   expect(document.activeElement).not.toBe(search);
   fireEvent.change(search, { target: { value: "ETOIL" } });
   expect(rows()).toEqual(["ÉtoileT-bar · 1.2 kmNot counted, by your settings", "Étoilegondola · 2.0 km"]);
   expect(found()).toBe("2 lifts found");
   fireEvent.change(search, { target: { value: "lift" } });
-  expect(rows()).toHaveLength(25);
-  expect(screen.getByText("273 more. Type more of the name.")).toBeDefined();
+  expect(rows()).toHaveLength(50);
+  // Also one far past the first page
+  fireEvent.change(search, { target: { value: "lift 299" } });
+  expect(rows()).toEqual([expect.stringContaining("Lift 299")]);
+  fireEvent.change(search, { target: { value: "lift" } });
+  // 298 match; the button goes on to the end, then the first new row takes the focus
+  expect(found()).toBe("298 lifts found");
+  for (const rest of [50, 50, 50, 50, 48]) press(`Show ${rest} more`);
+  expect(rows()).toHaveLength(298);
+  expect(screen.queryByRole("button", { name: /^Show / })).toBeNull();
+  expect(document.activeElement?.textContent).toContain("Lift 253");
+  // A new search starts at the first page again
+  fireEvent.change(search, { target: { value: "lif" } });
+  expect(rows()).toHaveLength(50);
   fireEvent.change(search, { target: { value: "nowhere" } });
   expect(rows()).toEqual([]);
   expect(found()).toBe(t("fix.noMatch"));
@@ -1015,10 +1028,46 @@ test.each([
   await loaded();
   press(ADD);
   await vi.waitFor(() => expect(rows()).not.toEqual([]));
-  fireEvent.change(screen.getByRole("searchbox", { name: t("fix.search") }), { target: { value: typed } });
+  fireEvent.change(screen.getByRole("searchbox", { name: /^Search \d+ lifts?$/ }), { target: { value: typed } });
   expect(rows()).toHaveLength(1);
   expect(rows()[0]).toContain(name);
   expect(screen.queryByRole("link", { name: /Leave a note there/ })).toBeNull();
+});
+
+const asked = (what: string) => reads.filter((path) => path.endsWith(`/100/${what}`)).length;
+
+test("the list is asked for when its button is about to be used, and kept for the next one", async () => {
+  show();
+  await loaded();
+  expect([asked("lifts"), asked("pistes")]).toEqual([0, 0]);
+  fireEvent.pointerEnter(button(ADD));
+  await vi.waitFor(() => expect(asked("lifts")).toBe(1));
+  fireEvent.focus(button(ADD_PISTE));
+  await vi.waitFor(() => expect(asked("pistes")).toBe(1));
+  press(ADD);
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  press(t("fix.cancel"));
+  press(ADD);
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  expect(asked("lifts")).toBe(1);
+});
+
+test("the frame of the list while it is read, and a later answer doesn't move rows that are shown", async () => {
+  show();
+  await loaded();
+  press(ADD);
+  expect(document.querySelector("form [data-frame]")).not.toBeNull();
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  expect(document.querySelector("[data-frame]")).toBeNull();
+  const before = rows();
+  lifts = [nearby({ id: 9, name: "Newcomer", metres: 1 }), ...lifts.toReversed()];
+  await act(() => client.refetchQueries({ queryKey: nearbyQuery(7, 100).queryKey }));
+  expect(client.getQueryData(nearbyQuery(7, 100).queryKey)).toHaveLength(3);
+  expect(rows()).toEqual(before);
+  // Opened again, it has the newer answer
+  press(t("fix.cancel"));
+  press(ADD);
+  await vi.waitFor(() => expect(rows()).toHaveLength(3));
 });
 
 test("a day in two areas, and a ride after the run comes after its pistes", async () => {
@@ -1047,7 +1096,7 @@ test.each([
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-const typePiste = (value: string) => fireEvent.change(screen.getByLabelText(t("fix.searchPiste")), { target: { value } });
+const typePiste = (value: string) => fireEvent.change(screen.getByRole("searchbox", { name: /^Search \d+ pistes?$/ }), { target: { value } });
 test("the piste picker: by name or number, the number itself first", async () => {
   pistes = [
     nearbyPiste({ piste_ids: [15], name: null, ref: "15" }),
