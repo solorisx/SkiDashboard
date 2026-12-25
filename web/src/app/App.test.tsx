@@ -279,3 +279,63 @@ test("a day opened from the list: the link up goes back, not on to another entry
   fireEvent.click(await screen.findByRole("link", { name: t("days.title") }));
   await vi.waitFor(() => expect([window.location.pathname, window.history.state.idx]).toEqual(["/", 0]));
 });
+
+test("an entry pushed with the same path is remembered too", async () => {
+  answerMe(me);
+  window.history.replaceState(null, "", "/");
+  const router = createBrowserRouter(routes);
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("link", { name: /10 Jan/ });
+  await act(() => router.navigate("/?again"));
+  fireEvent.click(await screen.findByRole("link", { name: /10 Jan/ }));
+  await vi.waitFor(() => expect(window.history.state.idx).toBe(2));
+  fireEvent.click(await screen.findByRole("link", { name: t("days.title") }));
+  await vi.waitFor(() => expect([window.location.search, window.history.state.idx]).toEqual(["?again", 1]));
+});
+
+const firstControl = () => document.querySelector("main")?.querySelector("a, button, input, select, textarea");
+
+// Criteria 2 and 3, over the app's own routes
+describe.each([
+  ["while loading", () => new Promise<Response>(() => {})],
+  ["after a failure", async () => Response.json({}, { status: 400 })],
+  ["for something that is gone", async () => Response.json({ error: { code: "not_found", message: "no", fields: [] } }, { status: 404 })],
+])("%s", (_, answer) => {
+  test.each([
+    "/season",
+    "/areas/most-ridden",
+    "/areas/3",
+    "/areas/3/lifts/1",
+    "/areas/3/pistes/1",
+    "/passes/without",
+    "/passes/new",
+    "/passes/7",
+    "/passes/7/edit",
+    "/trips",
+    "/trips/5",
+    "/import",
+    "/feedback",
+    "/settings",
+    "/settings/deleted-days",
+    "/settings/strava",
+  ])("%s starts with its link one level up", async (path) => {
+    vi.stubGlobal("fetch", async (request: Request) => (new URL(request.url).pathname === "/api/v1/me" ? Response.json(me) : answer()));
+    client = createQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
+      </QueryClientProvider>,
+    );
+    // The screen's part and its answers come first
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await vi.waitFor(() => expect(firstControl()).not.toBeNull());
+    expect(firstControl()?.tagName).toBe("A");
+    expect(["/", "/areas", "/areas/3", "/passes", "/passes/7", "/trips", "/more", "/settings"]).toContain(firstControl()?.getAttribute("href"));
+    // Where there is a heading yet, it has the focus
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector("main h1") ?? document.body));
+  });
+});

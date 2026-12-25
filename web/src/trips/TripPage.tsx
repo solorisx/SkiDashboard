@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 
 import { ApiError } from "../api/client";
 import { dayQuery } from "../api/days";
@@ -226,9 +226,6 @@ function Gone() {
       <Heading title={t("trip.notFound")} className={message}>
         {t("trip.notFound")}
       </Heading>
-      <Link className={link} to="/trips">
-        {t("trip.back")}
-      </Link>
     </Page>
   );
 }
@@ -242,7 +239,13 @@ function TripView({ id }: { id: number }) {
   const query = useQuery(tripQuery(id));
   // Also over what was shown before: the id is another trip's no more
   if (query.error instanceof ApiError && query.error.status === 404) return <Gone />;
-  if (query.isPending) return <Loading />;
+  if (query.isPending) {
+    return (
+      <Page>
+        <Loading />
+      </Page>
+    );
+  }
   if (!query.data) {
     return (
       <Page>

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigationType, useParams, useSearchParams } from "react-router";
 
 import { allRiddenQuery, areaMapQuery, seasonRiddenQuery } from "../api/areas";
@@ -323,10 +323,9 @@ function Legend({ period }: { period: Period }) {
 }
 
 /** Not an area of the app. */
-export function NotCovered({ up }: { up?: ReactNode }) {
+export function NotCovered() {
   return (
-    <Page>
-      {up}
+    <Page up={{ to: "/areas", label: t("areas.title") }}>
       <Heading title={t("area.title")} className="text-2xl font-bold">
         {t("area.title")}
       </Heading>
@@ -405,9 +404,15 @@ function AreaView({ id }: { id: number }) {
     setParams(next, { replace: true, preventScrollReset: true, state });
   };
 
-  if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered up={<Up to="/areas" label={t("areas.title")} />} />;
+  if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
   // Nothing until the plan is known: the select would come and go
-  if (map.isPending || !all.isFetched) return <Loading />;
+  if (map.isPending || !all.isFetched) {
+    return (
+      <Page>
+        <Loading />
+      </Page>
+    );
+  }
   const retry = () => {
     if (!map.data) void map.refetch();
     if (!chosen.data) void chosen.refetch();
@@ -415,7 +420,6 @@ function AreaView({ id }: { id: number }) {
   if (!map.data || !scheme) {
     return (
       <Page>
-        <Up to="/areas" label={t("areas.title")} />
         <Failed page error={map.error} retry={retry} texts={{}} />
       </Page>
     );

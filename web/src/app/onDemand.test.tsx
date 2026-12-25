@@ -162,6 +162,7 @@ test("a day whose screen is late: Loading as ever, without a title, and the day 
   showDay("/days/7");
   expect(loading()).not.toBeNull();
   expect(screen.queryByRole("heading")).toBeNull();
+  expect(document.querySelector("main a")?.getAttribute("href")).toBe("/");
   await vi.waitFor(() => expect(paths).toContain("/api/v1/days/7"));
 });
 
@@ -173,6 +174,7 @@ test("a day whose screen fails: the error is the heading, and another try loads 
   showDay("/days/7");
   const again = await retry();
   expect(screen.getByRole("heading", { level: 1, name: t("app.error") })).toBeDefined();
+  expect(screen.getByRole("link", { name: t("days.title") }).getAttribute("href")).toBe("/");
   fireEvent.click(again);
   await vi.waitFor(() => expect(shown()).not.toBeNull());
 });

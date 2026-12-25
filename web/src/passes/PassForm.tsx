@@ -417,8 +417,15 @@ function PassFormPage({ id }: { id?: number }) {
   // Opened from the tab or the pass's page and not there now: deleted, also where a reload has forgotten that
   const origin = useLocation().state as From;
   if (gone || (missing && (origin?.fromTab || origin?.fromPass))) return <Navigate to="/passes" replace />;
+  // The pass, as "Cancel" leads there; of one that is gone, the tab
+  const up =
+    id === undefined
+      ? undefined
+      : missing
+        ? { to: "/passes", label: t("passes.title") }
+        : { to: `/passes/${id}`, label: t("pass.yours"), behind: origin?.fromPass, replace: true };
   return (
-    <Page>
+    <Page up={up}>
       {!missing && (
         <Heading title={title} className="pb-3 text-2xl font-bold">
           {title}
@@ -427,16 +434,11 @@ function PassFormPage({ id }: { id?: number }) {
       {start && passes.data && me ? (
         <PassForm pass={start.pass} passes={passes.data} season={me.current_season} now={today(me.time_zone)} />
       ) : missing ? (
-        <>
-          <div className="py-4">
-            <Heading title={t("pass.notFound")} className={message}>
-              {t("pass.notFound")}
-            </Heading>
-          </div>
-          <Link to="/passes" className={link}>
-            {t("pass.all")}
-          </Link>
-        </>
+        <div className="py-4">
+          <Heading title={t("pass.notFound")} className={message}>
+            {t("pass.notFound")}
+          </Heading>
+        </div>
       ) : passes.isError ? (
         <Failed error={passes.error} retry={() => void passes.refetch()} />
       ) : (

@@ -4720,3 +4720,85 @@ test.describe("the link one level up", () => {
     }
   });
 });
+
+/** Every page below the five places, with its link one level up. */
+const SUB_PAGES: [string, string, string][] = [
+  ["season", "/app/season", "Your ski days"],
+  ["most-ridden", "/app/areas/most-ridden", "Your ski areas"],
+  ["area-error", "/app/areas/1", "Your ski areas"],
+  ["area-gone", "/app/areas/999999", "Your ski areas"],
+  ["pass-gone", "/app/passes/999999", "Your passes"],
+  ["pass-new", "/app/passes/new", "Your passes"],
+  ["without", "/app/passes/without", "Your passes"],
+  ["trips", "/app/trips", "More"],
+  ["trip-gone", "/app/trips/999999", "Your trips"],
+  ["import", "/app/import", "More"],
+  ["feedback", "/app/feedback", "More"],
+  ["settings", "/app/settings", "More"],
+  ["strava", "/app/settings/strava", "Settings"],
+  ["deleted-days", "/app/settings/deleted-days", "Settings"],
+];
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, one level up`, () => {
+    test.use({ theme });
+
+    test("day, area, lift and up again: the season stays, and the areas are at the end", async ({ page, checkScreen }) => {
+      await page.goto("/app/areas");
+      await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+      await page.getByRole("combobox", { name: "Period" }).selectOption("2024-2025");
+      await expect(page).toHaveURL(/season=2024-2025/);
+      await page.getByRole("button", { name: /^Ridden/ }).click();
+      await page.getByRole("link", { name: /^Alpha Gondola/ }).click();
+      await expect(page.locator("[data-figures]")).toBeVisible();
+      await checkScreen("up-lift");
+      const up = page.getByRole("main").getByRole("link", { name: "Fictive Peak" });
+      await expect(up).toHaveAttribute("href", /season=2024-2025/);
+      await up.click();
+      await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025/);
+      await page.getByRole("main").getByRole("link", { name: "Your ski areas" }).click();
+      await expect(page).toHaveURL(/\/app\/areas$/);
+      await expect(page.getByRole("heading", { level: 1, name: "Your ski areas" })).toBeFocused();
+    });
+
+    test("days: the button beside the title adds a day", async ({ page, checkScreen }) => {
+      await page.goto("/app/");
+      const add = page.getByRole("link", { name: "Add a day" });
+      await expect(add).toBeVisible();
+      await checkScreen("up-days-add");
+      await add.click();
+      await expect(page).toHaveURL(/\/app\/import$/);
+    });
+  });
+}
+
+// As from the home screen: the page asked for is the first of the history
+test("opened on a sub-page, the link up opens the parent", async ({ page }) => {
+  await page.goto("/app/settings/strava");
+  await page.getByRole("main").getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/app\/settings$/);
+});
+
+for (const width of [320, 360]) {
+  test(`one level up and the days: at ${width} px and twice the text size nothing is cut`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    test.slow();
+    await page.setViewportSize({ width, height: 740 });
+    for (const [name, path, parent] of [...SUB_PAGES, ["days-add", "/app/", ""] as const]) {
+      await page.goto(path);
+      const first = page.locator("main a").first();
+      if (parent) await expect(first).toHaveText(parent);
+      else await expect(page.getByRole("link", { name: "Add a day" })).toBeVisible();
+      await expect(page.getByRole("main").locator("output:has-text('Loading')")).toHaveCount(0);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), `${name} ${size}`).toBeLessThanOrEqual(0);
+        const target = parent ? first : page.getByRole("link", { name: "Add a day" });
+        const rect = (await target.boundingBox())!;
+        expect(rect.height, `${name} ${size}`).toBeGreaterThanOrEqual(43.5);
+        expect(rect.x + rect.width, `${name} ${size}`).toBeLessThanOrEqual(width);
+        if (width === 320) await page.screenshot({ path: `e2e-results/screens/up-${name}-320-${size.slice(0, -1)}.png` });
+      }
+    }
+  });
+}

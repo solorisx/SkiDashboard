@@ -1,11 +1,12 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { createBrowserRouter, Link, Outlet, RouterProvider, useLocation } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { t } from "../messages";
+import { routes as appRoutes } from "./routes";
 import { dangerLink, link } from "./ui";
-import { remember, Up } from "./up";
+import { parentOf, remember, Up } from "./up";
 
 const [LIST, AREA, OPEN, CHOOSE, FILTER] = ["list", "area", "to area", "choose", "filter"];
 
@@ -54,10 +55,12 @@ const routes = [
 
 // The module keeps what it has seen: every test has a range of the history of its own
 let first = 0;
+let router: ReturnType<typeof createBrowserRouter>;
 /** As the browser after a load: `idx` is what React Router finds in the entry. */
 function start(path: string, idx = (first += 100)) {
   window.history.replaceState({ idx }, "", path);
-  render(<RouterProvider router={createBrowserRouter(routes)} />);
+  router = createBrowserRouter(routes);
+  render(<RouterProvider router={router} />);
   return idx;
 }
 afterEach(cleanup);
@@ -144,4 +147,57 @@ test("a danger link has one colour class", () => {
   expect(dangerLink.split(" ")).toContain("text-danger-text");
   expect(dangerLink.split(" ")).not.toContain("text-link");
   expect(link.split(" ")).not.toContain("text-danger-text");
+});
+
+test("a page left by Back and another in its place: up doesn't go by what was there", async () => {
+  const begin = start("/other");
+  await act(() => router.navigate("/areas"));
+  await at("/areas", begin + 1);
+  await act(() => router.navigate(-1));
+  await at("/other", begin);
+  await act(() => router.navigate("/other?again"));
+  await at("/other?again", begin + 1);
+  await act(() => router.navigate("/areas/3"));
+  await at("/areas/3", begin + 2);
+  fireEvent.click(up());
+  await at("/areas", begin + 3);
+  expect(screen.getByRole("heading").textContent).toBe(LIST);
+});
+
+test.each([
+  ["/season", "/", "days.title"],
+  ["/areas/most-ridden", "/areas", "areas.title"],
+  ["/areas/badges", "/areas", "areas.title"],
+  ["/areas/3", "/areas", "areas.title"],
+  ["/areas/3/lifts/4", "/areas/3", "area.title"],
+  ["/areas/3/pistes/4/", "/areas/3", "area.title"],
+  ["/passes/7", "/passes", "passes.title"],
+  ["/passes/new", "/passes", "passes.title"],
+  ["/passes/without", "/passes", "passes.title"],
+  ["/passes/compare", "/passes", "passes.title"],
+  ["/passes/next", "/passes", "passes.title"],
+  ["/passes/7/edit", "/passes/7", "pass.yours"],
+  ["/trips/5", "/trips", "trips.title"],
+  ["/trips", "/more", "nav.more"],
+  ["/import", "/more", "nav.more"],
+  ["/settings", "/more", "nav.more"],
+  ["/feedback/", "/more", "nav.more"],
+  ["/settings/strava", "/settings", "more.settings"],
+  ["/settings/deleted-days", "/settings", "more.settings"],
+] as const)("the parent of %s is %s", (path, to, label) => {
+  expect(parentOf(path)).toEqual({ to, label: t(label) });
+});
+
+// The five places have none; the pages of a day draw their own link; "*" is the unknown address
+const PLACES = ["/", "/areas", "/next", "/passes", "/more"];
+const OWN = ["days/:id", "days/:id/fix", "*"];
+
+test("every route is one of the five places, in the table, or a named exception", () => {
+  const paths = appRoutes[0]!.children!.map((route) => route.path ?? "");
+  const undecided = paths.filter((path) => {
+    const sample = `/${path.replace(/:\w+/g, "1")}`;
+    const decisions = [PLACES.includes(sample), !!parentOf(sample), OWN.includes(path)];
+    return decisions.filter(Boolean).length !== 1;
+  });
+  expect(undecided).toEqual([]);
 });

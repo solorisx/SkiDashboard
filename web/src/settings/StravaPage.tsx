@@ -304,9 +304,6 @@ export function StravaPage() {
   const strava = useQuery(stravaQuery);
   return (
     <Page>
-      <Link to="/settings" className={link}>
-        {t("more.settings")}
-      </Link>
       <Heading title={t("strava.title")} className="text-2xl font-bold">
         {t("strava.title")}
       </Heading>
