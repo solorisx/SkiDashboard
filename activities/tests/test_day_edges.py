@@ -13,12 +13,12 @@ from django.test import TransactionTestCase
 from activities.activity_parser import ActivityParser, process_track
 from activities.ingest.track import Track
 from activities.models import Activity, ActivityBadge, Lap, LiftRide
-from osm.models import Aerialway, Station
+from osm.models import Aerialway, Node, Station, Way, WayNode
 
 from .regression.resort import build_resort, lonlat
 from .regression.tracks import DAYS, _samples, day, gap, lift, pause, run
 from .test_lift_fallbacks import START, FallbackTestCase, track
-from .test_lift_ranking import BOTTOM, TOP, LiftRankingTestCase
+from .test_lift_ranking import BOTTOM, TOP, LiftRankingTestCase, point
 
 VALLEY, SUMMIT = (0, 0, 1500), (0, 1000, 1900)
 # A climb on foot away from every lift: without a turning point there is no run
@@ -111,6 +111,103 @@ class FirstRunTests(EdgeTestCase):
 
         self.assertEqual(self.day_of(VALLEY, SUMMIT), [])
         self.assertFalse(LiftRide.objects.exists())
+
+
+class FunicularTests(EdgeTestCase):
+    """The day starts at SUMMIT, the top of a lift, where nothing of the ride up is recorded."""
+
+    FAR = (900, 700)
+
+    def setUp(self):
+        super().setUp()
+        self.lift("lift")
+
+    def railway(self, *corners, tags=None):
+        """A line along ``corners``; a corner that a line has already is the same node."""
+        way = Way.objects.create(osm_id=next(self.osm_ids), tags=tags or {"railway": "funicular"})
+        for sequence, xy in enumerate(corners):
+            if xy not in self.nodes:
+                self.nodes[xy] = self.node(xy)
+            WayNode.objects.create(way=way, node=self.nodes[xy], sequence=sequence)
+
+    def guessed(self, *lines, start=(), **kwargs):
+        self.nodes = {}
+        for corners in lines:
+            self.railway(*corners, **kwargs)
+        self.parser = ActivityParser()
+        names = self.day_of(*start, SUMMIT, VALLEY, AWAY)[0]
+        Activity.objects.all().delete()
+        Way.objects.filter(aerialway=None).delete()
+        Node.objects.filter(waynode=None, station=None).delete()
+        return names
+
+    def test_no_lift_where_a_funicular_ends(self):
+        for metres, expected in ((100, []), (190, []), (210, ["lift"])):
+            with self.subTest(metres=metres):
+                self.assertEqual(self.guessed([self.FAR, (metres, 1000)]), expected)
+
+    def test_a_refused_lift_stays_refused_where_the_recording_climbs_first(self):
+        for metres in (10, 60, 120, 180, 230):
+            for lower in (60, 200):
+                with self.subTest(metres=metres, lower=lower):
+                    start = (0, 1000 - metres, 1900 - lower)
+                    self.assertEqual(self.guessed([self.FAR, (100, 1000)], start=(start,)), [])
+
+    def test_without_a_funicular_such_a_start_keeps_the_lift(self):
+        self.assertEqual(self.guessed(start=((0, 880, 1800),)), ["lift"])
+
+    def test_a_recorded_ride_is_found_where_a_funicular_ends(self):
+        for start in ((0, 0, 1500), (0, 500, 1700)):
+            with self.subTest(start=start):
+                self.assertEqual(self.guessed([self.FAR, (100, 1000)], start=(start,)), ["lift"])
+
+    def test_a_piece_left_over_from_a_merge_makes_no_joint(self):
+        old, joint, end = self.FAR, (500, 1000), (100, 1000)
+
+        self.assertEqual(self.guessed([old, joint, end], [old, joint]), [])
+        self.assertEqual(self.guessed([old, joint, end], [joint, end]), [])
+
+    def test_the_lower_end_counts_too(self):
+        self.assertEqual(self.guessed([(100, 1000), self.FAR]), [])
+
+    def test_a_joint_of_two_pieces_is_no_end(self):
+        joint = (100, 1000)
+
+        self.assertEqual(self.guessed([self.FAR, joint], [joint, (900, 1300)]), ["lift"])
+
+    def test_a_line_that_passes_by_does_not_end_there(self):
+        self.assertEqual(self.guessed([self.FAR, (100, 1000), (900, 1300)]), ["lift"])
+
+    def test_the_outer_end_of_a_line_of_two_pieces(self):
+        self.assertEqual(self.guessed([(100, 1000), (500, 1000)], [(500, 1000), self.FAR]), [])
+
+    def test_a_closed_line_or_a_single_node_has_no_end(self):
+        self.assertEqual(self.guessed([(100, 1000), self.FAR, (100, 1000)], [(-100, 1000)]), ["lift"])
+
+    def test_other_railways_do_not_count(self):
+        for tags in ({"railway": "narrow_gauge", "rack": "abt"}, {"railway": "abandoned"}):
+            with self.subTest(tags=tags):
+                self.assertEqual(self.guessed([self.FAR, (100, 1000)], tags=tags), ["lift"])
+
+    def test_a_recorded_ride_stays(self):
+        self.nodes = {}
+        self.railway(self.FAR, (100, 1000))
+        # All of it, and from halfway up
+        for start in (VALLEY, (0, 600, 1740)):
+            with self.subTest(start=start):
+                self.parser = ActivityParser()
+                self.assertEqual(self.day_of(start, SUMMIT, VALLEY, AWAY), [["lift"]])
+                Activity.objects.all().delete()
+
+    def test_one_query_and_only_when_a_lift_would_be_guessed(self):
+        with self.assertNumQueries(1):
+            self.assertFalse(self.parser._funicular_ends_near(point(SUMMIT[:2])))
+
+        with patch.object(ActivityParser, "_funicular_ends_near", autospec=True) as search:
+            Aerialway.objects.all().delete()
+            self.day_of(SUMMIT, VALLEY, AWAY)
+
+        search.assert_not_called()
 
 
 class GuessRuleTests(EdgeTestCase):
