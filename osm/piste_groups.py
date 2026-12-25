@@ -319,22 +319,27 @@ def _living_pistes(ids, cutoff):
     return {way: piste for piste in pistes for way in members.get(piste, (piste,))}
 
 
-def whole_pistes(piste_ids, cutoff=None):
-    """{way: piste} for the given ways and all other ways of their pistes. The piste is the lowest way id.
-
-    With ``cutoff`` (``history.cutoff()``), a gone way is a part only if it is one of ``piste_ids``, so give it those
-    the user has ridden. They join parts by label, whatever the labels of the other given ways are.
-    """
+def lookup(piste_ids, cutoff):
+    """(the pistes as the map has them, the same with the gone ones of ``piste_ids``), both as ``whole_pistes``."""
     ids = set(piste_ids)
     if not ids:
-        return {}
+        return {}, {}
     rows = _rows(GONE_SQL, _params(cutoff, list(ids))) if cutoff else []
     gone = {way for way, _ in rows}
     links = [(way, other) for way, other in rows if other is not None]
     living = (ids - gone) | {other for _, other in links if other not in gone}
     found = _living_pistes(living, cutoff)
     if not gone:
-        return found
+        return found, found
     pistes = area_map.join_parts([*found.items(), *((way, way) for way in gone), *links])
     wanted = {pistes[way] for way in ids if way in pistes}
-    return {way: piste for way, piste in pistes.items() if piste in wanted}
+    return found, {way: piste for way, piste in pistes.items() if piste in wanted}
+
+
+def whole_pistes(piste_ids, cutoff=None):
+    """{way: piste} for the given ways and all other ways of their pistes. The piste is the lowest way id.
+
+    With ``cutoff`` (``history.cutoff()``), a gone way is a part only if it is one of ``piste_ids``, so give it those
+    the user has ridden. They join parts by label, whatever the labels of the other given ways are.
+    """
+    return lookup(piste_ids, cutoff)[1]

@@ -19,7 +19,7 @@ from .models import LiftFilterConfig, SkiArea
 
 logger = logging.getLogger(__name__)
 
-FORMAT = 8  # raise when the document changes
+FORMAT = 9  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
@@ -118,59 +118,6 @@ PISTE_MEMBERS_SQL = f"""
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
     WHERE area.id = ANY(%s) AND {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
 """
-# The pistes of each area, by the rules at SAME_PISTE_M, TOUCH_M and NUMBER_PATTERN, in six kinds of rows (area,
-# first, second, kind, number): a labelled way and its group, chained by label (minpoints 1), with its number; two
-# groups that a part with only a ref joins to a named one, or one name in two grades; an unlabelled way, twice; an unlabelled way and a way it
-# touches; two touching ways that can join their pistes by number. The members are filtered before the window
-# functions.
-# Mercator metres times the cosine of the area's latitude are about true metres.
-# An area ignores parts outside its boundary or groomed "backcountry", so it can show as two a piste that the Day page
-# chains through such a part. Accepted: reading the surroundings too takes up to 4 times as long.
-WHOLE_PISTES_SQL = f"""
-    WITH area AS MATERIALIZED (
-        SELECT id, geom, cos(radians(ST_Y(ST_Centroid(geom)))) AS k FROM osm_skiarea WHERE id = ANY(%s)
-    ), part AS MATERIALIZED (
-        SELECT area.id AS area_id, piste.id, {piste_keys_sql("piste")}, piste.ref, piste.geom,
-            ST_Scale(ST_Transform(piste.geom, 3857), area.k, area.k) AS line
-        FROM area JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
-        WHERE {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
-    ), chained AS (
-        SELECT *, COALESCE(name_key, ref_key) AS label,
-            ST_ClusterDBSCAN(line, %s, 1) OVER (PARTITION BY area_id, COALESCE(name_key, ref_key), grade) AS chain
-        FROM part WHERE COALESCE(name_key, ref_key) IS NOT NULL
-    ), grouped AS MATERIALIZED (
-        SELECT area_id, id, name_key, ref_key, grade, line,
-            min(id) OVER (PARTITION BY area_id, label, grade, chain) AS group_id
-        FROM chained
-    )
-    SELECT area_id, id, group_id, 0, ref_key FROM grouped
-    UNION ALL
-    SELECT named.area_id, named.group_id, bare.group_id, 1, NULL
-    FROM grouped named JOIN grouped bare USING (area_id, grade, ref_key)
-    WHERE named.name_key IS NOT NULL AND bare.name_key IS NULL AND ST_DWithin(named.line, bare.line, %s)
-    UNION ALL
-    SELECT area_id, id, id, 2, NULL FROM part WHERE COALESCE(name_key, ref_key) IS NULL
-    UNION ALL
-    SELECT pair.area_id, pair.id, other.id, 3, NULL
-    FROM (
-        SELECT bare.area_id, bare.id, bare.grade, bare.line, near.id AS near_id
-        FROM part bare
-        -- Through the spatial index; the box, of about 50 m, only narrows the search
-        CROSS JOIN LATERAL (SELECT id FROM osm_piste WHERE geom && ST_Expand(bare.geom, 0.0005) OFFSET 0) near
-        WHERE COALESCE(bare.name_key, bare.ref_key) IS NULL AND near.id <> bare.id
-        OFFSET 0  -- or every pair of an area and grade is measured
-    ) pair
-    JOIN part other ON other.area_id = pair.area_id AND other.id = pair.near_id
-    WHERE other.grade = pair.grade AND ST_DWithin(pair.line, other.line, %s)
-    UNION ALL
-    SELECT area_id, one.id, two.id, 4, NULL
-    FROM part one JOIN part two USING (area_id, ref_key, grade)
-    WHERE one.id < two.id AND {same_number_sql("one", "two")} AND ST_DWithin(one.line, two.line, %s)
-    UNION ALL
-    SELECT area_id, one.group_id, two.group_id, 1, NULL
-    FROM grouped one JOIN grouped two USING (area_id, name_key)
-    WHERE one.id < two.id AND {same_name_sql("one", "two")} AND ST_DWithin(one.line, two.line, %s)
-"""
 # A line with fewer than two points has no geometry to draw and is left out
 # "osm_way" is OSM's id of the way, read with the line: an import may run between two queries
 LIFT_LINES_SQL = """
@@ -194,6 +141,13 @@ PISTE_LINES_SQL = """
     FROM osm_piste piste
     JOIN osm_way way ON way.id = piste.way_id
     WHERE piste.id = ANY(%s) AND ST_NPoints(piste.geom) >= 2
+    ORDER BY piste.id
+"""
+# The ways of a piste outside an area that have a say in its grade there
+OUTSIDE_GRADES_SQL = f"""
+    SELECT piste.id, piste.piste_difficulty, piste.length
+    FROM osm_piste piste
+    WHERE piste.id = ANY(%s) AND {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
     ORDER BY piste.id
 """
 BOUNDARY_SQL = "SELECT ST_AsGeoJSON(ST_Multi(ST_Simplify(geom, %s, true)), %s) FROM osm_skiarea WHERE id = %s"
@@ -273,31 +227,45 @@ def join_pistes(label_links, unlabelled, touching, same_number, numbers):
     return join_parts([*piste_of.items(), *groups, *joins])
 
 
-def whole_pistes(area_ids, cutoff=_READ):
-    """{area id: {way id: piste id}} of the map pistes of the areas, in one query.
+def ids_inside(ways, piste_of):
+    """{way: lowest of ``ways`` that is of the same piste}: the ids of an area's pistes, as in its map document.
 
-    The piste id is the lowest way id of the piste within that area. The same rule as on the Day page. Gone ways are
-    no parts, so they chain nothing either; ``cutoff`` as in ``members``.
+    ``piste_of`` is that of ``piste_groups``: it covers the whole map, so an area's edge changes nothing about which
+    ways are one piste.
     """
+    lowest = {}
+    for way in sorted(ways):
+        lowest.setdefault(piste_of.get(way, way), way)
+    return {way: lowest[piste_of.get(way, way)] for way in ways}
+
+
+def whole_pistes(area_ids, cutoff=_READ):
+    """{area id: {way id: piste id}} of the map pistes of the areas, the piste id being that of ``ids_inside``.
+
+    Gone ways are not on maps; ``cutoff`` as in ``members``.
+    """
+    from . import piste_groups  # it builds its SQL from this module
+
     if cutoff is _READ:
         cutoff = history.cutoff()
-    area_ids = list(area_ids)
-    rows = {area_id: ([], set(), [], [], {}) for area_id in area_ids}  # as the arguments of join_pistes
-    with connection.cursor() as cursor:
-        cursor.execute(WHOLE_PISTES_SQL, [area_ids, cutoff, SAME_PISTE_M, SAME_REF_M, TOUCH_M, TOUCH_M, TOUCH_M])
-        for area_id, first, second, kind, number in cursor.fetchall():
-            label_links, unlabelled, touching, same_number, numbers = rows[area_id]
-            if kind == 0:
-                numbers[first] = number
-            if kind < 2:
-                label_links.append((first, second))
-            elif kind == 2:
-                unlabelled.add(first)
-            elif kind == 3:
-                touching.append((first, second))
-            else:
-                same_number.append((first, second))
-    return {area_id: join_pistes(*found) for area_id, found in rows.items()}
+    found = members(area_ids, cutoff).pistes
+    piste_of = piste_groups.whole_pistes(set().union(*found.values()), cutoff)
+    return {area_id: ids_inside(ways, piste_of) for area_id, ways in found.items()}
+
+
+def _grades(rows, piste_of, cutoff):
+    """{piste of the whole map: grade shown}, from the ``PISTE_LINES_SQL`` rows of an area and its ways outside."""
+    ways = defaultdict(list)
+    for piste_id, _, _, difficulty, length, *_ in rows:
+        ways[piste_of.get(piste_id, piste_id)].append((length, difficulty))  # .get: an import may run meanwhile
+    inside = {row[0] for row in rows}
+    outside = [way for way, piste in piste_of.items() if piste in ways and way not in inside]
+    if outside:
+        with connection.cursor() as cursor:
+            cursor.execute(OUTSIDE_GRADES_SQL, [outside, cutoff])
+            for piste_id, difficulty, length in cursor.fetchall():
+                ways[piste_of[piste_id]].append((length, difficulty))
+    return {piste: shown_grade(found) for piste, found in ways.items()}
 
 
 def lines(lift_ids, piste_ids):
@@ -323,10 +291,13 @@ def _collection(features):
 
 def _build(area_id, name, tolerance):
     """The document as JSON bytes."""
+    from . import piste_groups  # as in whole_pistes
+
     cutoff = history.cutoff()
     found = members([area_id], cutoff)
     lift_types, counted = found.lifts[area_id], found.pistes[area_id]
-    piste_of = whole_pistes([area_id], cutoff)[area_id]
+    whole = piste_groups.whole_pistes(counted, cutoff)
+    piste_of = ids_inside(counted, whole)
     with connection.cursor() as cursor:
         cursor.execute(BOUNDARY_SQL, [BOUNDARY_TOLERANCE, DECIMALS, area_id])
         boundary = json.loads(cursor.fetchone()[0])
@@ -343,10 +314,7 @@ def _build(area_id, name, tolerance):
         ]
         cursor.execute(PISTE_LINES_SQL, [tolerance, DECIMALS, list(counted)])
         rows = cursor.fetchall()
-    grades = defaultdict(list)
-    for piste_id, _, _, difficulty, length, *_ in rows:
-        grades[piste_of.get(piste_id, piste_id)].append((length, difficulty))  # .get: an import may run meanwhile
-    grades = {piste: shown_grade(ways) for piste, ways in grades.items()}
+    grades = _grades(rows, whole, cutoff)
     pistes = [
         _feature(
             piste_id,
@@ -356,7 +324,7 @@ def _build(area_id, name, tolerance):
             difficulty=difficulty,
             counted=counted[piste_id],
             piste=piste_of.get(piste_id, piste_id),
-            piste_difficulty=grades[piste_of.get(piste_id, piste_id)],
+            piste_difficulty=grades[whole.get(piste_id, piste_id)],
             osm_way=osm_way,
         )
         for piste_id, piste_name, ref, difficulty, _, osm_way, line in rows

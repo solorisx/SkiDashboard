@@ -1,7 +1,10 @@
 """The areas list and the ridden set over HTTP, on invented areas."""
 
+import json
+import random
 from datetime import date, datetime, timedelta, timezone
 from itertools import count
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
@@ -10,10 +13,10 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
-from activities.models import Lap, LiftRide, PisteRide
+from activities.models import Activity, Lap, LiftRide, PisteRide
 from core.models import UserProfile
 from cost.models import SeasonPass
-from osm import history, piste_groups, topology
+from osm import history, piste_groups, tests_area_map, tests_piste_groups, topology
 from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Station, Way, WayNode
 
 from .support import NOON, make_activity, make_lap
@@ -434,7 +437,7 @@ class Totals(AreasTestCase):
         self.assertEqual(rows, {"Wide": of(1, 1), "Narrow": of(1, 1), "Other": of(0, 1)})
         self.assertEqual(self.totals()["pistes"], of(1, 2))
 
-    def test_the_join_of_a_pass_uses_only_its_areas(self):
+    def test_parts_joined_only_outside_an_area_are_one_piste_there(self):
         area = make_covered_area()
         wide = self.twin(area, "Wide", north=0.05)
         x, y = _corner(area)
@@ -450,7 +453,7 @@ class Totals(AreasTestCase):
         Piste.objects.filter(pk__in=[first.pk, second.pk, bridge.pk]).update(name="Run")
         make_pass(self.user, skiarea=area)
         make_pass(self.user, skiarea=wide)
-        self.assertEqual(self.passes()["Alp"]["pistes"], of(0, 2))  # as in its row
+        self.assertEqual(self.passes()["Alp"]["pistes"], of(0, 1))  # as in its row
         self.assertEqual(self.passes()["Wide"]["pistes"], of(0, 1))
         self.assertEqual(self.totals()["pistes"], of(0, 1))
 
@@ -918,3 +921,209 @@ class QueryCounts(AreasTestCase):
         for number in range(1, 20):
             ride(self.user, area, list(Aerialway.objects.all()) + list(Piste.objects.all()), at(2025, 12, number))
         self.assertEqual(self.all_counts(area), one)
+
+
+class WholeMap(AreasTestCase):
+    """One grouping for the whole map: an area's edge changes nothing. Each case with and without the kept one.
+
+    The ways run north, in metres from the area's south-west corner; the boundary is at -1112 m.
+    """
+
+    make_area = tests_area_map.WholePistes.make_area
+    piste = tests_area_map.WholePistes.piste
+
+    def setUp(self):
+        super().setUp()
+        self.days = 0
+
+    def each(self):
+        """Once by the walk, once by the kept grouping."""
+        for kept in (False, True):
+            cache.clear()
+            self.client.force_login(self.user)
+            piste_groups._held = None
+            with self.subTest(entry=kept), patch.object(piste_groups, "_queue"):
+                if kept:
+                    piste_groups.build()
+                yield kept
+
+    def rode(self, area, *ways):
+        self.days += 1
+        return ride(self.user, area, ways, at(2026, 1, self.days))
+
+    def on_map(self, area):
+        """{way: piste} of the area's map document."""
+        found = self.client.get(f"/api/v1/areas/{area.pk}/map")
+        self.assertEqual(found.status_code, 200)
+        features = json.loads(found.content)["pistes"]["features"]
+        return {feature["id"]: feature["properties"]["piste"] for feature in features}
+
+    def lines(self, area):
+        return {line["id"]: line["share"] for line in self.ridden(area)["pistes"]}
+
+    def figures(self, area):
+        (row,) = [row for row in self.areas() if row["id"] == area.pk]
+        return row["pistes"]
+
+    def total(self):
+        return self.get("/api/v1/areas/totals")["pistes"]
+
+    def day(self, activity):
+        """The ways of each piste on the day's page."""
+        (run,) = self.get(f"/api/v1/days/{activity.pk}")["runs"]
+        return sorted(item["piste_ids"] for item in run["pistes"])
+
+    def test_an_unlabelled_way_at_the_edge_between_two_pistes_is_its_own(self):
+        area = self.make_area()
+        blue = self.piste(area, -1500, -1200, "Blue")  # outside
+        bare = self.piste(area, -1200, -900, None)
+        red = self.piste(area, -900, -600, "Red")
+        activity = self.rode(area, bare)
+        for _ in self.each():
+            self.assertEqual(self.on_map(area), {bare.pk: bare.pk, red.pk: red.pk})
+            self.assertEqual(self.lines(area), {bare.pk: 100})
+            self.assertEqual(self.figures(area), of(1, 2))
+            self.assertEqual(self.total(), of(1, 2))
+            self.assertEqual(self.day(activity), [[bare.pk]])
+
+        # A second area that holds Blue
+        x, y = area.corner
+        south = SkiArea.objects.create(
+            osm_id=next(_ids),
+            name="South",
+            geom=MultiPolygon(Polygon.from_bbox((x - 0.01, y - 0.03, x + 0.01, y - 0.0115)), srid=4326),
+        )
+        self.rode(south, blue)
+        for _ in self.each():
+            self.assertEqual(self.total(), of(2, 3))
+            self.assertEqual(self.figures(south), of(1, 1))
+
+    def test_a_second_number_outside_the_area_keeps_two_pistes(self):
+        area = self.make_area()
+        upper = self.piste(area, -900, -700, "Upper", ref="5")
+        lower = self.piste(area, -1100, -900, "Lower", ref="5")
+        self.piste(area, -1500, -1200, "Lower", ref="6")  # outside
+        activity = self.rode(area, upper)
+        for _ in self.each():
+            self.assertEqual(self.on_map(area), {upper.pk: upper.pk, lower.pk: lower.pk})
+            self.assertEqual(self.lines(area), {upper.pk: 100})
+            self.assertEqual(self.figures(area), of(1, 2))
+            self.assertEqual(self.total(), of(1, 2))
+            self.assertEqual(self.day(activity), [[upper.pk]])
+        both = self.rode(area, upper, lower)
+        for _ in self.each():
+            self.assertEqual(self.day(both), [[upper.pk], [lower.pk]])
+
+    def test_parts_joined_only_outside_have_the_lowest_id_inside(self):
+        area = self.make_area()
+        bridge = self.piste(area, -1500, -1200, "Long", east=1500)
+        first = self.piste(area, -1100, -900, "Long")
+        second = self.piste(area, -1100, -900, "Long", east=3000)
+        activity = self.rode(area, first, second)
+        self.assertLess(bridge.pk, first.pk)
+        for _ in self.each():
+            self.assertEqual(self.on_map(area), {first.pk: first.pk, second.pk: first.pk})
+            self.assertEqual(self.lines(area), {first.pk: 57})  # of 700 m, the bridge's 300 m not ridden
+            self.assertEqual(self.figures(area), of(1, 1))
+            self.assertEqual(self.total(), of(1, 1))
+            self.assertEqual(self.day(activity), [[first.pk, second.pk]])
+
+    def test_a_piste_of_two_areas_that_share_no_way_counts_once(self):
+        west, east = self.make_area(longitude=7.0), self.make_area(longitude=7.2)
+        first = self.piste(west, 0, 200, "Over", east=14_000)
+        second = self.piste(east, 0, 200, "Over", east=-100)
+        self.rode(west, first)
+        self.rode(east, second)
+        for _ in self.each():
+            self.assertEqual((self.on_map(west), self.on_map(east)), ({first.pk: first.pk}, {second.pk: second.pk}))
+            self.assertEqual((self.figures(west), self.figures(east)), (of(1, 1), of(1, 1)))
+            self.assertEqual(self.total(), of(1, 1))
+
+    def test_the_grade_on_the_map_is_that_of_the_whole_piste(self):
+        area = self.make_area()
+        inside = self.piste(area, -1110, -900, "Long Run", piste_difficulty="easy")
+        # Entirely outside, longer, and touching the way inside
+        outside = self.piste(area, -1500, -1113, "Long Run", piste_difficulty="expert")
+        self.assertGreater(outside.length, inside.length)
+        for _ in self.each():
+            document = json.loads(self.client.get(f"/api/v1/areas/{area.pk}/map").content)
+            shown = {f["id"]: f["properties"]["piste_difficulty"] for f in document["pistes"]["features"]}
+            self.assertEqual(shown, {inside.pk: "expert"})
+
+    def test_random_ways_cut_by_the_edge_agree_on_day_map_page_and_totals(self):
+        for seed in range(10):
+            rng = random.Random(seed)
+            Activity.objects.all().delete()
+            Piste.objects.all().delete()
+            self.days = 0
+            area = self.make_area(longitude=7.0 + seed / 2)
+            ways, made = {}, {}
+            souths = {0: -3200, 2: -3200, 30: -3200}
+            while len(ways) < 26:
+                east = rng.choice((0, 0, 2, 30))
+                south = souths[east] + rng.choice((0, 0, 1, 8, 40, 60, 2100))
+                north = south + rng.choice((100, 300))
+                souths[east] = north
+                if -1150 < north < -1070:  # too near the boundary to say by hand on which side
+                    continue
+                data = {
+                    "east": east,
+                    "south": south,
+                    "north": north,
+                    "name": rng.choice((None, None, "Run", "run", "Far", "Far Funpark", "Top")),
+                    "ref": rng.choice((None, None, "7", "7", "7 a", "8")),
+                    "grade": rng.choice(("easy", "easy", "easy", "advanced", None)),
+                    "grooming": rng.choice((None, None, None, None, "backcountry")),
+                    "gone": rng.random() < 0.15,
+                }
+                way = self.piste(
+                    area,
+                    south,
+                    north,
+                    data["name"],
+                    east=east,
+                    ref=data["ref"],
+                    piste_difficulty=data["grade"],
+                    piste_grooming=data["grooming"],
+                    verified_on=tests_piste_groups.GONE if data["gone"] else tests_piste_groups.LATEST,
+                )
+                ways[way.pk], made[way.pk] = data, way
+            ridden = rng.sample(sorted(ways), 10)
+            with self.subTest(seed=seed), tests_piste_groups.cutoff_at():
+                self.agree(area, ways, made, ridden)
+
+    def agree(self, area, ways, made, ridden):
+        activity = self.rode(area, *[made[way] for way in ridden])
+        rules = tests_piste_groups.Independent(ways)
+        living = [way for way, data in ways.items() if not data["gone"]]
+        # The user's gone ways are those ridden
+        mine = rules.pistes([*living, *[way for way in ridden if ways[way]["gone"]]])
+        maps = rules.pistes(living)
+        inside = {way for way in living if ways[way]["north"] > -1112 and ways[way]["grooming"] is None}
+        document = {way: min(w for w in group if w in inside) for group in maps for way in group if way in inside}
+        counts = {way for way, data in ways.items() if data["north"] - data["south"] > 100 and data["grooming"] is None}
+        total, done, lines = 0, 0, {}
+        for group in mine:
+            counted = [way for way in group & counts if not ways[way]["gone"] or way in ridden]
+            length = sum(made[way].length for way in counted)
+            rode = sum(made[way].length for way in counted if way in ridden)
+            here = [way for way in counted if way in inside]
+            if here:
+                total += 1
+                done += rode > length / 2
+                if rode:
+                    lines.update({document[way]: max(1, int(100 * rode / length)) for way in here})
+        shown = []
+        for group in mine:
+            on_day = sorted(group & set(ridden))
+            if not any(rules.label(way) for way in on_day):
+                if not any(rules.label(way) for way in group):
+                    on_day = [way for way in on_day if way in counts]
+            if on_day:
+                shown.append(on_day)
+        for _ in self.each():
+            self.assertEqual(self.on_map(area), document)
+            self.assertEqual(self.lines(area), lines)
+            self.assertEqual(self.figures(area), of(done, total))
+            self.assertEqual(self.total(), of(done, total))
+            self.assertEqual(self.day(activity), sorted(shown))

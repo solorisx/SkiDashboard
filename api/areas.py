@@ -21,7 +21,8 @@ from activities.utils.seasons import local_dates, user_today
 from core.premium import is_premium_user
 from cost.models import SeasonPass
 from osm import area_map as area_maps
-from osm.models import LiftFilterConfig, Piste
+from osm import piste_groups
+from osm.models import LiftFilterConfig
 
 from .base import ScopedRouter
 from .errors import ApiError
@@ -185,21 +186,16 @@ def _ridden_lifts(request, lift_ids, period):
     return [{"id": pk, "first_ridden": dates[first[pk]], "rides": count[pk]} for pk in sorted(first)]
 
 
-def _parts_with_gone(scope, rides, counted, cutoff):
-    """{part id: piste key} of the ``counted`` ways of an area and their other parts, also gone ones in ``rides``.
+def _pistes(request, ways, cutoff):
+    """(the map's pistes, the user's) of ``ways`` and their other parts, as ``piste_groups.lookup``.
 
-    A gone way is looked at only if it shares a name or number with a counted way, as on the Day page: to find the
-    parts of every piste the user ever rode takes too long.
+    The parts hold the rides outside the areas. The user's pistes join also by the gone ways they ever rode, as on the
+    Day page; a gone way counts only in a period with a ride on it (``days.piste_progress``).
     """
-    gone = rides.filter(days._counted_q("piste__"), piste__verified_on__lt=cutoff).values_list("piste_id", flat=True)
-    # The ids first: with a subquery in the second read, the whole piste table is read
-    ways = list(scope.shared(Piste).filter(pk__in=counted | set(gone)).values("pk", "name", "ref"))
-    keys = {way["pk"]: days._label_keys(way, ("name", "ref")) for way in ways}
-    wanted = set().union(*(found for pk, found in keys.items() if pk in counted))
-    pistes = days._whole_pistes([pk for pk, found in keys.items() if found & wanted or pk in counted], cutoff)
-    for pk in counted:
-        pistes.setdefault(pk, pk)  # not of a type that has parts
-    return pistes
+    if cutoff:
+        gone = request.scope.mine(PisteRide).filter(piste__verified_on__lt=cutoff)
+        ways = {*ways, *gone.values_list("piste_id", flat=True).distinct()}
+    return piste_groups.lookup(ways, cutoff)
 
 
 def _started_pistes(request, area_id, ways, period):
@@ -209,11 +205,10 @@ def _started_pistes(request, area_id, ways, period):
     """
     counted = {pk for pk, counts in ways.items() if counts}
     cutoff = days.cutoff_of(request.scope)
-    piste_of = area_maps.whole_pistes([area_id], cutoff)[area_id]
-    rides = _rides(request, PisteRide, period)
     # With all parts of the area's pistes, so that a ride outside the area counts too
-    pistes = _parts_with_gone(request.scope, rides, counted, cutoff) if cutoff else days._whole_pistes(counted)
-    found = days.piste_progress(rides, pistes, cutoff).values()
+    on_map, pistes = _pistes(request, ways, cutoff)
+    piste_of = area_maps.ids_inside(ways, on_map)
+    found = days.piste_progress(_rides(request, PisteRide, period), pistes, cutoff).values()
     dates = local_dates({pk for piste in found for pk in (piste.started, piste.ridden) if pk})
     lines = {}
     for piste in found:
@@ -223,8 +218,8 @@ def _started_pistes(request, area_id, ways, period):
             "started": dates[piste.started],
             "first_ridden": dates.get(piste.ridden),
         }
-        # One piste can be two in an area, joined only by a part outside it
-        for pk in {piste_of.get(way, way) for way in piste.ways & counted}:
+        # One piste of the user can be two on the map, joined only by a gone way
+        for pk in {piste_of[way] for way in piste.ways & counted}:
             lines[pk] = {"id": pk, **line}
     return [lines[pk] for pk in sorted(lines)]
 
@@ -317,9 +312,10 @@ def _ridden_lift_ids(request, lift_ids, period):
     return set(rides.values_list("aerialway_id", flat=True).distinct())
 
 
-def _ridden_ways(request, period):
+def _ridden_ways(request, period, pistes):
     """All counted ways of the whole pistes that the user has ridden."""
-    found = days.piste_progress(_rides(request, PisteRide, period), cutoff=days.cutoff_of(request.scope)).values()
+    rides = _rides(request, PisteRide, period)
+    found = days.piste_progress(rides, pistes, days.cutoff_of(request.scope)).values()
     return set().union(*(piste.ways for piste in found if piste.ridden))
 
 
@@ -336,18 +332,17 @@ class _AreaLines(NamedTuple):
 
     lifts: dict  # {area id: lift ids}, without the user's excluded types
     pistes: dict  # {area id: counted way ids}
-    piste_of: dict  # {area id: {way id: piste id}}
+    piste_of: dict  # {way id: piste id} of the whole map, for all these ways
     ridden_lifts: set
     ridden_pistes: set  # all counted ways of the ridden pistes, also ways outside the areas
 
     def completeness(self, area_ids):
-        """{lifts, pistes} over the areas, each line once. Pistes of two areas that share a way are one."""
+        """{lifts, pistes} over the areas, each line once, also a piste with parts in several of them."""
         lifts = set().union(*(self.lifts[a] for a in area_ids))
         pistes = set().union(*(self.pistes[a] for a in area_ids))
-        piste_of = area_maps.join_parts(link for a in area_ids for link in self.piste_of[a].items())
         return {
             "lifts": _completeness(lifts, self.ridden_lifts),
-            "pistes": _completeness(pistes, self.ridden_pistes, piste_of),
+            "pistes": _completeness(pistes, self.ridden_pistes, self.piste_of),
         }
 
 
@@ -357,12 +352,13 @@ def _area_lines(request, area_ids, period):
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     lifts = {a: {pk for pk, kind in lines.items() if kind not in excluded} for a, lines in members.lifts.items()}
     pistes = {a: {pk for pk, counted in lines.items() if counted} for a, lines in members.pistes.items()}
+    _, piste_of = _pistes(request, set().union(*pistes.values()), cutoff)
     return _AreaLines(
         lifts,
         pistes,
-        area_maps.whole_pistes(pistes, cutoff),
+        piste_of,
         _ridden_lift_ids(request, set().union(*lifts.values()), period),
-        _ridden_ways(request, period),
+        _ridden_ways(request, period, piste_of),
     )
 
 

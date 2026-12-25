@@ -116,12 +116,6 @@ def _first_piste_rides(rides, pistes, bounds=None, cutoff=None):
     return {progress.ride for progress in piste_progress(rides, pistes, cutoff).values()} - {None}
 
 
-def _label_keys(ride, fields=("piste__name", "piste__ref")):
-    """The texts by which a way can be a part of another's piste, about as ``area_map.piste_keys_sql`` compares them."""
-    keys = {(_text(ride[field]) or "").replace(" ", "").lower() for field in fields}
-    return keys - {""}
-
-
 def _day_piste_rides(mine, activity_ids, cutoff):
     """(the piste rides of the activities, the ids of the ways to find their whole pistes from).
 

@@ -136,11 +136,13 @@ def nearby_pistes(activity, lap):
     groups = defaultdict(list)
     for piste in counted.filter(pk__in=list(parts)).order_by("pk"):
         groups[whole.get(piste.pk, piste.pk)].append(piste)
+    # A piste can have two names: that of its longest way, of two as long that of the lowest, as on the day's page
+    longest = {key: sorted(ways, key=lambda piste: (-(piste.length or 0), piste.pk)) for key, ways in groups.items()}
     result = [
         {
             "piste_ids": [piste.pk for piste in ways],
-            "name": next(filter(None, (_text(piste.name) for piste in ways)), None),
-            "ref": next(filter(None, (_text(piste.ref) for piste in ways)), None),
+            "name": next(filter(None, (_text(piste.name) for piste in longest[key])), None),
+            "ref": next(filter(None, (_text(piste.ref) for piste in longest[key])), None),
             "difficulty": area_map.shown_grade(graded[key]),
             "metres": min(found[piste.pk] for piste in ways if piste.pk in found),
         }

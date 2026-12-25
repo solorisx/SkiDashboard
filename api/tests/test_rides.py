@@ -660,6 +660,13 @@ class NearbyPistes(PisteTestCase):
         (found,) = self.near()
         self.assertEqual((found["piste_ids"], found["difficulty"]), ([short.pk, long.pk], "intermediate"))
 
+    def test_a_piste_of_two_names_takes_that_of_its_longest_way(self):
+        ways = [self.way("Top Part", (0.001, 0), (0.001, 0.003)), self.way("Bottom", (0.001, 0.003), (0.001, 0.01))]
+        Piste.objects.filter(pk__in=[way.pk for way in ways]).update(ref="5")
+        Piste.objects.filter(pk=ways[1].pk).update(length=ways[0].length + 500)
+        (found,) = self.near()
+        self.assertEqual((found["piste_ids"], found["name"], found["ref"]), ([way.pk for way in ways], "Bottom", "5"))
+
     def test_without_a_line_it_is_near_the_start(self):
         Lap.objects.filter(pk=self.run.pk).update(geom=None)
         self.way("Near", (0.015, 0), (0.015, 0.001))  # 1.4 km from the start
@@ -712,6 +719,19 @@ class NearbyPistes(PisteTestCase):
         self.assertEqual(found["piste_ids"], [way.pk for way in ways])
         self.assertEqual(self.add_piste(ways).status_code, 201)
 
+    def test_a_gone_way_the_user_rode_joins_but_is_not_offered(self):
+        self.gone(self.lift, utc(1, 0))
+        # Two parts near the run, more than 2 km apart; only a gone way joins them
+        low = self.way("Long", (0.001, 0), (0.001, 0.001))
+        high = self.way("Long", (0.001, 0.03), (0.001, 0.031))
+        away = self.way("Long", (0.015, 0.001), (0.015, 0.029))
+        self.gone(away, utc(1, 0, year=2020))  # long before the day: only its rider's history holds it
+        Lap.objects.filter(pk=self.run.pk).update(geom=LineString((20, 30), (20, 30.031), srid=4326))
+        topology.bump()
+        self.assertEqual(sorted(x["piste_ids"] for x in self.near()), [[low.pk], [high.pk]])
+        PisteRide.objects.create(lap=self.run, piste=away, timestamp=self.run.start_time)
+        self.assertEqual([x["piste_ids"] for x in self.near()], [[low.pk, high.pk]])
+
     def test_gone_ways_elsewhere_are_not_looked_at(self):
         self.gone(self.lift, utc(1, 0))
         near = self.chain("1", 2)
@@ -719,7 +739,6 @@ class NearbyPistes(PisteTestCase):
         for way in (*near, *far):
             self.gone(way, utc(1, 0, month=12, year=2025))
         topology.bump()
-        self.run.refresh_from_db()
         redrawn = (40, 0.6)
         found = gone_parts(self.run.geom, self.run.start_position, ["1"], [], self.run.start_time.date(), redrawn)
         self.assertEqual(sorted(found), [way.pk for way in near])
