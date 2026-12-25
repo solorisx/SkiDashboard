@@ -3,14 +3,9 @@ from osm.models import SkiArea
 from datetime import date
 from django.contrib.auth.models import User
 from djmoney.money import Money
-import geopandas as gpd
 import logging
 
 logger = logging.getLogger("core")
-
-
-WORLD_SHAPEFILE_PATH = "osm/world/ne_110m_admin_0_countries.shp"
-world = gpd.read_file(WORLD_SHAPEFILE_PATH).to_crs(epsg=4326)  # Ensure it matches SkiArea's CRS
 
 
 def get_fallback_daypass_price(skiarea: SkiArea, date: date):

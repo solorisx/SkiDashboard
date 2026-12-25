@@ -637,6 +637,7 @@ python3 manage.py shell
 
 - **App module:** `activities` (defined in `activities/celery.py`)
 - **Broker:** Redis (`REDIS_URL`)
+- **Memory:** a starting worker freezes what it loaded (`gc.freeze`), so its processes share it. Import large libraries that not every process needs inside the function that uses them, not at the top of a module (`activities/tests/test_start_memory.py`)
 - **Scheduled Tasks (Beat):** `CELERY_BEAT_SCHEDULE` in `core/settings.py`:
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
@@ -702,6 +703,16 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Set `REDIS_URL` for Celery
 - Static files served via WhiteNoise (no separate static server needed)
 - Railway production services deploy the `production` branch (see Git Workflow)
+
+### Rolling back
+
+- **Before** rolling back to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` and leave it on for a while (see `NEW_CLIENT_WORKER` above).
+- The database stays migrated; the older code runs on it.
+- A version that does not know a table pointing at days or users (`activities` 0027, 0029, 0030, 0032) can fail with an `IntegrityError` when one is deleted. The day or account stays. Delete again after promoting.
+- A failed account deletion has already signed the person out and may have disconnected Strava. They asked for it, so it must be repeated.
+- Days imported by a version from before `activities` 0027 have no source row. After promoting again, once the older worker has stopped, run `python3 manage.py backfill_activity_sources --dry-run`, then `python3 manage.py backfill_activity_sources`. A second dry run reports 0.
+- If the backfill stops with `IntegrityError` on `activitysource_unique_external`, the older version imported as a new day a Strava activity that another day already holds. The error names `(user_id, provider, external_id)`. A person should look at both days, as changes made to the new one are lost with it. Then, in `python3 manage.py shell`, run `Activity.objects.get(user_id=<user_id>, strava_id=<external_id>, sources=None).delete()` and the backfill again (it names one such day at a time). Don't delete it in the app: that also records the Strava id as deleted by the user.
+- Days imported meanwhile can hold `root='AlpineSki'` as their type. This is harmless. A new query that filters on `type` needs the type update of migration 0035 again (see `activities/sport_types.py`).
 
 ## Support
 

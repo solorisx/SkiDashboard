@@ -18,6 +18,7 @@ from django.views.decorators.http import require_POST
 
 from dal import autocomplete
 
+from core.text import is_storable
 from . import import_status
 from .forms import (
     OSMSyncForm,
@@ -189,6 +190,9 @@ class SkiAreaAutocomplete(autocomplete.Select2QuerySetView):
         if not self.request.user.is_authenticated:
             return SkiArea.objects.none()
 
+        if not is_storable(self.q):
+            return SkiArea.objects.none()
+
         qs = SkiArea.objects.filter(~Q(name__icontains="unnamed"), way__isnull=False)
 
         if self.q:
@@ -201,6 +205,9 @@ class SkiAreaNetworkAutocomplete(autocomplete.Select2QuerySetView):
     def get_queryset(self):
 
         if not self.request.user.is_authenticated:
+            return SkiAreaNetwork.objects.none()
+
+        if not is_storable(self.q):
             return SkiAreaNetwork.objects.none()
 
         qs = SkiAreaNetwork.objects.filter(~Q(name__icontains="unnamed"))
