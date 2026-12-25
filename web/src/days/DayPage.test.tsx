@@ -545,3 +545,57 @@ test.each([
   expect(firstControl()!.getAttribute("href")).toBe("/");
   expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
 });
+
+/** The controls of the page in their order, the figures among them; a filled one is marked with "*" */
+const controls = () =>
+  [...document.querySelectorAll(`main a, main button, main [aria-label="${t("stat.title")}"]`)].map((node) =>
+    node.tagName === "SECTION" ? "figures" : `${node.textContent}${node.classList.contains("bg-btn-primary-bg") ? "*" : ""}`,
+  );
+const UP = t("days.title");
+const PICTURE = "Save as picture";
+const DELETE = "Delete this day";
+const SEE = "See the 2 you have left";
+
+test.each([
+  ["being analysed", day({ processed: false, runs: [], lift_rides: 0, descent: null }), [UP, DELETE]],
+  ["without rides", day({ runs: [], lift_rides: 0 }), [UP, PICTURE, "figures", t("day.correct"), DELETE]],
+  [
+    "outside covered areas",
+    day({ area: null, area_lifts: null, runs: [], lift_rides: 0, uncovered_start: { lat: 47.5, lon: -8.12 } }),
+    [UP, t("day.request"), t("day.coverage"), PICTURE, "figures", DELETE],
+  ],
+  ["with rides", day(), [UP, SEE, `${PICTURE}*`, "figures", t("day.correct"), DELETE]],
+  [
+    "of a trip and a pass",
+    day({
+      trip: ofTrip("Ten years", 6),
+      season_pass: "Fictive Pass",
+      season_pass_id: 1,
+      strava_url: "https://www.strava.com/activities/1",
+    }),
+    [
+      UP,
+      SEE,
+      `${PICTURE}*`,
+      "figures",
+      "Part of a trip: Ten years",
+      t("day.pass", { name: "Fictive Pass" }),
+      t("day.correct"),
+      t("day.strava"),
+      DELETE,
+    ],
+  ],
+])("a day %s has its actions in order, all there at once", async (_, shown, expected) => {
+  show(shown);
+  await heading();
+  // Read without waiting: nothing comes later
+  expect(controls()).toEqual(expected);
+});
+
+test("the picture is outlined without rides, and deleting is red", async () => {
+  show(day({ runs: [], lift_rides: 0 }));
+  await heading();
+  expect(screen.getByRole("link", { name: PICTURE }).classList.contains("border")).toBe(true);
+  expect(screen.getByRole("button", { name: DELETE }).classList.contains("text-danger-text")).toBe(true);
+  expect(screen.getByRole("link", { name: t("day.correct") }).classList.contains("border")).toBe(true);
+});

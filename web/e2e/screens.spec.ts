@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { ImportRow } from "../src/api/imports";
 import {
@@ -1077,10 +1077,124 @@ for (const width of [320, 360]) {
     await page.getByRole("button", { name: "Delete this day" }).click();
     await page.addStyleTag({ content: "html { font-size: 200% }" });
     expect(await overflow(page)).toBeLessThanOrEqual(0);
-    for (const target of await page.locator("footer section button, footer a[href$='share-image/']").all()) {
+    for (const target of await page.locator("footer section button, main a[href$='share-image/']").all()) {
       expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     }
     await page.locator("footer").screenshot({ path: `e2e-results/screens/day-delete-${width}-large-text.png` });
+  });
+}
+
+// Contrast of a control's text with what is behind it, after WCAG
+const contrast = async (target: Locator) => {
+  const colours = await target.evaluate((node) => {
+    let behind: Element = node;
+    while (getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)") behind = behind.parentElement!;
+    return [getComputedStyle(node).color, getComputedStyle(behind).backgroundColor];
+  });
+  const [high, low] = colours.map(luminance).toSorted((a, b) => b - a);
+  return (high! + 0.05) / (low! + 0.05);
+};
+const luminance = (colour: string) => {
+  const [r, g, b] = colour.match(/[\d.]+/g)!.slice(0, 3).map((part) => {
+    const value = Number(part) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+
+/** 44 px high, and a ring when the keyboard is on it. */
+async function expectControl(page: Page, target: Locator) {
+  expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+  await page.keyboard.press("Shift");
+  await target.focus();
+  await expect(target).toHaveCSS("outline-style", "solid");
+}
+
+// Two lifts and three pistes that are new
+const fiveNew = () => ({
+  ...busy(16),
+  new: { lifts: 2, pistes: 3 },
+  runs: [
+    { started_at: "2026-03-20T08:05:00Z", lifts: lifts.slice(0, 2), pistes: pistes.slice(2, 5) },
+  ],
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day's actions`, () => {
+    test.use({ theme });
+    test("day actions: the picture before the figures and alone filled, deleting last and red", async ({ page }) => {
+      await mockDay(page, { ...fiveNew(), strava_url: "https://www.strava.com/activities/1" });
+      await page.goto("/app/days/1");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const picture = page.getByRole("link", { name: "Save as picture" });
+      const controls = page.locator("main :is(a, button)");
+      const places = () => controls.evaluateAll((all) => all.map((node) => [node.textContent, Math.round(node.getBoundingClientRect().top + window.scrollY)]));
+      const shown = await places();
+      await page.waitForLoadState("networkidle");
+      expect(await places()).toEqual(shown);
+      const figures = (await page.getByRole("region", { name: "The day in figures" }).boundingBox())!;
+      const button = (await picture.boundingBox())!;
+      expect(button.y + button.height).toBeLessThanOrEqual(figures.y);
+      const fill = await picture.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const filled = await controls.evaluateAll((all, colour) => all.filter((node) => getComputedStyle(node).backgroundColor === colour).map((node) => node.textContent), fill);
+      expect(filled).toEqual(["Save as picture"]);
+      const remove = page.getByRole("button", { name: "Delete this day" });
+      await expect(controls.last()).toHaveText("Delete this day");
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      const [red, green, blue] = (await remove.evaluate((node) => getComputedStyle(node).color)).match(/\d+/g)!.map(Number);
+      expect(red!).toBeGreaterThan(Math.max(green!, blue!) + 20);
+      for (const target of [picture, page.getByRole("link", { name: "Fix this day" }), remove]) await expectControl(page, target);
+    });
+
+    test("fix: buttons and a red Remove, at 320 px and twice the text size none cut or covering another", async ({ page }, info) => {
+      const name = `${LONG} mit Verlängerung`;
+      const piste = { piste_ids: [5], ride_ids: [21], name, ref: null, difficulty: "intermediate", is_new_ever: false, is_new_season: false, listed: true };
+      const ride = { ride_id: 11, lift_id: 1, name, type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [piste] };
+      await mockDay(page, fiveNew());
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      await page.goto("/app/days/1/fix");
+      const card = page.locator("[data-run]");
+      await expect(card).toBeVisible();
+      const change = card.getByRole("button", { name: /^Change/ }).first();
+      const remove = card.getByRole("button", { name: /^Remove/ }).first();
+      const buttons = card.getByRole("button");
+      await expect(buttons).toHaveCount(6);
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      for (const target of await buttons.all()) await expectControl(page, target);
+      await change.focus();
+      await page.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+
+      const laidOut = async () => {
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const inside = (await card.boundingBox())!;
+        const found = await Promise.all((await buttons.all()).map(async (target) => (await target.boundingBox())!));
+        for (const [i, a] of found.entries()) {
+          expect(a.x).toBeGreaterThanOrEqual(inside.x);
+          expect(a.x + a.width, (await buttons.nth(i).textContent())!).toBeLessThanOrEqual(inside.x + inside.width);
+          for (const b of found.slice(i + 1)) {
+            expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+          }
+        }
+        expect(await buttons.evaluateAll((all) => all.filter((node) => node.scrollWidth > node.clientWidth + 1).length)).toBe(0);
+        const [first, second] = [(await change.boundingBox())!, (await remove.boundingBox())!];
+        if (Math.abs(first.y - second.y) < 1) expect(second.x - (first.x + first.width)).toBeGreaterThanOrEqual(19.5);
+        return [first, second, inside] as const;
+      };
+      const [first, second, inside] = await laidOut();
+      // At the other end of the row on a phone, beside Change where there is room
+      const gap = second.x - (first.x + first.width);
+      if (info.project.name === "phone") expect(inside.x + inside.width - (second.x + second.width)).toBeLessThanOrEqual(14);
+      else expect(gap).toBeLessThanOrEqual(21);
+      if (info.project.name === "phone") await page.setViewportSize({ width: 320, height: 640 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      await laidOut();
+      if (info.project.name === "phone") {
+        const title = (await card.locator("[data-ride] .block.font-semibold").boundingBox())!;
+        expect(title.y + title.height).toBeLessThanOrEqual((await change.boundingBox())!.y);
+      }
+    });
   });
 }
 
@@ -1353,7 +1467,7 @@ test("fix: a piste added, changed and removed, each undone on the server", async
   test.skip(info.project.name !== "phone", "one writer");
   await openFix(page, "18 Jan 2025");
   const run = page.locator("[data-run]").first();
-  const names = () => run.locator("[data-piste] .font-semibold").allInnerTexts();
+  const names = () => run.locator("[data-piste] .block.font-semibold").allInnerTexts();
   const before = await names();
   const outcome = page.locator("[data-outcome]");
   // A tap right after an answer, on the same spot, counts as part of the one before
