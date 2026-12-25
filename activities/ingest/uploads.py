@@ -14,7 +14,7 @@ from typing import Optional
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Max, Sum
 from django.utils import timezone
 
@@ -68,6 +68,8 @@ REJECTED = "rejected"
 DELETED = "deleted"
 BUSY = "busy"
 
+# SQLSTATE of a deadlock and of a lock timeout: nothing is wrong with the file, so another try can import it
+LOCK_ERRORS = ("40P01", "55P03")
 GZIP_MAGIC = b"\x1f\x8b"
 SPORT_TYPES = ("AlpineSki", "Snowboard")
 MAX_STRAVA_ID = 2**63 - 1  # the column is a bigint
@@ -423,6 +425,9 @@ def import_upload(upload_id: int) -> None:
 
     The file is parsed before the row is locked. The lock is then held to the end, and only a
     still pending row is written, so a second run of the same task changes nothing.
+
+    After a deadlock or lock timeout the row stays pending, and ``requeue_lost`` queues it again. For a bulk
+    file the error is raised instead: ``bulk.step`` counts the try.
     """
     pending = UploadedFile.objects.filter(pk=upload_id, status=UploadedFile.Status.PENDING)
     upload = pending.first()
@@ -446,6 +451,22 @@ def import_upload(upload_id: int) -> None:
         logger.error("Import of upload %s failed", upload_id)
         error = MSG_IMPORT_FAILED
 
+    for_bulk = upload.bulk
+    try:
+        _write_import(pending, upload_id, track, error)
+    # Outside the transaction, which has rolled back: the error can come as late as the commit
+    except OperationalError as exc:
+        if for_bulk or not _is_lock_error(exc):
+            raise
+        logger.warning("Import of upload %s met another write: it stays pending", upload_id)
+
+
+def _is_lock_error(exc: Exception) -> bool:
+    return getattr(exc.__cause__, "sqlstate", None) in LOCK_ERRORS
+
+
+def _write_import(pending, upload_id: int, track: Optional[Track], error: Optional[str]) -> None:
+    """The writing part of ``import_upload``: one transaction, under the row lock."""
     with transaction.atomic():
         upload = pending.select_for_update().first()
         if upload is None:
@@ -460,7 +481,9 @@ def import_upload(upload_id: int) -> None:
         except SoftTimeLimitExceeded:
             logger.warning("Import of upload %s took too long", upload_id)
             _mark_failed(upload, MSG_TOO_SLOW)
-        except Exception:
+        except Exception as exc:
+            if _is_lock_error(exc):
+                raise
             logger.error("Import of upload %s failed", upload_id)
             _mark_failed(upload, MSG_IMPORT_FAILED)
 
