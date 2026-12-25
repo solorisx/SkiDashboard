@@ -17,8 +17,8 @@ export const isPlaces = ({ family }: { family?: string | null }) => family === "
 const NAMES: Record<string, string> = { CZ: "Czech Republic" };
 /** A country or region in the app's language, today English. */
 export const placeName = ({ code, name_en }: NonNullable<Badge["place"]>) => NAMES[code] ?? name_en;
-/** These read with an article in a sentence: "the Netherlands", "the Aosta Valley". */
-const WITH_ARTICLE = new Set(["AE", "CZ", "GB", "IT-23", "NL", "US"]);
+/** These read with an article in a sentence: "the Netherlands", "the Aosta Valley", "the Vosges". */
+const WITH_ARTICLE = new Set(["AE", "CZ", "GB", "NL", "US", "IT-23", "FR-05", "FR-06", "FR-39", "FR-64", "FR-65", "FR-66", "FR-88"]);
 
 /** Without the area of an area's badge, which stands on its own line; with the country or region, which has none. */
 export function badgeName({ family, step, place }: { family: Family; step?: number | null; place?: Badge["place"] }) {
