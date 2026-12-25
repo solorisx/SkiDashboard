@@ -20,6 +20,9 @@ from .new_client import client_enabled_for
 OLD_APP_COOKIE = "slopelog-old-app"
 OLD_APP_COOKIE_SECONDS = 30 * 24 * 3600
 
+# Where the pages that are not ported lead: the client says there that the page is gone (areas/MovedNote.tsx)
+STATISTICS = "/app/areas?from=statistics"
+
 # Old URL name -> the client's address, filled from the URL's values
 NEW = {
     "landing": "/app/",
@@ -39,18 +42,18 @@ NEW = {
     "ski_area_completeness_all_season": "/app/areas",
     "ski_area_piste_completeness_all": "/app/areas",
     "ski_area_piste_completeness_all_season": "/app/areas",
-    # The insights pages are not ported (ADR-0012 §1): the nearest page answers
-    "activity_insights": "/app/areas",
-    "activity_insights_season": "/app/areas",
-    "lift_insights": "/app/areas",
-    "lift_insights_season": "/app/areas",
-    "piste_insights": "/app/areas",
-    "piste_insights_season": "/app/areas",
-    "lift_ride_list": "/app/areas",
-    "lift_ride_list_season_all": "/app/areas",
-    "lift_ride_list_all": "/app/areas",
-    "lift_ride_list_year": "/app/areas",
-    "lift_ride_list_season": "/app/areas",
+    # The insights pages are not ported (ADR-0012 §1): the nearest page answers, and says so
+    "activity_insights": STATISTICS,
+    "activity_insights_season": STATISTICS,
+    "lift_insights": STATISTICS,
+    "lift_insights_season": STATISTICS,
+    "piste_insights": STATISTICS,
+    "piste_insights_season": STATISTICS,
+    "lift_ride_list": STATISTICS,
+    "lift_ride_list_season_all": STATISTICS,
+    "lift_ride_list_all": STATISTICS,
+    "lift_ride_list_year": STATISTICS,
+    "lift_ride_list_season": STATISTICS,
     "cost": "/app/passes",
     "cost_home": "/app/passes",
     "season_pass_detail": "/app/passes/{pass_id}",
@@ -64,7 +67,7 @@ BACK = [
     (rf"days/{ID}(?:/fix)?", "activity_detail"),
     (r"areas", "ski_area_completeness_all"),
     (rf"areas/{ID}(?:/(?:lifts|pistes)/[0-9]{{1,15}})?", "ski_area_completeness_detail"),
-    (r"passes(?:/new|/without)?", "cost"),
+    (r"passes(?:/new|/without|/compare)?", "cost"),
     (rf"passes/{ID}(?:/edit)?", "season_pass_detail"),
     (r"import", "activity_upload"),
     (r"trips", "trip_list"),

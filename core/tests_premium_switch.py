@@ -138,10 +138,9 @@ class MalformedSeasonTests(Base):
                                 f"/activities/liftrides/{season}",
                             ):
                                 self.assertEqual(self.client.get(url).status_code, 404, url)
-                            # A free user with premium on is turned away from the share image before the season
-                            gated = enabled and user == self.free
                             share = self.client.get(f"/activities/insights/{season}/share-image/")
-                            self.assertEqual(share.status_code, 302 if gated else 404)
+                            self.assertEqual(share.status_code, 404)
+                            gated = enabled and user == self.free
                             for url in self.refresh_urls():
                                 response = self.client.get(url, {"season": season}, **AJAX)
                                 self.assertEqual(response.status_code, 403 if gated else 400, url)
@@ -229,15 +228,12 @@ class ShareImageTextTests(Base):
         self.assertEqual(response.status_code, 200)
         return [str(c.args[2] if len(c.args) > 2 else c.kwargs["text"]) for c in spy.call_args_list]
 
-    @OFF
-    def test_off(self):
-        strings = self.drawn_strings()
-        self.assertIn("✦  Season Summary  ✦", strings)
-        self.assertFalse([s for s in strings if "premium" in s.lower()])
-
-    @ON
-    def test_on(self):
-        self.assertIn("✦  Premium Season Summary  ✦", self.drawn_strings())
+    def test_the_picture_never_says_premium(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), override_settings(PREMIUM_ENABLED=enabled):
+                strings = self.drawn_strings()
+                self.assertIn("slopelog.com", strings)
+                self.assertFalse([s for s in strings if "premium" in s.lower()])
 
 
 class OnGateTests(Base):

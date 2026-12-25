@@ -6,6 +6,7 @@ stay in the database: nothing here loads one into the process.
 
 import logging
 
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
@@ -22,6 +23,9 @@ NEAR_DEGREES = 0.1  # a box that surely holds NEAR_M, for the index
 MIN_LIFTS = 3  # fewer, and the area does not count for badges
 COLLECTION_SHARE = 0.9  # of a smaller area inside a larger one
 COLLECTION_AREAS = 2  # this many inside make the larger one a collection
+# Areas with a new country whose costs are not queued yet. The cache is a table, so this commits with the countries.
+# The database cache culls by key order: "zz-" sorts after the many per-user keys, so those go first
+PENDING_COSTS_KEY = "zz-places:costs"
 
 # The outlines in small pieces: a join with whole countries takes a minute, this one a second
 _PIECES_SQL = """
@@ -205,25 +209,51 @@ def _counted(cursor, lift_counts):
     return set(ids) - {row[0] for row in cursor.fetchall()}
 
 
-def _recompute_costs(area_ids):
-    """Once for every person with days in one of the areas."""
+def recompute_costs(area_ids):
+    """Once for every person with days in one of the areas; return the areas where that worked for all of them."""
     from activities.models import Activity
     from cost.tasks import recompute_activity_costs
 
-    users = list(
-        Activity.objects.filter(ski_area_id__in=area_ids)
-        .order_by("user_id")
-        .values_list("user_id", flat=True)
-        .distinct()
-    )
+    days = set(Activity.objects.filter(ski_area_id__in=area_ids).values_list("user_id", "ski_area_id"))
+    users = sorted({user_id for user_id, _ in days})
     logger.info(f"The country of {len(area_ids)} ski areas changed: recomputing the costs of {len(users)} people")
+    failed = set()
     for user_id in users:
         try:
             recompute_activity_costs.delay(user_id)
+            continue
         except Exception:
             # The new countries are stored, so no later run would do this: without a broker, do it here
             logger.warning("Could not queue the costs, recomputing them now")
+        # Not inside the handler above: the traceback would show the broker's error, which can contain its URL
+        try:
             recompute_activity_costs(user_id)
+        except Exception:
+            logger.exception(f"Could not recompute the costs of user {user_id}")
+            failed.add(user_id)
+    return set(area_ids) - {area_id for user_id, area_id in days if user_id in failed}
+
+
+def _lock(cursor):
+    """Until the transaction ends: one at a time."""
+    cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", [LOCK_NAMESPACE])
+
+
+def _queue_pending_costs(area_ids):
+    """Costs of this run's areas and of those still pending; the ones that failed stay pending.
+
+    ``area_ids`` too, as the cache can lose or refuse the key. Calculated outside a transaction: each person's costs
+    are kept, and no days stay locked.
+    """
+    handled = recompute_costs(sorted({*area_ids, *cache.get(PENDING_COSTS_KEY, [])}))
+    # Under the lock, so that no run adds areas between reading and writing
+    with transaction.atomic(), connection.cursor() as cursor:
+        _lock(cursor)
+        left = set(cache.get(PENDING_COSTS_KEY, [])) - handled
+        if left:
+            cache.set(PENDING_COSTS_KEY, sorted(left), None)
+        else:
+            cache.delete(PENDING_COSTS_KEY)
 
 
 def update_places():
@@ -231,7 +261,7 @@ def update_places():
     if not Region.objects.exists():
         load_regions()  # the load of the migration failed
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", [LOCK_NAMESPACE])
+        _lock(cursor)
         cursor.execute("SET LOCAL jit = off")
         areas = list(
             SkiArea.objects.values_list("pk", "region_id", "country", "place_fixed", "lift_count", "counted_since")
@@ -256,7 +286,12 @@ def update_places():
                     new_country.append(area_id)
         if changed:
             cursor.execute(_sql(_WRITE_SQL), [timezone.now(), *map(list, zip(*changed))])
+        # Also those of an earlier run whose worker died before it could queue them
+        pending = set(cache.get(PENDING_COSTS_KEY, []))
         if new_country:
-            transaction.on_commit(lambda: _recompute_costs(new_country))
+            pending.update(new_country)
+            cache.set(PENDING_COSTS_KEY, sorted(pending), None)
+        if pending:
+            transaction.on_commit(lambda: _queue_pending_costs(new_country))
     logger.info(f"Places of the ski areas: {len(changed)} of {len(areas)} changed, {len(counted)} count for badges")
     return len(changed)

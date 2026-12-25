@@ -10,6 +10,8 @@ export type TicketDay = components["schemas"]["TicketDayOut"];
 export type TicketDays = components["schemas"]["TicketDaysOut"];
 export type PassIn = components["schemas"]["PassIn"];
 export type Network = components["schemas"]["NetworkOut"];
+export type Comparison = components["schemas"]["ComparisonOut"];
+export type ComparisonRow = components["schemas"]["ComparisonRow"];
 
 /** The server's `CURRENCIES`. */
 export const CURRENCIES = ["CHF", "EUR", "USD", "GBP", "JPY", "CNY"];
@@ -42,6 +44,34 @@ export const ticketDaysQuery = (season: string) =>
     queryKey: ["passes", "without", season],
     queryFn: async ({ signal }) => {
       const { data } = await api.GET("/api/v1/ticket-days", { params: { query: { season } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    refetchOnWindowFocus: "always",
+  });
+
+export type SeasonCost = components["schemas"]["CostOut"];
+
+/** What a season cost. Under "passes": every write of a pass or a price reads it again. */
+export const costQuery = (season: string) =>
+  queryOptions({
+    queryKey: ["passes", "cost", season],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/recap/cost", { params: { query: { season } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    // A day deleted or corrected changes it too, and doesn't read "passes" again
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+  });
+
+/** What a season would have cost with other passes. */
+export const comparisonQuery = (season: string) =>
+  queryOptions({
+    queryKey: ["passes", "comparison", season],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/pass-comparison", { params: { query: { season } }, signal });
       if (!data) throw new Error("Empty response");
       return data;
     },

@@ -7,6 +7,7 @@ import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, Loading, Page } from "../app/ui";
+import { Up } from "../app/up";
 import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
@@ -324,7 +325,7 @@ function Legend({ period }: { period: Period }) {
 /** Not an area of the app. */
 export function NotCovered() {
   return (
-    <Page>
+    <Page up={{ to: "/areas", label: t("areas.title") }}>
       <Heading title={t("area.title")} className="text-2xl font-bold">
         {t("area.title")}
       </Heading>
@@ -405,7 +406,13 @@ function AreaView({ id }: { id: number }) {
 
   if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
   // Nothing until the plan is known: the select would come and go
-  if (map.isPending || !all.isFetched) return <Loading />;
+  if (map.isPending || !all.isFetched) {
+    return (
+      <Page>
+        <Loading />
+      </Page>
+    );
+  }
   const retry = () => {
     if (!map.data) void map.refetch();
     if (!chosen.data) void chosen.refetch();
@@ -420,7 +427,8 @@ function AreaView({ id }: { id: number }) {
   // As on the list: nothing to draw is no map, and no failure
   const mapped = !noMap && lines?.length !== 0;
   return (
-    <main className="mx-auto max-w-2xl wrap-anywhere">
+    <main className="relative mx-auto max-w-2xl wrap-anywhere">
+      <Up to="/areas" label={t("areas.title")} map />
       {/* Once drawn, the map stays when the rides of the other period fail: the page says so below */}
       <AreaMap data={drawn} queries={drawnOnce ? [map] : [map, chosen]} period={shownPeriod} onFail={setNoMap} />
       {/* A sheet over the foot of the map */}

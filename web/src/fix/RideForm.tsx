@@ -1,8 +1,7 @@
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
-import { action, link } from "../app/ui";
+import { action, link, secondary } from "../app/ui";
 import { t } from "../messages/fix";
-import { secondary } from "./styles";
 
 export type FormError = { field?: "lift" | "time"; text: string };
 

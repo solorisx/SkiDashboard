@@ -245,7 +245,10 @@ class WithoutAPass(PassDays):
             self.without()
 
     def test_nothing(self):
-        self.assertEqual(self.without(), {"days": [], "totals": [], "unpriced_days": 0, "days_without_area": 0})
+        self.assertEqual(
+            self.without(),
+            {"days": [], "totals": [], "unpriced_days": 0, "days_without_area": 0, "compare_season": None},
+        )
 
 
 class TheDayPage(PassDays):
