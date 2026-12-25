@@ -5,12 +5,14 @@ from unittest import mock
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
+from django.contrib.gis.geos import Point
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from osm.models import Node, Piste, WayNode
+from osm.models import Node, Piste, Station, Way, WayNode
+from osm.osm_parser import delete_orphan_nodes_batch
 from osm.osm_segments import update_piste_segments
 from osm.tests_import_speed import BOTTOM, run_import
 from osm.tests_streaming import stored_rows
@@ -108,17 +110,69 @@ class WaysStepTests(TestCase):
 class OutdatedPistesTests(TestCase):
     def test_their_ids_are_read_without_a_server_side_cursor(self):
         run_import(WAYS, NODES)
-        cursors = []
+        cursors, workers = [], []
 
         def record(execute, sql, params, many, context):
             if "EXISTS" in sql and 'modified_on" >' in sql:
                 cursors.append(getattr(context["cursor"].cursor, "name", None))
+                workers.append(parallel_workers())
             return execute(sql, params, many, context)
 
         with connection.execute_wrapper(record):
             update_piste_segments(build_missing=False)
 
         self.assertEqual(cursors, [None])
+        self.assertEqual(workers, ["0"])
+
+
+def parallel_workers():
+    return execute("SHOW max_parallel_workers_per_gather")[0]
+
+
+class OrphanNodesTests(TestCase):
+    def setUp(self):
+        run_import(WAYS, NODES)
+        self.used = set(Node.objects.values_list("osm_id", flat=True))
+        self.orphans = {osm_id: Node.objects.create(osm_id=osm_id, geom=Point(8, 47)) for osm_id in range(900, 905)}
+
+    def osm_ids(self):
+        return set(Node.objects.values_list("osm_id", flat=True))
+
+    def test_the_ids_are_read_once_and_without_parallel_workers(self):
+        reads = []
+
+        def record(execute, sql, params, many, context):
+            if sql.startswith("SELECT") and '"osm_node"' in sql:
+                reads.append(parallel_workers())
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(record):
+            self.assertEqual(delete_orphan_nodes_batch(batch_size=2), 5)
+
+        self.assertEqual(reads, ["0"])
+        self.assertEqual(self.osm_ids(), self.used)
+
+    def test_a_dry_run_counts_and_keeps_them(self):
+        self.assertEqual(delete_orphan_nodes_batch(batch_size=2, dry_run=True), 5)
+        self.assertEqual(self.osm_ids(), self.used | set(self.orphans))
+
+    def test_a_node_taken_into_use_after_the_read_stays(self):
+        way = Way.objects.create(osm_id=999)
+        taken = []
+
+        def take_into_use(execute, sql, params, many, context):
+            if sql.startswith("DELETE") and not taken:
+                taken.append(True)
+                WayNode.objects.create(way=way, node=self.orphans[900], sequence=0)
+                Station.objects.create(node=self.orphans[901])
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(take_into_use):
+            self.assertEqual(delete_orphan_nodes_batch(), 3)
+
+        self.assertEqual(self.osm_ids(), self.used | {900, 901})
+        self.assertTrue(WayNode.objects.filter(way=way).exists())
+        self.assertTrue(Station.objects.filter(node=self.orphans[901]).exists())
 
 
 class StaffPageNodeCountTests(TestCase):

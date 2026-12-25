@@ -1,11 +1,11 @@
 import logging
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from itertools import islice
 
 from billiard.exceptions import SoftTimeLimitExceeded
 from django.contrib.gis.geos import LineString
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Exists, OuterRef, Value
 from django.db.models.functions import Coalesce
 
@@ -29,6 +29,16 @@ def lookup_nodes(field, ids, *columns):
     for start in range(0, len(ids), NODE_LOOKUP_SIZE):
         chunk = ids[start : start + NODE_LOOKUP_SIZE]
         yield from Node.objects.filter(**{f"{field}__in": chunk}).values_list(*columns)
+
+
+@contextmanager
+def no_parallel_workers():
+    """For a query over a whole table: a parallel plan puts its hash table in shared memory, of which a container
+    has little. The setting ends with the transaction."""
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+        yield
 
 
 def way_points(way_ids):
@@ -127,7 +137,9 @@ def update_piste_segments(osm_id=None, force=False, build_missing=True):
             # Nothing else would be done to the other pistes, and most runs find none that is outdated. The ids are
             # read first: for the server-side cursor of iterator() Postgres picks a plan that reads far more
             outdated = _only_outdated(pistes.filter(piste_type="downhill"))
-            pistes = Piste.objects.filter(id__in=list(outdated.values_list("id", flat=True)))
+            with no_parallel_workers():
+                outdated_ids = list(outdated.values_list("id", flat=True))
+            pistes = Piste.objects.filter(id__in=outdated_ids)
         # Closed here, also when the run ends early, so the cursor does not stay open until garbage collection
         with closing(pistes.iterator(chunk_size=1000)) as rows:
             for piste in rows:

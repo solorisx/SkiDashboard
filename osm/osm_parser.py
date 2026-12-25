@@ -14,10 +14,10 @@ from django.contrib.gis.geos import LineString
 from django.utils import timezone
 from .geodesy import line_length_m
 from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary, LiftFilterConfig
-from .osm_segments import lookup_nodes, mark_outdated_pistes, way_points
+from .osm_segments import lookup_nodes, mark_outdated_pistes, no_parallel_workers, way_points
 from . import history, topology
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
@@ -827,36 +827,28 @@ def delete_orphan_nodes_batch(batch_size=1000, dry_run=False):
         int: Total number of orphan nodes found (and deleted if not dry_run).
     """
 
-    total_deleted = 0
-
-    while True:
-        # Find orphan nodes in batches
-        orphan_node_ids = list(
-            Node.objects.filter(ways__isnull=True, station__isnull=True).values_list("id", flat=True)[:batch_size]
-        )
-
-        if not orphan_node_ids:
-            break
-
-        if dry_run:
-            total_deleted += len(orphan_node_ids)
-            logger.info(f"Found batch of {len(orphan_node_ids)} orphan nodes (dry run)")
-            # In dry run, we break after first batch to avoid infinite loop
-            break
-        else:
-            with transaction.atomic():
-                deleted_count, _ = Node.objects.filter(id__in=orphan_node_ids).delete()
-                total_deleted += deleted_count
-                logger.info(f"Deleted batch of {deleted_count} orphan nodes")
+    orphans = Node.objects.filter(
+        ~Exists(WayNode.objects.filter(node=OuterRef("pk"))), ~Exists(Station.objects.filter(node=OuterRef("pk")))
+    )
+    # All ids in one read: finding them means going through the whole table
+    with no_parallel_workers():
+        orphan_ids = list(orphans.values_list("id", flat=True))
 
     if dry_run:
-        # For dry run, count all orphan nodes
-        total_orphans = Node.objects.filter(ways__isnull=True, station__isnull=True).count()
-        logger.info(f"Total orphan nodes found: {total_orphans} (dry run - not deleting)")
-        return total_orphans
-    else:
-        logger.info(f"Total orphan nodes deleted: {total_deleted}")
-        return total_deleted
+        logger.info(f"Total orphan nodes found: {len(orphan_ids)} (dry run - not deleting)")
+        return len(orphan_ids)
+
+    total_deleted = 0
+    for chunk in chunks(orphan_ids, batch_size):
+        # The delete checks again, so a node that is in use by now stays. _raw_delete: delete() would first read the
+        # nodes and then delete whatever way nodes and stations point to them
+        batch = orphans.filter(id__in=chunk)
+        deleted_count = batch._raw_delete(batch.db)
+        total_deleted += deleted_count
+        logger.info(f"Deleted batch of {deleted_count} orphan nodes")
+
+    logger.info(f"Total orphan nodes deleted: {total_deleted}")
+    return total_deleted
 
 
 def _run_pass(handler_class, file_path, progress, refused=None, **apply_options):
