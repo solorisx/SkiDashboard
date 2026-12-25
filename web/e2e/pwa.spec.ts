@@ -278,10 +278,10 @@ ownSession("signing out on a page of the current app does the same", async ({ pa
 ownSession("a session that has ended: nothing is left once somebody has signed in", async ({ page, context, owner }) => {
   await store(page, owner);
   await context.clearCookies({ name: "sessionid" });
-  await page.goto("/trips/");
+  await page.goto("/accounts/email/");
   await expect(page).toHaveURL(/\/accounts\/login\//);
   await signInOn(page);
-  await expect(page).toHaveURL(/\/trips\/$/);
+  await expect(page).toHaveURL(/\/accounts\/email\/$/);
   await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual([]);
 });
 
@@ -300,7 +300,7 @@ ownSession("that the hint about installing is over outlasts an ended session", a
 
 ownSession("a page of another user, or a start of theirs, deletes what is there; one's own don't", async ({ page, owner }) => {
   await store(page, owner);
-  for (const path of ["/coverage/", "/nothing-here/", "/trips/", "/app/"]) {
+  for (const path of ["/coverage/", "/nothing-here/", "/accounts/email/", "/app/"]) {
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
     // The client itself drops the answers of the two older builds
@@ -399,8 +399,8 @@ ownSession("signed out without a signal, a page of the server opened next: the s
     return answers ? route.continue() : route.abort();
   });
   await context.setOffline(false);
-  for (const path of ["/accounts/login/", "/nothing-here/", "/activities/map/1/", "/trips/"]) {
-    answers = path === "/trips/";
+  for (const path of ["/accounts/login/", "/nothing-here/", "/activities/map/1/", "/accounts/email/"]) {
+    answers = path === "/accounts/email/";
     const posted = page.waitForRequest((request) => request.method() === "POST");
     await page.goto(path, { waitUntil: "commit" });
     await posted;
@@ -414,7 +414,7 @@ ownSession("signed out without a signal, a page of the server opened next: the s
 });
 
 ownSession("signed in again since: the newer session stays, and the mark goes", async ({ page, context }) => {
-  for (const path of ["/trips/", "/app/"]) {
+  for (const path of ["/accounts/email/", "/app/"]) {
     await page.evaluate((mark) => localStorage.setItem(mark, "of-the-session-before"), MARK);
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
@@ -448,7 +448,7 @@ ownSession("signed out without a signal, then refused with the same cookie, an e
   const answered = () => page.waitForResponse("**/accounts/logout/");
   await Promise.all([answered(), context.setOffline(false)]);
   for (status of [403, 500, 0]) {
-    for (const path of ["/app/", "/trips/"]) {
+    for (const path of ["/app/", "/accounts/email/"]) {
       await page.goto(path, { waitUntil: "commit" });
       await expect(again).toBeVisible({ timeout: 13_000 });
       await expect(page.getByText(PERSONAL)).toHaveCount(0);
@@ -460,7 +460,7 @@ ownSession("signed out without a signal, then refused with the same cookie, an e
   }
   expect(await signedInStill(page)).toBe(true);
   await context.unroute("**/accounts/logout/");
-  await page.goto("/trips/");
+  await page.goto("/accounts/email/");
   await expect(page).toHaveURL(/:8001\/$/);
   expect(await signedInStill(page)).toBe(false);
 });

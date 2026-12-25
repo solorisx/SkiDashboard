@@ -438,7 +438,7 @@ const SCREENS: Screen[] = [
   { name: "without", path: "/app/passes/without", ready: "at least", mock: { url: WITHOUT, json: someWithout } },
   { name: "without-none", path: "/app/passes/without", ready: "was without a pass this season", mock: { url: WITHOUT, json: ticketDays() } },
   { name: "without-error", path: "/app/passes/without", ready: "Something went wrong.", mock: { url: WITHOUT, status: 400, json: {} } },
-  { name: "more", path: "/app/more", ready: "in the old look" },
+  { name: "more", path: "/app/more", ready: "Trips" },
   { name: "feedback", path: "/app/feedback", ready: "Sent with it" },
   { name: "settings", path: "/app/settings", ready: "Now it is", mock: { url: SETTINGS, json: settings } },
   // The seeded account has too few lifts for a choice of types
@@ -4022,4 +4022,167 @@ test.describe("a client that doesn't start", () => {
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator(".boot-note")).toHaveCount(0);
   });
+});
+
+/** Made-up trips: every shape of a name, a long one, and single days */
+const TRIP_AREAS = ["Grand Exemple – Les Quatre Vallons", "Musterberg", "Sampletal", "Beispielalp"].map((name, i) => ({ id: i + 1, name }));
+const tripRow = (id: number, start: string, end: string, days: number, areas: number, name: string | null = null) => ({
+  id,
+  name,
+  areas: TRIP_AREAS.slice(0, areas),
+  start,
+  end,
+  season: start >= "2025-09" ? "2025-2026" : "2024-2025",
+  days,
+  descent: days * 4870,
+});
+const TRIPS = [
+  tripRow(1, "2026-02-14", "2026-02-20", 6, 2, "Ten years of us, with the cousins"),
+  tripRow(2, "2026-01-24", "2026-01-25", 2, 2),
+  tripRow(3, "2026-01-10", "2026-01-10", 1, 1),
+  tripRow(4, "2025-12-27", "2026-01-02", 6, 1),
+  tripRow(5, "2025-03-09", "2025-03-09", 1, 1, "Unterwegs-mit-der-ganzen-Verwandtschaft-im-Gletschergebiet"),
+  tripRow(6, "2024-12-28", "2025-01-01", 5, 4),
+];
+const tripPage = {
+  ...TRIPS[0]!,
+  lift_rides: 78,
+  new: { lifts: 10, pistes: 24 },
+  rides: [20, 19, 17, 16, 15, 15, 14].map((day, i) => ({
+    id: i + 1,
+    date: `2026-02-${day}`,
+    season: "2025-2026",
+    area: TRIP_AREAS[i < 2 ? 1 : 0],
+    processed: true,
+    lift_rides: 14,
+    descent: i === 2 ? 7850 : 3000,
+    new: i === 3 || i === 4 ? { lifts: 0, pistes: 0 } : { lifts: 2, pistes: 3 },
+    device: null,
+  })),
+};
+
+async function mockTrips(page: Page, list: unknown = TRIPS) {
+  await page.route("**/api/v1/trips", (route) => route.fulfill({ json: list }));
+  await page.route("**/api/v1/trips/1", (route) => route.fulfill({ json: tripPage }));
+}
+
+const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const largeText = (page: Page) => page.addStyleTag({ content: "html { font-size: 200% }" });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, trips`, () => {
+    test.use({ theme });
+
+    for (const [name, path, ready, list] of [
+      ["trips", "/app/trips", "Ten years of us", TRIPS],
+      ["trips-single-days", "/app/trips?days=all", "10 Jan 2026", TRIPS],
+      ["trips-empty", "/app/trips", "No trip yet", [TRIPS[2]]],
+      ["trips-one", "/app/trips", "Ten years of us", [TRIPS[0]]],
+      ["trips-none", "/app/trips", "No trip yet", []],
+      ["trip", "/app/trips/1", "Ten years of us", TRIPS],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockTrips(page, list);
+        await page.goto(path);
+        await expect(page.getByRole("main")).toContainText(ready);
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+        await largeText(page);
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await checkScreen(`${name}-large-text`);
+      });
+    }
+
+    test("trip-rename", async ({ page, checkScreen }) => {
+      await mockTrips(page);
+      await page.goto("/app/trips/1");
+      await page.getByRole("button", { name: "Rename the trip" }).click();
+      await expect(page.getByLabel("Name of the trip")).toBeFocused();
+      await checkScreen("trip-rename");
+      await page.getByLabel("Name of the trip").fill("   ");
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("alert")).toHaveText("Enter a name.");
+      await largeText(page);
+      expect(await sideways(page)).toBeLessThanOrEqual(0);
+      await checkScreen("trip-rename-large-text");
+    });
+
+    test("trip-not-found", async ({ page, checkScreen }) => {
+      await page.goto("/app/trips/999999");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("This trip doesn't exist.");
+      await checkScreen("trip-not-found");
+    });
+
+    test("day-with-trip", async ({ page, checkScreen }) => {
+      const { id, name, areas, days } = TRIPS[0]!;
+      await mockDay(page, { ...busy(16), trip: { id, name, areas, days } });
+      await page.goto("/app/days/1");
+      await expect(page.getByRole("link", { name: `Part of a trip: ${name}` })).toHaveAttribute("href", "/app/trips/1");
+      await checkScreen("day-with-trip");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`trips: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await mockTrips(page);
+    await page.setViewportSize({ width, height: 740 });
+    for (const path of ["/app/trips?days=all", "/app/trips/1"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.getByRole("main")).toContainText("2026");
+      await largeText(page);
+      expect(await sideways(page), path).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main a, main button").all()) {
+        expect((await target.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+  });
+}
+
+test("trips: without a signal a page seen before shows, and a new name is not saved", async ({ page, context }) => {
+  await mockTrips(page);
+  await page.goto("/app/trips/1");
+  await page.getByRole("button", { name: "Rename the trip" }).click();
+  await context.setOffline(true);
+  await page.getByLabel("Name of the trip").fill("Cousins");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toHaveText("The name wasn't saved. Check your connection and try again.");
+  await expect(page.getByLabel("Name of the trip")).toHaveValue("Cousins");
+});
+
+// Writes to the seeded account and puts the name back: once, not in both sizes at a time
+test("trips: from More to a trip, renamed on the server and seen on list and day, then the automatic name", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "writes");
+  await page.goto("/app/more");
+  await page.getByRole("main").getByRole("link", { name: "Trips" }).click();
+  await page.getByRole("button", { name: /^With single days/ }).click();
+  await page.locator("main li a").first().click();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(page.getByRole("button", { name: "Rename the trip" })).toBeVisible();
+  const automatic = await title.textContent();
+  const address = new URL(page.url()).pathname;
+  await page.getByRole("button", { name: "Rename the trip" }).click();
+  await page.getByLabel("Name of the trip").fill("A made-up name");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(title).toHaveText("A made-up name");
+  await page.goBack();
+  await expect(page.getByRole("main")).toContainText("A made-up name");
+  await page.goForward();
+  await page.locator("main li a").first().click();
+  await page.getByRole("link", { name: "Part of a trip: A made-up name" }).click();
+  await expect(page).toHaveURL(new RegExp(`${address}$`));
+  await page.getByRole("button", { name: "Rename the trip" }).click();
+  await page.getByRole("button", { name: "Use the automatic name" }).click();
+  await expect(title).toHaveText(automatic!);
+});
+
+test("trips: the old addresses lead to the new pages", async ({ page }) => {
+  await page.goto("/trips/");
+  await expect(page).toHaveURL(/\/app\/trips$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Your trips" })).toBeVisible();
+  await page.goto("/trips/999999/");
+  await expect(page).toHaveURL(/\/app\/trips\/999999$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This trip doesn't exist.");
 });
