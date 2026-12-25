@@ -8,62 +8,20 @@ from collections import defaultdict
 from typing import NamedTuple
 
 from django.contrib.gis.geos import LineString
-from django.db import connection, transaction
 from django.db.models import Q
 
-from activities.models import Activity, LiftRide, PisteRide
+from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from activities.utils.seasons import get_season_bounds, local_date
 from osm import area_map, history
 from osm.models import LiftFilterConfig, Piste, WayNode
+from osm.piste_groups import whole_pistes as _whole_pistes
 
 MIN_COUNTED_PISTE_M = 100  # as in osm.area_map.PISTE_MEMBERS_SQL
 NEAR_LIFT_M = 75
+SHORT_UNLABELLED_M = 250  # a shorter piece without a name and number is short
+SHORT_CONNECTION_M = 100  # so is a shorter connection, with them or without
 GAP_M = 500  # a longer step between two points is a gap in the recording, not a way
 METRES_PER_DEGREE = 111_200
-
-# (part, neighbour) for every part reachable from the given pistes, by the rule at area_map.SAME_PISTE_M. The degree
-# box only narrows the search through the spatial index; geography measures.
-# LATERAL with OFFSET 0 keeps the planner on the indexes: it would otherwise join all pistes by name. The inner one of
-# the neighbours does the cheap filters first, so that text is compared for few rows. With a cutoff, a way that is gone
-# from OSM is a neighbour only if it is one of the given pistes.
-PARTS_SQL = f"""
-    WITH RECURSIVE link(a, b) AS (
-        SELECT id, id FROM osm_piste WHERE id = ANY(%(ids)s)
-      UNION
-        SELECT part.id, near.id
-        FROM link
-        CROSS JOIN LATERAL (
-            SELECT id, geom, {area_map.piste_keys_sql("osm_piste")} FROM osm_piste
-            WHERE id = link.b AND piste_type IN ('downhill', 'connection') OFFSET 0
-        ) part
-        CROSS JOIN LATERAL (
-            SELECT other.id FROM (
-                SELECT id, geom, {area_map.piste_keys_sql("candidate")} FROM osm_piste candidate
-                WHERE candidate.geom && ST_Expand(
-                        part.geom,
-                        %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(part.geom)))), 0.1)),
-                        %(metres)s / 100000.0
-                    )
-                    AND candidate.piste_type IN ('downhill', 'connection')
-                    AND {area_map.grade_sql("candidate")} = part.grade
-                    AND ((candidate.verified_on < %(cutoff)s::timestamptz) IS NOT TRUE OR candidate.id = ANY(%(ids)s))
-                OFFSET 0
-            ) other
-            WHERE (
-                    COALESCE(other.name_key, other.ref_key) = COALESCE(part.name_key, part.ref_key)
-                    OR (other.ref_key = part.ref_key AND (other.name_key IS NULL) <> (part.name_key IS NULL))
-                )
-                AND ST_DWithin(
-                    part.geom::geography,
-                    other.geom::geography,
-                    CASE WHEN COALESCE(other.name_key, other.ref_key) = COALESCE(part.name_key, part.ref_key)
-                        THEN %(metres)s ELSE %(ref_metres)s END
-                )
-            OFFSET 0
-        ) near
-    )
-    SELECT a, b FROM link
-"""
 
 
 def cutoff_of(scope):
@@ -89,24 +47,6 @@ def _counted(ride):
         and ride["piste__piste_difficulty"] != "freeride"
         and ride["piste__piste_grooming"] != "backcountry"
     )
-
-
-def _whole_pistes(piste_ids, cutoff=None):
-    """{part id: piste key} for the given pistes and all other OSM parts of them, in one query.
-
-    Parts are chained: one within reach of two others joins them into one piste. The key is the lowest part id.
-    With ``cutoff``, a gone way is a part only if it is one of ``piste_ids``, so give it those the user has ridden.
-    """
-    if not piste_ids:
-        return {}
-    params = {"ids": list(piste_ids), "metres": area_map.SAME_PISTE_M, "ref_metres": area_map.SAME_REF_M}
-    params["cutoff"] = cutoff
-    with transaction.atomic(), connection.cursor() as cursor:
-        # The estimated cost grows with the table, so Postgres would compile the query, which takes longer than it
-        cursor.execute("SET LOCAL jit = off")
-        cursor.execute(PARTS_SQL, params)
-        links = cursor.fetchall()
-    return area_map.join_parts(links)
 
 
 def _text(value):
@@ -138,24 +78,35 @@ def piste_progress(rides, pistes=None, cutoff=None):
     ``pistes`` ({way id: piste key}, with all parts), they are those of the ridden ways. With ``cutoff``, a way that
     is gone from OSM counts only if one of the rides was on it.
     """
+    return piste_lengths(rides, pistes, cutoff)[0]
+
+
+def piste_lengths(rides, pistes=None, cutoff=None):
+    """``piste_progress``, and {piste key: (metres ridden, metres left)} of the counted ways of every whole piste.
+
+    Also of the pistes without a ride. Each way is in one of the two once, however often it was ridden.
+    """
     rides = rides.filter(_counted_q("piste__"))
     if pistes is not None:
         rides = rides.filter(piste__in=list(pistes))
     # The first ride on each way, by start of the day, never by import order
     order = ("lap__activity__start_time", "lap__activity_id", "timestamp", "id")
-    fields = ("piste", "piste__length", *order, "piste__name", "piste__ref")
+    fields = ("piste", "piste__length", *order)
     first = list(rides.order_by("piste", *order).distinct("piste").values_list(*fields))
     if pistes is None:
-        pistes = _whole_pistes([row[0] for row in first if _text(row[-2]) or _text(row[-1])], cutoff)
+        pistes = _whole_pistes([row[0] for row in first], cutoff)
         for row in first:
-            pistes.setdefault(row[0], row[0])  # an unnamed piste is its own
+            pistes.setdefault(row[0], row[0])  # not of a type that has parts
     length, ways = defaultdict(float), defaultdict(set)
+    rode, left = {row[0] for row in first}, defaultdict(float)
     parts = Piste.objects.filter(_counted_q(), pk__in=list(pistes))
     if cutoff:
         parts = parts.exclude(Q(verified_on__lt=cutoff) & ~Q(pk__in=[row[0] for row in first]))
     for way, metres in parts.values_list("pk", "length"):
         length[pistes[way]] += metres
         ways[pistes[way]].add(way)
+        if way not in rode:
+            left[pistes[way]] += metres
     done, started, passed = defaultdict(float), {}, {}
     for way, metres, _, activity, _, ride, *_ in sorted(first, key=lambda row: row[2:6]):
         key = pistes[way]
@@ -163,10 +114,11 @@ def piste_progress(rides, pistes=None, cutoff=None):
         done[key] += metres
         if key not in passed and done[key] > length[key] / 2:
             passed[key] = (activity, ride)
-    return {
+    progress = {
         key: PisteProgress(done[key] / length[key], activity, *passed.get(key, (None, None)), frozenset(ways[key]))
         for key, activity in started.items()
     }
+    return progress, {key: (done.get(key, 0.0), left.get(key, 0.0)) for key in ways}
 
 
 def _first_piste_rides(rides, pistes, bounds=None, cutoff=None):
@@ -176,14 +128,8 @@ def _first_piste_rides(rides, pistes, bounds=None, cutoff=None):
     return {progress.ride for progress in piste_progress(rides, pistes, cutoff).values()} - {None}
 
 
-def _label_keys(ride, fields=("piste__name", "piste__ref")):
-    """The texts by which a way can be a part of another's piste, about as ``area_map.piste_keys_sql`` compares them."""
-    keys = {(_text(ride[field]) or "").replace(" ", "").lower() for field in fields}
-    return keys - {""}
-
-
 def _day_piste_rides(mine, activity_ids, cutoff):
-    """(the piste rides of the activities, the ids of the named ways to find their whole pistes from).
+    """(the piste rides of the activities, the ids of the ways to find their whole pistes from).
 
     ``mine`` are the piste rides of the activities' user.
     """
@@ -199,42 +145,94 @@ def _day_piste_rides(mine, activity_ids, cutoff):
             "piste__piste_type", "piste__piste_grooming", "piste__length", "piste__verified_on",
         )  # fmt: skip
     )
-    if not cutoff:
-        return rows, {ride["piste_id"] for ride in rows if _label_keys(ride)}
     ids = set(activity_ids)
     found = [ride for ride in rows if ride["lap__activity_id"] in ids]
-    keys = set().union(*(_label_keys(ride) for ride in found))
-    named = {ride["piste_id"] for ride in found if _label_keys(ride)}
-    # Only those that can be a part of one of these pistes, so that the search stays small
-    named |= {
-        ride["piste_id"]
-        for ride in rows
-        if ride["piste__verified_on"] and ride["piste__verified_on"] < cutoff and _label_keys(ride) & keys
-    }
-    return found, named
+    return found, {ride["piste_id"] for ride in rows}
 
 
-def _piste_items(rides, pistes, ever, season):
-    """One item per whole piste of a lap."""
+def _label(name, ref):
+    """(name, ref), each None if empty or only spaces."""
+    return _text(name), _text(ref)
+
+
+def _borrowed_labels(rides, pistes):
+    """{piste key: (name, ref)} for the pistes of which a lap has no ridden way with a label, but another way has one.
+
+    That of the longest such way, of two as long that of the lowest id. One query at most.
+    """
+    labelled = {(ride["lap_id"], pistes[ride["piste_id"]]): False for ride in rides}
+    unlabelled = set()
+    for ride in rides:
+        if any(_label(ride["piste__name"], ride["piste__ref"])):
+            labelled[ride["lap_id"], pistes[ride["piste_id"]]] = True
+        else:
+            unlabelled.add(ride["piste_id"])
+    wanted = {key for (_, key), found in labelled.items() if not found}
+    # Without another way than the ridden ones without a label there is nothing to look up
+    others = [way for way, key in pistes.items() if key in wanted and way not in unlabelled]
+    found = {}
+    if others:
+        rows = Piste.objects.filter(pk__in=others).order_by("-length", "pk").values_list("pk", "name", "ref")
+        for way, name, ref in rows:
+            if any(_label(name, ref)):
+                found.setdefault(pistes[way], _label(name, ref))
+    return found
+
+
+def _is_short(labelled, rides, changed):
+    """Whether what a lap rode of one piste is only a short piece of it. Never one with a ride changed by hand."""
+    lengths = {ride["piste_id"]: ride["piste__length"] for ride in rides}
+    if None in lengths.values() or any(ride["id"] in changed for ride in rides):
+        return False
+    total = sum(lengths.values())
+    if not labelled and total < SHORT_UNLABELLED_M:
+        return True
+    return total < SHORT_CONNECTION_M and all(ride["piste__piste_type"] == "connection" for ride in rides)
+
+
+def _list_pistes(items):
+    """Sets ``listed`` on the (item, is short) of one lap: a short one is left out beside one that is not."""
+    all_short = all(short for _, short in items)
+    for item, short in items:
+        item["listed"] = all_short or not short
+    return [item for item, _ in items]
+
+
+def _piste_items(rides, pistes, borrowed, ever, season, changed):
+    """One item per whole piste of a lap. ``borrowed`` are the labels of ``_borrowed_labels``."""
+    items = []
     groups = defaultdict(list)
     for ride in rides:
-        if _text(ride["piste__name"]) or _text(ride["piste__ref"]) or _counted(ride):
-            groups[pistes[ride["piste_id"]]].append(ride)
-    for parts in groups.values():
-        name = next(filter(None, (_text(ride["piste__name"]) for ride in parts)), None)
-        ref = next(filter(None, (_text(ride["piste__ref"]) for ride in parts)), None)
-        # Without either there is nothing to tell about it: it is never new, though it counts in the totals
+        groups[pistes[ride["piste_id"]]].append(ride)
+    for key, parts in groups.items():
+        # A piste can have two names: that of the longest part ridden in the run, of two as long that of the lowest way
+        longest = sorted(parts, key=lambda ride: (-(ride["piste__length"] or 0), ride["piste_id"]))
+        name = next(filter(None, (_text(ride["piste__name"]) for ride in longest)), None)
+        ref = next(filter(None, (_text(ride["piste__ref"]) for ride in longest)), None)
+        if not (name or ref):
+            name, ref = borrowed.get(key, (None, None))
+        # Without either there is nothing to tell about it: it is never new, though it counts in the totals, and only
+        # its counted ways are shown
         labelled = bool(name or ref)
-        yield {
+        short = _is_short(labelled, parts, changed)  # by all the ways ridden, also those that are not shown
+        if not labelled:
+            parts = [ride for ride in parts if _counted(ride)]
+            if not parts:
+                continue
+        item = {
             "piste_ids": sorted({ride["piste_id"] for ride in parts}),
             "ride_ids": [ride["id"] for ride in parts],
             "name": name,
             "ref": ref,
-            "difficulty": parts[0]["piste__piste_difficulty"] or None,
+            "difficulty": area_map.shown_grade(
+                [(ride["piste__length"], ride["piste__piste_difficulty"]) for ride in parts]
+            ),
             # The ride with which the whole piste was ridden is one of this item's
             "is_new_ever": labelled and any(ride["id"] in ever for ride in parts),
             "is_new_season": labelled and any(ride["id"] in season for ride in parts),
         }
+        items.append((item, short))
+    return _list_pistes(items)
 
 
 def day_rides(scope, user, activity_ids, bounds=None):
@@ -253,11 +251,11 @@ def day_rides(scope, user, activity_ids, bounds=None):
         )  # fmt: skip
     )
     cutoff = cutoff_of(scope)
-    piste_rides, named = _day_piste_rides(scope.mine(PisteRide), activity_ids, cutoff)
+    piste_rides, ways = _day_piste_rides(scope.mine(PisteRide), activity_ids, cutoff)
     lift_ids = {ride["aerialway_id"] for ride in lift_rides}
-    pistes = _whole_pistes(named, cutoff)
+    pistes = _whole_pistes(ways, cutoff)
     for ride in piste_rides:
-        pistes.setdefault(ride["piste_id"], ride["piste_id"])  # an unnamed piste is its own
+        pistes.setdefault(ride["piste_id"], ride["piste_id"])  # not of a type that has parts
     lifts_ever = _first_rides(scope.mine(LiftRide), "aerialway", lift_ids)
     pistes_ever = _first_piste_rides(scope.mine(PisteRide), pistes, cutoff=cutoff)
     lifts_season = _first_rides(scope.mine(LiftRide), "aerialway", lift_ids, bounds) if bounds else set()
@@ -280,11 +278,20 @@ def day_rides(scope, user, activity_ids, bounds=None):
                 "is_new_season": counts and ride["id"] in lifts_season,
             }
         )
+    borrowed = _borrowed_labels(piste_rides, pistes)
+    changed = set(
+        RideCorrection.objects.filter(
+            activity__in=activity_ids,
+            activity__user=user,
+            kind__in=(RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT),
+        ).values_list("ride_id", flat=True)
+    )
     by_lap = defaultdict(list)
     for ride in piste_rides:
         by_lap[ride["lap__activity_id"], ride["lap_id"]].append(ride)
     for (activity_id, lap_id), rides in by_lap.items():
-        days[activity_id][lap_id]["pistes"] = list(_piste_items(rides, pistes, pistes_ever, pistes_season))
+        items = _piste_items(rides, pistes, borrowed, pistes_ever, pistes_season, changed)
+        days[activity_id][lap_id]["pistes"] = items
     return days
 
 

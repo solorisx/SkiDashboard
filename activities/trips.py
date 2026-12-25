@@ -58,9 +58,40 @@ def recluster_user_trips(user_id: int) -> None:
         user = get_user_model().objects.filter(pk=user_id).first()
         if user is None:
             return
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [USER_TRIPS_LOCK_NAMESPACE, user_id])
+        _lock_trips(user_id)
         cluster_activities_into_trips(user)
+
+
+def _lock_trips(user_id):
+    """Held until the transaction ends: whoever writes the user's trips takes it before reading them."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [USER_TRIPS_LOCK_NAMESPACE, user_id])
+
+
+def rename_trip(user, trip_id, name):
+    """The user's own ``name`` for their trip, or with None the automatic one again. False if they have no such trip.
+
+    Under the clustering's lock, and the trip is read only then: a clustering writes back whole rows as it read them.
+    """
+    from .models import Activity, Trip
+
+    with transaction.atomic():
+        _lock_trips(user.pk)
+        trip = Trip.objects.filter(pk=trip_id, user=user).first()
+        if trip is None:
+            return False
+        trip.name_modified = name is not None
+        if name is None and not trip.auto_name:  # a trip from before the automatic name was stored
+            activities = (
+                Activity.objects.filter(user=user, trip=trip)
+                .select_related("ski_area", "user__userprofile")
+                .only("start_time", "timezone", "user", "ski_area__name", "user__userprofile__timezone")
+                .order_by("timestamp")
+            )
+            name = generate_trip_name(sorted(activities, key=local_date))
+        trip.name = trip.auto_name if name is None else name
+        trip.save(update_fields=["name", "name_modified", "modified_on"])
+    return True
 
 
 def cluster_activities_into_trips(user):

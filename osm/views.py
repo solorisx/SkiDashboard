@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.serializers import serialize
 from django.db import connection, transaction
 from django.db.models import Count, Max, Q
@@ -168,16 +169,23 @@ def assign_skiarea_network(request):
         if form.is_valid():
             skiarea = form.cleaned_data["skiarea"]
             skiarea_network = form.cleaned_data["skiarea_network"]
-            _, created = SkiAreaNetworkMember.objects.get_or_create(
-                ski_area_network=skiarea_network,
-                member=skiarea,
-                valid_from=form.cleaned_data["valid_from"],
-                valid_to=form.cleaned_data["valid_until"],
-            )
-            if created:
-                messages.success(request, f"Successfully assigned ski area {skiarea} to network {skiarea_network}")
-            else:
+            period = {
+                "ski_area_network": skiarea_network,
+                "member": skiarea,
+                "valid_from": form.cleaned_data["valid_from"],
+                "valid_to": form.cleaned_data["valid_until"],
+            }
+            if SkiAreaNetworkMember.objects.filter(**period).exists():
                 messages.warning(request, f"Ski area {skiarea} already assigned to network {skiarea_network}")
+                return redirect("sync_osm")
+            member = SkiAreaNetworkMember(**period)
+            try:
+                member.full_clean()
+            except ValidationError as error:
+                messages.error(request, f"Error assigning ski area to network: {' '.join(error.messages)}")
+            else:
+                member.save()
+                messages.success(request, f"Successfully assigned ski area {skiarea} to network {skiarea_network}")
             return redirect("sync_osm")
         else:
             messages.error(request, f"Error assigning ski area to network: {form.errors}")

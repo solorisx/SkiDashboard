@@ -1,4 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
+import { mapShares, PINK_TILE } from "../scripts/e2e-fixture";
 import { expect, test } from "./helpers";
 import type { Page } from "@playwright/test";
 
@@ -72,6 +73,37 @@ test("after one visit the app starts without a signal, and the worker stores onl
   await expect(page).toHaveURL(/\/app\/$/);
   await page.reload();
   await expect(page.getByRole("navigation")).toBeVisible();
+});
+
+// Under the enforced policy, with the map's worker started from a `blob:` address
+test("the map draws tiles and lines under the policy, with and without a signal", async ({ page, context }) => {
+  await context.route("http://tiles.invalid/**", (route) => route.fulfill({ contentType: "image/png", body: PINK_TILE }));
+  const workers: string[] = [];
+  page.on("worker", (worker) => workers.push(worker.url()));
+  const drawn = async () => {
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await expect.poll(async () => (await mapShares(page)).tiles).toBeGreaterThan(0.5);
+    await expect.poll(async () => (await mapShares(page)).other).toBeGreaterThan(0.003);
+  };
+  const policy = async () => (await page.reload())!.headers()["content-security-policy"];
+
+  await page.goto("/app/");
+  await controlled(page);
+  await page.getByRole("link", { name: DAY }).click();
+  await drawn();
+  expect(workers.at(-1)).toMatch(/^blob:/);
+  const online = await policy();
+  expect(online).toContain("connect-src 'self' http://tiles.invalid");
+  await drawn();
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+  await drawn();
+
+  await context.setOffline(true);
+  // The worker's built-in page
+  expect(await policy()).toBe(online);
+  await drawn();
+  expect(workers.at(-1)).toMatch(/^blob:/);
 });
 
 // The sign-in page asks other hosts for files: still refused here, but not a failure of this test
@@ -278,10 +310,10 @@ ownSession("signing out on a page of the current app does the same", async ({ pa
 ownSession("a session that has ended: nothing is left once somebody has signed in", async ({ page, context, owner }) => {
   await store(page, owner);
   await context.clearCookies({ name: "sessionid" });
-  await page.goto("/trips/");
+  await page.goto("/accounts/email/");
   await expect(page).toHaveURL(/\/accounts\/login\//);
   await signInOn(page);
-  await expect(page).toHaveURL(/\/trips\/$/);
+  await expect(page).toHaveURL(/\/accounts\/email\/$/);
   await expect.poll(async () => (await kept(page)).filter((name) => name !== "timezoneSent")).toEqual([]);
 });
 
@@ -300,7 +332,7 @@ ownSession("that the hint about installing is over outlasts an ended session", a
 
 ownSession("a page of another user, or a start of theirs, deletes what is there; one's own don't", async ({ page, owner }) => {
   await store(page, owner);
-  for (const path of ["/coverage/", "/nothing-here/", "/trips/", "/app/"]) {
+  for (const path of ["/coverage/", "/nothing-here/", "/accounts/email/", "/app/"]) {
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
     // The client itself drops the answers of the two older builds
@@ -399,8 +431,8 @@ ownSession("signed out without a signal, a page of the server opened next: the s
     return answers ? route.continue() : route.abort();
   });
   await context.setOffline(false);
-  for (const path of ["/accounts/login/", "/nothing-here/", "/activities/map/1/", "/trips/"]) {
-    answers = path === "/trips/";
+  for (const path of ["/accounts/login/", "/nothing-here/", "/activities/map/1/", "/accounts/email/"]) {
+    answers = path === "/accounts/email/";
     const posted = page.waitForRequest((request) => request.method() === "POST");
     await page.goto(path, { waitUntil: "commit" });
     await posted;
@@ -414,7 +446,7 @@ ownSession("signed out without a signal, a page of the server opened next: the s
 });
 
 ownSession("signed in again since: the newer session stays, and the mark goes", async ({ page, context }) => {
-  for (const path of ["/trips/", "/app/"]) {
+  for (const path of ["/accounts/email/", "/app/"]) {
     await page.evaluate((mark) => localStorage.setItem(mark, "of-the-session-before"), MARK);
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
@@ -448,7 +480,7 @@ ownSession("signed out without a signal, then refused with the same cookie, an e
   const answered = () => page.waitForResponse("**/accounts/logout/");
   await Promise.all([answered(), context.setOffline(false)]);
   for (status of [403, 500, 0]) {
-    for (const path of ["/app/", "/trips/"]) {
+    for (const path of ["/app/", "/accounts/email/"]) {
       await page.goto(path, { waitUntil: "commit" });
       await expect(again).toBeVisible({ timeout: 13_000 });
       await expect(page.getByText(PERSONAL)).toHaveCount(0);
@@ -460,7 +492,7 @@ ownSession("signed out without a signal, then refused with the same cookie, an e
   }
   expect(await signedInStill(page)).toBe(true);
   await context.unroute("**/accounts/logout/");
-  await page.goto("/trips/");
+  await page.goto("/accounts/email/");
   await expect(page).toHaveURL(/:8001\/$/);
   expect(await signedInStill(page)).toBe(false);
 });
@@ -622,7 +654,7 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   const day = new URL(page.url()).pathname;
   const headline = await page.locator("main h1").innerText();
   await page.goto("/app/areas");
-  const area = page.locator('main a[href^="/app/areas/"]').first();
+  const area = page.locator('main li a[href^="/app/areas/"]').first();
   const areaName = await area.textContent();
   await area.click();
   await expect(page).toHaveURL(/\/app\/areas\/\d+/);
@@ -641,7 +673,7 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   await expect(page.locator("main h1")).toHaveText(areaTitle);
   await expect(offlineLine(page)).toHaveText(/data from/);
   await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
-  await expect(page.locator('main a[href^="/app/areas/"]').first()).toHaveText(areaName!);
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toHaveText(areaName!);
   await page.goto("/app/days/999999");
   await expect(page.getByText("You're offline, and this page isn't stored on this device yet.")).toBeVisible();
 
@@ -652,6 +684,55 @@ ownSession("what was opened opens again without a signal, says how old it is, an
   await fresh;
   await expect(offlineLine(page)).toHaveCount(0);
   await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+});
+
+ownSession("the trips and a trip that were opened open again without a signal", async ({ page, context, owner }) => {
+  await page.goto("/app/trips?days=all");
+  await page.locator("main li a").first().click();
+  await expect(page).toHaveURL(/\/app\/trips\/\d+$/);
+  const trip = new URL(page.url()).pathname;
+  await expect(page.getByRole("button", { name: "Rename the trip" })).toBeVisible();
+  const title = await page.locator("main h1").innerText();
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/trips");
+  await expect.poll(() => answers(page, owner)).toContain(`/api/v1${trip.slice(4)}`);
+
+  await context.setOffline(true);
+  await page.goto("/app/trips?days=all");
+  await expect(page.locator("main li a").first()).toBeVisible();
+  await expect(offlineLine(page)).toHaveText(/data from/);
+  await page.goto(trip);
+  await expect(page.locator("main h1")).toHaveText(title);
+  await expect(offlineLine(page)).toHaveText(/data from/);
+});
+
+// Writes to the seeded account and puts the name back: once, not in both sizes at a time
+ownSession("after a rename Days, Areas and the trips still open without a signal", async ({ page, context, owner }, info) => {
+  ownSession.skip(info.project.name !== "phone", "writes");
+  await page.goto("/app/areas");
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/areas");
+  await page.goto("/app/trips?days=all");
+  await page.locator("main li a").first().click();
+  await page.getByRole("button", { name: "Rename the trip" }).click();
+  await page.getByLabel("Name of the trip").fill("A made-up name");
+  // The list is read again though it is not on the screen
+  const list = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/trips");
+  await page.getByRole("button", { name: "Save" }).click();
+  await list;
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/trips");
+
+  await context.setOffline(true);
+  await page.goto("/app/");
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  await page.goto("/app/areas");
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible();
+  await page.goto("/app/trips?days=all");
+  await expect(page.getByRole("main")).toContainText("A made-up name");
+
+  await context.setOffline(false);
+  await page.locator("main li a", { hasText: "A made-up name" }).click();
+  await page.getByRole("button", { name: "Rename the trip" }).click();
+  await page.getByRole("button", { name: "Use the automatic name" }).click();
+  await expect(page.locator("main h1")).not.toHaveText("A made-up name");
 });
 
 ownSession("an answer that arrives after the sign-out, or is about somebody else, isn't kept or shown", async ({ page, context, owner }) => {
@@ -722,7 +803,7 @@ ownSession("a silent server: the stored days after 5 seconds, the next page at o
   await expect(page.getByRole("link", { name: DAY })).toBeVisible({ timeout: 4000 });
   await expect(offlineLine(page)).toHaveText(/^Can't reach Slopelog · data from \d\d:\d\d$/);
   await page.getByRole("navigation").getByRole("link", { name: "Areas" }).click();
-  await expect(page.locator('main a[href^="/app/areas/"]').first()).toBeVisible({ timeout: 1500 });
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible({ timeout: 1500 });
 });
 
 ownSession("the offline line: accessible, on every width and with large text", async ({ page, context, owner }) => {
@@ -810,7 +891,7 @@ ownSession("after one start the last days are there without a signal with their 
   await expect(page.locator("[data-ready]")).toBeVisible();
   expect(Date.now() - from).toBeLessThan(2000);
   await expect(page.getByRole("heading", { name: /lifts ridden$/ })).toBeVisible();
-  await page.getByRole("button", { name: "This season" }).click();
+  await page.getByRole("combobox", { name: "Period" }).selectOption("this");
   await expect(page.getByRole("heading", { name: /ridden this season$/ }).first()).toBeVisible();
   // Some line near the middle
   const map = (await page.locator("[data-ready]").boundingBox())!;

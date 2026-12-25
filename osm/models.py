@@ -1,4 +1,8 @@
 from celery.exceptions import SoftTimeLimitExceeded
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import BigIntegerRangeField, DateRangeField, RangeOperators
+from django.core.exceptions import ValidationError
+from django.db.models import Func, Value
 from django.utils import timezone
 from django.contrib.gis.geos import LineString, Polygon
 from django.contrib.gis.db import models
@@ -426,6 +430,24 @@ class AbstractSkiArea(models.Model):
         return f"https://www.openstreetmap.org/relation/{self.osm_id}"
 
 
+class Region(models.Model):
+    """A country (code "CH") or a region of one ("CH-VS"), from ``osm/boundaries`` (ADR-0015).
+
+    The outlines are large: queries that don't need ``geom`` must leave it out.
+    """
+
+    code = models.CharField(max_length=10, unique=True)  # ISO 3166; "XK" for Kosovo
+    country = models.CharField(max_length=2)
+    name = models.CharField(max_length=255)  # in the local language
+    name_en = models.CharField(max_length=255)
+    name_de = models.CharField(max_length=255)
+    name_fr = models.CharField(max_length=255)
+    geom = models.MultiPolygonField(srid=4326)
+
+    def __str__(self):
+        return f"{self.code} {self.name}"
+
+
 # SkiArea Model
 class SkiArea(AbstractSkiArea):
     osm_id = models.BigIntegerField(unique=True)  # osm_id of relation or of boundary way of area
@@ -439,6 +461,13 @@ class SkiArea(AbstractSkiArea):
     daypass_price = MoneyField(max_digits=6, decimal_places=2, blank=True, null=True, default_currency="CHF")
     seasonpass_price = MoneyField(max_digits=6, decimal_places=2, blank=True, null=True, default_currency="CHF")
     country = CountryField(null=True)
+    # The next four: ADR-0015. db_default, as the previous release inserts areas without them
+    region = models.ForeignKey(Region, on_delete=models.SET_NULL, null=True, blank=True, related_name="ski_areas")
+    place_fixed = models.BooleanField(
+        default=False, db_default=False, help_text="Set by staff: the import leaves country and region alone."
+    )
+    lift_count = models.PositiveIntegerField(default=0, db_default=0)
+    counted_since = models.DateField(null=True, blank=True)  # empty: doesn't count for badges in its region
     created_on = models.DateTimeField(auto_now_add=True)
     modified_on = models.DateTimeField(auto_now=True)
     verified_on = models.DateTimeField(null=True, blank=True)
@@ -481,7 +510,7 @@ class SkiAreaBoundary(AbstractSkiArea):
 
 class SkiAreaNetwork(models.Model):
     name = models.CharField(max_length=255, unique=True)
-    season_pass_price = MoneyField(max_digits=10, decimal_places=2, default_currency="CHF", null=True)
+    season_pass_price = MoneyField(max_digits=10, decimal_places=2, default_currency="CHF", null=True, blank=True)
     created_on = models.DateTimeField(auto_now_add=True)
     modified_on = models.DateTimeField(auto_now=True)
 
@@ -514,11 +543,19 @@ class SkiAreaNetwork(models.Model):
         return ", ".join(unique_names)
 
 
+OVERLAPPING_PERIODS = "Two periods of this ski area in the network overlap. The first and the last day both count."
+
+
+def _one(field):
+    """The id as a range of that one id: ``&&`` then means equal."""
+    return Func(field, field, Value("[]"), function="int8range", output_field=BigIntegerRangeField())
+
+
 class SkiAreaNetworkMember(models.Model):
     ski_area_network = models.ForeignKey(SkiAreaNetwork, on_delete=models.CASCADE, related_name="members")
     member = models.ForeignKey(SkiArea, on_delete=models.CASCADE)
-    valid_from = models.DateField(null=True)
-    valid_to = models.DateField(null=True)
+    valid_from = models.DateField(null=True, blank=True)
+    valid_to = models.DateField(null=True, blank=True)
     max_days = models.PositiveIntegerField(default=365)
     valid_during = models.CharField(max_length=10, choices=ValidDuring.choices, default=ValidDuring.all)
     created_on = models.DateTimeField(auto_now_add=True)
@@ -528,4 +565,35 @@ class SkiAreaNetworkMember(models.Model):
         return f"{self.ski_area_network.name} - {self.member.name} ({self.valid_from} - {self.valid_to})"
 
     class Meta:
-        unique_together = ("ski_area_network", "member")
+        # Several periods per area, none overlapping: both dates included, an empty one open. Checked at commit,
+        # so one save can end a period and add the next. Network and area are ranges of one, so that the
+        # constraint needs no database extension. A row that ends before it starts holds no day.
+        constraints = [
+            ExclusionConstraint(
+                name="osm_network_member_periods",
+                expressions=[
+                    (_one("ski_area_network"), RangeOperators.OVERLAPS),
+                    (_one("member"), RangeOperators.OVERLAPS),
+                    (
+                        Func(
+                            "valid_from", "valid_to", Value("[]"), function="daterange", output_field=DateRangeField()
+                        ),
+                        RangeOperators.OVERLAPS,
+                    ),
+                ],
+                condition=models.Q(valid_from__isnull=True)
+                | models.Q(valid_to__isnull=True)
+                | models.Q(valid_from__lte=models.F("valid_to")),
+                deferrable=models.Deferrable.DEFERRED,
+                violation_error_message=OVERLAPPING_PERIODS,
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        # A stored row that ends before it starts is left as it is: it must not block saving the rest of its network
+        backwards = self.valid_from and self.valid_to and self.valid_to < self.valid_from
+        if backwards and not (
+            SkiAreaNetworkMember.objects.filter(pk=self.pk, valid_from=self.valid_from, valid_to=self.valid_to).exists()
+        ):
+            raise ValidationError({"valid_to": "The last day must not be before the first day."})

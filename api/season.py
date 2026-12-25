@@ -14,6 +14,7 @@ from activities.utils.seasons import (
     until_day,
     user_today,
 )
+from core.premium import filter_seasons_for_user
 
 from .base import ScopedRouter
 from .days import NewCounts
@@ -43,6 +44,10 @@ class SeasonLines(Schema):
     before: list[LineDay]
     end: int
     before_until: int
+
+
+class SeasonsOut(Schema):
+    seasons: list[str]
 
 
 class SeasonOut(Schema):
@@ -112,3 +117,24 @@ def get_season(request):
             "before_until": (until - previous_first_day).days,
         },
     }
+
+
+@router.get("/seasons", response=SeasonsOut)
+def get_season_labels(request):
+    """The seasons with at least one ski day, newest first; in a limited plan only the current one.
+
+    A day counts in the season whose bounds contain its start, as the season filter of the other addresses does.
+    """
+    activities = (
+        request.scope.mine(Activity)
+        .select_related("user__userprofile")
+        .only(
+            "start_time",
+            "user",
+            "user__userprofile__season_start_month",
+            "user__userprofile__season_start_day",
+            "user__userprofile__timezone",
+        )
+    )
+    labels = sorted({days.season_of(activity)[0] for activity in activities}, reverse=True)
+    return {"seasons": filter_seasons_for_user(labels, request.user)}

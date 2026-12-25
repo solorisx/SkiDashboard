@@ -9,7 +9,7 @@ export { expect };
 const TILE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP49P4lAAWhAstl7N0JAAAAAElFTkSuQmCC", "base64");
 
 export type Theme = "light" | "dark";
-type Fixtures = { theme: Theme; checkScreen: (name: string) => Promise<void>; guard: void };
+type Fixtures = { theme: Theme; checkScreen: (name: string) => Promise<void>; guard: void; policy: void };
 
 export const test = base.extend<Fixtures>({
   storageState: STATE,
@@ -47,6 +47,18 @@ export const test = base.extend<Fixtures>({
     },
     { auto: true },
   ],
+  // The server enforces its policy here (e2e-server.sh). Apart from `guard`, which some tests replace
+  policy: [
+    async ({ context }, provide) => {
+      const refused: string[] = [];
+      context.on("console", (message) => {
+        if (/Content Security Policy/i.test(message.text())) refused.push(message.text());
+      });
+      await provide();
+      expect(refused, "refused by the Content-Security-Policy").toEqual([]);
+    },
+    { auto: true },
+  ],
   checkScreen: async ({ page, theme }, provide, info) => {
     await provide(async (name) => {
       await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark)/);
@@ -60,6 +72,33 @@ export const test = base.extend<Fixtures>({
     });
   },
 });
+
+/** A tile that nothing else on the map looks like. */
+export const PINK_TILE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z/AfAAQAAf8iCjrwAAAAAElFTkSuQmCC", "base64");
+
+/**
+ * The shares of the map that show `PINK_TILE` and something else: the canvas alone, without signs, buttons and the strip
+ * the sheet lies over. A refused worker leaves tiles without lines, a refused tile host lines without tiles.
+ */
+export async function mapShares(page: Page) {
+  const picture = await page.locator("[data-ready] canvas").screenshot({
+    style: ".maplibregl-marker, .maplibregl-control-container { visibility: hidden !important }",
+  });
+  return page.evaluate(async (png) => {
+    const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(4, 4, image.width - 8, image.height - 32);
+    let tiles = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const [red = 0, green = 0, blue = 0] = data.subarray(i, i + 3);
+      if (red - green > 40 && blue - green > 40) tiles++;
+    }
+    const share = tiles / (data.length / 4);
+    return { tiles: share, other: 1 - share };
+  }, picture.toString("base64"));
+}
 
 async function checkAccessibility(page: Page) {
   const { violations } = await new AxeBuilder({ page })
