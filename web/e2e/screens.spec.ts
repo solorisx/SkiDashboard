@@ -643,12 +643,20 @@ const BADGES = [
   ["Fictive Peak: all lifts", "platinum", "You rode every one of the lifts of Fictive Peak!", "lifts", FICTIVE],
   ["Grand Exemple: 75% of the pistes", "gold", "You rode 75% of the pistes of Grand Exemple!", "pistes", LONG_AREA],
   ["Fictive Peak: every black piste", "gold", "You rode every black piste of Fictive Peak!", "black", FICTIVE],
-  ["Fictive Peak: every red piste", "gold", "You rode every red piste of Fictive Peak!", "red", FICTIVE],
   ["Fictive Peak: every blue piste", "silver", "You rode every blue piste of Fictive Peak!", "blue", FICTIVE],
   ["Example Pass: every area half ridden", "legendary", "You rode half of every ski area of Example Pass!", "network_half", null],
   ["First visit: Fictive Peak", "bronze", "You skied there for the first time!", "visit", FICTIVE],
+  ["United Kingdom: half of the areas", "gold", "You visited half of the ski areas of United Kingdom!", "country", null],
   ["Early Bird", "bronze", "", undefined, undefined],
-].map(([name, rarity, description, family, area]) => ({ name, rarity, description, family, area }));
+].map(([name, rarity, description, family, area]) => ({
+  name,
+  rarity,
+  description,
+  family,
+  area,
+  step: family === "lifts" ? 100 : family === "pistes" ? 75 : family === "country" ? 50 : null,
+  place: family === "country" ? { code: "GB", name: "United Kingdom", name_en: "United Kingdom", name_de: "-", name_fr: "-" } : null,
+}));
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, a day's badges`, () => {
@@ -5007,10 +5015,10 @@ test("the season's page is reached from the days, and keeps its season through a
 });
 
 const BADGES_OF = "**/api/v1/badges";
-const hill = (id: number, name: string, country: string | null = "CH", has_page = true) => ({ id, name, country, has_page });
-const PEAK = hill(3, "Fictive Peak");
-const MUSTER = hill(4, "Musterberg", "AT");
-const GRAND = hill(5, "Grand Exemple – Les Quatre Vallons und Panorama 3000", "FR");
+const badgeHill = (id: number, name: string, country: string | null = "CH", has_page = true) => ({ id, name, country, has_page });
+const PEAK = badgeHill(3, "Fictive Peak");
+const MUSTER = badgeHill(4, "Musterberg", "AT");
+const GRAND = badgeHill(5, "Grand Exemple – Les Quatre Vallons und Panorama 3000", "FR");
 const EXAMPLE = { id: 7, name: "Example Pass" };
 const withinReach = (family: string, step: number | null, done: number, needed: number, area: typeof PEAK | null, rarity = "gold") => ({
   family,
@@ -5019,6 +5027,7 @@ const withinReach = (family: string, step: number | null, done: number, needed: 
   name: "",
   area,
   network: area ? null : EXAMPLE,
+  place: null,
   done,
   needed,
   to_go: needed - done,
@@ -5033,15 +5042,27 @@ const held = (family: string, step: number | null, rarity: string, date: string,
   date,
   area,
   network: area ? null : EXAMPLE,
+  place: null,
   new_since,
+});
+const badgePlace = (code: string, name_en: string) => ({ code, name: name_en, name_en, name_de: name_en, name_fr: name_en });
+/** A row of a country or region: no area and no pass */
+const ofPlace = <T,>(row: T, family: string, step: number, code: string, name: string) => ({
+  ...row,
+  family,
+  step,
+  area: null,
+  network: null,
+  place: badgePlace(code, name),
 });
 const badgesPage = {
   next: [
     withinReach("red", null, 23, 24, PEAK),
+    ofPlace(withinReach("", null, 1, 4, null, "silver"), "region", 50, "CH-GR", "Grisons"),
     withinReach("lifts", 100, 7, 9, MUSTER, "platinum"),
     withinReach("pistes", 50, 98, 102, GRAND, "silver"),
     withinReach("network_visited", null, 15, 20, null, "platinum"),
-    ...Array.from({ length: 10 }, (_, i) => withinReach("pistes", 25, 9 - (i % 8), 10, hill(20 + i, `Fictive Area ${i + 1}`), "bronze")),
+    ...Array.from({ length: 10 }, (_, i) => withinReach("pistes", 25, 9 - (i % 8), 10, badgeHill(20 + i, `Fictive Area ${i + 1}`), "bronze")),
   ],
   earned: [
     held("lifts", 100, "platinum", "2025-03-09", PEAK, 2),
@@ -5050,9 +5071,11 @@ const badgesPage = {
     held("visit", null, "bronze", "2019-12-14", PEAK),
     held("lifts", 75, "gold", "2025-01-05", MUSTER),
     held("pistes", 50, "silver", "2025-01-05", MUSTER),
-    held("visit", null, "bronze", "2023-12-28", hill(9, "Bare Hill", null, false)),
+    held("visit", null, "bronze", "2023-12-28", badgeHill(9, "Bare Hill", null, false)),
     held("pistes", 25, "bronze", "2025-02-16", GRAND),
     held("network_half", null, "legendary", "2025-02-16", null),
+    ofPlace(held("", null, "gold", "2025-03-09", null, 2), "country", 50, "GB", "United Kingdom"),
+    ofPlace(held("", null, "bronze", "2025-03-09", null), "region", 25, "DE-NW", "North Rhine-Westphalia"),
   ],
 };
 const mockBadges = (page: Page, json: unknown = badgesPage, status = 200) =>
@@ -5073,7 +5096,7 @@ for (const theme of ["light", "dark"] as const) {
     test("badges", async ({ page, checkScreen }) => {
       await mockBadges(page);
       await page.goto("/app/areas/badges");
-      await expect(page.getByRole("region", { name: /^Earned 9/ })).toBeVisible();
+      await expect(page.getByRole("region", { name: /^Earned 11/ })).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       for (const target of await page.locator("main a, main button").all()) {
         expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -5264,17 +5287,17 @@ test("badges: Show all opens the rest where one is, and Back returns to the open
   await page.goto("/app/areas/badges");
   const near = page.getByRole("region", { name: "Nearly there" });
   await expect(near.getByRole("listitem")).toHaveCount(4);
-  const button = page.getByRole("button", { name: "Show all 14 in progress" });
+  const button = page.getByRole("button", { name: "Show all 15 in progress" });
   await button.scrollIntoViewIfNeeded();
   const scrolled = await page.evaluate(() => window.scrollY);
   await button.click();
-  await expect(near.getByRole("listitem")).toHaveCount(14);
+  await expect(near.getByRole("listitem")).toHaveCount(15);
   const fifth = near.getByRole("listitem").nth(4).getByRole("link");
   await expect(fifth).toBeFocused();
   expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
   await page.goto("/app/areas");
   await page.goBack();
-  await expect(near.getByRole("listitem")).toHaveCount(14);
+  await expect(near.getByRole("listitem")).toHaveCount(15);
 });
 
 test("badges: from the totals of the areas, and from there the page is one item a row", async ({ page }) => {

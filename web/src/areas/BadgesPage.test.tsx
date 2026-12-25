@@ -10,7 +10,7 @@ import { FLAG } from "../lines/Medal";
 import { LIFTS } from "../lines/signs";
 import { t } from "../messages/badges";
 import { BadgesPage } from "./BadgesPage";
-import { badgeArea, earnedBadge, nextBadge } from "./fixtures";
+import { badgeArea, badgePlace, earnedBadge, nextBadge } from "./fixtures";
 
 const error = (status: number, code = "") => Response.json({ error: { code, message: "", fields: [] } }, { status });
 const example = { id: 7, name: "Example Pass" };
@@ -33,6 +33,9 @@ const found = (earned: Badges["earned"] = [], next: Badges["next"] = []) => () =
 /** So many within reach, each of its own area. */
 const near = (count: number) =>
   Array.from({ length: count }, (_, i) => nextBadge("lifts", 7, 9, { area: badgeArea(i + 1, `Area ${i + 1}`) }));
+/** Every link but the one a level up. */
+const linksOfList = () =>
+  screen.queryAllByRole("link").filter((link) => link.getAttribute("href") !== "/areas").map((link) => link.textContent);
 const section = async (name: RegExp) => screen.findByRole("region", { name });
 const rows = (region: HTMLElement) => within(region).queryAllByRole("listitem");
 
@@ -175,7 +178,7 @@ test("an area without a page is named and not linked", async () => {
   const earned = await section(/Earned 1/);
   expect(within(earned).getByRole("heading", { level: 3 }).textContent).toBe("Bare HillSwitzerland");
   expect(rows(await section(/Nearly there/))[0]!.textContent).toContain("Bare Hill");
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(linksOfList()).toEqual([]);
 });
 
 test("an area or a network that is gone: the stored name, in a card of its own without a link", async () => {
@@ -186,7 +189,7 @@ test("an area or a network that is gone: the stored name, in a card of its own w
     "Old Hill: all liftsGold · 9 Mar 2025",
     "Stored name of network_halfGold · 9 Mar 2025",
   ]);
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(linksOfList()).toEqual([]);
 });
 
 test("60 badges and a name of 60 characters", async () => {
@@ -196,7 +199,7 @@ test("60 badges and a name of 60 characters", async () => {
 });
 
 test("a family the app doesn't know yet is left out: no row, no card, not counted", async () => {
-  const unknown = { family: "region" as never, area: null };
+  const unknown = { family: "continent" as never, area: null };
   show(found([earnedBadge("lifts"), earnedBadge("visit", unknown)], [nextBadge("lifts", 1, 2, unknown), ...near(4)]));
   expect(rows(await section(/Earned 1/))).toHaveLength(1);
   expect(within(await section(/Earned 1/)).getAllByRole("heading", { level: 3 })).toHaveLength(1);
@@ -206,10 +209,10 @@ test("a family the app doesn't know yet is left out: no row, no card, not counte
 });
 
 test("only unknown families: neither part, and not the words for no ski day", async () => {
-  show(found([earnedBadge("visit", { family: "country" as never })]));
+  show(found([earnedBadge("visit", { family: "continent" as never })]));
   await vi.waitFor(() => expect(document.querySelector("[data-waiting]")).toBeNull());
   expect(screen.queryByRole("region")).toBeNull();
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(linksOfList()).toEqual([]);
 });
 
 test("loading: room for the list, said to a screen reader", async () => {
@@ -289,4 +292,85 @@ test("an area without a name is not called by its number", async () => {
   expect(within(await section(/Earned 1/)).getByRole("heading", { level: 3 }).textContent).toBe("Unnamed areaSwitzerland");
   expect(rows(await section(/Nearly there/))[0]!.textContent).toContain("Unnamed area");
   expect(document.body.textContent).not.toContain("123456");
+});
+
+const grisons = { area: null, place: badgePlace("CH-GR", "Grisons") };
+const britain = { area: null, place: badgePlace("GB", "United Kingdom") };
+const heading = (card: HTMLElement) => within(card).getByRole("heading", { level: 3 }).textContent;
+const credit = () => screen.queryByText(t("badges.credit"), { exact: false });
+
+test("countries and regions: name, what is left, no link; only the region says its country", async () => {
+  show(
+    found([], [
+      nextBadge("region", 1, 4, { ...grisons, step: 50 }),
+      nextBadge("country", 2, 3, { ...britain, step: 25 }),
+      nextBadge("region", 1, 2, { area: null, place: badgePlace("IT-23", "Aosta Valley"), step: 100 }),
+      nextBadge("country", 1, 2, { area: null, place: badgePlace("CZ", "Czechia"), step: 100 }),
+    ]),
+  );
+  const listed = rows(await section(/Nearly there/));
+  expect(listed.map(heard)).toEqual([
+    "Half of the ski areas of GrisonsSwitzerland, Gold, 3 of 4 areas to go",
+    "A quarter of the ski areas of the United Kingdom, Gold, 1 of 3 areas to go",
+    "Every ski area of the Aosta ValleyItaly, Gold, 1 of 2 areas to go",
+    "Every ski area of the Czech Republic, Gold, 1 of 2 areas to go",
+  ]);
+  expect(listed[0]!.textContent).toContain("3 areas to go");
+  expect(listed[1]!.textContent).toContain("1 area to go");
+  expect(linksOfList()).toEqual([t("badges.licence")]);
+});
+
+test("earned: a card per country and region after the areas and passes, with the new areas since, and the counts agree", async () => {
+  show(
+    found([
+      earnedBadge("country", { ...britain, step: 50, new_since: 1 }),
+      earnedBadge("lifts"),
+      earnedBadge("region", { ...grisons, step: 100, new_since: 2 }),
+      earnedBadge("network_half", onPass),
+    ]),
+  );
+  const region = await section(/Earned 4/);
+  expect(rows(region)).toHaveLength(4);
+  expect([...region.querySelectorAll("h3")].map((card) => card.textContent)).toEqual([
+    "Fictive PeakSwitzerland",
+    "Example Pass",
+    "United Kingdom",
+    "GrisonsSwitzerland",
+  ]);
+  const cards = [...region.querySelectorAll("h3")].slice(2).map((h) => h.parentElement!);
+  expect(cards.map(heading)).toEqual(["United Kingdom", "GrisonsSwitzerland"]);
+  expect(cards.map((card) => rows(card)[0]!.textContent)).toEqual([
+    "Half of the ski areas of the United KingdomGold · 9 Mar 20251 new area since",
+    "Every ski area of GrisonsGold · 9 Mar 20252 new areas since",
+  ]);
+  for (const card of cards) expect(within(card).queryByRole("link")).toBeNull();
+});
+
+test("the credit comes with a row of a country or region, with the link to the licence", async () => {
+  show(found([earnedBadge("region", { ...grisons, step: 25 })]));
+  await section(/Earned 1/);
+  expect(credit()).not.toBeNull();
+  expect(screen.getByRole("link", { name: t("badges.licence") }).getAttribute("href")).toBe("https://opendatacommons.org/licenses/odbl/");
+});
+
+test("no credit without such a row; with one further down only once all are shown", async () => {
+  show(found([earnedBadge("lifts")], [...near(4), nextBadge("country", 1, 9, { ...britain, step: 25 })]));
+  await section(/Nearly there/);
+  expect(credit()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("badges.showAll", { count: 5 }) }));
+  await vi.waitFor(() => expect(credit()).not.toBeNull());
+});
+
+test("a place that is no longer listed: the stored name, among those without a card", async () => {
+  show(found([earnedBadge("region", { area: null, step: 50, name: "Old Valley: half of the areas" })]));
+  const region = await section(/Earned 1/);
+  expect(within(region).getByRole("heading", { level: 3 }).textContent).toBe(t("badges.unlisted"));
+  expect(rows(region)[0]!.textContent).toBe("Old Valley: half of the areasGold · 9 Mar 2025");
+  expect(credit()).not.toBeNull();
+});
+
+test("nothing begun and nothing earned: no more than show at once, and nothing called in progress", async () => {
+  show(found([], Array.from({ length: 6 }, (_, i) => nextBadge("lifts", 0, 9, { area: badgeArea(i + 1, `Area ${i + 1}`) }))));
+  expect(rows(await section(/Nearly there/))).toHaveLength(4);
+  expect(screen.queryByRole("button")).toBeNull();
 });

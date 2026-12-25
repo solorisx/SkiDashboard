@@ -19,7 +19,7 @@ from osm.models import SkiArea, SkiAreaNetwork
 from .areas import _pass_areas, _period
 from .base import ScopedRouter
 from .days import BadgeOut
-from .schemas import BadgeFamily, Rarity
+from .schemas import BadgeFamily, NamedPlace, Rarity
 
 router = ScopedRouter()
 
@@ -34,16 +34,6 @@ class BadgeArea(Schema):
 class NamedNetwork(Schema):
     id: int
     name: str
-
-
-class NamedPlace(Schema):
-    """A country or a region of one, from ``Region``."""
-
-    code: str  # ISO 3166: "CH", "CH-VS"; "XK" for Kosovo
-    name: str  # in the local language
-    name_en: str
-    name_de: str
-    name_fr: str
 
 
 class EarnedBadge(Schema):

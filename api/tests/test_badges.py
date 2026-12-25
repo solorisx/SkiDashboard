@@ -433,6 +433,13 @@ class Places(PlaceTestCase, BadgesApiTestCase):
         badges = self.get(url=f"/api/v1/days/{days[2].pk}")["badges"]
         found = {(badge["family"], badge["name"]) for badge in badges if badge["family"] in ("region", "country")}
         self.assertEqual(found, {("region", "Valais: every area"), ("country", "Switzerland: every area")})
+        named = {
+            (badge["family"], badge["step"], badge["place"]["code"], badge["place"]["name_en"], badge["area"])
+            for badge in badges
+            if badge["place"]
+        }
+        self.assertEqual(named, {("region", 100, "CH-VS", "Valais", None), ("country", 100, "CH", "Switzerland", None)})
+        self.assertEqual({(badge["family"], badge["step"]) for badge in badges if not badge["place"]}, {("lifts", 100)})
 
     def test_as_many_queries_for_one_country_as_for_two(self):
         def queries(region):

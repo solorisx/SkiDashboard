@@ -9,10 +9,24 @@ type Badge = Day["badges"][number];
 type Family = NonNullable<Badge["family"]>;
 
 /** Those the app has words for. The server may send a newer family before the app knows it. */
-export const KNOWN = new Set<string>(["visit", "lifts", "pistes", "blue", "red", "black", "network_visited", "network_half"]);
+export const KNOWN = new Set<string>(["visit", "lifts", "pistes", "blue", "red", "black", "network_visited", "network_half", "region", "country"]);
 
-/** Without the area, which stands on its own line. */
-export function badgeName(family: Family, step: number | null) {
+export const isPlaces = ({ family }: { family?: string | null }) => family === "region" || family === "country";
+
+/** Where the map's English name differs from the one in use. */
+const NAMES: Record<string, string> = { CZ: "Czech Republic" };
+/** A country or region in the app's language, today English. */
+export const placeName = ({ code, name_en }: NonNullable<Badge["place"]>) => NAMES[code] ?? name_en;
+/** These read with an article in a sentence: "the Netherlands", "the Aosta Valley". */
+const WITH_ARTICLE = new Set(["AE", "CZ", "GB", "IT-23", "NL", "US"]);
+
+/** Without the area of an area's badge, which stands on its own line; with the country or region, which has none. */
+export function badgeName({ family, step, place }: { family: Family; step?: number | null; place?: Badge["place"] }) {
+  if (family === "region" || family === "country") {
+    const name = placeName(place!);
+    const said = WITH_ARTICLE.has(place!.code) ? t("badges.the", { place: name }) : name;
+    return t(`badges.name.places.${step as 25 | 50 | 100}`, { place: said });
+  }
   return family === "lifts" || family === "pistes"
     ? t(`badges.name.${family}.${step as 25 | 50 | 75 | 100}`)
     : t(`badges.name.${family}`);
@@ -21,16 +35,15 @@ export function badgeName(family: Family, step: number | null) {
 /** The importer names a nameless area after its number: "Unnamed area 123". */
 export const areaName = (name: string) => (/^Unnamed area -?\d+$/.test(name) ? t("badges.unnamed") : name);
 
-/** The end of a stored name of lifts or pistes: "Fictive Peak: 50% of the lifts", "Fictive Peak: all pistes". */
-const STEP = /: (?:all|(25|50|75)% of the) (?:lifts|pistes)$/;
-
-/** The name of a badge of an area, or null: then the stored name, which names the area or network itself. */
-function shortName({ family, area, name }: Badge) {
-  if (!family || !area || !KNOWN.has(family)) return null;
-  if (family !== "lifts" && family !== "pistes") return badgeName(family, null);
-  // A day's answer has no step
-  const found = STEP.exec(name);
-  return found && badgeName(family, Number(found[1] ?? 100));
+/**
+ * The name put together here, or null: then the stored name, which names the area or network itself. So also an answer
+ * kept from before it said the step or the place.
+ */
+function shortName({ family, step, area, place }: Badge) {
+  if (!family || !KNOWN.has(family)) return null;
+  if (isPlaces({ family })) return step && place ? badgeName({ family, step, place }) : null;
+  if (!area || ((family === "lifts" || family === "pistes") && !step)) return null;
+  return badgeName({ family, step: step ?? null });
 }
 
 function Row({ badge }: { badge: Badge }) {
@@ -42,7 +55,7 @@ function Row({ badge }: { badge: Badge }) {
         <span className="leading-tight font-semibold hyphens-auto">{short ?? badge.name}</span>
         {/* The sentence would say name and area again. An answer kept from before the field existed has none */}
         {short ? (
-          <span className="pt-0.5 text-sm hyphens-auto">{areaName(badge.area!.name)}</span>
+          badge.area && <span className="pt-0.5 text-sm hyphens-auto">{areaName(badge.area.name)}</span>
         ) : (
           badge.description && <span className="pt-0.5 text-sm">{badge.description}</span>
         )}
