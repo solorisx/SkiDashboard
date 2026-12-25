@@ -576,3 +576,23 @@ if DEBUG or not any(ALLOWED_HOSTS):
 
 CSRF_TRUSTED_ORIGINS = os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",")
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# On the cloud the session and CSRF cookies go over HTTPS only and browsers are told to stay on HTTPS. The default is
+# ON_CLOUD, not DEBUG: local copies run over plain HTTP, also without DEBUG. A misspelt value keeps the default.
+SECURE_COOKIES = {"true": True, "false": False}.get(os.getenv("SECURE_COOKIES", "").strip().lower(), ON_CLOUD)
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = SECURE_COOKIES
+
+# How long browsers remember HSTS. No subdomains, no preload, and at most a year: none of that can be taken back quickly.
+try:
+    _hsts_seconds = int(os.getenv("SECURE_HSTS_SECONDS", ""))
+except ValueError:
+    _hsts_seconds = -1
+SECURE_HSTS_SECONDS = _hsts_seconds if 0 <= _hsts_seconds <= 31_536_000 else (3600 if ON_CLOUD else 0)
+
+# Findings of `check --deploy` that are accepted
+SILENCED_SYSTEM_CHECKS = [
+    "security.W005",  # HSTS without subdomains: other hosts of the domain stay independent
+    "security.W021",  # HSTS without preload: leaving the browsers' list takes months
+    "security.W008",  # no SECURE_SSL_REDIRECT: the hosting edge redirects; a plain-HTTP health check would get a 301
+    "gis.W001",  # the CI runner has GDAL 3.8; the Dockerfile refuses anything below 3.9
+]
