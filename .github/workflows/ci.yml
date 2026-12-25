@@ -105,14 +105,15 @@ jobs:
       - name: Client is in, Node is not
         run: docker run --rm slopelog sh -c 'test -s static/app/index.html && ls static/app/assets/*.js.gz && ! command -v node'
 
-  # Not a required check yet: see ADR-0012 §5
-  screens:
-    name: Screens
+  # The browser tests, split over jobs that run at the same time; `screens` puts them together
+  screens-shard:
+    name: Screens shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04 # fixed: another image can change every screenshot
     timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read # the baseline screenshots of main
+    strategy:
+      fail-fast: false # every screenshot is taken, also when a shard fails
+      matrix:
+        shard: [1, 2, 3, 4] # the number is also in `--shard` below
     services:
       postgres: # as in `test`
         image: postgis/postgis:16-3.4
@@ -143,7 +144,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2 # HEAD^1 is the commit of main that this run is compared with
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -164,9 +164,51 @@ jobs:
           echo "Runner image: ${ImageOS:-?} ${ImageVersion:-?}"
           node_modules/.bin/playwright install --list
       - run: node scripts/generate.mjs && node_modules/.bin/vite build --config vite.config.ts
+      # One worker: the tests of a shard share one server and database, so they run one after another, in their order.
+      # `--fully-parallel` only lets the shards split a file
       - name: Screens
-        id: tests
-        run: node_modules/.bin/playwright test --config playwright.config.ts
+        run: >-
+          node_modules/.bin/playwright test --config playwright.config.ts
+          --fully-parallel --workers=1 --shard=${{ matrix.shard }}/4
+      - name: Name the report after the shard
+        if: ${{ !cancelled() }}
+        run: if [ -f e2e-results/report.json ]; then mv e2e-results/report.json e2e-results/report-${{ matrix.shard }}.json; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: screens-shard-${{ matrix.shard }}
+          path: |
+            web/e2e-results/screens
+            web/e2e-results/report-*.json
+          overwrite: true # a re-run of the job replaces its artifact
+          retention-days: 1
+
+  # Not a required check yet: see ADR-0012 §5
+  screens:
+    name: Screens
+    needs: screens-shard
+    if: ${{ !cancelled() }} # also after a failed shard: the summary, and a red result
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the baseline screenshots of main
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # HEAD^1 is the commit of main that this run is compared with
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: screens-shard-*
+          path: web/e2e-results
+          merge-multiple: true
       - name: Baseline from main
         if: ${{ !cancelled() }}
         env:
@@ -189,10 +231,12 @@ jobs:
           echo "BASELINE_NOTE=$note" >> "$GITHUB_ENV"
       - name: Summary
         if: ${{ !cancelled() }}
+        env:
+          TESTS_OK: ${{ needs.screens-shard.result == 'success' }}
         run: node scripts/e2e-report.mjs e2e-results e2e-results/baseline/screens
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # A failed run of main must not become the baseline
-        if: ${{ !cancelled() && (github.event_name != 'push' || steps.tests.outcome == 'success') }}
+        if: ${{ !cancelled() && (github.event_name != 'push' || needs.screens-shard.result == 'success') }}
         with:
           name: ${{ github.event_name == 'push' && 'screens-main' || 'screens' }}
           path: |
@@ -200,6 +244,9 @@ jobs:
             web/e2e-results/before
           overwrite: true # a re-run of the job replaces its artifact
           retention-days: ${{ github.event_name == 'push' && 90 || 14 }}
+      - name: A shard failed
+        if: ${{ needs.screens-shard.result != 'success' }}
+        run: exit 1
 
   secret-scan:
     name: Secret scan
