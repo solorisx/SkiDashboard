@@ -34,6 +34,7 @@ else:
 
 
 from activities.models import LiftRide, PisteRide
+from core.text import is_storable
 from cost.models import mark_season_pass
 from osm.models import Aerialway, Piste, PisteSegment, SkiArea
 from osm.geodesy import line_length_m
@@ -555,7 +556,8 @@ class ActivityAPI(LoginRequiredMixin, View):
                 data = json.loads(request.body)
             except (ValueError, RecursionError):
                 return JsonResponse({"success": False, "error": "Invalid JSON"}, status=400)
-            if not isinstance(data, dict) or not isinstance(data.get("name", ""), str):
+            name = data.get("name", "") if isinstance(data, dict) else None
+            if not isinstance(name, str) or not is_storable(name):
                 return JsonResponse({"success": False, "error": "Invalid JSON"}, status=400)
 
             # Update activity name if provided

@@ -12,6 +12,7 @@ from django.views.decorators.http import require_http_methods
 
 from activities.models import Activity, Trip
 from activities.trips import recluster_user_trips
+from core.text import is_storable
 from cost.models import mark_season_pass
 from ..utils.queries import get_user_activities_base_query
 from ..utils.seasons import count_ski_days
@@ -142,6 +143,9 @@ def rename_trip(request, trip_id):
         data = json.loads(request.body)
         new_name = data.get("name", "").strip()
     except (ValueError, AttributeError, RecursionError):  # also bytes that aren't UTF-8
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    if not is_storable(new_name):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
 
     if not new_name:

@@ -1,22 +1,25 @@
 """Requests of signed-in users that an address can't understand get a 4xx answer and no error report."""
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.contrib.gis.geos import Point
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
 from django.test import override_settings
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
+from django.utils import timezone
 
-from activities.models import Activity, Trip
+from activities.models import Activity, Lap, LiftRide, Trip
 from activities.tasks import import_uploaded_file_task
 from activities.tests.test_upload_view import make_activity
 from core import error_reports
 from core.models import UserProfile
 from core.tests_wsgi import CSRF_TOKEN, ApplicationTestCase
 from cost.models import SeasonPass
+from osm.models import Aerialway
 
 JSON = "application/json"
 XHR = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
@@ -100,6 +103,11 @@ class UnusableJsonTests(RequestTestCase):
         b'{"name": "\xff"}',
         b'"\xff\xfe\x00"',
         b"[" * 100_000,
+        # A NUL character and half of a surrogate pair, escaped or as bytes
+        b'{"name": "a\\u0000b"}',
+        b'{"name": "a\\ud800"}',
+        b'{"name": "\\udc00b"}',
+        b'{"name": "a\xed\xa0\x80"}',
     )
     BATCH_BODIES = (
         b"[1]",
@@ -130,12 +138,53 @@ class UnusableJsonTests(RequestTestCase):
                 with self.subTest(path=path, body=body[:30]):
                     self.assert_answer(400, method, path, body)
         self.assertEqual(Trip.objects.get().name, "Week")
+        self.assertFalse(Trip.objects.get().name_modified)
+        self.assertEqual(Activity.objects.get().name, self.activity.name)
+
+    def test_deeply_nested_json(self):
+        now = timezone.now()
+        lap = Lap.objects.create(
+            activity=self.activity,
+            timestamp=now,
+            start_time=now,
+            start_position=Point(7.1, 46.5, srid=4326),
+            end_position=Point(7.2, 46.6, srid=4326),
+            total_elapsed_time=timedelta(minutes=5),
+            total_timer_time=timedelta(minutes=5),
+            total_distance=1000,
+        )
+        ride = LiftRide.objects.create(
+            lap=lap, aerialway=Aerialway.objects.create(aerialway="chair_lift", name="Invented lift"), timestamp=now
+        )
+        for method, path in (
+            ("POST", "/api/lift-ride/"),
+            ("PATCH", f"/api/lift-ride/{ride.pk}/"),
+            ("POST", "/api/profile-timezone/"),
+        ):
+            for body in (b"[" * 100_000, b'{"timezone": ' + b"[" * 100_000):
+                with self.subTest(path=path, body=body[:20]):
+                    self.assert_answer(400, method, path, body)
+        self.assertEqual(LiftRide.objects.get(), ride)
+        self.assertEqual(UserProfile.objects.get(user=self.user).timezone, "UTC")
 
     def test_activity_ids(self):
         for path in self.BATCHES:
             for body in self.BATCH_BODIES:
                 with self.subTest(path=path, body=body[:30]):
                     self.assert_answer(400, "POST", path, body, **XHR)
+
+
+class SearchTests(RequestTestCase):
+    def test_area_search(self):
+        for path in (
+            "/osm/skiarea-autocomplete/",
+            "/cost/skiarea-autocomplete/",
+            "/cost/home/skiarea-autocomplete/",
+        ):
+            with self.subTest(path), self.assertNoLogs("django.request", "ERROR"):
+                response = self.client.get(path, {"q": "a\x00b"})
+                self.assertEqual((response.status_code, response.json()["results"]), (200, []))
+                self.publish.assert_not_called()
 
 
 class MethodAndAddressTests(RequestTestCase):
@@ -176,6 +225,15 @@ class UnchangedTests(RequestTestCase):
         self.assertEqual(Activity.objects.get().name, "New")
         self.assert_answer(200, "POST", f"/trips/{self.trip.pk}/rename/", b'{"name": "Trip"}')
         self.assertEqual(Trip.objects.get().name, "Trip")
+        # Accents and emoji, sent as they are or as escapes (an emoji is a surrogate pair there)
+        name = "Zürs café \U0001f3bf"
+        for ensure_ascii in (True, False):
+            body = json.dumps({"name": name}, ensure_ascii=ensure_ascii).encode()
+            for method, url, model in (("PATCH", path, Activity), ("POST", f"/trips/{self.trip.pk}/rename/", Trip)):
+                with self.subTest(url=url, ensure_ascii=ensure_ascii):
+                    model.objects.update(name="Old")
+                    self.assert_answer(200, method, url, body)
+                    self.assertEqual(model.objects.get().name, name)
         for url in UnusableJsonTests.BATCHES:
             # The activity list sends the ids as text
             for ids in ([self.activity.pk], [str(self.activity.pk)]):
