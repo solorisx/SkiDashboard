@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from itertools import count
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, Point
@@ -10,7 +11,7 @@ from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from activities import days
-from activities.models import LiftRide, PisteRide, RideCorrection
+from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from api.base import Scope
 from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
@@ -67,6 +68,38 @@ class DayRidesTestCase(TestCase):
     def counts(self, activity, flag="is_new_ever"):
         laps = days.day_rides(self.scope, self.user, [activity.pk], days.season_of(activity)[1])
         return days.new_counts(laps[activity.pk].values(), flag)
+
+
+class NewByActivity(DayRidesTestCase):
+    def test_the_same_counts_as_day_rides_over_all_days(self):
+        lift, again, carpet = make_lift(), make_lift("T"), make_lift("Carpet", "magic_carpet")
+        named, borrower, unnamed = make_piste("A"), make_piste(ref="7", north=0.1), make_piste(north=0.2)
+        blank = make_piste("  ", north=0.3)
+        connection_way = make_piste("C", kind="connection", north=0.4)
+        short = make_piste("S", length=60, north=0.5)
+        gone = make_piste("G", north=0.6)
+        Piste.objects.filter(pk=gone.pk).update(verified_on=at(2000, 1, 1))
+        # One piste of two ways, the label only on the one that is not ridden first
+        long_part = make_piste("L", length=900, line=((7.2, 46.0), (7.2, 46.01)))
+        bare_part = make_piste(length=800, line=((7.2, 46.01), (7.2, 46.02)))
+        self.ride(at(2024, 12, 1), carpet, lift, named, unnamed, blank, connection_way, short, gone)
+        self.ride(at(2025, 1, 1), lift, bare_part)
+        self.ride(at(2025, 12, 1), again, named, borrower, long_part, carpet)
+        self.ride(at(2025, 12, 1, 14), lift, long_part, bare_part)
+        self.ride(at(2024, 1, 1), lift, named, user=User.objects.create_user("other"))
+
+        for cutoff in (None, at(2020, 1, 1)):
+            with self.subTest(cutoff=cutoff), mock.patch("osm.history.cutoff", return_value=cutoff):
+                scope = Scope(self.user)
+                ids = list(scope.mine(Activity).values_list("pk", flat=True))
+                rides = days.day_rides(scope, self.user, ids)
+                expected = {pk: days.new_counts(laps.values()) for pk, laps in rides.items()}
+                expected = {pk: counts for pk, counts in expected.items() if any(counts.values())}
+                self.assertEqual(days.new_by_activity(Scope(self.user), self.user), expected)
+                self.assertTrue(expected)
+
+    def test_without_a_ride(self):
+        self.assertEqual(days.new_by_activity(self.scope, self.user), {})
 
 
 class NewRides(DayRidesTestCase):

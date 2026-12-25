@@ -237,6 +237,53 @@
         "title": "BadgeOut",
         "type": "object"
       },
+      "BestDay": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "day_id": {
+            "title": "Day Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "lift_rides",
+              "pistes",
+              "new",
+              "descent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "value",
+          "date",
+          "day_id",
+          "area"
+        ],
+        "title": "BestDay",
+        "type": "object"
+      },
       "CancelOut": {
         "properties": {
           "cancelled": {
@@ -2539,8 +2586,15 @@
             "type": "integer"
           },
           "first_time": {
-            "title": "First Time",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Time"
           },
           "id": {
             "title": "Id",
@@ -2551,7 +2605,14 @@
             "type": "string"
           },
           "new": {
-            "$ref": "#/components/schemas/NewCounts"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "page": {
             "title": "Page",
@@ -2569,6 +2630,25 @@
         "title": "RecapArea",
         "type": "object"
       },
+      "RecapMonth": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "month": {
+            "format": "date",
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "days"
+        ],
+        "title": "RecapMonth",
+        "type": "object"
+      },
       "RecapOut": {
         "properties": {
           "areas": {
@@ -2576,6 +2656,14 @@
               "$ref": "#/components/schemas/RecapArea"
             },
             "title": "Areas",
+            "type": "array"
+          },
+          "best": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BestDay"
+            },
+            "title": "Best",
             "type": "array"
           },
           "days": {
@@ -2623,11 +2711,39 @@
             "type": "integer"
           },
           "new": {
-            "$ref": "#/components/schemas/NewCounts"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "season": {
-            "title": "Season",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "seasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RecapSeason"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seasons"
           }
         },
         "required": [
@@ -2643,6 +2759,32 @@
           "distance"
         ],
         "title": "RecapOut",
+        "type": "object"
+      },
+      "RecapSeason": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/RecapMonth"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          }
+        },
+        "required": [
+          "season",
+          "days",
+          "months"
+        ],
+        "title": "RecapSeason",
         "type": "object"
       },
       "RestoreOut": {
@@ -8261,7 +8403,7 @@
     },
     "/api/v1/recap": {
       "get": {
-        "description": "What was new in a season, its areas with the most days first, and its figures.\n\n``new``: lifts and pistes ridden for the first time ever, as on the days; ``first_time``: no earlier day there.\n404 for a malformed or missing season, 403 ``plan_limit`` for one outside the plan.",
+        "description": "A season, or without ``season`` all time: ski days, areas, the best days and the figures.\n\n``new``: lifts and pistes ridden for the first time ever, as on the days; ``first_time``: no earlier day there.\n``best``: by ski day, the most lift rides, different pistes, new lifts and pistes, and metres down. ``seasons``:\ndays per month of each season. 404 for a malformed season, 403 ``plan_limit`` for one outside the plan, and for\nall time in a limited plan.",
         "operationId": "get_recap",
         "parameters": [
           {
