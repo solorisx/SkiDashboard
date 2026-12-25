@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
@@ -690,7 +690,7 @@ class KeptDeletedTests(BulkTestCase):
         self.user.socialaccount_set.create(provider="strava", uid="111")
         with patch("activities.views.sync.sync_strava_activity_task") as task:
             self.restored_day_is_imported_again()
-        task.delay.assert_called_once_with(self.user.id, 42)
+        task.delay.assert_called_once_with(self.user.id, 42, restored=ANY)
 
 
 class BusyTests(TransactionTestCase):

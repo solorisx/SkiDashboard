@@ -1,3 +1,4 @@
+import gc
 import os
 from celery import Celery
 from celery.signals import beat_init, setup_logging, worker_init
@@ -39,6 +40,17 @@ def wait_for_the_broker(**kwargs):
         "interval_step": 0.5,
         "interval_max": 3,
     }
+
+
+@worker_init.connect
+def share_memory_with_processes(**kwargs):
+    """Keep what the worker loaded at start shared with the processes forked from it.
+
+    Without the freeze, the garbage collector of each process writes to all inherited objects, and so copies them.
+    Nothing here may query, publish or start a thread: the processes are forked afterwards.
+    """
+    gc.collect()
+    gc.freeze()
 
 
 @setup_logging.connect

@@ -1,5 +1,5 @@
 # --- Client build: Node exists only in this stage ---
-FROM node:24-slim AS client
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS client
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -9,7 +9,7 @@ COPY web/ ./
 RUN node scripts/generate.mjs && node_modules/.bin/vite build --config vite.config.ts
 
 # Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
-FROM python:3.11-slim-trixie
+FROM python:3.11-slim-trixie@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
 
 # --- System deps (GDAL/GEOS/PROJ + build tools) ---
 ENV DEBIAN_FRONTEND=noninteractive

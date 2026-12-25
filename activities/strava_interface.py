@@ -78,6 +78,20 @@ def _token_fields(response):
     raise Fault("Strava's token response is not usable")
 
 
+def _refuses_application(error):
+    """True if Strava's answer says that it refuses our app. Never raises, whatever the error and the body are."""
+    try:
+        # The status too: a rate limit answer (429) names the application as well
+        if not isinstance(error, Fault) or error.response.status_code not in (400, 401, 403):
+            return False
+        errors = error.response.json()["errors"]
+        if isinstance(errors, dict):
+            errors = [errors]
+        return any(entry.get("resource") == "Application" for entry in errors if isinstance(entry, dict))
+    except Exception:
+        return False
+
+
 def refresh_strava_token(user, token, app, timeout=None):
     """
     Refreshes the Strava access token using the refresh token.
@@ -91,8 +105,12 @@ def refresh_strava_token(user, token, app, timeout=None):
         )
         access_token, refresh_token, expires_at = _token_fields(refresh_response)
     except Exception as e:
-        logger.warning(
-            f"Failed to refresh Strava token for user {user.id}: {type(e).__name__}", exc_info=True, stack_info=True
+        # A refused app stops every user's imports: an ERROR, so it is mailed
+        logger.log(
+            logging.ERROR if _refuses_application(e) else logging.WARNING,
+            f"Failed to refresh Strava token for user {user.id}: {type(e).__name__}",
+            # No exc_info: its traceback ends with Strava's answer
+            stack_info=True,
         )
         raise
 

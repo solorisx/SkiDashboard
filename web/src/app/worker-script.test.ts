@@ -10,7 +10,9 @@ const BUILT_IN = SHELL.replace('<html lang="en">', '<html lang="en" data-stored>
 const ASSETS = [ENTRY, "/static/app/assets/screens-b2.js", "/static/brand/mark.svg"];
 const MINE = "slopelog-app-new";
 
-const VALUES: Record<string, unknown> = { cache: MINE, shell: SHELL, assets: ASSETS };
+const POLICY = { "Content-Security-Policy": "default-src 'self'; script-src 'self'" };
+
+const VALUES: Record<string, unknown> = { cache: MINE, shell: SHELL, assets: ASSETS, policy: POLICY };
 
 type Listener = (event: unknown) => void;
 
@@ -179,7 +181,15 @@ test.each([502, 503, 504])("a %i gets the built-in page, with the headers of the
     "referrer-policy": "same-origin",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
+    "content-security-policy": POLICY["Content-Security-Policy"],
   });
+});
+
+test("the note without a stored page carries the policy too", async () => {
+  const worker = load("app-sw");
+  worker.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const response = await open(worker);
+  expect(response.headers.get("content-security-policy")).toBe(POLICY["Content-Security-Policy"]);
 });
 
 test("without a network: the built-in page", async () => {

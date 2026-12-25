@@ -1,5 +1,22 @@
 {% extends "admin/base_site.html" %}
 {% load static %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .older-days { width: 100%; }
+  .older-days th, .older-days td { vertical-align: middle; }
+  .older-days th[scope="row"] { overflow-wrap: anywhere; }
+  .older-days .button { margin: 0; white-space: nowrap; }
+  @media (max-width: 767px) {
+    .older-days, .older-days tbody, .older-days tr, .older-days th, .older-days td { display: block; }
+    .older-days thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .older-days tr { border-bottom: 1px solid var(--hairline-color); padding: 8px 0; }
+    .older-days th[scope="row"], .older-days td { border: 0; padding: 4px 0; }
+    .older-days td[data-label] { display: flex; justify-content: space-between; gap: 12px; text-align: right; }
+    .older-days td[data-label]::before { content: attr(data-label); text-align: left; }
+    .older-days td:empty { display: none; }
+  }
+</style>
+{% endblock %}
 {% block content %}
 
 <h1>Strava Sync Admin</h1>
@@ -31,6 +48,53 @@
     Sync all users (new activities)
   </button>
 </form>
+
+<hr/>
+
+<h2 id="older-days">Older days</h2>
+{% if not older_days_on %}
+<p>The older-days import is off (no daily allowance is set).</p>
+{% else %}
+<p class="help">
+  Someone put first gets their older days before everyone else's, outside the daily allowance, until all are in.
+  Strava's limits still apply.
+</p>
+{% if older_days %}
+<table class="older-days">
+  <thead>
+    <tr>
+      <th scope="col">User</th>
+      <th scope="col">Strava days stored</th>
+      <th scope="col">Older days left</th>
+      <th scope="col">State</th>
+      <th scope="col">Turn</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in older_days %}
+    <tr>
+      <th scope="row">{{ row.user }}</th>
+      <td data-label="Strava days stored">{{ row.stored }}</td>
+      <td data-label="Older days left">{% if not row.listed %}not listed yet{% elif row.at_least %}at least {{ row.left }}{% else %}{{ row.left }}{% endif %}</td>
+      <td data-label="State">{{ row.state }}</td>
+      <td>{% if row.first or row.state != "all in" %}
+        <form method="post">{% csrf_token %}
+          <input type="hidden" name="user" value="{{ row.user.pk }}">
+          {% if row.first %}
+          <button class="button" type="submit" name="action_in_turn" value="1" aria-label="Back in turn: {{ row.user }}">Back in turn</button>
+          {% else %}
+          <button class="button" type="submit" name="action_first" value="1" aria-label="Put first: {{ row.user }}">Put first</button>
+          {% endif %}
+        </form>
+      {% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Nobody has connected Strava.</p>
+{% endif %}
+{% endif %}
 
 <hr/>
 

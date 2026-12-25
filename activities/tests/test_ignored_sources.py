@@ -218,7 +218,7 @@ class RestoreTests(TestCase):
 
         self.assertRedirects(response, reverse("strava-connection"), fetch_redirect_response=False)
         self.assertEqual(IgnoredSource.objects.count(), 0)
-        self.task.delay.assert_called_once_with(self.user.id, 42)
+        self.task.delay.assert_called_once_with(self.user.id, 42, restored=self.ignored.ignored_on.isoformat())
         self.assertEqual(
             [str(m) for m in get_messages(response.wsgi_request)],
             [
@@ -289,7 +289,7 @@ class RestoreTests(TestCase):
         response = self.restore(second.pk)
 
         self.assertRedirects(response, reverse("strava-connection"), fetch_redirect_response=False)
-        self.task.delay.assert_called_once_with(self.user.id, 42)
+        self.task.delay.assert_called_once_with(self.user.id, 42, restored=self.ignored.ignored_on.isoformat())
         self.assertTrue(IgnoredSource.objects.filter(pk=second.pk).exists())
         self.assertIn("You can try again in about", str(list(get_messages(response.wsgi_request))[-1]))
 
