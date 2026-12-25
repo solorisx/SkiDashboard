@@ -2867,7 +2867,11 @@ test.describe("navigation", () => {
       const mark = (name: RegExp) => page.getByRole("button", { name }).locator("svg");
       await expect(mark(/^Fictive Peak/)).toBeVisible();
       await expect(mark(/^Fictive Far/)).toBeHidden();
-      const place = () => box(page, "main li a");
+      // Below the opening sentence, whose lines differ with the period
+      const place = async () => {
+        const [row, lead] = [await box(page, "main li a"), await box(page, "main [data-lead]")];
+        return { ...row, y: row.y - lead.y - lead.height };
+      };
       const before = await place();
       await page.getByRole("combobox", { name: "Period" }).selectOption("this");
       await expect(page.locator("[data-totals][aria-busy]")).toBeVisible();
