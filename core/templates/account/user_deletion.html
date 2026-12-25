@@ -1,33 +1,37 @@
-{% extends "base/base.html" %}
-{% load i18n %}
+{% extends "base/account.html" %}
+{% load i18n account_back %}
 
-{% block content %}
-<div class="container mt-5 text-center" style="max-width: 560px;">
-  <div class="p-4 bg-white rounded shadow-sm">
-    <h1 class="text-danger fw-bold">{% trans "Delete Account" %} 🗑️</h1>
-    <p class="text-muted">
-      {% trans "This will permanently delete your account and all associated data. This action cannot be undone." %}
-    </p>
-    {% if busy %}
-      <div class="alert alert-warning" role="alert">{% trans "Your account is busy. Nothing was deleted. Please try again in a minute." %}</div>
-    {% endif %}
-    <p class="text-muted">
-      {% trans "If you connected Strava, we also disconnect Slopelog there. Check My Apps in your Strava settings afterwards." %}
-    </p>
-    <p><a href="{% url 'data_export' %}">{% trans "Download my data" %}</a> {% trans "before you delete your account." %}</p>
-    <form method="post" action="{% url 'account_delete' %}" class="text-start mt-3">
-      {% csrf_token %}
-      {{ form.non_field_errors }}
-      <div class="mb-3">
-        <label class="form-label fw-bold">{% trans "Confirmation" %}</label>
-        {{ form.confirm }}
-        <div class="form-text">{{ form.confirm.help_text }}</div>
-        {{ form.confirm.errors }}
-      </div>
-      <button type="submit" class="btn btn-danger w-100 fw-bold">
-        {% trans "Delete My Account" %}
-      </button>
-    </form>
-  </div>
-</div>
+{% block title %}{% trans "Delete account" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Delete account" %}{% endblock %}
+{% block card %}
+  {% if days %}
+    <p><strong>{% blocktrans count days=days %}This deletes {{ days }} ski day, your passes and your settings. It can't be undone.{% plural %}This deletes {{ days }} ski days, your passes and your settings. It can't be undone.{% endblocktrans %}</strong></p>
+  {% else %}
+    <p><strong>{% trans "This deletes your account, your passes and your settings. It can't be undone." %}</strong></p>
+  {% endif %}
+  {% if busy %}
+    <p class="errors summary" role="alert">{% trans "Your account is busy. Nothing was deleted. Please try again in a minute." %}</p>
+  {% endif %}
+  <p>{% trans "If you connected Strava, we also disconnect Slopelog there. Check My Apps in your Strava settings afterwards." %}</p>
+  <p><a class="button secondary" href="{% url 'data_export' %}">{% trans "Download my data" %}</a></p>
+  {{ block.super }}
+{% endblock %}
+{% block action %} id="delete" action="{% url 'account_delete' %}"{% endblock %}
+{% block next %}{% endblock %}
+{% block button %}{% trans "Delete my account" %}{% endblock %}
+{% block after_form %}
+  {# A second tap must not send a second request, which would answer that nothing was deleted #}
+  <script>
+    (function () {
+      var button = document.querySelector("#delete button");
+      document.getElementById("delete").addEventListener("submit", function () { button.disabled = true; });
+      // A page restored by the back button must work again
+      window.addEventListener("pageshow", function (event) { if (event.persisted) button.disabled = false; });
+    })();
+  </script>
+{% endblock %}
+
+{% block below %}
+  {% settings_path as settings_page %}
+  <a class="more" href="{{ settings_page }}">{% trans "Back to settings" %}</a>
 {% endblock %}

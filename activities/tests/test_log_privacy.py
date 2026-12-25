@@ -8,6 +8,7 @@ import traceback
 from pathlib import Path
 from unittest import mock
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -34,6 +35,7 @@ from activities.tasks import (
 )
 from activities.tests.helpers import make_activity
 from activities.trips import cluster_activities_into_trips
+from core.tests_account_deletion import confirmed
 from core.forms import UserProfileForm
 from core.models import UserProfile
 from core.tasks import send_email_async
@@ -261,14 +263,16 @@ class LogPrivacyTests(TestCase):
 
     def test_unlink_strava(self):
         self.make_token()
+        EmailAddress.objects.update_or_create(user=self.user, email=self.user.email, defaults={"verified": True})
         self.client.force_login(self.user)
-        with mock.patch("core.views.deauthorize_strava"):
+        with mock.patch("activities.strava_link.disconnect_strava", return_value=True):
             _, output = self.capture(lambda: self.client.post(reverse("strava-unlink")))
         self.assertIn(f"for user {self.user.id}", output)
 
     def test_delete_account_with_failing_strava_call(self):
         self.make_token()
         self.client.force_login(self.user)
+        confirmed(self.client)
         user_id = self.user.id
         error = RuntimeError(f"{TYPED} {USERNAME}")
         with (

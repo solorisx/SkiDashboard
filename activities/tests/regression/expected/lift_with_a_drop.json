@@ -1,0 +1,38 @@
+{
+  "known": [],
+  "laps": [
+    {
+      "index": 1,
+      "start": 198,
+      "end": 297,
+      "lift_rides": [
+        {
+          "name": "Golf Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Golf Run"
+      ]
+    },
+    {
+      "index": 2,
+      "start": 443,
+      "end": 573,
+      "lift_rides": [
+        {
+          "name": "Golf Gondola",
+          "uphill": true
+        }
+      ],
+      "piste_rides": [
+        "Golf Run"
+      ]
+    }
+  ],
+  "total_distance": 3559.4,
+  "total_descent": 1210.6,
+  "total_ascent": 1330.5,
+  "avg_speed": 7.77,
+  "segment_count": 2
+}

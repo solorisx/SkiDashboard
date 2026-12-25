@@ -41,11 +41,12 @@ class WelcomeMailTests(TestCase):
         return User.objects.get(email=email)
 
     def post_signup(self, email):
-        value = get_random_string(20)
+        value = self.password = get_random_string(20)
         self.client.post("/accounts/signup/", {"email": email, "password1": value, "password2": value})
 
     def add_address(self, user, email):
         self.client.force_login(user)
+        self.client.post("/accounts/reauthenticate/", {"password": self.password})  # asked before an address changes
         self.client.post("/accounts/email/", {"action_add": "", "email": email})
 
     def confirm(self):

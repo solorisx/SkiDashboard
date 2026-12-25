@@ -4,8 +4,11 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
-from activities.activity_parser import _ride_samples
+from activities.activity_parser import ActivityParser, _ride_samples
 from activities.ingest.track import Track, TrackPoint, track_to_streams
 from activities.models import Activity, LiftRide
 from osm.models import Aerialway, Station, Way, WayNode
@@ -150,6 +153,16 @@ class NodeFallbackTests(FallbackTestCase):
                 self.assertEqual(names(found), ["first", "second"])
             Aerialway.objects.all().delete()
 
+    def test_the_search_along_the_lines_is_one_indexed_query(self):
+        self.bare_lift("bare", BOTTOM, TOP)
+
+        with CaptureQueriesContext(connection) as context:
+            lift = self.parser._find_aerialway_fallback(point(BOTTOM), point(TOP), [], [])
+
+        self.assertEqual(lift.name, "bare")
+        [query] = context.captured_queries
+        self.assertIn("ST_DWithin", query["sql"])
+
     def test_excluded_types_are_left_out(self):
         self.bare_lift("goods", (0, 0), (0, 1000), kind="goods")
 
@@ -217,6 +230,260 @@ class StationFallbackTests(FallbackTestCase):
 
         self.assertEqual(self.found(BOTTOM, (0, 400)), ["lift"])
         self.assertEqual(self.found((0, 600), BOTTOM), ["lift"])
+
+
+class OneStationResortTests(FallbackTestCase):
+    """Echo Chair, which the resort has without stations, with a station at one of its ends."""
+
+    ENDS = {"bottom": "echo_bottom", "top": "echo_top"}
+
+    def setUp(self):
+        super().setUp()
+        build_resort()
+
+    def add_station(self, end):
+        node = Aerialway.objects.get(name="Echo Chair").way.waynode_set.order_by("sequence")
+        node = node.first().node if end == "bottom" else node.last().node
+        station = Station.objects.create(node=node, name=self.ENDS[end], station=end)
+        Aerialway.objects.get(name="Echo Chair").station_nodes.add(station)
+
+    def rides(self):
+        return [[ride[:2] for ride in rides] for rides in self.lift_rides(day("lift_without_stations"))]
+
+    TWICE = [[("Echo Chair", True)], [("Echo Chair", True)]]
+
+    def test_without_stations_and_with_either_one(self):
+        for end in (None, "bottom", "top"):
+            with self.subTest(station=end):
+                if end:
+                    Station.objects.filter(name__startswith="echo").delete()
+                    self.add_station(end)
+                Activity.objects.all().delete()
+                cache.clear()
+                self.parser = ActivityParser()
+
+                self.assertEqual(self.rides(), self.TWICE)
+
+    def test_a_tows_stations_beside_the_top_do_not_take_the_ride(self):
+        self.add_station("bottom")
+        self.lift("tow", bottom=(2650, 2700), top=(2800, 2850), kind="rope_tow")
+
+        self.assertEqual(self.rides(), self.TWICE)
+
+
+class OneStationLiftTests(LiftRankingTestCase):
+    START_, MIDDLE, END = (0, 0), (0, 1050), (0, 2100)
+
+    def one_station(self, name, bottom, top, keep="bottom", **kwargs):
+        lift = self.lift(name, bottom=bottom, top=top, **kwargs)
+        lift.station_nodes.remove(self.stations[top if keep == "bottom" else bottom])
+        self.stations.pop(top if keep == "bottom" else bottom).delete()
+        return lift
+
+    def found(self, start, end):
+        return [(lift.name, uphill) for lift, uphill in ActivityParser().get_aerialways(point(start), point(end))]
+
+    def left_out(self, name, without):
+        parser = ActivityParser()
+        ids = frozenset(Aerialway.objects.filter(name=without).values_list("pk", flat=True))
+        rides = parser.get_aerialways(point(self.START_), point(self.END), without=ids)
+        return [lift.name for lift, _ in rides]
+
+    def test_a_left_out_lift_does_not_come_back_through_its_far_end(self):
+        self.lift("short", self.START_, (0, 1700))
+        self.one_station("far", (0, 1750), self.END)
+
+        self.assertEqual(self.left_out("short", without="far"), [])
+
+    def test_a_left_out_twin_does_not_come_back_on_its_edge(self):
+        for name in ("one", "two"):
+            self.lift(name, self.START_, self.MIDDLE)
+        self.lift("upper", self.MIDDLE, self.END)
+
+        for name, other in (("one", "two"), ("two", "one")):
+            with self.subTest(left_out=name):
+                cache.clear()
+                self.assertEqual(self.left_out(other, without=name), [other, "upper"])
+
+    def test_a_left_out_lift_does_not_count_against_the_path_over_a_far_end(self):
+        start, stored_end = self.station(self.START_, "bottom"), self.station(self.END, "top")
+        far = Station(id=-7, node=stored_end.node)
+        lifts = {name: Aerialway(id=number, name=name) for number, name in enumerate(("far", "stored", "gone"), 1)}
+        graph = {
+            start: [(2100, far, lifts["far"]), (2100, far, lifts["gone"]), (2100, stored_end, lifts["stored"])],
+            far: [],
+            stored_end: [],
+        }
+
+        def preferred(*without):
+            return ActivityParser()._prefer_stored_stations(
+                graph,
+                [start, far],
+                point(self.START_),
+                point(self.END),
+                [start],
+                [stored_end],
+                frozenset(lifts[name].pk for name in without),
+            )
+
+        self.assertEqual(preferred("gone"), [start, stored_end])
+        self.assertEqual(preferred("gone", "stored"), [start, far])
+
+    def test_in_a_chain_with_another_lift_in_either_order(self):
+        for first, keep in ((True, "bottom"), (True, "top"), (False, "bottom"), (False, "top")):
+            with self.subTest(one_station_lift_first=first, station=keep):
+                add_first = self.one_station if first else self.lift
+                add_second = self.lift if first else self.one_station
+                add_first("first", self.START_, (0, 1000), **({"keep": keep} if first else {}))
+                add_second("second", (0, 1100), self.END, **({} if first else {"keep": keep}))
+                cache.clear()
+
+                self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+                Aerialway.objects.all().delete()
+                Station.objects.all().delete()
+                self.stations.clear()
+
+    def test_a_busy_station_keeps_its_walks(self):
+        # Two lifts and a one-station lift share a station, 300 m from where three others start
+        self.lift("first", bottom=self.START_, top=(0, 1000))
+        self.lift("other", bottom=(800, 1000), top=(0, 1000))
+        self.one_station("short of its top", (0, 1000), (-800, 1000))
+        for name, top in (("second", self.END), ("east", (700, 1300)), ("west", (-700, 1300))):
+            self.lift(name, bottom=(0, 1300), top=top)
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+    def test_far_ends_take_no_walk_from_stored_stations(self):
+        self.lift("first", bottom=self.START_, top=(0, 1000))
+        self.lift("second", bottom=(0, 1300), top=self.END)
+
+        def walks():
+            cache.clear()
+            graph = ActivityParser().build_lift_graph(point(self.START_), max_walking_connections=1)
+            return {
+                station.pk: sorted(neighbor.pk for _, neighbor, lift in edges if not lift and neighbor.pk > 0)
+                for station, edges in graph.items()
+                if station.pk > 0
+            }
+
+        before = walks()
+        # Its far end is nearer to the top of "first" than the bottom of "second" is
+        self.one_station("near", (900, 1000), (0, 1100))
+
+        after = walks()
+        self.assertEqual({pk: after[pk] for pk in before}, before)
+
+    def test_two_one_station_lifts_are_joined_at_their_far_ends(self):
+        # A walk of 100 m from the far end of the first to that of the second
+        self.one_station("first", self.START_, (0, 1000))
+        self.one_station("second", (0, 1100), self.END, keep="top")
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+    def test_from_the_top_station_of_the_lift_below_it_goes_up(self):
+        self.lift("first", bottom=self.START_, top=(0, 1000))
+        self.one_station("second", (0, 1000), self.END)
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+    def test_a_neighbour_with_one_station_has_to_end_much_nearer(self):
+        # A chair, a short walk, then "right" or its neighbour, which is a little shorter and ends 145 m beside it
+        self.lift("chair", bottom=(0, -700), top=(0, -100))
+        self.lift("right", bottom=(0, 0), top=(0, 1000))
+        self.one_station("neighbour", (30, 0), (145, 980))
+        cache.clear()
+
+        for x, expected in ((0, "right"), (90, "right"), (115, "neighbour"), (145, "neighbour")):
+            with self.subTest(metres_beside=x):
+                found = self.found((0, -700), (x, 1000))
+
+                self.assertEqual(found, [("chair", True), (expected, True)])
+
+    def test_a_neighbour_whose_far_end_is_in_the_middle_of_the_way(self):
+        # The neighbour's one station is its top, 188 m beside the end; over its far end the way is a little shorter
+        self.lift("chair", bottom=(0, -700), top=(0, -100))
+        self.lift("right", bottom=(0, 0), top=(0, 1000))
+        self.one_station("neighbour", (30, -20), (170, 920), keep="top")
+        cache.clear()
+
+        self.assertEqual(self.found((0, -700), (0, 1000)), [("chair", True), ("right", True)])
+
+    def test_a_one_station_lift_is_not_swapped_for_a_walk(self):
+        # Over a station beside it the way to the second lift is walked, only a little longer
+        self.one_station("first", self.START_, (0, 450))
+        self.lift("second", bottom=(0, 540), top=self.END)
+        self.lift("elsewhere", bottom=(60, 270), top=(900, 270))
+        cache.clear()
+
+        self.assertEqual(self.found(self.START_, self.END), [("first", True), ("second", True)])
+
+    def test_a_one_station_lift_is_not_swapped_for_a_long_way_round(self):
+        # "round" starts a walk of 450 m away and shares the top station
+        self.lift("chair", bottom=(0, -700), top=(0, -100))
+        self.lift("round", bottom=(-450, -100), top=(0, 1000))
+        self.one_station("straight", (30, 0), (0, 1000), keep="top")
+        cache.clear()
+
+        self.assertEqual(self.found((0, -700), (0, 1000)), [("chair", True), ("straight", True)])
+
+    def test_a_walk_over_a_far_end_stays_without_a_ride(self):
+        # Between two stations 900 m apart there is only the far end of a one-station lift to walk over
+        self.lift("from the start", bottom=(0, 0), top=(-900, 0))
+        self.lift("from the end", bottom=(0, 900), top=(-900, 900))
+        self.one_station("aside", (800, 450), (0, 450))
+        cache.clear()
+
+        self.assertEqual(self.found((0, 0), (0, 900)), [])
+
+    def test_left_early_beside_another_lifts_station_it_is_found_by_its_line(self):
+        self.one_station("ridden", self.START_, self.END, via=[(0, 600)])
+        self.lift("other", bottom=(900, 600), top=(60, 600))
+
+        self.assertEqual(self.found(self.START_, (0, 600)), [("ridden", True)])
+        self.assertEqual(self.found((0, 600), self.START_), [("ridden", True)])
+
+    def test_a_line_that_ends_400_m_short_of_the_climb_gives_none(self):
+        self.one_station("short", self.START_, (0, 1000))
+
+        self.assertEqual(self.found(self.START_, (0, 1400)), [])
+
+    def test_a_line_of_one_node_has_no_far_end(self):
+        lift = self.one_station("stub", self.START_, (0, 1000))
+        lift.way.waynode_set.filter(sequence=0).delete()
+
+        graph = self.parser.build_lift_graph(point(self.START_))
+
+        self.assertEqual([station.pk for station in graph if station.pk < 0], [])
+        self.assertEqual(self.found(self.START_, (0, 1400)), [])
+
+    def test_no_station_is_stored_and_a_cached_graph_gives_the_same(self):
+        self.one_station("lift", self.START_, (0, 1000))
+        self.lift("other", bottom=(900, 1000), top=(60, 1000))
+        stations = Station.objects.count()
+
+        for graph in ("built", "cached"):
+            with self.subTest(graph=graph):
+                self.assertEqual(self.found(self.START_, (0, 1000)), [("lift", True)])
+                self.assertEqual(Station.objects.count(), stations)
+
+    def test_50_one_station_lifts_take_one_more_query(self):
+        def queries():
+            cache.clear()
+            with CaptureQueriesContext(connection) as captured:
+                ActivityParser().build_lift_graph(point(self.START_))
+            return len(captured)
+
+        self.lift("two stations")
+        queries()  # what a process reads only once
+        before = queries()
+        for number in range(50):
+            self.one_station(f"{number}", (20 * number + 20, 0), (20 * number + 20, 1000))
+
+        self.assertEqual(queries(), before + 1)
 
 
 class GraphOrderTests(LiftRankingTestCase):

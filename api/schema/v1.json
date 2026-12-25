@@ -768,6 +768,26 @@
         "title": "DetectedTimeZoneOut",
         "type": "object"
       },
+      "Disconnected": {
+        "properties": {
+          "revoked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "title": "Disconnected",
+        "type": "object"
+      },
       "EditRideIn": {
         "additionalProperties": false,
         "description": "What is left out, or null, stays.",
@@ -3101,6 +3121,10 @@
             "title": "Can Connect",
             "type": "boolean"
           },
+          "can_sign_in": {
+            "title": "Can Sign In",
+            "type": "boolean"
+          },
           "connected": {
             "title": "Connected",
             "type": "boolean"
@@ -3115,6 +3139,10 @@
               }
             ],
             "title": "First Import Days"
+          },
+          "has_password": {
+            "title": "Has Password",
+            "type": "boolean"
           },
           "history": {
             "anyOf": [
@@ -3165,7 +3193,9 @@
           "sync",
           "history",
           "may_write",
-          "missing"
+          "missing",
+          "has_password",
+          "can_sign_in"
         ],
         "title": "StravaOut",
         "type": "object"
@@ -7926,6 +7956,119 @@
       }
     },
     "/api/v1/strava": {
+      "delete": {
+        "description": "Remove the Strava link and revoke its access. Days stay.\n\n``revoked``: false if Strava may not have heard of it, null if nothing was linked. 409 ``no_way_in`` without a\nconfirmed address, 503 ``busy`` if the link is in use; both change nothing.",
+        "operationId": "disconnect_strava",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Disconnected"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Disconnect Strava"
+      },
       "get": {
         "description": "Whether Strava is linked, and the current or last sync.",
         "operationId": "strava",
