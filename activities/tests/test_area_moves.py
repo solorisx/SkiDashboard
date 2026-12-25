@@ -144,6 +144,7 @@ class AreaMoveTests(MovesMixin, TestCase):
         self.assertIn("FIRST_SKI_AREA", self.badges(there))
         self.assertNotIn("FIRST_SKI_AREA", self.badges(first))
         self.assertNotIn("COMPLETENESS_25", self.badges(first))
+        self.assertNotIn("DAILY_COMPLETENESS_25", self.badges(second))
         self.refresh_badges_task.side_effect = refresh_badges
 
         self.move()
@@ -153,11 +154,25 @@ class AreaMoveTests(MovesMixin, TestCase):
         # 3 and 6 of the polygon's 12 lifts
         self.assertIn("COMPLETENESS_25", self.badges(first))
         self.assertIn("COMPLETENESS_50", self.badges(second))
+        self.assertIn("DAILY_COMPLETENESS_25", self.badges(second))
         self.assertNotIn("COMPLETENESS_25", self.badges(there))
         # The third day in a row in the polygon
         for activity, length in ((second, 2), (there, 3)):
             area_streaks = [key for key in self.badges(activity) if key.startswith("STREAK_SKI_AREA_")]
             self.assertEqual(area_streaks, [f"STREAK_SKI_AREA_{length}D"])
+
+    def test_a_day_that_stays_becomes_the_first_of_the_old_area(self):
+        self.season_pass(skiarea=self.old, valid_from=day(1).date())
+        moved, kept = self.skied(0), self.skied(1)
+        for activity in (moved, kept):
+            assign_badges(activity)
+        self.assertNotIn("FIRST_SKI_AREA", self.badges(kept))
+        self.refresh_badges_task.side_effect = refresh_badges
+
+        self.move()
+
+        self.assertIn("FIRST_SKI_AREA", self.badges(moved))
+        self.assertIn("FIRST_SKI_AREA", self.badges(kept))
 
     def test_only_the_area_changes_also_on_a_corrected_day(self):
         made = [self.skied(0, version=3), self.skied(1, version=3, manually_modified=True, processed_on=day(2))]
