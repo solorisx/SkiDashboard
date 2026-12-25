@@ -2727,10 +2727,10 @@ async function openTapMap(page: Page) {
 async function placeOf(page: Page, lon: number, lat: number) {
   const frame = await box(page, ".hero");
   const shrink = Math.cos((47.003 * Math.PI) / 180);
-  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 84) / (0.006 / shrink));
+  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 116) / (0.006 / shrink));
   return {
     x: frame.x + 28 + (frame.width - 96) / 2 + (lon - 8.01) * scale,
-    y: frame.y + 28 + (frame.height - 84) / 2 - ((lat - 47.003) * scale) / shrink,
+    y: frame.y + 60 + (frame.height - 116) / 2 - ((lat - 47.003) * scale) / shrink,
   };
 }
 /** Closes the card first: it lies over the foot of the map. */
@@ -4424,4 +4424,101 @@ test("the season's page is reached from the days, and keeps its season through a
   await page.getByRole("link", { name: "Season 2024/2025" }).click();
   await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
   await expect(heading).toHaveText("Season 2024/25");
+});
+
+const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });
+const entry = (page: Page) => page.evaluate(() => window.history.state.idx as number);
+const overlapping = async (page: Page, one: string, other: string) => {
+  const [a, b] = [await box(page, one), await box(page, other)];
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+};
+
+test.describe("the link one level up", () => {
+  test("from a day back to the list at its place, without the day behind Back", async ({ page }) => {
+    const items = Array.from({ length: 40 }, (_, i) => ({ ...deviceRows.items[0]!, id: i + 1 }));
+    await page.route("**/api/v1/days?*", (route) => route.fulfill({ json: { items, count: 40 } }));
+    await mockDay(page, analysing);
+    await page.goto("/app/");
+    const row = page.locator('main li a[href="/app/days/1"]');
+    await expect(row).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 40));
+    const last = page.locator("main li a").nth(25);
+    await last.scrollIntoViewIfNeeded();
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBeGreaterThan(200);
+    // The row in view leads to another day: the same answer
+    await page.route("**/api/v1/days/26", (route) => route.fulfill({ json: analysing }));
+    await last.click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(place);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("from an area back to the areas with season and pass", async ({ page }) => {
+    await page.goto("/app/areas?season=this&pass=Fictive");
+    await page.getByRole("main").getByRole("link", { name: /^Fictive Peak/ }).click();
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await upTo(page, "Your ski areas").click();
+    await expect(page).toHaveURL(/\/app\/areas\?season=this&pass=Fictive$/);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("after a direct link and a reload it opens the parent", async ({ page }) => {
+    await openDay(page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    const day = page.url();
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    expect(await entry(page)).toBe(2);
+    await page.goto(day);
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+  });
+
+  test("on a map it covers neither the zoom buttons nor the credits, also narrow with large text", async ({ page }, info) => {
+    const sizes = info.project.name === "phone" ? ["as is", "narrow"] : ["as is"];
+    for (const size of sizes) {
+      if (size === "narrow") await page.setViewportSize({ width: 320, height: 740 });
+      for (const open of [() => openDay(page), () => openTapMap(page)]) {
+        await open();
+        if (size === "narrow") await page.addStyleTag({ content: "html { font-size: 200% }" });
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        await expect(page.locator(".maplibregl-ctrl-attrib")).toHaveClass(/maplibregl-compact-show/);
+        const link = await box(page, "main > a");
+        const frame = await box(page, ".hero");
+        expect([Math.round(link.x - frame.x), Math.round(link.y - frame.y)], size).toEqual([8, 8]);
+        expect(link.height, size).toBeGreaterThanOrEqual(44);
+        for (const control of [".maplibregl-ctrl-group", ".maplibregl-ctrl-attrib"]) {
+          expect(await overlapping(page, "main > a", control), `${size} ${control}`).toBe(false);
+        }
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+      }
+      // The card of a tapped line, on the area's map that is open
+      await tapAt(page, 8.005, 47.006);
+      await expect(card(page)).toContainText("Summit Chair");
+      expect(await overlapping(page, "main > a", "main output a"), size).toBe(false);
+      await card(page).getByRole("button", { name: "Close" }).click();
+      await expect(card(page)).toHaveCount(0);
+    }
+  });
+
+  test("without a map it is the first line, above the heading", async ({ page }) => {
+    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
+    for (const [path, name] of [
+      ["/app/areas/1", "Your ski areas"],
+      ["/app/", "Your ski days"],
+    ] as const) {
+      if (path === "/app/") await openDay(page);
+      else await page.goto(path);
+      const link = upTo(page, name);
+      await expect(page.getByText("The map can't be shown.")).toBeVisible();
+      const [a, heading] = [(await link.boundingBox())!, await box(page, "main h1")];
+      expect(a.y).toBeLessThan(20);
+      expect(a.y + a.height).toBeLessThanOrEqual(heading.y);
+    }
+  });
 });

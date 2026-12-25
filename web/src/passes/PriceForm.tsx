@@ -3,7 +3,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { type PriceChange, saveTicketPrice, type TicketDay } from "../api/passes";
-import { action, link } from "../app/ui";
+import { action, link, secondary } from "../app/ui";
 import { formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
 import { money } from "./PassesPage";
@@ -143,8 +143,6 @@ const field =
 // Styles, not classes, for what only this form needs: classes load with the app
 const DANGER = "var(--sl-danger-text)";
 const border = (wrong: boolean) => (wrong ? { borderColor: DANGER, borderWidth: 2 } : undefined);
-const secondary =
-  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
 
 export function PriceForm({ day, prices: { editor, days, passCurrency } }: { day: TicketDay; prices: Prices }) {
   const areas = byNeed(day.areas, passCurrency);

@@ -6,7 +6,7 @@ import { ApiError } from "../api/client";
 import { dayQuery } from "../api/days";
 import { renameTrip, type Trip, tripName, tripQuery, tripsQuery } from "../api/trips";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { action, Failed, Heading, link, Loading, message, Page } from "../app/ui";
+import { action, Failed, Heading, link, Loading, message, Page, secondary } from "../app/ui";
 import { Row } from "../days/DaysPage";
 import { newText } from "../days/newText";
 import { formatDateRange, formatDayMonth, formatNumber } from "../format";
@@ -16,9 +16,6 @@ import { Dotted } from "./TripsPage";
 const MOST_CHARACTERS = 200;
 /** Something that shows, as the server asks (api/trips.py): not only format characters, spaces, marks and blanks. */
 const VISIBLE = /[^\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Z}\u115f\u1160\u3164\uffa0\u2800]/u;
-
-const secondary =
-  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
 
 /** The date with the most metres down, or nothing. Two recordings on a date count together. */
 function best({ rides }: Trip) {

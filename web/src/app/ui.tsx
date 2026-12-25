@@ -5,8 +5,16 @@ import { t } from "../messages";
 
 export const action =
   "inline-flex min-h-11 items-center rounded-lg bg-btn-primary-bg px-4 font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
-export const link =
-  "inline-flex min-h-11 items-center text-link underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+const underlined =
+  "inline-flex min-h-11 items-center underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+export const link = `${underlined} text-link`;
+/** A link or quiet button that deletes or removes. Not beside `link`: of two colour classes either may win. */
+export const dangerLink = `${underlined} text-danger-text`;
+/** Outlined, beside or below an `action`. */
+export const secondary =
+  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+/** Added to `secondary` where it deletes. */
+export const danger = "text-danger-text";
 
 export function Page({ children }: { children: ReactNode }) {
   return <main className="mx-auto max-w-2xl px-4 pt-4 pb-12 wrap-anywhere">{children}</main>;

@@ -9,16 +9,14 @@ import { Link } from "react-router";
 
 import { ApiError, navigation } from "../api/client";
 import { disconnectStrava, setStravaWrite, type Strava, stravaQuery } from "../api/strava";
-import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { danger, Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
 import { t } from "../messages/settings";
 
 const CONNECT = "/accounts/strava/login/?process=connect&next=/app/settings/strava";
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
 const warning = "pt-1 text-sm font-semibold text-warning-text";
-const secondary =
-  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
-// Styles, not classes: classes would load with the app
-const danger = { color: "var(--sl-danger-text)", borderColor: "var(--sl-danger-text)" };
+// A style, not a class: of two border colours either may win
+const dangerBorder = { borderColor: "var(--sl-danger-text)" };
 
 /** The row in the settings that leads here. */
 export function StravaRow() {
@@ -209,14 +207,14 @@ function Disconnect({ data, remove }: { data: Strava; remove: Removal }) {
     return (
       <section className={card}>
         {password}
-        <button ref={opener} type="button" className={secondary} style={danger} onClick={() => setAsking(true)}>
+        <button ref={opener} type="button" className={`${secondary} ${danger}`} style={dangerBorder} onClick={() => setAsking(true)}>
           {t("strava.disconnect")}
         </button>
       </section>
     );
   }
   return (
-    <section ref={question} aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`} className={card} style={danger}>
+    <section ref={question} aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`} className={card} style={dangerBorder}>
       <div className="text-text-primary">
         {password}
         <p id={`${id}-title`} className="font-bold">
@@ -232,8 +230,8 @@ function Disconnect({ data, remove }: { data: Strava; remove: Removal }) {
           <button
             type="button"
             aria-disabled={busy || undefined}
-            className={`${secondary} ${busy ? "opacity-60" : ""}`}
-            style={danger}
+            className={`${secondary} ${danger} ${busy ? "opacity-60" : ""}`}
+            style={dangerBorder}
             onClick={() => {
               if (!busy) remove.mutate();
             }}

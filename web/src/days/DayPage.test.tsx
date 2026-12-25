@@ -529,3 +529,19 @@ test.each([
   await heading();
   expect(document.querySelector('a[href^="/trips"]')).toBeNull();
 });
+
+/** The first thing in the page that the Tab key reaches. */
+const firstControl = () => document.querySelector("main a[href], main button, main input, main select");
+
+test.each([
+  ["a day", day(), 200],
+  ["a day outside the covered areas", day({ area: null, uncovered_start: { lat: 47, lon: 8 } }), 200],
+  ["a day that doesn't exist", {}, 404],
+  ["a failed request", {}, 400],
+])("the link to the days is the first control on %s", async (_, body, status) => {
+  show(body, status);
+  await heading();
+  expect(firstControl()).toBe(screen.getByRole("link", { name: t("days.title") }));
+  expect(firstControl()!.getAttribute("href")).toBe("/");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+});

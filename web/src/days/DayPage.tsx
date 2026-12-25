@@ -6,6 +6,7 @@ import { type Day, dayQuery } from "../api/days";
 import { tripName } from "../api/trips";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { Up } from "../app/up";
 import { formatDate, formatTime } from "../format";
 import { t } from "../messages";
 import { AreaProgress } from "./AreaProgress";
@@ -98,6 +99,7 @@ function DayView({ id }: { id: number }) {
   if (!query.data) {
     return (
       <Page>
+        <Up to="/" label={t("days.title")} />
         <Failed page error={query.error} retry={() => void query.refetch()} />
       </Page>
     );
@@ -109,7 +111,8 @@ function DayView({ id }: { id: number }) {
   const times = `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`;
   const mapFailed = day.processed && noMap && <p className="py-1 text-sm text-text-muted">{t("map.failed")}</p>;
   return (
-    <main className="mx-auto max-w-2xl wrap-anywhere">
+    <main className="relative mx-auto max-w-2xl wrap-anywhere">
+      <Up to="/" label={t("days.title")} map />
       {day.processed && <DayMap day={day} onFail={setNoMap} />}
       {/* A sheet over the foot of the map */}
       <div className="relative rounded-t-2xl bg-bg-page px-4 pt-3 pb-12">

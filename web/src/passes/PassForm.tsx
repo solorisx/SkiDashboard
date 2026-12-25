@@ -6,10 +6,10 @@ import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { CURRENCIES, deleted, deletePass, type PassIn, passesQuery, savePass, type SeasonPass } from "../api/passes";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { action, Failed, Heading, link, Loading, message, Page } from "../app/ui";
+import { action, danger, Failed, Heading, link, Loading, message, Page, secondary } from "../app/ui";
 import { t } from "../messages/passes";
 import { card, datesOf, name, today } from "./PassesPage";
-import { border, box, DANGER, field, secondary, type Target, TargetSearch } from "./TargetSearch";
+import { border, box, DANGER, field, type Target, TargetSearch } from "./TargetSearch";
 
 /** Where the form was opened from, by the state of its history entry: the pass's page, and the tab before that. */
 type From = { fromTab?: boolean; fromPass?: boolean } | null;
@@ -348,7 +348,7 @@ function Delete({ pass }: { pass: SeasonPass }) {
   if (!asking) {
     return (
       <div className="flex justify-center pt-4">
-        <button ref={opener} type="button" className={secondary} style={{ color: DANGER }} onClick={() => setAsking(true)}>
+        <button ref={opener} type="button" className={`${secondary} ${danger}`} onClick={() => setAsking(true)}>
           {t("form.delete")}
         </button>
       </div>
@@ -377,8 +377,8 @@ function Delete({ pass }: { pass: SeasonPass }) {
         <button
           type="button"
           aria-disabled={busy || undefined}
-          className={`${secondary} ${busy ? "opacity-60" : ""}`}
-          style={{ color: DANGER, ...border(true) }}
+          className={`${secondary} ${danger} ${busy ? "opacity-60" : ""}`}
+          style={border(true)}
           onClick={() => {
             if (busy) return;
             remove.mutate(undefined, {

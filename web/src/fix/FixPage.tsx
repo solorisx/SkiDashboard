@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import { type Day, dayQuery } from "../api/days";
 import { type ChangeRide, type FixRun, nearbyPistesQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { Up } from "../app/up";
 import { formatDate, formatTime } from "../format";
 import { beside, gradeOf, LiftSign, liftType, PisteSign, pisteName, schemeOf } from "../lines/signs";
 import { t } from "../messages/fix";
@@ -131,6 +131,7 @@ export function FixPage({ id }: { id: number }) {
 
   const gonePage = (error: unknown) => (
     <Page>
+      <Up to={`/days/${id}`} label={t("fix.back")} />
       <Failed page error={error} retry={() => void dayResult.refetch()} />
     </Page>
   );
@@ -411,13 +412,11 @@ export function FixPage({ id }: { id: number }) {
   const shown = bar !== "" || undo !== null;
   return (
     <main className="mx-auto max-w-2xl px-4 pt-4 pb-6 wrap-anywhere">
+      <Up to={`/days/${id}`} label={t("fix.back")} />
       <Heading title={`${title} · ${date}`} className="text-2xl font-bold">
         {title}
       </Heading>
       <p className="text-text-muted">{[date, ...areas].join(" · ")}</p>
-      <Link to={`/days/${id}`} className={link}>
-        {t("fix.back")}
-      </Link>
       {day.uncovered_start ? (
         <p className="pt-2">{t("fix.uncovered")}</p>
       ) : !day.processed ? (

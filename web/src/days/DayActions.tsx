@@ -5,14 +5,12 @@ import { useNavigate } from "react-router";
 
 import { ApiError } from "../api/client";
 import { type Day, deleteDay } from "../api/days";
-import { link } from "../app/ui";
+import { danger, link, secondary } from "../app/ui";
 import { formatDate } from "../format";
 import { t } from "../messages/delete";
 
 const quiet = `${link} inline-flex min-h-11 cursor-pointer items-center`;
-const DANGER = "var(--sl-danger-text)";
-const button =
-  "min-h-11 cursor-pointer rounded-lg border border-border-strong px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+const button = `${secondary} cursor-pointer py-2`;
 // Everything a day counts in, and where it is listed once it is deleted
 const STALE = ["days", "areas", "passes", "imports", "deleted-days", "deleted-days-count"];
 
@@ -66,15 +64,14 @@ function Question({ day, onClose }: { day: Day; onClose: () => void }) {
         <p className="pt-2">{t("delete.text")}</p>
         <p className="pt-2">{t(day.strava_url ? "delete.strava" : "delete.file")}</p>
       </div>
-      <p role="alert" className={remove.isError ? "pt-2 font-semibold" : "sr-only"} style={{ color: DANGER }}>
+      <p role="alert" className={remove.isError ? `pt-2 font-semibold ${danger}` : "sr-only"}>
         {remove.isError ? t(remove.error instanceof ApiError && remove.error.status === 409 ? "delete.busy" : "delete.failed") : ""}
       </p>
       <div className="flex flex-wrap items-center gap-2 pt-3">
         <button
           type="button"
           aria-disabled={busy || undefined}
-          className={`${button} ${faded}`}
-          style={{ color: DANGER }}
+          className={`${button} ${danger} ${faded}`}
           onClick={() => {
             // In the day's place, so that Back doesn't show it
             if (!busy) remove.mutate(undefined, { onSuccess: () => void navigate("/", { replace: true, state: { deleted: true } }) });

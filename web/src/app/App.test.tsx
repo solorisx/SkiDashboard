@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createBrowserRouter, createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { navigation, session } from "../api/client";
@@ -264,4 +264,18 @@ describe("the page starts again, with nothing on it", () => {
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
     expect(state()).toEqual(AS_BEFORE);
   });
+});
+
+test("a day opened from the list: the link up goes back, not on to another entry", async () => {
+  answerMe(me);
+  window.history.replaceState(null, "", "/");
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={createBrowserRouter(routes)} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("link", { name: /10 Jan/ }));
+  await vi.waitFor(() => expect(window.history.state.idx).toBe(1));
+  fireEvent.click(await screen.findByRole("link", { name: t("days.title") }));
+  await vi.waitFor(() => expect([window.location.pathname, window.history.state.idx]).toEqual(["/", 0]));
 });

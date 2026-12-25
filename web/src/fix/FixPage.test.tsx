@@ -96,7 +96,7 @@ function show() {
       if (url.pathname.endsWith("/lifts")) return Response.json(lifts);
       if (url.pathname.endsWith("/pistes")) return Response.json(pistes);
       if (url.pathname.endsWith("/areas")) return Response.json([]);
-      return Response.json(day);
+      return Response.json(day ?? {}, { status: day ? 200 : 404 });
     }
     const text = await request.text();
     const found = { method: request.method, path: url.pathname, query: url.search, body: text ? JSON.parse(text) : null };
@@ -1078,4 +1078,21 @@ test("the rides that don't load: a message and another try", async () => {
   readRides = () => Response.json(state);
   fireEvent.click(retry);
   expect(await screen.findByText("Sunny Chair")).toBeDefined();
+});
+
+test("the link back to the day is above the heading, the first control of the page", async () => {
+  show();
+  await loaded();
+  const up = screen.getByRole("link", { name: t("fix.back") });
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(document.querySelector("main a[href], main button, main input, main select")).toBe(up);
+  expect(up.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(document.activeElement).toBe(heading);
+});
+
+test("a day that is gone has the link back too", async () => {
+  day = null as unknown as typeof day;
+  show();
+  await screen.findByRole("heading", { level: 1, name: t("day.notFound") });
+  expect(screen.getByRole("link", { name: t("fix.back") }).getAttribute("href")).toBe("/days/7");
 });
