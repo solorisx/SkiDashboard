@@ -278,6 +278,10 @@ def _payload(record, exc_info, task):
         parts = [exception, *innermost_own]
         if innermost_own[0].endswith("middleware.py"):
             parts.append(url_pattern or task)
+    # Set by a caller whose errors are one each, not one per place. Only hashed: it is never in the report
+    report_key = getattr(record, "report_key", None)
+    if report_key is not None:
+        parts.append(report_key)
     return {
         "key": hashlib.sha256("|".join(str(part) for part in parts).encode()).hexdigest()[:32],
         "exception": exception,
