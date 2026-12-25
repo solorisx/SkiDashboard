@@ -26,6 +26,7 @@ export const routes: RouteObject[] = [
       { path: "passes", element: <OnDemand part="passes" title={t("passes.title")} show={(passes) => <passes.PassesPage />} /> },
       { path: "passes/without", element: <OnDemand part="passes" title={t("without.title")} show={(passes) => <passes.TicketDaysPage />} /> },
       { path: "passes/compare", element: <OnDemand part="passes" title={t("passes.title")} show={(passes) => <passes.ComparePage />} /> },
+      { path: "passes/next", element: <OnDemand part="passes" title={t("passes.title")} show={(passes) => <passes.NextSeasonPage />} /> },
       { path: "passes/new", element: <OnDemand part="passes" title={t("pass.add")} show={(passes) => <passes.NewPassPage />} /> },
       { path: "passes/:id", element: <OnDemand part="passes" title={t("pass.title")} show={(passes) => <passes.PassPage />} /> },
       { path: "passes/:id/edit", element: <OnDemand part="passes" title={t("pass.edit")} show={(passes) => <passes.EditPassPage />} /> },

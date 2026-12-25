@@ -1,4 +1,4 @@
-import type { Comparison, ComparisonRow, Money, PassDetail, SeasonPass, TicketDay, TicketDays } from "../api/passes";
+import type { Comparison, ComparisonRow, Money, NextComparison, PassDetail, SeasonPass, TicketDay, TicketDays } from "../api/passes";
 
 export const chf = (amount: string): Money => ({ amount, currency: "CHF" });
 
@@ -58,6 +58,7 @@ export const ticketDays = (change: Partial<TicketDays> = {}): TicketDays => ({
   unpriced_days: 0,
   days_without_area: 0,
   compare_season: null,
+  next_season: false,
   ...change,
 });
 
@@ -97,7 +98,7 @@ export const ticketsOnly = comparisonRow([], "1890.00", "2403.00", 27);
 const cost = ({ low, high }: ComparisonRow) => Number(low.amount) + Number(high.amount);
 
 /** Throws on an answer the server can't give: rows out of order, or a first name that isn't the cheapest. */
-function possible(answer: Comparison) {
+function possible<T extends Comparison>(answer: T) {
   const { verdict, rows, named, mine } = answer;
   if (verdict === "incomplete" || !rows.length) return answer;
   if (rows.some((row, at) => at > 0 && cost(row) < cost(rows[at - 1]!))) throw new Error("Rows out of order");
@@ -123,6 +124,21 @@ export function comparison(change: Partial<Comparison> = {}): Comparison {
     left_out: [],
     tickets: [{ id: 1, name: "Fictive Alps", days: 27, low: chf("70.00"), high: chf("89.00"), currency: "CHF", own: false }],
     missing: [],
+    ...change,
+  });
+}
+
+/** Next season as planned from the 27 days of 2025/26; refused as `comparison` refuses. */
+export function nextComparison(change: Partial<NextComparison> = {}): NextComparison {
+  const { tickets } = comparison();
+  return possible({
+    ...comparison(),
+    season: "2026-2027",
+    seasons: ["2025-2026", "2024-2025"],
+    basis: "2025-2026",
+    basis_days: 27,
+    areas: [{ id: 1, name: "Fictive Alps", days: 27, wanted: 27 }],
+    tickets: tickets.map((ticket) => ({ ...ticket, from_last_season: false })),
     ...change,
   });
 }

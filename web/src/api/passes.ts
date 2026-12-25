@@ -12,6 +12,7 @@ export type PassIn = components["schemas"]["PassIn"];
 export type Network = components["schemas"]["NetworkOut"];
 export type Comparison = components["schemas"]["ComparisonOut"];
 export type ComparisonRow = components["schemas"]["ComparisonRow"];
+export type NextComparison = components["schemas"]["NextComparisonOut"];
 
 /** The server's `CURRENCIES`. */
 export const CURRENCIES = ["CHF", "EUR", "USD", "GBP", "JPY", "CNY"];
@@ -56,6 +57,20 @@ export const comparisonQuery = (season: string) =>
     queryKey: ["passes", "comparison", season],
     queryFn: async ({ signal }) => {
       const { data } = await api.GET("/api/v1/pass-comparison", { params: { query: { season } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    refetchOnWindowFocus: "always",
+  });
+
+/** What next season would cost. `search`: "basis" and "days", as in the address of the page. */
+export const nextSeasonQuery = (search: string) =>
+  queryOptions({
+    queryKey: ["passes", "next", search],
+    queryFn: async ({ signal }) => {
+      const asked = new URLSearchParams(search);
+      const query = { basis: asked.get("basis") ?? "", days: asked.getAll("days") };
+      const { data } = await api.GET("/api/v1/pass-comparison/next", { params: { query }, signal });
       if (!data) throw new Error("Empty response");
       return data;
     },

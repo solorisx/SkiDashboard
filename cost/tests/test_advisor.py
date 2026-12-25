@@ -8,7 +8,7 @@ from decimal import Decimal
 from django.test import SimpleTestCase
 from djmoney.money import Money
 
-from cost.advisor import compare, offer_pass, offer_price, season_of, total
+from cost.advisor import compare, offer_pass, offer_price, plan, season_of, total
 from cost.models import PassOffer, SeasonPass
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
@@ -329,3 +329,80 @@ class Speed(SimpleTestCase):
         found = run(offers, prices, days, lambda area, on: money("60", "80"))
         self.assertLess(time.perf_counter() - start, 1)
         self.assertEqual(sum(len(r.passes) < 2 for r in found.rows), 13)
+
+
+class Plan(SimpleTestCase):
+    """The days of the season 2026/27, planned from those of 2025/26."""
+
+    season = date(2026, 7, 1), date(2027, 6, 30)
+
+    def plan(self, days, wanted=None, season=None, **kwargs):
+        return plan(days, wanted or {}, *(season or self.season), **kwargs)
+
+    def test_each_day_moves_by_364_days_and_keeps_its_weekday(self):
+        days = {date(2026, 1, 10): {A}, date(2026, 1, 11): {A, B}}
+        self.assertEqual(self.plan(days), {date(2027, 1, 9): {A}, date(2027, 1, 10): {A, B}})
+        # From the season before last, two such steps
+        self.assertEqual(self.plan({date(2025, 1, 11): {A}}, years=2), {date(2027, 1, 9): {A}})
+
+    def test_with_fewer_days_the_latest_of_that_area_go(self):
+        days = {date(2026, 1, 3): {A}, date(2026, 1, 4): {A, B}, date(2026, 1, 5): {B}}
+        self.assertEqual(self.plan(days, {A: 1}), {date(2027, 1, 2): {A}, date(2027, 1, 3): {B}, date(2027, 1, 4): {B}})
+        self.assertEqual(self.plan(days, {A: 0, B: 0}), {})
+
+    def test_more_days_are_free_dates_nearest_to_the_first_of_february(self):
+        days = {date(2026, 2, 2): {B}}  # moves to 1 February 2027
+        self.assertEqual(
+            self.plan(days, {A: 3}),
+            {date(2027, 1, 30): {A}, date(2027, 1, 31): {A}, date(2027, 2, 1): {B}, date(2027, 2, 2): {A}},
+        )
+
+    def test_the_date_of_a_day_that_goes_is_free_again(self):
+        days = {date(2026, 2, 2): {B}}
+        self.assertEqual(self.plan(days, {A: 1, B: 0}), {date(2027, 2, 1): {A}})
+
+    def test_a_season_with_29_february(self):
+        season = date(2027, 7, 1), date(2028, 6, 30)
+        days = {date(2027, 3, 1): {A}}  # moves to Monday 28 February 2028
+        self.assertEqual(
+            sorted(self.plan(days, {A: 3}, season)), [date(2028, 1, 31), date(2028, 2, 1), date(2028, 2, 28)]
+        )
+        self.assertEqual(self.plan({date(2027, 3, 2): {A}}, season=season), {date(2028, 2, 29): {A}})
+
+    def test_a_season_that_starts_in_january(self):
+        season = date(2027, 1, 1), date(2027, 12, 31)
+        # 1 January 2026 moves to 31 December 2026, before the season: the next free Thursday, not the taken 7th
+        days = {date(2026, 1, 1): {A}, date(2026, 1, 8): {B}}
+        self.assertEqual(self.plan(days, season=season), {date(2027, 1, 7): {B}, date(2027, 1, 14): {A}})
+        # The 1 February of the season is at its start
+        self.assertEqual(self.plan({}, {A: 1}, season), {date(2027, 2, 1): {A}})
+
+    def test_a_season_with_no_free_date_left(self):
+        planned = self.plan({}, {A: 200, B: 200})
+        self.assertEqual(len(planned), 365)
+
+    def test_random_plans(self):
+        chance = random.Random(510)
+        for case in range(500):
+            start = date(2025, chance.choice([1, 7, 10]), 1)
+            season = start.replace(year=start.year + 1), start.replace(year=start.year + 2) - timedelta(days=1)
+            days = {
+                start + timedelta(days=number): set(chance.sample([A, B, C], chance.randint(1, 2)))
+                for number in chance.sample(range(365), chance.randint(0, 30))
+            }
+            wanted = {area: chance.randint(0, 40) for area in chance.sample([A, B, C], chance.randint(0, 3))}
+            with self.subTest(case, start=start, wanted=wanted):
+                found = self.plan(days, wanted, season)
+                self.assertEqual(found, self.plan(dict(reversed(days.items())), dict(wanted), season))
+                self.assertTrue(all(season[0] <= day <= season[1] and areas for day, areas in found.items()))
+                for area in (A, B, C):
+                    before = sorted(day for day, areas in days.items() if area in areas)
+                    after = sorted(day for day, areas in found.items() if area in areas)
+                    number = wanted.get(area, len(before))
+                    self.assertEqual(len(after), number)
+                    moved = sorted(self.plan(days, {}, season))
+                    kept = [day for day in moved if area in self.plan(days, {}, season)[day]][:number]
+                    self.assertLessEqual(set(kept), set(after))
+                if not wanted:
+                    self.assertEqual(len(found), len(days))
+                    self.assertEqual(sorted(d.weekday() for d in found), sorted(d.weekday() for d in days))

@@ -301,6 +301,7 @@
               "/passes",
               "/passes/without",
               "/passes/compare",
+              "/passes/next",
               "/passes/new",
               "/passes/:id",
               "/passes/:id/edit",
@@ -2234,6 +2235,149 @@
         "title": "NextArea",
         "type": "object"
       },
+      "NextComparisonOut": {
+        "description": "``season`` is next season; ``days`` and the tickets are the planned ones, ``days_without_area`` the basis's.\n\n``seasons``: those the days can be taken from. ``no_days`` with ``rows``: no day is wanted anywhere.",
+        "properties": {
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "basis_days": {
+            "title": "Basis Days",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "days_without_area": {
+            "title": "Days Without Area",
+            "type": "integer"
+          },
+          "left_out": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "mine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonRow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mine_left_out": {
+            "title": "Mine Left Out",
+            "type": "boolean"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingPrice"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "named": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Named",
+            "type": "array"
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/UsedRate"
+            },
+            "title": "Rates",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          },
+          "seasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Seasons",
+            "type": "array"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/NextTicket"
+            },
+            "title": "Tickets",
+            "type": "array"
+          },
+          "verdict": {
+            "enum": [
+              "cheapest",
+              "close",
+              "incomplete",
+              "no_offers",
+              "no_days"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "season",
+          "running",
+          "seasons",
+          "days",
+          "days_without_area",
+          "currency",
+          "rates",
+          "verdict",
+          "named",
+          "rows",
+          "mine",
+          "mine_left_out",
+          "left_out",
+          "tickets",
+          "missing",
+          "basis",
+          "basis_days",
+          "areas"
+        ],
+        "title": "NextComparisonOut",
+        "type": "object"
+      },
       "NextOut": {
         "properties": {
           "areas": {
@@ -2294,6 +2438,52 @@
           "max_days"
         ],
         "title": "NextPass",
+        "type": "object"
+      },
+      "NextTicket": {
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "from_last_season": {
+            "title": "From Last Season",
+            "type": "boolean"
+          },
+          "high": {
+            "$ref": "#/components/schemas/MoneyOut"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "low": {
+            "$ref": "#/components/schemas/MoneyOut"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "own": {
+            "title": "Own",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "days",
+          "low",
+          "high",
+          "currency",
+          "own",
+          "from_last_season"
+        ],
+        "title": "NextTicket",
         "type": "object"
       },
       "OtherDayOut": {
@@ -2824,6 +3014,34 @@
           "listed"
         ],
         "title": "PisteRideOut",
+        "type": "object"
+      },
+      "PlannedArea": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "wanted": {
+            "title": "Wanted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "days",
+          "wanted"
+        ],
+        "title": "PlannedArea",
         "type": "object"
       },
       "RecapArea": {
@@ -4130,6 +4348,10 @@
             "title": "Days Without Area",
             "type": "integer"
           },
+          "next_season": {
+            "title": "Next Season",
+            "type": "boolean"
+          },
           "totals": {
             "items": {
               "$ref": "#/components/schemas/MoneyOut"
@@ -4147,7 +4369,8 @@
           "totals",
           "unpriced_days",
           "days_without_area",
-          "compare_season"
+          "compare_season",
+          "next_season"
         ],
         "title": "TicketDaysOut",
         "type": "object"
@@ -8244,6 +8467,125 @@
         "summary": "Pass Comparison"
       }
     },
+    "/api/v1/pass-comparison/next": {
+      "get": {
+        "description": "What next season would cost with each listed pass, if the days of ``basis`` were skied again.\n\n``basis``: this season or the last, without it the one with more ski days. ``days``: \"area:number\" for each\narea of the basis that is to have another number of days; at most 50, up to 200 each and 250 in all. Offers and\nown passes are next season's, offers at the price of today; a day ticket is next season's where known. The\nanswer otherwise reads as that of ``/pass-comparison``. Nothing is stored.",
+        "operationId": "next_pass_comparison",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "basis",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Basis",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Days",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextComparisonOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Next Pass Comparison"
+      }
+    },
     "/api/v1/passes": {
       "get": {
         "description": "All passes of the user, newest first, whatever the plan.\n\nA ski day counts for one pass and is compared with one full-day ticket. ``verdict.saving`` is tickets minus price\n(negative when short). Where a day ticket has a range its lowest price counts, so ``tickets`` and ``saving`` are at\nleast that much if ``from_lowest`` or ``unpriced_days`` is not 0. Today is in the profile's time zone.",
@@ -9773,7 +10115,7 @@
     },
     "/api/v1/ticket-days": {
       "get": {
-        "description": "The days with an area that no pass covers, newest first; without ``season`` all time.\n\n``totals`` adds up the known tickets, the lowest price of a range, one amount per currency;\n``days_without_area`` counts the dates whose\nactivities have no ski area at all. ``compare_season`` doesn't depend on ``season``.",
+        "description": "The days with an area that no pass covers, newest first; without ``season`` all time.\n\n``totals`` adds up the known tickets, the lowest price of a range, one amount per currency;\n``days_without_area`` counts the dates whose\nactivities have no ski area at all. ``compare_season`` and ``next_season`` don't depend on ``season``.",
         "operationId": "ticket_days",
         "parameters": [
           {
