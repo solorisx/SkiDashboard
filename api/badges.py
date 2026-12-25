@@ -6,6 +6,7 @@ Nothing is awarded here. What counts and how is ``activities.area_badges``, the 
 import datetime
 from typing import Literal
 
+from django.db.models import Exists, OuterRef
 from ninja import Schema
 
 from activities import area_badges
@@ -13,7 +14,7 @@ from activities.badges import shown
 from activities.models import Activity, ActivityBadge
 from activities.utils.seasons import local_dates
 from osm import area_map as area_maps
-from osm.models import SkiAreaNetwork
+from osm.models import SkiArea, SkiAreaNetwork
 
 from .areas import _pass_areas, _period
 from .base import ScopedRouter
@@ -27,6 +28,7 @@ class BadgeArea(Schema):
     id: int
     name: str
     country: str | None
+    has_page: bool  # false: the app doesn't cover the area, so there is no area page
 
 
 class NamedNetwork(Schema):
@@ -42,7 +44,7 @@ class EarnedBadge(Schema):
     description: str
     day_id: int
     date: datetime.date
-    area: BadgeArea | None  # null also if the area is gone
+    area: BadgeArea | None  # null if the area is gone
     network: NamedNetwork | None
     new_since: int  # of a 100 % or colour badge: lines first stored after the award and not ridden
 
@@ -88,13 +90,16 @@ def _highest(rows):
 
 
 def _areas(request, ids, osm_ids):
-    """({id: area}, {osm_id: area}) of those the app covers, as the answer has them."""
+    """({id: area}, {osm_id: area}) of those with a name, as the answer has them."""
     by_id, by_osm = {}, {}
     if ids or osm_ids:
-        covered = area_maps.covered().filter(pk__in=ids) | area_maps.covered().filter(osm_id__in=osm_ids)
-        for row in covered.values("id", "osm_id", "name", "country"):
-            country = row["country"].upper() if row["country"] else None
-            by_id[row["id"]] = by_osm[row["osm_id"]] = {"id": row["id"], "name": row["name"], "country": country}
+        named = request.scope.shared(SkiArea).filter(name__gt="")
+        wanted = named.filter(pk__in=ids) | named.filter(osm_id__in=osm_ids)
+        wanted = wanted.annotate(has_page=Exists(area_maps.covered().filter(pk=OuterRef("pk"))))
+        for row in wanted.values("id", "osm_id", "name", "country", "has_page"):
+            osm_id = row.pop("osm_id")
+            row["country"] = row["country"].upper() if row["country"] else None
+            by_id[row["id"]] = by_osm[osm_id] = row
     return by_id, by_osm
 
 
