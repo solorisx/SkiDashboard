@@ -1,4 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
+import { mapShares, PINK_TILE } from "../scripts/e2e-fixture";
 import { expect, test } from "./helpers";
 import type { Page } from "@playwright/test";
 
@@ -72,6 +73,37 @@ test("after one visit the app starts without a signal, and the worker stores onl
   await expect(page).toHaveURL(/\/app\/$/);
   await page.reload();
   await expect(page.getByRole("navigation")).toBeVisible();
+});
+
+// Under the enforced policy, with the map's worker started from a `blob:` address
+test("the map draws tiles and lines under the policy, with and without a signal", async ({ page, context }) => {
+  await context.route("http://tiles.invalid/**", (route) => route.fulfill({ contentType: "image/png", body: PINK_TILE }));
+  const workers: string[] = [];
+  page.on("worker", (worker) => workers.push(worker.url()));
+  const drawn = async () => {
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await expect.poll(async () => (await mapShares(page)).tiles).toBeGreaterThan(0.5);
+    await expect.poll(async () => (await mapShares(page)).other).toBeGreaterThan(0.003);
+  };
+  const policy = async () => (await page.reload())!.headers()["content-security-policy"];
+
+  await page.goto("/app/");
+  await controlled(page);
+  await page.getByRole("link", { name: DAY }).click();
+  await drawn();
+  expect(workers.at(-1)).toMatch(/^blob:/);
+  const online = await policy();
+  expect(online).toContain("connect-src 'self' http://tiles.invalid");
+  await drawn();
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+  await drawn();
+
+  await context.setOffline(true);
+  // The worker's built-in page
+  expect(await policy()).toBe(online);
+  await drawn();
+  expect(workers.at(-1)).toMatch(/^blob:/);
 });
 
 // The sign-in page asks other hosts for files: still refused here, but not a failure of this test

@@ -14,6 +14,7 @@ from django.utils.safestring import mark_safe
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
+from .csp import policy_header
 from .moved import uses_new, way_back
 from .new_client import client_enabled_for, worker_enabled
 
@@ -78,7 +79,7 @@ def client_shell(request):
         return HttpResponse("The app is not built.", status=503, content_type="text/plain")
     # The client shows no messages: left waiting, they would turn up on some later page, for whoever is there
     list(get_messages(request))
-    response = HttpResponse(html)
+    response = HttpResponse(html, headers=policy_header())
     response["Cache-Control"] = "private, no-cache"
     return response
 
@@ -97,8 +98,8 @@ def client_share(request):
     return response
 
 
-def _worker_values():
-    """What app-sw.js needs: the built page, the addresses it stores and a name for the two."""
+def _worker_values(policy):
+    """What app-sw.js needs: the built page, the addresses it stores, a name for the two and the page's policy."""
     shell = _page()
     built = INDEX.parent / "assets"
     # .gz and .br are the same files again, compressed for the server to pick
@@ -110,7 +111,7 @@ def _worker_values():
     digest = hashlib.sha256(json.dumps([shell, addresses]).encode())
     for mark in marks:
         digest.update(mark.read_bytes())
-    values = {"cache": f"slopelog-app-{digest.hexdigest()[:16]}", "shell": shell, "assets": addresses}
+    values = {"cache": f"slopelog-app-{digest.hexdigest()[:16]}", "shell": shell, "assets": addresses, "policy": policy}
     return {name: mark_safe(json.dumps(value)) for name, value in values.items()}  # a script, not HTML
 
 
@@ -128,14 +129,15 @@ def client_worker(request):
 
     Switched off, it is the worker that removes itself: never a 404, which would leave the old one on the devices.
     """
+    policy = policy_header()
     if worker_enabled():
         try:
-            body = render_to_string("pwa/app-sw.js", _worker_values())
+            body = render_to_string("pwa/app-sw.js", _worker_values(policy))
         except FileNotFoundError:
             logger.error("The client has not been built (see docs/dev-guide.md)")
             return HttpResponse("The app is not built.", status=503, content_type="text/plain")
     else:
         body = render_to_string("pwa/app-sw-off.js")
-    response = HttpResponse(body, content_type="application/javascript")
+    response = HttpResponse(body, content_type="application/javascript", headers=policy)
     response["Cache-Control"] = "no-cache"
     return response
