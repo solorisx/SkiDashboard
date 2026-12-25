@@ -531,32 +531,38 @@ const presold = compared(LONG_PASS, chf("899.00"), { presale_until: "2025-11-30"
 const hill = compared("Home Hill", eurOf("420.00"), { limited: true });
 const ticketsOf = (id: number, name: string, low: string, high: string, days: number, own = false) =>
   ({ id, name, days, low: chf(low), high: chf(high), currency: "CHF", own });
+// 27 days, day tickets at CHF 70 to 89: every total is a pass price and that many tickets
+const offered = [
+  comparisonRow([presold], "1109.00", "1166.00"),
+  comparisonRow([presold, compared("Lone Peak", chf("310.00"))], "1279.00", "1298.00", 1),
+  comparisonRow([compared("Lone Peak", chf("310.00"))], "1640.00", "2001.00", 19),
+  ticketsOnly,
+];
+// Another pass would have been cheaper than the own one
 const cheapest = comparison({
   days_without_area: 1,
-  rows: [
-    comparisonRow([presold], "1957.00", "2157.00"),
-    comparisonRow([presold, compared("Lone Peak", chf("310.00"))], "2167.00", "2207.00", 1),
-    comparisonRow([compared("Lone Peak", chf("310.00"))], "2390.00", "2590.00", 19),
-    ticketsOnly,
-  ],
+  rows: offered,
+  mine: comparisonRow([compared("Lone Peak", chf("350.00"))], "1680.00", "2041.00", 19),
   tickets: [ticketsOf(1, "Fictive Glacier Arena and Far Side Panorama World", "70.00", "89.00", 24), ticketsOf(2, "Lone Peak", "54.00", "54.00", 3, true)],
 });
-const ownTwo = comparison({
+const ownClose = comparison({
   verdict: "close",
   named: [0, null],
   running: true,
-  mine: comparisonRow([compared("Fictive Alps", chf("980.00")), hill], "2010.00", "2130.00", 5),
+  rows: offered,
+  mine: comparisonRow([hill], "1141.80", "1236.80", 5),
   rates: [{ currency: "EUR", chf: "0.93", valid_from: "2025-07-01" }],
 });
 const yours = comparison({
   named: [null],
   left_out: ["Sterling Fell"],
-  mine: comparisonRow([compared(LONG_PASS, chf("880.00"), { limited: true })], "1090.00"),
+  rows: offered,
+  mine: comparisonRow([compared(LONG_PASS, chf("850.00"), { limited: true })], "1060.00", "1117.00"),
 });
 const unpricedComparison = comparison({
   verdict: "incomplete",
   named: [],
-  rows: [comparisonRow([presold], "1100.00", "1100.00", 3, 3), comparisonRow([], "900.00", "990.00", 27, 3)],
+  rows: [comparisonRow([presold], "899.00", "899.00", 3, 3), comparisonRow([], "1680.00", "2136.00", 27, 3)],
   missing: [
     { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: ["2026-01-10", "2026-01-11", "2026-01-12"], currency: null },
     { id: 2, name: "Far Side", days: ["2026-01-10"], currency: "GBP" },
@@ -566,7 +572,7 @@ const nothingToCompare = (verdict: "no_offers" | "no_days") => comparison({ verd
 const compareScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/compare", ready, mock: { url: COMPARISON, json } });
 SCREENS.push(
   compareScreen("compare-cheapest", "Cheapest would have been", cheapest),
-  compareScreen("compare-close", "are close", ownTwo),
+  compareScreen("compare-close", "Too close to call", ownClose),
   compareScreen("compare-yours", "Your choice was the cheapest", yours),
   compareScreen("compare-incomplete", "2 areas have no day-ticket price", unpricedComparison),
   compareScreen("compare-no-offers", "No pass prices are listed", nothingToCompare("no_offers")),
@@ -4565,7 +4571,7 @@ for (const theme of ["light", "dark"] as const) {
     test.use({ theme });
 
     test("compare-counted-and-form", async ({ page, checkScreen }) => {
-      await page.route(COMPARISON, (route) => route.fulfill({ json: ownTwo }));
+      await page.route(COMPARISON, (route) => route.fulfill({ json: ownClose }));
       await page.goto("/app/passes/compare");
       await page.getByText("What was counted").click();
       await expect(page.locator("[data-counted]")).toBeVisible();
@@ -4582,7 +4588,7 @@ for (const theme of ["light", "dark"] as const) {
 for (const width of [320, 360]) {
   test(`the comparison: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
-    for (const json of [cheapest, ownTwo, yours, unpricedComparison, nothingToCompare("no_offers")]) {
+    for (const json of [cheapest, ownClose, yours, unpricedComparison, nothingToCompare("no_offers")]) {
       await page.unroute(COMPARISON);
       await page.route(COMPARISON, (route) => route.fulfill({ json }));
       await page.goto("/app/passes/compare");

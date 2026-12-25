@@ -57,6 +57,7 @@ export const ticketDays = (change: Partial<TicketDays> = {}): TicketDays => ({
   totals: [],
   unpriced_days: 0,
   days_without_area: 0,
+  compare_season: null,
   ...change,
 });
 
@@ -90,10 +91,23 @@ export function comparisonRow(passes: Compared[], low: string, high = low, ticke
 }
 
 const fictive = compared("Fictive Card", chf("899.00"), { presale_until: "2025-11-30", later_price: chf("999.00") });
-export const ticketsOnly = comparisonRow([], "1890.00", "1890.00", 27);
+// 27 days at CHF 70 to 89
+export const ticketsOnly = comparisonRow([], "1890.00", "2403.00", 27);
+
+const cost = ({ low, high }: ComparisonRow) => Number(low.amount) + Number(high.amount);
+
+/** Throws on an answer the server can't give: rows out of order, or a first name that isn't the cheapest. */
+function possible(answer: Comparison) {
+  const { verdict, rows, named, mine } = answer;
+  if (verdict === "incomplete" || !rows.length) return answer;
+  if (rows.some((row, at) => at > 0 && cost(row) < cost(rows[at - 1]!))) throw new Error("Rows out of order");
+  const [first] = named;
+  if (first === null ? cost(mine!) > cost(rows[0]!) : first !== 0) throw new Error("The first name isn't the cheapest");
+  return answer;
+}
 
 export function comparison(change: Partial<Comparison> = {}): Comparison {
-  return {
+  return possible({
     season: "2025-2026",
     running: false,
     seasons: ["2025-2026", "2024-2025"],
@@ -103,12 +117,12 @@ export function comparison(change: Partial<Comparison> = {}): Comparison {
     rates: [],
     verdict: "cheapest",
     named: [0],
-    rows: [comparisonRow([fictive], "1957.00", "2157.00"), ticketsOnly],
+    rows: [comparisonRow([fictive], "1109.00", "1166.00"), ticketsOnly],
     mine: null,
     mine_left_out: false,
     left_out: [],
-    tickets: [{ id: 1, name: "Fictive Alps", days: 27, low: chf("70.00"), high: chf("70.00"), currency: "CHF", own: false }],
+    tickets: [{ id: 1, name: "Fictive Alps", days: 27, low: chf("70.00"), high: chf("89.00"), currency: "CHF", own: false }],
     missing: [],
     ...change,
-  };
+  });
 }

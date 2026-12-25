@@ -175,28 +175,30 @@ def _shown(result):
     return [row for row in result.rows if not row.passes or row in with_passes]
 
 
-def _named(result, rows, mine, same_passes):
-    """(verdict, what it names). ``same_passes(row)``: whether the row is made of what the user holds.
+def _named(rows, mine, same_passes):
+    """(verdict, what it names: rows, None for the user's own passes), for ``rows`` cheapest first.
 
-    The user's own passes are the cheapest if no row can be cheaper: each is clear of them, costs the same, or is
-    the same passes at no lower price.
+    ``same_passes(row)``: whether the row is made of what the user holds. The own passes stand among the rows by
+    low plus high, behind a row on a tie; the first is named, with the next one that overlaps it. Left out are the
+    own passes where they are the cheapest row's at a higher price, and, as no rivals of the own
+    passes, rows of the same passes at no lower price and a row at the very same fixed amount.
     """
-    best = rows[0]
+    ordered = rows
     if mine is not None and not mine.unpriced:
-        if all(
-            mine.high <= row.low
-            or (row.low, row.high) == (mine.low, mine.high)
-            or (same_passes(row) and mine.low <= row.low and mine.high <= row.high)
-            for row in result.rows
-        ):
-            return "cheapest", [None]
-        # Overlapping what is otherwise the cheapest; the same passes at a lower price are not a rival
-        overlaps = not same_passes(best) and mine.low <= best.high
-    else:
-        overlaps = False
-    if result.verdict == "close":
-        return "close", [0, rows.index(result.close[0])]
-    return ("close", [0, None]) if overlaps else ("cheapest", [0])
+        best = rows[0]
+        dearer = mine.low >= best.low and mine.high >= best.high and (mine.low, mine.high) != (best.low, best.high)
+        if not (same_passes(best) and dearer):
+            rivals = [
+                row
+                for row in rows
+                if not (same_passes(row) and row.low >= mine.low and row.high >= mine.high)
+                and not row.low == row.high == mine.low == mine.high
+            ]
+            ordered = sorted([*rivals, mine], key=lambda row: (row.low + row.high, row is mine))
+    first = ordered[0]
+    close = next((row for row in ordered[1:] if row.low <= first.high), None)
+    named = [first] if close is None else [first, close]
+    return "cheapest" if close is None else "close", [None if row is mine else row for row in named]
 
 
 @router.get("/pass-comparison", response=ComparisonOut)
@@ -255,7 +257,7 @@ def pass_comparison(request, season: str = ""):
     for offer, season_pass in zip(offers, passes):
         presale = offer.presale_price is not None
         listed[offer.pk] = {
-            "name": _name(season_pass),
+            "name": _name(offer),
             "price": {"amount": Decimal(prices[offer.pk][0]), "currency": prices[offer.pk][2]},
             "presale_until": offer.presale_until if presale else None,
             "later_price": offer.price if presale else None,
@@ -310,9 +312,9 @@ def pass_comparison(request, season: str = ""):
         # No order by price: day tickets only last, the rest by size and name
         rows.sort(key=lambda row: (not row.passes, len(row.passes), sorted(listed[pk]["name"] for pk in row.passes)))
     else:
-        # The close row can be further down than what is shown
-        if result.verdict == "close" and result.close[0] not in rows:
-            rows.append(result.close[0])
-        out["verdict"], out["named"] = _named(result, rows, mine, same_passes)
+        out["verdict"], named = _named(result.rows, mine, same_passes)
+        # A named row can be further down than what is shown; the order stays that of the result
+        rows = [row for row in result.rows if row in rows or row in named]
+        out["named"] = [None if row is None else rows.index(row) for row in named]
     out["rows"] = [_row(row, listed, currency, len(days)) for row in rows]
     return out

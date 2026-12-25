@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { meQuery } from "../api/me";
-import { comparisonQuery, type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQuery } from "../api/passes";
+import { type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQuery } from "../api/passes";
 import { TICKET } from "../app/Nav";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber } from "../format";
@@ -248,12 +248,12 @@ function Without({ season: label }: { season: string }) {
   );
 }
 
-/** The way to the comparison, where there are listed prices and ski days for the season. */
+/** The way to the comparison, for the newest season that has listed prices and ski days. */
 function Compare({ season: label }: { season: string }) {
-  const found = useQuery(comparisonQuery(label)).data;
-  if (!found || found.verdict === "no_offers" || found.verdict === "no_days") return null;
+  const found = useQuery(ticketDaysQuery(label)).data?.compare_season;
+  if (!found) return null;
   return (
-    <Link to="/passes/compare" data-compare className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
+    <Link to={`/passes/compare?season=${found}`} data-compare className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
       <span className="flex flex-wrap items-center justify-between gap-x-3">
         <span className="min-w-0 flex-1 basis-40 font-semibold">{t("compare.title")}</span>
         <Chevron />

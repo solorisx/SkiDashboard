@@ -36,8 +36,7 @@ function headline(found: Comparison) {
     return tn("compare.noPrice", found.missing.length, { count: formatNumber(found.missing.length) });
   }
   if (found.verdict === "close") {
-    const text = t("compare.close", { first: inSentence(found, first!), second: inSentence(found, second!) });
-    return text.charAt(0).toUpperCase() + text.slice(1);
+    return t("compare.close", { first: inSentence(found, first!), second: inSentence(found, second!) });
   }
   if (first === null) return t(found.running ? "compare.yoursSoFar" : "compare.yours");
   return t("compare.cheapest", { what: inSentence(found, first!), amount: total(found.rows[first!]!) });
@@ -146,7 +145,9 @@ function Saved({ found, editor }: { found: Comparison; editor: Editor }) {
 const count = (key: "compare.onPass" | "compare.onPasses" | "compare.dayTickets" | "compare.unpriced", n: number) =>
   tn(key, n, { count: formatNumber(n) });
 
-function Row({ row, badge, mine = false }: { row: ComparisonRow; badge?: string | undefined; mine?: boolean }) {
+type RowProps = { row: ComparisonRow; badge?: string | undefined; note?: string | undefined; mine?: boolean };
+
+function Row({ row, badge, note, mine = false }: RowProps) {
   const tickets = row.ticket_days - row.unpriced_days;
   const parts = [
     row.passes.length ? count(row.passes.length > 1 ? "compare.onPasses" : "compare.onPass", row.days_on_passes) : "",
@@ -180,6 +181,7 @@ function Row({ row, badge, mine = false }: { row: ComparisonRow; badge?: string 
       {mine && row.passes.some((pass) => pass.limited) && (
         <p className="pt-1 text-sm text-text-muted">{t("compare.limited")}</p>
       )}
+      {note && <p className="pt-1 text-sm font-semibold">{note}</p>}
     </div>
   );
 }
@@ -199,7 +201,12 @@ function Rows({ found }: { found: Comparison }) {
       <h2 className={heading}>{t("compare.did")}</h2>
       <div data-mine className={box}>
         {did ? (
-          <Row row={did} mine={did === found.mine} badge={badge(found.mine ? null : found.rows.indexOf(did))} />
+          <Row
+            row={did}
+            mine={did === found.mine}
+            badge={badge(found.mine ? null : found.rows.indexOf(did))}
+            note={did === found.mine && did.unpriced_days && found.verdict !== "incomplete" ? t("compare.mineUnpriced") : undefined}
+          />
         ) : (
           <p className="px-[min(1rem,4vw)] py-3">{t("compare.mineLeftOut")}</p>
         )}

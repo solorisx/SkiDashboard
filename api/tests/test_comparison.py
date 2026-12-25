@@ -1,12 +1,15 @@
 """``GET /api/v1/pass-comparison`` over HTTP, on invented areas and made-up prices."""
 
+import random
 from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import connection, reset_queries
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
+from api.comparison import _named
+from cost.advisor import Row
 from cost.models import ComparisonRate, PassOffer, SeasonPass, TicketPrice
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
@@ -306,6 +309,37 @@ class OwnPasses(Comparisons):
         self.assertEqual((found["mine"]["passes"][0]["limited"], found["mine"]["ticket_days"]), (True, 5))
 
 
+class WayIn(Comparisons):
+    """``compare_season`` of ``/ticket-days``, which the Passes tab links to."""
+
+    def way_in(self):
+        with self.today(at(2026, 7, 2)):
+            return self.get("/api/v1/ticket-days", season="2026-2027")["compare_season"]
+
+    def test_the_newest_season_with_an_offer_and_a_day(self):
+        area = make_covered_area()
+        self.assertIsNone(self.way_in())
+        self.skied(area, 1, year=2025)
+        self.skied(area, 1)
+        self.skied(None, 1, year=2027)
+        self.assertIsNone(self.way_in())
+        self.offer(area, 100, valid_from=date(2024, 11, 1))
+        self.offer(area, 100, valid_from=date(2026, 11, 1))  # no day yet, or none in an area
+        self.assertEqual(self.way_in(), "2024-2025")
+        self.offer(area, 100)
+        self.assertEqual(self.way_in(), SEASON)
+
+    def test_another_users_day_and_a_season_outside_the_plan(self):
+        area = make_covered_area()
+        self.offer(area, 100)
+        self.skied(area, 1, user=self.other)
+        self.assertIsNone(self.way_in())
+        self.skied(area, 1)
+        with override_settings(PREMIUM_ENABLED=True):
+            with self.today(at(2026, 7, 2)):
+                self.assertIsNone(self.get("/api/v1/ticket-days")["compare_season"])
+
+
 class Currencies(Comparisons):
     def test_francs_and_euros_by_hand(self):
         francs, euros = make_covered_area("Francs"), make_covered_area("Euros")
@@ -390,14 +424,82 @@ class Boundaries(Comparisons):
                 SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
                 self.offer(network, 100 + number)
 
+        def add_single(name):
+            single = make_covered_area(name)
+            self.price(single, 70)
+            self.offer(single, 80)
+
         add_offers(1)
+        add_single("Single 0")
         self.season_pass(self.network("Mine", area))
         self.skied(area, 1)
         few = queries()
         self.assertGreater(few, 5)
         add_offers(11)
+        for number in range(1, 7):
+            add_single(f"Single {number}")
         for month in (1, 2, 3, 4):
             self.skied(area, 28, month=month)
         self.skied(area, 8, month=12, year=2025)
         self.assertEqual(self.compare()["days"], 120)
         self.assertEqual(queries(), few)
+
+
+class NamedAtRandom(SimpleTestCase):
+    """What the verdict names, against every total each row can turn out to be."""
+
+    def row(self, pks, low, high):
+        return Row(pks, Decimal(low), Decimal(high), {}, 0, ())
+
+    def test_no_sentence_is_wrong(self):
+        chance = random.Random(509)
+        seen = set()
+        for case in range(4000):
+            rows = []
+            for pk in range(chance.randint(1, 5)):
+                low = chance.randint(1, 12)
+                rows.append(self.row((pk,), low, low + chance.choice([0, 0, 1, 3, 6])))
+            rows.sort(key=lambda row: (row.low + row.high, row.passes))
+            low = chance.randint(1, 12)
+            mine = self.row((99,), low, low + chance.choice([0, 0, 1, 3, 6]))
+            held = chance.choice([None, *(row.passes for row in rows)])
+            verdict, named = _named(rows, mine, lambda row: row.passes == held)
+            with self.subTest(case, rows=[(r.low, r.high) for r in rows], mine=(mine.low, mine.high), held=held):
+                self.check(rows, mine, held, verdict, [mine if row is None else row for row in named])
+            seen.add((verdict, tuple(row is None for row in named)))
+        # Every kind of sentence came up
+        self.assertEqual(len(seen), 5, seen)
+
+    def check(self, rows, mine, held, verdict, named):
+        def totals(row):
+            return range(int(row.low), int(row.high) + 1)
+
+        def can_be_below(one, other):
+            return any(a < b for a in totals(one) for b in totals(other))
+
+        def surely_below(one, other):
+            return all(a < b for a in totals(one) for b in totals(other))
+
+        def can_be_equal(one, other):
+            return bool(set(totals(one)) & set(totals(other)))
+
+        # The user's own passes at another price: the two totals differ by the prices, not by the days
+        same = [row for row in rows if row.passes == held]
+        no_dearer = [row for row in same if row.low >= mine.low and row.high >= mine.high]
+        dearer_own = rows[0].passes == held and mine.low >= rows[0].low and mine.high >= rows[0].high
+        dearer_own = dearer_own and (mine.low, mine.high) != (rows[0].low, rows[0].high)
+        others = [row for row in rows if row not in no_dearer] + ([] if dearer_own else [mine])
+        for one in named:
+            self.assertFalse([other for other in others if surely_below(other, one)], "a named one is beaten")
+        if verdict == "cheapest":
+            [winner] = named
+            for other in others:
+                if other is winner:
+                    continue
+                if winner is mine:
+                    self.assertFalse(can_be_below(other, mine) and not other.low == mine.high == mine.low)
+                else:
+                    self.assertFalse(can_be_equal(other, winner) or can_be_below(other, winner))
+        else:
+            self.assertEqual((verdict, len(named)), ("close", 2))
+            self.assertTrue(can_be_equal(*named), "named as close but apart")

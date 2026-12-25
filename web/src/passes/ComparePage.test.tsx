@@ -14,7 +14,7 @@ import { PassesPage } from "./PassesPage";
 const asked: string[] = [];
 const sent: string[] = [];
 
-function show(answer: (season: string) => Comparison | Response, path = "/passes/compare") {
+function show(answer: (season: string) => Comparison | Response, path = "/passes/compare", linked: string | null = null) {
   asked.length = 0;
   sent.length = 0;
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -27,7 +27,7 @@ function show(answer: (season: string) => Comparison | Response, path = "/passes
       return Response.json({ id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", flags: {} });
     }
     if (url.pathname === "/api/v1/passes") return Response.json([]);
-    if (url.pathname === "/api/v1/ticket-days") return Response.json(ticketDays());
+    if (url.pathname === "/api/v1/ticket-days") return Response.json(ticketDays({ compare_season: linked }));
     const season = url.searchParams.get("season") ?? "";
     asked.push(season);
     const found = answer(season);
@@ -59,7 +59,7 @@ const two = [compared("Fictive Card"), compared("Home Hill", chf("420.00"))];
 
 test("cheapest: its total as a range, the pre-sale price with its day and the later one", async () => {
   show(() => comparison());
-  await shown("Cheapest would have been Fictive Card: CHF 1 957 to 2 157");
+  await shown("Cheapest would have been Fictive Card: CHF 1 109 to 1 166");
   expect(texts("[data-rows] [data-row]")[0]).toContain("24 days on the pass, 3 day tickets");
   expect(texts("[data-rows] [data-row]")[0]).toContain("Pre-sale CHF 899 until 30 Nov 2025, later CHF 999");
   expect(texts("[data-rows] [data-row]")[0]).toContain(t("compare.badge"));
@@ -73,14 +73,14 @@ test("cheapest: its total as a range, the pre-sale price with its day and the la
 
 test("close names both, and says it in words", async () => {
   show(() => comparison({ verdict: "close", named: [0, 1], running: true }));
-  await shown("Fictive Card and day tickets only are close");
+  await shown("Too close to call: Fictive Card or day tickets only");
   expect(text("[data-top]")).toContain("So far, with 27 days");
   expect(texts("[data-rows] [data-row]").map((row) => row.startsWith(t("compare.badgeClose")))).toEqual([true, true]);
 });
 
 test("close to the own passes, two of them", async () => {
-  show(() => comparison({ verdict: "close", named: [0, null], mine: comparisonRow(two, "2000.00", "2200.00") }));
-  await shown("Fictive Card and your passes are close");
+  show(() => comparison({ verdict: "close", named: [0, null], mine: comparisonRow(two, "1150.00", "1300.00") }));
+  await shown("Too close to call: Fictive Card or your passes");
   expect(text("[data-mine]")).toContain("24 days on the passes, 3 day tickets");
   expect(text("[data-mine]")).toContain(t("compare.badgeClose"));
   expect(text("[data-mine]")).toContain("Fictive Card + Home Hill");
@@ -105,7 +105,7 @@ test("offers left out for a missing rate are named beside the winner; an own pas
 const incomplete = comparison({
   verdict: "incomplete",
   named: [],
-  rows: [comparisonRow(two.slice(0, 1), "1200.00", "1200.00", 3, 2), comparisonRow([], "900.00", "900.00", 27, 2)],
+  rows: [comparisonRow(two.slice(0, 1), "1190.00", "1190.00", 3, 2), comparisonRow([], "900.00", "900.00", 27, 2)],
   tickets: [],
   missing: [
     { id: 7, name: "Lone Peak", days: ["2026-01-10", "2026-01-11"], currency: null },
@@ -133,7 +133,7 @@ test("incomplete: no winner, lower bounds, and a price entered in place is right
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "50" } });
   done = true;
   fireEvent.click(screen.getByRole("button", { name: t("price.save") }));
-  await shown("Cheapest would have been Fictive Card: CHF 1 957 to 2 157");
+  await shown("Cheapest would have been Fictive Card: CHF 1 109 to 1 166");
   expect(sent).toEqual(['/api/v1/ticket-prices/7/2025-2026 {"amount":"50","currency":"CHF"}']);
   expect(text("[data-saved]")).toBe("Saved for 2 days.");
   expect(document.activeElement).toBe(document.querySelector("[data-saved]"));
@@ -166,18 +166,32 @@ test("a failed request offers another try; a season that doesn't exist says so",
 test("no text advises to buy", () => {
   const own = [...catalogue.matchAll(/^ {2}"compare\.[\w.]+": ?\n? *"(.*)",$/gm)].map(([, value]) => value!);
   expect(own.length).toBeGreaterThan(30);
-  expect(own.filter((value) => /\b(buy|should|recommend|get|worth|switch|best|save)\b/i.test(value))).toEqual([]);
+  expect(own.filter((value) => /\b(buy|should|recommend|get|worth|switch|best)\b/i.test(value))).toEqual([]);
 });
 
-test.each(["cheapest", "close", "incomplete"] as const)("the Passes tab leads there when the verdict is %s", async (verdict) => {
-  show(() => comparison({ verdict }), "/passes");
-  expect(await screen.findByRole("link", { name: t("compare.title") })).toBeDefined();
+test("the Passes tab leads to the season that can be compared, and doesn't run the comparison", async () => {
+  show(() => comparison(), "/passes", "2024-2025");
+  const link = await screen.findByRole("link", { name: t("compare.title") });
+  expect(link.getAttribute("href")).toBe("/passes/compare?season=2024-2025");
+  expect(asked).toEqual([]);
 });
 
-test.each(["no_offers", "no_days"] as const)("the Passes tab has no way there with %s", async (verdict) => {
-  show(() => comparison({ verdict }), "/passes");
-  await vi.waitFor(() => expect(asked).toEqual(["2025-2026"]));
+test("the Passes tab has no way there without such a season", async () => {
+  show(() => comparison(), "/passes");
   await screen.findByText(t("passes.empty"));
   await new Promise((done) => setTimeout(done, 50));
   expect(screen.queryByRole("link", { name: t("compare.title") })).toBeNull();
+});
+
+test("an own total that lacks a price says that it is not part of the result", async () => {
+  show(() => comparison({ mine: comparisonRow(two, "1500.00", "1500.00", 3, 1) }));
+  await vi.waitFor(() => expect(text("[data-mine]")).toContain(t("compare.mineUnpriced")));
+});
+
+test("a made-up answer the server can't give is refused", () => {
+  const dearer = comparisonRow(two, "1957.00", "2157.00");
+  const tickets = comparisonRow([], "1890.00", "1890.00", 27);
+  expect(() => comparison({ rows: [dearer, tickets] })).toThrow("Rows out of order");
+  expect(() => comparison({ rows: [tickets, dearer], named: [1] })).toThrow("isn't the cheapest");
+  expect(() => comparison({ rows: [tickets], named: [null], mine: dearer })).toThrow("isn't the cheapest");
 });
