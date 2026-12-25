@@ -3,9 +3,14 @@ from django.dispatch import receiver
 from allauth.account.signals import user_signed_up
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.signals import pre_social_login
+from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
 from django.conf import settings
+from django.http import HttpResponseRedirect
+from django.shortcuts import redirect
+from django.utils.translation import gettext as _
+from activities.strava_link import connected
 from .confirm_first import CLIENT_CONNECT_PAGES, before_connecting
 from .models import UserProfile
 from .moved import uses_new
@@ -74,16 +79,35 @@ Number of Users now: {User.objects.count()}
         logger.warning(f"Failed to send admin notification for new user {user_id}: {type(e).__name__}")
 
 
+def _refuse_second_link(request, came_from):
+    """Where to send a user who is signed in at Strava with another account than the one connected."""
+    if came_from in CLIENT_CONNECT_PAGES and uses_new(request):
+        # A fixed address: the import card says why
+        return HttpResponseRedirect("/app/import?strava=second")
+    messages.error(
+        request,
+        _(
+            "You're signed in at Strava with another account than the one connected here. "
+            "Sign in there with that one, or disconnect Strava here first."
+        ),
+    )
+    return redirect("strava-connection")
+
+
 @receiver(pre_social_login)
 def ask_before_another_athlete(sender, request, sociallogin, **kwargs):
-    """Back from Strava with an athlete to be connected. One linked to nobody: ask first, nothing is stored before.
-    One linked to another account: allauth refuses, and the client's import card says why."""
+    """Back from Strava with an athlete to be connected. One linked to nobody: ask first, nothing is stored before,
+    and refuse it if the user has a link already, as there is only ever one. One linked to another account: allauth refuses, and the client's import card says why.
+    """
     if sociallogin.account.provider != "strava" or sociallogin.state.get("process") != "connect":
         return
     if not request.user.is_authenticated:
         return
     # "Existing": linked already, to this user or to another one
     if not sociallogin.is_existing:
+        # Before the question: nobody is asked to confirm what is refused anyway
+        if connected(request.user):
+            raise ImmediateHttpResponse(_refuse_second_link(request, sociallogin.state.get("next")))
         answer = before_connecting(request, sociallogin.state.get("next"))
         if answer:
             raise ImmediateHttpResponse(answer)

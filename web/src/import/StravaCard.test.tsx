@@ -382,9 +382,13 @@ test.each([
 const OTHER = "This Strava account is connected to another Slopelog account. Sign in with that one, or write to us.";
 const CANCELLED = "Connecting was cancelled at Strava. Nothing was changed.";
 
+const SECOND =
+  "You're signed in at Strava with another account than the one connected here. Sign in there with that one, or disconnect Strava here first.";
+
 test.each([
   ["other", OTHER],
   ["cancelled", CANCELLED],
+  ["second", SECOND],
 ])("?strava=%s is told under the title, with and without a link, and taken out of the address", async (why, words) => {
   for (const connected of [true, false]) {
     const view = await show({ connected }, `/import?shared=0&strava=${why}`);

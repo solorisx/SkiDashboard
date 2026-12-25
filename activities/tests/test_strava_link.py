@@ -22,6 +22,7 @@ from django.db import connection, connections
 from django.template.loader import render_to_string
 from django.test import TransactionTestCase, RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from django.utils.html import escape
 
 from activities import strava_link, sync_status, write_access
 from activities.models import Activity
@@ -497,16 +498,76 @@ class AnotherAthleteTests(FakedStrava, TestCase):
         self.assertEqual(self.held(), "access-value")
         self.queue.assert_called_once()
 
-    def test_with_a_link_asked_after_strava(self):
-        self.day()
+    @override_settings(NEW_CLIENT_USER_IDS=frozenset({"all"}))
+    def test_with_a_link_another_athlete_is_refused(self):
         self.link(self.user)
-        self.assert_asked(self.from_strava(self.set_out()))
+        self.token()
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+        for days in (False, True):
+            with self.subTest(days=days):
+                if days:
+                    self.day()
+                for came_from in PAGES_WITH_A_BUTTON:
+                    response = self.from_strava(self.set_out(came_from), scope=WRITE)
+                    # Refused at once: no password or code is asked for
+                    self.assertEqual((response.status_code, response["Location"]), (302, SECOND_ACCOUNT))
+        self.assertEqual(list(SocialAccount.objects.values_list("uid", flat=True)), [str(ATHLETE)])
+        self.assertEqual(self.held(), "old-access")
+        self.assertTrue(self.writes())
+        self.queue.assert_not_called()
+
+    @override_settings(NEW_CLIENT_USER_IDS=frozenset({"all"}))
+    def test_refused_in_the_current_app_with_a_message(self):
+        self.link(self.user)
+        for came_from in (reverse("strava-connection"), "/home/", "/app/import?x=1", None):
+            with self.subTest(came_from=came_from):
+                response = self.from_strava(self.set_out(came_from))
+                self.assertEqual(response["Location"], reverse("strava-connection"))
+                self.assertContains(self.client.get(response["Location"]), escape(SECOND_SENTENCE))
+        with override_settings(NEW_CLIENT_ENABLED=False):
+            response = self.from_strava(self.set_out("/app/import"))
+        self.assertEqual(response["Location"], reverse("strava-connection"))
         self.assert_nothing_stored([ATHLETE])
+
+    def test_after_disconnecting_the_other_athlete_can_be_connected(self):
+        self.link(self.user)
+        self.day()
+        SocialAccount.objects.all().delete()
+        self.assert_asked(self.press_connect())
         self.confirm()
-        self.assert_nothing_stored([ATHLETE])
         self.from_strava(self.set_out())
-        self.assertEqual(sorted(SocialAccount.objects.values_list("uid", flat=True)), [str(ANOTHER), str(ATHLETE)])
-        self.queue.assert_called_once()
+        self.assertEqual(SocialAccount.objects.get().uid, str(ANOTHER))
+
+    def test_the_wish_to_write_is_gone_after_the_refusal(self):
+        self.link(self.user)
+        self.ask_to_write()
+        self.from_strava(self.set_out(), scope=WRITE)
+        self.assertIsNone(self.mark())
+        self.assertFalse(self.writes())
+
+    @override_settings(NEW_CLIENT_USER_IDS=frozenset({"all"}))
+    def test_another_users_athlete_is_told_as_before(self):
+        self.link(self.user)
+        self.link(self.make_user("other"), athlete=ANOTHER)
+        response = self.from_strava(self.set_out("/app/import"))
+        self.assertEqual(response["Location"], OTHER_ACCOUNT)
+
+    @override_settings(NEW_CLIENT_USER_IDS=frozenset({"all"}))
+    def test_with_two_links_already(self):
+        """From before this refusal. Either athlete connects again, a third doesn't; disconnecting removes both."""
+        self.link(self.user)
+        self.link(self.user, athlete=ANOTHER)
+        for athlete in (ATHLETE, ANOTHER):
+            with self.subTest(athlete=athlete):
+                response = self.from_strava(self.set_out("/app/import"), athlete=athlete)
+                self.assertEqual(response["Location"], "/app/import")
+        response = self.from_strava(self.set_out("/app/import"), athlete=555)
+        self.assertEqual(response["Location"], SECOND_ACCOUNT)
+        self.assertEqual(SocialAccount.objects.count(), 2)
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True)
+        with mock.patch("activities.strava_link.disconnect_strava", return_value=True):
+            strava_link.disconnect(self.user)
+        self.assertFalse(SocialAccount.objects.exists())
 
     def test_asked_after_strava_when_the_way_there_was_free(self):
         """No days at the start, or the answer too old by the time Strava sends back."""
@@ -579,7 +640,6 @@ class AnotherAthleteTests(FakedStrava, TestCase):
                 self.assertContains(self.client.get(response["Location"]), "then connect again")
 
     def test_back_to_the_page_it_began_on_after_strava(self):
-        self.link(self.user)
         for came_from in ("/app/settings/strava", "/app/import", "/home/"):
             with self.subTest(came_from=came_from):
                 Activity.objects.all().delete()
@@ -617,7 +677,6 @@ class AnotherAthleteTests(FakedStrava, TestCase):
 
     def test_a_wish_to_write_is_gone_after_the_question(self):
         """core.strava_adapter drops it before the question is asked: connect without writing, then switch it on."""
-        self.link(self.user)
         self.ask_to_write()
         state = self.set_out()
         self.day()
@@ -636,9 +695,8 @@ class AnotherAthleteTests(FakedStrava, TestCase):
     def mark(self):
         return self.client.session.get("strava_reauth_write_scope")
 
-    def test_no_athlete_code_or_token_in_a_log_or_an_address(self):
-        self.day()
-        self.link(self.user)
+    def logged(self, act):
+        """What ``act`` returns, and every message logged meanwhile."""
         records = []
         handler = logging.Handler(logging.DEBUG)
         handler.emit = lambda record: records.append(record.getMessage())
@@ -648,19 +706,44 @@ class AnotherAthleteTests(FakedStrava, TestCase):
             logger.addHandler(handler)
             logger.setLevel(logging.DEBUG)
         try:
-            response = self.from_strava(self.set_out())
+            response = act()
         finally:
             for logger, level in zip(loggers, levels):
                 logger.removeHandler(handler)
                 logger.setLevel(level)
-        self.assert_asked(response)
         self.assertTrue(records)
+        return response, "\n".join(records)
+
+    def assert_nothing_of_the_athlete(self, response, records):
         for secret in (str(ANOTHER), "access-value", "refresh-value"):
-            self.assertNotIn(secret, "\n".join(records) + response["Location"])
+            self.assertNotIn(secret, records + response["Location"])
+
+    def test_no_athlete_code_or_token_in_a_log_or_an_address(self):
+        def set_out_then_back():
+            state = self.set_out()
+            self.day()
+            return self.from_strava(state)
+
+        response, records = self.logged(set_out_then_back)
+        self.assert_asked(response)
+        self.assert_nothing_of_the_athlete(response, records)
+
+    @override_settings(NEW_CLIENT_USER_IDS=frozenset({"all"}))
+    def test_nor_at_the_refusal_of_a_second_link(self):
+        self.link(self.user)
+        for came_from in ("/app/import", "/home/"):
+            with self.subTest(came_from=came_from):
+                response, records = self.logged(lambda: self.from_strava(self.set_out(came_from)))
+                self.assert_nothing_of_the_athlete(response, records)
 
 
 OTHER_ACCOUNT = "/app/import?strava=other"
 CANCELLED_CONNECT = "/app/import?strava=cancelled"
+SECOND_ACCOUNT = "/app/import?strava=second"
+SECOND_SENTENCE = (
+    "You're signed in at Strava with another account than the one connected here. "
+    "Sign in there with that one, or disconnect Strava here first."
+)
 PAGES_WITH_A_BUTTON = ("/app/import", "/app/settings/strava")
 
 
