@@ -248,17 +248,30 @@ function Without({ season: label }: { season: string }) {
   );
 }
 
-/** The way to the comparison, for the newest season that has listed prices and ski days. */
-function Compare({ season: label }: { season: string }) {
-  const found = useQuery(ticketDaysQuery(label)).data?.compare_season;
-  if (!found) return null;
+function WayIn({ to, title, ...mark }: { to: string; title: string } & Record<`data-${string}`, boolean>) {
   return (
-    <Link to={`/passes/compare?season=${found}`} data-compare className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
+    <Link to={to} {...mark} className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
       <span className="flex flex-wrap items-center justify-between gap-x-3">
-        <span className="min-w-0 flex-1 basis-40 font-semibold">{t("compare.title")}</span>
+        <span className="min-w-0 flex-1 basis-40 font-semibold">{title}</span>
         <Chevron />
       </span>
     </Link>
+  );
+}
+
+/**
+ * The ways to the comparisons: looking back for the newest season that has listed prices and ski days, ahead while
+ * next season has prices and there are days to start from.
+ */
+function Compare({ season: label }: { season: string }) {
+  const found = useQuery(ticketDaysQuery(label)).data;
+  return (
+    <>
+      {found?.compare_season && (
+        <WayIn to={`/passes/compare?season=${found.compare_season}`} title={t("compare.title")} data-compare />
+      )}
+      {found?.next_season && <WayIn to="/passes/next" title={t("next.title")} data-next />}
+    </>
   );
 }
 
