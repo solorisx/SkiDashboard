@@ -3,6 +3,7 @@
 import math
 import random
 import re
+import socket
 import threading
 import time
 import zlib
@@ -122,11 +123,15 @@ class Entry(Base):
             build_piste_groups_task()
         build.assert_not_called()
 
-    def test_a_task_that_fails_frees_the_lock(self):
+    def test_a_build_that_fails_leaves_the_lock_so_that_the_next_try_waits(self):
+        upper, _ = self.two_parts()
         cache.add(piste_groups.LOCK_KEY, 1)
         with patch.object(piste_groups, "build", side_effect=ValueError), self.assertRaises(ValueError):
             build_piste_groups_task()
-        self.assertIsNone(cache.get(piste_groups.LOCK_KEY))
+        self.assertIsNotNone(cache.get(piste_groups.LOCK_KEY))
+        with queued() as task:
+            piste_groups.whole_pistes([upper.pk])
+        task.assert_not_called()
 
     def test_after_an_import_an_edit_or_an_emptied_cache_the_walk_answers_until_the_task_is_done(self):
         upper, lower = self.two_parts()
@@ -183,6 +188,24 @@ class Entry(Base):
         self.assertLess(time.monotonic() - started, 3)
         self.assertEqual(found, {upper.pk: upper.pk, lower.pk: upper.pk})
         self.assertEqual(connect.call_args_list[0].kwargs["transport_options"]["max_retries"], 0)
+        warning.assert_called_once()
+
+    def test_a_broker_that_never_answers_holds_nothing_up(self):
+        app = build_piste_groups_task.app
+        connect = app.connection_for_write
+        # Connections are taken and nothing is ever said. Closed after a while, so that this test can't hang
+        silent = socket.create_server(("127.0.0.1", 0))
+        url = f"redis://127.0.0.1:{silent.getsockname()[1]}/0"
+        give_up = threading.Timer(8, silent.close)
+        give_up.start()
+        self.addCleanup(silent.close)
+        self.addCleanup(give_up.cancel)
+        # The options of _queue, on the silent server
+        with patch.object(app, "connection_for_write", lambda *_, **options: connect(url, **options)):
+            with patch.object(piste_groups.logger, "warning") as warning:
+                started = time.monotonic()
+                piste_groups._queue()
+        self.assertLess(time.monotonic() - started, 6)
         warning.assert_called_once()
 
     def test_without_a_broker_the_answer_is_right_and_the_next_request_does_not_try_again(self):

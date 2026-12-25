@@ -272,6 +272,7 @@ def build():
         if len(ways) > 1:
             for way in ways:
                 pairs.extend((way, piste))
+    # No expiry: whatever changes pistes must call topology.bump_map(), also a data migration
     cache.set(KEY, {"version": version, "rule": rule, "ways": zlib.compress(pairs.tobytes())}, None)
 
 
@@ -295,14 +296,14 @@ def kept():
 
 
 def _queue():
-    """Queue the build once. The task frees the lock; after ``LOCK_SECONDS`` it is free again in any case."""
+    """Queue the build once. A build that works frees the lock; else it is free again after ``LOCK_SECONDS``."""
     if cache.get(LOCK_KEY) or not cache.add(LOCK_KEY, 1, LOCK_SECONDS):  # the read is far cheaper than the add
         return
     try:
         from .tasks import build_piste_groups_task
 
         # One try: by default a broker that is down holds the request up for some seconds
-        options = {"max_retries": 0, "socket_connect_timeout": 2}
+        options = {"max_retries": 0, "socket_connect_timeout": 2, "socket_timeout": 2}
         with build_piste_groups_task.app.connection_for_write(connect_timeout=2, transport_options=options) as broker:
             build_piste_groups_task.apply_async(connection=broker, retry=False)
     except Exception:  # without a broker the request is still answered; the lock keeps the next ones from waiting

@@ -316,6 +316,8 @@ Rules 2 to 4 only join map pistes (not freeride, not groomed "backcountry"). The
 
 `osm/piste_groups.py` groups the whole map once per map version (task `build_piste_groups_task`, about half a minute) and keeps it in the cache (`zz-piste-groups`). Without an entry for this version and `RULE` (raise it when a rule changes), a walk from the asked ways gives the same answer, only slower, and the task is queued once. Gone ways are in neither: those a user has ridden join by label only (rule 1), for that user, and their numbers count for nothing.
 
+The kept grouping never expires: a data migration that changes pistes must call `topology.bump_map()`, or days and totals stay old until the next import.
+
 ### OSM Admin
 - `POST /osm/admin/sync-osm-api/` — Sync from Overpass API
 - `POST /osm/admin/sync-osm-file/` — Sync from OSM file

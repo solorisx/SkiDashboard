@@ -1,6 +1,7 @@
 """The map document of a covered ski area: the same for every user, built once per map version (ADR-0012 §3).
 
-Direct SQL and data migrations don't call ``topology.bump_map()``; such changes show up after ``CACHE_SECONDS``.
+Direct SQL and data migrations don't call ``topology.bump_map()``; documents show such changes after ``CACHE_SECONDS``.
+The kept grouping of pistes (``piste_groups``) never expires: a data migration that changes pistes must call it.
 """
 
 import gzip

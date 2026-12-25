@@ -141,14 +141,15 @@ def osm_import_followups_task():
 
 @shared_task(soft_time_limit=piste_groups.LOCK_SECONDS - 60, time_limit=piste_groups.LOCK_SECONDS, ignore_result=True)
 def build_piste_groups_task():
-    """Group all ways into pistes and keep the grouping for this map version (``osm.piste_groups``)."""
-    try:
-        if piste_groups.kept() is None:
-            started = monotonic()
-            piste_groups.build()
-            logger.info(f"Grouped the pistes ({monotonic() - started:.0f}s)")
-    finally:
-        cache.delete(piste_groups.LOCK_KEY)
+    """Group all ways into pistes and keep the grouping for this map version (``osm.piste_groups``).
+
+    A build that fails leaves the lock, so that there is a pause before the next try.
+    """
+    if piste_groups.kept() is None:
+        started = monotonic()
+        piste_groups.build()
+        logger.info(f"Grouped the pistes ({monotonic() - started:.0f}s)")
+    cache.delete(piste_groups.LOCK_KEY)
 
 
 @shared_task

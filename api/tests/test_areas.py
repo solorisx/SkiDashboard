@@ -935,6 +935,10 @@ class WholeMap(AreasTestCase):
     def setUp(self):
         super().setUp()
         self.days = 0
+        # Here and not in ``each``: a failure inside its loop would leave the patch in place
+        queue = patch.object(piste_groups, "_queue")
+        queue.start()
+        self.addCleanup(queue.stop)
 
     def each(self):
         """Once by the walk, once by the kept grouping."""
@@ -942,7 +946,7 @@ class WholeMap(AreasTestCase):
             cache.clear()
             self.client.force_login(self.user)
             piste_groups._held = None
-            with self.subTest(entry=kept), patch.object(piste_groups, "_queue"):
+            with self.subTest(entry=kept):
                 if kept:
                     piste_groups.build()
                 yield kept
