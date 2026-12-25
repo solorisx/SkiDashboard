@@ -12,6 +12,8 @@ import { PassesPage } from "./PassesPage";
 let without: () => Response;
 const asked: string[] = [];
 
+let router: ReturnType<typeof createMemoryRouter>;
+
 function show(answer: () => Response | Promise<Response>, timeZone = "Europe/Zurich") {
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname, search } = new URL(request.url);
@@ -22,9 +24,10 @@ function show(answer: () => Response | Promise<Response>, timeZone = "Europe/Zur
     asked.push(search);
     return without();
   });
+  router = createMemoryRouter([{ path: "*", element: <PassesPage /> }], { initialEntries: ["/passes"] });
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <RouterProvider router={createMemoryRouter([{ path: "*", element: <PassesPage /> }], { initialEntries: ["/passes"] })} />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -278,4 +281,16 @@ test("cards and earlier rows open the page of their pass", async () => {
   await shown(seasonPass({ id: 7 }), seasonPass({ id: 9, name: "Old Hill", valid_until: "2026-01-31" }));
   expect(screen.getByRole("link", { name: "Fictive Alps" }).getAttribute("href")).toBe("/passes/7");
   expect(screen.getByRole("link", { name: "Old Hill" }).getAttribute("href")).toBe("/passes/9");
+});
+
+test.each([
+  ["adding the first pass", [], () => t("pass.add"), "/passes/new"],
+  ["adding another", [seasonPass()], () => t("pass.add"), "/passes/new"],
+  ["a running pass", [seasonPass({ id: 7 })], () => "Fictive Alps", "/passes/7"],
+  ["an earlier one", [seasonPass({ id: 8, valid_until: "2026-03-19" })], () => "Fictive Alps", "/passes/8"],
+])("the link for %s says that the tab is before it", async (_, passes, name, to) => {
+  await shown(...passes);
+  fireEvent.click(screen.getByRole("link", { name: name() }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(to));
+  expect(router.state.location.state).toEqual({ fromTab: true });
 });

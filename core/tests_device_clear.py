@@ -203,8 +203,8 @@ class OwnerScriptTests(TestCase):
     @override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset())
     def test_a_user_who_is_not_listed(self):
         self.client.force_login(self.user)
-        response = self.client.get("/app/")
-        self.assertEqual(response.status_code, 404)
+        response = self.client.get("/app/", follow=True)
+        self.assertRedirects(response, "/home/")
         self.assertNames(response.content.decode(), self.user.pk)
 
     def test_large_numbers_are_plain(self):

@@ -11,15 +11,25 @@ import { PassPage } from "./PassPage";
 
 const eur = (amount: string) => ({ amount, currency: "EUR" });
 
-function show(answer: () => Response, path = "/passes/7") {
+let router: ReturnType<typeof createMemoryRouter>;
+
+function show(answer: () => Response, path: string | { pathname: string; state: object } = "/passes/7") {
   vi.stubGlobal("fetch", async (request: Request) =>
     new URL(request.url).pathname === "/api/v1/me"
       ? Response.json({ id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", flags: {} })
       : answer(),
   );
+  router = createMemoryRouter(
+    [
+      { path: "/passes", element: <p>{t("passes.title")}</p> },
+      { path: "/passes/:id", element: <PassPage /> },
+      { path: "/passes/:id/edit", element: <p>{t("pass.edit")}</p> },
+    ],
+    { initialEntries: [path] },
+  );
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <RouterProvider router={createMemoryRouter([{ path: "/passes/:id", element: <PassPage /> }], { initialEntries: [path] })} />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -132,8 +142,38 @@ test("loading, a failure with another try", async () => {
   expect(await screen.findByRole("heading", { name: "Fictive Alps" })).toBeDefined();
 });
 
+const notThere = () => Response.json({ error: { code: "not_found", message: "Not found.", fields: [] } }, { status: 404 });
+
+test.each([{ fromTab: true }, { fromPass: true }])("a pass gone after a reload, opened with %j, leads to the tab", async (state) => {
+  show(notThere, { pathname: "/passes/7", state });
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/passes"));
+  expect(router.state.historyAction).toBe("REPLACE");
+});
+
+test("a state from elsewhere leaves a pass that isn't there said so", async () => {
+  show(notThere, { pathname: "/passes/7", state: { other: true } });
+  expect(await screen.findByRole("heading", { name: t("pass.notFound") })).toBeDefined();
+  expect(router.state.location.pathname).toBe("/passes/7");
+});
+
+test("another error than 404 offers another try, also with a state", async () => {
+  show(() => Response.json({}, { status: 400 }), { pathname: "/passes/7", state: { fromTab: true } });
+  expect(await screen.findByRole("button", { name: t("app.retry") })).toBeDefined();
+  expect(router.state.location.pathname).toBe("/passes/7");
+});
+
+test.each([
+  ["/passes/7", { fromPass: true }],
+  [{ pathname: "/passes/7", state: { fromTab: true } }, { fromTab: true, fromPass: true }],
+])("Change passes the state on and adds its own, from %j", async (path, state) => {
+  show(() => Response.json(passDetail({ id: 7 })), path);
+  fireEvent.click(await screen.findByRole("link", { name: t("pass.changeThis") }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/passes/7/edit"));
+  expect(router.state.location.state).toEqual(state);
+});
+
 test("a pass that isn't there", async () => {
-  show(() => Response.json({ error: { code: "not_found", message: "Not found.", fields: [] } }, { status: 404 }));
+  show(notThere);
   expect(await screen.findByRole("heading", { name: t("pass.notFound") })).toBeDefined();
   expect(screen.queryByRole("button")).toBeNull();
   expect(href(t("pass.all"))).toBe("/passes");
