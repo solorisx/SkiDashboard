@@ -2557,60 +2557,15 @@ class ActivityParser:
             if not _is_downhill(lap):
                 continue
 
-            lap_geom = lap.geom
-            if not lap_geom:
+            if not lap.geom:
                 logger.info(f"Lap {lap.lap_index} has no geometry, skipping piste ride processing")
                 continue
 
-            # Buffer the lap geometry, and project it to measure coverage in metres
-            buffered_lap_geom = metric_buffer(lap_geom, self.config.PISTE_BUFFER_METERS)
-            srid = utm_srid(lap_geom.centroid)
-            projected_lap_geom = buffered_lap_geom.transform(srid, clone=True)
-            run_line = _follow_line(lap, activity_streams).transform(srid, clone=True)
-            lap_points = _dense_points(run_line, PISTE_FOLLOW_STEP_METERS)
-
-            # Find intersecting pistes for this lap
-            intersecting_pistes = (
-                Piste.objects.filter(
-                    Q(piste_type__isnull=True) | Q(piste_type="") | Q(piste_type__iregex=_RIDEABLE_PISTE_TYPE_REGEX),
-                    geom__intersects=buffered_lap_geom,
-                    geom__isnull=False,
-                )
-                .exclude(piste_difficulty="freeride")
-                .exclude(piste_grooming="backcountry")
-                .select_related("way")
-            )
-            if self._gone_pistes_expired_before:
-                intersecting_pistes = intersecting_pistes.exclude(verified_on__lt=self._gone_pistes_expired_before)
-
-            logger.debug(f"Lap {lap.lap_index}: Found {intersecting_pistes.count()} intersecting pistes")
-
-            # Calculate coverage for each piste
-            lap_ridden_pistes = []
-            for piste in intersecting_pistes:
-                coverage_pct = self._calculate_piste_coverage(piste, projected_lap_geom)
-
-                piste_name = piste.name or piste.ref or f"unnamed_{piste.id}"
-                logger.debug(f"Lap {lap.lap_index} - Piste {piste.id} '{piste_name}': {coverage_pct:.1f}% coverage")
-
-                if coverage_pct >= 80.0:
-                    if not self._follows_piste(piste, lap_points, srid):
-                        logger.debug(f"Lap {lap.lap_index} - Piste '{piste_name}' was only crossed")
-                        continue
-                    lap_ridden_pistes.append(piste)
-                    logger.info(
-                        f"Lap {lap.lap_index} - Piste '{piste_name}' qualified with {coverage_pct:.1f}% coverage"
-                    )
-
-            lap_ridden_pistes = self._without_redrawn_pistes(lap_ridden_pistes, srid)
-
-            # Create PisteRides for this lap, in the order they were ridden
-            rides = self._timed_piste_rides(lap, lap_ridden_pistes, activity_streams)
-            # Timed first: without streams a ride's time depends on its place among all of them
-            kept = self._without_pistes_beside(lap_ridden_pistes, run_line, srid)
+            ridden, kept = self._pistes_of_run(lap, lap.geom, _follow_line(lap, activity_streams))
+            # Create PisteRides for this lap, in the order they were ridden. Timed first: without streams a ride's
+            # time depends on its place among all of them
+            rides = self._timed_piste_rides(lap, ridden, activity_streams)
             piste_rides_to_create += [ride for ride in rides if ride.piste in kept]
-
-            logger.debug(f"Lap {lap.lap_index}: {len(kept)} unique pistes qualified")
 
         # Bulk create all piste rides
         if piste_rides_to_create:
@@ -2622,6 +2577,62 @@ class ActivityParser:
             logger.info(f"No pistes met 80% threshold for activity {activity_instance.id}")
 
         self.profiler.end_operation("process_piste_rides")
+
+    def _pistes_of_run(self, lap: Lap, covered: LineString, followed: LineString) -> Tuple[List[Piste], List[Piste]]:
+        """
+        The pistes of one run by the rules of _process_piste_rides.
+
+        Args:
+            lap: The run, for the log
+            covered: The line that a piste's length has to be near to
+            followed: The line that the run has to follow a piste with
+
+        Returns:
+            The pistes ridden, and those of them that stay when the ones only beside the run are left out
+        """
+        # Buffer the lap geometry, and project it to measure coverage in metres
+        buffered_lap_geom = metric_buffer(covered, self.config.PISTE_BUFFER_METERS)
+        srid = utm_srid(covered.centroid)
+        projected_lap_geom = buffered_lap_geom.transform(srid, clone=True)
+        run_line = followed.transform(srid, clone=True)
+        lap_points = _dense_points(run_line, PISTE_FOLLOW_STEP_METERS)
+
+        # Find intersecting pistes for this lap
+        intersecting_pistes = (
+            Piste.objects.filter(
+                Q(piste_type__isnull=True) | Q(piste_type="") | Q(piste_type__iregex=_RIDEABLE_PISTE_TYPE_REGEX),
+                geom__intersects=buffered_lap_geom,
+                geom__isnull=False,
+            )
+            .exclude(piste_difficulty="freeride")
+            .exclude(piste_grooming="backcountry")
+            .select_related("way")
+        )
+        if self._gone_pistes_expired_before:
+            intersecting_pistes = intersecting_pistes.exclude(verified_on__lt=self._gone_pistes_expired_before)
+
+        logger.debug(f"Lap {lap.lap_index}: Found {intersecting_pistes.count()} intersecting pistes")
+
+        # Calculate coverage for each piste
+        lap_ridden_pistes = []
+        for piste in intersecting_pistes:
+            coverage_pct = self._calculate_piste_coverage(piste, projected_lap_geom)
+
+            piste_name = piste.name or piste.ref or f"unnamed_{piste.id}"
+            logger.debug(f"Lap {lap.lap_index} - Piste {piste.id} '{piste_name}': {coverage_pct:.1f}% coverage")
+
+            if coverage_pct >= 80.0:
+                if not self._follows_piste(piste, lap_points, srid):
+                    logger.debug(f"Lap {lap.lap_index} - Piste '{piste_name}' was only crossed")
+                    continue
+                lap_ridden_pistes.append(piste)
+                logger.info(f"Lap {lap.lap_index} - Piste '{piste_name}' qualified with {coverage_pct:.1f}% coverage")
+
+        lap_ridden_pistes = self._without_redrawn_pistes(lap_ridden_pistes, srid)
+
+        kept = self._without_pistes_beside(lap_ridden_pistes, run_line, srid)
+        logger.debug(f"Lap {lap.lap_index}: {len(kept)} unique pistes qualified")
+        return lap_ridden_pistes, kept
 
     def _without_redrawn_pistes(self, pistes: List[Piste], srid: int) -> List[Piste]:
         """
