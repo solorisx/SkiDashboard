@@ -83,6 +83,7 @@ class Passes(AreasTestCase):
                             "paid_off_on": "2026-01-11",
                             "paid_off_day": 2,
                             "at_latest": False,
+                            "from_lowest": False,
                             "more_days": None,
                             "unpriced_days": 0,
                             "break_even_ticket": None,

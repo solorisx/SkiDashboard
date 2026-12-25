@@ -313,3 +313,24 @@ test("on the days without a pass it says the new total", async () => {
   save();
   await vi.waitFor(() => expect(said()).toBe("Saved for 1 day. At least CHF 1 134, 1 price missing"));
 });
+
+test("over a range the form opens empty and names it; an own price is exact", async () => {
+  const listed = passDay({ date: "2026-02-14", areas: [area(1, "Fictive Alps", chf("65.00"), false, chf("89.00"))], ticket: chf("65.00"), ticket_high: chf("89.00") });
+  show(() => passDetail({ days: [listed] }));
+  await openRow("14 Feb");
+  expect(amount().value).toBe("");
+  expect(clean(document.querySelector("form")!.textContent!)).toContain("Known: CHF 65 to 89");
+  expect(screen.queryByRole("button", { name: t("price.remove") })).toBeNull();
+});
+
+const formText = () => clean(document.querySelector("form")!.textContent!);
+
+test("with several areas each names its range, and an exact price is filled in", async () => {
+  const areas = [area(1, "Fictive Alps", chf("65.00"), false, chf("89.00")), area(2, "Home Hill", chf("70.00"), true)];
+  show(() => passDetail({ days: [passDay({ date: "2026-02-14", areas })] }));
+  await openRow("14 Feb");
+  expect(formText()).toContain("CHF 65 to 89");
+  fireEvent.click(screen.getByRole("radio", { name: /Home Hill/ }));
+  expect(amount().value).toBe("70");
+  expect(formText()).not.toContain("Known:");
+});
