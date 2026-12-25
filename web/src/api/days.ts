@@ -47,6 +47,18 @@ export const seasonQuery = queryOptions({
   refetchOnWindowFocus: "always",
 });
 
+/** One season on its own page. Under "days" as well. */
+export const recapQuery = (season: string) =>
+  queryOptions({
+    queryKey: ["days", "recap", season],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/recap", { params: { query: { season } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    refetchOnWindowFocus: "always",
+  });
+
 /** The seasons with a ski day, newest first. */
 export const seasonsQuery = queryOptions({
   queryKey: ["days", "seasons"],

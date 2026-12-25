@@ -1,13 +1,16 @@
 """Which pistes and segments count as ridden: downhill laps only, within a buffer in metres."""
 
 import random
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from itertools import count
 from math import cos, radians, sin
 from types import SimpleNamespace
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
+from django.contrib.gis.geos import LineString, MultiLineString, MultiPolygon, Point, Polygon
 from django.core.management import call_command
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
@@ -17,13 +20,56 @@ from pyproj import Geod
 from activities.activity_parser import ActivityParser, _lap_line, calc_ridden_segments
 from activities.models import ActivityPisteSegment, Lap, PisteRide
 from activities.tasks import recompute_activity_segments_task
-from osm.geodesy import metric_buffer
+from osm.geodesy import metric_buffer, utm_srid
 from osm.models import Piste, PisteSegment, SkiArea, Way
 
 from .helpers import make_activity
 from .regression.resort import lonlat
 
 START = datetime(2026, 1, 15, 9, 0, tzinfo=timezone.utc)
+
+# Megabytes a day with many stops takes to buffer, in a process of its own so that nothing else counts
+STOPPING_DAY = """
+import random
+from django.contrib.gis.geos import LineString, MultiLineString
+from osm.geodesy import metric_buffer
+
+def status(key):
+    return next(int(line.split()[1]) for line in open("/proc/self/status") if line.startswith(key)) / 1024
+
+random.seed(1)
+degree = 1 / 111_320  # of latitude, in metres
+
+
+def run(stop):
+    # Down to the same place, then there for ``stop`` samples, one every 2 s
+    xy = [(random.gauss(0, 4), 8.0 * step + random.gauss(0, 4)) for step in range(200)]
+    xy += [(random.gauss(0, 4), 1600 + random.gauss(0, 4)) for _ in range(stop)]
+    return LineString([(7.5 + x * degree / 0.695, 46.0 + y * degree) for x, y in xy], srid=4326)
+
+
+runs = [run(150) for _ in range(16)] + [run(900)]  # 5 min each, and one run with half an hour
+day = MultiLineString(runs, srid=4326)
+metric_buffer(LineString(runs[0].coords[:2], srid=4326), 50)  # what a process loads only once
+before = status("VmRSS")
+metric_buffer(day, 50)
+print(status("VmHWM") - before)
+"""
+
+
+def buffered_whole(geom, metres):
+    """The buffer as it is made for a whole geometry at once."""
+    buffered = geom.transform(utm_srid(geom.centroid), clone=True).buffer(metres)
+    buffered.transform(4326)
+    return buffered
+
+
+def noisy_line(points, x=7.5, seed=1):
+    """A line going north, about 8 m per point, with a few metres of noise."""
+    noise = random.Random(seed)
+    return LineString(
+        [(x + noise.gauss(0, 4e-5), 46.0 + 7e-5 * i + noise.gauss(0, 3e-5)) for i in range(points)], srid=4326
+    )
 
 
 class MetricBufferTests(SimpleTestCase):
@@ -44,8 +90,58 @@ class MetricBufferTests(SimpleTestCase):
 
     def test_input_is_not_changed(self):
         line = LineString((7.5, 46.0), (7.5, 46.01), srid=4326)
-        metric_buffer(line, 50)
-        self.assertEqual((line.srid, line.coords[0]), (4326, (7.5, 46.0)))
+        long_lines = MultiLineString(noisy_line(400), noisy_line(10, x=7.6), srid=4326)
+        for geom in (line, long_lines):
+            coords = geom.coords
+            buffered = metric_buffer(geom, 50)
+            self.assertEqual((geom.srid, geom.coords, buffered.srid), (4326, coords, 4326))
+
+    def test_a_line_of_up_to_300_points_is_buffered_whole(self):
+        for points in (2, 101, 300):
+            with self.subTest(points=points):
+                line = noisy_line(points)
+                self.assertTrue(metric_buffer(line, 50).equals_exact(buffered_whole(line, 50)))
+
+    def test_pieces_cover_the_same_area_as_the_whole(self):
+        crossing = LineString([(7.49 + 1e-4 * i, 46.01) for i in range(200)], srid=4326)
+        for name, geom in (
+            ("long line", noisy_line(3000)),
+            ("several lines", MultiLineString(noisy_line(450), noisy_line(60, x=7.5004, seed=2), crossing, srid=4326)),
+        ):
+            with self.subTest(name):
+                whole = buffered_whole(geom, 50)
+                self.assertLess(whole.sym_difference(metric_buffer(geom, 50)).area / whole.area, 0.001)
+
+    def test_the_distance_holds_beside_a_cut(self):
+        geod = Geod(ellps="WGS84")
+        points = [(7.5, 46.0)]
+        for _ in range(400):  # 100 m apart, so that a missing step shows as a gap
+            points.append(geod.fwd(*points[-1], 0, 100)[:2])
+        buffered = metric_buffer(LineString(points, srid=4326), 50)
+        for index in (99, 100, 199, 200, 299, 300):
+            middle = geod.fwd(*points[index], 0, 50)[:2]
+            for distance, inside in ((45, True), (55, False)):
+                with self.subTest(after_point=index, distance=distance):
+                    probe = Point(*geod.fwd(*middle, 90, distance)[:2], srid=4326)
+                    self.assertEqual(buffered.contains(probe), inside)
+
+    def test_lines_on_both_sides_of_a_zone_border(self):
+        border = 6.0  # UTM zones 31 and 32
+        west = LineString([(border - 0.002 + 5e-6 * i, 46.0) for i in range(401)], srid=4326)
+        east = LineString([(border + 5e-6 * i, 46.0) for i in range(401)], srid=4326)
+
+        buffered = metric_buffer(MultiLineString(west, east, srid=4326), 50)
+
+        self.assertEqual(buffered.geom_type, "Polygon")
+        for x in (border - 0.0019, border, border + 0.0019):
+            with self.subTest(longitude=x):
+                self.assertTrue(buffered.contains(Point(x, 46.0003, srid=4326)))
+
+    def test_a_day_with_many_stops_takes_little_memory(self):
+        output = subprocess.run(
+            [sys.executable, "-c", STOPPING_DAY], cwd=settings.BASE_DIR, capture_output=True, check=True, text=True
+        ).stdout
+        self.assertLess(float(output.split()[-1]), 60)
 
 
 def along(start, end, step=20):
@@ -503,3 +599,14 @@ class PisteBesideTests(PisteCase):
                 ride = PisteRide.objects.get()
                 self.assertEqual((ride.piste, ride.timestamp), (blue, expected[blue]))
                 self.clear()
+
+
+class SegmentMatchingTests(PisteCase):
+    def test_a_segment_covered_only_by_two_runs_together_is_linked(self):
+        self.piste("long", (0, 0), (0, -400))
+        self.lap(along((0, 0), (0, -220)))
+        self.lap(along((0, -180), (0, -400)))
+
+        calc_ridden_segments(self.activity)
+
+        self.assertEqual(ActivityPisteSegment.objects.filter(activity=self.activity).count(), 1)
