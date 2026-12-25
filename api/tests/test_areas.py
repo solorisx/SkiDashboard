@@ -1205,7 +1205,7 @@ class LengthShare(AreasTestCase):
 
     def test_100_needs_every_way(self):
         area = self.area()
-        long, _ = self.ways(area, 10_000_000, 101)
+        long, _ = self.ways(area, 10**11, 101)  # as near to 100 as rounding can reach
         ride(self.user, area, [long])
         self.assertEqual(self.shares(area), 99)
 
