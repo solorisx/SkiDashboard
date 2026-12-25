@@ -82,3 +82,25 @@ test("names a test that passed only on retry", () => {
   expect(flaky).toEqual(["home (phone)"]);
   expect(text).toContain("### Passed only on retry: 1\n- home (phone)\n");
 });
+
+test("reads the report of every shard", () => {
+  images(`${results}/screens`, { "a.png": "same" });
+  images(dir, { "a.png": "same" });
+  const shard = (number, status) =>
+    writeFileSync(
+      join(results, `report-${number}.json`),
+      JSON.stringify({ suites: [{ specs: [{ title: `shard ${number}`, tests: [{ status, projectName: "phone" }] }] }] }),
+    );
+  shard(1, "flaky");
+  shard(2, "flaky");
+
+  expect(summarise(results, { dir }).flaky).toEqual(["shard 1 (phone)", "shard 2 (phone)"]);
+});
+
+test("doesn't call a screenshot removed when a shard didn't finish", () => {
+  images(`${results}/screens`, { "a.png": "same" });
+  images(dir, { "a.png": "same", "d.png": "y" });
+  report();
+
+  expect(summarise(results, { dir }, true).text).toContain("### Not taken (a test failed) or removed: 1\n- d.png\n");
+});

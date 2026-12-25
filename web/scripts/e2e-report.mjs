@@ -5,14 +5,17 @@ import { fileURLToPath } from "node:url";
 const images = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".png")) : []);
 const section = (title, items) => `### ${title}: ${items.length}\n${items.map((i) => `- ${i}\n`).join("")}\n`;
 
-/** Copies the old image of each changed or missing screenshot to `before/`. `base`: { dir, note }. */
-export function summarise(results, base) {
+/**
+ * Copies the old image of each changed or missing screenshot to `before/`. `results` holds the screenshots of all
+ * shards and a `report*.json` of each. `base`: { dir, note }; `incomplete`: a shard didn't finish well.
+ */
+export function summarise(results, base, incomplete = false) {
   const now = images(`${results}/screens`);
-  const reportFile = `${results}/report.json`;
-  if (!now.length || !existsSync(reportFile)) return { text: "### The tests didn't run\nNo screenshots to compare.\n", flaky: [] };
+  const reports = existsSync(results) ? readdirSync(results).filter((f) => /^report.*\.json$/.test(f)) : [];
+  if (!now.length || !reports.length) return { text: "### The tests didn't run\nNo screenshots to compare.\n", flaky: [] };
 
   const flaky = [];
-  let failed = false;
+  let failed = incomplete;
   const walk = (suite) => {
     for (const spec of suite.specs ?? []) {
       for (const test of spec.tests) {
@@ -22,7 +25,7 @@ export function summarise(results, base) {
     }
     for (const child of suite.suites ?? []) walk(child);
   };
-  JSON.parse(readFileSync(reportFile, "utf8")).suites.forEach(walk);
+  for (const file of reports.toSorted()) JSON.parse(readFileSync(`${results}/${file}`, "utf8")).suites.forEach(walk);
 
   const before = images(base.dir);
   const same = (f) => readFileSync(`${results}/screens/${f}`).equals(readFileSync(`${base.dir}/${f}`));
@@ -45,7 +48,8 @@ export function summarise(results, base) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [results, dir] = process.argv.slice(2);
-  const { text, flaky } = summarise(results, { dir, note: process.env.BASELINE_NOTE || "unknown commit" });
+  const base = { dir, note: process.env.BASELINE_NOTE || "unknown commit" };
+  const { text, flaky } = summarise(results, base, process.env.TESTS_OK === "false");
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   for (const name of flaky) console.log(`::warning title=Flaky test::${name}`);
