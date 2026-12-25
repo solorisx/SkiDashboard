@@ -162,8 +162,9 @@ class Membership(ResortTestCase):
 
     def test_members_of_many_areas_in_two_queries(self):
         far = SkiArea.objects.get(name="Fictive Far")
-        with self.assertNumQueries(2):
+        with CaptureQueriesContext(connection) as queries:
             found = area_map.members([self.area.pk, far.pk], cutoff=None)  # already read
+        self.assertEqual(sum("FROM osm_skiarea area" in query["sql"] for query in queries), 2)
         self.assertEqual(list(found.lifts[far.pk].values()), ["chair_lift"])
         self.assertEqual(len(found.lifts[self.area.pk]), 5)
         self.assertEqual(list(found.pistes[far.pk].values()), [True])

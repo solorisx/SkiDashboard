@@ -55,7 +55,6 @@ def update_piste_segments_task(osm_id=None):
     longer than the time limit.
     """
     from activities.tasks import recompute_activity_segments_task
-    from .area_map import without_lines
     from .osm_segments import update_piste_segments
 
     started = monotonic()
@@ -70,7 +69,6 @@ def update_piste_segments_task(osm_id=None):
             f"Updated piste segments for {osm_id or 'all pistes'}: {len(affected_ids)} activities queued "
             f"({monotonic() - started:.0f}s)"
         )
-        without_lines()  # the last step of an import: keep it now, so that no page has to
     finally:
         cache.delete(segment_update_lock_key(osm_id))
 
@@ -255,7 +253,8 @@ def _warm_grouping():
 
 @shared_task(soft_time_limit=WARM_UP_SECONDS - 60, time_limit=WARM_UP_SECONDS, ignore_result=True)
 def warm_up_maps_task(retries=0):
-    """Keep what pages would otherwise build first: the grouping of pistes, then the lines of the visited areas.
+    """Keep what pages would otherwise build first: the grouping of pistes, the lines of the visited areas and which
+    areas have nothing to ride.
 
     Only what is missing for this map version and these formats is built, so it may be queued at any time. One run at
     a time: a run that finds another does nothing, and that one looks again if the map has changed since it began.
@@ -268,6 +267,7 @@ def warm_up_maps_task(retries=0):
             areas = _visited_areas()
             for start in range(0, len(areas), WARM_UP_BATCH):
                 area_map.members(areas[start : start + WARM_UP_BATCH])
+            area_map.without_lines()
         finally:
             cache.delete(WARM_UP_LOCK_KEY)
         logger.info(f"Warmed up the maps of {len(areas)} areas ({monotonic() - started:.0f}s)")

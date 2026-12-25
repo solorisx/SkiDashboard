@@ -19,7 +19,7 @@ from core.tests_heading_order import heading_levels
 from osm import topology
 from osm.area_map import covered, covered_with_lines, without_lines
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way
-from osm.tasks import update_piste_segments_task
+from osm.tasks import warm_up_maps_task
 
 # The database cache would add its own queries to the counts
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "coverage-tests"}}
@@ -326,10 +326,10 @@ class NothingToRideTests(CoverageTestCase):
         with self.assertNumQueries(0):
             self.assertEqual(without_lines(), first)
 
-    def test_the_segment_run_keeps_the_set_for_the_new_map(self):
+    def test_the_warm_up_keeps_the_set_for_the_new_map(self):
         self.add(28, "Empty")
         topology.bump_map()
-        update_piste_segments_task()
+        warm_up_maps_task()
         with self.assertNumQueries(0):
             without_lines()
 

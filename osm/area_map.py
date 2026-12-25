@@ -1,8 +1,8 @@
 """The map document of a covered ski area: the same for every user, built once per map version (ADR-0012 §3).
 
 Direct SQL and data migrations don't call ``topology.bump_map()``; documents show such changes after ``CACHE_SECONDS``.
-The kept members of the areas (``members``) and grouping of pistes (``piste_groups``) never expire: a data migration
-that changes ski areas, lifts, stations or pistes must call it.
+What is kept of the areas (``members``, ``without_lines``) and the grouping of pistes (``piste_groups``) never
+expires: a data migration that changes ski areas, lifts, stations or pistes must call it.
 """
 
 import gzip
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 FORMAT = 9  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
 MEMBERS_FORMAT = 1  # raise when the rule of the members or their kept shape changes
-MEMBERS_KEY = "area-members:{}"
+MEMBERS_KEY = "zz-area-members:{}"  # "zz-": culled last, as the other entries of the map version
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
 LOCK_TIMEOUT = "5s"  # after this a waiting reader builds without the lock
@@ -57,17 +57,23 @@ GRADE_ORDER = ("novice", "easy", "intermediate", "advanced", "expert")  # easies
 # Lifts and pistes that are gone from OSM (osm.history) belong to no area. Each "%s::timestamptz" below takes the
 # cutoff; without one it is NULL and the condition holds for every row.
 _READ = object()  # "read the cutoff here": a request that needs it more than once reads it once and passes it on
-# A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty.
-# LATERAL with OFFSET 0: the nodes are looked up in their index area by area, whatever the planner guesses
-LIFT_MEMBERS_SQL = """
+# A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty
+_LIFT_MEMBERS = """
     SELECT DISTINCT area.id, lift.id, lift.aerialway, lift.verified_on
     FROM osm_skiarea area
-    CROSS JOIN LATERAL (SELECT id FROM osm_node WHERE ST_Intersects(area.geom, geom) OFFSET 0) node
+    {nodes}
     JOIN osm_station station ON station.node_id = node.id
     JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
     JOIN osm_aerialway lift ON lift.id = link.aerialway_id
     WHERE area.id = ANY(%s) AND NOT lift.aerialway = ANY(%s) AND (lift.verified_on < %s::timestamptz) IS NOT TRUE
 """
+# For most areas of the world at once (osm.places, without_lines)
+LIFT_MEMBERS_SQL = _LIFT_MEMBERS.format(nodes="JOIN osm_node node ON ST_Intersects(area.geom, node.geom)")
+# For a few areas: LATERAL with OFFSET 0 looks the nodes up in their index area by area, whatever the planner guesses.
+# Far faster for a few areas, far slower for all of them
+FEW_LIFT_MEMBERS_SQL = _LIFT_MEMBERS.format(
+    nodes="CROSS JOIN LATERAL (SELECT id FROM osm_node WHERE ST_Intersects(area.geom, geom) OFFSET 0) node"
+)
 # The pistes of the maps; "piste" is the alias of osm_piste
 MAP_PISTES = """
     piste.piste_type IN ('downhill', 'connection')
@@ -121,7 +127,7 @@ PISTE_MEMBERS_SQL = f"""
     SELECT area.id, piste.id, COALESCE(piste.piste_type = 'downhill' AND piste.length > 100, false), piste.verified_on
     FROM osm_skiarea area
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
-    WHERE area.id = ANY(%s) AND {MAP_PISTES}
+    WHERE area.id = ANY(%s) AND {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
 """
 # A line with fewer than two points has no geometry to draw and is left out
 # "osm_way" is OSM's id of the way, read with the line: an import may run between two queries
@@ -166,7 +172,7 @@ WITH_LINES_SQL = f"""
     WHERE EXISTS ({PISTE_MEMBERS_SQL.replace(_ANY_AREA, "area.id = wanted.id")})
         OR EXISTS ({LIFT_MEMBERS_SQL.replace(_ANY_AREA, "area.id = wanted.id")})
 """
-WITHOUT_LINES_KEY = "areas_without_lines"
+WITHOUT_LINES_KEY = "zz-areas-without-lines"  # "zz-": culled last
 
 
 class Members(NamedTuple):
@@ -182,7 +188,7 @@ def covered():
 def without_lines():
     """Ids of the covered areas with neither a lift nor a piste on the map now.
 
-    Kept per map version: working it out takes about a second for the whole world.
+    Kept per map version, as ``members``: working it out takes about a second for the whole world.
     """
     version = topology.map_version()  # before the reads, as in ``_store``
     entry = cache.get(WITHOUT_LINES_KEY)
@@ -195,7 +201,7 @@ def without_lines():
         cursor.execute(WITH_LINES_SQL, [ids, cutoff, excluded, cutoff])
         cursor.nextset()  # past the result of SET
         empty = set(ids) - {row[0] for row in cursor.fetchall()}
-    cache.set(WITHOUT_LINES_KEY, (version, empty), CACHE_SECONDS)
+    cache.set(WITHOUT_LINES_KEY, (version, empty), None)
     return empty
 
 
@@ -237,10 +243,10 @@ def _kept_members(area_ids):
         return found
     excluded = list(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
     with connection.cursor() as cursor:
-        cursor.execute(LIFT_MEMBERS_SQL, [list(read), excluded, None])
+        cursor.execute(FEW_LIFT_MEMBERS_SQL, [list(read), excluded, None])
         for area_id, lift_id, kind, seen in cursor.fetchall():
             read[area_id][0][lift_id] = (kind, seen)
-        cursor.execute(PISTE_MEMBERS_SQL, [list(read)])
+        cursor.execute(PISTE_MEMBERS_SQL, [list(read), None])
         for area_id, piste_id, counted, seen in cursor.fetchall():
             read[area_id][1][piste_id] = (counted, seen)
     for area_id, lines in read.items():

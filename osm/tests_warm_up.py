@@ -15,7 +15,7 @@ from django.utils import timezone
 from activities.tests.regression.resort import build_resort, lonlat
 from api.tests.support import make_activity
 from osm import area_map, piste_groups, tasks, topology
-from osm.models import Aerialway, Piste, SkiArea
+from osm.models import SkiArea
 from osm.tests_area_map import make_lift, make_piste
 
 NO_PISTE_GROUP_QUERY = "WITH RECURSIVE link"
@@ -87,6 +87,14 @@ class KeptMembers(Base):
         self.assertEqual(len(expires), 1)
         self.assertEqual(expires[0].year, 9999)
 
+    def test_a_full_cache_keeps_what_belongs_to_the_map_version(self):
+        self.read()
+        area_map.without_lines()
+        for number in range(1100):
+            cache.set(f"other:{number}", 1)
+        self.assertEqual(self.read()[1], 0)
+        self.assertIsNotNone(cache.get(area_map.WITHOUT_LINES_KEY))
+
 
 class WarmUp(Base):
     def setUp(self):
@@ -122,6 +130,12 @@ class WarmUp(Base):
         self.assertEqual(member_queries(queries), [])
         self.assertFalse([q for q in queries if NO_PISTE_GROUP_QUERY in q["sql"]])
         self.queued.assert_not_called()
+
+    def test_it_keeps_which_areas_have_nothing_to_ride(self):
+        tasks.warm_up_maps_task()
+        with CaptureQueriesContext(connection) as queries:
+            area_map.without_lines()
+        self.assertEqual(member_queries(queries) + [q for q in queries if "unnest" in q["sql"]], [])
 
     def test_an_area_that_was_only_crossed_counts_as_visited(self):
         self.cross()
@@ -229,6 +243,13 @@ class Queued(TestCase):
                 recompute.side_effect = lambda ids: order.append("recompute")
                 tasks.update_piste_segments_task()
         self.assertEqual(order, ["update", "warm-up", "recompute"])
+
+    def test_the_segment_update_leaves_the_maps_to_the_warm_up(self):
+        with patch("osm.osm_segments.update_piste_segments", return_value=set()):
+            with patch.object(area_map, "without_lines", side_effect=ValueError) as without:
+                tasks.update_piste_segments_task()
+        without.assert_not_called()
+        self.queued.assert_called_once_with()
 
     def test_also_after_a_segment_update_that_failed(self):
         with patch("osm.osm_segments.update_piste_segments", side_effect=ValueError), self.assertRaises(ValueError):
