@@ -35,13 +35,17 @@ FROM {lift} AS lift
 LEFT JOIN {way} AS way ON way.id = lift.way_id
 LEFT JOIN LATERAL (
     SELECT ST_X(node.geom) AS lon, ST_Y(node.geom) AS lat
-    FROM {way_node} AS way_node JOIN {node} AS node ON node.id = way_node.node_id
-    WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence, way_node.id LIMIT 1
+    FROM (
+        SELECT way_node.node_id FROM {way_node} AS way_node
+        WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence, way_node.id LIMIT 1
+    ) AS end_of_line JOIN {node} AS node ON node.id = end_of_line.node_id
 ) AS first ON TRUE
 LEFT JOIN LATERAL (
     SELECT ST_X(node.geom) AS lon, ST_Y(node.geom) AS lat
-    FROM {way_node} AS way_node JOIN {node} AS node ON node.id = way_node.node_id
-    WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence DESC, way_node.id DESC LIMIT 1
+    FROM (
+        SELECT way_node.node_id FROM {way_node} AS way_node
+        WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence DESC, way_node.id DESC LIMIT 1
+    ) AS end_of_line JOIN {node} AS node ON node.id = end_of_line.node_id
 ) AS last ON TRUE
 WHERE """
 
