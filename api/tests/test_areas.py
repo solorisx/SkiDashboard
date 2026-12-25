@@ -246,6 +246,16 @@ class Areas(AreasTestCase):
         # A season takes the passes that overlap it
         self.assertEqual(self.names(season="2024-2025"), ["Old pass"])
 
+    def test_country_is_sent_in_capitals(self):
+        small, none, empty = [make_covered_area(name) for name in ("Ab", "Bc", "Cd")]
+        # update() stores the letters as they are; create() would turn them into capitals
+        for area, country in ((small, "ch"), (none, None), (empty, "")):
+            SkiArea.objects.filter(pk=area.pk).update(country=country)
+            make_pass(self.user, skiarea=area)
+
+        self.assertEqual([a["country"] for a in self.areas()], ["CH", None, None])
+        self.assertEqual([a["country"] for a in self.areas(q="Ab")], ["CH"])
+
     def test_pass_without_a_season_follows_today(self):
         today = date.today()
         network = SkiAreaNetwork.objects.create(name="Net")
