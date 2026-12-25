@@ -27,11 +27,15 @@ function Placeholder({ children }: { children: ReactNode }) {
 /** The same for a bar. Without an outline: an empty bar would say that nothing is ridden. */
 const barRoom = <span className="mt-2 block h-2.5 rounded-full bg-border" />;
 
+const track = "mt-2 block h-2.5 overflow-hidden rounded-full border border-text-faint";
+const filled = (percent: number) =>
+  percent > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${percent}%` }} />;
+
 /** Filled is ridden, empty is left. The sentence above says the same. */
 export function Bar({ of }: { of: Figures }) {
   return (
-    <span aria-hidden="true" data-bar className="mt-2 block h-2.5 overflow-hidden rounded-full border border-text-faint">
-      {ridden(of) > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${share(of) * 100}%` }} />}
+    <span aria-hidden="true" data-bar className={track}>
+      {filled(ridden(of) && share(of) * 100)}
     </span>
   );
 }
@@ -103,6 +107,21 @@ function Headline({
           )}
         </div>
         {pending ? barRoom : <Bar of={totals} />}
+        {/* By length, where the count goes by whole pistes. A stored answer can be older than the figure */}
+        {totals.pistes.share != null && (
+          <>
+            <p className="pt-3 text-sm font-semibold tabular-nums">
+              {room(t("areas.length", { share: totals.pistes.share }))}
+            </p>
+            {pending ? (
+              barRoom
+            ) : (
+              <span aria-hidden="true" data-length className={track}>
+                {filled(totals.pistes.share)}
+              </span>
+            )}
+          </>
+        )}
       </div>
       {pending && failed && (
         <div role="alert" className="flex flex-col items-start justify-center gap-1">

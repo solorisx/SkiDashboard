@@ -723,3 +723,32 @@ test("the wait for one period's totals doesn't count for the other's", async () 
   expect(names()).toEqual(["All row"]);
   await vi.waitFor(() => expect(names()).toEqual(["Season row"]), { timeout: 1500 });
 });
+
+const length = (ridden: number, all: number, share: number | null) => ({ ...figures(ridden, all), share });
+
+test("a row and the totals say the share of the piste length, the count beside it", async () => {
+  const totals = totalsOf({ lifts: figures(1, 4), pistes: length(1, 4, 51), passes: [pass("Fictive Pass", [1, 2])] });
+  show(
+    list(area(1, "Able", { pistes: length(1, 4, 58) }), area(2, "Bravo", { pistes: length(0, 4, 0), last_visit: null })),
+    "/areas",
+    0,
+    () => Response.json(totals),
+  );
+  expect((await rowOf("Able")).textContent).toBe("Able1 of 4 lifts · 1 of 4 pistes58 % of the piste lengthLast visit 10 Jan 2026");
+  expect((await rowOf("Bravo")).textContent).toContain("0 % of the piste length");
+  await vi.waitFor(() => expect(sentence()).toContain("51 % of the piste length"));
+  expect(document.querySelector<HTMLElement>("[data-length] > span")!.style.width).toBe("51%");
+  // The card of a pass has none
+  expect(screen.getByRole("button", { name: /Fictive Pass/ }).textContent).not.toContain("piste length");
+});
+
+test("an answer stored before the share, and pistes that are none, show no share", async () => {
+  show(list(area(1, "Stored"), area(2, "No pistes", { pistes: length(0, 0, null) })), "/areas", 0, () =>
+    Response.json(totalsOf({ lifts: figures(1, 4), pistes: figures(1, 4) })),
+  );
+  expect((await rowOf("Stored")).textContent).toBe("Stored1 of 4 lifts · 1 of 4 pistesLast visit 10 Jan 2026");
+  expect((await rowOf("No pistes")).textContent).not.toContain("piste length");
+  await vi.waitFor(() => expect(sentence()).toBeDefined());
+  expect(sentence()).not.toContain("piste length");
+  expect(document.querySelector("[data-length]")).toBeNull();
+});

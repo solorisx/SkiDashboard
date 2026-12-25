@@ -147,7 +147,11 @@ const manyAreas = Array.from({ length: 60 }, (_, i) => ({
   name: i % 7 === 0 ? `Fictive Glacier Arena and Far Side Panorama World ${i + 1}` : `Fictive Area ${i + 1}`,
   country: ["CH", "AT", "FR", "IT", null][i % 5],
   lifts: { ridden: i >= 45 ? 0 : i % 9 === 1 ? 15 : i % 16, total: i % 11 === 3 ? 0 : 15 },
-  pistes: { ridden: i >= 45 ? 0 : i % 9 === 1 ? 40 : (i * 3) % 41, total: i % 11 === 3 ? 0 : 40 },
+  pistes: {
+    ridden: i >= 45 ? 0 : i % 9 === 1 ? 40 : (i * 3) % 41,
+    total: i % 11 === 3 ? 0 : 40,
+    share: i % 11 === 3 ? null : i >= 45 ? 0 : i % 9 === 1 ? 100 : (i * 7) % 100,
+  },
   last_visit: i < 45 ? `2026-01-${String(28 - (i % 28)).padStart(2, "0")}` : null,
   on_pass: i >= 45,
 }));
@@ -155,7 +159,7 @@ const manyAreas = Array.from({ length: 60 }, (_, i) => ({
 // Two passes on the areas above, one with a long name
 const passTotals = {
   lifts: { ridden: 148, total: 610 },
-  pistes: { ridden: 312, total: 1630 },
+  pistes: { ridden: 312, total: 1630, share: 18 },
   passes: [
     {
       name: "Fictive Glacier and Far Side Panorama Winter Card",
@@ -2071,6 +2075,17 @@ test.describe("navigation", () => {
       await doubled("/app/areas/1", "lifts ridden");
     });
   }
+
+  test("the share of the piste length stands on the list, in the totals and on the area's page", async ({ page }) => {
+    await page.goto("/app/areas");
+    const share = /\d+ % of the piste length/;
+    await expect(page.locator("[data-totals]")).toContainText(share);
+    const row = page.getByRole("link", { name: /^Fictive Peak/ });
+    await expect(row).toContainText(share);
+    const said = share.exec((await row.textContent())!)![0];
+    await row.click();
+    await expect(page.getByRole("main")).toContainText(said);
+  });
 
   test("where next: at 360x740 the card's button and a row are in view", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });

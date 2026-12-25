@@ -192,7 +192,7 @@
             "type": "boolean"
           },
           "pistes": {
-            "$ref": "#/components/schemas/Completeness"
+            "$ref": "#/components/schemas/PisteCompleteness"
           }
         },
         "required": [
@@ -2048,6 +2048,35 @@
         "title": "PisteCollection",
         "type": "object"
       },
+      "PisteCompleteness": {
+        "properties": {
+          "ridden": {
+            "title": "Ridden",
+            "type": "integer"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ridden",
+          "total"
+        ],
+        "title": "PisteCompleteness",
+        "type": "object"
+      },
       "PisteFeature": {
         "properties": {
           "geometry": {
@@ -2348,6 +2377,17 @@
             },
             "title": "Lifts",
             "type": "array"
+          },
+          "piste_share": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Piste Share"
           },
           "pistes": {
             "items": {
@@ -3416,7 +3456,7 @@
             "type": "array"
           },
           "pistes": {
-            "$ref": "#/components/schemas/Completeness"
+            "$ref": "#/components/schemas/PisteCompleteness"
           }
         },
         "required": [
@@ -3586,7 +3626,7 @@
   "paths": {
     "/api/v1/areas": {
       "get": {
-        "description": "Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.\n\n``pistes`` counts whole pistes: in the total with at least one counted way, ridden once more than half of the\nlength of its counted ways was.",
+        "description": "Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.\n\n``pistes`` counts whole pistes: in the total with at least one counted way, ridden once more than half of the\nlength of its counted ways was. Its ``share`` is the ridden percentage of the length of all those ways.",
         "operationId": "areas",
         "parameters": [
           {
@@ -4033,7 +4073,7 @@
     },
     "/api/v1/areas/{area_id}/ridden": {
       "get": {
-        "description": "Lifts by id. Pistes by the ``piste`` of the map document, also those of which only a part was ridden.\n\nA piste's ``share`` is the percentage of its length that was ridden, rounded down and at least 1; ``started`` is\nthe day of the first ride and ``first_ridden`` the day the share passed half, null up to half.",
+        "description": "Lifts by id. Pistes by the ``piste`` of the map document, also those of which only a part was ridden.\n\nA piste's ``share`` is the percentage of its length that was ridden, rounded down and at least 1; ``started`` is\nthe day of the first ride and ``first_ridden`` the day the share passed half, null up to half.\n``piste_share`` is the same percentage over all counted pistes of the area, null without one.",
         "operationId": "area_ridden",
         "parameters": [
           {

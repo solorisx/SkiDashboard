@@ -615,3 +615,16 @@ test("an area that isn't covered has no block", async () => {
   await screen.findByRole("heading", { name: t("area.title") });
   expect(osmLinks()).toEqual([]);
 });
+
+test("says the share of the piste length under the count of pistes", async () => {
+  show({ all: json({ ...ALL, piste_share: 58 }) });
+  await loaded();
+  const heading = screen.getByRole("heading", { name: "2 of 6 pistes ridden" });
+  expect(heading.nextElementSibling?.textContent).toBe("58 % of the piste length");
+});
+
+test.each([null, undefined])("a share of %s says nothing about the length", async (piste_share) => {
+  show({ all: json({ lifts: ALL.lifts, pistes: ALL.pistes, excluded_lift_types: [], ...(piste_share === null && { piste_share }) }) });
+  await loaded();
+  expect(document.body.textContent).not.toContain("piste length");
+});

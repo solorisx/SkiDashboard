@@ -45,6 +45,7 @@ export const en = {
   "areas.allRidden": "All ridden",
   "areas.nothingMapped": "No lifts and pistes mapped",
   "areas.lastVisit": "Last visit {date}",
+  "areas.length": "{share} % of the piste length",
   "areas.empty": "No ski areas yet. Once you import a ski day, you'll see here what's left to ride.",
   "areas.emptySeason": "No ski areas this season yet.",
   "areas.countPass.one": "{count} area on {pass}, all time",
