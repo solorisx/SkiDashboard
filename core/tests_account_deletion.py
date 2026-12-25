@@ -28,7 +28,12 @@ from django.utils import timezone
 from activities import sync_status
 from activities.ingest.uploads import import_upload, store_upload
 from activities.models import Activity, ActivitySource, IgnoredSource, Lap, LiftRide, Trip, UploadedFile
-from activities.sources import USER_IMPORT_LOCK_NAMESPACE, delete_strava_import, lock_user_imports
+from activities.sources import (
+    USER_IMPORT_LOCK_NAMESPACE,
+    ImportsRunning,
+    delete_strava_import,
+    lock_user_imports,
+)
 from activities.tasks import sync_strava_activity
 from activities.tests.test_account_deletion_speed import BADGE_TASK, WHEN, seed
 from activities.tests.test_ingest_uploads import make_gpx
@@ -284,9 +289,13 @@ class RaceTests(AccountTestMixin, TransactionTestCase):
 
     def test_file_import_during_account_deletion(self):
         work = self.pending_upload()
-        deletion, _ = self.race(self.account_deletion(), work, self.RIDES_DELETED)
-        self.assertEqual(deletion.status_code, 302)
+        deletion, imported = Worker(self.account_deletion(), self.RIDES_DELETED), Worker(work)
+        self.run_overlapping(deletion, imported)
+        self.assertIsNone(deletion.error)
+        self.assertEqual(deletion.result.status_code, 302)
+        self.assertIsInstance(imported.error, ImportsRunning)  # not waited for
         self.assert_account_gone()
+        work()  # the next try ends quietly
 
     def stale_trip(self):
         """A trip that the next clustering rewrites before it moves an activity into it."""
