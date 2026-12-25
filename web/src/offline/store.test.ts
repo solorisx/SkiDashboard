@@ -582,8 +582,8 @@ test("a day that is changed or gone takes the list and the pages of the trips al
 });
 
 test.each([
-  ["renamed: its days, which name it, and the lists", 200, { rides: [{ id: 7 }] }, ["days/8", "areas/3/map"]],
-  ["gone: the lists and trips", 404, {}, ["days/7", "days/7/map", "days/8", "areas/3/map"]],
+  ["renamed: the trips and its days, which alone name it", 200, { rides: [{ id: 7 }] }, ["days", "days/7/map", "days/8", "areas/3/map"]],
+  ["gone: the trips", 404, {}, ["days", "days/7", "days/7/map", "days/8", "areas/3/map"]],
   ["refused: nothing", 422, {}, TRIP_PATHS],
 ])("a trip %s", async (_, status, body, left) => {
   for (const path of TRIP_PATHS) await keep(at(`/api/v1/${path}`), answerOf(path === "areas/3/map" ? null : 1, {}));

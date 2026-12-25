@@ -77,20 +77,33 @@ function isOutdated(url: string, sent: number) {
   return (COUNTED.test(path) || /\/days\/\d/.test(path)) && sent <= changed && changed <= Date.now();
 }
 
-/** After every write to a day or a trip's name (api/client.ts): the days go, and with it every list and sum that still has it as it was. Never throws. */
-export async function dropDay(...ids: string[]): Promise<void> {
+/** After a write: what it made wrong goes, and no answer asked for before is stored (`isOutdated`). Never throws. */
+async function written(drop: (cache: Cache) => Promise<unknown>) {
   try {
     const user = holder();
     if (!user) return;
     localStorage.setItem(CHANGED, String(Date.now()));
-    await change(user, async (cache) => {
-      for (const id of ids) await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
-      for (const { url } of await cache.keys()) if (COUNTED.test(pathOf(url))) await cache.delete(url);
-    });
+    await change(user, drop);
   } catch {
     // Without storage nothing is stored
   }
 }
+
+/** After every write to a day (api/client.ts): it goes, and with it every list and sum that still has it as it was. */
+export const dropDay = (id: string): Promise<void> =>
+  written(async (cache) => {
+    await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
+    for (const { url } of await cache.keys()) if (COUNTED.test(pathOf(url))) await cache.delete(url);
+  });
+
+/** After a write to a trip's name (api/client.ts): the trips and that trip's days, which alone say it, go. */
+export const dropTrips = (dayIds: number[]): Promise<void> =>
+  written(async (cache) => {
+    for (const { url } of await cache.keys()) {
+      const path = pathOf(url);
+      if (/\/trips(\/\d+)?$/.test(path) || dayIds.some((id) => path.endsWith(`/days/${id}`))) await cache.delete(url);
+    }
+  });
 
 /** A good answer to a GET, or one that `isGone`. Never throws: a full or refused storage leaves the app as it is. */
 export async function keep(url: string, response: Response, sent = Date.now()): Promise<void> {
