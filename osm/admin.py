@@ -71,6 +71,7 @@ admin.site.register(Piste, MapAdmin)
 @admin.register(SkiArea)
 class SkiAreaAdmin(MapAdmin):
     search_fields = ["name"]  # also lets other forms find an area by typing instead of loading them all
+    ordering = ["name", "pk"]  # the search answers in pages
 
 
 class PeriodFormSet(BaseInlineFormSet):
