@@ -130,12 +130,12 @@ class FunicularTests(EdgeTestCase):
                 self.nodes[xy] = self.node(xy)
             WayNode.objects.create(way=way, node=self.nodes[xy], sequence=sequence)
 
-    def guessed(self, *lines, **kwargs):
+    def guessed(self, *lines, start=(), **kwargs):
         self.nodes = {}
         for corners in lines:
             self.railway(*corners, **kwargs)
         self.parser = ActivityParser()
-        names = self.day_of(SUMMIT, VALLEY, AWAY)[0]
+        names = self.day_of(*start, SUMMIT, VALLEY, AWAY)[0]
         Activity.objects.all().delete()
         Way.objects.filter(aerialway=None).delete()
         Node.objects.filter(waynode=None, station=None).delete()
@@ -145,6 +145,27 @@ class FunicularTests(EdgeTestCase):
         for metres, expected in ((100, []), (190, []), (210, ["lift"])):
             with self.subTest(metres=metres):
                 self.assertEqual(self.guessed([self.FAR, (metres, 1000)]), expected)
+
+    def test_a_refused_lift_stays_refused_where_the_recording_climbs_first(self):
+        for metres in (10, 60, 120, 180, 230):
+            for lower in (60, 200):
+                with self.subTest(metres=metres, lower=lower):
+                    start = (0, 1000 - metres, 1900 - lower)
+                    self.assertEqual(self.guessed([self.FAR, (100, 1000)], start=(start,)), [])
+
+    def test_without_a_funicular_such_a_start_keeps_the_lift(self):
+        self.assertEqual(self.guessed(start=((0, 880, 1800),)), ["lift"])
+
+    def test_a_recorded_ride_is_found_where_a_funicular_ends(self):
+        for start in ((0, 0, 1500), (0, 500, 1700)):
+            with self.subTest(start=start):
+                self.assertEqual(self.guessed([self.FAR, (100, 1000)], start=(start,)), ["lift"])
+
+    def test_a_piece_left_over_from_a_merge_makes_no_joint(self):
+        old, joint, end = self.FAR, (500, 1000), (100, 1000)
+
+        self.assertEqual(self.guessed([old, joint, end], [old, joint]), [])
+        self.assertEqual(self.guessed([old, joint, end], [joint, end]), [])
 
     def test_the_lower_end_counts_too(self):
         self.assertEqual(self.guessed([(100, 1000), self.FAR]), [])
