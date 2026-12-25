@@ -182,6 +182,9 @@ jobs:
             web/e2e-results/report-*.json
           overwrite: true # a re-run of the job replaces its artifact
           retention-days: 1
+      - name: Temporary, to see a failed shard turn the result red
+        if: ${{ matrix.shard == 4 }}
+        run: exit 1
 
   # Not a required check yet: see ADR-0012 §5
   screens:
