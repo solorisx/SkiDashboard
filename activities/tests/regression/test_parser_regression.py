@@ -26,15 +26,15 @@ TOLERANCES = {"total_distance": 1.0, "total_descent": 1.0, "total_ascent": 1.0, 
 _NEIGHBOUR = "unassigned: a piste closer than the 50 m buffer counts as ridden beside the one that was skied"
 KNOWN = {
     "gondola_and_chair": [_NEIGHBOUR],
-    "tbar_laps": [_NEIGHBOUR],
+    "tbar_laps": [],
     "same_lift_twice": [],
     "parallel_chairs": [_NEIGHBOUR],
-    "recording_gap": [_NEIGHBOUR],
+    "recording_gap": [],
     "lift_without_stations": [],
     "two_areas": [],
     "start_at_top": [],
     "short_vertical_laps": [],
-    "beside_lift_piste": [_NEIGHBOUR],
+    "beside_lift_piste": [],
     "mid_station": [],
     "device_laps": [],
 }

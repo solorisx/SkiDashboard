@@ -124,6 +124,36 @@ def absent_lifts(day, box, limit=None):
     return frozenset(absent)
 
 
+def replacements(lift_ids, box):
+    """
+    {id of a gone lift in ``lift_ids``: id of the lift that was redrawn in its place}, among the lifts in ``box``.
+
+    The living lift is of the same type, newer, and ends where the gone one did (see ``absent_lifts``). Of several,
+    the one with the gone one's name; without exactly one such, there is no replacement.
+    """
+    limit = cutoff()
+    if limit is None or not lift_ids:
+        return {}
+    lifts = [lift for lift in _lifts_in(box) if lift.aerialway not in LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES]
+    living = [lift for lift in lifts if not (lift.verified_on and lift.verified_on < limit)]
+    nearby = _by_end(living)
+    found = {}
+    for old in lifts:
+        if old.id not in lift_ids or not (old.verified_on and old.verified_on < limit):
+            continue
+        matches = [
+            new.id
+            for new in _with_an_end_near(old, nearby)
+            if new.aerialway == old.aerialway and is_newer(new, old) and _same_ends(old, new)
+        ]
+        if len(matches) > 1:
+            names = dict(Aerialway.objects.filter(pk__in=[old.id, *matches]).values_list("pk", "name"))
+            matches = [pk for pk in matches if names[old.id] and names[pk] == names[old.id]]
+        if len(matches) == 1:
+            found[old.id] = matches[0]
+    return found
+
+
 class _Lift(NamedTuple):
     id: int
     aerialway: str

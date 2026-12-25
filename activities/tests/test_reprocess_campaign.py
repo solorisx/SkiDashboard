@@ -17,7 +17,7 @@ from stravalib.exc import Fault
 
 from activities import activity_parser
 from activities import reprocess_campaign as campaign
-from activities import tasks
+from activities import ride_edits, tasks
 from activities.models import Activity, Lap, StravaSyncSettings
 from activities.sources import ensure_source, lock_user_imports
 from core.models import UserProfile
@@ -51,6 +51,7 @@ class CampaignTestCase(TestCase):
         self.steps = self.start_patch("activities.tasks.reprocess_campaign_step_task.apply_async")
         self.strava = self.start_patch("activities.tasks.reprocess_strava_activity_task.apply_async")
         self.files = self.start_patch("activities.tasks.reprocess_uploaded_activity_task.delay")
+        self.corrected = self.start_patch("activities.tasks.reprocess_corrected_day_task.delay")
 
     def start_patch(self, target, **kwargs):
         patcher = patch(target, **kwargs)
@@ -235,10 +236,16 @@ class StepTests(CampaignTestCase):
         during_rollout = self.activity(4, "strava", processed_on=self.marker - timedelta(seconds=1))
         stored_file = self.activity(None, "file", processed_on=old)
         self.activity(5, "strava", processed_on=self.marker)
-        self.activity(6, "strava", processed_on=old, manually_modified=True)
+        strava_corrected = self.activity(6, "strava", processed_on=old, manually_modified=True)
+        file_corrected = self.activity(None, "file", processed_on=old, manually_modified=True)
         self.activity(None, processed_on=old)  # no source
+        self.activity(None, processed_on=old, manually_modified=True)
 
         campaign.step()
+
+        self.assertEqual(
+            [c.args for c in self.corrected.call_args_list], [(strava_corrected.pk,), (file_corrected.pk,)]
+        )
 
         strava = [activity.pk for activity in (never, before_rollout, without_source_row, during_rollout)]
         self.assertEqual(self.queued(), (strava, [stored_file.pk]))
@@ -355,7 +362,7 @@ class StepTests(CampaignTestCase):
             campaign.step()
             campaign.step()
 
-        self.assertIn("processed=1 not_processed=1 manual=3", logs.output[-2])
+        self.assertIn("processed=1 not_processed=4 manual=3", logs.output[-2])
         self.assertIn(f"1 manually corrected activities have laps without geometry: [{listed.pk}]", logs.output[-1])
         self.assertNotRegex("".join(logs.output), "(?i)zebra")
 
@@ -600,3 +607,40 @@ class FileReprocessTests(ReprocessTestCase):
         self.reprocess(lambda: self.client.post(reverse("reprocess_activity", args=[self.activity.pk])))
 
         self.assertEqual([message.to for message in mail.outbox], [["admin@example.com"]])
+
+
+class CorrectedDayTaskTests(CampaignTestCase):
+    def setUp(self):
+        super().setUp()
+        self.redo = self.start_patch("activities.corrected_days.reprocess")
+        self.task = tasks.reprocess_corrected_day_task
+        self.day = self.activity(1, "strava", manually_modified=True)
+
+    def test_redoes_the_day_up_to_the_marker(self):
+        self.task(self.day.pk)
+        self.redo.assert_called_once_with(self.day.pk, self.marker)
+
+    def test_nothing_without_a_marker(self):
+        with patch.object(campaign, "MIGRATION", None):
+            self.task(self.day.pk)
+        self.redo.assert_not_called()
+
+    def test_a_busy_day_is_tried_again_and_at_last_given_up(self):
+        self.redo.side_effect = ride_edits.Busy
+        with patch.object(self.task, "retry", side_effect=Retry()) as retry, self.assertRaises(Retry):
+            self.task(self.day.pk)
+        retry.assert_called_once_with()
+
+        self.task.push_request(retries=self.task.max_retries)
+        try:
+            with self.assertLogs("activities.tasks", "WARNING"):
+                self.task.run(self.day.pk)
+        finally:
+            self.task.pop_request()
+
+    def test_a_failure_is_logged_by_its_type(self):
+        self.redo.side_effect = ValueError("zebra")
+        with self.assertLogs("activities.tasks", "ERROR") as logs:
+            self.task(self.day.pk)
+        self.assertIn("ValueError", logs.output[0])
+        self.assertNotIn("zebra", logs.output[0])
