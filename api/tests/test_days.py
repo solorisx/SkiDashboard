@@ -128,6 +128,17 @@ class ParsedDays(DaysTestCase):
         )
         self.assertEqual({x["id"] for x in lines["pistes"]}, set(PisteRide.objects.values_list("piste_id", flat=True)))
         self.assertTrue(all(len(x["coordinates"]) >= 2 for x in lines["lifts"] + lines["pistes"]))
+        self.assertEqual({x["difficulty"] for x in lines["pistes"]}, {None})  # the resort's ways have none
+
+    def test_the_map_gives_each_way_its_own_grade(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        Piste.objects.filter(name="Bravo Red").update(piste_difficulty="advanced")
+        Piste.objects.filter(name="Bravo Blue").update(piste_difficulty="easy")
+        ids = dict(Piste.objects.values_list("name", "pk"))
+
+        grades = {x["id"]: x["difficulty"] for x in self.get(f"/days/{activity.pk}/map")["pistes"]}
+
+        self.assertEqual((grades[ids["Bravo Red"]], grades[ids["Bravo Blue"]]), ("advanced", "easy"))
 
     def test_two_areas(self):
         activity = self.ride(on(2026, 1, 15), "two_areas")

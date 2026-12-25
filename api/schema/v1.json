@@ -381,7 +381,7 @@
           },
           "pistes": {
             "items": {
-              "$ref": "#/components/schemas/MapLine"
+              "$ref": "#/components/schemas/PisteMapLine"
             },
             "title": "Pistes",
             "type": "array"
@@ -2090,6 +2090,41 @@
           "first_ridden"
         ],
         "title": "PisteLine",
+        "type": "object"
+      },
+      "PisteMapLine": {
+        "properties": {
+          "coordinates": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Coordinates",
+            "type": "array"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "coordinates"
+        ],
+        "title": "PisteMapLine",
         "type": "object"
       },
       "PisteProperties": {

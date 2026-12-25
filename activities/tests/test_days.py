@@ -354,6 +354,9 @@ class TwoGrades(DayRidesTestCase):
         self.assertEqual(self.counts(activity)["pistes"], 1)
         (progress,) = days.piste_progress(self.scope.mine(PisteRide)).values()
         self.assertEqual((progress.share, progress.ways), (1, {first.pk, second.pk}))
+        # The longest part's grade, not that of the first ridden
+        (item,) = self.day(self.ride(at(2026, 1, 12), second, first))[1]
+        self.assertEqual(item["difficulty"], "intermediate")
         (item,) = self.day(self.ride(at(2026, 1, 11), second))[1]
         self.assertEqual(item["difficulty"], "easy")
 

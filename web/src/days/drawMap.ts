@@ -53,11 +53,13 @@ export function drawMap(
     for (const [lon, lat] of coordinates) bounds.extend([lon ?? 0, lat ?? 0]);
     return { type: "Feature" as const, properties: { kind, new: isNew, colour }, geometry: { type: "LineString" as const, coordinates } };
   };
-  const pisteColour = (id: number) => token(gradeOf(grades.get(id) ?? null, schemeOf(timeZone)).token);
+  // Each way in its own grade. An older server or a stored answer has only the run's
+  const pisteColour = ({ id, difficulty }: DayMapData["pistes"][number]) =>
+    token(gradeOf(difficulty !== undefined ? difficulty : (grades.get(id) ?? null), schemeOf(timeZone)).token);
   const features = [
     ...lines.track.map((part) => line(part, "track")),
     ...lines.lifts.map(({ id, coordinates }) => line(coordinates, "lift", fresh.lifts.has(id))),
-    ...lines.pistes.map(({ id, coordinates }) => line(coordinates, "piste", fresh.pistes.has(id), pisteColour(id))),
+    ...lines.pistes.map((way) => line(way.coordinates, "piste", fresh.pistes.has(way.id), pisteColour(way))),
   ];
   // Without lifts and pistes the track is all there is to see
   const bare = !lines.lifts.length && !lines.pistes.length;

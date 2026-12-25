@@ -655,6 +655,10 @@ class NearbyPistes(PisteTestCase):
         long = self.way("Twice", (0.001, 0.003), (0.001, 0.01))
         (found,) = self.near()
         self.assertEqual((found["piste_ids"], found["difficulty"]), ([short.pk, long.pk], "easy"))
+        # A longer part that doesn't count names the grade, as on the area's page
+        self.way("Twice", (0.001, 0.01), (0.001, 0.03), difficulty="intermediate", kind="connection")
+        (found,) = self.near()
+        self.assertEqual((found["piste_ids"], found["difficulty"]), ([short.pk, long.pk], "intermediate"))
 
     def test_without_a_line_it_is_near_the_start(self):
         Lap.objects.filter(pk=self.run.pk).update(geom=None)

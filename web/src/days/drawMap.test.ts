@@ -209,6 +209,29 @@ test("lines in piste colours, over the yellow marker, the track faint below", ()
   document.documentElement.removeAttribute("style");
 });
 
+const runOf = (...pistes: ReturnType<typeof piste>[]) => ({ started_at: "", lifts: [], pistes });
+
+test("a piste in two grades is drawn in both, in one run or several", () => {
+  const tokens = ["sign-blue", "sign-red"];
+  for (const name of tokens) document.documentElement.style.setProperty(`--sl-${name}`, name);
+  const lines = {
+    ...nothing,
+    pistes: [
+      { id: 1, difficulty: "easy", coordinates: straight(47) },
+      { id: 2, difficulty: "intermediate", coordinates: straight(47.1) },
+    ],
+  };
+  for (const rides of [
+    [runOf(piste([1, 2], "intermediate", false))],
+    [runOf(piste([1], "easy", false)), runOf(piste([1, 2], "intermediate", false))],
+    [runOf(piste([1, 2], "intermediate", false)), runOf(piste([2], "easy", false))],
+  ]) {
+    const features = style(draw({}, rides, lines).options).sources.day.data.features;
+    expect(features.map(({ properties }) => properties.colour)).toEqual(["sign-blue", "sign-red"]);
+  }
+  document.documentElement.removeAttribute("style");
+});
+
 test("a day with a track only shows it in full", () => {
   const { options } = draw({}, [], { ...nothing, track: [straight(47)] });
   expect(paint(options, "track")).toMatchObject({ "line-width": 4 });

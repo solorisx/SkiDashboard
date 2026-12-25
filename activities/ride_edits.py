@@ -123,6 +123,12 @@ def nearby_pistes(activity, lap):
     whole = _whole_pistes(ids, cutoff)
     keys = {whole.get(piste.pk, piste.pk) for piste in near}
     parts = {part for part, key in whole.items() if key in keys} | {piste.pk for piste in near}
+    # The grade is that of the whole piste as on the area's page, also of parts that don't count
+    graded = defaultdict(list)
+    ways = Piste.objects.filter(pk__in=list(parts), piste_type__in=("downhill", "connection"))
+    ways = ways.exclude(piste_difficulty="freeride").exclude(piste_grooming="backcountry")
+    for pk, length, difficulty in ways.order_by("pk").values_list("pk", "length", "piste_difficulty"):
+        graded[whole.get(pk, pk)].append((length, difficulty))
     groups = defaultdict(list)
     for piste in counted.filter(pk__in=list(parts)).order_by("pk"):
         groups[whole.get(piste.pk, piste.pk)].append(piste)
@@ -131,7 +137,7 @@ def nearby_pistes(activity, lap):
             "piste_ids": [piste.pk for piste in ways],
             "name": next(filter(None, (_text(piste.name) for piste in ways)), None),
             "ref": next(filter(None, (_text(piste.ref) for piste in ways)), None),
-            "difficulty": area_map.shown_grade([(piste.length, piste.piste_difficulty) for piste in ways]),
+            "difficulty": area_map.shown_grade(graded[key]),
             "metres": min(found[piste.pk] for piste in ways if piste.pk in found),
         }
         for key, ways in groups.items()

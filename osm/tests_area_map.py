@@ -206,7 +206,8 @@ class Membership(ResortTestCase):
         self.assertEqual(found["pistes", "with way"], 900_000_002)
         self.assertIsNone(found["lifts", "no way"])
         lifts, pistes = area_map.lines([lift.pk, bare.pk], [piste.pk])
-        self.assertEqual([sorted(row) for row in lifts + pistes], [["coordinates", "id"]] * 3)
+        self.assertEqual([sorted(row) for row in lifts], [["coordinates", "id"]] * 2)
+        self.assertEqual([sorted(row) for row in pistes], [["coordinates", "difficulty", "id"]])
         self.assertEqual([row["id"] for row in lifts + pistes], [lift.pk, bare.pk, piste.pk])
         self.assertTrue(all(len(row["coordinates"]) == 2 for row in lifts + pistes))
 

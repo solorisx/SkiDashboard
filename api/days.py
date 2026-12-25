@@ -121,10 +121,14 @@ class MapLine(Schema):
     coordinates: list[list[float]]
 
 
+class PisteMapLine(MapLine):
+    difficulty: str | None = None  # the way's own: a piste of a run can have two; optional for stored answers
+
+
 class DayMapOut(Schema):
     track: list[list[list[float]]]
     lifts: list[MapLine]
-    pistes: list[MapLine]
+    pistes: list[PisteMapLine]
 
 
 def _row(activity, laps):
