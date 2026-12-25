@@ -4,7 +4,6 @@ import { en } from "./en";
 // The texts of "Fix this day", loaded with it and not with the app
 export const { t, tn } = translator({
   ...en,
-  "fix.back": "Back to the day",
   "fix.noRuns": "This recording has no run to add anything to.",
   "fix.uncovered": "This day is outside the covered ski areas, so there is nothing to fix.",
   "fix.processing": "This day is still being analysed. You can fix it once that is done.",

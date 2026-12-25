@@ -11,16 +11,27 @@ network is one with a period (``SkiAreaNetworkMember``, not one for summer only)
 the app covers and that has a lift for this user; a network needs three of them for an award. So the areas needed are
 those of the day the award is made: one that has left isn't needed any more, and one that returned isn't new if it was
 ever visited, in the network or before. Visited: a day in the area, or a ride on one of its lifts or pistes. The award
-hangs on the day of the last of these areas. Where removing is allowed it also stays if reached without what came later:
-by the areas of the day it was made, going by the periods stored by then, each with its lines as stored then. And it
-is only removed after a day was corrected or deleted, and one of the areas then unreached is one where removing is allowed: a change of the network or the map
-alone takes it away with no correction elsewhere.
+hangs on the day of the last of these areas.
+
+Where removing is allowed it also stays if reached without what came later: by the areas of the day it was made, going by
+the periods stored by then, each with its lines as stored then. A line first ridden before then was there, though it may
+be stored later: drawn anew or back, with the rides moved to it. A badge is only removed after a day was corrected or
+deleted, and one of the areas then unreached is one where removing is allowed: a change of the network or the map alone
+takes it away with no correction elsewhere.
 
 The lines of a network's areas are read only once all of them are visited, or a badge of it is held.
+
+Countries and regions (ADR-0015) have a badge for a quarter (from 8 areas on), half and all of their areas visited. Only
+the areas that count (``SkiArea.counted_since``) are asked for, and only when there are 3 of them. An area visited is a
+day in it, or a ride on a lift or piste that meets its outline; no line of an area is read for it. A held badge is only
+moved or removed after a correction or deletion, of a day that started no later than the badge's, in an area that is
+first visited after the badge's day or not at all: what a map or staff changed costs nothing by itself. It is removed if
+such an area is unvisited, the step isn't reached without what came later (areas that count only since after the day of
+the award and aren't visited), and it would be with that visit.
 """
 
 import re
-from datetime import timedelta
+from datetime import timedelta, timezone as datetime_timezone
 from typing import NamedTuple
 
 from django.core.cache import cache
@@ -29,8 +40,16 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from api.base import Scope
-from osm import area_map, history, piste_groups, topology
-from osm.models import Aerialway, LiftFilterConfig, Piste, SkiArea, SkiAreaNetworkMember, ValidDuring
+from osm import area_map, history, piste_groups, places as area_places, topology
+from osm.models import (
+    Aerialway,
+    LiftFilterConfig,
+    Piste,
+    Region,
+    SkiArea,
+    SkiAreaNetworkMember,
+    ValidDuring,
+)
 
 from . import days
 from .badges import COMPLETENESS_TIERS, get_or_create_badge_by_natural_key
@@ -39,6 +58,16 @@ from .models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 PREFIX = "AREA:"
 NETWORK_PREFIX = "NETWORK:"
 NETWORK_MINIMUM = 3  # fewer areas than this have no badge of the network
+REGION_PREFIX = "REGION:"
+COUNTRY_PREFIX = "COUNTRY:"
+PLACE_STEPS = (25, 50, 100)
+PLACE_MINIMUM = 3  # fewer counted areas than this have no badge of the country or region
+QUARTER_FROM = 8  # counted areas; a quarter of fewer is one or two visits
+PLACE_TITLES = {25: "a quarter of the areas", 50: "half of the areas", 100: "every area"}
+PLACE_RARITIES = {
+    "region": {25: "bronze", 50: "silver", 100: "platinum"},
+    "country": {25: "silver", 50: "gold", 100: "legendary"},
+}
 # An old badge is taken over once: that changes its modified_on, which before was set with created_on
 UNTOUCHED = timedelta(seconds=1)
 FORMAT = 1  # raise when the kept lines of an area change their shape
@@ -173,14 +202,17 @@ def _key(area, family, step):
 _KEY = re.compile(
     rf"{PREFIX}(?P<area>-?\d+):(?:(?P<lines>LIFTS|PISTES):(?P<step>25|50|75|100)|(?P<colour>BLUE|RED|BLACK))"
     rf"|{NETWORK_PREFIX}(?P<network>\d+):(?P<kind>VISITED|HALF)"
+    rf"|(?:{REGION_PREFIX}(?P<region>[A-Z]{{2}}-[A-Z0-9]+)|{COUNTRY_PREFIX}(?P<country>[A-Z]{{2}}))"
+    rf":VISITED:(?P<share>25|50|100)"
 )
 
 
 class Key(NamedTuple):
-    family: str  # visit, lifts, pistes, blue, red, black, network_visited or network_half
-    step: int | None = None  # of lifts and pistes
+    family: str  # visit, lifts, pistes, blue, red, black, network_visited, network_half, region or country
+    step: int | None = None  # of lifts, pistes and the areas of a country or region
     area: int | None = None  # the osm_id of the ski area; None also for a first visit
     network: int | None = None
+    place: str | None = None  # the code of the country or region
 
 
 def parse_key(key):
@@ -192,6 +224,9 @@ def parse_key(key):
         return None
     if found["network"]:
         return Key(f"network_{found['kind'].lower()}", network=int(found["network"]))
+    if found["share"]:
+        family = "region" if found["region"] else "country"
+        return Key(family, int(found["share"]), place=found["region"] or found["country"])
     family = (found["lines"] or found["colour"]).lower()
     return Key(family, int(found["step"]) if found["step"] else None, int(found["area"]))
 
@@ -307,19 +342,29 @@ class _Area:
             pistes = {key for key in pistes if colours.get(key) == family.lower()}
         return sum(1 for key in pistes if key not in self.ridden_pistes and first[key] > time)
 
-    def as_stored(self, time):
-        """``today`` without what was stored after ``time``. Gone lines count if ridden."""
+    def as_stored(self, time, ridden_by_then=True):
+        """``today`` without what was stored after ``time``. Gone lines count if ridden.
+
+        With ``ridden_by_then``, a line that the user first rode on a day before ``time`` counts too: it was there,
+        and was drawn anew or came back since, with the rides moved or matched to it.
+        """
         area, rides = self.area, self.rides
         lifts = {
             pk
             for pk, (kind, created, gone) in area["lifts"].items()
-            if created <= time and kind not in rides.excluded and (not gone or pk in rides.lifts)
+            if (created <= time or (ridden_by_then and pk in rides.lifts and rides.lifts[pk][0] <= time))
+            and kind not in rides.excluded
+            and (not gone or pk in rides.lifts)
         }
         created = {way: found[1] for way, found in area["ways"].items()}
         unknown = set(self.ways) - set(created)
         if unknown:  # parts that only gone ways join
             created.update(Piste.objects.filter(pk__in=unknown).values_list("pk", "created_on"))
-        ways = {way: key for way, key in self.ways.items() if created[way] <= time}
+        later = [way for way in self.ways if created[way] > time]
+        if later and ridden_by_then:
+            before = rides.scope.mine(PisteRide).filter(piste_id__in=later, lap__activity__start_time__lte=time)
+            later = set(later) - set(before.values_list("piste_id", flat=True))
+        ways = {way: key for way, key in self.ways.items() if way not in later}
         gone = set(rides.gone)
         own = [way for way in area["own"] if way in ways and (not area["ways"][way][2] or way in gone)]
         colours = dict(self.area["colours"])
@@ -469,9 +514,9 @@ def _visit_rows(scope, ids, columns="NULL", params=()):
         return cursor.fetchall()
 
 
-def _first_visits(rides, ids):
+def _first_visits(scope, ids):
     """{area id: (start, activity id)} of the first day in the area, or with a ride on a lift or piste of it."""
-    return {area: (start, activity) for area, start, activity, _ in _visit_rows(rides.scope, ids) if activity}
+    return {area: (start, activity) for area, start, activity, _ in _visit_rows(scope, ids) if activity}
 
 
 def _standing(user, ids, found, column="NULL", params=()):
@@ -589,14 +634,14 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
     ids = {area for _, periods in networks.values() for area in periods} & set(lines)
     if not ids:
         return
-    visits = _first_visits(rides, ids)
+    visits = _first_visits(rides.scope, ids)
     now = {area: lines[area].today() for area in ids}
-    stored = {}  # (area, award time): its families as stored then
+    stored = {}  # (area, award time, ridden by then): its families as stored then
 
-    def as_stored(area, made):
-        if (area, made) not in stored:
-            stored[area, made] = lines[area].as_stored(made)
-        return stored[area, made]
+    def as_stored(area, made, ridden_by_then):
+        if (area, made, ridden_by_then) not in stored:
+            stored[area, made, ridden_by_then] = lines[area].as_stored(made, ridden_by_then)
+        return stored[area, made, ridden_by_then]
 
     for network, (name, periods) in networks.items():
         # Others can't be ridden
@@ -611,9 +656,9 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
 
         for kind in ("VISITED", "HALF"):
 
-            def then(created, holder):
+            def reached(created, holder, ridden_by_then):
                 was = _members(periods, timezone.localdate(created), created) & ids
-                was = {area: as_stored(area, created) for area in was}
+                was = {area: as_stored(area, created, ridden_by_then) for area in was}
                 was = {area: found for area, found in was.items() if found["LIFTS"][1]}
                 # Only a correction in an area that is now missing can take it away. None missing, or none left to ask
                 # for, as after an upload that made every row anew: it stays where it is
@@ -622,49 +667,169 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
                     return holder
                 return _network_day(kind, was, visits)
 
+            def then(created, holder):
+                return reached(created, holder, True) or reached(created, holder, False)
+
             day = _network_day(kind, needed, visits) if len(needed) >= NETWORK_MINIMUM else None
             key = f"{NETWORK_PREFIX}{network}:{kind}"
             config = _network_config(name, kind)
             _settle(held, key, day, config, removing=removing, since=since, then=then, rode=rode)
 
 
+def _places(area_ids, codes=()):
+    """{code: {area id: counted_since}} of the countries and regions of the areas ``area_ids`` and of ``codes``, with all
+    their covered areas, in one query. A region's code has a "-", a country's hasn't. False instead of a date: the area
+    doesn't count and has too few lifts to have ever counted.
+    """
+    touched = SkiArea.objects.filter(pk__in=list(area_ids), region__isnull=False)
+    countries = {code for code in codes if "-" not in code}
+    regions = {code for code in codes if "-" in code}
+    rows = area_map.covered().filter(
+        Q(country__in=touched.values("country"))
+        | Q(country__in=countries)
+        | Q(region__in=touched.filter(region__code__contains="-").values("region"))
+        | Q(region__code__in=regions),
+        region__isnull=False,
+    )
+    wanted, found = set(countries | regions), {}
+    fields = ("pk", "country", "region__code", "counted_since", "lift_count")
+    for pk, country, region, since, lifts in rows.values_list(*fields):
+        if since is None and lifts < area_places.MIN_LIFTS:
+            since = False
+        own = [code for code in (str(country or ""), region if "-" in region else "") if code]
+        for code in own:
+            found.setdefault(code, {})[pk] = since
+        if pk in area_ids:
+            wanted.update(own)
+    return {code: members for code, members in found.items() if code in wanted}
+
+
+def _place_exists(total, step):
+    return total >= (QUARTER_FROM if step == 25 else PLACE_MINIMUM)
+
+
+def _place_key(code, step):
+    return f"{REGION_PREFIX if '-' in code else COUNTRY_PREFIX}{code}:VISITED:{step}"
+
+
+def place_names(codes):
+    """{code: {code, name, name_en, name_de, name_fr}} of the countries and regions; never their outlines."""
+    fields = ("code", "name", "name_en", "name_de", "name_fr")
+    return {row["code"]: row for row in Region.objects.filter(code__in=codes).values(*fields)} if codes else {}
+
+
+def _place_name(name, step):
+    title = PLACE_TITLES[step]
+    return f"{name[: 98 - len(title)]}: {title}"
+
+
+def _place_config(code, step):
+    name = place_names([code]).get(code, {}).get("name_en", code)
+    family = "region" if "-" in code else "country"
+    share = {25: "a quarter of the ski areas", 50: "half of the ski areas", 100: "every ski area"}[step]
+    return {
+        "name": _place_name(name, step),
+        "description": f"You visited {share} of {name}!",
+        "icon": "fa-solid fa-earth-europe" if family == "country" else "fa-solid fa-mountain-sun",
+        "rarity": PLACE_RARITIES[family][step],
+        "sort_key": f"{'800_country' if family == 'country' else '700_region'}_{step:03d}",
+    }
+
+
+def _judge_places(scope, areas, places, held, since, corrected):
+    """The badges of the countries and regions, ``_places``. A visit is all it takes: see the module's text."""
+    if not places:
+        return
+    visits = _first_visits(scope, {pk for members in places.values() for pk in members})
+
+    for code, members in places.items():
+        counted = [pk for pk, counts in members.items() if counts]
+        removing = corrected and any(areas.get(pk) for pk in members)
+        reached = {pk: visits[pk] for pk in counted if pk in visits}
+
+        for step in PLACE_STEPS:
+
+            def then(created, holder):
+                # A day that started after the badge's had no part in it
+                if since is not None and since > holder[0]:
+                    return holder
+                made = created.astimezone(datetime_timezone.utc).date()
+                # A visited area that no longer counts stays in, as it may have counted at the award
+                was = {
+                    pk
+                    for pk, counts in members.items()
+                    if (pk in visits and counts is not False) or (counts and counts <= made)
+                }
+                seen = {pk: visits[pk] for pk in was if pk in visits}
+                # The corrected areas that are now first visited after the badge's day, or not at all
+                changed = {pk for pk in was if areas.get(pk) and (pk not in seen or seen[pk] > holder)}
+                if not changed:
+                    return holder
+                day = _crossing(seen, len(was), step)
+                if day:
+                    return max(day, holder)
+                lost = changed - set(seen)
+                return None if lost and len(seen) + len(lost) >= _need(len(was), step) else holder
+
+            day = _crossing(reached, len(counted), step)
+            key = _place_key(code, step)
+            award = day and key not in held and _place_exists(len(counted), step)
+            config = _place_config(code, step) if award else None
+            # The badge's day has no say: ``then`` names another one only where the correction moved what was reached
+            _settle(held, key, day, config, removing=removing, since=since, then=then, rode=lambda _: False)
+
+
 def _judge(user, areas, found, networks, since=None, corrected=True):
-    """Award, move and remove the badges of the areas, {area id: whether removing is allowed}, and of their networks.
-    Holds the user's lock.
+    """Award, move and remove the badges of the areas, {area id: whether removing is allowed}, of their networks and of
+    their countries and regions. Holds the user's lock.
 
     ``found`` is ``_areas`` of the areas and of those of ``networks``, which is ``_networks`` of the areas.
 
     ``since``: no day that started before this time has changed; None if any may have.
     """
-    if not found:
+    places = _places(areas)
+    if not found and not places:
         return
     rides = _Rides(user, found)
-    held = {}
-    rows = (
-        rides.scope.mine(ActivityBadge)
-        .filter(Q(badge__natural_key__startswith=PREFIX) | Q(badge__natural_key__startswith=NETWORK_PREFIX))
-        .order_by("activity__start_time", "activity_id")
-        .values_list("badge__natural_key", "pk", "activity__start_time", "activity_id", "created_on")
-    )
-    for key, pk, start, activity, created in rows:
-        held.setdefault(key, (pk, (start, activity), created))
+    held = _held(rides.scope)
 
     lines = {area_id: _Area(area_id, area, rides) for area_id, area in found.items()}
     for area_id in found:
         if area_id in areas:
             _judge_area(held, lines[area_id], areas[area_id], since)
     _judge_networks(rides, areas, lines, held, networks, since, corrected)
+    _judge_places(rides.scope, areas, places, held, since, corrected)
+
+
+def _held(scope):
+    """{natural key: (row id, (start, activity id), made on)} of the badges that ``_settle`` looks after."""
+    ours = Q()
+    for prefix in (PREFIX, NETWORK_PREFIX, REGION_PREFIX, COUNTRY_PREFIX):
+        ours |= Q(badge__natural_key__startswith=prefix)
+    rows = (
+        scope.mine(ActivityBadge)
+        .filter(ours)
+        .order_by("activity__start_time", "activity_id")
+        .values_list("badge__natural_key", "pk", "activity__start_time", "activity_id", "created_on")
+    )
+    held = {}
+    for key, pk, start, activity, created in rows:
+        held.setdefault(key, (pk, (start, activity), created))
+    return held
 
 
 def _judge_area(held, lines, removing, since):
-    stored = {}  # award time: the families as stored then
+    stored = {}  # (award time, ridden by then): the families as stored then
     for family, (ridden, total) in lines.today().items():
         for step in _steps(family):
 
+            def reached(created, ridden_by_then):
+                if (created, ridden_by_then) not in stored:
+                    stored[created, ridden_by_then] = lines.as_stored(created, ridden_by_then)
+                return _crossing(*stored[created, ridden_by_then][family], step)
+
             def then(created, holder):
-                if created not in stored:
-                    stored[created] = lines.as_stored(created)
-                return _crossing(*stored[created][family], step)
+                return reached(created, True) or reached(created, False)
 
             _settle(
                 held,
@@ -696,11 +861,21 @@ def _read(user, areas):
     return found, networks
 
 
-def refresh(user, areas, since=None, corrected=True):
-    """Bring the badges of ``areas``, {area id: whether removing is allowed}, and of their networks up to date.
-    Rerunnable.
+def backfill_places(user):
+    """The badges of countries and regions for the days that were there before the places of the areas. Rerunnable."""
+    areas = dict.fromkeys(visited(user), False)
+    places = _places(areas)
+    with transaction.atomic():
+        _lock(user)
+        _judge_places(Scope(user), areas, places, _held(Scope(user)), None, False)
 
-    ``since`` as in ``_judge``. Without ``corrected``, no day was corrected or deleted: no network badge is removed.
+
+def refresh(user, areas, since=None, corrected=True):
+    """Bring the badges of ``areas``, {area id: whether removing is allowed}, of their networks, countries and regions
+    up to date. Rerunnable.
+
+    ``since`` as in ``_judge``. Without ``corrected``, no day was corrected or deleted: no badge of a network, country
+    or region is removed.
     """
     if not areas:
         return
@@ -777,14 +952,18 @@ class Open(NamedTuple):
     rarity: str
     done: int
     needed: int
+    place: str | None = None  # the code of the country or region
 
 
 def progress(user, made, network_ids):
-    """(the ``Open`` badges, {natural key: lines new since the award} of the 100 % and colour badges). Awards nothing.
+    """(the ``Open`` badges, {natural key: what is new since the award and not ridden}). Awards nothing.
+
+    New is counted in lines for the 100 % and colour badges of an area, and in areas for those of a country or region.
 
     ``made`` is {natural key: when awarded} of the user's badges. Open are, per family and area visited, the lowest
     step above those held that isn't reached, and the badges of ``network_ids`` that aren't held or reached. As for the
-    awards, lines of a network's areas are read only of those visited.
+    awards, lines of a network's areas are read only of those visited. A country or region is open only with a visited
+    area that counts.
     """
     keys = {key: parsed for key, parsed in ((key, parse_key(key)) for key in made) if parsed}
     held = {}  # (family, osm_id): the highest step held
@@ -838,4 +1017,45 @@ def progress(user, made, network_ids):
         for key, parsed in keys.items()
         if parsed.area in of_osm and (parsed.step or 100) == 100
     }
+    more_open, more_new = _place_progress(rides.scope, seen, keys, made)
+    return open_ + more_open, {**new, **more_new}
+
+
+def _place_progress(scope, seen, keys, made):
+    """``progress`` of the countries and regions of the areas ``seen`` and of the badges held, ``keys``."""
+    held = {}  # code: the highest step held
+    for parsed in keys.values():
+        if parsed.place:
+            held[parsed.place] = max(parsed.step, held.get(parsed.place, 0))
+    places = _places(seen, held)
+    if not places:
+        return [], {}
+    visits = _first_visits(scope, {pk for members in places.values() for pk in members})
+
+    open_ = []
+    names = None
+    for code, members in places.items():
+        counted = [pk for pk, counts in members.items() if counts]
+        done = sum(pk in visits for pk in counted)
+        for step in PLACE_STEPS:
+            if (
+                done
+                and step > held.get(code, 0)
+                and _place_exists(len(counted), step)
+                and _need(len(counted), step) > done
+            ):
+                if names is None:
+                    names = {key: row["name_en"] for key, row in place_names(places).items()}
+                family = "region" if "-" in code else "country"
+                name = _place_name(names.get(code, code), step)
+                fields = (family, step, None, None, name, PLACE_RARITIES[family][step])
+                open_.append(Open(*fields, done, _need(len(counted), step), code))
+                break
+
+    new = {}
+    for key, parsed in keys.items():
+        if parsed.place in places:
+            day = made[key].astimezone(datetime_timezone.utc).date()
+            members = places[parsed.place].items()
+            new[key] = sum(1 for pk, counts in members if counts and counts > day and pk not in visits)
     return open_, new

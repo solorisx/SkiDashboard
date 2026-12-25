@@ -48,8 +48,10 @@ export const isAnother = (id: string | null) => !!id && !!user && id !== user;
 
 const DATA = "slopelog-data-";
 const build = document.querySelector<HTMLScriptElement>('script[type="module"]')?.src.split("/").pop();
-/** The stored answers of a user (store.ts), for this build only: another one may expect them in another shape. */
-export const cacheOf = (id: string) => `${DATA}${id}-${build}`;
+/** What the names of a user's stored answers begin with (store.ts): after it comes the build. */
+export const cachesOf = (id: string) => `${DATA}${id}-`;
+/** Those of this build, the only ones it reads: another one may expect them in another shape. */
+export const cacheOf = (id: string) => `${cachesOf(id)}${build}`;
 
 /** Whose answers may be stored and read now: the device's user, if this page is theirs too. Before `/me`, the last one. */
 export function holder(): string | null {
@@ -57,9 +59,17 @@ export function holder(): string | null {
   return owner && (!user || owner === user) && !marked() ? owner : null;
 }
 
-/** Deletes the stored answers of everybody and every build, but one cache. */
+/** Deletes the stored answers of everybody and every build; with `but`, that user's stay. */
 export async function dropAnswers(but?: string) {
-  for (const name of await caches.keys()) if (name.startsWith(DATA) && name !== but) await caches.delete(name);
+  for (const name of await caches.keys()) {
+    if (name.startsWith(DATA) && !(but && name.startsWith(cachesOf(but)))) await caches.delete(name);
+  }
+}
+
+/** What this build has stored for the device's user. */
+export async function dropOwnAnswers() {
+  const owner = holder();
+  if (owner) await caches.delete(cacheOf(owner));
 }
 
 /** Deletes everything of the user, but not the mark: of this tab's keys those that `gone` matches, and unless `!all` the device's. */
@@ -89,8 +99,8 @@ export async function claim(id: number, stored: boolean): Promise<void> {
     // Not a sign-in: who left meanwhile isn't brought back, and this page starts again by itself (App.tsx)
     if (stored && isOther()) return await new Promise<never>(() => {});
     await wipe(new RegExp(`^import-unsent:(?!${id}$)`), isOther());
-    // Those of older builds
-    await dropAnswers(cacheOf(user)).catch(() => {});
+    // Left by others. This user's of other builds stay, as one of them may be what starts without a signal (store.ts)
+    await dropAnswers(user).catch(() => {});
     // An answer to somebody who has signed out here meanwhile: nothing of it may show
     if (marked()) return await new Promise<never>(() => {});
     localStorage.setItem(OWNER, user);

@@ -17,8 +17,10 @@ from pydantic_core import PydanticCustomError
 
 from activities.models import Activity
 from activities.utils.seasons import _season_start_month_day, local_date, season_start_datetime, user_today
+from core.premium import filter_seasons_for_user
 from core.ratelimit import hit
-from cost.models import SeasonPass
+from cost import advisor
+from cost.models import PassOffer, SeasonPass
 from cost.passes import add_pass, change_pass, delete_pass
 from cost.ticket_prices import clear_price, set_price
 from cost.verdict import assign, day_ticket, highest_price, pass_days, pass_verdict, ticket_prices
@@ -130,6 +132,7 @@ class TicketDaysOut(Schema):
     totals: list[MoneyOut]
     unpriced_days: int
     days_without_area: int
+    compare_season: str | None  # the newest season to compare: see /pass-comparison
 
 
 def _user_passes(request):
@@ -293,13 +296,22 @@ def get_season_pass(request, pass_id: int):
     }
 
 
+def _compare_season(request, ski_days):
+    """The newest season of the plan with a listed offer and a day in a ski area, or None."""
+    offers = request.scope.shared(PassOffer).only("valid_from", "valid_until")
+    offered = {advisor.season_of(offer, *ski_days.season_start) for offer in offers}
+    skied = {ski_days.season(day) for day in ski_days.areas}
+    both = [label for label in skied if int(label[:4]) in offered]
+    return max(filter_seasons_for_user(both, request.user), default=None)
+
+
 @router.get("/ticket-days", response=TicketDaysOut)
 def ticket_days(request, season: str = ""):
     """The days with an area that no pass covers, newest first; without ``season`` all time.
 
     ``totals`` adds up the known tickets, the lowest price of a range, one amount per currency;
     ``days_without_area`` counts the dates whose
-    activities have no ski area at all.
+    activities have no ski area at all. ``compare_season`` doesn't depend on ``season``.
     """
     bounds = request.scope.season(season) if season else None
     first, last = (bounds[0].date(), bounds[1].date()) if bounds else (date.min, date.max)
@@ -321,6 +333,7 @@ def ticket_days(request, season: str = ""):
         "totals": [{"amount": totals[code], "currency": code} for code in sorted(totals)],
         "unpriced_days": unpriced,
         "days_without_area": sum(first <= day <= last for day in ski_days.without_area),
+        "compare_season": _compare_season(request, ski_days),
     }
 
 

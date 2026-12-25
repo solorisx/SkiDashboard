@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime, timedelta, timezone as dt_timezone
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth.models import User
@@ -15,6 +16,7 @@ from django.utils import timezone
 
 from activities.models import Activity
 from core.tests_heading_order import heading_levels
+from osm.area_map import covered
 from osm.models import Aerialway, Node, SkiArea, Station
 
 # The database cache would add its own queries to the counts
@@ -209,20 +211,40 @@ class LandingNumberTests(CoverageTestCase):
         self.assertEqual(response.status_code, 200)
         return response.content.decode()
 
-    def numbers(self, html):
-        return re.findall(r'<span class="preview-stat-number">([^<]*)</span>', html)
+    def covered_link(self, html):
+        [text] = re.findall(r'<a class="covered" href="%s">([^<]*)</a>' % reverse("coverage"), html)
+        return text
+
+    def add_areas(self, number):
+        for n in range(10, 10 + number):  # besides the one in the fixtures
+            make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
 
     def test_area_count_is_floored_to_ten(self):
-        for n in range(10, 33):  # 23 more than the one in the fixtures
-            make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
-        html = self.get()
-        self.assertEqual(self.numbers(html), ["20+", "24/7"])
-        self.assertNotIn("1000+", html)
-        self.assertNotIn("50+", html)
-        self.assertNotIn("Activities Tracked", html)
+        self.add_areas(23)
+        self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 20+")
 
-    def test_fewer_than_ten_areas_shows_the_exact_count(self):
-        self.assertEqual(self.numbers(self.get()), ["1", "24/7"])
+    def test_area_count_is_grouped_in_thousands(self):
+        with mock.patch("core.views.covered") as areas:
+            areas.return_value.count.return_value = 4149
+            self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 4,140+")
+
+    def test_ten_areas_show_a_number(self):
+        self.add_areas(9)
+        self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 10+")
+
+    def test_fewer_than_ten_areas_show_no_number(self):
+        self.add_areas(8)
+        self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See the list")
+
+    def test_counts_the_areas_of_the_coverage_page(self):
+        self.add_areas(12)
+        make_area(40, "Unnamed area", geom=square(20.0, 46.0))
+        make_area(41, "No boundary", geom=None)
+        listed = self.client.get(reverse("coverage")).context["countries"]
+        with mock.patch("core.views.covered", wraps=covered) as counted:
+            self.get()
+        counted.assert_called_once_with()
+        self.assertEqual(covered().count(), sum(len(areas) for _, areas in listed))
 
     def test_landing_counts_areas_without_counting_lifts(self):
         with CaptureQueriesContext(connection) as queries:

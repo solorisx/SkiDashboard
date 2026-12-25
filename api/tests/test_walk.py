@@ -31,7 +31,7 @@ from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
 from core.models import UserProfile
-from cost.models import TicketPrice
+from cost.models import PassOffer, TicketPrice
 from osm.models import Aerialway, LiftFilterConfig, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import NOON, Num, build, make_activity, make_area, make_lap, trip_dates
@@ -259,6 +259,28 @@ def ticket_days_case(season=""):
     return Case(make=make, shared_setup=setup, plain={"query.season": season})
 
 
+def comparison_case():
+    """A day and a pass of each user in one area with an offer; the season's figures are the caller's only."""
+    made = {}
+
+    def setup():
+        made["area"] = make_area("Tickets")
+        PassOffer.objects.create(
+            skiarea=made["area"], price=100, valid_from=date(2025, 11, 1), valid_until=date(2026, 4, 30)
+        )
+        return {}
+
+    def make(owner, shared):
+        make_activity(owner, ski_area_id=made["area"].pk)
+        make_pass(owner, date(2025, 11, 1), date(2026, 4, 30), skiarea=made["area"])
+        TicketPrice.objects.create(
+            skiarea=made["area"], price=60, user=owner, valid_from=date(2020, 1, 1), valid_until=date(2030, 1, 1)
+        )
+        return {}
+
+    return Case(make=make, shared_setup=setup, plain={"query.season": "2025-2026"})
+
+
 def price_case(**body):
     """A write of the caller's own price in an area where the other user has one."""
     made = {}
@@ -424,6 +446,7 @@ CASES = {
     ("DELETE", "/api/v1/passes/{pass_id}"): pass_write_case("DELETE"),
     ("GET", "/api/v1/passes/{pass_id}"): pass_case(),
     ("GET", "/api/v1/ticket-days"): ticket_days_case(),
+    ("GET", "/api/v1/pass-comparison"): comparison_case(),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
     ("GET", "/api/v1/areas/most-ridden"): Case(make=on_new_favourite, plain={"query.season": ""}),
@@ -436,6 +459,7 @@ CASES = {
     ),
     ("GET", "/api/v1/season"): Case(make=two_seasons),
     ("GET", "/api/v1/recap"): Case(make=on_new_area, plain={"query.season": "2025-2026"}),
+    ("GET", "/api/v1/recap/cost"): Case(make=on_new_area, plain={"query.season": "2025-2026"}),
     ("GET", "/api/v1/seasons"): Case(make=a_new_season),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/trips"): Case(make=with_trip),

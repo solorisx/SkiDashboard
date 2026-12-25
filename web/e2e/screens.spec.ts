@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { ImportRow } from "../src/api/imports";
 import {
@@ -11,9 +11,21 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
-import { noRecap, recap, recapArea } from "../src/season/fixtures";
+import { allSeasons, noRecap, recap, recapArea, seasonCost } from "../src/season/fixtures";
 
-import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
+import {
+  area as dayArea,
+  chf,
+  compared,
+  comparison,
+  comparisonRow,
+  passDay,
+  passDetail,
+  seasonPass,
+  ticketDay,
+  ticketDays,
+  ticketsOnly,
+} from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
 
 // `ready`: text that only this screen shows
@@ -394,17 +406,21 @@ const settings = {
 };
 
 const SCREENS: Screen[] = [
-  { name: "days", path: "/app/", ready: "Season 2024/2025" },
+  { name: "days", path: "/app/", ready: "Season 2024/25" },
   // The seeded clock stands in 2025/26
   { name: "season", path: "/app/season", ready: "ski days in" },
   { name: "season-past", path: "/app/season?season=2024-2025", ready: "ski days in" },
   { name: "season-none", path: "/app/season?season=2023-2024", ready: "No ski day in this season." },
   { name: "season-error", path: "/app/season", ready: "Something went wrong.", mock: { url: "**/api/v1/recap?*", status: 400, json: {} } },
+  { name: "season-all", path: "/app/season?season=all", ready: "ridden" },
+  { name: "season-all-error", path: "/app/season?season=all", ready: "Something went wrong.", mock: { url: "**/api/v1/recap", status: 400, json: {} } },
+  { name: "season-all-none", path: "/app/season?season=all", ready: "No ski day yet.", mock: { url: "**/api/v1/recap", json: { ...allSeasons, days: 0, seasons: [], areas: [], best: [] } } },
   { name: "day-new", path: "/app/", map: true, day: "10 Jan 2026", ready: "3 new pistes, 1 new lift" },
   { name: "day-nothing-new", path: "/app/", map: true, day: "11 Jan 2026", ready: "First this season: 2 pistes" },
   { name: "day-two-areas", path: "/app/", map: true, day: "7 Mar 2026", ready: "Fictive Peak · Fictive Far" },
   { name: "day-uncovered", path: "/app/", map: true, day: "14 Mar 2026", ready: "Outside the covered ski areas" },
   { name: "areas", path: "/app/areas", ready: "Fictive Peak" },
+  { name: "areas-moved", path: "/app/areas?from=statistics", ready: "not part of the new app" },
   {
     name: "areas-60",
     path: "/app/areas",
@@ -511,6 +527,64 @@ const SCREENS: Screen[] = [
     mock: { url: "**/api/v1/days/1", json: analysing },
   },
 ];
+
+// What would have been cheapest: invented passes and prices
+const COMPARISON = "**/api/v1/pass-comparison*";
+const eurOf = (amount: string) => ({ amount, currency: "EUR" });
+const presold = compared(LONG_PASS, chf("899.00"), { presale_until: "2025-11-30", later_price: chf("999.00") });
+const hill = compared("Home Hill", eurOf("420.00"), { limited: true });
+const ticketsOf = (id: number, name: string, low: string, high: string, days: number, own = false) =>
+  ({ id, name, days, low: chf(low), high: chf(high), currency: "CHF", own });
+// 27 days, day tickets at CHF 70 to 89: every total is a pass price and that many tickets
+const offered = [
+  comparisonRow([presold], "1109.00", "1166.00"),
+  comparisonRow([presold, compared("Lone Peak", chf("310.00"))], "1279.00", "1298.00", 1),
+  comparisonRow([compared("Lone Peak", chf("310.00"))], "1640.00", "2001.00", 19),
+  ticketsOnly,
+];
+// Another pass would have been cheaper than the own one
+const cheapest = comparison({
+  days_without_area: 1,
+  rows: offered,
+  mine: comparisonRow([compared("Lone Peak", chf("350.00"))], "1680.00", "2041.00", 19),
+  tickets: [ticketsOf(1, "Fictive Glacier Arena and Far Side Panorama World", "70.00", "89.00", 24), ticketsOf(2, "Lone Peak", "54.00", "54.00", 3, true)],
+});
+const ownClose = comparison({
+  verdict: "close",
+  named: [0, null],
+  running: true,
+  rows: offered,
+  mine: comparisonRow([hill], "1141.80", "1236.80", 5),
+  rates: [{ currency: "EUR", chf: "0.93", valid_from: "2025-07-01" }],
+});
+const yours = comparison({
+  named: [null],
+  left_out: ["Sterling Fell"],
+  rows: offered,
+  mine: comparisonRow([compared(LONG_PASS, chf("850.00"), { limited: true })], "1060.00", "1117.00"),
+});
+const unpricedComparison = comparison({
+  verdict: "incomplete",
+  named: [],
+  rows: [comparisonRow([presold], "899.00", "899.00", 3, 3), comparisonRow([], "1680.00", "2136.00", 27, 3)],
+  missing: [
+    { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: ["2026-01-10", "2026-01-11", "2026-01-12"], currency: null },
+    { id: 2, name: "Far Side", days: ["2026-01-10"], currency: "GBP" },
+  ],
+});
+const nothingToCompare = (verdict: "no_offers" | "no_days") => comparison({ verdict, rows: [], named: [], tickets: [] });
+const comparable = { ...someWithout, compare_season: "2025-2026" };
+const compareScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/compare", ready, mock: { url: COMPARISON, json } });
+SCREENS.push(
+  compareScreen("compare-cheapest", "Cheapest would have been", cheapest),
+  compareScreen("compare-close", "Too close to call", ownClose),
+  compareScreen("compare-yours", "Your choice was the cheapest", yours),
+  compareScreen("compare-incomplete", "2 areas have no day-ticket price", unpricedComparison),
+  compareScreen("compare-no-offers", "No pass prices are listed", nothingToCompare("no_offers")),
+  compareScreen("compare-no-days", "No ski day in a ski area", nothingToCompare("no_days")),
+  { name: "compare-error", path: "/app/passes/compare", ready: "Something went wrong.", mock: { url: COMPARISON, status: 400, json: {} } },
+  { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: PASSES, json: allPasses }, without: comparable },
+);
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
@@ -1079,10 +1153,124 @@ for (const width of [320, 360]) {
     await page.getByRole("button", { name: "Delete this day" }).click();
     await page.addStyleTag({ content: "html { font-size: 200% }" });
     expect(await overflow(page)).toBeLessThanOrEqual(0);
-    for (const target of await page.locator("footer section button, footer a[href$='share-image/']").all()) {
+    for (const target of await page.locator("footer section button, main a[href$='share-image/']").all()) {
       expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     }
     await page.locator("footer").screenshot({ path: `e2e-results/screens/day-delete-${width}-large-text.png` });
+  });
+}
+
+// Contrast of a control's text with what is behind it, after WCAG
+const contrast = async (target: Locator) => {
+  const colours = await target.evaluate((node) => {
+    let behind: Element = node;
+    while (getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)") behind = behind.parentElement!;
+    return [getComputedStyle(node).color, getComputedStyle(behind).backgroundColor];
+  });
+  const [high, low] = colours.map(luminance).toSorted((a, b) => b - a);
+  return (high! + 0.05) / (low! + 0.05);
+};
+const luminance = (colour: string) => {
+  const [r, g, b] = colour.match(/[\d.]+/g)!.slice(0, 3).map((part) => {
+    const value = Number(part) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+
+/** 44 px high, and a ring when the keyboard is on it. */
+async function expectControl(page: Page, target: Locator) {
+  expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+  await page.keyboard.press("Shift");
+  await target.focus();
+  await expect(target).toHaveCSS("outline-style", "solid");
+}
+
+// Two lifts and three pistes that are new
+const fiveNew = () => ({
+  ...busy(16),
+  new: { lifts: 2, pistes: 3 },
+  runs: [
+    { started_at: "2026-03-20T08:05:00Z", lifts: lifts.slice(0, 2), pistes: pistes.slice(2, 5) },
+  ],
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day's actions`, () => {
+    test.use({ theme });
+    test("day actions: the picture before the figures and alone filled, deleting last and red", async ({ page }) => {
+      await mockDay(page, { ...fiveNew(), strava_url: "https://www.strava.com/activities/1" });
+      await page.goto("/app/days/1");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const picture = page.getByRole("link", { name: "Save as picture" });
+      const controls = page.locator("main :is(a, button)");
+      const places = () => controls.evaluateAll((all) => all.map((node) => [node.textContent, Math.round(node.getBoundingClientRect().top + window.scrollY)]));
+      const shown = await places();
+      await page.waitForLoadState("networkidle");
+      expect(await places()).toEqual(shown);
+      const figures = (await page.getByRole("region", { name: "The day in figures" }).boundingBox())!;
+      const button = (await picture.boundingBox())!;
+      expect(button.y + button.height).toBeLessThanOrEqual(figures.y);
+      const fill = await picture.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const filled = await controls.evaluateAll((all, colour) => all.filter((node) => getComputedStyle(node).backgroundColor === colour).map((node) => node.textContent), fill);
+      expect(filled).toEqual(["Save as picture"]);
+      const remove = page.getByRole("button", { name: "Delete this day" });
+      await expect(controls.last()).toHaveText("Delete this day");
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      const [red, green, blue] = (await remove.evaluate((node) => getComputedStyle(node).color)).match(/\d+/g)!.map(Number);
+      expect(red!).toBeGreaterThan(Math.max(green!, blue!) + 20);
+      for (const target of [picture, page.getByRole("link", { name: "Fix this day" }), remove]) await expectControl(page, target);
+    });
+
+    test("fix: buttons and a red Remove, at 320 px and twice the text size none cut or covering another", async ({ page }, info) => {
+      const name = `${LONG} mit Verlängerung`;
+      const piste = { piste_ids: [5], ride_ids: [21], name, ref: null, difficulty: "intermediate", is_new_ever: false, is_new_season: false, listed: true };
+      const ride = { ride_id: 11, lift_id: 1, name, type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [piste] };
+      await mockDay(page, fiveNew());
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      await page.goto("/app/days/1/fix");
+      const card = page.locator("[data-run]");
+      await expect(card).toBeVisible();
+      const change = card.getByRole("button", { name: /^Change/ }).first();
+      const remove = card.getByRole("button", { name: /^Remove/ }).first();
+      const buttons = card.getByRole("button");
+      await expect(buttons).toHaveCount(6);
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      for (const target of await buttons.all()) await expectControl(page, target);
+      await change.focus();
+      await page.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+
+      const laidOut = async () => {
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const inside = (await card.boundingBox())!;
+        const found = await Promise.all((await buttons.all()).map(async (target) => (await target.boundingBox())!));
+        for (const [i, a] of found.entries()) {
+          expect(a.x).toBeGreaterThanOrEqual(inside.x);
+          expect(a.x + a.width, (await buttons.nth(i).textContent())!).toBeLessThanOrEqual(inside.x + inside.width);
+          for (const b of found.slice(i + 1)) {
+            expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+          }
+        }
+        expect(await buttons.evaluateAll((all) => all.filter((node) => node.scrollWidth > node.clientWidth + 1).length)).toBe(0);
+        const [first, second] = [(await change.boundingBox())!, (await remove.boundingBox())!];
+        if (Math.abs(first.y - second.y) < 1) expect(second.x - (first.x + first.width)).toBeGreaterThanOrEqual(19.5);
+        return [first, second, inside] as const;
+      };
+      const [first, second, inside] = await laidOut();
+      // At the other end of the row on a phone, beside Change where there is room
+      const gap = second.x - (first.x + first.width);
+      if (info.project.name === "phone") expect(inside.x + inside.width - (second.x + second.width)).toBeLessThanOrEqual(14);
+      else expect(gap).toBeLessThanOrEqual(21);
+      if (info.project.name === "phone") await page.setViewportSize({ width: 320, height: 640 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      await laidOut();
+      if (info.project.name === "phone") {
+        const title = (await card.locator("[data-ride] .block.font-semibold").boundingBox())!;
+        expect(title.y + title.height).toBeLessThanOrEqual((await change.boundingBox())!.y);
+      }
+    });
   });
 }
 
@@ -1110,6 +1298,31 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("an old statistics address leads to the areas, which say once where to look", async ({ page }, info) => {
+  await page.goto("/activities/insights/");
+  const note = page.locator("[data-moved]");
+  await expect(note).toContainText("The old statistics pages are not part of the new app.");
+  await expect(page).toHaveURL(/\/app\/areas$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate((value) => (document.documentElement.style.fontSize = value), size);
+    expect(await overflow(page), `text at ${size}`).toBeLessThanOrEqual(0);
+    for (const target of await note.locator("a, button").all()) {
+      const box = (await target.boundingBox())!;
+      expect(box.height, `text at ${size}`).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.screenshot({ path: `e2e-results/screens/areas-moved-320-large-text-${info.project.name}.png`, fullPage: true });
+  await note.getByRole("button", { name: "Close" }).press("Enter");
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.goto("/activities/insights/");
+  await expect(page).toHaveURL(/\/app\/areas$/);
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
 
 // The real server, from the link to "Sent", by keyboard
 test("feedback from a page is taken by the server", async ({ page, checkScreen }) => {
@@ -1199,6 +1412,300 @@ const splitWords = (page: Page) =>
   });
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** Ten seasons with more months than fit beside each other, and only one */
+const TEN_SEASONS = {
+  ...allSeasons,
+  seasons: Array.from({ length: 10 }, (_, i) => ({
+    season: `${2026 - i}-${2027 - i}`,
+    days: 36,
+    months: [10, 11, 12, 13, 14, 15, 16, 17, 18].map((at) => ({ month: `${2026 - i + Math.floor((at - 1) / 12)}-${String(((at - 1) % 12) + 1).padStart(2, "0")}-01`, days: at - 9 })),
+  })),
+};
+const ONE_SEASON = { ...allSeasons, days: 3, seasons: allSeasons.seasons!.slice(0, 1), areas: allSeasons.areas.slice(3, 5), best: [] };
+
+/** Each season's total is inside its card, in the column or under the season, without scrolling */
+async function expectTotals(page: Page) {
+  const card = (await page.getByRole("table").locator("..").boundingBox())!;
+  for (const row of await page.locator("tbody tr").all()) {
+    const column = row.locator("td").last();
+    const total = (await column.isVisible()) ? column : row.locator("th b");
+    const box = (await total.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(card.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+  }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, all seasons`, () => {
+    test.use({ theme });
+    for (const [name, json] of [
+      ["season-all-fictive", allSeasons],
+      ["season-all-ten", TEN_SEASONS],
+      ["season-all-one", ONE_SEASON],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        await page.route("**/api/v1/recap", (route) => route.fulfill({ json }));
+        await page.goto("/app/season?season=all");
+        await expect(page.getByRole("table")).toBeVisible();
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await expectTotals(page);
+        await checkScreen(name);
+      });
+    }
+  });
+}
+
+/** A made-up season of `count` ski days, every `step` days from the first; every third with something new */
+function calendar(count: number, step = 1) {
+  const dates = Array.from({ length: count }, (_, i) => ({
+    date: new Date(Date.UTC(2025, 10, 22 + i * step)).toISOString().slice(0, 10),
+    day_id: 1,
+    area: "Fictive Peak",
+    new: i % 3 ? 0 : 4,
+  }));
+  const areas = [recapArea(1, "Fictive Peak", count, { new: { lifts: 0, pistes: dates.reduce((sum, day) => sum + day.new, 0) } })];
+  return { ...recap, days: count, first: dates[0]!.date, last: dates.at(-1)!.date, new: areas[0]!.new, areas, best: [], dates };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's calendar`, () => {
+    test.use({ theme });
+    // Three days lie on both sides of the new year; 120 days fill months of 31
+    for (const [count, step] of [[1, 1], [3, 20], [45, 3], [120, 1]] as const) {
+      test(`season-calendar-${count}`, async ({ page, checkScreen }) => {
+        await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: count === 45 ? recap : calendar(count, step) }));
+        await page.goto("/app/season?season=2025-2026");
+        const marks = page.getByRole("region", { name: "Ski days" }).getByRole("link");
+        await expect(marks).toHaveCount(count);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        for (const mark of await marks.all()) {
+          const box = (await mark.boundingBox())!;
+          expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.5);
+        }
+        await checkScreen(`season-calendar-${count}`);
+      });
+    }
+  });
+}
+
+const COST = "**/api/v1/recap/cost?*";
+const FAILED = { error: { code: "validation_error", message: "", fields: [] } };
+// The longest name, one that paid off, one with prices missing, one bought and not used
+const costPasses = [
+  seasonPass({ id: 1, name: "Fictive Pass" }),
+  seasonPass({ id: 2, name: LONG_PASS, price: chf("420.00"), verdict: ahead }),
+  seasonPass({ id: 3, name: "Lone Peak", price: chf("690.00"), valid_until: "2099-04-30", verdict: unpriced }),
+  seasonPass({ id: 4, name: "Spare Hill", verdict: nothing }),
+];
+/** [name, what the season cost, the season asked for, a text of the card] */
+const COSTS = [
+  ["season-cost", seasonCost(), "2025-2026", "a ski day"],
+  ["season-cost-so-far", seasonCost({ per_day: chf("306.67"), passes: [chf("920.00")], tickets: [], days: 3, ticket_days: 0 }), "", "a ski day so far"],
+  ["season-cost-at-least", seasonCost({ from_lowest: true, per_day: chf("50.42"), pass_ids: [1, 2], passes: [chf("1310.00")], unused_pass_ids: [4], days_without_area: 2 }), "2025-2026", "At least CHF"],
+  ["season-cost-missing", seasonCost({ per_day: null, reason: "missing", unpriced_days: 2, pass_ids: [3], passes: [chf("690.00")] }), "2025-2026", "2 days without your price"],
+  ["season-cost-currencies", seasonCost({ per_day: null, reason: "currencies", tickets: [eur("1959.00")] }), "2025-2026", "two currencies"],
+  ["season-cost-two-seasons", seasonCost({ per_day: null, reason: "two_seasons" }), "2025-2026", "another season"],
+  ["season-cost-tickets", seasonCost({ pass_ids: [], passes: [], per_day: chf("63.93") }), "2025-2026", "Day tickets CHF"],
+  ["season-cost-unused", seasonCost({ per_day: null, pass_ids: [], passes: [], tickets: [], ticket_days: 0, unused_pass_ids: [4] }), "2025-2026", "Not included"],
+  ["season-cost-error", null, "2025-2026", "The cost can't be shown."],
+] as const;
+
+const mockCost = async (page: Page, cost: (typeof COSTS)[number][1]) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route(COST, (route) => route.fulfill(cost ? { json: cost } : { status: 400, json: FAILED }));
+  await page.route(PASSES, (route) => route.fulfill({ json: costPasses }));
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, what a season cost`, () => {
+    test.use({ theme });
+    for (const [name, cost, season, text] of COSTS) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockCost(page, cost);
+        await page.goto(season ? `/app/season?season=${season}` : "/app/season");
+        await expect(page.getByRole("region", { name: "What it cost" })).toContainText(text);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+      });
+    }
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`season cost: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    for (const [name, cost, season, text] of [COSTS[2], COSTS[3]]) {
+      await mockCost(page, cost);
+      await page.goto(`/app/season?season=${season}`);
+      const card = page.getByRole("region", { name: "What it cost" });
+      await expect(card).toContainText(text);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+        for (const target of await card.getByRole("link").all()) {
+          expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+        }
+      }
+      await card.screenshot({ path: `e2e-results/screens/${name}-${width}-large-text.png` });
+    }
+  });
+}
+
+test("season cost: right after a price was entered, and when the server can't be reached", async ({ page }) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route(PASSES, (route) => route.fulfill({ json: costPasses }));
+  let cost = COSTS[3][1]!;
+  let reached = true;
+  await page.route(COST, (route) => (reached ? route.fulfill({ json: cost }) : route.abort()));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: someWithout }));
+  await page.goto("/app/season?season=2025-2026");
+  await page.getByRole("link", { name: "2 days without your price" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Days without a pass" })).toBeVisible();
+  cost = seasonCost();
+  await page.goBack();
+  await expect(page.getByText("CHF 41.09 a ski day")).toBeVisible();
+  reached = false;
+  await page.reload();
+  // The page is there without it; the card says so after its attempts
+  await expect(page.getByRole("heading", { name: "Areas" })).toBeVisible();
+  await expect(page.getByText("The cost can't be shown.")).toBeVisible({ timeout: 15_000 });
+});
+
+const PICTURE = "**/activities/insights/*/share-image/**";
+// A picture of one colour: the real one is made by the server below, a few times only, as it is rate limited
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgE9MBAABmAD37a5o0AAAAAElFTkSuQmCC", "base64");
+
+/** The season's page of a made-up season, its picture answered by `picture`; with `sheet` a phone's share sheet. */
+async function mockPicture(page: Page, picture: { status?: number; headers?: Record<string, string>; contentType?: string } = {}, sheet = true) {
+  await mockCost(page, seasonCost());
+  await page.route(PICTURE, (route) => route.fulfill({ contentType: "image/png", body: PIXEL, ...picture }));
+  if (sheet) {
+    await page.addInitScript(() => {
+      const shared: string[] = ((window as unknown as { shared: string[] }).shared = []);
+      Object.assign(navigator, {
+        canShare: (data: ShareData) => !!data.files?.length,
+        share: async (data: ShareData) => void shared.push(...data.files!.map((file) => `${file.name} ${file.type} ${file.size > 0}`)),
+      });
+    });
+  }
+  await page.goto("/app/season?season=2025-2026");
+  await page.getByRole("button", { name: "Make a picture" }).click();
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's picture`, () => {
+    test.use({ theme });
+    test("season-picture: shown, then shared as a file", async ({ page, checkScreen }) => {
+      await mockPicture(page);
+      const share = page.getByRole("button", { name: "Share" });
+      await expect(page.getByRole("img", { name: /^Picture of season 2025\/26/ })).toBeVisible();
+      await share.press("Enter");
+      await expect.poll(() => page.evaluate(() => (window as unknown as { shared: string[] }).shared)).toEqual([
+        "slopelog_season_2025-2026_summary.png image/png true",
+      ]);
+      await checkScreen("season-picture");
+    });
+
+    test("season-picture-limit: a line and no picture", async ({ page, checkScreen }) => {
+      await mockPicture(page, { status: 429, headers: { "Retry-After": "300" } });
+      await expect(page.getByText("Too many pictures. Try again in 5 minutes.")).toBeVisible();
+      await checkScreen("season-picture-limit");
+    });
+  });
+}
+
+test("season picture: an error and no signal say so, and Try again makes it", async ({ page, context }) => {
+  await mockPicture(page, { status: 500 }, false);
+  await expect(page.getByText("The picture couldn't be made.")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("The picture needs a signal.")).toBeVisible();
+  await context.setOffline(false);
+  await page.unroute(PICTURE);
+  await page.route(PICTURE, (route) => route.fulfill({ contentType: "image/png", body: PIXEL }));
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Save" })).toBeVisible();
+});
+
+// The real server makes the picture: the Content-Security-Policy, the file and its name are those of the app
+test("a season's picture is made by the server and saved", async ({ page }) => {
+  await page.goto("/app/season?season=2024-2025");
+  await page.getByRole("button", { name: "Make a picture" }).click();
+  const image = page.getByRole("img", { name: /^Picture of season 2024\/25/ });
+  await expect(image).toBeVisible();
+  expect(await image.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight])).toEqual([1080, 1920]);
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Save" }).click();
+  expect((await download).suggestedFilename()).toBe("slopelog_season_2024-2025_summary.png");
+});
+
+for (const width of [320, 360]) {
+  test(`season picture: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockPicture(page);
+    const panel = page.getByRole("region", { name: "Picture of the season" });
+    await expect(panel.getByRole("img")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page), size).toBeLessThanOrEqual(0);
+      for (const target of await panel.locator("button, a, label").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await panel.screenshot({ path: `e2e-results/screens/season-picture-${width}-large-text.png` });
+  });
+}
+
+test("season: a day of the calendar opens by keyboard, and Back returns to the same place", async ({ page }) => {
+  await mockDay(page, busy(16));
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: calendar(120) }));
+  await page.goto("/app/season?season=2025-2026");
+  const mark = page.getByRole("link", { name: "19 March 2026, Fictive Peak, 4 new" });
+  await mark.focus();
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/days\/1$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/season\?season=2025-2026$/);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+});
+
+for (const width of [320, 360]) {
+  test(`season: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await page.route("**/api/v1/recap", (route) => route.fulfill({ json: TEN_SEASONS }));
+    await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+    for (const [name, path] of [
+      ["season-all", "/app/season?season=all"],
+      ["season", "/app/season"],
+    ]) {
+      await page.goto(path!);
+      await expect(page.getByRole("heading", { name: "Best days" })).toBeVisible();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+        if (name === "season-all") await expectTotals(page);
+        for (const target of await page.locator("main select, main a").all()) {
+          expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+        }
+        for (const mark of await page.locator('section[aria-labelledby="recap-dates"] a').all()) {
+          expect((await mark.boundingBox())!.width, size).toBeGreaterThanOrEqual(43.5);
+        }
+      }
+      await page.screenshot({ path: `e2e-results/screens/${name}-${width}-large-text.png`, fullPage: true });
+      if (name === "season-all") {
+        await page.addStyleTag({ content: "html { font-size: 100% }" });
+        await expectTotals(page);
+        await page.screenshot({ path: `e2e-results/screens/${name}-${width}.png`, fullPage: true });
+      }
+    }
+  });
+}
 
 // Long names, an unnamed lift, never ridden, one day, 60 days; at 320 px and at the size of the project
 for (const theme of ["light", "dark"] as const) {
@@ -1355,7 +1862,7 @@ test("fix: a piste added, changed and removed, each undone on the server", async
   test.skip(info.project.name !== "phone", "one writer");
   await openFix(page, "18 Jan 2025");
   const run = page.locator("[data-run]").first();
-  const names = () => run.locator("[data-piste] .font-semibold").allInnerTexts();
+  const names = () => run.locator("[data-piste] .block.font-semibold").allInnerTexts();
   const before = await names();
   const outcome = page.locator("[data-outcome]");
   // A tap right after an answer, on the same spot, counts as part of the one before
@@ -2429,7 +2936,7 @@ test.describe("navigation", () => {
     await expect(page).toHaveURL(/\/lifts\/\d+\?season=2024-2025$/);
     // The same count as on the row, and only days of that season
     await expect(page.locator("[data-figures]")).toContainText(new RegExp(`· ${count} rides? on `));
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Season 2024/2025");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Season 2024/25");
     await page.goBack();
     await expect(season).toHaveValue("2024-2025");
   });
@@ -2729,10 +3236,10 @@ async function openTapMap(page: Page) {
 async function placeOf(page: Page, lon: number, lat: number) {
   const frame = await box(page, ".hero");
   const shrink = Math.cos((47.003 * Math.PI) / 180);
-  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 84) / (0.006 / shrink));
+  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 116) / (0.006 / shrink));
   return {
     x: frame.x + 28 + (frame.width - 96) / 2 + (lon - 8.01) * scale,
-    y: frame.y + 28 + (frame.height - 84) / 2 - ((lat - 47.003) * scale) / shrink,
+    y: frame.y + 60 + (frame.height - 116) / 2 - ((lat - 47.003) * scale) / shrink,
   };
 }
 /** Closes the card first: it lies over the foot of the map. */
@@ -4494,7 +5001,7 @@ test("the season's page is reached from the days, and keeps its season through a
   await page.reload();
   await expect(season).toHaveValue("2024-2025");
   await page.goBack();
-  await page.getByRole("link", { name: "Season 2024/2025" }).click();
+  await page.getByRole("link", { name: "Season 2024/25" }).click();
   await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
   await expect(heading).toHaveText("Season 2024/25");
 });
@@ -4604,6 +5111,154 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });
+const entry = (page: Page) => page.evaluate(() => window.history.state.idx as number);
+const overlapping = async (page: Page, one: string, other: string) => {
+  const [a, b] = [await box(page, one), await box(page, other)];
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+};
+
+test.describe("the link one level up", () => {
+  test("from a day back to the list at its place, without the day behind Back", async ({ page }) => {
+    const items = Array.from({ length: 40 }, (_, i) => ({ ...deviceRows.items[0]!, id: i + 1 }));
+    await page.route("**/api/v1/days?*", (route) => route.fulfill({ json: { items, count: 40 } }));
+    await mockDay(page, analysing);
+    await page.goto("/app/");
+    const row = page.locator('main li a[href="/app/days/1"]');
+    await expect(row).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 40));
+    const last = page.locator("main li a").nth(25);
+    await last.scrollIntoViewIfNeeded();
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBeGreaterThan(200);
+    // The row in view leads to another day: the same answer
+    await page.route("**/api/v1/days/26", (route) => route.fulfill({ json: analysing }));
+    await last.click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(place);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("from an area back to the areas with season and pass", async ({ page }) => {
+    await page.goto("/app/areas?season=this&pass=Fictive");
+    await page.getByRole("main").getByRole("link", { name: /^Fictive Peak/ }).click();
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await upTo(page, "Your ski areas").click();
+    await expect(page).toHaveURL(/\/app\/areas\?season=this&pass=Fictive$/);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("after a direct link and a reload it opens the parent", async ({ page }) => {
+    await openDay(page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    const day = page.url();
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    expect(await entry(page)).toBe(2);
+    await page.goto(day);
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+  });
+
+  test("on a map it covers neither the zoom buttons nor the credits, also narrow with large text", async ({ page }, info) => {
+    const sizes = info.project.name === "phone" ? ["as is", "narrow"] : ["as is"];
+    for (const size of sizes) {
+      if (size === "narrow") await page.setViewportSize({ width: 320, height: 740 });
+      for (const open of [() => openDay(page), () => openTapMap(page)]) {
+        await open();
+        if (size === "narrow") await page.addStyleTag({ content: "html { font-size: 200% }" });
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        await expect(page.locator(".maplibregl-ctrl-attrib")).toHaveClass(/maplibregl-compact-show/);
+        const link = await box(page, "main > a");
+        const frame = await box(page, ".hero");
+        expect([Math.round(link.x - frame.x), Math.round(link.y - frame.y)], size).toEqual([8, 8]);
+        expect(link.height, size).toBeGreaterThanOrEqual(44);
+        for (const control of [".maplibregl-ctrl-group", ".maplibregl-ctrl-attrib"]) {
+          expect(await overlapping(page, "main > a", control), `${size} ${control}`).toBe(false);
+        }
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+      }
+      // The card of a tapped line, on the area's map that is open
+      await tapAt(page, 8.005, 47.006);
+      await expect(card(page)).toContainText("Summit Chair");
+      expect(await overlapping(page, "main > a", "main output a"), size).toBe(false);
+      await card(page).getByRole("button", { name: "Close" }).click();
+      await expect(card(page)).toHaveCount(0);
+    }
+  });
+
+  test("without a map it is the first line, above the heading", async ({ page }) => {
+    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
+    for (const [path, name] of [
+      ["/app/areas/1", "Your ski areas"],
+      ["/app/", "Your ski days"],
+    ] as const) {
+      if (path === "/app/") await openDay(page);
+      else await page.goto(path);
+      const link = upTo(page, name);
+      await expect(page.getByText("The map can't be shown.")).toBeVisible();
+      const [a, heading] = [(await link.boundingBox())!, await box(page, "main h1")];
+      expect(a.y).toBeLessThan(20);
+      expect(a.y + a.height).toBeLessThanOrEqual(heading.y);
+    }
+  });
+});
+
+/** Every page below the five places, with its link one level up. */
+const SUB_PAGES: [string, string, string][] = [
+  ["season", "/app/season", "Your ski days"],
+  ["most-ridden", "/app/areas/most-ridden", "Your ski areas"],
+  ["area", "/app/areas/1", "Your ski areas"],
+  ["area-gone", "/app/areas/999999", "Your ski areas"],
+  ["pass-gone", "/app/passes/999999", "Your passes"],
+  ["pass-new", "/app/passes/new", "Your passes"],
+  ["without", "/app/passes/without", "Your passes"],
+  ["trips", "/app/trips", "More"],
+  ["trip-gone", "/app/trips/999999", "Your trips"],
+  ["import", "/app/import", "More"],
+  ["feedback", "/app/feedback", "More"],
+  ["settings", "/app/settings", "More"],
+  ["strava", "/app/settings/strava", "Settings"],
+  ["deleted-days", "/app/settings/deleted-days", "Settings"],
+];
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, one level up`, () => {
+    test.use({ theme });
+
+    test("day, area, lift and up again: the season stays, and the areas are at the end", async ({ page, checkScreen }) => {
+      await page.goto("/app/areas");
+      await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+      await page.getByRole("combobox", { name: "Period" }).selectOption("2024-2025");
+      await expect(page).toHaveURL(/season=2024-2025/);
+      await page.getByRole("button", { name: /^Ridden/ }).click();
+      await page.getByRole("link", { name: /^Alpha Gondola/ }).click();
+      await expect(page.locator("[data-figures]")).toBeVisible();
+      await checkScreen("up-lift");
+      const up = page.getByRole("main").getByRole("link", { name: "Fictive Peak", exact: true });
+      await expect(up).toHaveAttribute("href", /season=2024-2025/);
+      await up.click();
+      await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025/);
+      await page.getByRole("main").getByRole("link", { name: "Your ski areas" }).click();
+      await expect(page).toHaveURL(/\/app\/areas$/);
+      await expect(page.getByRole("heading", { level: 1, name: "Your ski areas" })).toBeFocused();
+    });
+
+    test("days: the button beside the title adds a day", async ({ page, checkScreen }) => {
+      await page.goto("/app/");
+      const add = page.getByRole("link", { name: "Add a day" });
+      await expect(add).toBeVisible();
+      await checkScreen("up-days-add");
+      await add.click();
+      await expect(page).toHaveURL(/\/app\/import$/);
+    });
+  });
+}
+
 test("badges: Show all opens the rest where one is, and Back returns to the open list", async ({ page }) => {
   await mockBadges(page);
   await page.goto("/app/areas/badges");
@@ -4644,4 +5299,100 @@ test("badges: each link shows what is left under its filter", async ({ page }) =
     if (all) expect(left, `${badge.family} of ${badge.area!.name}`).toBe(badge.to_go);
     else expect(left, `${badge.family} of ${badge.area!.name}`).toBeGreaterThanOrEqual(badge.to_go);
   }
+});
+
+// As from the home screen: the page asked for is the first of the history
+test("opened on a sub-page, the link up opens the parent", async ({ page }) => {
+  await page.goto("/app/settings/strava");
+  await page.getByRole("main").getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/app\/settings$/);
+});
+
+for (const width of [320, 360]) {
+  test(`one level up and the days: at ${width} px and twice the text size nothing is cut`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    test.slow();
+    await page.setViewportSize({ width, height: 740 });
+    for (const [name, path, parent] of [...SUB_PAGES, ["days-add", "/app/", ""] as const]) {
+      await page.goto(path);
+      const first = page.locator("main a").first();
+      if (parent) await expect(first).toHaveText(parent);
+      else await expect(page.getByRole("link", { name: "Add a day" })).toBeVisible();
+      await expect(page.getByRole("main").locator("output:has-text('Loading')")).toHaveCount(0);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), `${name} ${size}`).toBeLessThanOrEqual(0);
+        const target = parent ? first : page.getByRole("link", { name: "Add a day" });
+        const rect = (await target.boundingBox())!;
+        expect(rect.height, `${name} ${size}`).toBeGreaterThanOrEqual(43.5);
+        expect(rect.x + rect.width, `${name} ${size}`).toBeLessThanOrEqual(width);
+        if (width === 320) await page.screenshot({ path: `e2e-results/screens/up-${name}-320-${size.slice(0, -1)}.png` });
+      }
+    }
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, what would have been cheapest`, () => {
+    test.use({ theme });
+
+    test("compare-counted-and-form", async ({ page, checkScreen }) => {
+      await page.route(COMPARISON, (route) => route.fulfill({ json: ownClose }));
+      await page.goto("/app/passes/compare");
+      await page.getByText("What was counted").click();
+      await expect(page.locator("[data-counted]")).toBeVisible();
+      await checkScreen("compare-counted");
+      await page.route(COMPARISON, (route) => route.fulfill({ json: unpricedComparison }));
+      await page.reload();
+      await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      await expect(page.getByRole("textbox", { name: "Amount" })).toBeFocused();
+      await checkScreen("compare-form");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`the comparison: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    for (const json of [cheapest, ownClose, yours, unpricedComparison, nothingToCompare("no_offers")]) {
+      await page.unroute(COMPARISON);
+      await page.route(COMPARISON, (route) => route.fulfill({ json }));
+      await page.goto("/app/passes/compare");
+      await expect(page.locator("[data-top], [data-note]")).toBeVisible();
+      if (json.verdict !== "no_offers") await page.getByText("What was counted").click();
+      if (json.verdict === "incomplete") await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const cut = await page.locator("main *").evaluateAll((all) =>
+          all.filter((at) => !at.closest(".sr-only, select") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1).map((at) => at.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect(await splitWords(page)).toEqual([]);
+      }
+    }
+  });
+}
+
+test("the comparison by keyboard: the way in, the season and what was counted", async ({ page }) => {
+  await page.route(COMPARISON, (route) => route.fulfill({ json: cheapest }));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: comparable }));
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "What would have been cheapest?" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "What would have been cheapest?" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const season = page.getByRole("combobox", { name: "Season" });
+  await expect(season).toBeFocused();
+  await season.selectOption("2024-2025");
+  await expect(page).toHaveURL(/\?season=2024-2025$/);
+  await expect(season).toBeFocused();
+  // The figures of the chosen season are there before the next step
+  await expect(page.getByText("What was counted")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByText("What was counted")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-counted]")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/passes$/);
 });

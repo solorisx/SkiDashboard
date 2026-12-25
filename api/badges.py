@@ -36,9 +36,19 @@ class NamedNetwork(Schema):
     name: str
 
 
+class NamedPlace(Schema):
+    """A country or a region of one, from ``Region``."""
+
+    code: str  # ISO 3166: "CH", "CH-VS"; "XK" for Kosovo
+    name: str  # in the local language
+    name_en: str
+    name_de: str
+    name_fr: str
+
+
 class EarnedBadge(Schema):
     family: BadgeFamily
-    step: Literal[25, 50, 75, 100] | None  # of lifts and pistes
+    step: Literal[25, 50, 75, 100] | None  # of lifts, pistes, or the areas of a country or region
     rarity: Rarity
     name: str
     description: str
@@ -46,7 +56,9 @@ class EarnedBadge(Schema):
     date: datetime.date
     area: BadgeArea | None  # null if the area is gone
     network: NamedNetwork | None
-    new_since: int  # of a 100 % or colour badge: lines first stored after the award and not ridden
+    place: NamedPlace | None = None  # of the families "region" and "country"; optional for stored answers
+    # Not ridden and there only since the award: lines of a 100 % or colour badge, areas of a country or region badge
+    new_since: int
 
 
 class NextBadge(Schema):
@@ -56,6 +68,7 @@ class NextBadge(Schema):
     name: str
     area: BadgeArea | None
     network: NamedNetwork | None
+    place: NamedPlace | None = None
     done: int
     needed: int  # for this step, not the total
     to_go: int
@@ -67,7 +80,8 @@ class BadgesOut(Schema):
 
 
 def _highest(rows):
-    """[(row, ``area_badges.Key``, area)] of the highest step per family and area, newest day first.
+    """[(row, ``area_badges.Key``, area)] of the highest step per family and area, network, country or region, newest
+    day first.
 
     ``area`` is the osm_id in the key; of a first visit the id of the day's area, of which the earliest counts.
     ``rows`` are by start of the day.
@@ -81,7 +95,7 @@ def _highest(rows):
             area = row.activity.ski_area_id
             found.setdefault((key.family, area or -row.pk, None), (row, key, area))
             continue
-        which = key.family, key.area, key.network
+        which = key.family, key.area, key.network, key.place
         if which not in found or (key.step or 0) > (found[which][1].step or 0):
             found[which] = (row, key, key.area)
     newest = sorted(found.values(), key=lambda entry: entry[0].badge.name)
@@ -107,8 +121,9 @@ def _areas(request, ids, osm_ids):
 def badges(request):
     """All time, so not for a limited plan.
 
-    ``earned``: the highest step per family and area or network, newest day first. ``next``: per family and area
-    visited, and per network on a pass, the next badge; fewest ``to_go`` first, then the larger share, then by name.
+    ``earned``: the highest step per family and area, network, country or region, newest day first. ``next``: per family
+    and area visited, per network on a pass, and per country and region with a visited area, the next badge; fewest
+    ``to_go`` first, then the larger share, then by name.
     """
     _period(request, "")
     if not request.scope.mine(Activity).exists():
@@ -134,10 +149,20 @@ def badges(request):
         pk: {"id": pk, "name": name}
         for pk, name in request.scope.shared(SkiAreaNetwork).filter(pk__in=wanted).values_list("pk", "name")
     }
+    codes = {key.place for _, key, _ in earned if key.place} | {o.place for o in open_ if o.place}
+    places = area_badges.place_names(codes)
     dates = local_dates({row.activity_id for row, _, _ in earned})
 
     open_.sort(
-        key=lambda o: (o.needed - o.done, -o.done / o.needed, o.name.casefold(), o.family, o.area or 0, o.network or 0)
+        key=lambda o: (
+            o.needed - o.done,
+            -o.done / o.needed,
+            o.name.casefold(),
+            o.family,
+            o.area or 0,
+            o.network or 0,
+            o.place or "",
+        )
     )
     return {
         "earned": [
@@ -151,6 +176,7 @@ def badges(request):
                 "date": dates[row.activity_id],
                 "area": (by_id if key.family == "visit" else by_osm).get(area),
                 "network": networks.get(key.network),
+                "place": places.get(key.place),
                 "new_since": new.get(row.badge.natural_key, 0),
             }
             for row, key, area in earned
@@ -160,6 +186,7 @@ def badges(request):
                 **o._asdict(),
                 "area": by_id.get(o.area),
                 "network": networks.get(o.network),
+                "place": places.get(o.place),
                 "to_go": o.needed - o.done,
             }
             for o in open_

@@ -163,6 +163,7 @@ test("a past season is its own list, and its rows lead to the pages of that seas
   expect(router.state.location.search).toBe("?season=2024-2025");
   expect(asked).toEqual(["", "2024-2025"]);
   expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+    "/areas",
     "/areas/3/lifts/1?season=2024-2025",
     "/areas/3/pistes/11?season=2024-2025",
   ]);

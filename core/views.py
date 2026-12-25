@@ -116,7 +116,8 @@ def landing(request):
         return redirect("home")
     # Only the number is shown, so the lifts are not counted here
     count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: covered().count(), 3600)
-    return render(request, "landing.html", {"area_count": f"{count // 10 * 10}+" if count >= 10 else count})
+    # Below ten there is no number worth naming
+    return render(request, "landing.html", {"area_count": f"{count // 10 * 10:,}+" if count >= 10 else ""})
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -124,7 +125,9 @@ def coverage(request):
     """Public list of the covered ski areas, grouped by country."""
 
     def country_name(area):
-        return str(countries.name(area["country"]) or "") if area["country"] else ""
+        code = area["country"]
+        # Kosovo has no ISO code, so ``django_countries`` has no name for it
+        return ("Kosovo" if code == "XK" else str(countries.name(code) or "")) if code else ""
 
     # Areas without a country go last, under "Other"
     ordered = sorted(_covered_areas(), key=lambda area: (not country_name(area), country_name(area)))
