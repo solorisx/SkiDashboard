@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/season";
-import { allSeasons, noCost, noRecap, type Recap, recap, recapArea } from "./fixtures";
+import { allSeasons, noCost, noRecap, type Recap, recap, recapArea, seasonCost } from "./fixtures";
 import { SeasonPage } from "./SeasonPage";
 
 const me = { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2026-2027", flags: {} };
@@ -20,16 +20,21 @@ let client = createQueryClient();
 
 const either: Answer = (season) => Response.json(season ? { ...recap, season } : allSeasons);
 
-function show(address = "/season", answer: Answer = either, ridden: () => Response = () => Response.json(totals)) {
+function show(address = "/season", answer: Answer = either, ridden: () => Response = () => Response.json(totals), cost = noCost) {
   const asked: string[] = [];
-  vi.stubGlobal("fetch", async (request: Request) => {
+  vi.stubGlobal("fetch", async (request: Request | string) => {
+    // The picture, asked for by address (SeasonPicture.tsx)
+    if (typeof request === "string") {
+      asked.push(request);
+      return new Response("png", { headers: { "Content-Type": "image/png" } });
+    }
     const url = new URL(request.url);
     if (url.pathname === "/api/v1/me") return Response.json(me);
     if (url.pathname === "/api/v1/seasons") return Response.json({ seasons: SEASONS });
     if (url.pathname === "/api/v1/areas/totals") return ridden();
     if (url.pathname === "/api/v1/areas") return Response.json(areaRows);
     // Cost.test.tsx
-    if (url.pathname === "/api/v1/recap/cost") return Response.json(noCost);
+    if (url.pathname === "/api/v1/recap/cost") return Response.json(cost);
     asked.push(url.pathname + url.search);
     return answer(url.searchParams.get("season") ?? "");
   });
@@ -126,6 +131,33 @@ test("the select keeps the choice in the address", async () => {
   expect(heading()).toBe("Season 2024/25");
   expect(document.querySelector("mark")).toBeNull();
   expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+});
+
+/** Takes another season in the select and waits until it is shown. */
+async function choose(season: string) {
+  fireEvent.change(select(), { target: { value: season } });
+  await vi.waitFor(() => expect(heading()).toBe(`Season ${season.slice(0, 4)}/${season.slice(-2)}`));
+  await screen.findByText("Fictive Peak");
+}
+
+test("another season starts with the picture closed and the cost off, also one seen before", async () => {
+  URL.createObjectURL = () => "blob:1";
+  URL.revokeObjectURL = () => {};
+  const { asked } = show("/season?season=2024-2025", either, undefined, seasonCost({ pass_ids: [] }));
+  await screen.findByText("Fictive Peak");
+  await vi.waitFor(() => expect(select().options).toHaveLength(4));
+  await choose("2025-2026");
+  fireEvent.click(screen.getByRole("button", { name: t("recap.picture") }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: t("recap.picture.cost") }));
+  await vi.waitFor(() => expect(asked).toContain("/activities/insights/2025-2026/share-image/?cost=1"));
+  asked.length = 0;
+
+  await choose("2024-2025");
+
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("recap.picture") }));
+  expect((await screen.findByRole<HTMLInputElement>("checkbox", { name: t("recap.picture.cost") })).checked).toBe(false);
+  expect(asked.filter((path) => path.startsWith("/activities/"))).toEqual(["/activities/insights/2024-2025/share-image/"]);
 });
 
 test("loading has the title and the select", async () => {

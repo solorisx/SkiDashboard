@@ -1,9 +1,20 @@
 // Job summary: screenshots that differ from the baseline (byte for byte) and tests that passed only on retry.
+// With `--all-there`: fails unless the report of every shard is in the folder.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const images = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".png")) : []);
 const section = (title, items) => `### ${title}: ${items.length}\n${items.map((i) => `- ${i}\n`).join("")}\n`;
+
+/** What is wrong with the shards' reports, `report-<shard>-of-<shards>.json`; "" when every one is there. */
+export function missingReports(results) {
+  const names = existsSync(results) ? readdirSync(results) : [];
+  const found = names.flatMap((f) => /^report-(\d+)-of-(\d+)\.json$/.exec(f)?.slice(1).map(Number) ?? []);
+  if (!found.length) return "no report of any shard";
+  const total = found[1];
+  const missing = Array.from({ length: total }, (_, i) => i + 1).filter((shard) => !names.includes(`report-${shard}-of-${total}.json`));
+  return missing.length ? `no report of shard ${missing.join(", ")} of ${total}` : "";
+}
 
 /**
  * Copies the old image of each changed or missing screenshot to `before/`. `results` holds the screenshots of all
@@ -46,7 +57,15 @@ export function summarise(results, base, incomplete = false) {
   return { text, flaky };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+const isMain = process.argv[1] === fileURLToPath(import.meta.url);
+
+if (isMain && process.argv[2] === "--all-there") {
+  const wrong = missingReports(process.argv[3]);
+  if (wrong) {
+    console.log(`::error title=Screens::Screenshots not uploaded: ${wrong}. After 7 days, re-run all jobs.`);
+    process.exitCode = 1;
+  }
+} else if (isMain) {
   const [results, dir] = process.argv.slice(2);
   const base = { dir, note: process.env.BASELINE_NOTE || "unknown commit" };
   const { text, flaky } = summarise(results, base, process.env.TESTS_OK === "false");
