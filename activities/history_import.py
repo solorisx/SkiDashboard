@@ -4,6 +4,9 @@ Unset, nothing here runs. Set, a normal sync brings the recent days and a chain 
 rest, newest first, taking users in turn: each step lists one page of one user or imports one of their activities,
 and then queues the next step. So there is at most one history import at a time.
 
+Staff can put a user first (``put_first``): as long as there is work for one of those, only they take turns, their days
+are not counted, and the allowance does not stop them. The mark goes when their walk is done.
+
 The state is in the cache: a lease naming the chain that is alive, today's count, and per user where the walk has got
 to. ``kick()`` starts a chain; ``scheduled_strava_sync`` calls it on every tick, which restarts a chain that was lost.
 Losing the cache costs repeated listings and up to one more day's allowance, not correctness: imported and deleted
@@ -17,7 +20,7 @@ import itertools
 import logging
 import uuid
 from datetime import datetime, time, timedelta, timezone as dt_timezone
-from typing import Optional
+from typing import Optional, Tuple
 
 import requests
 from allauth.socialaccount.models import SocialAccount, SocialToken
@@ -55,9 +58,26 @@ DATABASE = "database"
 GONE = "gone"  # 404
 OTHER = "other"
 
+# Where a user's older days stand, as the staff page says it
+FIRST = "first"
+IN_TURN = "in turn"
+PAUSED = "paused until midnight UTC"
+ALL_IN = "all in"
+
 
 def user_key(user_id: int) -> str:
     return f"zz-history:user:{user_id}"
+
+
+def first_key(user_id: int) -> str:
+    """Apart from the user's state, which is written under the import lock: a web request cannot wait for that."""
+    return f"zz-history:first:{user_id}"
+
+
+def _marked(user_ids) -> set:
+    """Which of ``user_ids`` were put first."""
+    keys = {first_key(user_id): user_id for user_id in user_ids}
+    return {keys[key] for key in cache.get_many(list(keys))}
 
 
 def enabled() -> bool:
@@ -98,12 +118,24 @@ def _available(state: Optional[dict]) -> bool:
     return not state["done"] and (state["aside_until"] or 0) <= timezone.now().timestamp()
 
 
-def _next_user(after_user: int) -> Optional[int]:
-    """The next linked user after ``after_user`` with work, wrapping around."""
+def _next_user(after_user: int) -> Optional[Tuple[int, bool]]:
+    """The next linked user after ``after_user`` with work, wrapping around, and whether they were put first.
+
+    If anyone with work was put first, only those take turns; otherwise everyone, or nobody once the allowance is
+    used up.
+    """
     user_ids = list(_linked())
     states = cache.get_many([user_key(user_id) for user_id in user_ids])
     waiting = [user_id for user_id in user_ids if _available(states.get(user_key(user_id)))]
-    return next((user_id for user_id in waiting if user_id > after_user), waiting[0] if waiting else None)
+    marked = _marked(waiting)
+    first = bool(marked)
+    if first:
+        waiting = [user_id for user_id in waiting if user_id in marked]
+    elif _allowance_used():
+        return None
+    if not waiting:
+        return None
+    return next((user_id for user_id in waiting if user_id > after_user), waiting[0]), first
 
 
 def _queue_step(token: str, countdown: int = 0) -> None:
@@ -133,7 +165,7 @@ def _lease_lost(token: str) -> bool:
 
 def kick() -> None:
     """Start the chain of steps, unless one is alive or there is nothing to do today."""
-    if not enabled() or _allowance_used() or _next_user(0) is None:
+    if not enabled() or _next_user(0) is None:
         return
     token = uuid.uuid4().hex
     if cache.add(LEASE_KEY, token, LEASE_SECONDS):
@@ -164,19 +196,21 @@ def step(token: str) -> None:
 
 def _step(token: str) -> Optional[int]:
     """Returns the seconds until the next step, or None to end the chain."""
-    if not enabled() or _allowance_used():
+    if not enabled():
         return None
     day = _global()
-    user_id = _next_user(day["last_user"])
-    if user_id is None:
+    picked = _next_user(day["last_user"])
+    if picked is None:
         return None
+    user_id, first = picked
     if reprocess_campaign.usage_high():
         return reprocess_campaign.USAGE_WAIT_SECONDS
     # Before the work, so that a step that does not finish leaves the turn to the next user
     cache.set(GLOBAL_KEY, {**day, "last_user": user_id}, None)
 
-    rate_limited = _work(token, user_id)
-    if _allowance_used():
+    rate_limited = _work(token, user_id, first)
+    # Once the allowance is used up, only a user who was put first keeps the chain alive
+    if _allowance_used() and _next_user(user_id) is None:
         return None
     return reprocess_campaign.USAGE_WAIT_SECONDS if rate_limited else settings.STRAVA_FANOUT_STAGGER_SECONDS
 
@@ -207,6 +241,48 @@ def reset(user_id: int, after: datetime) -> None:
 
 def forget(user_id: int) -> None:
     cache.delete(user_key(user_id))
+    cache.delete(first_key(user_id))
+
+
+def put_first(user_id: int) -> bool:
+    """Let the user's older days come before everyone else's. False if they are all in already."""
+    cache.set(first_key(user_id), True, None)
+    # Read after the mark is set, so that a walk that ends right now takes the mark with it (``_save``)
+    state = cache.get(user_key(user_id))
+    if state and state["done"]:
+        back_in_turn(user_id)
+        return False
+    kick()
+    return True
+
+
+def back_in_turn(user_id: int) -> None:
+    cache.delete(first_key(user_id))
+
+
+def overview(user_ids) -> dict:
+    """Where the older days of each of ``user_ids`` stand. Reads the cache twice, however many they are."""
+    states = cache.get_many([user_key(user_id) for user_id in user_ids])
+    marked = _marked(user_ids)
+    used = _allowance_used()
+    rows = {}
+    for user_id in user_ids:
+        state = states.get(user_key(user_id))
+        first = user_id in marked
+        if state and state["done"]:
+            where = ALL_IN
+        elif not _available(state) or (used and not first):
+            where = PAUSED
+        else:
+            where = FIRST if first else IN_TURN
+        rows[user_id] = {
+            "state": where,
+            "first": first,
+            "listed": state is not None,  # False: nothing is known about them yet
+            "left": len(state["ids"]) + len(state["late"]) if state else 0,
+            "at_least": state is not None and state["before"] is not None,  # more may still be listed
+        }
+    return rows
 
 
 def _load(user) -> dict:
@@ -241,6 +317,8 @@ def _save(token: str, user_id: int, state: dict, **changes) -> bool:
             walked = False
         stored["done"] = walked
         cache.set(user_key(user_id), stored, None)
+        if walked:
+            back_in_turn(user_id)
     # Nothing is written for a user who is done, so this is said once
     if walked and stored["lost"]:
         logger.error("History import: %s activities of user %s could not be imported", stored["lost"], user_id)
@@ -275,7 +353,7 @@ def _kind(exc: Exception) -> str:
     return OTHER
 
 
-def _work(token: str, user_id: int) -> bool:
+def _work(token: str, user_id: int, first: bool) -> bool:
     """One unit of work for the user. Returns True if Strava answered 429."""
     user = User.objects.filter(pk=user_id).first()
     if user is None:
@@ -292,8 +370,9 @@ def _work(token: str, user_id: int) -> bool:
         if not _save(token, user_id, state, **changes):
             return False
 
-    if ids:
-        return _import(token, user, state)
+    # For a user put first, everything is listed before the imports start, so that what is left is known
+    if ids and not (first and state["before"] is not None):
+        return _import(token, user, state, first)
     if state["before"] is not None:
         return _list(token, user, state)
     _save(token, user_id, state)  # marks the walk done, or brings in the late ones
@@ -309,11 +388,11 @@ def _list(token: str, user, state: dict) -> bool:
         if page:
             oldest = int(min(activity.start_date for activity in page).timestamp())
             newest_first = sorted(page, key=lambda activity: activity.start_date, reverse=True)
-            changes["ids"] = [
-                activity.id
-                for activity in newest_first
-                # A late one that the next page lists again waits for the end of the walk
-                if is_imported_type(activity.type) and activity.id not in state["late"]
+            # Without those listed already (the pages overlap), and without the late ones, which wait for the end of
+            # the walk
+            known = set(state["ids"]) | set(state["late"])
+            changes["ids"] = state["ids"] + [
+                activity.id for activity in newest_first if is_imported_type(activity.type) and activity.id not in known
             ]
             changes["oldest"] = oldest
             # The next page ends a second after the oldest, so that one that started in the same second is not missed
@@ -348,8 +427,8 @@ def _given_up(state: dict, kind: str) -> dict:
     return changes
 
 
-def _import(token: str, user, state: dict) -> bool:
-    """Import the newest of the listed activities."""
+def _import(token: str, user, state: dict, first: bool) -> bool:
+    """Import the newest of the listed activities. The day of a user put first is not counted."""
     from .tasks import sync_strava_activity_task
 
     activity_id, tries = state["ids"][0], state["tries"]
@@ -374,7 +453,8 @@ def _import(token: str, user, state: dict) -> bool:
     if not _save(token, user.pk, state, tries=tries + 1):
         return False
     day = _global()["day"]
-    _count(day, 1)
+    counted = 0 if first else 1
+    _count(day, counted)
 
     try:
         sync_strava_activity_task(user.pk, activity_id, quiet=True)
@@ -400,7 +480,7 @@ def _import(token: str, user, state: dict) -> bool:
             else:
                 _set_aside(token, user.pk, state, tries=tries)
             if not _lease_lost(token):
-                _count(day, -1)
+                _count(day, -counted)
             return kind == LIMIT
         final = kind in (GONE, OTHER) or tries + 1 >= max_tries
         changes = _given_up(state, kind) if final else {}
@@ -420,7 +500,7 @@ def status(user_id: int) -> Optional[dict]:
     try:
         if not _available(cache.get(user_key(user_id))):
             return None
-        if _allowance_used():
+        if _allowance_used() and not _marked([user_id]):
             return {"state": "waiting", "resume_at": _next_midnight().isoformat()}
     except Exception as exc:
         logger.warning("Could not read the history import of user %s: %s", user_id, type(exc).__name__)
