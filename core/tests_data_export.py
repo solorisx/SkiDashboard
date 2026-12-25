@@ -28,6 +28,7 @@ from activities.models import (
     UploadedFile,
 )
 from activities.tests.helpers import make_activity, make_lift_ride
+from core.tests_account_deletion import confirmed
 from core.export import MAX_ZIP_BYTES, ExportTooLarge, build_export
 from core.models import UserProfile
 from cost.models import SeasonPass, TicketPrice
@@ -434,6 +435,7 @@ class ExportViewTests(TestCase):
         self.assert_refunded_and_unlocked()
 
     def test_linked_from_profile_and_deletion_pages(self):
+        confirmed(self.client)
         for name in ("profile_management", "account_delete"):
             with self.subTest(page=name):
                 self.assertContains(self.client.get(reverse(name)), f'href="{URL}"')

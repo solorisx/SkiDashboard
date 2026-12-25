@@ -26,6 +26,13 @@ export async function setStravaWrite(mayWrite: boolean): Promise<void> {
   await api.PATCH("/api/v1/strava", { body: { may_write: mayWrite } });
 }
 
+/** True if Strava revoked the access, false if it may not have heard of it, null if there was no link. */
+export async function disconnectStrava(): Promise<boolean | null> {
+  const { data } = await api.DELETE("/api/v1/strava");
+  if (!data) throw new Error("Empty response");
+  return data.revoked;
+}
+
 /** Starts a sync. If one was started too recently: the time from which the next is allowed, 0 if the server didn't say. */
 export async function startSync(): Promise<number | undefined> {
   let retryAfter = 0;

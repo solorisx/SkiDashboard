@@ -151,7 +151,7 @@ test.each([
 ])("the settings lead to them only when there are some: %s", async (total, name) => {
   show(days(0, total), undefined, <SettingsPage />);
   client.setQueryData(["settings"], settings);
-  await screen.findByRole("heading", { level: 2, name: t("settings.more") });
+  await screen.findByRole("heading", { level: 2, name: t("settings.account") });
   await vi.waitFor(() => expect(client.getQueryData(["deleted-days-count"])).toBeDefined());
   // Also drawn, where there is something to draw
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));

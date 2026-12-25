@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { navigation } from "../api/client";
@@ -49,7 +50,9 @@ async function show(change: Partial<Strava> = {}) {
   client.setQueryData(["me"], me);
   const view = render(
     <QueryClientProvider client={client}>
-      <StravaCard />
+      <MemoryRouter>
+        <StravaCard />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   await pass();
@@ -105,10 +108,10 @@ test("no app set up: a linked user still sees their state", async () => {
   expect(button("Sync now")).not.toBeNull();
 });
 
-test("idle: the last sync in the profile's zone, Sync now and the current app's disconnect", async () => {
+test("idle: the last sync in the profile's zone, Sync now and the way to disconnect", async () => {
   await show();
   expect(text()).toContain("Last synced 12:50");
-  expect(screen.getByRole("link", { name: "Disconnect in the current app" }).getAttribute("href")).toBe("/accounts/strava/connection/");
+  expect(screen.getByRole("link", { name: "Disconnect Strava" }).getAttribute("href")).toBe("/settings/strava");
   expect(connect()).toBeNull();
   await pass(30_000);
   expect(asked).toBe(1);

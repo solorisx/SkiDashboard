@@ -92,7 +92,7 @@ export const { t, tn } = translator({
   "strava.again": "You can sync again at {time}.",
   "strava.againLater": "You can sync again later.",
   "strava.notStarted": "The sync couldn't be started. Try again later.",
-  "strava.disconnect": "Disconnect in the current app",
+  "strava.disconnect": "Disconnect Strava",
   "strava.unknown": "The connection to Strava can't be shown.",
   "welcome.title": "Welcome to Slopelog",
   "welcome.text": "Add a ski day and see which lifts and pistes you rode, and which were new.",
