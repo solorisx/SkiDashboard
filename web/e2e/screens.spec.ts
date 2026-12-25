@@ -1212,6 +1212,18 @@ const TEN_SEASONS = {
 };
 const ONE_SEASON = { ...allSeasons, days: 3, seasons: allSeasons.seasons!.slice(0, 1), areas: allSeasons.areas.slice(3, 5), best: [] };
 
+/** Each season's total is inside its card, in the column or under the season, without scrolling */
+async function expectTotals(page: Page) {
+  const card = (await page.getByRole("table").locator("..").boundingBox())!;
+  for (const row of await page.locator("tbody tr").all()) {
+    const column = row.locator("td").last();
+    const total = (await column.isVisible()) ? column : row.locator("th b");
+    const box = (await total.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(card.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+  }
+}
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, all seasons`, () => {
     test.use({ theme });
@@ -1225,6 +1237,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.goto("/app/season?season=all");
         await expect(page.getByRole("table")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await expectTotals(page);
         await checkScreen(name);
       });
     }
@@ -1294,6 +1307,7 @@ for (const width of [320, 360]) {
       for (const size of ["100%", "200%"]) {
         await page.addStyleTag({ content: `html { font-size: ${size} }` });
         expect(await overflow(page), size).toBeLessThanOrEqual(0);
+        if (name === "season-all") await expectTotals(page);
         for (const target of await page.locator("main select, main a").all()) {
           expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
         }
@@ -1302,6 +1316,11 @@ for (const width of [320, 360]) {
         }
       }
       await page.screenshot({ path: `e2e-results/screens/${name}-${width}-large-text.png`, fullPage: true });
+      if (name === "season-all") {
+        await page.addStyleTag({ content: "html { font-size: 100% }" });
+        await expectTotals(page);
+        await page.screenshot({ path: `e2e-results/screens/${name}-${width}.png`, fullPage: true });
+      }
     }
   });
 }

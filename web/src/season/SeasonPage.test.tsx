@@ -205,10 +205,11 @@ test("all time: a row per season with the days of each month, leading to the sea
   const table = await screen.findByRole("table");
   const cells = [...table.querySelectorAll("tr")].map((line) => [...line.children].map((cell) => cell.textContent));
   expect(cells[0]).toEqual(["Season", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "Days"]);
-  expect(cells[1]).toEqual(["Season26/27", "0", "3", "0", "0", "0", "0", "3"]);
-  expect(cells[2]).toEqual(["Season25/26", "4", "9", "8", "11", "8", "5", "45"]);
+  expect(cells[1]).toEqual(["Season26/273 days", "0", "3", "0", "0", "0", "0", "3"]);
+  expect(cells[2]).toEqual(["Season25/2645 days", "4", "9", "8", "11", "8", "5", "45"]);
   expect(cells).toHaveLength(9);
   expect(screen.getByRole("link", { name: /^Season\s*25\/26$/ }).getAttribute("href")).toBe("/season?season=2025-2026");
+  expect(screen.getByRole("table", { name: "Ski days by month" })).toBe(table);
   // Six months fit: no region to scroll
   expect(screen.queryByRole("region", { name: "Ski days by month" })).toBeNull();
 });
@@ -317,4 +318,12 @@ test.each([[[]], [null], [undefined]])("without dates, also in an answer stored 
   await screen.findByText("Fictive Peak");
   expect(screen.queryByRole("heading", { name: "Ski days" })).toBeNull();
   expect(screen.queryByText("Something new")).toBeNull();
+});
+
+test("only a day with something new has a sign besides its colour, and the legend shows it", async () => {
+  const dates = [on("2026-02-01", 7), on("2026-02-14", 8, 22), on("2026-02-15", 9, 1), on("2026-02-28", 10)];
+  show("/season", answering({ days: 4, dates }));
+  await screen.findByRole("heading", { name: "Ski days" });
+  expect(marks().map((mark) => mark.querySelectorAll('[data-sign][aria-hidden="true"]').length)).toEqual([0, 1, 1, 0]);
+  expect(["Something new", "Ski day"].map((text) => screen.getByText(text).querySelectorAll("[data-sign]").length)).toEqual([1, 0]);
 });

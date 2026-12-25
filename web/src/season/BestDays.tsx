@@ -20,10 +20,10 @@ export function BestDays({ best, year }: { best: Best[] | undefined; year?: bool
       {/* As many beside each other as there is room for: one with large text on a phone */}
       <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(8.5rem,100%),1fr))] gap-3">
         {best.map((record) => (
-          <li key={record.kind}>
+          <li key={record.kind} className="@container">
             <Link to={`/days/${record.day_id}`} className="flex h-full flex-col rounded-xl border border-border bg-bg-card px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link">
-              {/* Not wider than a tile with large text */}
-              <b className="text-[min(1.875rem,12vw)] leading-tight tabular-nums">
+              {/* Not wider than its tile, also with large text */}
+              <b className="text-[min(1.875rem,19cqw)] leading-tight tabular-nums">
                 {record.kind === "descent" ? t("recap.metres", { metres: formatNumber(record.value) }) : formatNumber(record.value)}
               </b>
               <span className="pb-2 text-sm font-semibold">{label(record.kind)}</span>
