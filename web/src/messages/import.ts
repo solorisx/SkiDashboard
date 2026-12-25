@@ -99,6 +99,7 @@ export const { t, tn } = translator({
   "strava.elsewhere": "This Strava account is connected to another Slopelog account. Sign in with that one, or {write}.",
   "strava.write": "write to us",
   "strava.cancelled": "Connecting was cancelled at Strava. Nothing was changed.",
+  "strava.second": "You're signed in at Strava with another account than the one connected here. Sign in there with that one, or disconnect Strava here first.",
   "welcome.title": "Welcome to Slopelog",
   "welcome.text": "Add a ski day and see which lifts and pistes you rode, and which were new.",
   "welcome.example": "Example",
