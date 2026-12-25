@@ -228,15 +228,19 @@ def get_streak_badge_config(days, ski_area_specific=False):
 
 
 def get_or_create_badge_by_natural_key(natural_key, **defaults):
-    """Get or create a badge using its natural key"""
-    if natural_key in BADGE_CONFIGS:
-        config = BADGE_CONFIGS[natural_key]
-        badge, _ = Badge.objects.update_or_create(natural_key=natural_key, defaults={**config, **defaults})
-        return badge, _
-    else:
-        # For dynamic badges like streaks
-        badge, _ = Badge.objects.update_or_create(natural_key=natural_key, defaults=defaults)
-        return badge, _
+    """Get or create a badge using its natural key, and bring its texts up to date.
+
+    A badge that is up to date is only read: all users share the row, and a write holds it until the commit.
+    """
+    # Streak badges are not in BADGE_CONFIGS: their defaults are all there is
+    values = {**BADGE_CONFIGS.get(natural_key, {}), **defaults}
+    badge, created = Badge.objects.get_or_create(natural_key=natural_key, defaults=values)
+    changed = [field for field, value in values.items() if getattr(badge, field) != value]
+    if changed:
+        for field in changed:
+            setattr(badge, field, values[field])
+        badge.save(update_fields=[*changed, "modified_on"])
+    return badge, created
 
 
 # (minimum value, natural key), highest first where only the highest tier is awarded
