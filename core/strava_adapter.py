@@ -1,11 +1,14 @@
 """Custom Strava provider adapter with dynamic scope support."""
 
 import logging
+from django.http import HttpResponseRedirect
+from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter, get_adapter
 from allauth.socialaccount.providers.base.constants import AuthError
 from allauth.socialaccount.providers.oauth2.client import OAuth2Error
 from allauth.socialaccount.providers.strava.provider import StravaProvider
 from allauth.socialaccount.providers.strava.views import StravaOAuth2Adapter
+from core.moved import uses_new
 
 logger = logging.getLogger(__name__)
 logger.info("=" * 80)
@@ -100,7 +103,8 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
 
     def on_authentication_error(self, request, provider, error=None, exception=None, extra_context=None):
         """
-        Log a cancelled or failed sign-in; allauth then shows its own page.
+        Log a cancelled or failed sign-in; allauth then shows its own page. Connecting that was cancelled from the
+        client's import screen goes back there instead.
 
         Types and codes only: the exception text can quote Strava's response.
         """
@@ -108,6 +112,14 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
             logging.INFO if error == AuthError.CANCELLED else logging.WARNING,
             f"Strava authentication error: provider={provider.id}, error={error}, exception={type(exception).__name__}",
         )
+        state = (extra_context or {}).get("state") or {}
+        if (
+            error == AuthError.CANCELLED
+            and state.get("process") == "connect"
+            and state.get("next") == "/app/import"
+            and uses_new(request)
+        ):
+            raise ImmediateHttpResponse(HttpResponseRedirect("/app/import?strava=cancelled"))
 
     def pre_social_login(self, request, sociallogin):
         """
