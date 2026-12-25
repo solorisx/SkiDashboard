@@ -2823,7 +2823,7 @@ test.describe("navigation", () => {
     await expect(card).toHaveAttribute("aria-pressed", "false");
   });
 
-  test("on a small phone, three passes leave the first area in view, and a tap changes the list there", async ({ page }) => {
+  test("on a small phone, the opening sentence and three passes are in view, and a tap changes the list there", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
     await page.route(TOTALS, (route) => route.fulfill({ json: shortPasses }));
@@ -2831,9 +2831,12 @@ test.describe("navigation", () => {
     await expect(page.getByRole("button", { name: /^Fictive Far/ })).toBeVisible();
     const first = page.locator("main li a").first();
     const inView = async () => {
-      // The first area's name is above the navigation, without a scroll
-      const name = await box(page, "main li a > span:first-child > span:first-child > span:first-child");
-      expect(name.y + name.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+      // Above the navigation, without a scroll: the sentence, all areas together and the passes. The list follows
+      const top = (await box(page, "nav")).y;
+      for (const part of ["main [data-lead]", "main [data-totals]", "main button[aria-pressed] >> nth=2"]) {
+        const at = await box(page, part);
+        expect(at.y + at.height, part).toBeLessThanOrEqual(top);
+      }
     };
     await inView();
     const before = await first.textContent();
