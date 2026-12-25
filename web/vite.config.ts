@@ -19,8 +19,9 @@ export default defineConfig(({ command }) => ({
       output: {
         codeSplitting: {
           groups: [
-            // The map library in a file of its own, which keeps its name while only our code changes
-            { name: "maplibre", test: /node_modules[\\/]maplibre-gl[\\/]/ },
+            // The map library's script in a file of its own, which keeps its name while only our code or what is left out
+            // of its stylesheet changes
+            { name: "maplibre", test: /node_modules[\\/]maplibre-gl[\\/].*\.m?js$/ },
             // What the first load needs stays one script; without this the bundler cuts it into several
             { name: "app", tags: ["$initial"] },
           ],
