@@ -14,11 +14,11 @@ from django.contrib.gis.geos import LineString
 from django.utils import timezone
 from .geodesy import line_length_m
 from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary, LiftFilterConfig
-from .osm_segments import mark_outdated_pistes
+from .osm_segments import lookup_nodes, mark_outdated_pistes, no_parallel_workers, way_points
 from . import history, topology
 from .same_areas import compute_outline_cutoff
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
@@ -515,13 +515,7 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict):
     without_line = list(Piste.objects.filter(id__in=[piste.pk for piste in pistes], geom__isnull=True))
     if not without_line:
         return
-    way_nodes = {}
-    for way_id, node_id, geom in (
-        WayNode.objects.filter(way__in=[piste.way_id for piste in without_line])
-        .order_by("sequence")
-        .values_list("way_id", "node_id", "node__geom")
-    ):
-        way_nodes.setdefault(way_id, []).append((node_id, geom.coords))
+    way_nodes = way_points([piste.way_id for piste in without_line])
     for piste in without_line:
         node_ids, points = zip(*way_nodes[piste.way_id])
         # As Piste.update_geometry() and Piste.save() do it: a closed way is an area and has no length
@@ -588,34 +582,34 @@ def process_ways(handler):
 
             # Fetch all nodes required in this chunk, without their geometry
             node_ids = {node_id for way in chunk for node_id in way["nodes"]}
-            nodes = Node.objects.filter(osm_id__in=node_ids).values_list("id", "osm_id", "tags")
+            nodes = lookup_nodes("osm_id", node_ids, "id", "osm_id", "tags")
             nodes_dict = {osm_id: (node_id, tags) for node_id, osm_id, tags in nodes}
 
             with transaction.atomic():
-                # Stored (node OSM id, sequence) list per way; a closed way repeats a node, so a list, not a dict
+                # Stored (node id, sequence) list per way; a closed way repeats a node, so a list, not a dict.
+                # No join with the nodes, for which Postgres reads their whole table
                 stored = {}
-                for way_id, node_osm_id, sequence in (
+                for way_id, node_id, sequence in (
                     WayNode.objects.filter(way__in=ways_dict.values())
                     .order_by("sequence")
-                    .values_list("way_id", "node__osm_id", "sequence")
+                    .values_list("way_id", "node_id", "sequence")
                 ):
-                    stored.setdefault(way_id, []).append((node_osm_id, sequence))
+                    stored.setdefault(way_id, []).append((node_id, sequence))
 
                 changed_way_ids = []
                 way_nodes_to_create = []
                 for way_data in chunk:
                     way = ways_dict[way_data["osm_id"]]
                     wanted = [
-                        (node_id, sequence)
-                        for sequence, node_id in enumerate(way_data["nodes"])
-                        if node_id in nodes_dict  # Ensure node exists
+                        (nodes_dict[ref][0], sequence)
+                        for sequence, ref in enumerate(way_data["nodes"])
+                        if ref in nodes_dict  # Ensure node exists
                     ]
                     if stored.get(way.id, []) == wanted:
                         continue
                     changed_way_ids.append(way.id)
                     way_nodes_to_create.extend(
-                        WayNode(way=way, node_id=nodes_dict[node_id][0], sequence=sequence)
-                        for node_id, sequence in wanted
+                        WayNode(way=way, node_id=node_id, sequence=sequence) for node_id, sequence in wanted
                     )
 
                 if changed_way_ids:
@@ -868,36 +862,28 @@ def delete_orphan_nodes_batch(batch_size=1000, dry_run=False):
         int: Total number of orphan nodes found (and deleted if not dry_run).
     """
 
-    total_deleted = 0
-
-    while True:
-        # Find orphan nodes in batches
-        orphan_node_ids = list(
-            Node.objects.filter(ways__isnull=True, station__isnull=True).values_list("id", flat=True)[:batch_size]
-        )
-
-        if not orphan_node_ids:
-            break
-
-        if dry_run:
-            total_deleted += len(orphan_node_ids)
-            logger.info(f"Found batch of {len(orphan_node_ids)} orphan nodes (dry run)")
-            # In dry run, we break after first batch to avoid infinite loop
-            break
-        else:
-            with transaction.atomic():
-                deleted_count, _ = Node.objects.filter(id__in=orphan_node_ids).delete()
-                total_deleted += deleted_count
-                logger.info(f"Deleted batch of {deleted_count} orphan nodes")
+    orphans = Node.objects.filter(
+        ~Exists(WayNode.objects.filter(node=OuterRef("pk"))), ~Exists(Station.objects.filter(node=OuterRef("pk")))
+    )
+    # All ids in one read: finding them means going through the whole table
+    with no_parallel_workers():
+        orphan_ids = list(orphans.values_list("id", flat=True))
 
     if dry_run:
-        # For dry run, count all orphan nodes
-        total_orphans = Node.objects.filter(ways__isnull=True, station__isnull=True).count()
-        logger.info(f"Total orphan nodes found: {total_orphans} (dry run - not deleting)")
-        return total_orphans
-    else:
-        logger.info(f"Total orphan nodes deleted: {total_deleted}")
-        return total_deleted
+        logger.info(f"Total orphan nodes found: {len(orphan_ids)} (dry run - not deleting)")
+        return len(orphan_ids)
+
+    total_deleted = 0
+    for chunk in chunks(orphan_ids, batch_size):
+        # The delete checks again, so a node that is in use by now stays. _raw_delete: delete() would first read the
+        # nodes and then delete whatever way nodes and stations point to them
+        batch = orphans.filter(id__in=chunk)
+        deleted_count = batch._raw_delete(batch.db)
+        total_deleted += deleted_count
+        logger.info(f"Deleted batch of {deleted_count} orphan nodes")
+
+    logger.info(f"Total orphan nodes deleted: {total_deleted}")
+    return total_deleted
 
 
 def _run_pass(handler_class, file_path, progress, refused=None, **apply_options):
