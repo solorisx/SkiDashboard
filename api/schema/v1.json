@@ -415,12 +415,23 @@
                 "type": "null"
               }
             ]
+          },
+          "price_high": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "name",
           "price",
+          "price_high",
           "own"
         ],
         "title": "DayArea",
@@ -2147,6 +2158,16 @@
               }
             ]
           },
+          "other_ticket_high": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pays_off": {
             "title": "Pays Off",
             "type": "boolean"
@@ -2179,6 +2200,16 @@
                 "type": "null"
               }
             ]
+          },
+          "ticket_high": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2189,6 +2220,8 @@
           "ticket",
           "other_ticket",
           "source",
+          "ticket_high",
+          "other_ticket_high",
           "pays_off"
         ],
         "title": "PassDayOut",
@@ -3899,6 +3932,16 @@
               }
             ]
           },
+          "other_ticket_high": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "season": {
             "title": "Season",
             "type": "string"
@@ -3927,6 +3970,16 @@
                 "type": "null"
               }
             ]
+          },
+          "ticket_high": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3936,7 +3989,9 @@
           "day_ids",
           "ticket",
           "other_ticket",
-          "source"
+          "source",
+          "ticket_high",
+          "other_ticket_high"
         ],
         "title": "TicketDayOut",
         "type": "object"
@@ -4265,6 +4320,10 @@
             "title": "Days On Other Pass",
             "type": "integer"
           },
+          "from_lowest": {
+            "title": "From Lowest",
+            "type": "boolean"
+          },
           "more_days": {
             "anyOf": [
               {
@@ -4346,6 +4405,7 @@
           "paid_off_on",
           "paid_off_day",
           "at_latest",
+          "from_lowest",
           "more_days",
           "unpriced_days",
           "break_even_ticket"
@@ -7934,7 +7994,7 @@
     },
     "/api/v1/passes": {
       "get": {
-        "description": "All passes of the user, newest first, whatever the plan.\n\nA ski day counts for one pass and is compared with one full-day ticket. ``verdict.saving`` is tickets minus price\n(negative when short; at least that much if ``unpriced_days`` is not 0). Today is in the profile's time zone.",
+        "description": "All passes of the user, newest first, whatever the plan.\n\nA ski day counts for one pass and is compared with one full-day ticket. ``verdict.saving`` is tickets minus price\n(negative when short). Where a day ticket has a range its lowest price counts, so ``tickets`` and ``saving`` are at\nleast that much if ``from_lowest`` or ``unpriced_days`` is not 0. Today is in the profile's time zone.",
         "operationId": "season_passes",
         "parameters": [],
         "responses": {
@@ -9461,7 +9521,7 @@
     },
     "/api/v1/ticket-days": {
       "get": {
-        "description": "The days with an area that no pass covers, newest first; without ``season`` all time.\n\n``totals`` adds up the known tickets, one amount per currency; ``days_without_area`` counts the dates whose\nactivities have no ski area at all.",
+        "description": "The days with an area that no pass covers, newest first; without ``season`` all time.\n\n``totals`` adds up the known tickets, the lowest price of a range, one amount per currency;\n``days_without_area`` counts the dates whose\nactivities have no ski area at all.",
         "operationId": "ticket_days",
         "parameters": [
           {
