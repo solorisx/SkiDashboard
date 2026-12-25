@@ -31,7 +31,7 @@ class RedrawnMixin:
         self.area = SkiArea.objects.create(osm_id=1, name="Fictive Peak")
         for target in ("activities.tasks.refresh_badges_task.delay",):
             patcher = patch(target)
-            patcher.start()
+            self.refresh = patcher.start()
             self.addCleanup(patcher.stop)
 
     def redrawn(self, kind="chair_lift", top=(10, 1000), name="New"):
@@ -137,6 +137,35 @@ class RedrawnLiftTests(RedrawnMixin, HistoryTestCase):
         self.assertIn("DAILY_COMPLETENESS_100", keys())
         self.assertIn("COMPLETENESS_100", keys())
         self.assertEqual(len(keys()), len(set(keys())))
+
+    def test_a_moved_day_has_the_other_days_badges_refreshed(self):
+        old, new = self.redrawn()
+        self.ridden(old)
+
+        self.move()
+
+        (user_id, changes), _ = self.refresh.call_args
+        self.assertEqual((self.refresh.call_count, user_id), (1, self.user.pk))
+        self.assertEqual(changes, [[FIRST.isoformat(), None, [self.area.pk]]])
+
+    def test_the_log_names_the_old_and_new_lifts(self):
+        old, new = self.redrawn()
+        self.ridden(old)
+
+        with self.assertLogs(redrawn_lifts.logger, "INFO") as log:
+            self.move()
+
+        self.assertTrue(log.output[-1].endswith(f"; {old.pk}->{new.pk}"), log.output[-1])
+
+    def test_the_log_line_names_only_so_many_pairs(self):
+        old, new = self.redrawn()
+        self.ridden(old)
+
+        with patch.object(redrawn_lifts, "LOGGED_PAIRS", 0), self.assertLogs(redrawn_lifts.logger, "INFO") as log:
+            self.move()
+
+        self.assertTrue(log.output[-1].endswith(" and 1 more"), log.output[-1])
+        self.assertNotIn(f"{old.pk}->{new.pk}", log.output[-1])
 
     def test_a_second_run_writes_nothing(self):
         old, new = self.redrawn()

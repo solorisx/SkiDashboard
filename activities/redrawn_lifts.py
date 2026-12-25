@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 WORLD = (-180, -90, 180, 90)
 # The follow-ups of an import have an hour; the days left after this wait for the next import
 BUDGET_SECONDS = 600
+# As many pairs of old and new lift ids as the log line names
+LOGGED_PAIRS = 100
 
 
 def move_to(rides, moves):
@@ -66,8 +68,17 @@ def move_rides():
         else:
             rides += moved
             moved_days += bool(moved)
+    # A move can't be undone by itself: the ids are what a wrong one can be traced by
+    pairs = ", ".join(f"{old}->{new}" for old, new in sorted(moves.items())[:LOGGED_PAIRS])
+    if len(moves) > LOGGED_PAIRS:
+        pairs += f" and {len(moves) - LOGGED_PAIRS} more"
     logger.info(
-        "Redrawn lifts: %s lifts, %s rides on %s days moved, %s days skipped", len(moves), rides, moved_days, skipped
+        "Redrawn lifts: %s lifts, %s rides on %s days moved, %s days skipped; %s",
+        len(moves),
+        rides,
+        moved_days,
+        skipped,
+        pairs,
     )
 
 
