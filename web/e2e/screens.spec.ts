@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { ImportRow } from "../src/api/imports";
 import {
@@ -1081,10 +1081,124 @@ for (const width of [320, 360]) {
     await page.getByRole("button", { name: "Delete this day" }).click();
     await page.addStyleTag({ content: "html { font-size: 200% }" });
     expect(await overflow(page)).toBeLessThanOrEqual(0);
-    for (const target of await page.locator("footer section button, footer a[href$='share-image/']").all()) {
+    for (const target of await page.locator("footer section button, main a[href$='share-image/']").all()) {
       expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     }
     await page.locator("footer").screenshot({ path: `e2e-results/screens/day-delete-${width}-large-text.png` });
+  });
+}
+
+// Contrast of a control's text with what is behind it, after WCAG
+const contrast = async (target: Locator) => {
+  const colours = await target.evaluate((node) => {
+    let behind: Element = node;
+    while (getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)") behind = behind.parentElement!;
+    return [getComputedStyle(node).color, getComputedStyle(behind).backgroundColor];
+  });
+  const [high, low] = colours.map(luminance).toSorted((a, b) => b - a);
+  return (high! + 0.05) / (low! + 0.05);
+};
+const luminance = (colour: string) => {
+  const [r, g, b] = colour.match(/[\d.]+/g)!.slice(0, 3).map((part) => {
+    const value = Number(part) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+
+/** 44 px high, and a ring when the keyboard is on it. */
+async function expectControl(page: Page, target: Locator) {
+  expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+  await page.keyboard.press("Shift");
+  await target.focus();
+  await expect(target).toHaveCSS("outline-style", "solid");
+}
+
+// Two lifts and three pistes that are new
+const fiveNew = () => ({
+  ...busy(16),
+  new: { lifts: 2, pistes: 3 },
+  runs: [
+    { started_at: "2026-03-20T08:05:00Z", lifts: lifts.slice(0, 2), pistes: pistes.slice(2, 5) },
+  ],
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day's actions`, () => {
+    test.use({ theme });
+    test("day actions: the picture before the figures and alone filled, deleting last and red", async ({ page }) => {
+      await mockDay(page, { ...fiveNew(), strava_url: "https://www.strava.com/activities/1" });
+      await page.goto("/app/days/1");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const picture = page.getByRole("link", { name: "Save as picture" });
+      const controls = page.locator("main :is(a, button)");
+      const places = () => controls.evaluateAll((all) => all.map((node) => [node.textContent, Math.round(node.getBoundingClientRect().top + window.scrollY)]));
+      const shown = await places();
+      await page.waitForLoadState("networkidle");
+      expect(await places()).toEqual(shown);
+      const figures = (await page.getByRole("region", { name: "The day in figures" }).boundingBox())!;
+      const button = (await picture.boundingBox())!;
+      expect(button.y + button.height).toBeLessThanOrEqual(figures.y);
+      const fill = await picture.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const filled = await controls.evaluateAll((all, colour) => all.filter((node) => getComputedStyle(node).backgroundColor === colour).map((node) => node.textContent), fill);
+      expect(filled).toEqual(["Save as picture"]);
+      const remove = page.getByRole("button", { name: "Delete this day" });
+      await expect(controls.last()).toHaveText("Delete this day");
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      const [red, green, blue] = (await remove.evaluate((node) => getComputedStyle(node).color)).match(/\d+/g)!.map(Number);
+      expect(red!).toBeGreaterThan(Math.max(green!, blue!) + 20);
+      for (const target of [picture, page.getByRole("link", { name: "Fix this day" }), remove]) await expectControl(page, target);
+    });
+
+    test("fix: buttons and a red Remove, at 320 px and twice the text size none cut or covering another", async ({ page }, info) => {
+      const name = `${LONG} mit Verlängerung`;
+      const piste = { piste_ids: [5], ride_ids: [21], name, ref: null, difficulty: "intermediate", is_new_ever: false, is_new_season: false, listed: true };
+      const ride = { ride_id: 11, lift_id: 1, name, type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [piste] };
+      await mockDay(page, fiveNew());
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      await page.goto("/app/days/1/fix");
+      const card = page.locator("[data-run]");
+      await expect(card).toBeVisible();
+      const change = card.getByRole("button", { name: /^Change/ }).first();
+      const remove = card.getByRole("button", { name: /^Remove/ }).first();
+      const buttons = card.getByRole("button");
+      await expect(buttons).toHaveCount(6);
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      for (const target of await buttons.all()) await expectControl(page, target);
+      await change.focus();
+      await page.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+
+      const laidOut = async () => {
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const inside = (await card.boundingBox())!;
+        const found = await Promise.all((await buttons.all()).map(async (target) => (await target.boundingBox())!));
+        for (const [i, a] of found.entries()) {
+          expect(a.x).toBeGreaterThanOrEqual(inside.x);
+          expect(a.x + a.width, (await buttons.nth(i).textContent())!).toBeLessThanOrEqual(inside.x + inside.width);
+          for (const b of found.slice(i + 1)) {
+            expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+          }
+        }
+        expect(await buttons.evaluateAll((all) => all.filter((node) => node.scrollWidth > node.clientWidth + 1).length)).toBe(0);
+        const [first, second] = [(await change.boundingBox())!, (await remove.boundingBox())!];
+        if (Math.abs(first.y - second.y) < 1) expect(second.x - (first.x + first.width)).toBeGreaterThanOrEqual(19.5);
+        return [first, second, inside] as const;
+      };
+      const [first, second, inside] = await laidOut();
+      // At the other end of the row on a phone, beside Change where there is room
+      const gap = second.x - (first.x + first.width);
+      if (info.project.name === "phone") expect(inside.x + inside.width - (second.x + second.width)).toBeLessThanOrEqual(14);
+      else expect(gap).toBeLessThanOrEqual(21);
+      if (info.project.name === "phone") await page.setViewportSize({ width: 320, height: 640 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      await laidOut();
+      if (info.project.name === "phone") {
+        const title = (await card.locator("[data-ride] .block.font-semibold").boundingBox())!;
+        expect(title.y + title.height).toBeLessThanOrEqual((await change.boundingBox())!.y);
+      }
+    });
   });
 }
 
@@ -1506,7 +1620,7 @@ test("fix: a piste added, changed and removed, each undone on the server", async
   test.skip(info.project.name !== "phone", "one writer");
   await openFix(page, "18 Jan 2025");
   const run = page.locator("[data-run]").first();
-  const names = () => run.locator("[data-piste] .font-semibold").allInnerTexts();
+  const names = () => run.locator("[data-piste] .block.font-semibold").allInnerTexts();
   const before = await names();
   const outcome = page.locator("[data-outcome]");
   // A tap right after an answer, on the same spot, counts as part of the one before
@@ -2880,10 +2994,10 @@ async function openTapMap(page: Page) {
 async function placeOf(page: Page, lon: number, lat: number) {
   const frame = await box(page, ".hero");
   const shrink = Math.cos((47.003 * Math.PI) / 180);
-  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 84) / (0.006 / shrink));
+  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 116) / (0.006 / shrink));
   return {
     x: frame.x + 28 + (frame.width - 96) / 2 + (lon - 8.01) * scale,
-    y: frame.y + 28 + (frame.height - 84) / 2 - ((lat - 47.003) * scale) / shrink,
+    y: frame.y + 60 + (frame.height - 116) / 2 - ((lat - 47.003) * scale) / shrink,
   };
 }
 /** Closes the card first: it lies over the foot of the map. */
@@ -4649,3 +4763,182 @@ test("the season's page is reached from the days, and keeps its season through a
   await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
   await expect(heading).toHaveText("Season 2024/25");
 });
+
+const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });
+const entry = (page: Page) => page.evaluate(() => window.history.state.idx as number);
+const overlapping = async (page: Page, one: string, other: string) => {
+  const [a, b] = [await box(page, one), await box(page, other)];
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+};
+
+test.describe("the link one level up", () => {
+  test("from a day back to the list at its place, without the day behind Back", async ({ page }) => {
+    const items = Array.from({ length: 40 }, (_, i) => ({ ...deviceRows.items[0]!, id: i + 1 }));
+    await page.route("**/api/v1/days?*", (route) => route.fulfill({ json: { items, count: 40 } }));
+    await mockDay(page, analysing);
+    await page.goto("/app/");
+    const row = page.locator('main li a[href="/app/days/1"]');
+    await expect(row).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 40));
+    const last = page.locator("main li a").nth(25);
+    await last.scrollIntoViewIfNeeded();
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBeGreaterThan(200);
+    // The row in view leads to another day: the same answer
+    await page.route("**/api/v1/days/26", (route) => route.fulfill({ json: analysing }));
+    await last.click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(place);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("from an area back to the areas with season and pass", async ({ page }) => {
+    await page.goto("/app/areas?season=this&pass=Fictive");
+    await page.getByRole("main").getByRole("link", { name: /^Fictive Peak/ }).click();
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await upTo(page, "Your ski areas").click();
+    await expect(page).toHaveURL(/\/app\/areas\?season=this&pass=Fictive$/);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("after a direct link and a reload it opens the parent", async ({ page }) => {
+    await openDay(page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    const day = page.url();
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    expect(await entry(page)).toBe(2);
+    await page.goto(day);
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+  });
+
+  test("on a map it covers neither the zoom buttons nor the credits, also narrow with large text", async ({ page }, info) => {
+    const sizes = info.project.name === "phone" ? ["as is", "narrow"] : ["as is"];
+    for (const size of sizes) {
+      if (size === "narrow") await page.setViewportSize({ width: 320, height: 740 });
+      for (const open of [() => openDay(page), () => openTapMap(page)]) {
+        await open();
+        if (size === "narrow") await page.addStyleTag({ content: "html { font-size: 200% }" });
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        await expect(page.locator(".maplibregl-ctrl-attrib")).toHaveClass(/maplibregl-compact-show/);
+        const link = await box(page, "main > a");
+        const frame = await box(page, ".hero");
+        expect([Math.round(link.x - frame.x), Math.round(link.y - frame.y)], size).toEqual([8, 8]);
+        expect(link.height, size).toBeGreaterThanOrEqual(44);
+        for (const control of [".maplibregl-ctrl-group", ".maplibregl-ctrl-attrib"]) {
+          expect(await overlapping(page, "main > a", control), `${size} ${control}`).toBe(false);
+        }
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+      }
+      // The card of a tapped line, on the area's map that is open
+      await tapAt(page, 8.005, 47.006);
+      await expect(card(page)).toContainText("Summit Chair");
+      expect(await overlapping(page, "main > a", "main output a"), size).toBe(false);
+      await card(page).getByRole("button", { name: "Close" }).click();
+      await expect(card(page)).toHaveCount(0);
+    }
+  });
+
+  test("without a map it is the first line, above the heading", async ({ page }) => {
+    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
+    for (const [path, name] of [
+      ["/app/areas/1", "Your ski areas"],
+      ["/app/", "Your ski days"],
+    ] as const) {
+      if (path === "/app/") await openDay(page);
+      else await page.goto(path);
+      const link = upTo(page, name);
+      await expect(page.getByText("The map can't be shown.")).toBeVisible();
+      const [a, heading] = [(await link.boundingBox())!, await box(page, "main h1")];
+      expect(a.y).toBeLessThan(20);
+      expect(a.y + a.height).toBeLessThanOrEqual(heading.y);
+    }
+  });
+});
+
+/** Every page below the five places, with its link one level up. */
+const SUB_PAGES: [string, string, string][] = [
+  ["season", "/app/season", "Your ski days"],
+  ["most-ridden", "/app/areas/most-ridden", "Your ski areas"],
+  ["area", "/app/areas/1", "Your ski areas"],
+  ["area-gone", "/app/areas/999999", "Your ski areas"],
+  ["pass-gone", "/app/passes/999999", "Your passes"],
+  ["pass-new", "/app/passes/new", "Your passes"],
+  ["without", "/app/passes/without", "Your passes"],
+  ["trips", "/app/trips", "More"],
+  ["trip-gone", "/app/trips/999999", "Your trips"],
+  ["import", "/app/import", "More"],
+  ["feedback", "/app/feedback", "More"],
+  ["settings", "/app/settings", "More"],
+  ["strava", "/app/settings/strava", "Settings"],
+  ["deleted-days", "/app/settings/deleted-days", "Settings"],
+];
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, one level up`, () => {
+    test.use({ theme });
+
+    test("day, area, lift and up again: the season stays, and the areas are at the end", async ({ page, checkScreen }) => {
+      await page.goto("/app/areas");
+      await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+      await page.getByRole("combobox", { name: "Period" }).selectOption("2024-2025");
+      await expect(page).toHaveURL(/season=2024-2025/);
+      await page.getByRole("button", { name: /^Ridden/ }).click();
+      await page.getByRole("link", { name: /^Alpha Gondola/ }).click();
+      await expect(page.locator("[data-figures]")).toBeVisible();
+      await checkScreen("up-lift");
+      const up = page.getByRole("main").getByRole("link", { name: "Fictive Peak", exact: true });
+      await expect(up).toHaveAttribute("href", /season=2024-2025/);
+      await up.click();
+      await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025/);
+      await page.getByRole("main").getByRole("link", { name: "Your ski areas" }).click();
+      await expect(page).toHaveURL(/\/app\/areas$/);
+      await expect(page.getByRole("heading", { level: 1, name: "Your ski areas" })).toBeFocused();
+    });
+
+    test("days: the button beside the title adds a day", async ({ page, checkScreen }) => {
+      await page.goto("/app/");
+      const add = page.getByRole("link", { name: "Add a day" });
+      await expect(add).toBeVisible();
+      await checkScreen("up-days-add");
+      await add.click();
+      await expect(page).toHaveURL(/\/app\/import$/);
+    });
+  });
+}
+
+// As from the home screen: the page asked for is the first of the history
+test("opened on a sub-page, the link up opens the parent", async ({ page }) => {
+  await page.goto("/app/settings/strava");
+  await page.getByRole("main").getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/app\/settings$/);
+});
+
+for (const width of [320, 360]) {
+  test(`one level up and the days: at ${width} px and twice the text size nothing is cut`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    test.slow();
+    await page.setViewportSize({ width, height: 740 });
+    for (const [name, path, parent] of [...SUB_PAGES, ["days-add", "/app/", ""] as const]) {
+      await page.goto(path);
+      const first = page.locator("main a").first();
+      if (parent) await expect(first).toHaveText(parent);
+      else await expect(page.getByRole("link", { name: "Add a day" })).toBeVisible();
+      await expect(page.getByRole("main").locator("output:has-text('Loading')")).toHaveCount(0);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), `${name} ${size}`).toBeLessThanOrEqual(0);
+        const target = parent ? first : page.getByRole("link", { name: "Add a day" });
+        const rect = (await target.boundingBox())!;
+        expect(rect.height, `${name} ${size}`).toBeGreaterThanOrEqual(43.5);
+        expect(rect.x + rect.width, `${name} ${size}`).toBeLessThanOrEqual(width);
+        if (width === 320) await page.screenshot({ path: `e2e-results/screens/up-${name}-320-${size.slice(0, -1)}.png` });
+      }
+    }
+  });
+}
