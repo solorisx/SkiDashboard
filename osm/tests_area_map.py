@@ -741,6 +741,7 @@ class Caching(ResortTestCase):
     def test_piste_tasks_rebuild(self):
         for task in (update_piste_geometry_task, update_piste_segments):
             with self.subTest(task=task.__name__):
+                Piste.objects.update(geom=None)  # something for the geometry task to do
                 before = topology.version()
                 self.assertTrue(self.rebuilds(task))
                 self.assertEqual(topology.version(), before)

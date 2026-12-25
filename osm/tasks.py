@@ -319,6 +319,7 @@ def update_piste_geometry_task(ski_area_id=None):
     updated_count = 0
     failed_count = 0
     skipped_count = 0
+    unchanged = False
 
     try:
         for piste in pistes_to_update:
@@ -333,8 +334,11 @@ def update_piste_geometry_task(ski_area_id=None):
             except Exception as e:
                 failed_count += 1
                 logger.error(f"Failed to update geometry for piste {piste.id}: {e}")
+        unchanged = not (updated_count or failed_count)
     finally:
-        topology.bump_map()
+        # A new version for nothing would throw away all that is kept for this one
+        if not unchanged:
+            topology.bump_map()
 
     summary = {"total": total_pistes, "updated": updated_count, "skipped": skipped_count, "failed": failed_count}
 
@@ -365,17 +369,21 @@ def create_aerialway_stations_task():
     created_count = 0
     failed_count = 0
     verification_time = timezone.now()
+    unchanged = False
 
-    for aerialway in aerialways:
-        try:
-            stations = create_stations_from_way_endpoints(aerialway, aerialway.way, verification_time)
-            if stations:
-                created_count += 1
-        except Exception as e:
-            failed_count += 1
-            logger.error(f"Failed to create stations for aerialway {aerialway.id} " f"(way {aerialway.way_id}): {e}")
-
-    topology.bump()
+    try:
+        for aerialway in aerialways:
+            try:
+                stations = create_stations_from_way_endpoints(aerialway, aerialway.way, verification_time)
+                if stations:
+                    created_count += 1
+            except Exception as e:
+                failed_count += 1
+                logger.error(f"Failed to create stations for aerialway {aerialway.id} (way {aerialway.way_id}): {e}")
+        unchanged = not (created_count or failed_count)
+    finally:
+        if not unchanged:
+            topology.bump()
 
     summary = {"total": total, "created": created_count, "failed": failed_count}
     logger.info(f"create_aerialway_stations_task completed: {summary}")

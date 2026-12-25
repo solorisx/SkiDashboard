@@ -1,28 +1,54 @@
 """The kept lines of the areas and the warm-up after an import (``area_map.members``, ``tasks.warm_up_maps_task``)."""
 
+from contextlib import contextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from celery.signals import worker_ready
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import LineString
+from django.contrib.gis.geos import LineString, MultiPolygon, Polygon
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from activities import area_badges
 from activities.tests.regression.resort import build_resort, lonlat
 from api.tests.support import make_activity
 from osm import area_map, piste_groups, tasks, topology
-from osm.models import SkiArea
+from osm.models import Aerialway, Piste, SkiArea
+from osm.osm_parser import confirm_lifts_and_pistes
 from osm.tests_area_map import make_lift, make_piste
+from osm.tests_history import import_file, ways
 
 NO_PISTE_GROUP_QUERY = "WITH RECURSIVE link"
 
 
 def member_queries(queries):
     return [q["sql"] for q in queries if "FROM osm_skiarea area" in q["sql"]]
+
+
+@contextmanager
+def map_changes_during(fragment):
+    """A new map version right after the first query that holds ``fragment``: between a read and what is kept of it."""
+    changed = []
+
+    def run(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if fragment in sql and not changed:
+            changed.append(sql)
+            topology.bump_map()
+        return result
+
+    with connection.execute_wrapper(run):
+        yield changed
+
+
+def drop_cutoff():
+    """As when the 15 minutes of ``history.cutoff()`` are over."""
+    cache.delete(f"osm_history_cutoff:{topology.version()}")
 
 
 class Base(TestCase):
@@ -94,6 +120,135 @@ class KeptMembers(Base):
             cache.set(f"other:{number}", 1)
         self.assertEqual(self.read()[1], 0)
         self.assertIsNotNone(cache.get(area_map.WITHOUT_LINES_KEY))
+
+    def test_lines_read_while_the_map_changes_are_read_again(self):
+        with map_changes_during("FROM osm_skiarea area") as changed:
+            self.read()
+        self.assertTrue(changed)
+        self.assertEqual(self.read()[1], 2)
+
+    def test_the_set_of_empty_areas_read_while_the_map_changes_is_read_again(self):
+        with map_changes_during("unnest") as changed:
+            area_map.without_lines()
+        self.assertTrue(changed)
+        with CaptureQueriesContext(connection) as queries:
+            area_map.without_lines()
+        self.assertTrue([q for q in queries if "unnest" in q["sql"]])
+
+
+class KeptBadgeLines(Base):
+    def rows(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT expires FROM django_cache_table WHERE cache_key LIKE %s", ["%area-badges%"])
+            return [row[0].year for row in cursor.fetchall()]
+
+    def test_one_entry_per_area_that_is_read_again_after_a_new_version(self):
+        area_badges._areas([self.area.pk])
+        with patch.object(area_badges, "_build") as build:
+            area_badges._areas([self.area.pk])
+        build.assert_not_called()
+        lift = make_lift("New", [(10, 10), (20, 20)])
+        for _ in range(3):
+            topology.bump_map()
+            self.assertIn(lift.pk, area_badges._areas([self.area.pk])[self.area.pk]["lifts"])
+        self.assertEqual(self.rows(), [9999])
+        with patch.object(area_badges, "FORMAT", area_badges.FORMAT + 1):
+            with patch.object(area_badges, "_build", wraps=area_badges._build) as build:
+                area_badges._areas([self.area.pk])
+        build.assert_called_once()
+
+    def test_lines_built_while_the_map_changes_are_built_again(self):
+        real = area_badges._build
+
+        def change(ids):
+            built = real(ids)
+            topology.bump_map()
+            return built
+
+        with patch.object(area_badges, "_build", change):
+            area_badges._areas([self.area.pk])
+        with patch.object(area_badges, "_build", wraps=real) as build:
+            area_badges._areas([self.area.pk])
+        build.assert_called_once()
+
+
+class NewDates(TestCase):
+    """The dates of an import say which lines are gone: what is kept must change with them (``osm.history``)."""
+
+    def setUp(self):
+        cache.clear()
+        import_file(ways())
+        week_ago = timezone.now() - timedelta(days=7)
+        Aerialway.objects.update(created_on=week_ago, verified_on=week_ago)
+        Piste.objects.update(created_on=week_ago, verified_on=week_ago)
+        topology.bump()
+        square = MultiPolygon(Polygon.from_bbox((6.9, 45.9, 7.1, 46.1)), srid=4326)
+        self.area = SkiArea.objects.create(osm_id=424242, name="Invented", geom=square)
+        self.before = area_map.members([self.area.pk])
+        self.assertEqual((len(self.before.lifts[self.area.pk]), len(self.before.pistes[self.area.pk])), (10, 10))
+
+    def test_between_the_confirmation_and_the_end_of_the_import(self):
+        handler = SimpleNamespace(
+            lift_ids=set(Aerialway.objects.values_list("way__osm_id", flat=True)),
+            piste_ids=set(Piste.objects.values_list("way__osm_id", flat=True)),
+        )
+        key = f"osm_history_cutoff:{topology.version()}"
+        self.assertTrue(confirm_lifts_and_pistes(handler))
+        cache.delete(key)
+        self.assertEqual(area_map.members([self.area.pk]), self.before)
+
+    def test_throughout_a_real_import(self):
+        seen = []
+
+        def progress(kind, count):
+            drop_cutoff()
+            seen.append((kind, area_map.members([self.area.pk])))
+
+        import_file(ways(), progress=progress)
+        self.assertIn("ways", [kind for kind, _ in seen])
+        self.assertEqual([found for _, found in seen if found != self.before], [])
+
+
+class VersionAfterATask(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def versions(self):
+        return topology.version(), topology.map_version()
+
+    def test_a_task_with_nothing_to_do_keeps_the_versions(self):
+        before = self.versions()
+        tasks.update_piste_geometry_task()
+        tasks.create_aerialway_stations_task()
+        self.assertEqual(self.versions(), before)
+
+    def test_a_change_renews_them(self):
+        lift = make_lift("Bare", [(10, 10), (20, 20)])
+        lift.station_nodes.clear()
+        before = self.versions()
+        tasks.create_aerialway_stations_task()
+        self.assertNotEqual(topology.version(), before[0])
+        piste = make_piste("Run", [(10, 10), (200, 200)])
+        Piste.objects.filter(pk=piste.pk).update(geom=None)
+        before = self.versions()
+        tasks.update_piste_geometry_task()
+        self.assertNotEqual(topology.map_version(), before[1])
+
+    def test_an_error_renews_them(self):
+        lift = make_lift("Bare", [(10, 10), (20, 20)])
+        lift.station_nodes.clear()
+        piste = make_piste("Run", [(10, 10), (200, 200)])
+        Piste.objects.filter(pk=piste.pk).update(geom=None)
+        with patch.object(tasks, "create_stations_from_way_endpoints", side_effect=ValueError):
+            with self.assertLogs("osm.tasks", "ERROR"):
+                before = self.versions()
+                tasks.create_aerialway_stations_task()
+        self.assertNotEqual(topology.version(), before[0])
+        with patch.object(Piste, "update_geometry", side_effect=ValueError):
+            with self.assertLogs("osm.tasks", "ERROR"):
+                before = self.versions()
+                tasks.update_piste_geometry_task()
+        self.assertNotEqual(topology.map_version(), before[1])
 
 
 class WarmUp(Base):
