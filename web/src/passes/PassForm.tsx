@@ -182,10 +182,16 @@ function PassForm({ pass, passes, season, now }: { pass?: SeasonPass | undefined
       },
     );
   };
+  const left = useRef(false);
   const cancel = (event: MouseEvent) => {
+    // In another tab
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
     // A new pass was started on the tab, a change on the pass's page
     if (!(origin?.fromPass || (!pass && origin?.fromTab))) return;
     event.preventDefault();
+    // Once, however often it is clicked before the entry before shows
+    if (left.current) return;
+    left.current = true;
     void navigate(-1);
   };
 
@@ -406,8 +412,11 @@ function PassFormPage({ id }: { id?: number }) {
   const title = t(id === undefined ? "pass.add" : "pass.edit");
   // Forward after deleting it
   const [gone] = useState(() => id !== undefined && deleted.has(id));
-  const missing = !start && passes.data && !passes.isFetching;
-  if (gone) return <Navigate to="/passes" replace />;
+  // Not after a failed request: an older list may lack a pass that is there
+  const missing = !start && passes.data && !passes.isFetching && !passes.isError;
+  // Opened from the tab or the pass's page and not there now: deleted, also where a reload has forgotten that
+  const origin = useLocation().state as From;
+  if (gone || (missing && (origin?.fromTab || origin?.fromPass))) return <Navigate to="/passes" replace />;
   return (
     <Page>
       {!missing && (
