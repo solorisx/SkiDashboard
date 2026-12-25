@@ -242,7 +242,7 @@ class WaitingTests(LostFiles, TestCase):
         upload = self.lost()
         with imports_locked(self.user.pk), patch.object(uploads.cache, "set", wraps=cache.set) as stored:
             run_as_worker(import_uploaded_file_task, upload.pk)
-        stored.assert_called_once_with(uploads.WAITING_KEY % upload.pk, True, 600)
+        stored.assert_called_once_with(uploads.WAITING_KEY % upload.pk, True, 7200)
         cache.delete(uploads.WAITING_KEY % upload.pk)  # ran out: no task renewed it
 
         self.tick(11)

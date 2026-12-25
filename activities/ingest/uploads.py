@@ -47,7 +47,7 @@ REQUEUE_KEY = "zz-uploads:again"  # {upload id: (times queued again, when last)}
 REQUEUE_LOCK_KEY = "zz-uploads:again-lock"
 REQUEUE_LOCK_SECONDS = 300
 WAITING_KEY = "zz-uploads:waiting:%s"  # set while the import of this upload waits for its turn
-WAITING_SECONDS = 600  # renewed by every try, so it outlasts the wait between two of them
+WAITING_SECONDS = 7200  # renewed by every try; the next one may sit in the queue for long
 QUIET_AFTER = timedelta(hours=24)  # a day this old is imported without any mail
 COMPRESS_LEVEL = 4  # fast, and on recordings close in size to higher levels
 MAX_GZIP_BYTES = 5 * 1024 * 1024  # a gzipped file, as sent

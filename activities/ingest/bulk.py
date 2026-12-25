@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 # "zz-" keys are culled last (see core/ratelimit.py). These two are the only ones, however many files are waiting
 LEASE_KEY = "zz-bulk:lease"  # token of the chain that is alive
-ATTEMPT_KEY = "zz-bulk:attempt"  # {"pk", "tries"} of the file being imported
+ATTEMPT_KEY = "zz-bulk:attempt"  # {"pk", "tries"} of the file being imported; "held": {pk: tries} of busy ones
 LEASE_SECONDS = 900  # longer than one step plus the usual wait in the queue
 MAX_TRIES = 2  # a file whose import did not finish this often is marked failed
 BUSY_WAIT_SECONDS = 15  # before the next step, when the user's import lock was taken
@@ -125,13 +125,15 @@ def _import_next(after_user: int) -> tuple[int, bool]:
 
     Returns its user id, or ``after_user`` if there was none, and whether the user's import lock was taken.
     """
-    attempt = cache.get(ATTEMPT_KEY)
+    attempt = cache.get(ATTEMPT_KEY) or {}
+    held = attempt.get("held", {})
     file = tries = None
-    if attempt:
+    if attempt.get("pk"):
         file = _pending().filter(pk=attempt["pk"]).values_list("pk", "user_id").first()
         tries = attempt["tries"]
     if file is None:
-        file, tries = _next_file(after_user), 0
+        file = _next_file(after_user)
+        tries = held.pop(file[0], 0) if file else 0
     if file is None:
         cache.delete(ATTEMPT_KEY)
         return after_user, False
@@ -145,12 +147,17 @@ def _import_next(after_user: int) -> tuple[int, bool]:
         )
     else:
         # Written before the import and without expiry: it must outlive a killed worker
-        cache.set(ATTEMPT_KEY, {"pk": pk, "tries": tries + 1}, None)
+        cache.set(ATTEMPT_KEY, {"pk": pk, "tries": tries + 1, "held": held}, None)
         try:
             import_upload(pk)
         except ImportsRunning:
-            busy = True  # not a try: the attempt is forgotten, so the next step takes the next user's file
-    cache.delete(ATTEMPT_KEY)
+            busy = True  # not a try, and no longer the unfinished file: the next step takes the next user's
+            if tries:
+                held[pk] = tries  # it did not finish before: that still counts
+    if held:
+        cache.set(ATTEMPT_KEY, {"pk": None, "tries": 0, "held": held}, None)
+    else:
+        cache.delete(ATTEMPT_KEY)
     return user_id, busy
 
 

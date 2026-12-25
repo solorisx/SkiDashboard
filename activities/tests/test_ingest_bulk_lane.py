@@ -108,6 +108,32 @@ class BusyUserTests(BulkLaneTestCase):
         self.assertEqual(self.countdowns, [15, 15, 15])
 
 
+    def test_a_busy_turn_does_not_forget_that_a_file_did_not_finish(self):
+        a = self.add()
+
+        def turn():
+            cache.delete(bulk.LEASE_KEY)  # ran out after the crash
+            self.queue.clear()
+            bulk.kick()
+            self.run_one()
+
+        self.fail_with[a.pk] = Killed()
+        with self.assertRaises(Killed):
+            turn()
+        del self.fail_with[a.pk]
+        with imports_locked(self.user.pk):
+            turn()
+        self.fail_with[a.pk] = Killed()
+        with self.assertRaises(Killed):
+            turn()
+        turn()
+
+        a.refresh_from_db()
+        self.assertEqual((a.status, a.error), ("failed", uploads.MSG_STALE))
+        self.assertEqual(self.imported, [a.pk] * 3)
+        self.assertIsNone(cache.get(bulk.ATTEMPT_KEY))
+
+
 class BulkChainTests(BulkLaneTestCase):
     def test_stored_bulk_files_start_one_chain(self):
         with self.captureOnCommitCallbacks(execute=True):
