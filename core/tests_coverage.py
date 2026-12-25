@@ -171,6 +171,7 @@ class CoveragePageTests(CoverageTestCase):
         make_area(9, "Zermatt", geom=square(7.7, 45.9))
         for osm_id, lon, lat in ((201, 10.0, 47.0), (202, 11.0, 47.0), (203, 7.7, 45.9)):
             make_piste(osm_id, lon, lat)
+        make_area(10, "Nothing Here", geom=square(12.0, 47.0))
         response = self.get()
         groups = [
             (country, [(area["name"], area["lift_count"]) for area in areas])
@@ -187,6 +188,7 @@ class CoveragePageTests(CoverageTestCase):
         html = response.content.decode()
         self.assertNotIn("No Geometry", html)
         self.assertNotIn("Unnamed", html)
+        self.assertNotIn("Nothing Here", html)
         self.assertEqual(heading_levels(html.split("<main>")[1].split("</main>")[0]), [1, 2, 2, 2])
 
     def test_excluded_lift_types_are_not_counted(self):
