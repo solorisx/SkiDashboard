@@ -12,7 +12,14 @@ from activities.ingest.uploads import BulkDetails, store_upload
 from activities.models import Activity, UploadedFile
 from activities.tasks import import_bulk_file_task, scheduled_strava_sync
 
-from .test_ingest_uploads import START, UploadTestCase, database_error, fake_process_track, make_gpx
+from .test_ingest_uploads import (
+    START,
+    UploadTestCase,
+    database_error,
+    fake_process_track,
+    imports_locked,
+    make_gpx,
+)
 from .test_strava_attach import CACHES
 
 User = get_user_model()
@@ -66,6 +73,39 @@ class BulkLaneTestCase(UploadTestCase):
 
     def statuses(self):
         return list(UploadedFile.objects.order_by("pk").values_list("status", flat=True))
+
+
+class BusyUserTests(BulkLaneTestCase):
+    def setUp(self):
+        super().setUp()
+        self.countdowns = []
+
+        def later(args, kwargs, countdown):
+            self.countdowns.append(countdown)
+            self.queue.append((args, kwargs))
+
+        patcher = patch.object(import_bulk_file_task, "apply_async", side_effect=later)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_busy_persons_file_costs_no_try_and_the_next_persons_is_next(self):
+        other = User.objects.create_user("b", "b@example.com")
+        a, b1, b2 = self.add(), self.add(other), self.add(other)
+        with imports_locked(self.user.pk):
+            bulk.kick()
+            for _ in range(2 * bulk.MAX_TRIES + 1):
+                self.run_one()
+                self.assertIsNone(cache.get(bulk.ATTEMPT_KEY))
+
+            self.assertEqual(self.imported, [a.pk, b1.pk, a.pk, b2.pk, a.pk])
+            self.assertEqual(self.countdowns, [15, 15, 15])
+            a.refresh_from_db()
+            self.assertEqual((a.status, a.error), ("pending", ""))
+            self.assertTrue(bytes(a.data))
+
+        self.run_all()
+        self.assertEqual(self.statuses(), ["done"] * 3)
+        self.assertEqual(self.countdowns, [15, 15, 15])
 
 
 class BulkChainTests(BulkLaneTestCase):

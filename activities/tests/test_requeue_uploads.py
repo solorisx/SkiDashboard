@@ -17,7 +17,7 @@ from activities.models import Activity, IgnoredSource, UploadedFile
 from activities.tasks import import_uploaded_file_task, scheduled_strava_sync
 from core.tests_account_deletion import Worker, after
 
-from .test_ingest_uploads import make_activity, make_gpx
+from .test_ingest_uploads import imports_locked, make_activity, make_gpx, run_as_worker
 from .test_process_track import admin_email_on
 
 NOON = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
@@ -211,6 +211,46 @@ class RequeueTests(LostFiles, TestCase):
 
         self.assertEqual(self.state(upload)[0], "attached")
         self.assertEqual(list(Activity.objects.filter(user=self.user)), [day])
+
+
+class WaitingTests(LostFiles, TestCase):
+    """A file that waits for its turn is not a lost one."""
+
+    def commits(self):
+        return self.captureOnCommitCallbacks(execute=True)
+
+    def test_it_keeps_its_data_for_hours_however_often_it_is_looked_at(self):
+        upload = self.lost()
+        with imports_locked(self.user.pk):
+            for minute in range(0, 185, 5):
+                self.assertIsNotNone(run_as_worker(import_uploaded_file_task, upload.pk))
+                self.tick(5)
+                if minute == 60:
+                    # A deletion since the file was sent gives up a lost file at once
+                    IgnoredSource.objects.create(user=self.user, provider="strava", external_id="1")
+                if minute == 150:
+                    self.lost(name="Other")  # a new upload gives up the old ones
+                self.assertEqual(self.state(upload), ("pending", "", True))
+
+        self.assertNotIn(upload.pk, self.sent)
+        self.assertNotIn(upload.pk, cache.get(uploads.REQUEUE_KEY) or {})
+        with self.commits():
+            self.assertIsNone(run_as_worker(import_uploaded_file_task, upload.pk))
+        self.assertEqual(self.state(upload)[0], "done")
+
+    def test_one_that_is_lost_after_waiting_is_queued_again_and_given_up(self):
+        upload = self.lost()
+        with imports_locked(self.user.pk), patch.object(uploads.cache, "set", wraps=cache.set) as stored:
+            run_as_worker(import_uploaded_file_task, upload.pk)
+        stored.assert_called_once_with(uploads.WAITING_KEY % upload.pk, True, 600)
+        cache.delete(uploads.WAITING_KEY % upload.pk)  # ran out: no task renewed it
+
+        self.tick(11)
+        self.tick(31)
+        self.assertEqual(self.sent, [upload.pk] * 2)
+        self.tick(31)
+
+        self.assertEqual(self.state(upload), ("failed", MSG_STALE, False))
 
 
 class AtOnceTests(LostFiles, TransactionTestCase):
