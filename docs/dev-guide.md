@@ -607,7 +607,7 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
-- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self'`
+- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self' blob:` (the map's own worker, `web/src/map/worker.ts`)
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on

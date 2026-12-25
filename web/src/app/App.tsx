@@ -45,6 +45,8 @@ export function App() {
   useEffect(() => {
     if (theme && followedTheme()) void import("./sendTheme").then((sender) => sender.tell(client)).catch(() => {});
   }, [theme, client]);
+  const season = me.data?.current_season;
+  useEffect(() => void (season && import("../offline/ahead").then((ahead) => ahead.start(season)).catch(() => {})), [season]);
   const { pathname } = useLocation();
 
   // Somebody else has signed in, and the screens still have what they loaded before: gone before the next paint
