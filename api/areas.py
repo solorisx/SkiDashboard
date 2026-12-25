@@ -388,7 +388,8 @@ def areas(request, q: Search = "", season: str = ""):
         {
             "id": area["id"],
             "name": area["name"],
-            "country": str(area["country"]) if area["country"] else None,
+            # Rows stored earlier can be in small letters
+            "country": area["country"].upper() if area["country"] else None,
             # One area: the same figures as over several
             **lines.completeness([area["id"]]),
             "last_visit": visits.get(area["id"]),

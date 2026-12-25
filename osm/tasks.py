@@ -5,6 +5,7 @@ from django.core.cache import cache
 from time import monotonic
 import logging
 
+from core.cache_lock import add_if_free
 from osm.osm_downloader import load_osm
 from . import import_status, piste_groups, topology
 from .osm_parser import parse_osm_file, create_stations_from_way_endpoints
@@ -59,7 +60,7 @@ def parse_osm_file_task(osm_file_path, parse_options, only_if_changed=False):
 
     A killed run cannot release the lock, so it blocks further runs until the lock expires.
     """
-    if not cache.add(OSM_IMPORT_LOCK_KEY, 1, timeout=import_status.LOCK_SECONDS):
+    if not add_if_free(OSM_IMPORT_LOCK_KEY, 1, timeout=import_status.LOCK_SECONDS):
         logger.warning("An OSM import is already running, not starting another one")
         return
     try:

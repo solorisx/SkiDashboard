@@ -109,7 +109,7 @@ def refresh_strava_token(user, token, app, timeout=None):
         logger.log(
             logging.ERROR if _refuses_application(e) else logging.WARNING,
             f"Failed to refresh Strava token for user {user.id}: {type(e).__name__}",
-            exc_info=True,
+            # No exc_info: its traceback ends with Strava's answer
             stack_info=True,
         )
         raise

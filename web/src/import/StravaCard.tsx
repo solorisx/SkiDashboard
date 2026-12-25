@@ -93,12 +93,12 @@ function useReturned() {
     setParams(rest, { replace: true });
   }, [params, setParams]);
 
-  if (why !== "other" && why !== "cancelled") return null;
+  if (why !== "other" && why !== "cancelled" && why !== "second") return null;
   const [before, after] = t("strava.elsewhere").split("{write}");
   return (
     <p role="alert" className="mt-2 rounded-lg border border-border-strong px-3 py-2 text-sm">
-      {why === "cancelled" ? (
-        t("strava.cancelled")
+      {why !== "other" ? (
+        t(why === "cancelled" ? "strava.cancelled" : "strava.second")
       ) : (
         <>
           {before}
@@ -188,6 +188,9 @@ export function StravaCard() {
   // Strava granted no reading at the last connect: only connecting again helps
   const unread = connected && data.missing.includes("read");
   const days = data.first_import_days;
+  // Reading comes first: without it, writing is not the thing to mend
+  const unwritten = connected && !unread && data.missing.includes("write");
+  const [beforeSettings, afterSettings] = t("strava.writeLost").split("{settings}");
 
   const syncNow = async () => {
     if (starting.current) return;
@@ -269,6 +272,16 @@ export function StravaCard() {
       )}
       {reconnect && !canConnect && <p className={note}>{t("strava.noApp")}</p>}
       {unread && <p className="pt-2 text-sm font-semibold text-warning-text">{settingsText("strava.missingRead")}</p>}
+      {unwritten && (
+        <p className="pt-2 pb-1 text-sm font-semibold text-warning-text">
+          {beforeSettings}
+          {/* Inside the sentence, as the link to feedback above */}
+          <Link to="/settings/strava" className="py-3.5 whitespace-nowrap text-link underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link">
+            {t("strava.inSettings")}
+          </Link>
+          {afterSettings}
+        </p>
+      )}
       {(offer || reconnect || unread) && canConnect && (
         <div className="pt-3">
           <ConnectButton />

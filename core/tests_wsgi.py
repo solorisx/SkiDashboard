@@ -219,6 +219,39 @@ class RequestHeaderTests(ApplicationTestCase):
                 self.assertEqual((status, content == b"Bad request."), (400, False))
 
 
+class BodyTests(ApplicationTestCase):
+    """``Request.body``: a form that is already read can't be had as bytes."""
+
+    def request(self, content_type, body):
+        environ = {"REQUEST_METHOD": "POST", "CONTENT_TYPE": content_type, "CONTENT_LENGTH": str(len(body))}
+        return wsgi.Request({**environ, "wsgi.input": io.BytesIO(body)})
+
+    def test_a_large_upload_is_parsed_without_being_read_as_bytes(self):
+        upload = io.BytesIO(b"x" * 3_000_000)  # over the limit for a body in memory
+        upload.name = "day.gpx"
+        request = self.request(MULTIPART_CONTENT, encode_multipart(BOUNDARY, {"file": upload}))
+
+        self.assertEqual(request.FILES["file"].size, 3_000_000)
+        self.assertFalse(hasattr(request, "_body"))
+        with self.assertRaisesMessage(BadRequest, "Unexpected form"):
+            request.body
+
+    def test_other_bodies_are_as_before(self):
+        for content_type, body in (("application/json", b'{"a": 1}'), (FORM, b"a=1"), (MULTIPART_CONTENT, b"abc")):
+            with self.subTest(content_type):
+                self.assertEqual(self.request(content_type, body).body, body)
+        request = self.request(FORM, b"a=1")
+        self.assertEqual((request.POST["a"], request.body), ("1", b"a=1"))
+
+    def test_limit_and_broken_connection_are_as_before(self):
+        with self.assertRaises(RequestDataTooBig):
+            self.request("application/json", b"x" * 3_000_000).body
+        request = self.request("application/json", b"x")
+        with patch.object(request._stream, "read", side_effect=OSError("gone")):
+            with self.assertRaises(UnreadablePostError):
+                request.body
+
+
 def multipart(*parts):
     """A multipart body of ``(part headers, value)`` pairs, with the boundary ``b``."""
     return "".join(f"--b\r\n{headers}\r\n\r\n{value}\r\n" for headers, value in parts).encode() + b"--b--\r\n"
