@@ -48,6 +48,7 @@ class ClientErrorIn(Schema):
         "/next",
         "/passes",
         "/passes/without",
+        "/passes/compare",
         "/passes/new",
         "/passes/:id",
         "/passes/:id/edit",

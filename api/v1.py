@@ -5,6 +5,7 @@ from django.urls import path
 from . import (
     areas,
     client_errors,
+    comparison,
     days,
     deleted_days,
     feedback,
@@ -37,5 +38,6 @@ api.add_router("", feedback.router)
 api.add_router("", settings.router)
 api.add_router("", deleted_days.router)
 api.add_router("", trips.router)
+api.add_router("", comparison.router)
 
 urlpatterns = [path("", api.urls)]

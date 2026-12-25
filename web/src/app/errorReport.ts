@@ -36,6 +36,7 @@ const PATTERNS: Record<string, Report["route"]> = {
   next: "/next",
   passes: "/passes",
   "passes/without": "/passes/without",
+  "passes/compare": "/passes/compare",
   "passes/new": "/passes/new",
   "passes/:id": "/passes/:id",
   "passes/:id/edit": "/passes/:id/edit",

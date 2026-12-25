@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { meQuery } from "../api/me";
-import { type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQuery } from "../api/passes";
+import { comparisonQuery, type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQuery } from "../api/passes";
 import { TICKET } from "../app/Nav";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber } from "../format";
@@ -248,6 +248,20 @@ function Without({ season: label }: { season: string }) {
   );
 }
 
+/** The way to the comparison, where there are listed prices and ski days for the season. */
+function Compare({ season: label }: { season: string }) {
+  const found = useQuery(comparisonQuery(label)).data;
+  if (!found || found.verdict === "no_offers" || found.verdict === "no_days") return null;
+  return (
+    <Link to="/passes/compare" data-compare className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
+      <span className="flex flex-wrap items-center justify-between gap-x-3">
+        <span className="min-w-0 flex-1 basis-40 font-semibold">{t("compare.title")}</span>
+        <Chevron />
+      </span>
+    </Link>
+  );
+}
+
 function Earlier({ passes }: { passes: SeasonPass[] }) {
   return (
     <>
@@ -299,6 +313,7 @@ function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[
           {add}
         </Note>
         <Without season={thisSeason} />
+        <Compare season={thisSeason} />
       </>
     );
   }
@@ -316,6 +331,7 @@ function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[
         </Note>
       )}
       <Without season={thisSeason} />
+      <Compare season={thisSeason} />
       <div className="pt-3">{add}</div>
       {earlier.length > 0 && <Earlier passes={earlier} />}
     </>
