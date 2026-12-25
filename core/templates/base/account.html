@@ -10,7 +10,7 @@
     {% if not user.is_authenticated %}<script>if (window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");</script>{% endif %}
     <title>{% block title %}Slopelog{% endblock %}</title>
 
-    <link rel="manifest" href="{% url 'web_manifest' %}">
+    <link rel="manifest" href="{% if client_for_all %}{% url 'client_manifest' %}{% else %}{% url 'web_manifest' %}{% endif %}">
     <meta name="theme-color" content="#0f172a">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">

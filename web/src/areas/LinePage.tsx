@@ -78,7 +78,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   const line = useMemo(() => map.data && findLine(map.data, ridden ?? NOTHING, kind, id), [map.data, ridden, kind, id]);
   const days = useDayList(lineDaysQuery(kind, line?.id ?? id), line !== undefined);
 
-  if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered id={areaId} />;
+  if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
   // Nothing until the plan is known: its sentence would push the page down
   if (map.isPending || !all.isFetched) return <Loading />;
   if (!map.data) {

@@ -12,6 +12,7 @@ from django.urls import reverse
 
 from activities import reprocess_campaign as campaign
 from activities.models import Activity
+from core.moved import OLD_APP_COOKIE
 
 from .test_reprocess_campaign import STARTED_BY, CampaignTestCase
 
@@ -91,6 +92,8 @@ class ShownTests(ReadAgainCase):
         allowed = override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk}))
         allowed.enable()
         self.addCleanup(allowed.disable)
+        # The old app in this browser: its pages would else lead to the client
+        self.client.cookies[OLD_APP_COOKIE] = "1"
 
     def pages(self):
         return [self.client.get(reverse(name)) for name in PAGES]

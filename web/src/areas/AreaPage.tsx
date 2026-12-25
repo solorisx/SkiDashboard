@@ -6,7 +6,7 @@ import { allRiddenQuery, areaMapQuery, seasonRiddenQuery } from "../api/areas";
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { Failed, Heading, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
@@ -306,8 +306,8 @@ function Legend() {
   );
 }
 
-/** Not an area of the app: the current app may still have it. */
-export function NotCovered({ id }: { id: number }) {
+/** Not an area of the app. */
+export function NotCovered() {
   return (
     <Page>
       <Heading title={t("area.title")} className="text-2xl font-bold">
@@ -315,9 +315,6 @@ export function NotCovered({ id }: { id: number }) {
       </Heading>
       <div className="pt-4">
         <p>{t("area.notCovered")}</p>
-        <a className={link} href={`/activities/skiarea/${id}/`}>
-          {t("area.oldPage")}
-        </a>
       </div>
     </Page>
   );
@@ -381,7 +378,7 @@ function AreaView({ id }: { id: number }) {
     setParams(next, { replace: true, preventScrollReset: true, state });
   };
 
-  if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered id={id} />;
+  if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
   // Nothing until the plan is known: the switch would come and go
   if (map.isPending || !all.isFetched) return <Loading />;
   const retry = () => {

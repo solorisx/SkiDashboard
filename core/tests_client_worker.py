@@ -122,7 +122,9 @@ class ClientWorkerTests(TestCase):
             self.client.get("/app/areas"), "/accounts/login/?next=/app/areas", fetch_redirect_response=False
         )
         self.client.force_login(unlisted)
-        self.assertEqual(self.client.get("/app/areas").status_code, 404)
+        self.assertRedirects(
+            self.client.get("/app/areas"), "/activities/ski-area-completeness/all/", fetch_redirect_response=False
+        )
 
 
 SHARE = "/app/share"
