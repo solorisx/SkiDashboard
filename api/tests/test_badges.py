@@ -17,6 +17,7 @@ from osm import topology
 from osm.models import Piste, SkiArea, SkiAreaNetwork
 
 from .test_areas import at, make_covered_area, make_lift, make_pass, make_piste, name_apart, ride
+from .test_gone import import_without, run
 
 
 class BadgesApiTestCase(NetworkTestCase):
@@ -239,6 +240,19 @@ class Earned(BadgesApiTestCase):
         LiftRide.objects.filter(aerialway=lifts[0]).delete()
         PisteRide.objects.filter(piste=pistes[0]).delete()
         self.assertEqual({row["new_since"] for row in self.earned().values()}, {0})
+
+    def test_a_gone_way_never_ridden_does_not_make_its_successor_old(self):
+        pistes = self.pistes(3, "advanced")
+        old = run(self.area, "Old name", (40, 0), (42, 2), piste_difficulty="advanced")
+        ridden_gone = run(self.areas[1], "Elsewhere", (0, 0), (2, 2))
+        on_the_map(old, ridden_gone)
+        self.day(at(2025, 1, 1), [ridden_gone], self.areas[1])
+        import_without(old, ridden_gone)
+        self.day(at(2026, 1, 1), pistes)
+        self.judge()
+        run(self.area, "Old name", (40, 0), (42, 2), piste_difficulty="advanced")  # mapped anew
+        topology.bump()
+        self.assertEqual({family: row["new_since"] for (family, _), row in self.earned().items()}["black"], 1)
 
     def test_only_a_whole_or_colour_badge_says_what_is_new(self):
         self.day(at(2026, 1, 1), self.of[self.area.pk][:1])

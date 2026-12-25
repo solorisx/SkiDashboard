@@ -295,8 +295,9 @@ class _Area:
             return sum(1 for pk in lifts if pk not in self.rides.lifts and self.area["lifts"][pk][1] > time)
         first = {}  # piste: when the first of its ways in the area was stored
         for way in self.area["own"]:
-            key, created = self.ways.get(way, way), self.area["ways"][way][1]
-            first[key] = min(created, first.get(key, created))
+            key, (_, created, gone) = self.ways.get(way, way), self.area["ways"][way]
+            if not gone or way in self.rides.gone:  # gone lines count only if ridden, as in ``as_stored``
+                first[key] = min(created, first.get(key, created))
         if family != "PISTES":
             colours = self._colours(self.ways, self.area["colours"])
             pistes = {key for key in pistes if colours.get(key) == family.lower()}
