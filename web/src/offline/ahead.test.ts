@@ -16,7 +16,7 @@ import { dayMapQuery, dayQuery, daysQuery, mapConfigQuery, seasonQuery } from ".
 import { createQueryClient } from "../app/queryClient";
 import { DELAY_MS, FRESH_MS, PAUSE_MS } from "./ahead";
 import { offline } from "./state";
-import { LIMIT } from "./store";
+import { LIMIT, SHAPE } from "./store";
 import { cacheOf, claim, wipe } from "./wipe";
 
 const SEASON = "2025-2026";
@@ -358,4 +358,11 @@ test("with one of the last days missing, what an older build stored stays", asyn
   await startApp(() => entries.set(OLDER, new Map()));
   expect(asked).toContain("/api/v1/days/91/map");
   expect([...entries.keys()]).toContain(OLDER);
+});
+
+test("what another build stored isn't counted as this one's own", async () => {
+  const url = `${window.location.origin}/api/v1/season`;
+  const headers = { "X-Stored-At": String(Date.now()), "X-Stored-Size": "2", "X-Stored-Shape": SHAPE };
+  await startApp(() => entries.set(OLDER, new Map([[url, new Response("{}", { headers })]])));
+  expect(asked).toContain("/api/v1/season");
 });
