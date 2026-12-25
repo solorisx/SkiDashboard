@@ -10,6 +10,7 @@ import { Failed, Heading, Loading, Page } from "../app/ui";
 import { Up } from "../app/up";
 import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
+import { textBleed, textPane } from "../map/panes";
 import { t, tn } from "../messages";
 import { AreaMap } from "./AreaMap";
 import { MapFoot, useOsm } from "./MapProblem";
@@ -257,7 +258,7 @@ function List({
       {!allRidden && <h2 className="sr-only">{t("day.runs")}</h2>}
       <div ref={start} />
       {/* Stays at the top while a long list scrolls */}
-      <div className="sticky top-0 z-[5] -mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 bg-bg-page px-4 py-2">
+      <div className={`sticky top-0 z-[5] mt-4 flex flex-wrap items-center justify-between gap-3 bg-bg-page py-2 ${textBleed}`}>
         {allRidden ? (
           <h2 className="flex min-h-11 items-center gap-2 text-lg font-bold">
             <Count show="ridden" count={ridden.length} most={lines.length} />
@@ -272,12 +273,12 @@ function List({
             ))}
           </div>
         )}
-        <label className="flex flex-1 items-center justify-end gap-2 text-sm text-text-muted">
+        <label className="flex flex-1 items-center justify-end gap-2 text-sm text-text-muted side:min-w-0 side:basis-40 side:flex-wrap">
           <span className="max-sm:sr-only">{t("area.show")}</span>
           <select
             value={picked}
             onChange={(event) => change("kind", event.target.value)}
-            className="min-h-11 w-full min-w-[min(9rem,100%)] rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link sm:w-48"
+            className="min-h-11 w-full min-w-[min(9rem,100%)] rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link sm:w-48 side:max-w-full"
           >
             <option value="">{t("area.kind.all")}</option>
             {kinds.includes("lifts") && <option value="lifts">{t("area.kind.lifts")}</option>}
@@ -431,8 +432,8 @@ function AreaView({ id }: { id: number }) {
       <Up to="/areas" label={t("areas.title")} map />
       {/* Once drawn, the map stays when the rides of the other period fail: the page says so below */}
       <AreaMap data={drawn} queries={drawnOnce ? [map] : [map, chosen]} period={shownPeriod} onFail={setNoMap} />
-      {/* A sheet over the foot of the map */}
-      <div className={`relative rounded-t-2xl bg-bg-page px-4 pb-12 ${mapped ? "pt-3" : "pt-4"}`}>
+      {/* A sheet over the foot of the map, or beside it */}
+      <div className={`${textPane} ${mapped ? "pt-3" : "pt-4"}`}>
         {mapped && drawnOnce && <Legend period={shownPeriod} />}
         {noMap && <p className="pb-1 text-sm text-text-muted">{t("map.failed")}</p>}
         <Heading title={map.data.name} className="pt-1 text-2xl leading-tight font-extrabold tracking-tight">

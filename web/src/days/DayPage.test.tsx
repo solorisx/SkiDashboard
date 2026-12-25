@@ -313,6 +313,31 @@ test("a day without lifts or pistes says so", async () => {
   expect(screen.queryByRole("heading", { name: t("day.runs") })).toBeNull();
 });
 
+// The figures end in a line of their own: the foot's line shows only where something lies between the two
+const footer = () => document.querySelector("footer")!.className;
+
+test("a day without rides and an uncovered day show one line between the figures and the foot", async () => {
+  for (const change of [{ lift_rides: 0, runs: [] }, { area: null, lift_rides: 0, runs: [], uncovered_start: { lat: 47, lon: 8 } }]) {
+    show(day(change));
+    await heading();
+    expect(footer()).toContain("border-transparent");
+    cleanup();
+  }
+});
+
+test("with runs, badges or without figures the foot keeps its line", async () => {
+  for (const change of [
+    {},
+    { lift_rides: 0, runs: [], badges: [{ name: "Fictive", description: "", rarity: "gold" as const }] },
+    { processed: false, lift_rides: 0, runs: [] },
+  ]) {
+    show(day(change));
+    await heading();
+    expect(footer()).toContain("border-border");
+    cleanup();
+  }
+});
+
 test("a day being analysed again keeps its runs, without new names and boxes", async () => {
   show(day({ processed: false, new: { lifts: 1, pistes: 0 }, runs: [run([lift("A", { is_new_ever: true })])] }));
   expect((await heading()).textContent).toBe(t("day.processing"));
