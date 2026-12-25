@@ -585,6 +585,15 @@ python3 manage.py shell
 - `ALLOWED_HOSTS` — Comma-separated allowed hosts
 - `CSRF_TRUSTED_ORIGINS` — Comma-separated trusted origins
 
+**HTTPS** (for the web service; change a variable and restart it):
+- `SECURE_COOKIES` — `true` or `false`: whether the session and CSRF cookies go over HTTPS only. Default: `true` on the cloud, else `false`. Empty or misspelt values keep the default
+- `SECURE_HSTS_SECONDS` — how long browsers insist on HTTPS after an HTTPS answer; `0` sends nothing. Default: `3600` on the cloud, else `0`. Negative values, text and anything above `31536000` (one year) keep the default. No subdomains, no preload
+- "On the cloud" means `RAILWAY_PROJECT_ID` is set or `RENDER=true`. DEBUG plays no part. A local copy that carries one of the two and is used over plain HTTP needs `SECURE_COOKIES=false`
+- The app does not redirect to HTTPS (a plain-HTTP health check must keep answering 200). The hosting edge does: before the first deploy with these settings, open `http://` for every domain of the web service and check that the address turns into `https://`. Without the redirect nobody can sign in over HTTP
+- Longer HSTS, in steps, once each has run without trouble: `3600`, then `604800`, then `31536000`. While it lasts, a browser does not let anyone click past a broken certificate
+- The way back: `SECURE_COOKIES=false`, `SECURE_HSTS_SECONDS=0`. Cookies change at once; browsers forget HSTS after at most the last length sent to them (they learn the `0` sooner if they visit)
+- CI runs `check --deploy` with cloud-like settings and fails on any security warning that `SILENCED_SYSTEM_CHECKS` does not list
+
 **Strava:**
 - `STRAVA_CLIENT_ID`
 - `STRAVA_CLIENT_SECRET`
@@ -739,6 +748,7 @@ With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of 
 
 - A report holds the exception class, up to 30 code locations, the logger, the URL pattern, the task name, the Railway service and the commit. Messages, arguments, variables, real paths and users are left out: look them up in the server logs
 - Errors are the same if the exception class and the innermost function of this repository match (without one: the logger, the innermost function and the page or task). Each is mailed once a day, and at most 20 mails go out a day (UTC); the 20th says so
+- A log call can pass `extra={"report_key": ...}` to make errors at one place count as different ones: the payment webhook does, for one mail per payment that nobody gets. The mail does not name the payment, and past 20 a day none is sent: the log has them all (`BMC payment`)
 - The mail is sent by the worker (`core.tasks.send_error_report`). The request or task that hit the error waits for the publish: under 0.1 s if the broker refuses the connection, about 2 s if it never answers, and at most about 2.5 s if it answers slowly (no command is sent and no reply awaited after 1.5 s; one reply may take 1 s). DNS resolution is not covered by these limits
 - After a publish that failed or took over 1 s, the process reports nothing for 60 s; those errors are only in the logs. One publish waits for about 18 replies, so a broker that answers in more than about 80 ms each gets no reports
 - A new logger in `LOGGING` with `propagate: False` needs the `error_reports` handler, listed before `console`
@@ -804,7 +814,7 @@ ENABLE_SILK=True  # in .env
 |-----|--------------|
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
 | Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) and `node web/scripts/audit.mjs`: the npm lockfile fails on any advisory in a shipped package and on high or worse in the tools. Exceptions (advisory, reason, planning issue) are listed in the script |
-| Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
+| Tests | `python3 manage.py check`, the security part of `check --deploy` with cloud-like settings (see "HTTPS"), `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
 | Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
 | Client (not yet required) | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
 | Screens (not yet required) | On `ubuntu-24.04`: the browser tests (see "New client"), a summary of changed screenshots and retried tests, and an artifact with the screenshots (`screens-main` from a passing push to `main` is the baseline) |
@@ -821,6 +831,14 @@ node web/scripts/audit.mjs
 # optional, needs the gitleaks binary (v8.19+): scan the working tree and the full history
 gitleaks dir . --redact && gitleaks git --redact --log-opts="--all" .
 ```
+
+**What is pinned, and who moves it on** (Dependabot opens the PRs, the owner merges them):
+
+- **Actions:** by commit, with the version as a comment. Dependabot, monthly. A new action is pinned the same way
+- **Base images** in the `Dockerfile`: tag and digest of the multi-platform index (`docker buildx imagetools inspect <tag>`, the first `Digest:`). Dependabot, monthly. Security fixes of the images arrive only with these PRs, so don't leave them lying. After the first monthly run, check that a PR with a new digest came; if none did, renew the digests by hand
+- **A new Python or Node version** is a decision of its own: `.github/dependabot.yml` ignores those for the images
+- **CI's database image** (`postgis/postgis:16-3.4`) keeps its tag: Dependabot doesn't update service images in a workflow, so a digest would go stale unseen
+- **Python packages:** exact versions, no hashes for now. `requirements.txt` lists only the direct packages, while `pip install --require-hashes` needs every indirect one too: a generated lock file, another tool and another way to build. So indirect packages and `pip` itself are fetched in their newest matching version at each build; `pip-audit` reports known holes in the packages
 
 The 3 checks are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
 
