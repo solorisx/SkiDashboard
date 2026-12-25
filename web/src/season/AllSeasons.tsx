@@ -71,13 +71,16 @@ function Seasons({ seasons }: { seasons: Season[] }) {
   const columns = [...new Set(counted.flatMap((season) => [...season.months.keys()]))].toSorted((a, b) => a - b);
   const wide = columns.length > FITTING_MONTHS;
   // The season stays in sight while the months scroll
-  const first = "sticky left-0 bg-bg-card text-left";
+  // The card's side padding is in the two pinned columns, so that no month shows beside them
+  const first = "sticky left-0 bg-bg-card pr-1 pl-3 text-left";
+  // The total stays too. In a narrow card, as with large text, both would hide the months: it stands under the season
+  const total = "sticky right-0 bg-bg-card pr-3 pl-2 text-right @max-[14rem]:hidden";
   return (
     <div
       {...(wide && { role: "region", "aria-label": t("recap.months"), tabIndex: 0 })}
-      className={`mt-5 overflow-x-auto rounded-xl border border-border bg-bg-card px-3 py-2 ${focus}`}
+      className={`@container mt-5 overflow-x-auto rounded-xl border border-border bg-bg-card py-2 ${focus}`}
     >
-      <table className="w-full text-center text-sm whitespace-nowrap">
+      <table aria-label={t("recap.months")} className="w-full text-center text-sm whitespace-nowrap">
         <thead className="text-xs text-text-muted">
           <tr>
             <th scope="col" className={first}>
@@ -88,7 +91,7 @@ function Seasons({ seasons }: { seasons: Season[] }) {
                 {monthName(at)}
               </th>
             ))}
-            <th scope="col" className="py-1 pl-1 text-right font-normal">
+            <th scope="col" className={`py-1 font-normal ${total}`}>
               {t("recap.total")}
             </th>
           </tr>
@@ -101,6 +104,9 @@ function Seasons({ seasons }: { seasons: Season[] }) {
                   <span className="sr-only">{t("recap.season")}</span>
                   {short(season).slice(2)}
                 </Link>
+                <span className="hidden pb-1 text-xs font-normal text-text-muted @max-[14rem]:block">
+                  <b className="text-sm text-text-primary tabular-nums">{formatNumber(days)}</b> {tn("recap.areaDays", days)}
+                </span>
               </th>
               {columns.map((at) => {
                 const count = months.get(at);
@@ -120,7 +126,7 @@ function Seasons({ seasons }: { seasons: Season[] }) {
                   </td>
                 );
               })}
-              <td className="pl-1 text-right text-lg font-bold tabular-nums">{formatNumber(days)}</td>
+              <td className={`text-lg font-bold tabular-nums ${total}`}>{formatNumber(days)}</td>
             </tr>
           ))}
         </tbody>

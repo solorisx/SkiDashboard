@@ -216,6 +216,15 @@ class Best(RecapTestCase):
         )
         self.assertEqual({(row["date"], row["area"]) for row in data["best"]}, {("2025-12-20", "Alp")})
 
+    def test_the_ways_of_one_piste_are_one(self):
+        area = make_covered_area()
+        upper, lower, other = make_piste(area), make_piste(area), self.piste(area)
+        Piste.objects.filter(pk__in=[upper.pk, lower.pk]).update(name="Long way down")
+        self.skied(area, [upper], 2025, 12, 1)
+        both = self.skied(area, [upper, lower, other], 2025, 12, 2)
+        self.skied(area, [lower], 2025, 12, 2, 14)
+        self.assertEqual(self.best()["pistes"], (2, "2025-12-02", both.pk))
+
     def test_a_recording_past_midnight_utc_counts_on_its_local_date(self):
         area = make_covered_area()
         lift = make_lift(area)
