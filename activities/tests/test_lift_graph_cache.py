@@ -61,6 +61,14 @@ class LiftGraphCacheTests(TestCase):
         with patch("activities.activity_parser.LIFT_GRAPH_FORMAT", 0):
             self.assertIn(second.id, lifts_in(ActivityParser().build_lift_graph(START)))
 
+    def test_a_graph_without_far_ends_is_not_reused(self):
+        # Graphs of format 4 were built before one-station lifts had a far end
+        with patch("activities.activity_parser.LIFT_GRAPH_FORMAT", 4):
+            self.parser.build_lift_graph(START)
+        second = make_lift(2, 7.001)
+
+        self.assertIn(second.id, lifts_in(ActivityParser().build_lift_graph(START)))
+
 
 class TopologyVersionTests(TestCase):
     def setUp(self):
