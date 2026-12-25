@@ -486,6 +486,123 @@ class OneStationLiftTests(LiftRankingTestCase):
         self.assertEqual(queries(), before + 1)
 
 
+class LiftsInFrontTests(LiftRankingTestCase):
+    """A walk from a neighbour's station to a chain of lifts is shorter than riding its short first lift."""
+
+    VALLEY, MIDDLE, SUMMIT = (0, 0), (0, 500), (0, 1500)
+    CARPET = (82, 57.5)  # 100 m from the valley, 450 m from the middle
+
+    def build(self, keep_far_end=False):
+        village = self.lift("Village Chair", self.VALLEY, self.MIDDLE)
+        if keep_far_end:
+            village.station_nodes.remove(self.stations.pop(self.VALLEY))
+            Station.objects.filter(name=f"bottom {self.VALLEY}").delete()
+        self.lift("Summit Chair", self.MIDDLE, self.SUMMIT)
+        self.lift("carpet", self.CARPET, (182, 57.5), kind="magic_carpet")
+        cache.clear()
+        return village
+
+    def found(self, start, without=frozenset()):
+        rides = ActivityParser().get_aerialways(point(start), point(self.SUMMIT), without=without)
+        return [(lift.name, uphill) for lift, uphill in rides]
+
+    BOTH = [("Village Chair", True), ("Summit Chair", True)]
+
+    def test_the_short_first_chair_counts(self):
+        self.build()
+
+        self.assertEqual(self.found(self.VALLEY), self.BOTH)
+
+    def test_from_the_carpets_station_only_the_second_chair_counts(self):
+        self.build()
+
+        self.assertEqual(self.found(self.CARPET), [("Summit Chair", True)])
+
+    def test_a_left_out_lift_does_not_come_back_in_front(self):
+        village = self.build()
+
+        self.assertEqual(self.found(self.VALLEY, without=frozenset([village.pk])), [("Summit Chair", True)])
+
+    def test_the_first_chair_may_have_one_station(self):
+        self.build(keep_far_end=True)
+
+        self.assertEqual(self.found(self.VALLEY), self.BOTH)
+
+    def test_the_second_search_takes_no_query(self):
+        self.build()
+        parser = ActivityParser()
+        ride = point(self.VALLEY), point(self.SUMMIT)
+        parser.get_aerialways(*ride)  # builds the graph, which the parser keeps with the stations
+
+        with self.assertNumQueries(1):  # the search for a direct lift
+            self.assertEqual(len(parser.get_aerialways(*ride)), 2)
+
+
+class SecondResultTests(LiftRankingTestCase):
+    """When the result that counts the way to the start is not taken, on graphs with made-up distances."""
+
+    START_, END = (0, 0), (0, 3000)
+    AWAY = (0, 200)  # also a station near the start
+
+    def found(self, *edges, left_out=None):
+        """The lifts from ``START_`` to ``END`` over ``edges`` of (from, to, metres, lift name or None for a walk)."""
+        places = {"near": self.START_, "away": self.AWAY, "end": self.END}
+        stations, lifts, graph = {}, {}, {}
+        for a, b, metres, name in edges:
+            for key in (a, b):
+                xy = places.get(key) or (1000, 500 * (len(stations) + 1))
+                if key not in stations:
+                    stations[key] = self.station(xy, key)
+            lift = name and lifts.setdefault(name, Aerialway(id=len(lifts) + 1, name=name))
+            graph.setdefault(stations[a], []).append((metres, stations[b], lift))
+        parser = ActivityParser()
+        with patch.object(parser, "build_lift_graph", return_value=graph):
+            without = frozenset([lifts[left_out].pk]) if left_out else frozenset()
+            rides = parser.get_aerialways(point(self.START_), point(self.END), without=without)
+            return [lift.name for lift, _ in rides]
+
+    def test_lifts_in_front_are_taken(self):
+        found = self.found(("away", "end", 1000, "A"), ("near", "away", 150, "B"))
+
+        self.assertEqual(found, ["B", "A"])
+
+    def test_the_second_search_leaves_out_the_same_lifts(self):
+        edges = ("away", "end", 1000, "A"), ("near", "away", 150, "B"), ("near", "end", 500, "gone")
+
+        self.assertEqual(self.found(*edges, left_out="gone"), ["B", "A"])
+
+    def test_the_cheapest_start_goes_first_in_any_order(self):
+        first, second = self.station(self.START_, "bottom"), self.station(self.AWAY, "bottom")
+
+        path = ActivityParser().dijkstra(
+            [first, second], [first], {second: [(100, first, None)]}, start_costs={first: 500}
+        )
+
+        self.assertEqual(path, [second, first])
+
+    def test_another_chain_is_not_taken(self):
+        found = self.found(("away", "end", 1000, "A"), ("near", "m", 500, "B"), ("m", "end", 600, "C"))
+
+        self.assertEqual(found, ["A"])
+
+    def test_a_lift_added_at_the_end_is_not_taken(self):
+        found = self.found(("away", "end", 1000, "A"), ("near", "m", 500, "A"), ("m", "end", 600, "C"))
+
+        self.assertEqual(found, ["A"])
+
+    def test_a_lift_added_in_the_middle_is_not_taken(self):
+        found = self.found(
+            ("away", "m", 500, "A"),
+            ("m", "n", 100, None),
+            ("n", "end", 500, "C"),
+            ("near", "o", 500, "A"),
+            ("o", "p", 300, "B"),
+            ("p", "end", 400, "C"),
+        )
+
+        self.assertEqual(found, ["A", "C"])
+
+
 class GraphOrderTests(LiftRankingTestCase):
     MID = (0, 600)
 

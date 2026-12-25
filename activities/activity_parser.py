@@ -1189,14 +1189,21 @@ class ActivityParser:
         end_nodes: List[Station],
         graph: Dict[Station, List[Tuple[float, Station, Optional[Aerialway]]]],
         without: FrozenSet[int] = frozenset(),
+        start_costs: Optional[Dict[Station, float]] = None,
     ) -> List[Station]:
-        """Finds the shortest path between any start node and any end node, not over the lifts ``without``."""
+        """
+        Finds the shortest path between any start node and any end node, not over the lifts ``without``.
+
+        A start node in ``start_costs`` begins with that cost, in metres, instead of 0.
+        """
         logger.info("Running Dijkstra's algorithm")
         self.profiler.start_operation("dijkstra")
 
         # Equal costs are taken in the order pushed: the counter keeps stations and paths from being compared
         pushed = itertools.count()
-        queue = [(0, next(pushed), start_node, []) for start_node in start_nodes]
+        costs = start_costs or {}
+        queue = [(costs.get(start_node, 0), next(pushed), start_node, []) for start_node in start_nodes]
+        heapq.heapify(queue)
         visited = set()
         path = None
 
@@ -1276,13 +1283,19 @@ class ActivityParser:
             graph = self.build_lift_graph(start)
             logger.debug("graph built from start point")
 
-        def path_in(graph: Dict[Station, List]) -> List[Station]:
+        def path_in(graph: Dict[Station, List], way_to_start: bool = False) -> List[Station]:
             # The far ends of one-station lifts count as stations too, after the stored ones
             start_ends, end_ends = (
                 stations + [s for s in self._far_ends_near(graph, point) if -s.pk not in without]
                 for stations, point in ((start_stations, start), (end_stations, end))
             )
-            return self.dijkstra(start_ends, end_ends, graph, without) if start_ends and end_ends else []
+            if not (start_ends and end_ends):
+                return []
+            costs = None
+            if way_to_start:
+                # The graph's stations have their nodes loaded, the ones in start_stations don't
+                costs = {s: _metres_between(s.node.geom, start) for s in graph if s in start_ends}
+            return self.dijkstra(start_ends, end_ends, graph, without, costs)
 
         # Get the shortest station path from multiple start and end stations
         station_path = path_in(graph)
@@ -1309,37 +1322,48 @@ class ActivityParser:
             except Exception as e:
                 logger.debug(f"Could not get OSM URL for station {station}: {e}")
 
-        # Extract aerialways from station path, as [lift, first station, last station].
-        # Riding on through a mid-station is one ride, and its ends decide the direction
-        stretches = []
+        def rides_along(station_path: List[Station]) -> List[Tuple[Aerialway, bool]]:
+            # Extract aerialways from station path, as [lift, first station, last station].
+            # Riding on through a mid-station is one ride, and its ends decide the direction
+            stretches = []
 
-        for i in range(len(station_path) - 1):
-            station_a, station_b = station_path[i], station_path[i + 1]
+            for i in range(len(station_path) - 1):
+                station_a, station_b = station_path[i], station_path[i + 1]
 
-            logger.debug(f"Connection: {station_a} -> {station_b}")
-            logger.debug(graph[station_a])
+                logger.debug(f"Connection: {station_a} -> {station_b}")
+                logger.debug(graph[station_a])
 
-            lifts = {
-                lift.id: lift
-                for _, neighbor, lift in graph[station_a]
-                if neighbor == station_b and lift and lift.id not in without
-            }
-            candidates = [(lift, station_a, station_b) for lift in lifts.values()]
-            connection = None
-            if candidates:
-                # The rest of the ride was on other lifts and says nothing about this leg
-                leg = _leg_samples(ride, station_a, station_b) if ride and len(candidates) > 1 else ride
-                connection = _pick_lift(candidates, station_a.node.geom, station_b.node.geom, leg)[0]
+                lifts = {
+                    lift.id: lift
+                    for _, neighbor, lift in graph[station_a]
+                    if neighbor == station_b and lift and lift.id not in without
+                }
+                candidates = [(lift, station_a, station_b) for lift in lifts.values()]
+                connection = None
+                if candidates:
+                    # The rest of the ride was on other lifts and says nothing about this leg
+                    leg = _leg_samples(ride, station_a, station_b) if ride and len(candidates) > 1 else ride
+                    connection = _pick_lift(candidates, station_a.node.geom, station_b.node.geom, leg)[0]
 
-            logger.debug(connection if connection else "No connection found")
+                logger.debug(connection if connection else "No connection found")
 
-            if connection:
-                if stretches and stretches[-1][0] == connection:
-                    stretches[-1][2] = station_b
-                else:
-                    stretches.append([connection, station_a, station_b])
+                if connection:
+                    if stretches and stretches[-1][0] == connection:
+                        stretches[-1][2] = station_b
+                    else:
+                        stretches.append([connection, station_a, station_b])
 
-        aerialway_path = [(lift, _leg_uphill(first, last)) for lift, first, last in stretches]
+            return [(lift, _leg_uphill(first, last)) for lift, first, last in stretches]
+
+        aerialway_path = rides_along(station_path)
+
+        # Every start station costs nothing above, so a walk from a neighbour's station can take the place of a short
+        # first lift. Count the way to the start too, and take that result only if it adds lifts in front
+        if aerialway_path:
+            longer = rides_along(path_in(graph, way_to_start=True))
+            if len(longer) > len(aerialway_path) and longer[-len(aerialway_path) :] == aerialway_path:
+                aerialway_path = longer
+
         # Not for a path without a lift: its ends are beside one station, or it is a walk
         if not station_path and start_stations and end_stations and not without:
             lift = self._find_aerialway_fallback(start, end, start_stations, end_stations)
