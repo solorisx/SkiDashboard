@@ -857,6 +857,66 @@ class StalePositionTests(RecordingGapTestCase):
                 self.assertEqual(streams["latlng"].data, before)
 
 
+class StaleDistanceTests(RecordingGapTestCase):
+    """The jump from a stale position is not distance skied on the run."""
+
+    UP = ((0, 0, 1500), (0, 800, 2000))
+    DOWN = ((2000, 2000, 2400), (2000, 1000, 2000))  # 1 km, from the top of another lift
+
+    def day(self):
+        """Up, a gap, two samples at the old place with the new altitude, then down from where the skier is."""
+        track = interrupted(self.UP, self.DOWN, gap_seconds=900)
+        first = next(i for i, point in enumerate(track.points) if point.altitude == 2400)
+        lon, lat = lonlat(0, 800)
+        track.points[first:first] = [
+            TrackPoint(track.points[first].time - timedelta(seconds=back), lat, lon, 2400) for back in (4, 2)
+        ]
+        return track
+
+    def test_a_run_from_a_stale_position_has_the_distance_of_the_way_down(self):
+        activity = process_track(self.user, self.day())
+
+        run_ = activity.laps.get()
+        self.assertAlmostEqual(run_.total_distance, 1000, delta=20)
+        seconds = run_.total_elapsed_time.total_seconds()
+        self.assertAlmostEqual(run_.avg_speed, run_.total_distance / seconds, delta=0.1)
+        activity.refresh_from_db()
+        self.assertAlmostEqual(activity.total_distance, run_.total_distance)
+
+    def test_a_recorded_distance_with_the_jump_gives_the_same(self):
+        streams = track_to_streams(self.day())  # its distance is added up from the positions
+
+        fixed = _without_stale_positions(streams, 300)["distance"].data
+
+        real = next(i for i, altitude in enumerate(streams["altitude"].data) if altitude == 2400) + 2
+        self.assertEqual(fixed[real - 2 : real], [streams["distance"].data[real]] * 2)
+        self.assertEqual(fixed[real:], streams["distance"].data[real:])
+
+    def stale_twice(self, distance):
+        corners = [(0, 0), (0, 0), (0, 1000), (0, 1100), (0, 1100), (0, 2000)]
+        return {
+            "time": SimpleNamespace(data=[0, 600, 602, 604, 1600, 1602]),
+            "latlng": SimpleNamespace(data=[lonlat(x, y)[::-1] for x, y in corners]),
+            "altitude": SimpleNamespace(data=[1500, 2000, 2000, 2000, 2500, 2500]),
+            "distance": SimpleNamespace(data=distance),
+        }
+
+    def test_two_stale_places_are_both_corrected(self):
+        streams = self.stale_twice([0, 0, 1000, 1100, 1100, 2000])
+
+        fixed = _without_stale_positions(streams, 300)["distance"].data
+
+        self.assertEqual(fixed, [0, 1000, 1000, 1100, 2000, 2000])
+        self.assertEqual(streams["distance"].data, [0, 0, 1000, 1100, 1100, 2000])
+
+    def test_a_small_step_of_the_recorded_distance_is_left_alone(self):
+        streams = self.stale_twice([0, 0, 86, 186, 186, 272])
+
+        fixed = _without_stale_positions(streams, 300)
+
+        self.assertIs(fixed["distance"], streams["distance"])
+
+
 class VerticalLapTests(SimpleTestCase):
     def test_altitude_may_be_a_numpy_array(self):
         altitude = np.linspace(2000, 1500, 100)

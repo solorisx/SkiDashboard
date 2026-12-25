@@ -319,7 +319,8 @@ def _without_stale_positions(activity_streams: Dict[str, Any], gap_seconds: int)
     """
     The streams with each stale position after a recording gap replaced by the first real one.
 
-    A new dict with new positions if any were stale; the streams passed in are not changed.
+    A new dict with new positions if any were stale; the streams passed in are not changed. A recorded distance that
+    counted the jump to the real position gets it in the gap: the samples at the old place are moved up by it.
     """
     altitude = altitude_data(activity_streams)
     if altitude is None:
@@ -329,7 +330,8 @@ def _without_stale_positions(activity_streams: Dict[str, Any], gap_seconds: int)
     def metres(a: int, b: int) -> float:
         return _SPHERE.inv(latlng[a][1], latlng[a][0], latlng[b][1], latlng[b][0])[2]
 
-    fixed = None
+    distance_stream = activity_streams.get("distance")
+    fixed, distance = None, None
     for before in range(len(times) - 1):
         after = before + 1
         if times[after] - times[before] <= gap_seconds:
@@ -343,7 +345,18 @@ def _without_stale_positions(activity_streams: Dict[str, Any], gap_seconds: int)
         if after < real < len(latlng) and metres(real - 1, real) >= STALE_STEP_METERS:
             fixed = fixed or list(latlng)
             fixed[after:real] = [latlng[real]] * (real - after)
-    return {**activity_streams, "latlng": SimpleNamespace(data=fixed)} if fixed else activity_streams
+            if distance_stream:
+                recorded = distance or distance_stream.data
+                jump = recorded[real] - recorded[real - 1]
+                if jump >= STALE_STEP_METERS:
+                    distance = list(recorded)
+                    distance[after:real] = [value + jump for value in recorded[after:real]]
+    if not fixed:
+        return activity_streams
+    streams = {**activity_streams, "latlng": SimpleNamespace(data=fixed)}
+    if distance:
+        streams["distance"] = SimpleNamespace(data=distance)
+    return streams
 
 
 def _recorded_parts(activity_streams: Dict[str, Any], start: int, end: int, gap_seconds: int) -> List[Tuple[int, int]]:
