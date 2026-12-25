@@ -13,11 +13,12 @@ from djmoney.money import Money
 
 from activities import area_moves
 from activities.activity_parser import ActivityParser
-from activities.badges import assign_badges, refresh_badges
+from activities.badges import assign_badges, reassign_all_badges, refresh_badges
 from activities.models import Activity, ActivityBadge, LiftRide, RideCorrection, Trip
 from activities.tests.regression.resort import lonlat
 from activities.trips import cluster_activities_into_trips
 from api.tests.support import make_activity, make_lap
+from api.tests.test_areas import make_covered_area, make_lift as make_covered_lift, ride
 from cost.models import SeasonPass, TicketPrice
 from osm import topology
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
@@ -70,6 +71,12 @@ class MovesMixin:
     def season_pass(self, **fields):
         dates = {"valid_from": date(2025, 11, 1), "valid_until": date(2026, 5, 1)}
         return SeasonPass.objects.create(user=self.user, price=100, **{**dates, **fields})
+
+    def area_badges(self, area):
+        """{"LIFTS:25": the day that holds it} of the area."""
+        prefix = f"AREA:{area.osm_id}:"
+        rows = ActivityBadge.objects.filter(badge__natural_key__startswith=prefix)
+        return {key.removeprefix(prefix): day for key, day in rows.values_list("badge__natural_key", "activity_id")}
 
 
 class AreaMoveTests(MovesMixin, TestCase):
@@ -147,8 +154,7 @@ class AreaMoveTests(MovesMixin, TestCase):
             assign_badges(activity)
         self.assertIn("FIRST_SKI_AREA", self.badges(there))
         self.assertNotIn("FIRST_SKI_AREA", self.badges(first))
-        self.assertNotIn("COMPLETENESS_25", self.badges(first))
-        self.assertNotIn("DAILY_COMPLETENESS_25", self.badges(second))
+        self.assertEqual(self.area_badges(self.new), {})
         self.refresh_badges_task.side_effect = refresh_badges
 
         self.move()
@@ -156,14 +162,7 @@ class AreaMoveTests(MovesMixin, TestCase):
         firsts = [a for a in (kept, first, second, there) if "FIRST_SKI_AREA" in self.badges(a)]
         self.assertEqual(firsts, [kept, first])
         # 3 and 6 of the polygon's 12 lifts
-        self.assertIn("COMPLETENESS_25", self.badges(first))
-        self.assertIn("COMPLETENESS_50", self.badges(second))
-        self.assertIn("DAILY_COMPLETENESS_25", self.badges(second))
-        self.assertNotIn("COMPLETENESS_25", self.badges(there))
-        # The third day in a row in the polygon
-        for activity, length in ((second, 2), (there, 3)):
-            area_streaks = [key for key in self.badges(activity) if key.startswith("STREAK_SKI_AREA_")]
-            self.assertEqual(area_streaks, [f"STREAK_SKI_AREA_{length}D"])
+        self.assertEqual(self.area_badges(self.new), {"LIFTS:25": first.pk, "LIFTS:50": second.pk})
 
     def test_a_day_that_stays_becomes_the_first_of_the_old_area(self):
         self.season_pass(skiarea=self.old, valid_from=day(5).date())
@@ -367,6 +366,58 @@ class GoneOutlineDayTests(MovesMixin, TestCase):
 
         activity.refresh_from_db()
         self.assertEqual((activity.ski_area_id, activity.cost), (self.new.pk, Money(60, "CHF")))
+
+    def judge(self, activity, area):
+        refresh_badges(self.user.pk, [[activity.start_time.isoformat(), "UTC", [area.pk]]])
+
+    def test_the_badges_of_both_outlines_are_right_after_the_move(self):
+        first = self.skied(0, lifts=(0, 1, 2), area=self.gone)
+        second = self.skied(1, lifts=(3, 4, 5), area=self.gone)
+        self.judge(second, self.gone)
+        former = self.area_badges(self.gone)
+        self.assertEqual(former, {"LIFTS:25": second.pk})  # 5 of 20
+        self.assertEqual(self.area_badges(self.new), {})
+        self.refresh_badges_task.side_effect = refresh_badges
+
+        self.move()
+
+        self.assertEqual(self.area_of(first), self.new.pk)
+        self.assertEqual(self.area_badges(self.new), {"LIFTS:25": first.pk, "LIFTS:50": second.pk})  # 3 and 6 of 12
+        self.assertEqual(self.area_badges(self.gone), former)
+
+    def network(self, name, member):
+        """A network of ``member`` and two other areas, each with a lift and a day that rode it."""
+        network = SkiAreaNetwork.objects.create(name=name)
+        SkiAreaNetworkMember.objects.create(ski_area_network=network, member=member)
+        for number in range(2):
+            area = make_covered_area(f"{name} {number}")
+            lift = make_covered_lift(area)
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=area)
+            ride(self.user, area, [lift], day(10 + number))
+        topology.bump()
+        return network
+
+    def network_days(self, network):
+        rows = ActivityBadge.objects.filter(badge__natural_key__startswith=f"NETWORK:{network.pk}:")
+        return dict(rows.values_list("badge__natural_key", "activity_id"))
+
+    def test_the_network_badges_are_right_after_the_move(self):
+        former, successor = self.network("Former", self.gone), self.network("Successor", self.new)
+        # A day without a ride: only its area says where it was
+        visit = self.skied(0, lifts=(), area=self.gone)
+        self.judge(visit, self.gone)
+        held = self.network_days(former)
+        self.assertIn(f"NETWORK:{former.pk}:VISITED", held)
+        self.assertEqual(self.network_days(successor), {})
+        self.refresh_badges_task.side_effect = refresh_badges
+
+        self.move()
+
+        self.assertEqual(self.area_of(visit), self.new.pk)
+        self.assertIn(f"NETWORK:{successor.pk}:VISITED", self.network_days(successor))
+        self.assertEqual(self.network_days(former), held)
+        reassign_all_badges(self.user)
+        self.assertEqual(self.network_days(former), held)
 
     def test_days_stay_with_fewer_than_half_of_the_lifts(self):
         SkiArea.objects.filter(pk=self.new.pk).delete()

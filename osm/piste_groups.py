@@ -236,16 +236,26 @@ def _walk(ids, cutoff):
     return {way: piste for way, piste in pistes.items() if way in reached}
 
 
-def _group(cutoff):
-    """{way: piste} of all living ways, by the same rules and SQL conditions as the walk."""
+def _group(cutoff, only=None):
+    """{way: piste} of all living ways, by the same rules and SQL conditions as the walk.
+
+    With ``only``, as if the map held just these ways: how they were grouped before others came.
+    """
     params = _params(cutoff)
-    ways = _rows(_ALL_SQL, params)
+    # A query named like the table stands in for it in all that follows
+    stand_in = "WITH osm_piste AS (SELECT * FROM osm_piste WHERE id = ANY(%(only)s)) " if only is not None else ""
+    params["only"] = list(only or ())
+
+    def rows(sql):
+        return _rows(stand_in + sql, params)
+
+    ways = rows(_ALL_SQL)
     unlabelled = {way for way, bare, _ in ways if bare}
     numbers = {way: number for way, _, number in ways}
     label_links = [(way, way) for way, bare, _ in ways if not bare]
-    label_links += _rows(_LABEL_PAIRS_SQL, params)
+    label_links += rows(_LABEL_PAIRS_SQL)
     touching, same_number = [], []
-    for a, b, by_number in _rows(_TOUCH_PAIRS_SQL, params):
+    for a, b, by_number in rows(_TOUCH_PAIRS_SQL):
         if a in unlabelled or b in unlabelled:  # of one grade: only two names are compared across grades
             touching.append((a, b) if a in unlabelled else (b, a))
         elif by_number:
@@ -338,6 +348,11 @@ def lookup(piste_ids, cutoff):
     pistes = area_map.join_parts([*found.items(), *((way, way) for way in gone), *links])
     wanted = {pistes[way] for way in ids if way in pistes}
     return found, {way: piste for way, piste in pistes.items() if piste in wanted}
+
+
+def as_if_only(piste_ids, cutoff):
+    """{way: piste} of the given living ways as ``_group`` would have them if the map held no others."""
+    return _group(cutoff, only=piste_ids) if piste_ids else {}
 
 
 def whole_pistes(piste_ids, cutoff=None):

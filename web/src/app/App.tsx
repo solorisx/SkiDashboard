@@ -12,6 +12,7 @@ import { Nav } from "./Nav";
 import { NewVersion } from "./NewVersion";
 import { followedTheme, useTheme } from "./theme";
 import { action, Heading, link, Loading, message } from "./ui";
+import { remember } from "./up";
 import { navigation, rememberTheme } from "./worker";
 
 const hide = () => void (document.documentElement.style.visibility = "hidden");
@@ -47,7 +48,10 @@ export function App() {
   }, [theme, client]);
   const season = me.data?.current_season;
   useEffect(() => void (season && import("../offline/ahead").then((ahead) => ahead.start(season)).catch(() => {})), [season]);
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
+  // For the link one level up: what the history holds. Each entry, also one with the same path
+  useLayoutEffect(() => remember(location.pathname), [location]);
 
   // Somebody else has signed in, and the screens still have what they loaded before: gone before the next paint
   const id = me.data?.id;

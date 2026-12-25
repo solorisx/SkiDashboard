@@ -48,6 +48,22 @@ export const ticketDaysQuery = (season: string) =>
     refetchOnWindowFocus: "always",
   });
 
+export type SeasonCost = components["schemas"]["CostOut"];
+
+/** What a season cost. Under "passes": every write of a pass or a price reads it again. */
+export const costQuery = (season: string) =>
+  queryOptions({
+    queryKey: ["passes", "cost", season],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.GET("/api/v1/recap/cost", { params: { query: { season } }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    // A day deleted or corrected changes it too, and doesn't read "passes" again
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+  });
+
 export type PriceChange = { areaId: number; season: string; price: components["schemas"]["MoneyIn"] | null };
 
 /** The user's own day ticket of an area for a season; without a `price` it is removed. */

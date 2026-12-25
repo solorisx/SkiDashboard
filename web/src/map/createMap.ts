@@ -22,8 +22,9 @@ function tileUrls({ url, subdomains, apikey }: MapConfig): string[] {
   return filled.includes("{s}") ? [...(subdomains || "abc")].map((s) => filled.replaceAll("{s}", s)) : [filled];
 }
 
-/** The room around what the map fits: the credits and the zoom buttons cover no line, nor does a sheet over the foot. */
-const FIT = { padding: { top: 28, bottom: 56, left: 28, right: 68 }, maxZoom: 15 };
+/** The room around what the map fits: the credits, the zoom buttons and the link one level up cover no line, nor does a
+ * sheet over the foot. */
+const FIT = { padding: { top: 60, bottom: 56, left: 28, right: 68 }, maxZoom: 15 };
 
 export type MapOptions = {
   config: MapConfig;

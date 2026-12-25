@@ -6,7 +6,9 @@ import { matchRoutes, type RouteObject, useParams } from "react-router";
 import { reloadOnceAnswered } from "../api/client";
 import { dayQuery } from "../api/days";
 import { meQuery } from "../api/me";
+import { t } from "../messages";
 import { Failed, Heading, Loading, Page } from "./ui";
+import type { Parent } from "./up";
 
 // A new screen that isn't part of the first load: its import here, and in routes.tsx an `OnDemand` naming it as the
 // route's element itself (or an element with its name as `part`, as `FixRoute`), or a start on its address doesn't load it
@@ -38,10 +40,13 @@ const partQuery = <N extends Name>(part: N) =>
     retry: false,
   });
 
-/** Without a `title` there is no heading until the screen draws its own. */
-type Props<N extends Name> = { part: N; title?: string; show: (loaded: Loaded<N>) => ReactNode };
+/**
+ * Without a `title` there is no heading until the screen draws its own. `up`: for a screen that draws its link one level
+ * up itself, the same while it isn't there.
+ */
+type Props<N extends Name> = { part: N; title?: string; up?: Parent | undefined; show: (loaded: Loaded<N>) => ReactNode };
 
-function Part<N extends Name>({ part, title, show }: Props<N>) {
+function Part<N extends Name>({ part, title, up, show }: Props<N>) {
   const loaded = useQuery(partQuery(part));
   if (loaded.data) return show(loaded.data);
   // Another import first; if the browser keeps its failure, a reload
@@ -50,9 +55,9 @@ function Part<N extends Name>({ part, title, show }: Props<N>) {
   };
   const failed = loaded.isError && <Failed page={!title} error={loaded.error} retry={() => void retry()} />;
   // As the screen itself shows it while it loads
-  if (!title) return failed ? <Page>{failed}</Page> : <Loading />;
+  if (!title) return failed || up ? <Page up={up}>{failed || <Loading />}</Page> : <Loading />;
   return (
-    <Page>
+    <Page up={up}>
       <Heading title={title} className="text-2xl font-bold">
         {title}
       </Heading>
@@ -76,7 +81,7 @@ export function DayRoute({ part }: { part: "day" }) {
   useEffect(() => {
     if (/^\d{1,15}$/.test(id)) void client.prefetchQuery(dayQuery(Number(id)));
   }, [client, id]);
-  return <OnDemand part={part} show={showDay} />;
+  return <OnDemand part={part} up={{ to: "/", label: t("days.title") }} show={showDay} />;
 }
 
 // A wait first: a browser can be idle between the answer to `/me` and the screen's own requests

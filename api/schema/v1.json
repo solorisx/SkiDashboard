@@ -207,11 +207,79 @@
         "title": "AreaOut",
         "type": "object"
       },
+      "BadgeArea": {
+        "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "has_page": {
+            "title": "Has Page",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "country",
+          "has_page"
+        ],
+        "title": "BadgeArea",
+        "type": "object"
+      },
       "BadgeOut": {
         "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "enum": [
+                  "visit",
+                  "lifts",
+                  "pistes",
+                  "blue",
+                  "red",
+                  "black",
+                  "network_visited",
+                  "network_half",
+                  "region",
+                  "country"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
           },
           "name": {
             "title": "Name",
@@ -235,6 +303,77 @@
           "description"
         ],
         "title": "BadgeOut",
+        "type": "object"
+      },
+      "BadgesOut": {
+        "properties": {
+          "earned": {
+            "items": {
+              "$ref": "#/components/schemas/EarnedBadge"
+            },
+            "title": "Earned",
+            "type": "array"
+          },
+          "next": {
+            "items": {
+              "$ref": "#/components/schemas/NextBadge"
+            },
+            "title": "Next",
+            "type": "array"
+          }
+        },
+        "required": [
+          "earned",
+          "next"
+        ],
+        "title": "BadgesOut",
+        "type": "object"
+      },
+      "BestDay": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "day_id": {
+            "title": "Day Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "lift_rides",
+              "pistes",
+              "new",
+              "descent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "value",
+          "date",
+          "day_id",
+          "area"
+        ],
+        "title": "BestDay",
         "type": "object"
       },
       "CancelOut": {
@@ -343,6 +482,99 @@
           "total"
         ],
         "title": "Completeness",
+        "type": "object"
+      },
+      "CostOut": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "days_without_area": {
+            "title": "Days Without Area",
+            "type": "integer"
+          },
+          "from_lowest": {
+            "title": "From Lowest",
+            "type": "boolean"
+          },
+          "pass_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pass Ids",
+            "type": "array"
+          },
+          "passes": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyOut"
+            },
+            "title": "Passes",
+            "type": "array"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing",
+                  "currencies",
+                  "two_seasons"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "ticket_days": {
+            "title": "Ticket Days",
+            "type": "integer"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyOut"
+            },
+            "title": "Tickets",
+            "type": "array"
+          },
+          "unpriced_days": {
+            "title": "Unpriced Days",
+            "type": "integer"
+          },
+          "unused_pass_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unused Pass Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "per_day",
+          "reason",
+          "from_lowest",
+          "passes",
+          "tickets",
+          "pass_ids",
+          "unused_pass_ids",
+          "days",
+          "ticket_days",
+          "unpriced_days",
+          "days_without_area"
+        ],
+        "title": "CostOut",
         "type": "object"
       },
       "DayArea": {
@@ -816,6 +1048,119 @@
           "revoked"
         ],
         "title": "Disconnected",
+        "type": "object"
+      },
+      "EarnedBadge": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BadgeArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "day_id": {
+            "title": "Day Id",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "family": {
+            "enum": [
+              "visit",
+              "lifts",
+              "pistes",
+              "blue",
+              "red",
+              "black",
+              "network_visited",
+              "network_half",
+              "region",
+              "country"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_since": {
+            "title": "New Since",
+            "type": "integer"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rarity": {
+            "enum": [
+              "bronze",
+              "silver",
+              "gold",
+              "platinum",
+              "legendary"
+            ],
+            "title": "Rarity",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "enum": [
+                  25,
+                  50,
+                  75,
+                  100
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "family",
+          "step",
+          "rarity",
+          "name",
+          "description",
+          "day_id",
+          "date",
+          "area",
+          "network",
+          "new_since"
+        ],
+        "title": "EarnedBadge",
         "type": "object"
       },
       "EditRideIn": {
@@ -1788,6 +2133,58 @@
         "title": "NamedArea",
         "type": "object"
       },
+      "NamedNetwork": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NamedNetwork",
+        "type": "object"
+      },
+      "NamedPlace": {
+        "description": "A country or a region of one, from ``Region``.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_de": {
+            "title": "Name De",
+            "type": "string"
+          },
+          "name_en": {
+            "title": "Name En",
+            "type": "string"
+          },
+          "name_fr": {
+            "title": "Name Fr",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "name_en",
+          "name_de",
+          "name_fr"
+        ],
+        "title": "NamedPlace",
+        "type": "object"
+      },
       "NearbyLiftOut": {
         "properties": {
           "counts": {
@@ -1971,6 +2368,113 @@
           "passes"
         ],
         "title": "NextArea",
+        "type": "object"
+      },
+      "NextBadge": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BadgeArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "family": {
+            "enum": [
+              "visit",
+              "lifts",
+              "pistes",
+              "blue",
+              "red",
+              "black",
+              "network_visited",
+              "network_half",
+              "region",
+              "country"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needed": {
+            "title": "Needed",
+            "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rarity": {
+            "enum": [
+              "bronze",
+              "silver",
+              "gold",
+              "platinum",
+              "legendary"
+            ],
+            "title": "Rarity",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "enum": [
+                  25,
+                  50,
+                  75,
+                  100
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "to_go": {
+            "title": "To Go",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "family",
+          "step",
+          "rarity",
+          "name",
+          "area",
+          "network",
+          "done",
+          "needed",
+          "to_go"
+        ],
+        "title": "NextBadge",
         "type": "object"
       },
       "NextOut": {
@@ -2572,8 +3076,15 @@
             "type": "integer"
           },
           "first_time": {
-            "title": "First Time",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Time"
           },
           "id": {
             "title": "Id",
@@ -2584,7 +3095,14 @@
             "type": "string"
           },
           "new": {
-            "$ref": "#/components/schemas/NewCounts"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "page": {
             "title": "Page",
@@ -2602,6 +3120,61 @@
         "title": "RecapArea",
         "type": "object"
       },
+      "RecapDate": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "day_id": {
+            "title": "Day Id",
+            "type": "integer"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "day_id",
+          "area",
+          "new"
+        ],
+        "title": "RecapDate",
+        "type": "object"
+      },
+      "RecapMonth": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "month": {
+            "format": "date",
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "days"
+        ],
+        "title": "RecapMonth",
+        "type": "object"
+      },
       "RecapOut": {
         "properties": {
           "areas": {
@@ -2610,6 +3183,28 @@
             },
             "title": "Areas",
             "type": "array"
+          },
+          "best": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BestDay"
+            },
+            "title": "Best",
+            "type": "array"
+          },
+          "dates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RecapDate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dates"
           },
           "days": {
             "title": "Days",
@@ -2656,11 +3251,39 @@
             "type": "integer"
           },
           "new": {
-            "$ref": "#/components/schemas/NewCounts"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "season": {
-            "title": "Season",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "seasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RecapSeason"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seasons"
           }
         },
         "required": [
@@ -2676,6 +3299,32 @@
           "distance"
         ],
         "title": "RecapOut",
+        "type": "object"
+      },
+      "RecapSeason": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/RecapMonth"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          }
+        },
+        "required": [
+          "season",
+          "days",
+          "months"
+        ],
+        "title": "RecapSeason",
         "type": "object"
       },
       "RestoreOut": {
@@ -4903,6 +5552,101 @@
           }
         ],
         "summary": "Area Ridden"
+      }
+    },
+    "/api/v1/badges": {
+      "get": {
+        "description": "All time, so not for a limited plan.\n\n``earned``: the highest step per family and area, network, country or region, newest day first. ``next``: per family\nand area visited, per network on a pass, and per country and region with a visited area, the next badge; fewest\n``to_go`` first, then the larger share, then by name.",
+        "operationId": "badges",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadgesOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Badges"
       }
     },
     "/api/v1/client-errors": {
@@ -8321,7 +9065,7 @@
     },
     "/api/v1/recap": {
       "get": {
-        "description": "What was new in a season, its areas with the most days first, and its figures.\n\n``new``: lifts and pistes ridden for the first time ever, as on the days; ``first_time``: no earlier day there.\n404 for a malformed or missing season, 403 ``plan_limit`` for one outside the plan.",
+        "description": "A season, or without ``season`` all time: ski days, areas, the best days and the figures.\n\n``new``: lifts and pistes ridden for the first time ever, as on the days; ``first_time``: no earlier day there.\n``best``: by ski day, the most lift rides, different pistes, new lifts and pistes, and metres down. ``seasons``:\ndays per month of each season. ``dates``: a season's ski days with what was new on each. 404 for a malformed season,\n403 ``plan_limit`` for one outside the plan, and for all time in a limited plan.",
         "operationId": "get_recap",
         "parameters": [
           {
@@ -8423,6 +9167,111 @@
           }
         ],
         "summary": "Get Recap"
+      }
+    },
+    "/api/v1/recap/cost": {
+      "get": {
+        "description": "What the ski days of a season cost; there is no figure over all time.\n\n``per_day``: the passes with a day counted in the season, at their full price, and one day ticket for each date no\npass covers, divided by the ski days with an area. Only day-ticket prices the user entered count. Without a figure,\n``reason`` says why: a price is ``missing``, there are two ``currencies`` (never converted), or a pass also counts\ndays of another season (``two_seasons``). 404 for a malformed season, 403 ``plan_limit`` for one outside the plan.",
+        "operationId": "get_recap_cost",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Recap Cost"
       }
     },
     "/api/v1/season": {

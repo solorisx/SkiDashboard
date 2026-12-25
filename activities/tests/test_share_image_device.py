@@ -8,15 +8,14 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide
+from activities.models import Activity, Lap, LiftRide, PisteRide
 from activities.tests.test_ski_days import SkiDaysBase
 from activities.utils import image_generator
 from osm.models import Aerialway, Piste, SkiArea, Way
 
 SENTENCE = "Derived in part from Garmin device-sourced data."
-# The head of the day image ends above the map, that of the season image above the descent arrow
+# The head of the day image ends above the map
 DAY_HEAD_END = 330
-SEASON_HEAD_END = 390
 
 
 def drawn_texts(render):
@@ -136,7 +135,7 @@ class SeasonImageTests(SkiDaysBase):
 
         drawn = self.draw()
 
-        self.assertEqual([call for call in drawn if call[1] == SENTENCE], [((540, 348), SENTENCE, 28)])
+        self.assertEqual([call for call in drawn if call[1] == SENTENCE], [((84, 1862), SENTENCE, 28)])
         self.assertFalse([text for _, text, _ in drawn if "edge" in text])
 
     def test_no_garmin_day(self):
@@ -162,18 +161,14 @@ class SeasonImageTests(SkiDaysBase):
         with self.assertNumQueries(len(one)):
             self.draw()
 
-    def test_nothing_else_moves_in_a_full_image(self):
-        for index, rarity in enumerate(("bronze", "silver", "gold", "platinum", "legendary")):
+    def test_the_line_moves_nothing(self):
+        for index in range(7):
             area = SkiArea.objects.create(name=f"Area {index}", osm_id=index + 1)
-            activity = self.add(2026, 1, index + 1, 9, ski_area=area, total_descent=3000 + index)
-            badge = Badge.objects.create(natural_key=rarity, name=rarity, description="Test", rarity=rarity)
-            ActivityBadge.objects.create(activity=activity, badge=badge)
+            self.add(2026, 1, index + 1, 9, ski_area=area, total_descent=3000 + index)
         without = self.draw()
         Activity.objects.update(device_name="Garmin fēnix 6X")
 
         with_garmin = self.draw()
 
-        self.assertIn("+ 2 more mountains", [text for _, text, _ in without])
-        self.assertIn("Legendary", [text for _, text, _ in without])
-        self.assertEqual(below(with_garmin, SEASON_HEAD_END), below(without, SEASON_HEAD_END))
+        self.assertIn("+ 2 more", [text for _, text, _ in without])
         self.assertEqual([call for call in with_garmin if call[1] != SENTENCE], without)

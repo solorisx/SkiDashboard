@@ -85,22 +85,29 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   const days = useDayList(lineDaysQuery(kind, line?.id ?? id, limited ? "" : label), line !== undefined && (period === "" || limited || label !== ""));
 
   if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
+  // Back to the area in the same period
+  const areaPath = `/areas/${areaId}${limited ? "" : searchOf(asked)}`;
+  const up = { to: areaPath, label: map.data?.name ?? t("area.title") };
   // Nothing until the plan is known: its sentence would push the page down
-  if (map.isPending || !all.isFetched) return <Loading />;
+  if (map.isPending || !all.isFetched) {
+    return (
+      <Page up={up}>
+        <Loading />
+      </Page>
+    );
+  }
   if (!map.data) {
     return (
-      <Page>
+      <Page up={up}>
         <Failed page error={map.error} retry={() => void map.refetch()} texts={{}} />
       </Page>
     );
   }
   const area = map.data.name;
-  // Back to the area in the same period
-  const areaPath = `/areas/${areaId}${limited ? "" : searchOf(asked)}`;
   if (!line) {
     const text = t(kind === "lift" ? "line.noLift" : "line.noPiste", { area });
     return (
-      <Page>
+      <Page up={up}>
         <Heading title={text} className={message}>
           {text}
         </Heading>
@@ -145,7 +152,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
       : text;
   };
   return (
-    <Page>
+    <Page up={up}>
       {/* The Day page counts all time: without this the numbers here would seem wrong */}
       {limited && <p className="pb-3 text-sm text-text-muted">{t("area.planLimit")}</p>}
       <div className="rounded-xl border border-border bg-bg-card">
@@ -156,9 +163,6 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
               {name}
             </Heading>
             <p className="text-text-muted first-letter:uppercase">{subtitle(line, scheme)}</p>
-            <Link className={link} to={areaPath}>
-              {area}
-            </Link>
           </div>
         </div>
         <div className="flex min-h-18 items-center gap-3 border-t border-border p-4">

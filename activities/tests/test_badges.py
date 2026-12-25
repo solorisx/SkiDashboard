@@ -7,30 +7,31 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import OperationalError, connection
-from django.db.migrations.recorder import MigrationRecorder
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from activities import badges, tasks
+from activities import badges, ride_edits, tasks
 from activities.activity_parser import ActivityParser
 from activities.badges import (
     BADGE_CONFIGS,
     assign_badges,
     get_or_create_badge_by_natural_key,
-    get_streak_badge_config,
+    is_retired,
     reassign_all_badges,
 )
-from activities.models import Activity, ActivityBadge, Badge
+from activities.models import Activity, ActivityBadge, Badge, LiftRide
 from activities.tests.helpers import make_activity, make_lift_ride
-from activities.utils import completeness
+from core import export
 from core.models import UserProfile
-from osm.models import Aerialway, LiftFilterConfig, SkiArea, Way
+from osm.models import Aerialway, SkiArea, Way
 
+AREA_KEYS = tuple(f"AREA:1:LIFTS:{step}" for step in (25, 50, 75, 100))
 WHEN = datetime(2026, 2, 1, 10, tzinfo=dt_timezone.utc)
 DAY = timedelta(days=1)
+QUERIES_PER_ASSIGN = 2
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "badges"}}
 
 
@@ -45,15 +46,6 @@ class BadgeTestCase(TestCase):
             way = Way.objects.create(osm_id=100 + n)
             self.lifts.append(Aerialway.objects.create(aerialway="chair_lift", name=f"L{n}", way=way))
         self.strava_id = 0
-
-    def _map_lifts(self):
-        patcher = mock.patch.object(
-            completeness,
-            "get_available_lifts_in_ski_area",
-            return_value=Aerialway.objects.filter(pk__in=[lift.pk for lift in self.lifts]),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def _activity(self, when=WHEN, lifts=(), area=True, **fields):
         self.strava_id += 1
@@ -74,405 +66,122 @@ class BadgeTestCase(TestCase):
         )
 
 
-class CompletenessBadgeTests(BadgeTestCase):
-    def setUp(self):
-        super().setUp()
-        self._map_lifts()
-        self.a = self._activity(WHEN, self.lifts[:1])
-        self.b = self._activity(WHEN + 7 * DAY, self.lifts[1:3])
-        self.c = self._activity(WHEN + 14 * DAY, self.lifts[3:])
+def retired_rows():
+    """The stored rows of retired badges, as they are."""
+    rows = ActivityBadge.objects.exclude(badges.shown()).order_by("pk")
+    return list(rows.values_list("pk", "activity", "badge__natural_key", "achieved_on", "modified_on"))
 
-    def _assert_thresholds(self):
-        self.assertEqual(self._keys(self.a, "COMPLETENESS_"), {"COMPLETENESS_25"})
-        self.assertEqual(self._keys(self.b, "COMPLETENESS_"), {"COMPLETENESS_50", "COMPLETENESS_75"})
-        self.assertEqual(self._keys(self.c, "COMPLETENESS_"), {"COMPLETENESS_100"})
 
-    def test_threshold_goes_to_the_activity_that_crossed_it(self):
-        for activity in (self.a, self.b, self.c):
-            assign_badges(activity)
-        self._assert_thresholds()
+RETIRED = (
+    "LIFTS_5_DAY",
+    "ELEVATION_10K_DAY",
+    "LIFT_VARIETY_30",
+    "DAILY_COMPLETENESS_100",
+    "STREAK_GENERAL_3D",
+    "SEASON_BEST_LIFTS",
+    "OVERALL_BEST_DISTANCE",
+    "COMPLETENESS_100",
+    "NOBODY_KNOWS_IT",
+)
 
-        reassign_all_badges(self.user)
-        self._assert_thresholds()
 
-    def test_import_order_does_not_matter(self):
-        for activity in (self.c, self.a, self.b):
-            assign_badges(activity)
-        self._assert_thresholds()
+def hold(activity, *keys):
+    """Give the activity rows of these keys, as an earlier version of the code did."""
+    for key in keys:
+        badge, _ = Badge.objects.get_or_create(natural_key=key, defaults={"name": key, "rarity": "gold"})
+        ActivityBadge.objects.create(activity=activity, badge=badge, achieved_on=activity.start_time)
 
-    def test_one_import_settles_the_whole_area(self):
-        assign_badges(self.a)
-        self._assert_thresholds()
 
-    def test_activity_moved_out_of_the_area_loses_the_badge(self):
-        reassign_all_badges(self.user)
-        self.c.ski_area = None
-        self.c.save()
-
-        assign_badges(self.c)
-
-        self.assertEqual(self._keys(self.c, "COMPLETENESS_"), set())
-
-    def test_query_count_is_bounded(self):
-        """Neither later activities nor a long run of earlier days may add queries."""
-
-        def queries():
+class RetiredBadgeTests(BadgeTestCase):
+    def test_a_day_costs_few_queries_however_many_there_are(self):
+        def queries(activity):
             with CaptureQueriesContext(connection) as context:
-                assign_badges(self.c)
+                assign_badges(activity)
             return len(context)
 
-        def add_days(first, last):
-            for offset in range(first, last):
-                self._activity(self.c.start_time - offset * DAY, self.lifts[:1])
-                self._activity(self.c.start_time + offset * DAY, self.lifts)
+        day = self._activity(WHEN, self.lifts)
+        assign_badges(day)  # creates the badge row
+        for offset in range(1, 11):
+            self._activity(WHEN - offset * DAY, self.lifts)
+            self._activity(WHEN + offset * DAY, self.lifts)
+        assign_badges(day)
 
-        add_days(1, 11)
-        assign_badges(self.c)  # creates the badge rows
-        assign_badges(self.c)
-        with_n_days = queries()
-        add_days(11, 31)
-        assign_badges(self.c)  # the longer streak and the moved thresholds are new badges
-        with_3n_days = queries()
+        # 29 with the volume and completeness badges
+        self.assertEqual(queries(day), QUERIES_PER_ASSIGN)
 
-        self.assertLessEqual(with_n_days, 60)
-        self.assertLessEqual(with_3n_days, 60)
-
-
-class FailedLookupTests(BadgeTestCase):
-    def _assert_badges_survive(self, lifts_to_map):
-        with mock.patch.object(completeness, "get_available_lifts_in_ski_area", return_value=lifts_to_map):
-            activity = self._activity(WHEN, self.lifts)
-            assign_badges(activity)
-        before = self._keys(activity)
-        self.assertIn("COMPLETENESS_100", before)
-        self.assertIn("DAILY_COMPLETENESS_100", before)
-
-        # The test area's lifts aren't mapped, so the real lookup reaches the lift type filter
-        with mock.patch.object(LiftFilterConfig, "filter_lifts_queryset", side_effect=OperationalError("timeout")):
-            assign_badges(activity)
-            reassign_all_badges(self.user)
-
-        self.assertEqual(self._keys(activity), before)
-
-    def test_badges_survive_a_failed_lookup(self):
-        self._assert_badges_survive(Aerialway.objects.filter(pk__in=[lift.pk for lift in self.lifts]))
-
-    def test_only_badge_callers_see_the_error(self):
-        with mock.patch.object(LiftFilterConfig, "filter_lifts_queryset", side_effect=OperationalError("timeout")):
-            self.assertFalse(completeness.get_available_lifts_in_ski_area(self.area).exists())
-            with self.assertRaises(OperationalError):
-                completeness.get_available_lifts_in_ski_area(self.area, raise_errors=True)
-
-
-class UnmappedAreaTests(BadgeTestCase):
-    def test_no_completeness_badges_without_mapped_lifts(self):
-        activity = self._activity(WHEN, self.lifts)
-        self.assertTrue(completeness.get_available_lifts_in_ski_area(self.area, user=self.user).exists())
-
-        assign_badges(activity)
-
-        self.assertEqual(self._keys(activity, "COMPLETENESS_"), set())
-        self.assertEqual(self._keys(activity, "DAILY_COMPLETENESS_"), set())
-
-    def test_fallback_can_be_switched_off(self):
-        self._activity(WHEN, self.lifts)
-
-        lifts = completeness.get_available_lifts_in_ski_area(self.area, self.user, include_ridden_fallback=False)
-
-        self.assertFalse(lifts.exists())
-
-
-class LiftVarietyTests(BadgeTestCase):
-    """Every different lift of the day counts for the variety badge, wherever it is."""
-
-    def more_lifts(self, number, kind="chair_lift"):
-        found = []
-        for _ in range(number):
-            way = Way.objects.create(osm_id=1000 + Way.objects.count())
-            found.append(Aerialway.objects.create(aerialway=kind, name=f"L{way.osm_id}", way=way))
-        return found
-
-    def map_lifts(self, lifts):
-        self.lifts = list(lifts)
-        self._map_lifts()
-
-    def variety(self, activity):
-        return self._keys(activity, "LIFT_VARIETY_")
-
-    def day(self, lifts, **fields):
-        activity = self._activity(WHEN, lifts, **fields)
+    def test_volume_is_not_awarded(self):
+        self.lifts += [
+            Aerialway.objects.create(aerialway="chair_lift", name=f"M{n}", way=Way.objects.create(osm_id=500 + n))
+            for n in range(26)
+        ]
+        self._activity(WHEN - DAY)
+        activity = self._activity(WHEN, self.lifts, total_descent=20000, total_distance=90000)
         activity.set_num_lift_rides()
-        return activity
-
-    def test_lifts_outside_the_area_count(self):
-        inside, outside = self.more_lifts(17), self.more_lifts(6)
-        # The area has six more that were not ridden: 17 of 23
-        self.map_lifts(inside + self.more_lifts(6))
-        activity = self.day(inside + outside)
+        self.assertEqual(activity.num_lift_rides, 30)
 
         assign_badges(activity)
 
-        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_20"})
-        self.assertEqual(BADGE_CONFIGS["LIFT_VARIETY_20"]["description"], "You used 20 different lifts in one day!")
-        self.assertEqual(self._keys(activity, "DAILY_"), {"DAILY_COMPLETENESS_50"})
+        self.assertEqual(self._keys(activity), set())
 
-    def test_excluded_types_count(self):
-        chairs, tow = self.more_lifts(4), self.more_lifts(1, "rope_tow")
-        UserProfile.objects.create(user=self.user, excluded_lift_types=["rope_tow"])
-        self.map_lifts(chairs)
-        activity = self.day(chairs + tow)
+    def test_the_kept_names(self):
+        for key in badges.BADGE_CONFIGS:
+            self.assertEqual(is_retired(key), key != "FIRST_SKI_AREA", key)
+        for key in RETIRED:
+            self.assertTrue(is_retired(key), key)
+        self.assertFalse(is_retired("AREA:1:LIFTS:25"))
 
-        assign_badges(activity)
-
-        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_5"})
-
-    def test_a_gone_lift_counts_and_rides_of_one_lift_count_once(self):
-        lifts = self.more_lifts(5)
-        now = timezone.now()
-        Aerialway.objects.filter(pk__in=[lift.pk for lift in lifts[1:]]).update(verified_on=now)
-        Aerialway.objects.filter(pk=lifts[0].pk).update(verified_on=now - 400 * DAY)
-        self.map_lifts(lifts[1:])
-        all_five = self.day(lifts)
-        one_five_times = self._activity(WHEN + 7 * DAY, lifts[1:2] * 5)
-
-        assign_badges(all_five)
-        assign_badges(one_five_times)
-
-        self.assertEqual(self.variety(all_five), {"LIFT_VARIETY_5"})
-        self.assertEqual(self.variety(one_five_times), set())
-
-    def test_a_day_without_a_ski_area_counts(self):
-        activity = self.day(self.more_lifts(5), area=False)
-
-        assign_badges(activity)
-
-        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_5"})
-
-    def test_a_day_without_a_ski_area_and_few_rides_reads_no_rides(self):
-        activity = self.day(self.more_lifts(4), area=False)
-
-        with CaptureQueriesContext(connection) as context:
-            assign_badges(activity)
-
-        self.assertNotIn('"activities_liftride"."aerialway_id"', " ".join(q["sql"] for q in context.captured_queries))
-
-    def test_a_failed_lookup_leaves_only_the_completeness_unjudged(self):
-        lifts = self.more_lifts(5)
-        self.map_lifts(lifts)
-        activity = self.day(lifts)
-        assign_badges(activity)
-        daily = self._keys(activity, "DAILY_")
-        ActivityBadge.objects.filter(activity=activity, badge__natural_key__startswith="LIFT_VARIETY_").delete()
-
-        with mock.patch.object(completeness, "get_available_lifts_in_ski_area", side_effect=OperationalError("x")):
-            assign_badges(activity)
-
-        self.assertEqual(self._keys(activity, "DAILY_"), daily)
-        self.assertEqual(self.variety(activity), {"LIFT_VARIETY_5"})
-
-    def test_a_badge_that_is_still_earned_stays_as_it_is(self):
-        lifts = self.more_lifts(5)
-        self.map_lifts(lifts[:2])
-        activity = self.day(lifts)
-        assign_badges(activity)
-
-        def stored():
-            rows = ActivityBadge.objects.filter(badge__natural_key__startswith="LIFT_VARIETY_")
-            return list(rows.values_list("pk", "activity", "badge__natural_key", "achieved_on"))
-
-        before = stored()
-        self.assertEqual(len(before), 1)
-        assign_badges(activity)
-        reassign_all_badges(self.user)
-
-        self.assertEqual(stored(), before)
-
-
-class StreakBadgeTests(BadgeTestCase):
-    def test_no_ski_area_streak_without_a_ski_area(self):
-        self._activity(WHEN, area=False)
-        second = self._activity(WHEN + DAY, area=False)
-
-        assign_badges(second)
-
-        self.assertEqual(self._keys(second, "STREAK_"), {"STREAK_GENERAL_2D"})
-
-    def test_streak_uses_local_days(self):
-        # 23:30 UTC on 1 Feb is already 2 Feb in Tokyo, so these are consecutive local days
-        self._activity(WHEN.replace(hour=23, minute=30), timezone="Asia/Tokyo")
-        second = self._activity(WHEN + 2 * DAY, timezone="Asia/Tokyo")
-
-        assign_badges(second)
-
-        self.assertEqual(self._keys(second, "STREAK_"), {"STREAK_GENERAL_2D", "STREAK_SKI_AREA_2D"})
-
-    def test_two_utc_days_on_one_local_day_are_no_streak(self):
-        self._activity(WHEN.replace(hour=23, minute=30), timezone="Asia/Tokyo")
-        second = self._activity(WHEN + DAY, timezone="Asia/Tokyo")
-
-        assign_badges(second)
-
-        self.assertEqual(self._keys(second, "STREAK_"), set())
-
-    def test_broken_streak_is_removed(self):
-        first = self._activity(WHEN)
-        second = self._activity(WHEN + DAY)
-        assign_badges(second)
-        first.delete()
-
-        assign_badges(second)
-
-        self.assertEqual(self._keys(second, "STREAK_"), set())
-
-
-class RemovalTests(BadgeTestCase):
-    def test_fewer_lift_rides_remove_the_badge(self):
-        activity = self._activity(num_lift_rides=12)
-        assign_badges(activity)
-        activity.num_lift_rides = 6
-        activity.save()
-
-        assign_badges(activity)
-
-        self.assertEqual(self._keys(activity, "LIFTS_"), {"LIFTS_5_DAY"})
-
-    def test_elevation_badge_counts_descent(self):
-        climbed = self._activity(WHEN, total_ascent=25000, total_descent=9999)
-        skied = self._activity(WHEN + 7 * DAY, total_ascent=0, total_descent=10000)
-
-        assign_badges(climbed)
-        assign_badges(skied)
-
-        self.assertEqual(self._keys(climbed, "ELEVATION_"), set())
-        self.assertEqual(self._keys(skied, "ELEVATION_"), {"ELEVATION_10K_DAY"})
-        self.assertEqual(BADGE_CONFIGS["ELEVATION_10K_DAY"]["name"], "10'000 m skied in a day")
-
-    def test_daily_and_variety_badges_follow_the_rides(self):
-        self.lifts.append(
-            Aerialway.objects.create(aerialway="chair_lift", name="L4", way=Way.objects.create(osm_id=104))
-        )
-        self._map_lifts()
+    def test_retired_rows_stay_through_reassign_correction_and_reread(self):
         activity = self._activity(WHEN, self.lifts)
-        assign_badges(activity)
-        self.assertEqual(self._keys(activity, "DAILY_"), {"DAILY_COMPLETENESS_100"})
-        self.assertEqual(self._keys(activity, "LIFT_VARIETY_"), {"LIFT_VARIETY_5"})
+        later = self._activity(WHEN + DAY, self.lifts[:1])
+        hold(activity, *RETIRED)
+        hold(later, "STREAK_GENERAL_2D", "LIFTS_5_DAY")
+        before = retired_rows()
+        self.assertEqual(len(before), len(RETIRED) + 2)
 
+        reassign_all_badges(self.user)
+        self.assertEqual(retired_rows(), before)
+        ride_edits.delete_lift_ride(self.user, activity.pk, LiftRide.objects.filter(lap__activity=activity).first().pk)
+        self.assertEqual(retired_rows(), before)
+        # A re-read stores the laps and rides anew, then assigns
         activity.laps.all().delete()
         assign_badges(activity)
+        badges.refresh_badges(self.user.pk, [[WHEN.isoformat(), None, [self.area.pk]]])
+        self.assertEqual(retired_rows(), before)
 
-        self.assertEqual(self._keys(activity, "DAILY_"), set())
-        self.assertEqual(self._keys(activity, "LIFT_VARIETY_"), set())
+    def test_deleting_a_day_deletes_its_retired_rows(self):
+        activity = self._activity(WHEN, self.lifts)
+        hold(activity, *RETIRED)
 
+        activity.delete()
 
-class KeptBadgeTests(BadgeTestCase):
-    """Badges from before the migration stay when the area's lift total grows."""
+        self.assertEqual(retired_rows(), [])
 
-    def setUp(self):
-        super().setUp()
-        self.mapped = self.lifts[:2]
-        patcher = mock.patch.object(
-            completeness,
-            "get_available_lifts_in_ski_area",
-            side_effect=lambda *args, **kwargs: Aerialway.objects.filter(pk__in=[lift.pk for lift in self.mapped]),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        # a: 50% on its own and crosses 25 and 50. b: crosses 75 and 100
-        self.a = self._activity(WHEN, self.lifts[:1])
-        self.b = self._activity(WHEN + 7 * DAY, self.lifts[1:2])
-        reassign_all_badges(self.user)
+    def test_the_export_holds_all_rows(self):
+        activity = self._activity(WHEN, self.lifts)
+        hold(activity, *RETIRED)
+        assign_badges(activity)
 
-    def _make_old(self):
-        applied = MigrationRecorder(connection).migration_qs.get(app="activities", name=badges.KEEP_BADGES_MIGRATION)
-        ActivityBadge.objects.update(created_on=applied.applied - DAY)
+        days = [export._activity(day) for day in export._activities(self.user)]
 
-    def _grow(self):
-        self.mapped = list(self.lifts)
+        keys = {badge["natural_key"] for day in days for badge in day["badges"]}
+        self.assertEqual(keys, {*RETIRED, "FIRST_SKI_AREA"})
 
-    def _completeness(self, activity):
-        return self._keys(activity, "COMPLETENESS_") | self._keys(activity, "DAILY_")
+    def test_pages_show_and_count_kept_badges_only(self):
+        UserProfile.objects.create(user=self.user)
+        activity = self._activity(timezone.now() - DAY, self.lifts)
+        hold(activity, *RETIRED, *AREA_KEYS)
+        assign_badges(activity)
+        kept = {*AREA_KEYS, "FIRST_SKI_AREA"}
+        self.client.force_login(self.user)
 
-    def _assert_kept(self):
-        self.assertEqual(self._completeness(self.a), {"COMPLETENESS_25", "COMPLETENESS_50", "DAILY_COMPLETENESS_50"})
-        self.assertEqual(self._completeness(self.b), {"COMPLETENESS_75", "COMPLETENESS_100", "DAILY_COMPLETENESS_50"})
-
-    def test_old_badges_survive_every_way_of_judging_them_again(self):
-        self._assert_kept()
-        self._make_old()
-        rows = set(ActivityBadge.objects.values_list("pk", flat=True))
-        self._grow()
-
-        for activity in (self.a, self.b):
-            assign_badges(activity)
-        self._assert_kept()
-        badges.refresh_badges(self.user.id, [[WHEN.isoformat(), None, [self.area.pk]]])
-        self._assert_kept()
-        reassign_all_badges(self.user)
-        reassign_all_badges(self.user)
-        self._assert_kept()
-
-        # A reprocess replaces the laps and rides, then assigns
-        self.a.laps.all().delete()
-        make_lift_ride(self.a, self.lifts[0], self.a.start_time)
-        assign_badges(self.a)
-        self._assert_kept()
-        kept = ActivityBadge.objects.filter(badge__natural_key__contains="COMPLETENESS")
-        self.assertLessEqual(set(kept.values_list("pk", flat=True)), rows)
-
-    def test_new_badges_are_revoked_when_the_total_grows(self):
-        self._grow()
-
-        reassign_all_badges(self.user)
-
-        self.assertEqual(self._completeness(self.a), {"COMPLETENESS_25", "DAILY_COMPLETENESS_25"})
-        self.assertEqual(self._completeness(self.b), {"COMPLETENESS_50", "DAILY_COMPLETENESS_25"})
-
-    def test_old_badges_go_when_the_activity_leaves_the_area(self):
-        self._make_old()
-        self.b.ski_area = None
-        self.b.save()
-
-        assign_badges(self.b)
-
-        self.assertEqual(self._completeness(self.b), set())
-
-    def test_old_badges_go_when_the_activity_loses_its_rides(self):
-        self._make_old()
-        self.b.laps.all().delete()
-
-        assign_badges(self.b)
-
-        self.assertEqual(self._completeness(self.b), set())
-
-    def test_a_deleted_or_higher_threshold_is_earned_at_the_real_crossing(self):
-        self._make_old()
-        self._grow()
-        self.b.laps.all().delete()
-        assign_badges(self.b)
-        c = self._activity(WHEN + 14 * DAY, self.lifts[1:4])
-
-        assign_badges(c)
-
-        self.assertEqual(self._keys(self.a, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
-        self.assertEqual(self._keys(c, "COMPLETENESS_"), {"COMPLETENESS_75", "COMPLETENESS_100"})
-
-    def test_an_earlier_activity_crossing_the_threshold_takes_the_badge(self):
-        self._make_old()
-        earlier = self._activity(WHEN - 7 * DAY, self.lifts[:2])
-
-        assign_badges(earlier)
-
-        self.assertEqual(self._keys(earlier, "COMPLETENESS_"), set(badges.COMPLETENESS_KEYS))
-        self.assertEqual(self._keys(self.a, "COMPLETENESS_"), set())
-        self.assertEqual(self._keys(self.b, "COMPLETENESS_"), set())
-
-    def test_a_higher_daily_tier_replaces_the_old_badge(self):
-        self._make_old()
-        make_lift_ride(self.a, self.lifts[1], self.a.start_time)
-
-        assign_badges(self.a)
-
-        self.assertEqual(self._keys(self.a, "DAILY_"), {"DAILY_COMPLETENESS_100"})
+        listed = self.client.get(reverse("activity_list")).context["page_obj"][0]
+        self.assertEqual({row.badge.natural_key for row in listed.badges.all()}, kept)
+        self.assertEqual(listed.badge_count, 5)
+        page = self.client.get(reverse("activity_detail", args=[activity.pk]))
+        self.assertEqual({row.badge.natural_key for row in page.context["badges"]}, kept)
+        insights = self.client.get(reverse("activity_insights")).context
+        self.assertEqual(insights["total_badges_count"], 5)
+        self.assertEqual({row["badge__natural_key"] for row in insights["unique_badges"]}, kept)
 
 
 class RefreshTestCase(BadgeTestCase):
@@ -480,7 +189,6 @@ class RefreshTestCase(BadgeTestCase):
 
     def setUp(self):
         super().setUp()
-        self._map_lifts()
         self.other_area = SkiArea.objects.create(osm_id=2, name="Other Area")
         patcher = mock.patch.object(
             tasks.refresh_badges_task, "delay", side_effect=lambda *args: tasks.refresh_badges_task(*args)
@@ -520,66 +228,18 @@ class RefreshTestCase(BadgeTestCase):
         self.assertEqual(self._all_badges(), before)
 
 
-class StreakRefreshTests(RefreshTestCase):
-    def _streaks(self, activity):
-        return self._keys(activity, "STREAK_")
-
-    def test_filling_a_gap_extends_the_later_streaks(self):
-        first = self._activity(WHEN)
-        third = self._activity(WHEN + 2 * DAY)
-        fourth = self._activity(WHEN + 3 * DAY)
-        reassign_all_badges(self.user)
-
-        self._finalize(self._activity(WHEN + DAY))
-
-        self.assertEqual(self._streaks(first), set())
-        self.assertEqual(self._streaks(third), {"STREAK_GENERAL_3D", "STREAK_SKI_AREA_3D"})
-        self.assertEqual(self._streaks(fourth), {"STREAK_GENERAL_4D", "STREAK_SKI_AREA_4D"})
-        self._assert_settled()
-
-    def test_moving_an_activity_to_another_day_breaks_the_old_streak(self):
-        first = self._activity(WHEN)
-        second = self._activity(WHEN + DAY)
-        third = self._activity(WHEN + 2 * DAY)
-        reassign_all_badges(self.user)
-
-        moved = Activity.objects.get(pk=first.pk)
-        moved.start_time -= 7 * DAY
-        self._finalize(moved)
-
-        self.assertEqual(self._streaks(second), set())
-        self.assertEqual(self._streaks(third), {"STREAK_GENERAL_2D", "STREAK_SKI_AREA_2D"})
-        self._assert_settled()
-
-    def test_deleting_a_day_shortens_the_later_streaks(self):
-        days = [self._activity(WHEN + n * DAY) for n in range(5)]
-        reassign_all_badges(self.user)
-
-        self._delete(days[2])
-
-        self.assertEqual(self._streaks(days[3]), set())
-        self.assertEqual(self._streaks(days[4]), {"STREAK_GENERAL_2D", "STREAK_SKI_AREA_2D"})
-        self._assert_settled()
-
-
 class AreaRefreshTests(RefreshTestCase):
     def setUp(self):
         super().setUp()
         self.a = self._activity(WHEN, self.lifts[:2])
         self.b = self._activity(WHEN + 7 * DAY, self.lifts[1:3])
-        self.c = self._activity(WHEN + 14 * DAY, self.lifts)
         reassign_all_badges(self.user)
-
-    def _assert_taken_over(self):
-        self.assertEqual(self._keys(self.b, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
-        self.assertEqual(self._keys(self.c, "COMPLETENESS_"), {"COMPLETENESS_75", "COMPLETENESS_100"})
-        self.assertIn("FIRST_SKI_AREA", self._keys(self.b))
-        self._assert_settled()
 
     def test_deleting_the_first_activity(self):
         self._delete(self.a)
 
-        self._assert_taken_over()
+        self.assertIn("FIRST_SKI_AREA", self._keys(self.b))
+        self._assert_settled()
 
     def test_moving_an_activity_out_of_the_area(self):
         moved = Activity.objects.get(pk=self.a.pk)
@@ -587,9 +247,6 @@ class AreaRefreshTests(RefreshTestCase):
 
         self._finalize(moved)
 
-        self.assertEqual(self._keys(moved, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
-        self.assertEqual(self._keys(self.b, "COMPLETENESS_"), {"COMPLETENESS_25", "COMPLETENESS_50"})
-        self.assertEqual(self._keys(self.c, "COMPLETENESS_"), {"COMPLETENESS_75", "COMPLETENESS_100"})
         self.assertIn("FIRST_SKI_AREA", self._keys(self.b))
         self._assert_settled()
 
@@ -619,22 +276,6 @@ class FirstVisitTests(RefreshTestCase):
 
     def test_losing_the_area_drops_the_badge(self):
         self._move_to(None)
-
-
-class BestRefreshTests(RefreshTestCase):
-    def test_deleting_the_best_moves_it_to_the_new_top(self):
-        best = self._activity(WHEN, num_lift_rides=9, total_distance=50000)
-        runner_up = self._activity(WHEN + 7 * DAY, num_lift_rides=8, total_distance=40000)
-        self._activity(WHEN + 14 * DAY, num_lift_rides=1, total_distance=100)
-        reassign_all_badges(self.user)
-
-        self._delete(best)
-
-        self.assertEqual(
-            {key for key in self._keys(runner_up) if "_BEST_" in key},
-            {"SEASON_BEST_LIFTS", "SEASON_BEST_DISTANCE", "OVERALL_BEST_LIFTS", "OVERALL_BEST_DISTANCE"},
-        )
-        self._assert_settled()
 
 
 class RefreshSchedulingTests(RefreshTestCase):
@@ -683,30 +324,6 @@ class RefreshSchedulingTests(RefreshTestCase):
         assign.assert_not_called()
 
 
-class LookupCountTests(RefreshTestCase):
-    def test_days_are_loaded_once_per_reassign_and_once_per_refresh(self):
-        activities = [self._activity(WHEN + n * DAY) for n in range(3)]
-        with mock.patch.object(badges, "_user_days", wraps=badges._user_days) as user_days:
-            reassign_all_badges(self.user)
-            self.assertEqual(user_days.call_count, 1)
-
-            self._delete(activities[0])
-            self.assertEqual(user_days.call_count, 2)
-
-    def test_the_area_is_looked_up_once_per_run(self):
-        for n in range(3):
-            self._activity(WHEN + n * DAY, self.lifts)
-
-        def lookup(area, user=None, raise_errors=False, include_ridden_fallback=True, keep_gone=None):
-            ids = [lift.pk for lift in self.lifts] if include_ridden_fallback else []
-            return Aerialway.objects.filter(pk__in=ids)
-
-        with mock.patch.object(completeness, "get_available_lifts_in_ski_area", side_effect=lookup) as lifts:
-            reassign_all_badges(self.user)
-
-        self.assertEqual(lifts.call_count, 1)
-
-
 class ProfileChangeTests(BadgeTestCase):
     def test_time_zone_change_queues_a_full_reassign_on_commit(self):
         profile, _ = UserProfile.objects.get_or_create(user=self.user)
@@ -731,7 +348,7 @@ class ProfileChangeTests(BadgeTestCase):
 class BadgeRowTests(TestCase):
     """All users share the badge rows, so an analysis writes one only when it is missing or out of date."""
 
-    KEY = "LIFTS_5_DAY"
+    KEY = "FIRST_SKI_AREA"
 
     def setUp(self):
         Badge.objects.filter(natural_key=self.KEY).delete()
@@ -739,14 +356,14 @@ class BadgeRowTests(TestCase):
         self.assertTrue(created)
 
     def test_an_up_to_date_badge_is_only_read(self):
-        keys = [self.KEY, "STREAK_GENERAL_3D"]
-        streak = get_streak_badge_config(3)[1]
-        get_or_create_badge_by_natural_key(keys[1], **streak)
+        keys = [self.KEY, "NOT_IN_THE_CODE"]
+        other = {"name": "Other", "description": "d", "rarity": "gold"}
+        get_or_create_badge_by_natural_key(keys[1], **other)
         before = list(Badge.objects.values().order_by("pk"))
 
         with CaptureQueriesContext(connection) as captured:
             self.assertFalse(get_or_create_badge_by_natural_key(keys[0])[1])
-            self.assertFalse(get_or_create_badge_by_natural_key(keys[1], **streak)[1])
+            self.assertFalse(get_or_create_badge_by_natural_key(keys[1], **other)[1])
 
         statements = [query["sql"] for query in captured.captured_queries]
         self.assertEqual(len(statements), 2, statements)
@@ -767,10 +384,10 @@ class BadgeRowTests(TestCase):
         self.assertGreater(stored.modified_on, self.badge.modified_on)
         self.assertEqual(stored.created_on, self.badge.created_on)
 
-    def test_changed_texts_of_a_streak_badge_arrive(self):
-        key, config = get_streak_badge_config(3)
-        get_or_create_badge_by_natural_key(key, **config)
+    def test_changed_texts_of_a_badge_not_in_the_code_arrive(self):
+        config = {"name": "Other", "description": "Old", "rarity": "gold"}
+        get_or_create_badge_by_natural_key("NOT_IN_THE_CODE", **config)
 
-        get_or_create_badge_by_natural_key(key, **{**config, "description": "New"})
+        get_or_create_badge_by_natural_key("NOT_IN_THE_CODE", **{**config, "description": "New"})
 
-        self.assertEqual(Badge.objects.get(natural_key=key).description, "New")
+        self.assertEqual(Badge.objects.get(natural_key="NOT_IN_THE_CODE").description, "New")

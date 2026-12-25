@@ -349,11 +349,11 @@ test("the focus stays on the filter after a change", async () => {
   expect(document.activeElement).toBe(select());
 });
 
-test.each(["map", "all"] as const)("an area the app doesn't cover (404 of %s) says so and links nowhere", async (what) => {
+test.each(["map", "all"] as const)("an area the app doesn't cover (404 of %s) says so and links only up", async (what) => {
   show({ [what]: () => error(404) });
   expect(await screen.findByRole("heading", { level: 1, name: t("area.title") })).toBeDefined();
   expect(screen.getByText(t("area.notCovered"))).toBeDefined();
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getAllByRole("link").map((found) => found.textContent)).toEqual([t("areas.title")]);
   expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -699,4 +699,21 @@ test.each(["2024-2025", "this"])("the rows of %s lead to the lines' pages of the
   await loaded();
   await vi.waitFor(() => expect(groups()).toEqual(["Chairlifts 1"]));
   expect(document.querySelector("li[data-row] a")?.getAttribute("href")).toBe(`/areas/3/lifts/1?season=${season}`);
+});
+
+/** The first thing in the page that the Tab key reaches. */
+const firstControl = () => document.querySelector("main a[href], main button, main input, main select");
+
+test("the link to the areas is the first control of the page, and the heading has the focus", async () => {
+  show();
+  await loaded();
+  expect(firstControl()).toBe(screen.getByRole("link", { name: t("areas.title") }));
+  expect(firstControl()!.getAttribute("href")).toBe("/areas");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+});
+
+test("a failed page has the link to the areas", async () => {
+  show({ map: () => error(400) });
+  await screen.findByRole("alert");
+  expect(firstControl()).toBe(screen.getByRole("link", { name: t("areas.title") }));
 });

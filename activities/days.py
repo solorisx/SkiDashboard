@@ -301,6 +301,36 @@ def new_counts(laps, flag="is_new_ever"):
     return {kind: sum(item[flag] for lap in laps for item in lap[kind]) for kind in ("lifts", "pistes")}
 
 
+def new_by_activity(scope, user):
+    """{activity id: {"lifts": n, "pistes": n}} of the lines the user first rode on it; without one, no entry.
+
+    ``new_counts`` of ``day_rides`` over all the user's activities, with one row per ridden line in memory and not one
+    per ride.
+    """
+    found = defaultdict(lambda: {"lifts": 0, "pistes": 0})
+    excluded = LiftFilterConfig.get_excluded_lift_types(user)
+    order = ("aerialway", "lap__activity__start_time", "lap__activity_id", "timestamp", "id")
+    lifts = scope.mine(LiftRide).order_by(*order).distinct("aerialway")
+    for kind, activity_id in lifts.values_list("aerialway__aerialway", "lap__activity_id"):
+        if kind not in excluded:
+            found[activity_id]["lifts"] += 1
+
+    cutoff = cutoff_of(scope)
+    rides = scope.mine(PisteRide)
+    ridden = set(rides.order_by().values_list("piste_id", flat=True).distinct())
+    pistes = _whole_pistes(ridden, cutoff)
+    for way in ridden:
+        pistes.setdefault(way, way)  # not of a type that has parts
+    progress = piste_progress(rides, pistes, cutoff)
+    first = {key: piste.ridden for key, piste in progress.items() if piste.ridden}
+    ways = [way for way, key in pistes.items() if key in first]
+    # A piste without a name and number on any of its ways is never new
+    labels = Piste.objects.filter(pk__in=ways).values_list("pk", "name", "ref")
+    for key in {pistes[way] for way, name, ref in labels if any(_label(name, ref))}:
+        found[first[key]]["pistes"] += 1
+    return dict(found)
+
+
 def season_of(activity):
     """(label, (start, end)) of the season whose bounds contain the day's start.
 

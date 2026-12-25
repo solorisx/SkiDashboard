@@ -210,12 +210,7 @@ function PassView({ id }: { id: number }) {
       {query.data && timeZone ? (
         <Detail pass={query.data} now={today(timeZone)} />
       ) : query.isError ? (
-        <>
-          <Failed page error={query.error} retry={() => void query.refetch()} texts={{ gone: t("pass.notFound") }} />
-          <Link to="/passes" className={link}>
-            {t("pass.all")}
-          </Link>
-        </>
+        <Failed page error={query.error} retry={() => void query.refetch()} texts={{ gone: t("pass.notFound") }} />
       ) : (
         <Loading />
       )}

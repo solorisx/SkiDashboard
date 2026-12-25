@@ -346,7 +346,8 @@ def _finish(activity):
     # Saves the whole row, so it must be the locked one
     activity.set_num_lift_rides()
     assign_badges(activity)
-    schedule_badge_refresh(activity.user_id, activity.start_time, activity.timezone, [activity.ski_area_id])
+    areas = [activity.ski_area_id]
+    schedule_badge_refresh(activity.user_id, activity.start_time, activity.timezone, areas, activity.geom, True)
 
 
 def _ride_of(ride_id, activity):
