@@ -27,6 +27,7 @@ from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
+from core.account_deletion import _named_resource
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from . import corrected_days, history_import, reprocess_campaign, ride_edits, strava_quota, sync_status
@@ -74,6 +75,22 @@ def _strava_has_no_answer(exc):
         return True
     status = getattr(getattr(exc, "response", None), "status_code", None)
     return isinstance(exc, ObjectNotFound) or (isinstance(exc, Fault) and (status or 0) >= 500)
+
+
+def _listing_is_refused(exc, user_id):
+    """Whether a listing failed for nothing the owner can fix: this user's link is dead, or Strava is away.
+
+    A refused app secret is the owner's to fix, so it is not.
+    """
+    if isinstance(exc, ValueError):  # no link, or bad data from Strava
+        return not SocialToken.objects.filter(account__user_id=user_id).exists()
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status == 401:
+        return _named_resource(response) != "Application"
+    if status == 400:
+        return _named_resource(response) == "RefreshToken"
+    return not isinstance(exc, ObjectNotFound) and _strava_has_no_answer(exc)
 
 
 def _run_with_usage_backstop(task, deferrals, retry_kwargs, body, label, on_defer=None):
@@ -437,7 +454,16 @@ def parse_strava_activities_task(self, user_id, all=False, update=False, schedul
     flags = {"scheduled": True} if scheduled else {}
     kwargs = {"user_id": user_id, "all": all, "update": update, **flags}
     numbers = []  # the listing's number, once it has one
-    body = functools.partial(_list_and_queue_strava_activities, user_id, all, update, scheduled, numbers.append)
+
+    def body():
+        try:
+            _list_and_queue_strava_activities(user_id, all, update, scheduled, numbers.append)
+        except Exception as exc:
+            # A queued listing ends here, as the next sweep lists again. Celery would log the error as ERROR
+            if self.request.called_directly or not _listing_is_refused(exc, user_id):
+                raise
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            logger.warning(f"Strava listing for user {user_id} given up: {type(exc).__name__}, status {status}")
 
     def waiting(seconds):
         sync_status.waiting(user_id, seconds, run=numbers[-1] if numbers else None)

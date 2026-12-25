@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from unittest import mock
 
 import requests
+from allauth.socialaccount.models import SocialAccount, SocialToken
+from celery.exceptions import Retry
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point, Polygon
 from django.core.cache import cache
@@ -12,15 +14,17 @@ from django.db import DatabaseError
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
 from activities import strava_interface, sync_status
 from activities.activity_parser import ActivityParser
 from activities.ingest import bulk
-from activities.tasks import drain_strava_sync_task, sync_strava_activity_task
+from activities.tasks import drain_strava_sync_task, parse_strava_activities_task, sync_strava_activity_task
 from activities.tests.helpers import make_activity
 from activities.utils import completeness, image_generator
 from core import signals
+from core.models import UserProfile
 from core.core import skiarea_manager
 from osm import osm_interface
 
@@ -142,6 +146,113 @@ class QueuedImportTests(LevelsTestCase):
             with every_record() as records, self.assertRaises(DatabaseError):
                 sync_strava_activity_task(self.user.id, 42)
         self.assertEqual(self.levels(records, "Failed to sync Strava activity"), ["WARNING"])
+
+
+def refusal(status, cls=Fault, resource=None):
+    error = fault(status, cls)
+    error.response.json.return_value = {"errors": [{"resource": resource}] if resource else []}
+    return error
+
+
+class ListingLevelsTests(LevelsTestCase):
+    RUNS = {"manual": {}, "full": {"all": True}, "scheduled": {"scheduled": True}}
+
+    def setUp(self):
+        super().setUp()
+        UserProfile.objects.get_or_create(user=self.user)
+
+    def link(self):
+        account = SocialAccount.objects.create(user=self.user, provider="strava", uid="123")
+        SocialToken.objects.create(account=account, token="t", token_secret="r")
+
+    def run_listing(self, error, **kwargs):
+        cache.clear()
+        with mock.patch("activities.tasks.load_activities", side_effect=error):
+            with every_record() as records:
+                result = parse_strava_activities_task.apply(args=(self.user.id,), kwargs=kwargs)
+        return result, [r for r in records if r.levelno >= logging.WARNING]
+
+    def assert_status(self, reason):
+        entry = sync_status.get(self.user.id)
+        self.assertEqual((entry["state"], entry["reason"]), ("failed", reason))
+        self.assertIsNone(UserProfile.objects.get(user=self.user).last_strava_sync)
+
+    def assert_warning(self, error, reason):
+        for run, kwargs in self.RUNS.items():
+            with self.subTest(run=run, error=repr(error)):
+                result, records = self.run_listing(error, **kwargs)
+
+                self.assertEqual(result.state, "SUCCESS")
+                (record,) = records
+                self.assertEqual(record.levelname, "WARNING")
+                status = getattr(getattr(error, "response", None), "status_code", None)
+                self.assertEqual(
+                    record.getMessage(),
+                    f"Strava listing for user {self.user.id} given up: {type(error).__name__}, status {status}",
+                )
+                self.assertIsNone(record.exc_info)
+                self.assert_status(reason)
+
+    def assert_error(self, error, reason):
+        for run, kwargs in self.RUNS.items():
+            with self.subTest(run=run, error=repr(error)):
+                result, records = self.run_listing(error, **kwargs)
+
+                self.assertEqual(result.state, "FAILURE")
+                self.assertEqual([r.name for r in records if r.levelno >= logging.ERROR], ["celery.app.trace"])
+                self.assert_status(reason)
+
+    def test_a_dead_link_is_one_warning(self):
+        self.assert_warning(ValueError(PRIVATE), "not_connected")
+        self.link()
+        self.assert_warning(refusal(401, AccessUnauthorized), "reconnect")
+        self.assert_warning(refusal(401, AccessUnauthorized, "Athlete"), "reconnect")
+        self.assert_warning(refusal(400, resource="RefreshToken"), "reconnect")
+
+    def test_strava_being_away_is_one_warning(self):
+        self.link()
+        for error in UNAVAILABLE:
+            if not isinstance(error, ObjectNotFound):
+                self.assert_warning(error, "strava_error")
+
+    def test_a_refused_app_secret_is_an_error(self):
+        self.link()
+        self.assert_error(refusal(401, AccessUnauthorized, "Application"), "reconnect")
+        self.assert_error(refusal(400, resource="Application"), "reconnect")
+
+    def test_everything_else_is_an_error(self):
+        self.link()
+        self.assert_error(refusal(400), "reconnect")
+        self.assert_error(refusal(403), "strava_error")
+        self.assert_error(refusal(404, ObjectNotFound), "strava_error")
+        self.assert_error(ValueError("bad data"), "not_connected")
+        self.assert_error(RuntimeError("boom"), "strava_error")
+
+    def test_a_queue_that_is_down_is_an_error(self):
+        self.link()
+        activity = mock.Mock(id=1, type="AlpineSki")
+        with mock.patch("activities.tasks.load_activities", return_value=[activity]):
+            with mock.patch("activities.tasks.drain_strava_sync_task.delay", side_effect=OperationalError("down")):
+                with every_record() as records:
+                    result = parse_strava_activities_task.apply(args=(self.user.id,))
+
+        self.assertEqual(result.state, "FAILURE")
+        self.assertEqual([r.name for r in records if r.levelno >= logging.ERROR], ["celery.app.trace"])
+
+    def test_a_429_still_defers(self):
+        with mock.patch.object(parse_strava_activities_task, "retry", side_effect=Retry()) as retry:
+            result, records = self.run_listing(refusal(429))
+
+        self.assertEqual(result.state, "RETRY")
+        retry.assert_called_once()
+        self.assertNotIn("ERROR", [r.levelname for r in records])
+
+    def test_a_direct_call_raises(self):
+        for error in (ValueError(PRIVATE), refusal(401, AccessUnauthorized), fault(503)):
+            with self.subTest(error=repr(error)):
+                with mock.patch("activities.tasks.load_activities", side_effect=error):
+                    with self.assertRaises(type(error)):
+                        parse_strava_activities_task(self.user.id)
 
 
 class ImportPathTests(LevelsTestCase):
