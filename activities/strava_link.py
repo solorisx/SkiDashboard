@@ -1,7 +1,7 @@
 """A user's Strava link: what there is to say about it, and starting a sync.
 
 Nothing returned names the athlete or holds an id or a token. Strava is called only at a sign-in, to see whether the
-token held so far still works (``keeps_old_token``), and to revoke at a disconnect (``disconnect``).
+token held so far still works (``keeps_old_token``, also at a refused connect), and to revoke at a disconnect (``disconnect``).
 
 What Strava granted is read from the address it sends the browser back to (``note_granted``); ``opt_in_strava_write``
 is only switched on by that, never by asking for it.
@@ -31,7 +31,7 @@ REAUTH = "strava_reauth_needed"
 ASK_WRITE = "strava_reauth_write_scope"
 # What was asked of Strava, or is needed, and was not granted: a list of "read" and "write"
 MISSING = "strava_missing"
-# (connect, read) of the refresh at a sign-in: with Strava's two answers before it, gunicorn's 30 s must not run out
+# (connect, read) of the refresh at a sign-in or a refused connect: with Strava's two answers before it, gunicorn's 30 s must not run out
 SIGN_IN_REFRESH_TIMEOUT = (3, 5)
 # PostgreSQL's "lock_not_available"
 LOCKED = "55P03"
@@ -181,19 +181,25 @@ def _set_missing(request, missing):
 
 
 def keeps_old_token(request, sociallogin):
-    """Whether a sign-in's new token is to be dropped in favour of the one held for the account.
+    """Whether the new token is to be dropped in favour of the one held for the account.
 
-    A signed-out sign-in asks for reading only, so its token could replace one that may write. The old one stays if
-    the account's owner has writing on and Strava still refreshes it, or somebody else is refreshing it right now.
-    Anything else, also no answer, takes the new one.
+    Two cases. A connect of an athlete whose link belongs to somebody else is refused, so it should leave that account
+    as it was: the old token is tried whatever Strava granted this time. A signed-out sign-in asks for reading only,
+    so its token could replace one that may write: the old one is tried if the account's owner has writing on.
+
+    It stays if Strava still refreshes it, or somebody else is refreshing it right now. Anything else, also no answer,
+    takes the new one.
     """
-    if not request.user.is_anonymous or sociallogin.state.get("process") != "login":
-        return False
-    if "activity:write" in request.GET.get("scope", "").split(","):
-        return False
     owner = sociallogin.account.user
-    if not UserProfile.objects.filter(user=owner, opt_in_strava_write=True).exists():
-        return False
+    process = sociallogin.state.get("process")
+    # ``pk`` is None when signed out: such a connect is refused too
+    if not (process == "connect" and request.user.pk != owner.pk):
+        if not request.user.is_anonymous or process != "login":
+            return False
+        if "activity:write" in request.GET.get("scope", "").split(","):
+            return False
+        if not UserProfile.objects.filter(user=owner, opt_in_strava_write=True).exists():
+            return False
     try:
         with transaction.atomic():
             # Locked as in get_access_token, so that only one caller refreshes; a sign-in doesn't wait for another

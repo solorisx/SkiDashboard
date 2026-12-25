@@ -393,12 +393,13 @@ class GrantedPermissionTests(FakedStrava, TestCase):
         self.link(other)
         self.client.force_login(self.user)
         self.ask_to_write()
+        # They hold no token yet, so this one is stored
         self.back(WRITE)
         self.assertEqual((self.writes(), self.writes(other)), (False, False))
         # The other account got this new token, which can't write: its setting follows, its holder's session doesn't
         UserProfile.objects.filter(user=other).update(opt_in_strava_write=True)
         UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
-        self.back("read")
+        self.back("read", refresh=400)
         self.assertEqual((self.writes(), self.writes(other)), (True, False))
         self.assertIsNone(self.missing())
 
@@ -688,17 +689,17 @@ class ConnectFailedTests(FakedStrava, TestCase):
         other = self.someone_elses()
         for came_from in PAGES_WITH_A_BUTTON:
             with self.subTest(came_from=came_from):
-                self.back(READ, came_from=came_from)
+                self.assertEqual(self.back(READ, came_from=came_from, refresh=200), 3)
                 self.assertEqual(self.address, OTHER_ACCOUNT)
-                # As allauth leaves it: the link stays where it was, the new token goes with it
+                # The link and the access it had stay where they were
                 self.assertEqual(list(SocialAccount.objects.values_list("user", flat=True)), [other.pk])
-                self.assertEqual(self.held(other), "access-value")
+                self.assertEqual(self.held(other), "fresh-access")
 
     def test_an_account_of_someone_else_from_elsewhere(self):
         self.someone_elses()
         for came_from in ("/activities/", "/app/days", "/app/import?x=1"):
             with self.subTest(came_from=came_from):
-                self.back(READ, came_from=came_from)
+                self.assertEqual(self.back(READ, came_from=came_from, refresh=200), 3)
                 self.assertEqual(self.address, came_from)
 
     def test_the_own_account_again(self):
@@ -741,7 +742,7 @@ class ConnectFailedTests(FakedStrava, TestCase):
                 if cookie:
                     self.keep_old_app()
                 for came_from in PAGES_WITH_A_BUTTON:
-                    self.back(READ, came_from=came_from)
+                    self.assertEqual(self.back(READ, came_from=came_from, refresh=200), 3)
                     self.assertEqual(self.address, came_from)
                 self.assertRedirects(self.cancel(), reverse("socialaccount_login_cancelled"))
 
@@ -771,7 +772,7 @@ class ConnectFailedTests(FakedStrava, TestCase):
             logger.addHandler(handler)
             logger.setLevel(logging.DEBUG)
         try:
-            self.back(READ, came_from="/app/import")
+            self.assertEqual(self.back(READ, came_from="/app/import", refresh=200), 3)
         finally:
             for logger, level in zip(loggers, levels):
                 logger.removeHandler(handler)
@@ -779,7 +780,8 @@ class ConnectFailedTests(FakedStrava, TestCase):
         self.assertEqual(self.address, OTHER_ACCOUNT)
         self.assertTrue(records)
         said = [str(message) for message in get_messages(self.client.get("/accounts/email/").wsgi_request)]
-        for secret in (str(ATHLETE), other.email, "access-value", "refresh-value"):
+        tokens = ("access-value", "refresh-value", "old-access", "old-refresh", "fresh-access", "fresh-refresh")
+        for secret in (str(ATHLETE), other.email, *tokens):
             self.assertNotIn(secret, "\n".join(records + said))
 
 
@@ -811,7 +813,79 @@ class TokenBeingRefreshedTests(TransactionTestCase):
 
         with mock.patch("requests.Session.request") as strava:
             self.assertTrue(strava_link.keeps_old_token(request, login))
+            # Somebody else's refused connect doesn't wait either
+            request.user = User.objects.create_user("second")
+            connect = SimpleNamespace(account=account, state={"process": "connect"})
+            self.assertTrue(strava_link.keeps_old_token(request, connect))
         strava.assert_not_called()
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({"all"}))
+class RefusedConnectTests(FakedStrava, TestCase):
+    """Somebody connects an athlete that is linked to another account: that account stays as it was."""
+
+    def setUp(self):
+        super().setUp()
+        self.holder = self.make_user("holder", writes=True)
+        self.link(self.holder)
+        self.client.force_login(self.user)
+
+    def assert_left_alone(self, writes=True):
+        self.assertEqual(self.writes(self.holder), writes)
+        self.assertEqual(self.held(self.holder), "fresh-access")
+        self.assertEqual(SocialToken.objects.get().token_secret, "fresh-refresh")
+        self.assertEqual(list(SocialAccount.objects.values_list("user", flat=True)), [self.holder.pk])
+        self.assertFalse(write_access.is_lost(self.holder.pk))
+
+    def test_whatever_strava_grants(self):
+        self.token(self.holder)
+        for scope in (READ, "read", WRITE, None):
+            with self.subTest(scope=scope):
+                SocialToken.objects.update(token="old-access", token_secret="old-refresh")
+                self.ask_to_write()
+                self.assertEqual(self.back(scope, refresh=200), 3)
+                self.assert_left_alone()
+                self.assertFalse(self.writes())
+                self.assertIsNone(self.missing())
+                self.assertEqual(self.timeouts[-1], (3, 5))
+
+    def test_writing_stays_off(self):
+        UserProfile.objects.filter(user=self.holder).update(opt_in_strava_write=False)
+        self.token(self.holder)
+        self.ask_to_write()
+        self.assertEqual(self.back(WRITE, refresh=200), 3)
+        self.assert_left_alone(writes=False)
+
+    def test_signed_out(self):
+        """The session ended with the button still on the page."""
+        self.token(self.holder)
+        self.client.logout()
+        self.assertEqual(self.back(READ, came_from="/app/import", refresh=200), 3)
+        self.assert_left_alone()
+
+    def test_an_old_token_that_does_not_refresh(self):
+        self.token(self.holder)
+        for refresh in (400, 401, 500, requests.ConnectionError("gone")):
+            with self.subTest(refresh=refresh):
+                cache.clear()
+                self.client.force_login(self.user)
+                SocialToken.objects.update(token="old-access")
+                UserProfile.objects.filter(user=self.holder).update(opt_in_strava_write=True)
+                self.back(READ, refresh=refresh)
+                self.assertEqual(self.held(self.holder), "access-value")
+                self.assertFalse(self.writes(self.holder))
+                self.assertTrue(write_access.is_lost(self.holder.pk))
+
+    def test_without_an_old_token(self):
+        self.assertEqual(self.back(READ), 2)
+        self.assertEqual(self.held(self.holder), "access-value")
+        self.assertFalse(self.writes(self.holder))
+
+    def test_the_own_athlete_again_is_not_refreshed(self):
+        self.token(self.holder)
+        self.client.force_login(self.holder)
+        self.assertEqual(self.back(READ), 2)
+        self.assertEqual(self.held(self.holder), "access-value")
 
 
 @override_settings(NEW_CLIENT_ENABLED=True)
