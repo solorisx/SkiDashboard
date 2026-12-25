@@ -122,10 +122,15 @@ class ImportTaskTests(TestCase):
             self.assertTrue(call.args[0].startswith("zz-"))
             self.assertIsNone(call.args[2])
 
-    def test_no_follow_ups_without_nodes_or_ways(self):
-        self.run_task([False, False, True, True])
+    def test_no_follow_ups_with_relations_alone(self):
+        self.run_task([False, False, True, False])
 
         self.followups.assert_not_called()
+
+    def test_follow_ups_after_areas_alone_for_the_days_on_outlines(self):
+        self.run_task([False, False, False, True])
+
+        self.followups.assert_called_once_with()
 
     def test_held_lock_leaves_everything_alone(self):
         cache.add(tasks.OSM_IMPORT_LOCK_KEY, 1)
@@ -313,6 +318,12 @@ class FollowupTests(TestCase):
             patcher = mock.patch.object(tasks, name, getattr(self.order, name))
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = mock.patch("activities.redrawn_lifts.move_rides", self.order.move_rides)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch("activities.area_moves.move_days", self.order.move_days)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.object(tasks.update_piste_segments_task, "delay", self.order.segments)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -326,10 +337,43 @@ class FollowupTests(TestCase):
             [
                 mock.call.update_piste_geometry_task(),
                 mock.call.create_aerialway_stations_task(),
+                mock.call.move_rides(),
+                mock.call.move_days(),
                 mock.call.segments(None),
             ],
         )
         self.assertIsNotNone(cache.get(tasks.segment_update_lock_key(None)))
+
+    def test_rides_that_cannot_be_moved_do_not_stop_the_segments(self):
+        self.order.move_rides.side_effect = RuntimeError
+
+        with self.assertLogs("osm.tasks", "ERROR"):
+            tasks.osm_import_followups_task()
+
+        self.order.segments.assert_called_once_with(None)
+
+    def test_days_that_cannot_be_moved_do_not_stop_the_segments(self):
+        self.order.move_days.side_effect = RuntimeError
+
+        with self.assertLogs("osm.tasks", "ERROR"):
+            tasks.osm_import_followups_task()
+
+        self.order.segments.assert_called_once_with(None)
+
+    def test_days_are_moved_also_if_the_rides_cannot_be(self):
+        self.order.move_rides.side_effect = RuntimeError
+
+        with self.assertLogs("osm.tasks", "ERROR"):
+            tasks.osm_import_followups_task()
+
+        self.order.move_days.assert_called_once_with()
+
+    def test_rides_are_moved_also_while_segments_are_running(self):
+        cache.add(tasks.segment_update_lock_key(None), 1)
+
+        tasks.osm_import_followups_task()
+
+        self.order.move_rides.assert_called_once_with()
 
     def test_held_segment_lock_is_noted(self):
         cache.add(tasks.segment_update_lock_key(None), 1)
