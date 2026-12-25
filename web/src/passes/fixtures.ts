@@ -25,6 +25,7 @@ export function seasonPass({ verdict, ...change }: Change = {}): SeasonPass {
       paid_off_on: "2026-02-14",
       paid_off_day: 15,
       at_latest: false,
+      from_lowest: false,
       more_days: null,
       unpriced_days: 0,
       break_even_ticket: null,
@@ -33,7 +34,8 @@ export function seasonPass({ verdict, ...change }: Change = {}): SeasonPass {
   };
 }
 
-export const area = (id: number, name: string, price: Money | null = chf("67.00"), own = false) => ({ id, name, price, own });
+export const area = (id: number, name: string, price: Money | null = chf("67.00"), own = false, price_high: Money | null = null) =>
+  ({ id, name, price, price_high, own });
 
 export function ticketDay(change: Partial<TicketDay> = {}): TicketDay {
   return {
@@ -43,6 +45,8 @@ export function ticketDay(change: Partial<TicketDay> = {}): TicketDay {
     day_ids: [11],
     ticket: chf("67.00"),
     other_ticket: null,
+    ticket_high: null,
+    other_ticket_high: null,
     source: "listed",
     ...change,
   };

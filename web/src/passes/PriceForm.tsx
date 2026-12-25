@@ -6,7 +6,7 @@ import { type PriceChange, saveTicketPrice, type TicketDay } from "../api/passes
 import { action, link } from "../app/ui";
 import { formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
-import { money } from "./PassesPage";
+import { priceText } from "./PassesPage";
 
 /** The six of the server's `CURRENCIES`. */
 const CURRENCIES = ["CHF", "EUR", "USD", "GBP", "JPY", "CNY"];
@@ -131,10 +131,13 @@ function byNeed(areas: TicketDay["areas"], passCurrency?: string) {
   return areas.toSorted((a, b) => need(a) - need(b));
 }
 
-/** The currency to offer, and the known amount only if it is in that currency: it is never read as another one. */
+/**
+ * The currency to offer, and the known amount only if it is in that currency: it is never read as another one. A range
+ * is no amount that was paid, so it isn't filled in either.
+ */
 function start(area: TicketDay["areas"][number], passCurrency?: string) {
   const currency = passCurrency ?? area.price?.currency ?? "CHF";
-  const amount = area.price?.currency === currency ? area.price.amount.replace(/\.00$/, "") : "";
+  const amount = area.price?.currency === currency && !area.price_high ? area.price.amount.replace(/\.00$/, "") : "";
   return { currency, amount };
 }
 
@@ -227,7 +230,7 @@ export function PriceForm({ day, prices: { editor, days, passCurrency } }: { day
               <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2">
                 <span className="min-w-0">{choice.name}</span>
                 <span className="ml-auto text-sm text-text-muted tabular-nums">
-                  {choice.price ? money(choice.price) : t("price.none")}
+                  {choice.price ? priceText(choice.price, choice.price_high) : t("price.none")}
                 </span>
               </span>
             </label>
@@ -273,8 +276,8 @@ export function PriceForm({ day, prices: { editor, days, passCurrency } }: { day
           </select>
         </label>
       </div>
-      {area.price && area.price.currency !== currency && (
-        <p className="pt-1 text-sm text-text-muted">{t("price.known", { amount: money(area.price) })}</p>
+      {area.price && (area.price.currency !== currency || area.price_high) && (
+        <p className="pt-1 text-sm text-text-muted">{t("price.known", { amount: priceText(area.price, area.price_high) })}</p>
       )}
       {own.size > 1 && <p className="pt-1 text-sm font-semibold">{t("price.replaces")}</p>}
       <p role="alert" id={`${id}-wrong`} className={`text-sm font-semibold ${failed ? "pt-2" : ""}`} style={{ color: DANGER }}>
