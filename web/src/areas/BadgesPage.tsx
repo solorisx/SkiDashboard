@@ -22,7 +22,9 @@ const LICENCE = "https://opendatacommons.org/licenses/odbl/";
 const FIRST = 4;
 
 const countries = new Intl.DisplayNames(["en"], { type: "region" });
-const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? countries.of(code) : null);
+/** As the cards of countries name them. */
+const countryName = (code: string | null) =>
+  code && /^[A-Z]{2}$/.test(code) ? placeName({ code, name_en: countries.of(code)!, name: "", name_de: "", name_fr: "" }) : null;
 
 /** A family the app has no words for yet is left out. */
 const isKnown = ({ family }: Badge) => KNOWN.has(family);
@@ -112,7 +114,9 @@ function Near({ badges, all, showAll }: { badges: Next[]; all: boolean; showAll:
   useEffect(() => {
     if (!all || !opened.current) return;
     opened.current = false;
-    list.current?.children[FIRST]?.querySelector("a")?.focus({ preventScroll: true });
+    // A row that leads nowhere takes the focus itself
+    const row = list.current?.children[FIRST] as HTMLElement | undefined;
+    (row?.querySelector("a") ?? row)?.focus({ preventScroll: true });
   }, [all]);
   const shown = all ? badges : badges.slice(0, FIRST);
   return (
@@ -124,7 +128,8 @@ function Near({ badges, all, showAll }: { badges: Next[]; all: boolean; showAll:
         {shown.map((badge) => (
           <li
             key={`${badge.family}-${badge.area?.id}-${badge.network?.id}-${badge.place?.code}`}
-            className="first:rounded-t-xl last:rounded-b-xl"
+            tabIndex={missing(badge) ? undefined : -1}
+            className={`first:rounded-t-xl last:rounded-b-xl ${focus}`}
           >
             <NearRow badge={badge} />
           </li>

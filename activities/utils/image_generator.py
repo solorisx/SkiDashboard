@@ -12,7 +12,16 @@ matplotlib.use("Agg")  # Use non-interactive backend
 import matplotlib.pyplot as plt
 from django.contrib.gis.geos import LineString
 from activities.devices import shown_device
-from activities.utils.image_basics import IMAGE_HEIGHT, IMAGE_WIDTH, _cut_to_width, _draw_brand, get_font, hex_to_rgb
+from activities.utils.image_basics import (
+    IMAGE_HEIGHT,
+    IMAGE_WIDTH,
+    _cut_to_width,
+    _draw_brand,
+    font_for,
+    get_font,
+    hex_to_rgb,
+    one_line,
+)
 from osm.geodesy import line_length_m
 
 logger = logging.getLogger(__name__)
@@ -154,6 +163,17 @@ def format_duration(duration):
     return f"{minutes}:{secs:02d}"
 
 
+def _fitted_name(draw, name, font, longest, keep, max_width):
+    """(text, font) of a name: cut after ``keep`` letters when longer than ``longest``.
+
+    A name in the CJK font is cut at ``max_width`` pixels instead: its letters are far wider.
+    """
+    chosen = font_for(name, font)
+    if chosen is not font:
+        return _cut_to_width(draw, name, chosen, max_width), chosen
+    return (f"{name[:keep]}..." if len(name) > longest else name), font
+
+
 def create_shareable_image(activity):
     """
     Create a shareable Instagram story-sized image (1080x1920px) with activity details.
@@ -179,25 +199,21 @@ def create_shareable_image(activity):
     y_offset = 60
 
     # Activity name
-    activity_name = activity.name or "Ski Activity"
+    activity_name = one_line(activity.name) or "Ski Activity"
     # Wrap text if too long
-    if len(activity_name) > 25:
-        activity_name = activity_name[:22] + "..."
+    activity_name, font = _fitted_name(draw, activity_name, font_title, 25, 22, 1000)
 
-    draw.text(
-        (IMAGE_WIDTH // 2, y_offset), activity_name, fill=hex_to_rgb(COLOR_TEXT_PRIMARY), anchor="mt", font=font_title
-    )
+    draw.text((IMAGE_WIDTH // 2, y_offset), activity_name, fill=hex_to_rgb(COLOR_TEXT_PRIMARY), anchor="mt", font=font)
     y_offset += 100
 
     # Ski area badge
-    ski_area_name = activity.ski_area.name if activity.ski_area else "Unknown Area"
-    if len(ski_area_name) > 30:
-        ski_area_name = ski_area_name[:27] + "..."
+    ski_area_name = one_line(activity.ski_area and activity.ski_area.name) or "Unknown Area"
+    ski_area_name, font_area = _fitted_name(draw, ski_area_name, font_small, 30, 27, 960)
 
     # Draw rounded rectangle for ski area badge
     badge_height = 50
     badge_padding = 20
-    text_bbox = draw.textbbox((0, 0), ski_area_name, font=font_small)
+    text_bbox = draw.textbbox((0, 0), ski_area_name, font=font_area)
     text_width = text_bbox[2] - text_bbox[0]
     badge_width = text_width + badge_padding * 2
     badge_x = (IMAGE_WIDTH - badge_width) // 2
@@ -211,7 +227,7 @@ def create_shareable_image(activity):
         ski_area_name,
         fill=hex_to_rgb(COLOR_TEXT_PRIMARY),
         anchor="mm",
-        font=font_small,
+        font=font_area,
     )
     y_offset += badge_height + 40
 
@@ -333,7 +349,7 @@ def create_shareable_image(activity):
     for lap in activity.laps.all():
         for lift_ride in lap.liftride_set.select_related("aerialway").all():
             if lift_ride.aerialway:
-                lift_name = lift_ride.aerialway.name or f"Lift {lift_ride.aerialway.id}"
+                lift_name = one_line(lift_ride.aerialway.name) or f"Lift {lift_ride.aerialway.id}"
                 lift_counts[lift_name] += 1
 
     # Get piste rides for this activity (>500m only)
@@ -414,11 +430,9 @@ def create_shareable_image(activity):
             # Left column: Lifts
             if i < len(top_lifts):
                 lift_name, count = top_lifts[i]
-                display_name = lift_name[:18] + "..." if len(lift_name) > 18 else lift_name
+                display_name, font = _fitted_name(draw, lift_name, font_item_name, 18, 18, 420)
                 text = f"{count}× {display_name}"
-                draw.text(
-                    (left_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font_item_name
-                )
+                draw.text((left_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font)
             elif i == len(top_lifts) and other_lifts_count > 0:
                 text = f"{other_lifts_count}× Other lifts"
                 draw.text(
@@ -429,15 +443,13 @@ def create_shareable_image(activity):
             if i < len(top_pistes):
                 piste_id, count = top_pistes[i]
                 piste_name = (
-                    PisteRide.objects.filter(piste_id=piste_id).first().piste.name
-                    or PisteRide.objects.filter(piste_id=piste_id).first().piste.ref
+                    one_line(PisteRide.objects.filter(piste_id=piste_id).first().piste.name)
+                    or one_line(PisteRide.objects.filter(piste_id=piste_id).first().piste.ref)
                     or f"unnamed_{piste_id}"
                 )
-                display_name = piste_name[:18] + "..." if len(piste_name) > 18 else piste_name
+                display_name, font = _fitted_name(draw, piste_name, font_item_name, 18, 18, 420)
                 text = f"{count}× {display_name}"
-                draw.text(
-                    (right_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font_item_name
-                )
+                draw.text((right_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font)
             elif i == len(top_pistes) and other_pistes_count > 0:
                 text = f"{other_pistes_count}× Other pistes"
                 draw.text(

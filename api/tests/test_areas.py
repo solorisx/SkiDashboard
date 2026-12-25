@@ -16,6 +16,7 @@ from django.test.utils import CaptureQueriesContext
 from activities.models import Activity, Lap, LiftRide, PisteRide
 from core.models import UserProfile
 from cost.models import SeasonPass
+from osm import area_map as area_maps
 from osm import history, piste_groups, tests_area_map, tests_piste_groups, topology
 from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Station, Way, WayNode
 
@@ -603,6 +604,7 @@ class HalfOfThePiste(AreasTestCase):
                 Piste.objects.all().delete()
                 # Lengths above 100 m, so that both ways count
                 first, _ = self.two_ways(area, 1000 * metres, 1000 * (100 - metres))
+                topology.bump_map()  # as whatever changes pistes does: the lines of an area are kept
                 ride(self.user, area, [first])
                 self.assertEqual([x["share"] for x in self.lines(area)], [share])
 
@@ -916,6 +918,8 @@ class QueryCounts(AreasTestCase):
         return area
 
     def all_counts(self, area):
+        # The lines of an area are read and kept once per map version, by the warm-up after an import
+        area_maps.members(SkiArea.objects.values_list("pk", flat=True))
         return [
             self.queries("/api/v1/areas"),
             self.queries("/api/v1/areas", q="alp"),

@@ -773,3 +773,52 @@ test("a change that fails in one build still reaches the others, and that build'
   expect([...all.keys()]).toEqual([cacheOf("1")]);
   expect(storedPaths()).toEqual([]);
 });
+
+/** A start of build `build`, which keeps the list it loads; no round of ahead.ts, as with data saving on. */
+async function update(build: string) {
+  await sweep();
+  readable(build, [DAYS]);
+  vi.advanceTimersByTime(1000);
+}
+
+test("five updates without the round: one older store at most, and the list is there offline", async () => {
+  for (const build of ["index-a.js", "index-b.js", "index-c.js", "index-d.js", "index-e.js"]) {
+    await update(build);
+    expect(all.size).toBeLessThanOrEqual(3);
+  }
+  await sweep();
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-e.js"].toSorted());
+  server = noNetwork;
+  expect(await read()).toEqual(["index-e.js"]);
+});
+
+test("installs that don't finish: the build that can start stays, and it alone", async () => {
+  readable("index-on.js", [DAYS], 5000);
+  programs.add("index-on.js");
+  for (const build of ["index-a.js", "index-b.js"]) await update(build);
+  await sweep();
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-on.js"].toSorted());
+});
+
+test("a build that can start but holds nothing readable: the newest readable stays beside it", async () => {
+  stored("index-on.js", [DAYS]);
+  programs.add("index-on.js");
+  readable("index-b.js", [DAYS], 1000);
+  readable("index-a.js", [DAYS], 2000);
+  await sweep();
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-b.js", "slopelog-data-1-index-on.js"].toSorted());
+});
+
+test.each([
+  ["can start", true],
+  ["can't start", false],
+])("a newer build that %s and holds no list doesn't displace the one with the list", async (_, starts) => {
+  readable("index-a.js", [DAYS], 2000);
+  readable("index-b.js", ["/api/v1/me", "/api/v1/days?page=1&page_size=50&lift_id=1"], 1000);
+  if (starts) programs.add("index-b.js");
+  await sweep();
+  expect([...all.keys()]).toContain("slopelog-data-1-index-a.js");
+  expect(all.has("slopelog-data-1-index-b.js")).toBe(starts);
+  server = noNetwork;
+  expect(await read()).toEqual(["index-a.js"]);
+});

@@ -574,6 +574,7 @@ class Queries(DaysTestCase):
 
     def test_a_day_is_the_same_for_one_and_ten_days_in_the_season(self):
         activity = self.ride(on(2026, 1, 20), "gondola_and_chair")
+        self.day(activity)  # the lines of the area are read once per map version
         one = self.queries(f"/days/{activity.pk}")
         for day in range(1, 10):
             self.ride(on(2026, 1, day), "gondola_and_chair")
@@ -596,6 +597,7 @@ class Queries(DaysTestCase):
         LiftRide.objects.filter(lap__activity=activity).exclude(pk=lift_ride.pk).delete()
         PisteRide.objects.filter(lap__activity=activity).exclude(pk=piste_ride.pk).delete()
         urls = (f"/days/{activity.pk}", f"/days/{activity.pk}/map")
+        self.day(activity)  # the lines of the area are read once per map version
         few = [self.queries(url) for url in urls]
         lifts, pistes = list(Aerialway.objects.all()), list(Piste.objects.all())
         for n in range(19):

@@ -117,6 +117,14 @@ test("the alt text says the figures, and the money only with the switch", async 
   await vi.waitFor(() => expect(screen.getByRole<HTMLImageElement>("img").alt).toContain("CHF\u00a041.09 a ski day"));
 });
 
+test("an amount that is only the lowest is said as such", async () => {
+  show({ cost: { ...seasonCost(), from_lowest: true } });
+  make();
+  await picture();
+  fireEvent.click(await toggle());
+  await vi.waitFor(() => expect(screen.getByRole<HTMLImageElement>("img").alt).toContain("At least CHF\u00a041.09 a ski day"));
+});
+
 test("the switch loads again, and the other picture can't be shared meanwhile", async () => {
   phone();
   let answer: (response: Response) => void = nothing;
