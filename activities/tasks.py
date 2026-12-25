@@ -19,6 +19,7 @@ from .sources import (
 import functools
 import logging
 import requests
+import time
 from datetime import timedelta, datetime
 from django.db import DatabaseError, transaction
 from django.db.models import F
@@ -26,6 +27,7 @@ from django.utils import timezone
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
+from core.account_deletion import _named_resource
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from . import corrected_days, history_import, reprocess_campaign, ride_edits, strava_quota, sync_status
@@ -73,6 +75,35 @@ def _strava_has_no_answer(exc):
         return True
     status = getattr(getattr(exc, "response", None), "status_code", None)
     return isinstance(exc, ObjectNotFound) or (isinstance(exc, Fault) and (status or 0) >= 500)
+
+
+def _names_application(response):
+    """Whether any error of a response names the app. ``_named_resource`` gives the token precedence."""
+    try:
+        errors = response.json()["errors"]
+        if isinstance(errors, dict):
+            errors = [errors]
+        return any(isinstance(error, dict) and error.get("resource") == "Application" for error in errors)
+    except Exception:
+        return False
+
+
+def _listing_is_refused(exc, user_id):
+    """Whether a listing failed for nothing the owner can fix: this user's link is dead, or Strava is away.
+
+    A refused app secret is the owner's to fix, so it is not.
+    """
+    if isinstance(exc, ValueError):  # no link, or bad data from Strava
+        return not SocialToken.objects.filter(account__user_id=user_id).exists()
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status in (400, 401) and _names_application(response):
+        return False
+    if status == 401:
+        return True
+    if status == 400:
+        return _named_resource(response) == "RefreshToken"
+    return not isinstance(exc, ObjectNotFound) and _strava_has_no_answer(exc)
 
 
 def _run_with_usage_backstop(task, deferrals, retry_kwargs, body, label, on_defer=None):
@@ -185,7 +216,8 @@ def run_scheduled_strava_sync(manual=False):
 def sync_strava_activity_task(
     self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0, quiet=False
 ):
-    """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing).
+    """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing): the
+    number of that listing, or ``True`` from a message without one (see ``sync_status``).
 
     ``force`` lets an update replace manual corrections; only the user's own reprocess sets it.
     ``quiet`` (history imports) sends no summary email and writes nothing to Strava.
@@ -261,7 +293,7 @@ def sync_strava_activity_task(
                     f"{type(e).__name__}, status {status}"
                 )
                 if track:
-                    sync_status.advance(user_id, failed=1)
+                    sync_status.advance(user_id, failed=1, run=track)
                 return
             if not strava_quota.is_rate_limited(e):
                 # Warnings: a queued task that fails is the ERROR of the task runner
@@ -270,16 +302,16 @@ def sync_strava_activity_task(
                 else:
                     logger.warning(f"Failed to sync Strava activity in task: {e}", exc_info=True, stack_info=True)
                 if track:
-                    sync_status.advance(user_id, failed=1)
+                    sync_status.advance(user_id, failed=1, run=track)
             if isinstance(e, DatabaseError):
                 raise without_database_message(e) from None
             raise
         if track:
             # A refused import counts as failed, so the sync still reaches its total
             if imported is False:
-                sync_status.advance(user_id, failed=1)
+                sync_status.advance(user_id, failed=1, run=track)
             else:
-                sync_status.advance(user_id, ok=1)
+                sync_status.advance(user_id, ok=1, run=track)
 
     kwargs = {"user_id": user_id, "activity_id": activity_id, "update": update}
     if force:
@@ -288,8 +320,8 @@ def sync_strava_activity_task(
         kwargs["quiet"] = True
     on_defer = None
     if track:
-        kwargs["track"] = True
-        on_defer = functools.partial(sync_status.waiting, user_id)
+        kwargs["track"] = track
+        on_defer = functools.partial(sync_status.waiting, user_id, run=track)
     label = f"Strava import of activity {activity_id}"
     if _user_is_gone(user_id, label):
         return
@@ -434,9 +466,23 @@ def sync_user_activities_task(user_id, all=False, update=False, scheduled=False)
 def parse_strava_activities_task(self, user_id, all=False, update=False, scheduled=False, _deferrals=0):
     flags = {"scheduled": True} if scheduled else {}
     kwargs = {"user_id": user_id, "all": all, "update": update, **flags}
-    body = functools.partial(_list_and_queue_strava_activities, user_id, all, update, scheduled)
+    numbers = []  # the listing's number, once it has one
+
+    def body():
+        try:
+            _list_and_queue_strava_activities(user_id, all, update, scheduled, numbers.append)
+        except Exception as exc:
+            # A queued listing ends here, as the next sweep lists again. Celery would log the error as ERROR
+            if self.request.called_directly or not _listing_is_refused(exc, user_id):
+                raise
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            logger.warning(f"Strava listing for user {user_id} given up: {type(exc).__name__}, status {status}")
+
+    def waiting(seconds):
+        sync_status.waiting(user_id, seconds, run=numbers[-1] if numbers else None)
+
     # A deferred sweep must not leave "waiting" behind: its retry would take that for a running sync
-    on_defer = None if scheduled else functools.partial(sync_status.waiting, user_id)
+    on_defer = None if scheduled else waiting
     label = f"Strava listing for user {user_id}"
     if _user_is_gone(user_id, label):
         return
@@ -450,7 +496,7 @@ def normal_sync_after(profile):
     return datetime.now() - timedelta(days=90)
 
 
-def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
+def _list_and_queue_strava_activities(user_id, all, update, scheduled=False, on_number=None):
     from django.conf import settings as django_settings
 
     user = User.objects.get(id=user_id)
@@ -468,25 +514,29 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
 
     # A scheduled sweep imports silently while another sync is showing its progress
     report = not (scheduled and sync_status.get(user.id)["state"] in sync_status.ACTIVE_STATES)
+    run = None
     if report:
-        sync_status.start(user.id, sync_status.LISTING)
+        run = int(time.time() * 1000)
+        if on_number:
+            on_number(run)
+        sync_status.start(user.id, sync_status.LISTING, run=run)
     # The listing is lazy: if Strava answers 429 part-way, the retry starts again at page 1. That is accepted, as
     # the scan is bounded by `after`.
     try:
         activities = load_activities(user, after=after)
     except ValueError:  # no linked account or token
         if report:
-            sync_status.fail(user.id, sync_status.NOT_CONNECTED)
+            sync_status.fail(user.id, sync_status.NOT_CONNECTED, run=run)
         raise
     except Exception as exc:
         if report:
-            _fail_sync(user.id, exc)
+            _fail_sync(user.id, exc, run)
         raise
     try:
         activities = list(activities)
     except Exception as exc:  # a ValueError here is bad data from Strava, not a missing account
         if report:
-            _fail_sync(user.id, exc)
+            _fail_sync(user.id, exc, run)
         raise
 
     listed_ids = [activity.id for activity in activities if is_imported_type(activity.type)]
@@ -510,17 +560,24 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
                 continue
         activity_ids.append(activity_id)
 
+    if sync_status.superseded(user.id, run):
+        logger.info(f"Strava listing for user {user.id} dropped: a newer full import has started.")
+        return
+
     # Before the drain is queued, so that no import can finish ahead of the total
     if report:
-        sync_status.listed(user.id, len(activity_ids), skipped)
+        sync_status.listed(user.id, len(activity_ids), skipped, run=run)
     if activity_ids:
-        extra = {} if report else {"track": False}
+        extra = {"track": run if report else False}
         try:
             drain_strava_sync_task.delay(user.id, activity_ids, update, **extra)
         except Exception as exc:
             if report:
-                _fail_sync(user.id, exc)
+                _fail_sync(user.id, exc, run)
             raise
+
+    if report and all:
+        sync_status.listed_in_full(user.id, run)
 
     UserProfile.objects.filter(user=user).update(last_strava_sync=timezone.now())
 
@@ -532,13 +589,13 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False):
             logger.error(f"History import: could not start for user {user.id}: {type(exc).__name__}")
 
 
-def _fail_sync(user_id, exc):
+def _fail_sync(user_id, exc, run):
     """Record why a sync stopped. A 429 is not a failure: the task is deferred."""
     if strava_quota.is_rate_limited(exc):
         return
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
     rejected = isinstance(exc, AccessUnauthorized) or (isinstance(exc, Fault) and status_code in (400, 401))
-    sync_status.fail(user_id, sync_status.RECONNECT if rejected else sync_status.STRAVA_ERROR)
+    sync_status.fail(user_id, sync_status.RECONNECT if rejected else sync_status.STRAVA_ERROR, run=run)
 
 
 @shared_task(bind=True, max_retries=None)
@@ -546,9 +603,12 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True
     """Queue the imports of one sync a minute apart, so a long history can't burst Strava's rate limit."""
     from django.conf import settings as django_settings
 
-    flags = {} if track else {"track": False}
+    flags = {} if track is True else {"track": track}
 
     def body():
+        if sync_status.superseded(user_id, track):
+            logger.info(f"Strava import queue for user {user_id} stopped: a newer full import has started.")
+            return
         ids = list(activity_ids)
         # Chains of consecutive syncs can overlap (the reconcile window re-lists ids not reached yet), and the user
         # may have deleted an activity since it was listed
@@ -559,7 +619,7 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True
             ids.pop(0)
         popped = len(activity_ids) - len(ids)
         if popped and track:
-            sync_status.advance(user_id, ok=popped)
+            sync_status.advance(user_id, ok=popped, run=track)
         if not ids:
             return
         try:
@@ -567,7 +627,7 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True
         except Exception as e:
             logger.warning(f"Could not queue Strava import of activity {ids[0]} for user {user_id}: {e}")
             if track:
-                sync_status.advance(user_id, failed=1)
+                sync_status.advance(user_id, failed=1, run=track)
         if ids[1:]:
             drain_strava_sync_task.apply_async(
                 args=(user_id, ids[1:], update),
@@ -576,7 +636,7 @@ def drain_strava_sync_task(self, user_id, activity_ids, update=False, track=True
             )
 
     kwargs = {"user_id": user_id, "activity_ids": list(activity_ids), "update": update, **flags}
-    on_defer = functools.partial(sync_status.waiting, user_id) if track else None
+    on_defer = functools.partial(sync_status.waiting, user_id, run=track) if track else None
     label = f"Strava import queue for user {user_id}"
     if _user_is_gone(user_id, label):
         return
