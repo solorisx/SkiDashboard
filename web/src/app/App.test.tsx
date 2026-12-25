@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { navigation, session } from "../api/client";
+import { ApiError, navigation, session } from "../api/client";
 import { t } from "../messages";
 import { fakeDevice } from "./fakeDevice";
 import { createQueryClient } from "./queryClient";
@@ -264,4 +264,20 @@ describe("the page starts again, with nothing on it", () => {
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
     expect(state()).toEqual(AS_BEFORE);
   });
+});
+
+test.each([
+  ["offline", "app.offline"],
+  ["server", "app.unreachable"],
+] as const)("who is signed in isn't stored and can't be asked (%s): a sentence says so", async (code, text) => {
+  vi.stubGlobal("fetch", () => Promise.reject(new ApiError(0, { code, message: code, fields: [] })));
+  client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={createMemoryRouter(routes)} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("heading", { level: 1, name: t(text) })).toBeDefined();
+  expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
 });

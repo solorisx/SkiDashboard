@@ -9,7 +9,7 @@ import { api, ApiError, sentAt } from "../api/client";
 // Nothing is stored that couldn't be deleted: this file only loads together with signing out without a signal
 import "./SignedOut";
 import { offline, type State } from "./state";
-import { cacheOf, dropAnswers, holder } from "./wipe";
+import { cacheOf, cachesOf, dropAnswers, holder } from "./wipe";
 
 /** An answer that takes longer is replaced by the stored one. */
 export const WAIT_MS = 5000;
@@ -44,14 +44,21 @@ const isOld = (entry: Response) => {
  * Every change of the stored answers. Opening a cache makes it, also one that a sign-out has just deleted: if the device
  * is no longer the user's, it goes.
  */
-async function change(user: string, by: (cache: Cache) => Promise<unknown>) {
-  const name = cacheOf(user);
+async function change(user: string, by: (cache: Cache) => Promise<unknown>, name = cacheOf(user)) {
   const cache = await caches.open(name);
   try {
     await by(cache);
   } finally {
     if (holder() !== user) await caches.delete(name);
   }
+}
+
+/** The names of the user's stored answers, of every build. */
+const buildsOf = async (user: string) => (await caches.keys()).filter((name) => name.startsWith(cachesOf(user)));
+
+/** The same change for every build: none may go on showing what is gone. */
+async function everywhere(user: string, by: (cache: Cache) => Promise<unknown>) {
+  for (const name of await buildsOf(user)) await change(user, by, name);
 }
 
 /** Gone, or no longer for this user: the stored answer goes too, and with a day or an area what belongs to it. */
@@ -83,7 +90,7 @@ async function written(drop: (cache: Cache) => Promise<unknown>) {
     const user = holder();
     if (!user) return;
     localStorage.setItem(CHANGED, String(Date.now()));
-    await change(user, drop);
+    await everywhere(user, drop);
   } catch {
     // Without storage nothing is stored
   }
@@ -111,7 +118,7 @@ export async function keep(url: string, response: Response, sent = Date.now()): 
     const user = holder();
     const about = response.headers.get("X-Slopelog-User");
     if (!user || (about ? about !== user : !SHARED.test(pathOf(url)))) return;
-    if (isGone(response)) return await change(user, (cache) => forget(url, cache));
+    if (isGone(response)) return await everywhere(user, (cache) => forget(url, cache));
     if (!response.ok) return;
     const body = await response.arrayBuffer();
     if (body.byteLength > LIMIT || isOutdated(url, sent)) return;
@@ -178,13 +185,31 @@ function noteArea(url: string) {
   }
 }
 
+/**
+ * Whether a worker has stored the program of the build whose answers these are: then the app can start as that build
+ * without a signal. The worker stores all files or none, and deletes those of other builds when it takes over.
+ */
+async function canStart(user: string, name: string): Promise<boolean> {
+  const script = document.querySelector<HTMLScriptElement>('script[type="module"]')?.src;
+  const entry = new URL(name.slice(cachesOf(user).length), script || window.location.href);
+  return !!(await caches.match(entry.href, { ignoreVary: true }));
+}
+
 /** At the start of the app, which loads this file. */
 export async function sweep() {
   try {
     const user = holder();
-    // Those of others and of older builds aren't read any more
-    await dropAnswers(user ? cacheOf(user) : undefined);
-    if (user) await change(user, shrink);
+    // Those of others aren't read any more
+    await dropAnswers(user ?? undefined);
+    if (!user) return;
+    // Makes this build's, if there is none yet
+    await change(user, shrink);
+    for (const name of await buildsOf(user)) {
+      if (name === cacheOf(user)) continue;
+      // Kept while an update isn't complete, and no longer than any stored answer
+      if (await canStart(user, name)) await change(user, shrink, name);
+      else await caches.delete(name);
+    }
   } catch {
     // Nothing can be read then either
   }
