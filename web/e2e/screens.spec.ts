@@ -19,6 +19,7 @@ import {
   compared,
   comparison,
   comparisonRow,
+  nextComparison,
   passDay,
   passDetail,
   seasonPass,
@@ -580,6 +581,78 @@ SCREENS.push(
   compareScreen("compare-no-days", "No ski day in a ski area", nothingToCompare("no_days")),
   { name: "compare-error", path: "/app/passes/compare", ready: "Something went wrong.", mock: { url: COMPARISON, status: 400, json: {} } },
   { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: PASSES, json: allPasses }, without: comparable },
+);
+
+// Passes for next season: the same invented days, at next season's made-up prices
+const NEXT_SEASON = "**/api/v1/pass-comparison/next*";
+const pre = compared(LONG_PASS, chf("1000.00"), { presale_until: "2026-04-03", later_price: chf("1200.00"), valid_from: "2026-11-01", valid_until: "2027-04-30" });
+const lone = compared("Lone Peak", chf("310.00"), { valid_from: "2026-11-01", valid_until: "2027-04-30" });
+// The Card counts 21 days at the long area; day tickets cost CHF 70 to 89 there and 54, the user's own, at Lone Peak
+const nextRow = (passes: (typeof pre)[], price: number, wanted: number, at: number, peak: number) => ({
+  ...comparisonRow(passes, `${price + at * 70 + peak * 54}.00`, `${price + at * 89 + peak * 54}.00`, at + peak),
+  days_on_passes: wanted + 12 - at - peak,
+});
+const nextDays = (wanted: number) =>
+  nextComparison({
+    days: wanted + 12,
+    basis_days: 36,
+    areas: [
+      { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: 24, wanted },
+      { id: 2, name: "Lone Peak", days: 12, wanted: 12 },
+    ],
+    rows: [
+      nextRow([pre, lone], 1310, wanted, wanted - 21, 0),
+      nextRow([pre], 1000, wanted, wanted - 21, 12),
+      nextRow([lone], 310, wanted, wanted, 0),
+      nextRow([], 0, wanted, wanted, 12),
+    ],
+    tickets: [
+      { ...ticketsOf(1, "Fictive Glacier Arena and Far Side Panorama World", "70.00", "89.00", wanted), from_last_season: true },
+      { ...ticketsOf(2, "Lone Peak", "54.00", "54.00", 12, true), from_last_season: true },
+    ],
+  });
+// The own pass at CHF 1 250 counts 20 days at the long area
+const aheadMine = nextComparison({
+  ...nextDays(24),
+  verdict: "close",
+  named: [0, null],
+  mine: { ...nextRow([compared("Home Hill and Lone Peak", chf("1250.00"), { limited: true })], 1250, 24, 4, 0) },
+});
+const aheadZero = nextComparison({
+  ...nextDays(24),
+  verdict: "no_days",
+  named: [],
+  days: 0,
+  areas: nextDays(24).areas.map((area) => ({ ...area, wanted: 0 })),
+  rows: [comparisonRow([], "0.00", "0.00", 0), comparisonRow([lone], "310.00", "310.00", 0), comparisonRow([pre], "1000.00", "1000.00", 0)].map((row) => ({ ...row, days_on_passes: 0 })),
+  tickets: [],
+});
+const januaryDays = (count: number) => Array.from({ length: count }, (_, day) => `2027-01-${String(day + 1).padStart(2, "0")}`);
+const aheadUnpriced = nextComparison({
+  ...nextDays(24),
+  verdict: "incomplete",
+  named: [],
+  rows: [
+    { ...comparisonRow([pre], "1000.00", "1000.00", 15, 15), days_on_passes: 21 },
+    { ...comparisonRow([], "0.00", "0.00", 36, 36), days_on_passes: 0 },
+  ],
+  missing: [
+    { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: januaryDays(24), currency: null },
+    { id: 2, name: "Far Side", days: januaryDays(12), currency: "GBP" },
+  ],
+  tickets: [],
+});
+const aheadNothing = (verdict: "no_offers" | "no_days") => nextComparison({ verdict, rows: [], named: [], areas: [], tickets: [] });
+const nextScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/next", ready, mock: { url: NEXT_SEASON, json } });
+SCREENS.push(
+  nextScreen("next-season-cheapest", "would be cheapest", nextDays(24)),
+  nextScreen("next-season-close", "too close to call", aheadMine),
+  nextScreen("next-season-zero", "there is no cheapest", aheadZero),
+  nextScreen("next-season-incomplete", "2 areas have no day-ticket price", aheadUnpriced),
+  nextScreen("next-season-no-offers", "No pass prices are listed", aheadNothing("no_offers")),
+  nextScreen("next-season-no-days", "No ski day in a ski area", aheadNothing("no_days")),
+  { name: "next-season-error", path: "/app/passes/next", ready: "Something went wrong.", mock: { url: NEXT_SEASON, status: 400, json: {} } },
+  { name: "passes-next-season", path: "/app/passes", ready: "Passes for next season", mock: { url: PASSES, json: allPasses }, without: { ...comparable, next_season: true } },
 );
 
 for (const theme of ["light", "dark"] as const) {
@@ -4630,4 +4703,76 @@ test("the comparison by keyboard: the way in, the season and what was counted", 
   await expect(page.locator("[data-counted]")).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/app\/passes$/);
+});
+
+/** Answers for the numbers asked, as the server would. */
+const answerNext = (page: Page) =>
+  page.route(NEXT_SEASON, (route) => {
+    const entry = new URL(route.request().url()).searchParams.getAll("days").find((days) => days.startsWith("1:"));
+    return route.fulfill({ json: nextDays(entry ? Number(entry.slice(2)) : 24) });
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, passes for next season`, () => {
+    test.use({ theme });
+
+    test("next-season-changed", async ({ page, checkScreen }) => {
+      await answerNext(page);
+      await page.goto("/app/passes/next");
+      const more = page.getByRole("button", { name: /^One day more in Fictive Glacier/ });
+      for (let tap = 0; tap < 3; tap++) await more.click();
+      await expect(page.getByRole("heading", { name: /^With 39 days/ })).toBeVisible();
+      await page.getByText("What was counted").click();
+      await checkScreen("next-season-changed");
+      await page.reload();
+      await expect(page.getByRole("heading", { name: /^With 39 days/ })).toBeVisible();
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`next season: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    for (const json of [nextDays(24), aheadMine, aheadZero, aheadUnpriced, aheadNothing("no_offers")]) {
+      await page.unroute(NEXT_SEASON);
+      await page.route(NEXT_SEASON, (route) => route.fulfill({ json }));
+      await page.goto("/app/passes/next");
+      await expect(page.locator("[data-top], [data-note]")).toBeVisible();
+      if (json.areas.length) await page.getByText("What was counted").click();
+      if (json.verdict === "incomplete") await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const cut = await page.locator("main *").evaluateAll((all) =>
+          all.filter((at) => !at.closest(".sr-only, select") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1).map((at) => at.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect(await splitWords(page)).toEqual([]);
+        for (const button of await page.locator("[data-days] button").all()) {
+          expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
+        }
+      }
+    }
+  });
+}
+
+test("next season by keyboard: the way in, a day more and back to this season", async ({ page }) => {
+  await answerNext(page);
+  await page.route(WITHOUT, (route) => route.fulfill({ json: { ...comparable, next_season: true } }));
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "Passes for next season" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Passes for next season" })).toBeFocused();
+  const more = page.getByRole("button", { name: /^One day more in Fictive Glacier/ });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-said]")).toContainText("With 37 days");
+  await expect(more).toBeFocused();
+  const back = page.getByRole("button", { name: "As this season" });
+  await back.focus();
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-said]")).toContainText("With the same 36 days");
+  await expect(back).toBeFocused();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Your passes" })).toBeVisible();
 });

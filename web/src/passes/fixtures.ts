@@ -101,8 +101,10 @@ const cost = ({ low, high }: ComparisonRow) => Number(low.amount) + Number(high.
 function possible<T extends Comparison>(answer: T) {
   const { verdict, rows, named, mine } = answer;
   if (verdict === "incomplete" || !rows.length) return answer;
+  if (verdict === "no_days" && named.length) throw new Error("No winner without a day");
   if (rows.some((row, at) => at > 0 && cost(row) < cost(rows[at - 1]!))) throw new Error("Rows out of order");
   const [first] = named;
+  if (verdict === "no_days") return answer;
   if (first === null ? cost(mine!) > cost(rows[0]!) : first !== 0) throw new Error("The first name isn't the cheapest");
   return answer;
 }

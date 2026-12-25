@@ -2,7 +2,7 @@
 
 import random
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from itertools import combinations, product
 from zoneinfo import ZoneInfo
@@ -609,6 +609,7 @@ class NextSeason(Ahead):
                                     (4, time(0, 30), False)):  # fmt: skip
                 with self.subTest(zone=zone, day=day, moment=moment):
                     today = datetime.combine(date(2026, 4, day), moment, tzinfo=ZoneInfo(zone))
+                    today = today.astimezone(dt_timezone.utc)  # as the clock gives it
                     [row] = [row for row in self.ahead(today=today)["rows"] if row["passes"]]
                     [offer] = row["passes"]
                     self.assertEqual(offer["price"], chf("1000.00" if on else "1200.00"))
