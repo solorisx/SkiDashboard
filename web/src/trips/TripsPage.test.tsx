@@ -6,8 +6,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import { type TripRow, tripName } from "../api/trips";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
+import { t as trips } from "../messages/trips";
 import { tripRow } from "./fixtures";
-import { t as trips, TripsPage } from "./TripsPage";
+import { TripsPage } from "./TripsPage";
 
 const text = (node: Element) => node.textContent!.replace(/[\u00a0\u202f]/g, " ");
 const area = (name: string, id: number) => ({ id, name });
@@ -42,7 +43,7 @@ test("lists trips by season in the server's order; single days only with a name,
   await screen.findByRole("heading", { level: 1, name: trips("trips.title") });
   expect(headings()).toEqual(["Season 2025/2026", "Season 2024/2025"]);
   expect(rows()).toEqual([
-    ["/trips/2", "Ten years of usFictive Peak, Musterberg14–15 Feb 2026 · 31 480 m down6 days"],
+    ["/trips/2", "Ten years of usFictive Peak, Musterberg14–15 Feb 202631 480 m down6 days"],
     // Renamed, so shown though it is one day; without metres
     ["/trips/3", "First turnsFictive Peak9 Mar 20251 day"],
   ]);
@@ -52,7 +53,7 @@ test("lists trips by season in the server's order; single days only with a name,
   fireEvent.click(screen.getByRole("button", { name: "With single days 3" }));
   expect(headings()).toEqual(["Season 2026/2027", "Season 2025/2026", "Season 2024/2025"]);
   // An automatic name is the areas, which then aren't said again
-  expect(rows()[0]).toEqual(["/trips/1", "Fictive Peak13 Dec 2026 · 9 160 m down1 day"]);
+  expect(rows()[0]).toEqual(["/trips/1", "Fictive Peak13 Dec 20269 160 m down1 day"]);
   expect(router.state.location.search).toBe("?days=all");
   fireEvent.click(only);
   expect(router.state.location.search).toBe("");

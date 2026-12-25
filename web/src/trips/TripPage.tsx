@@ -10,7 +10,8 @@ import { action, Failed, Heading, link, Loading, message, Page } from "../app/ui
 import { Row } from "../days/DaysPage";
 import { newText } from "../days/newText";
 import { formatDateRange, formatDayMonth, formatNumber } from "../format";
-import { t } from "./TripsPage";
+import { t } from "../messages/trips";
+import { Dotted } from "./TripsPage";
 
 const MOST_CHARACTERS = 200;
 /** Something that shows, as the server asks (api/trips.py): not only format characters, spaces, marks and blanks. */
@@ -59,6 +60,8 @@ function Figures({ trip }: { trip: Trip }) {
 /** Puts the new name on the screens that are stored, so that none shows the old one on the way to the server's answer. */
 function useRename(id: number) {
   const client = useQueryClient();
+  // The stored list was dropped (api/client.ts): read again at once, so that it is there without a signal
+  const reread = () => void client.fetchQuery({ ...tripsQuery, staleTime: 0 }).catch(() => {});
   return useMutation({
     mutationFn: (name: string | null) => renameTrip(id, name),
     // Offline it fails at once instead of waiting for a connection
@@ -72,10 +75,13 @@ function useRename(id: number) {
         client.setQueryData(dayQuery(ride.id).queryKey, (day) => (day?.trip ? { ...day, trip: { ...day.trip, name: trip.name } } : day));
       }
       void client.invalidateQueries({ queryKey: ["days"] });
+      reread();
     },
     onError: (error) => {
       // Gone: the page says so once it has asked again
-      if (error instanceof ApiError && error.status === 404) void client.invalidateQueries({ queryKey: ["days"] });
+      if (!(error instanceof ApiError) || error.status !== 404) return;
+      void client.invalidateQueries({ queryKey: ["days"] });
+      reread();
     },
   });
 }
@@ -253,13 +259,14 @@ function TripView({ id }: { id: number }) {
   const trip = query.data;
   const fresh = newText(trip.new);
   // Without a name of its own the title says the areas already, up to two of them
-  const areas = trip.name !== null || trip.areas.length > 2 ? trip.areas.map((area) => area.name).join(" · ") : "";
-  const when = `${formatDateRange(trip.start, trip.end)} · ${t("days.season", { season: trip.season.replace("-", "/") })}`;
+  // A space that doesn't break before each dot: no line starts with one
+  const areas = trip.name !== null || trip.areas.length > 2 ? trip.areas.map((area) => area.name).join("\u00a0· ") : "";
+  const when = [formatDateRange(trip.start, trip.end), t("days.season", { season: trip.season.replace("-", "/") })];
   return (
     <Page>
       <p className="text-sm text-text-muted">
         {areas && <span className="block font-semibold">{areas}</span>}
-        {when}
+        <Dotted parts={when} />
       </p>
       <Name trip={trip} />
       {fresh && (

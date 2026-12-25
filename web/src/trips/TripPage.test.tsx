@@ -1,16 +1,17 @@
 import { onlineManager, type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { dayQuery } from "../api/days";
+import { dayQuery, POLL_MS } from "../api/days";
 import { type Trip, tripsQuery } from "../api/trips";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
+import { t as trips } from "../messages/trips";
 import { ride, trip, tripRow } from "./fixtures";
 import { TripPage } from "./TripPage";
-import { t as trips } from "./TripsPage";
 
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const clean = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
 const areas = [
   { id: 3, name: "Fictive Peak" },
@@ -19,13 +20,20 @@ const areas = [
 const named = (change: Partial<Trip> = {}) => trip({ name: "Ten years of us", areas, ...change });
 
 const sent: unknown[] = [];
+const reads: string[] = [];
 let client: QueryClient;
+/** Answers a read of the list. */
+let list: () => Response | Promise<Response>;
 
 /** `write` answers a rename and changes what `read` says from then on. */
 function show(read: () => Trip | Response, write?: (name: string | null) => Response | Promise<Response>, path = "/trips/5") {
   sent.length = 0;
+  reads.length = 0;
   vi.stubGlobal("fetch", async (request: Request) => {
     if (request.method === "GET") {
+      const asked = new URL(request.url).pathname;
+      reads.push(asked);
+      if (asked === "/api/v1/trips") return list();
       const answer = read();
       return answer instanceof Response ? answer : Response.json(answer);
     }
@@ -45,6 +53,7 @@ function show(read: () => Trip | Response, write?: (name: string | null) => Resp
 /** A server that takes the name. */
 function renaming(start = named()) {
   let now = start;
+  list = () => Response.json([tripRow({ name: now.name })]);
   show(
     () => now,
     (name) => {
@@ -54,8 +63,12 @@ function renaming(start = named()) {
   );
 }
 
+beforeEach(() => {
+  list = () => Response.json([]);
+});
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   onlineManager.setOnline(true);
   vi.unstubAllGlobals();
 });
@@ -73,7 +86,7 @@ const alert = () => screen.getByRole("alert").textContent;
 test("areas and dates, name, what was new, the figures and the days; two recordings on a date are one best day", async () => {
   show(() => named({ descent: 11_270 }));
   expect((await heading()).textContent).toBe("Ten years of us");
-  expect(page()).toContain("Fictive Peak · Musterberg14–15 Feb 2026 · Season 2025/2026");
+  expect(page()).toContain("Fictive Peak · Musterberg14–15 Feb 2026Season 2025/2026");
   expect(document.querySelector("mark")?.textContent).toBe("2 new pistes, 1 new lift");
   // 3 390 and 2 880 on the 14th are more than the 5 000 of the 15th
   expect(figures()).toBe("11 270metres downSki days2Lift rides12Most, on 14 Feb6 270 m");
@@ -121,7 +134,8 @@ test("rename: trimmed, sent, shown at once, and the stored list and day pages ha
   expect((await heading()).textContent).toBe("Cousins");
   expect(client.getQueryData(tripsQuery.queryKey)?.[0]?.name).toBe("Cousins");
   expect(client.getQueryData(dayQuery(8).queryKey)?.trip?.name).toBe("Cousins");
-  expect(client.getQueryState(tripsQuery.queryKey)?.isInvalidated).toBe(true);
+  // Read again at once, though no screen shows the list
+  await vi.waitFor(() => expect(reads.filter((path) => path === "/api/v1/trips")).toHaveLength(1));
   expect(client.getQueryState(dayQuery(8).queryKey)?.isInvalidated).toBe(true);
   expect(document.activeElement).toBe(screen.getByRole("button", { name: trips("trip.rename") }));
   expect(screen.getByText(trips("trip.saved"))).toBeDefined();
@@ -192,6 +206,8 @@ test("while it saves the button waits, and sends once", async () => {
   expect((screen.getByRole("button", { name: trips("trip.cancel") }) as HTMLButtonElement).disabled).toBe(true);
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   answer(Response.json(named({ name: "Cousins" })));
+  await vi.waitFor(() => expect(screen.queryByLabelText(trips("trip.name"))).toBeNull());
+  expect(sent).toHaveLength(1);
 });
 
 test("cancel and Escape leave the name, and focus goes back to the pencil", async () => {
@@ -232,4 +248,37 @@ test("gone while renaming: the page says so, also over what it showed", async ()
 test("an address that is no id", async () => {
   show(() => named(), undefined, "/trips/abc");
   expect((await heading()).textContent).toBe(t("app.notFound"));
+});
+
+test("a read of the list that is under way does not put the old name back", async () => {
+  renaming();
+  await open();
+  client.setQueryData(tripsQuery.queryKey, [tripRow({ name: "Ten years of us" })]);
+  let old!: (response: Response) => void;
+  list = () => new Promise<Response>((resolve) => (old = resolve));
+  void client.fetchQuery({ ...tripsQuery, staleTime: 0 }).catch(() => {});
+  await vi.waitFor(() => expect(old).toBeDefined());
+  const late = old;
+  list = () => Response.json([tripRow({ name: "Cousins" })]);
+  type("Cousins");
+  save();
+  await vi.waitFor(() => expect(screen.queryByLabelText(trips("trip.name"))).toBeNull());
+  late(Response.json([tripRow({ name: "Ten years of us" })]));
+  await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(client.getQueryData(tripsQuery.queryKey)?.[0]?.name).toBe("Cousins");
+});
+
+test("asks again while one of its days is being analysed, and stops when all are done", async () => {
+  vi.useFakeTimers();
+  let done = false;
+  show(() => trip({ rides: [ride({ processed: done })] }));
+  await wait(100);
+  expect(reads).toHaveLength(1);
+  await wait(POLL_MS);
+  expect(reads).toHaveLength(2);
+  done = true;
+  await wait(POLL_MS);
+  await wait(3 * POLL_MS);
+  expect(reads).toHaveLength(3);
 });

@@ -86,7 +86,7 @@ const auth: Middleware = {
     if (day) await store().then(({ dropDay }) => dropDay(day)).catch(() => {});
     if (!SAFE.has(request.method) && (response.ok || response.status === 404) && TRIP.test(request.url)) {
       const answer = response.ok ? ((await response.clone().json()) as components["schemas"]["TripOut"]) : null;
-      await store().then(({ dropDay }) => dropDay(...(answer?.rides.map((ride) => String(ride.id)) ?? []))).catch(() => {});
+      await store().then(({ dropTrips }) => dropTrips(answer?.rides.map((ride) => ride.id) ?? [])).catch(() => {});
     }
     const stored = response.headers.has("X-Stored-At");
     const copy = !stored && isKept(request) ? response.clone() : null;

@@ -673,6 +673,36 @@ ownSession("the trips and a trip that were opened open again without a signal", 
   await expect(offlineLine(page)).toHaveText(/data from/);
 });
 
+// Writes to the seeded account and puts the name back: once, not in both sizes at a time
+ownSession("after a rename Days, Areas and the trips still open without a signal", async ({ page, context, owner }, info) => {
+  ownSession.skip(info.project.name !== "phone", "writes");
+  await page.goto("/app/areas");
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/areas");
+  await page.goto("/app/trips?days=all");
+  await page.locator("main li a").first().click();
+  await page.getByRole("button", { name: "Rename the trip" }).click();
+  await page.getByLabel("Name of the trip").fill("A made-up name");
+  // The list is read again though it is not on the screen
+  const list = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/trips");
+  await page.getByRole("button", { name: "Save" }).click();
+  await list;
+  await expect.poll(() => answers(page, owner)).toContain("/api/v1/trips");
+
+  await context.setOffline(true);
+  await page.goto("/app/");
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  await page.goto("/app/areas");
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible();
+  await page.goto("/app/trips?days=all");
+  await expect(page.getByRole("main")).toContainText("A made-up name");
+
+  await context.setOffline(false);
+  await page.locator("main li a", { hasText: "A made-up name" }).click();
+  await page.getByRole("button", { name: "Rename the trip" }).click();
+  await page.getByRole("button", { name: "Use the automatic name" }).click();
+  await expect(page.locator("main h1")).not.toHaveText("A made-up name");
+});
+
 ownSession("an answer that arrives after the sign-out, or is about somebody else, isn't kept or shown", async ({ page, context, owner }) => {
   await expect.poll(() => answers(page, owner)).toContain("/api/v1/days");
   let release: (() => void) | undefined;

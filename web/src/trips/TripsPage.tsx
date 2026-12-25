@@ -5,43 +5,22 @@ import { Link, useSearchParams } from "react-router";
 import { type TripRow, tripName, tripsQuery } from "../api/trips";
 import { Failed, Heading, Loading, Page } from "../app/ui";
 import { formatDateRange, formatNumber } from "../format";
-import { translator } from "../messages";
-import { en } from "../messages/en";
+import { t, tn } from "../messages/trips";
 
-// Loaded with these screens and not with the app
-export const { t, tn } = translator({
-  ...en,
-  "trips.title": "Your trips",
-  "trips.intro": "Ski days with at most one day off in between.",
-  "trips.only": "Trips {count}",
-  "trips.all": "With single days {count}",
-  "trips.days.one": "day",
-  "trips.days.other": "days",
-  "trips.empty": "No trip yet",
-  "trips.emptyText": "Two ski days with at most one day off between them become a trip here, by themselves.",
-  "trip.one": "Trip",
-  "trip.back": "Go to your trips",
-  "trip.notFound": "This trip doesn't exist.",
-  "trip.skiDays": "Ski days",
-  "trip.best": "Most, on {date}",
-  "trip.metres": "{metres} m",
-  "trip.days": "Days",
-  "trip.rename": "Rename the trip",
-  "trip.name": "Name of the trip",
-  "trip.save": "Save",
-  "trip.saving": "Saving…",
-  "trip.cancel": "Cancel",
-  "trip.automatic": "Use the automatic name",
-  "trip.automaticName": "“{name}”",
-  "trip.saved": "Name saved",
-  "trip.empty": "Enter a name.",
-  "trip.tooLong": "Use at most {count} characters.",
-  "trip.refused": "This name can't be used. Change it and try again.",
-  "trip.offline": "The name wasn't saved. Check your connection and try again.",
-  "trip.failed": "The name couldn't be saved. Try again.",
-} as const);
-
-const separator = " · ";
+/** Parts side by side with a dot between them, which neither starts nor ends a line: that of a line's first part lies outside and is cut off. */
+export function Dotted({ parts }: { parts: string[] }) {
+  return (
+    <span className="block overflow-hidden">
+      <span className="-ml-4 flex flex-wrap">
+        {parts.map((part) => (
+          <span key={part} className="relative pl-4 before:absolute before:left-0 before:w-4 before:text-center before:content-['·']">
+            {part}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
 
 /** A single day is listed with the trips only once it has a name of its own. */
 const isTrip = (trip: TripRow) => trip.days > 1 || trip.name !== null;
@@ -60,14 +39,7 @@ function Row({ trip }: { trip: TripRow }) {
             <span className="block text-sm text-text-secondary">{trip.areas.map((area) => area.name).join(t("list.separator"))}</span>
           )}
           <span className="block text-sm text-text-muted">
-            {/* A line breaks between the dates and the metres, not within them */}
-            <span className="inline-block">{formatDateRange(trip.start, trip.end)}</span>
-            {descent > 0 && (
-              <>
-                {separator}
-                <span className="inline-block">{t("day.descent", { metres: formatNumber(descent) })}</span>
-              </>
-            )}
+            <Dotted parts={[formatDateRange(trip.start, trip.end), ...(descent > 0 ? [t("day.descent", { metres: formatNumber(descent) })] : [])]} />
           </span>
         </span>
         <span className="shrink-0 text-sm text-text-muted">
