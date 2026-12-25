@@ -149,8 +149,10 @@ def note_granted(request, sociallogin):
             # Said only where it was on
             if profile.filter(opt_in_strava_write=True).update(opt_in_strava_write=False):
                 write_access.lost(owner.pk)
-        elif asked and own:
-            profile.update(opt_in_strava_write=True)
+        elif own:
+            if asked:
+                profile.update(opt_in_strava_write=True)
+            # Granted again, whether or not this session asked: nothing is lost any more
             write_access.forget(owner.pk)
     # Another account's link that someone tried to connect: nothing to tell them about their own
     if not (own or request.user.is_anonymous):
@@ -246,8 +248,11 @@ def state(request):
     account = _account(user).first()
     may_write = bool(profile and profile.opt_in_strava_write)
     missing = request.session.get(MISSING, []) if account else []
+    if may_write:
+        # Declined in this session and granted in another: writing works
+        missing = [what for what in missing if what != "write"]
     # Lost without their doing: in every session, not only where Strava's answer came in
-    if account and not may_write and "write" not in missing and write_access.is_lost(user.id):
+    elif account and "write" not in missing and write_access.is_lost(user.id):
         missing = [*missing, "write"]
     return {
         "connected": account is not None,

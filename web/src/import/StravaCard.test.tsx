@@ -360,7 +360,7 @@ test("says that Strava didn't allow reading, with its button to connect again", 
   expect(connect()).not.toBeNull();
 });
 
-const UNWRITTEN = "Slopelog can't write to Strava at the moment. Switch it on again in the settings.";
+const UNWRITTEN = "Slopelog can't write to Strava at the moment. Switch it on in the settings.";
 
 test("says once that writing is off, with the way to the settings", async () => {
   await show({ missing: ["write"] });

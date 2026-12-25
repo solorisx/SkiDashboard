@@ -3407,9 +3407,10 @@ class ActivityParser:
 
         except StravaWritePermissionError:
             # Token lacks activity:write — reset user to read-only and propagate
-            profile.opt_in_strava_write = False
-            profile.save(update_fields=["opt_in_strava_write"])
-            write_access.lost(activity_instance.user_id)
+            # Not if it was switched off while the write was in flight: then nothing was lost
+            writing = UserProfile.objects.filter(pk=profile.pk, opt_in_strava_write=True)
+            if writing.update(opt_in_strava_write=False):
+                write_access.lost(activity_instance.user_id)
             logger.warning(
                 f"Reset opt_in_strava_write=False for user {activity_instance.user_id}: "
                 "Strava token is missing activity:write_permission"

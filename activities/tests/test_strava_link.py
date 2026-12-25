@@ -871,6 +871,20 @@ class LostWriteAccessTests(FakedStrava, TestCase):
         self.assertEqual(strava_link.state(request)["missing"], ["read", "write"])
         self.assertEqual(request.session["strava_missing"], ["read"])
 
+    def test_declined_in_one_session_and_granted_in_another(self):
+        self.writer()
+        request = RequestFactory().get("/")
+        request.user = self.user
+        request.session = {"strava_missing": ["read", "write"]}
+        self.assertEqual(strava_link.state(request)["missing"], ["read"])
+
+    def test_granted_without_having_asked_ends_it(self):
+        write_access.lost(self.user.pk)
+        self.writer()
+        self.client.force_login(self.user)
+        self.back(WRITE)
+        self.assertIsNone(self.cached())
+
     def test_only_while_connected_and_off(self):
         write_access.lost(self.user.pk)
         self.writer()

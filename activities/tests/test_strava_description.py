@@ -270,6 +270,16 @@ class GivingUpTests(DescriptionBase):
         self.assertFalse(self.profile.opt_in_strava_write)
         self.assertTrue(write_access.is_lost(self.user.pk))
 
+    def test_switched_off_while_the_write_was_in_flight(self):
+        def switched_off_then_refused(*args, **kwargs):
+            UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=False)
+            raise strava_interface.StravaWritePermissionError("refused")
+
+        refused = mock.patch("activities.activity_parser.update_activity_description", switched_off_then_refused)
+        with refused, self.assertLogs("activities", "INFO"):
+            self.assertIsNone(self.run_task())
+        self.assertFalse(write_access.is_lost(self.user.pk))
+
     def test_other_errors_do_not_count_as_lost_access(self):
         errors = [fault(code) for code in (400, 403, 429, 500, 503)]
         errors += [fault(401, AccessUnauthorized), requests.ReadTimeout(), requests.ConnectionError()]
