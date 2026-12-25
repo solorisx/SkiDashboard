@@ -363,9 +363,8 @@ def get_recap(request, season: str = ""):
 
     ``new``: lifts and pistes ridden for the first time ever, as on the days; ``first_time``: no earlier day there.
     ``best``: by ski day, the most lift rides, different pistes, new lifts and pistes, and metres down. ``seasons``:
-    days per month of each season. ``dates``: a
-    season's ski days with what was new on each. 404 for a malformed season, 403 ``plan_limit`` for one outside the plan, and for
-    all time in a limited plan.
+    days per month of each season. ``dates``: a season's ski days with what was new on each. 404 for a malformed season,
+    403 ``plan_limit`` for one outside the plan, and for all time in a limited plan.
     """
     _period(request, season)
     return recap(request.scope, request.user, season)
