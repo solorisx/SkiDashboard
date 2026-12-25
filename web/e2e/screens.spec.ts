@@ -1291,7 +1291,7 @@ const COSTS = [
   ["season-cost", seasonCost(), "2025-2026", "a ski day"],
   ["season-cost-so-far", seasonCost({ per_day: chf("306.67"), passes: [chf("920.00")], tickets: [], days: 3, ticket_days: 0 }), "", "a ski day so far"],
   ["season-cost-at-least", seasonCost({ from_lowest: true, per_day: chf("50.42"), pass_ids: [1, 2], passes: [chf("1310.00")], unused_pass_ids: [4], days_without_area: 2 }), "2025-2026", "At least CHF"],
-  ["season-cost-missing", seasonCost({ per_day: null, reason: "missing", unpriced_days: 2, pass_ids: [3], passes: [chf("690.00")] }), "2025-2026", "2 days without a price"],
+  ["season-cost-missing", seasonCost({ per_day: null, reason: "missing", unpriced_days: 2, pass_ids: [3], passes: [chf("690.00")] }), "2025-2026", "2 days without your price"],
   ["season-cost-currencies", seasonCost({ per_day: null, reason: "currencies", tickets: [eur("1959.00")] }), "2025-2026", "two currencies"],
   ["season-cost-two-seasons", seasonCost({ per_day: null, reason: "two_seasons" }), "2025-2026", "another season"],
   ["season-cost-tickets", seasonCost({ pass_ids: [], passes: [], per_day: chf("63.93") }), "2025-2026", "Day tickets CHF"],
@@ -1349,7 +1349,7 @@ test("season cost: right after a price was entered, and when the server can't be
   await page.route(COST, (route) => (reached ? route.fulfill({ json: cost }) : route.abort()));
   await page.route(WITHOUT, (route) => route.fulfill({ json: someWithout }));
   await page.goto("/app/season?season=2025-2026");
-  await page.getByRole("link", { name: "2 days without a price" }).click();
+  await page.getByRole("link", { name: "2 days without your price" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Days without a pass" })).toBeVisible();
   cost = seasonCost();
   await page.goBack();
