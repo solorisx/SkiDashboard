@@ -47,12 +47,13 @@ export const seasonQuery = queryOptions({
   refetchOnWindowFocus: "always",
 });
 
-/** One season on its own page. Under "days" as well. */
+/** One season on its own page, or with "all" all of them. Under "days" as well. */
 export const recapQuery = (season: string) =>
   queryOptions({
     queryKey: ["days", "recap", season],
     queryFn: async ({ signal }) => {
-      const { data } = await api.GET("/api/v1/recap", { params: { query: { season } }, signal });
+      const query = season === "all" ? {} : { season };
+      const { data } = await api.GET("/api/v1/recap", { params: { query }, signal });
       if (!data) throw new Error("Empty response");
       return data;
     },

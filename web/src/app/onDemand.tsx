@@ -1,9 +1,10 @@
 /** Screens that aren't part of the first load: how they are shown, and when they are asked for. */
-import { type QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
-import { isValidElement, type ReactNode } from "react";
-import { matchRoutes, type RouteObject } from "react-router";
+import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isValidElement, type ReactNode, useEffect } from "react";
+import { matchRoutes, type RouteObject, useParams } from "react-router";
 
 import { reloadOnceAnswered } from "../api/client";
+import { dayQuery } from "../api/days";
 import { meQuery } from "../api/me";
 import { Failed, Heading, Loading, Page } from "./ui";
 
@@ -11,6 +12,7 @@ import { Failed, Heading, Loading, Page } from "./ui";
 // route's element itself (or an element with its name as `part`, as `FixRoute`), or a start on its address doesn't load it
 // early
 export const PARTS = {
+  day: () => import("../days/DayPage"),
   areas: () => import("../areas/areaScreens"),
   season: () => import("../season/SeasonPage"),
   next: () => import("../next/NextPage"),
@@ -36,7 +38,8 @@ const partQuery = <N extends Name>(part: N) =>
     retry: false,
   });
 
-type Props<N extends Name> = { part: N; title: string; show: (loaded: Loaded<N>) => ReactNode };
+/** Without a `title` there is no heading until the screen draws its own. */
+type Props<N extends Name> = { part: N; title?: string; show: (loaded: Loaded<N>) => ReactNode };
 
 function Part<N extends Name>({ part, title, show }: Props<N>) {
   const loaded = useQuery(partQuery(part));
@@ -45,12 +48,15 @@ function Part<N extends Name>({ part, title, show }: Props<N>) {
   const retry = async () => {
     if (!(await loaded.refetch()).data) await reloadOnceAnswered();
   };
+  const failed = loaded.isError && <Failed page={!title} error={loaded.error} retry={() => void retry()} />;
+  // As the screen itself shows it while it loads
+  if (!title) return failed ? <Page>{failed}</Page> : <Loading />;
   return (
     <Page>
       <Heading title={title} className="text-2xl font-bold">
         {title}
       </Heading>
-      {loaded.isError ? <Failed error={loaded.error} retry={() => void retry()} /> : <Loading />}
+      {failed || <Loading />}
     </Page>
   );
 }
@@ -59,6 +65,18 @@ function Part<N extends Name>({ part, title, show }: Props<N>) {
 export function OnDemand<N extends Name>(props: Props<N>) {
   // Its own heading for each part, which takes the focus
   return <Part key={props.part} {...props} />;
+}
+
+const showDay = (day: Loaded<"day">) => <day.DayPage />;
+
+/** The page of one day: its figures are asked for along with the screen, not after it. */
+export function DayRoute({ part }: { part: "day" }) {
+  const { id = "" } = useParams();
+  const client = useQueryClient();
+  useEffect(() => {
+    if (/^\d{1,15}$/.test(id)) void client.prefetchQuery(dayQuery(Number(id)));
+  }, [client, id]);
+  return <OnDemand part={part} show={showDay} />;
 }
 
 // A wait first: a browser can be idle between the answer to `/me` and the screen's own requests
@@ -71,8 +89,8 @@ function whenIdle(run: () => void) {
 }
 
 /**
- * Asks for parts before they are tapped: at once the one of the address the app is started with, those of Areas and
- * Next when the first screen is at rest, and the one of a tab as a finger or the mouse goes down on it.
+ * Asks for parts before they are tapped: at once the one of the address the app is started with, those of a day, Areas
+ * and Next when the first screen is at rest, and the one of a tab as a finger or the mouse goes down on it.
  * A part that doesn't come is asked for again when its screen is opened.
  */
 export function loadEarly(client: QueryClient, routes: RouteObject[]) {
@@ -101,6 +119,7 @@ export function loadEarly(client: QueryClient, routes: RouteObject[]) {
       waiting = false;
       if (!atRest()) return;
       stop();
+      load("day");
       load("areas");
       load("next");
     });

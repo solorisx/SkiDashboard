@@ -1,12 +1,15 @@
 """Signing in, signing up and the pages around them: one layout, nothing from other hosts, and back to where one was."""
 
+import re
 from html.parser import HTMLParser
+from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from allauth.socialaccount.models import SocialAccount, SocialApp
-from django.contrib.auth.models import User
+from django.conf import settings
+from django.contrib.auth.models import AnonymousUser, User
 from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase, override_settings
@@ -14,6 +17,7 @@ from django.urls import reverse
 from django.utils.crypto import get_random_string
 
 from core.models import UserProfile
+from core.tests_heading_order import heading_levels
 from core.tests_strava_signin import _response
 from core.unsubscribe import make_token
 
@@ -316,3 +320,111 @@ class AccountPageTests(TestCase):
                 response = self.strava(reverse("strava_login") + f"?process=login&next={other}")
                 self.assertEqual(response["Location"], "/")
                 self.client.logout()
+
+
+# The approved words, in the order of the page
+LANDING = [
+    "Slopelog",
+    "Sign in",
+    "Which lifts and pistes did you ride?",
+    "Slopelog reads the recording of your ski day. It names the lifts and pistes, and marks the ones that were new "
+    "to you.",
+    "Example",
+    "2 new lifts · 1 new piste",
+    "Marmot Gondola",
+    "gondola",
+    "Larch Chairlift",
+    "chairlift",
+    "7",
+    "Chamois Run",
+    "red",
+    "Create account",
+    "What is left",
+    "A map of each ski area shows what you have ridden and which lifts and pistes are still to come.",
+    "Did your pass pay off?",
+    "Enter what your season pass and the day tickets cost, and see on which day it paid off, or how many days are "
+    "missing.",
+    "From your watch or Strava",
+    "Connect Strava, or add GPX or FIT files. Works with Garmin, Apple Watch, Polar, Suunto and COROS.",
+    "Is my ski area covered? See the list",
+    "Privacy",
+    "Terms",
+]
+
+
+class Words(HTMLParser):
+    """The text of the body, one entry per element, without the scripts."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.words, self.skip = [], False
+        self.feed(html[html.index("<body") :])
+
+    def handle_starttag(self, tag, attrs):
+        self.skip = self.skip or tag == "script"
+
+    def handle_endtag(self, tag):
+        self.skip = self.skip and tag != "script"
+
+    def handle_data(self, data):
+        if not self.skip and data.strip():
+            self.words.append(" ".join(data.split()))
+
+
+class LandingPageTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.response = self.client.get(reverse("landing"))
+        self.html = self.response.content.decode()
+        self.page = Page(self.response)
+
+    def test_look_of_the_sign_in_pages(self):
+        self.assertTemplateUsed(self.response, "base/account.html")
+        self.assertTemplateNotUsed(self.response, "base/base.html")
+        stylesheets = [a["href"] for a in self.page.all("link") if a.get("rel") == "stylesheet"]
+        self.assertEqual(stylesheets, [f"/static/css/{name}.css" for name in ("design-tokens", "account", "landing")])
+
+    def test_nothing_from_another_host_and_nothing_inline(self):
+        self.assertEqual([url for url in self.page.fetched() + self.page.links() if urlsplit(url).netloc], [])
+        self.assertEqual([tag for tag, attrs in self.page.elements if "style" in attrs or tag == "style"], [])
+        template = (Path(settings.BASE_DIR) / "core/templates/landing.html").read_text()
+        self.assertNotRegex(template, r"style=|<style|<script")
+        css = (Path(settings.BASE_DIR) / "static/css/landing.css").read_text()
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        for forbidden in (r"gradient", r"shadow:", r"#[0-9a-fA-F]{3}", r"rgba?\(", r"hsla?\(", r"url\(", r"@import"):
+            with self.subTest(forbidden=forbidden):
+                self.assertIsNone(re.search(forbidden, css))
+        self.assertIsNone(re.search(r'(fill|stroke)="(?!none|round)[a-z#]', template))
+
+    def test_approved_words(self):
+        self.assertEqual(Words(self.html).words, LANDING)
+
+    def test_title_and_description_for_search_engines(self):
+        self.assertIn("<title>Slopelog · Which lifts and pistes did you ride?</title>", self.html)
+        descriptions = [a["content"] for a in self.page.all("meta") if a.get("name") == "description"]
+        self.assertEqual(descriptions, [LANDING[3]])
+        self.assertEqual([a for a in self.page.all("meta") if a.get("name") == "robots"], [])
+
+    def test_headings_and_order_of_the_links(self):
+        self.assertEqual(heading_levels(self.html), [1, 2, 2, 2])
+        self.assertEqual(
+            self.page.links(),
+            ["/"]
+            + [reverse(name) for name in ("account_login", "account_signup", "coverage")]
+            + [reverse(name) for name in ("privacy_policy", "terms_of_service")],
+        )
+
+    def test_signed_out_dark_as_the_device_and_the_device_is_cleared(self):
+        self.assertIn("prefers-color-scheme: dark", self.html)
+        self.assertIn("slopelog-owner", self.html)
+
+    def test_messages_are_announced(self):
+        request = RequestFactory().get("/")
+        request.user = AnonymousUser()
+        html = render_to_string("landing.html", {"messages": ["Account successfully deleted"]}, request)
+        self.assertInHTML('<div role="status"><p class="notice">Account successfully deleted</p></div>', html)
+
+    def test_signed_in_leads_into_the_app(self):
+        self.client.force_login(User.objects.create_user(username="in", email="in@example.com", password=PASSWORD))
+        response = self.client.get(reverse("landing"))
+        self.assertEqual((response.status_code, response["Location"]), (302, reverse("home")))
