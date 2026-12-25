@@ -15,7 +15,17 @@ from django.utils import timezone
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
-from activities.models import Activity, IgnoredSource, ActivityBadge, Badge, Lap, LiftRide, PisteRide, UploadedFile
+from activities.models import (
+    Activity,
+    IgnoredSource,
+    ActivityBadge,
+    Badge,
+    Lap,
+    LiftRide,
+    PisteRide,
+    Trip,
+    UploadedFile,
+)
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
@@ -23,7 +33,7 @@ from core.models import UserProfile
 from cost.models import TicketPrice
 from osm.models import Aerialway, LiftFilterConfig, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
-from .support import NOON, Num, build, make_activity, make_area, make_lap
+from .support import NOON, Num, build, make_activity, make_area, make_lap, trip_dates
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
 
 
@@ -146,6 +156,17 @@ def days_case(param):
 def own_day(owner, shared):
     area = make_covered_area()
     return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
+
+
+def own_trip(owner, shared):
+    trip = Trip.objects.create(user=owner, name="T", auto_name="T", **trip_dates())
+    make_activity(owner, trip=trip)
+    return {"path.trip_id": trip.pk}
+
+
+def with_trip(owner, shared):
+    own_trip(owner, shared)
+    return {}
 
 
 def two_seasons(owner, shared):
@@ -385,6 +406,11 @@ CASES = {
     ),
     ("GET", "/api/v1/season"): Case(make=two_seasons),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
+    ("GET", "/api/v1/trips"): Case(make=with_trip),
+    ("GET", "/api/v1/trips/{trip_id}"): Case(make=own_trip, owned=frozenset({"path.trip_id"})),
+    ("PATCH", "/api/v1/trips/{trip_id}"): Case(
+        make=own_trip, owned=frozenset({"path.trip_id"}), plain={"body.name": "Walk"}
+    ),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/rides"): ride_case("path.day_id"),

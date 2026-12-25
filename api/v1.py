@@ -16,6 +16,7 @@ from . import (
     season,
     settings,
     strava,
+    trips,
 )
 from .base import V1Api
 
@@ -33,5 +34,6 @@ api.add_router("", client_errors.router)
 api.add_router("", feedback.router)
 api.add_router("", settings.router)
 api.add_router("", deleted_days.router)
+api.add_router("", trips.router)
 
 urlpatterns = [path("", api.urls)]
