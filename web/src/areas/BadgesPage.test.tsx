@@ -4,7 +4,10 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { Badges } from "../api/badges";
+import { TICKET } from "../app/Nav";
 import { createQueryClient } from "../app/queryClient";
+import { FLAG } from "../lines/Medal";
+import { LIFTS } from "../lines/signs";
 import { t } from "../messages/badges";
 import { BadgesPage } from "./BadgesPage";
 import { badgeArea, earnedBadge, nextBadge } from "./fixtures";
@@ -231,4 +234,17 @@ test("a failure: the message and a retry that works", async () => {
   fail = false;
   fireEvent.click(retry);
   expect(await section(/Earned 1/)).toBeTruthy();
+});
+
+const signsIn = (region: HTMLElement) => [...region.querySelectorAll("[data-sign]")].map((sign) => sign.getAttribute("d"));
+
+test("each row has the sign of its family, in the ring and on the medal", async () => {
+  show(
+    found(
+      [earnedBadge("lifts"), earnedBadge("visit"), earnedBadge("network_half", onPass)],
+      [nextBadge("network_visited", 1, 9, onPass), nextBadge("lifts", 1, 9)],
+    ),
+  );
+  expect(signsIn(await section(/Nearly there/))).toEqual([TICKET, LIFTS.cabin]);
+  expect(signsIn(await section(/Earned/))).toEqual([LIFTS.cabin, FLAG, TICKET]);
 });

@@ -32,6 +32,12 @@ test("the signs are told apart", () => {
   expect(new Set([LIFTS.cabin, TRACK, TICKET, FLAG, PIN]).size).toBe(5);
 });
 
+test("a family without a sign has a mountain, in the ring as on the medal", () => {
+  expect(draw({ family: "new", rarity: "gold", share: 0.5 }).querySelector("[data-sign]")!.getAttribute("d")).toContain("L21 19Z");
+  cleanup();
+  expect(draw({ rarity: "gold" }).querySelector("path.fill-on-new")).not.toBeNull();
+});
+
 test.each(["blue", "red", "black"])("%s: a white track on a disc of the colour with a light rim, on each metal and in a ring", (family) => {
   for (const rarity of RARITIES) {
     for (const share of [undefined, 0.5]) {

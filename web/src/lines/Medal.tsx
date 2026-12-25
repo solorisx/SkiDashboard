@@ -16,6 +16,9 @@ const DISC: Record<Rarity, string> = {
 export const FLAG = "M6.5 21.5v-19M6.5 4h12l-3.5 4.5 3.5 4.5h-12";
 export const PIN = "M12 21.5C8 17.5 5 13.5 5 9.5a7 7 0 0 1 14 0c0 4-3 8-7 12ZM9.5 9.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0";
 
+/** In the ring of a family without a sign. */
+const MOUNTAIN = "M3 19 9.5 7l4.5 8 2.5-4L21 19Z";
+
 /** What a family is for. `disc`: the track stands on the colour of the pistes. */
 const SIGNS: Record<string, { path: string; disc?: string }> = {
   lifts: { path: LIFTS.cabin },
@@ -68,7 +71,7 @@ export function Medal({ family, rarity, share }: { family?: string | null | unde
             <circle cx="22" cy="22" r="19" className="stroke-text-primary" pathLength="100" strokeDasharray={`${arc(share)} 100`} />
           )}
         </g>
-        {sign && <Sign {...sign} x={22} y={22} scale={0.95} stroke="stroke-text-secondary" />}
+        <Sign {...(sign ?? { path: MOUNTAIN })} x={22} y={22} scale={0.95} stroke="stroke-text-secondary" />
       </svg>
     );
   }
