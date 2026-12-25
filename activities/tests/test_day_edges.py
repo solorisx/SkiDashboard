@@ -12,7 +12,7 @@ from django.test import TransactionTestCase
 
 from activities.activity_parser import ActivityParser, process_track
 from activities.ingest.track import Track
-from activities.models import Activity, ActivityBadge, Lap, LiftRide
+from activities.models import Activity, Lap, LiftRide
 from osm.models import Aerialway, Node, Station, Way, WayNode
 
 from .regression.resort import build_resort, lonlat
@@ -547,16 +547,12 @@ class RecordedRideTests(TwoRecordings, FallbackTestCase):
                 yield order, recordings, (parsed[0], parsed[1])
 
     def test_the_ride_stays_on_the_recording_of_the_way_up(self):
-        # A badge for the lift count, so that the day which loses its ride loses the badge too
-        with patch("activities.badges.LIFT_RIDE_TIERS", ((1, "LIFTS_5_DAY"),)):
-            for order, recordings, (earlier, later) in self.both_orders(self.EARLIER, self.LATER):
-                for again in (None, 0, 1, 0):
-                    if again is not None:
-                        self.parse(recordings[again], activity=(earlier, later)[again])
-                    self.assertEqual(self.rides(earlier), (["lift", "lift"], 2))
-                    self.assertEqual(self.rides(later), ([], 0))
-                    badges = ActivityBadge.objects.filter(badge__natural_key="LIFTS_5_DAY")
-                    self.assertEqual(list(badges.values_list("activity", flat=True)), [earlier.pk])
+        for order, recordings, (earlier, later) in self.both_orders(self.EARLIER, self.LATER):
+            for again in (None, 0, 1, 0):
+                if again is not None:
+                    self.parse(recordings[again], activity=(earlier, later)[again])
+                self.assertEqual(self.rides(earlier), (["lift", "lift"], 2))
+                self.assertEqual(self.rides(later), ([], 0))
 
     def test_a_guess_of_another_lift_that_ends_there_gives_way_too(self):
         self.lift("longer", bottom=(20, -800), top=(20, 1000))

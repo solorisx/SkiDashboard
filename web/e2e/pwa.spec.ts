@@ -53,7 +53,7 @@ test("after one visit the app starts without a signal, and the worker stores onl
   for (const address of shell!) expect(address).toMatch(/^\/static\/pwa\/[^/]+\.(html|png)$/);
 
   // The parts that are loaded when needed are stored with the rest, opened or not
-  for (const part of ["areaScreens", "NextPage", "screens", "FeedbackPage", "ImportPage", "FixPage"]) {
+  for (const part of ["DayPage", "areaScreens", "NextPage", "screens", "FeedbackPage", "ImportPage", "FixPage"]) {
     expect(app).toContainEqual(expect.stringContaining(`/assets/${part}-`));
   }
 
@@ -998,4 +998,37 @@ ownSession("shared files of another user are deleted unseen, and all go with a s
   await page.locator('form[action="/accounts/logout/"] button').click();
   await expect(page).toHaveURL(/:8001\/$/);
   expect(await page.evaluate(() => caches.has("slopelog-share"))).toBe(false);
+});
+
+test.describe("the screen of a day comes late", () => {
+  // Without the worker, as on a first visit: it has the screen's file at once
+  test.use({ serviceWorkers: "block" });
+
+  test("a tap shows Loading until it is there; then Back, the address and a reload", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/assets\/DayPage-[\w-]+\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto("/app/");
+    const day = page.getByRole("link", { name: DAY });
+    const answered = page.waitForResponse((response) => /\/api\/v1\/days\/\d+$/.test(response.url()));
+    await day.click();
+    await expect(page.getByText("Loading…")).toBeVisible();
+    await expect(page.getByRole("navigation")).toBeVisible();
+    // Not one after the other
+    await answered;
+    release();
+    await expect(page.locator("main h1")).toBeFocused();
+    const address = page.url();
+    const headline = await page.locator("main h1").innerText();
+
+    await page.goBack();
+    await expect(day).toBeVisible();
+    await page.goto(address);
+    await expect(page.locator("main h1")).toHaveText(headline);
+    await page.reload();
+    await expect(page.locator("main h1")).toHaveText(headline);
+  });
 });

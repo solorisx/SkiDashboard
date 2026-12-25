@@ -415,7 +415,8 @@ class StravaWritePermissionDuringImportTestCase(TestCase):
         from unittest.mock import MagicMock
 
         parser = ActivityParser()
-        activity = MagicMock()
+        # No line and no area, as a day outside every ski area without a recorded position
+        activity = MagicMock(geom=None, ski_area_id=None, _loaded_ski_area_id=None)
         activity.laps.aggregate.return_value = {"total_lift_rides": 0}
         streams = {"altitude": MagicMock(), "latlng": MagicMock()}
 

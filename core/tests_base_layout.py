@@ -55,7 +55,7 @@ class BaseLayoutHeadTests(TestCase):
 
     def test_landing_title(self):
         response = self.client.get(reverse("landing"))
-        self.assertContains(response, "<title>Slopelog - Track Your Adventures</title>", html=False)
+        self.assertContains(response, "<title>Slopelog · Which lifts and pistes did you ride?</title>", html=False)
 
 
 @override_settings(PREMIUM_ENABLED=True)

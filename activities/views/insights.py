@@ -11,6 +11,7 @@ from django.http import Http404, HttpResponse
 from django.shortcuts import render
 
 from ..devices import is_garmin
+from ..badges import shown
 from ..models import Activity, ActivityBadge
 from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string, user_today
@@ -67,7 +68,7 @@ def activity_insights(request, season=None):
         )
 
     # Badge statistics
-    activity_badges = ActivityBadge.objects.filter(activity__in=activities)
+    activity_badges = ActivityBadge.objects.filter(shown(), activity__in=activities)
 
     # Total badges count
     total_badges_count = activity_badges.count()
@@ -298,7 +299,7 @@ def generate_season_share_image_view(request, season):
 
     best_activity = activities.select_related("ski_area").order_by("-total_descent").first()
 
-    activity_badges = ActivityBadge.objects.filter(activity__in=activities)
+    activity_badges = ActivityBadge.objects.filter(shown(), activity__in=activities)
     badges_by_rarity = {
         item["badge__rarity"]: item["count"]
         for item in activity_badges.values("badge__rarity").annotate(count=Count("badge"))

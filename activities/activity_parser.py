@@ -2517,7 +2517,7 @@ class ActivityParser:
             day.version += 1
             day.set_num_lift_rides()
             assign_badges(day)
-            schedule_badge_refresh(day.user_id, day.start_time, day.timezone, [day.ski_area_id])
+            schedule_badge_refresh(day.user_id, day.start_time, day.timezone, [day.ski_area_id], day.geom)
         self._changed_days = []
 
     @staticmethod
@@ -3599,7 +3599,10 @@ class ActivityParser:
             )
             # A reprocessing can move the activity to another local day, which changes both
             for start_time, timezone_name in {current, loaded}:
-                schedule_badge_refresh(activity_instance.user_id, start_time, timezone_name, area_ids)
+                line = activity_instance.geom
+                schedule_badge_refresh(
+                    activity_instance.user_id, start_time, timezone_name, area_ids, line, not was_created
+                )
             logger.info(f"Assigned badges to activity {activity_instance.id}")
 
         # Both run after the commit: they see the stored activity, don't hold the import lock, and a rolled back
