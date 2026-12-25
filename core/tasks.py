@@ -235,6 +235,14 @@ def clean_up_deleted_user(user_id):
     completeness_cache.forget(user_id)
 
 
+@shared_task(ignore_result=True)
+def check_database():
+    """Daily task: report a database that needs a repair by hand (core/database_check.py)."""
+    from core import database_check
+
+    database_check.run()
+
+
 @shared_task(name="core.tasks.send_error_report", ignore_result=True)
 def send_error_report(payload):
     """Mail an error report (core/error_reports.py). Never fails and never retries: that could loop."""
