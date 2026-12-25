@@ -9,7 +9,7 @@ import { NotFoundPage } from "../app/NotFoundPage";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
-import { card, Chevron, datesOf, dayIn, headline, missing, money, name, Note, result, today, Verdict } from "./PassesPage";
+import { card, Chevron, datesOf, dayIn, headline, missing, money, name, Note, priceText, result, today, Verdict } from "./PassesPage";
 import { buttonId, Outcome, PriceForm, type Prices, useTicketEditor } from "./PriceForm";
 
 const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
@@ -17,12 +17,12 @@ export const list = "rounded-xl border border-border bg-bg-card";
 
 /** The one ticket of the day, or why there is none to count. */
 function Ticket({ day }: { day: TicketDay }) {
-  const { ticket, other_ticket, source } = day;
-  const other = other_ticket && money(other_ticket);
+  const { ticket, ticket_high, other_ticket, other_ticket_high, source } = day;
+  const other = other_ticket && priceText(other_ticket, other_ticket_high);
   return (
     <>
       <span className={`block tabular-nums ${ticket ? "font-bold" : other ? "text-sm text-text-muted" : "text-sm font-semibold text-link"}`}>
-        {ticket ? money(ticket) : (other ?? t("pass.noPrice"))}
+        {ticket ? priceText(ticket, ticket_high) : (other ?? t("pass.noPrice"))}
       </span>
       {!ticket && other && <span className="block text-xs text-text-muted">{t("pass.notCompared")}</span>}
       {ticket && other && <span className="ml-auto block max-w-24 text-xs text-text-muted">{t("pass.alsoNotCounted", { amount: other })}</span>}

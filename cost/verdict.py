@@ -1,6 +1,7 @@
 """Whether and when a season pass paid off, compared with one full-day ticket per ski day.
 
 All amounts are ``Decimal`` in the pass's currency; nothing is converted. A missing ticket price stays missing.
+Where a day ticket has a range, the lowest price counts.
 """
 
 import math
@@ -20,7 +21,10 @@ CENT = Decimal("0.01")
 
 @dataclass(frozen=True)
 class Verdict:
-    """``saving`` is tickets minus price: negative while or when short, at least that much if tickets are missing."""
+    """``saving`` is tickets minus price: negative while or when short.
+
+    ``tickets`` and ``saving`` are at least that much if tickets are missing or ``from_lowest``.
+    """
 
     state: str
     days: int
@@ -30,29 +34,36 @@ class Verdict:
     saving: Money | None = None
     paid_off_on: date | None = None
     paid_off_day: int | None = None
-    at_latest: bool = False  # a ticket is missing before the day it paid off
+    at_latest: bool = False  # up to the day it paid off, a ticket is missing or has a range
     more_days: int | None = None  # rounded up
     break_even_ticket: Money | None = None  # rounded up
+    from_lowest: bool = False  # a counted ticket has a range
 
 
-def verdict(price, tickets, valid_from, valid_until, today):
-    """The verdict on one pass. ``tickets`` is [(day, Money or None)] by day, one per counted day."""
+def verdict(price, tickets, valid_from, valid_until, today, ranged=frozenset()):
+    """The verdict on one pass. ``tickets`` is [(day, Money or None)] by day, one per counted day.
+
+    ``ranged`` are the days whose ticket is only the lowest price of a range.
+    """
     currency = price.currency
     total, known, missing, paid = Decimal(0), 0, 0, None
+    from_lowest = False
     for number, (day, ticket) in enumerate(tickets, 1):
         if ticket is None or ticket.currency != currency:
             missing += 1
         else:
             known += 1
             total += ticket.amount
+            from_lowest = from_lowest or day in ranged
         if paid is None and total >= price.amount:
-            paid = {"paid_off_on": day, "paid_off_day": number, "at_latest": missing > 0}
+            paid = {"paid_off_on": day, "paid_off_day": number, "at_latest": missing > 0 or from_lowest}
     days = len(tickets)
     common = {
         "days": days,
         "cost_per_day": Money((price.amount / days).quantize(CENT, ROUND_HALF_EVEN), currency) if days else None,
         "tickets": Money(total, currency) if known else None,
         "unpriced_days": missing,
+        "from_lowest": from_lowest,
     }
     saving = Money(total - price.amount, currency)
     if paid:
@@ -140,10 +151,24 @@ class DayTicket(NamedTuple):
     ticket: Money | None  # in the currency asked for
     other_ticket: Money | None  # one in another currency; never converted
     source: str | None  # "own" or "listed": where the ticket shown comes from
+    ticket_high: Money | None = None  # the highest price, where ``ticket`` is the lowest of a range
+    other_ticket_high: Money | None = None  # the same for ``other_ticket``
+
+
+def highest_price(row):
+    """The highest price of a ``TicketPrice`` with a range, else None. A user's own price is exact."""
+    if row is None or row.user_id is not None or row.price_high is None or row.price_high <= row.price.amount:
+        return None
+    return Money(row.price_high, row.price.currency)
+
+
+def _dearness(row):
+    """The lowest price decides; at the same one the user's own price, then the highest price."""
+    return row.price.amount, row.user_id is not None, highest_price(row) is not None and row.price_high
 
 
 def day_ticket(area_ids, day, price_of, currency=None):
-    """The one full-day ticket of a day: the dearest known among its areas in ``currency``.
+    """The one full-day ticket of a day: the dearest known among its areas in ``currency``, by the lowest price.
 
     Without a ``currency`` (no pass) it is the CHF one if there is one, else the first by code, and ``other_ticket``
     is the dearest in the next currency. For a pass ``other_ticket`` is set only if its currency has no ticket.
@@ -155,8 +180,7 @@ def day_ticket(area_ids, day, price_of, currency=None):
             continue
         code = str(row.price.currency)
         best = dearest.get(code)
-        # At the same amount the user's own price
-        if best is None or (row.price.amount, row.user_id is not None) > (best.price.amount, best.user_id is not None):
+        if best is None or _dearness(row) > _dearness(best):
             dearest[code] = row
     codes = sorted(dearest, key=lambda code: (code != "CHF", code))
     wanted = str(currency) if currency else next(iter(codes), None)
@@ -169,6 +193,8 @@ def day_ticket(area_ids, day, price_of, currency=None):
         found.price if found else None,
         other.price if other else None,
         ("listed" if shown.user_id is None else "own") if shown else None,
+        highest_price(found),
+        highest_price(other),
     )
 
 
@@ -184,4 +210,5 @@ def pass_days(season_pass, counted, price_of):
 def pass_verdict(season_pass, days, today):
     """The verdict on a pass from its ``pass_days``."""
     tickets = [(day, found.ticket) for day, found in days]
-    return verdict(season_pass.price, tickets, season_pass.valid_from, season_pass.valid_until, today)
+    ranged = {day for day, found in days if found.ticket_high is not None}
+    return verdict(season_pass.price, tickets, season_pass.valid_from, season_pass.valid_until, today, ranged)

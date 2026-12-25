@@ -21,7 +21,7 @@ from core.ratelimit import hit
 from cost.models import SeasonPass
 from cost.passes import add_pass, change_pass, delete_pass
 from cost.ticket_prices import clear_price, set_price
-from cost.verdict import assign, day_ticket, pass_days, pass_verdict, ticket_prices
+from cost.verdict import assign, day_ticket, highest_price, pass_days, pass_verdict, ticket_prices
 from osm.models import SkiArea, SkiAreaNetwork
 
 from .base import ScopedRouter, shared_data
@@ -44,6 +44,7 @@ class VerdictOut(Schema):
     paid_off_on: date | None
     paid_off_day: int | None
     at_latest: bool
+    from_lowest: bool  # a counted day's ticket has a range: its lowest price counts
     more_days: int | None
     unpriced_days: int
     break_even_ticket: MoneyOut | None
@@ -93,6 +94,7 @@ class NetworkOut(Schema):
 
 class DayArea(NamedArea):
     price: MoneyOut | None  # the full-day ticket known for the date, in its own currency
+    price_high: MoneyOut | None  # the highest price, where ``price`` is the lowest of a range
     own: bool  # whether that price is the user's own
 
 
@@ -104,6 +106,8 @@ class TicketDayOut(Schema):
     ticket: MoneyOut | None
     other_ticket: MoneyOut | None
     source: Literal["own", "listed"] | None
+    ticket_high: MoneyOut | None  # the highest price, where ``ticket`` is the lowest of a range
+    other_ticket_high: MoneyOut | None
 
 
 class PassDayOut(TicketDayOut):
@@ -207,6 +211,7 @@ class SkiDays:
             "id": area_id,
             "name": self.names[area_id],
             "price": known.price if known else None,
+            "price_high": highest_price(known),
             "own": known is not None and known.user_id is not None,
         }
 
@@ -252,7 +257,8 @@ def season_passes(request):
     """All passes of the user, newest first, whatever the plan.
 
     A ski day counts for one pass and is compared with one full-day ticket. ``verdict.saving`` is tickets minus price
-    (negative when short; at least that much if ``unpriced_days`` is not 0). Today is in the profile's time zone.
+    (negative when short). Where a day ticket has a range its lowest price counts, so ``tickets`` and ``saving`` are at
+    least that much if ``from_lowest`` or ``unpriced_days`` is not 0. Today is in the profile's time zone.
     """
     passes = _user_passes(request)
     if not passes:
@@ -291,7 +297,7 @@ def get_season_pass(request, pass_id: int):
 def ticket_days(request, season: str = ""):
     """The days with an area that no pass covers, newest first; without ``season`` all time.
 
-    ``totals`` adds up the known tickets, one amount per currency; ``days_without_area`` counts the dates whose
+    ``totals`` adds up the known tickets, the lowest price of a range, one amount per currency; ``days_without_area`` counts the dates whose
     activities have no ski area at all.
     """
     bounds = request.scope.season(season) if season else None

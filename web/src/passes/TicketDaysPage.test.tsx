@@ -98,3 +98,18 @@ test("loading, a failure with another try", async () => {
   fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   expect(await screen.findByText(t("without.noneSeason"))).toBeDefined();
 });
+
+test("a range: the row shows it, and the total is at least the lowest prices", async () => {
+  const found = ticketDays({
+    days: [
+      ticketDay({ ticket: chf("65.00"), ticket_high: chf("89.00") }),
+      ticketDay({ date: "2026-02-01", ticket: null, other_ticket: eur("62.50"), other_ticket_high: eur("80.00") }),
+    ],
+    totals: [chf("65.00")],
+  });
+  show(() => Response.json(found));
+  await screen.findByRole("heading", { level: 1 });
+  await vi.waitFor(() => expect(main()).toContain("CHF 65 to 89"));
+  expect(texts("[data-total]")).toEqual(["at least CHF 65"]);
+  expect(main()).toContain("EUR 62.50 to 80");
+});
