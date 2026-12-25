@@ -16,12 +16,12 @@ from django.utils import timezone
 
 from activities import area_backfill, area_badges, badges, reprocess_campaign, ride_edits, tasks
 from activities.badges import assign_badges, reassign_all_badges, refresh_badges, schedule_badge_refresh
-from activities.models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
+from activities.models import Activity, ActivityBadge, Badge, Lap, LiftRide, PisteRide
 from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, make_piste, name_apart, ride
-from api.tests.test_gone import import_without, run
+from api.tests.test_gone import LAST_SEEN, import_without, run
 from core.models import UserProfile
 from osm import piste_groups, topology
-from osm.models import Node, Piste, Region, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
+from osm.models import Aerialway, Node, Piste, Region, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 QUERIES_OF_A_DAY = 12  # the most that the area badges of one day in one area may add
 
@@ -30,6 +30,14 @@ def on_the_map(*lines):
     """As stored long before every award, and visible to the kept lines."""
     for line in lines:
         type(line).objects.filter(pk=line.pk).update(created_on=at(2020, 1, 1))
+    topology.bump()
+
+
+def redrawn(*gone, seen=LAST_SEEN):
+    """As an import after the awards leaves the database: ``gone`` was not in the file, last seen at ``seen``."""
+    for model in (Aerialway, Piste):
+        model.objects.update(verified_on=timezone.now())
+        model.objects.filter(pk__in=[line.pk for line in gone if isinstance(line, model)]).update(verified_on=seen)
     topology.bump()
 
 
@@ -352,7 +360,7 @@ class RedrawnTogether(AreaBadgesTestCase):
         joined = run(self.area, "Ahorn", (0, 0), (10, 0))  # stored now, after the awards
         PisteRide.objects.filter(lap__activity=day, piste=second).delete()
         PisteRide.objects.filter(piste=first).update(piste=joined)
-        import_without(first, second)
+        redrawn(first, second)
 
         self.judge(removing=True)
         self.assertIn("PISTES:75", self.held())
@@ -373,12 +381,44 @@ class RedrawnTogether(AreaBadgesTestCase):
         self.assertIn("LIFTS:50", self.held())
         for number in (2, 3):
             self.apart(number)
-        import_without(*lifts[2:])
+        redrawn(*lifts[2:])
 
         LiftRide.objects.filter(lap__activity=second).delete()
         self.judge(removing=True)
 
         self.assertEqual(set(self.held()), {"LIFTS:25"})
+
+    def test_a_lift_taken_down_before_the_award_and_built_again_does_not_count_then(self):
+        self.lifts_taken_down(self.assertIn, weeks_without_import=0)
+
+    def test_so_too_with_no_import_for_weeks(self):
+        self.lifts_taken_down(self.assertIn, weeks_without_import=8)
+
+    def lifts_taken_down(self, expect, weeks_without_import):
+        """Three of the three lifts there are ridden, the fourth is gone; a new one is built in its place later."""
+        lifts = [self.apart(number) for number in range(4)]
+        on_the_map(*lifts)
+        self.day(at(2026, 1, 1), lifts[:2])
+        other = self.day(at(2026, 1, 2), lifts[:1])
+        now = timezone.now()
+        last = now - timedelta(weeks=weeks_without_import, days=1)
+        newer = self.apart(4)  # the last import before the award stored it, and saw the fourth no more
+        Aerialway.objects.filter(pk=newer.pk).update(created_on=last)
+        topology.bump()
+        LiftRide.objects.create(lap=Lap.objects.get(activity=other), aerialway=newer, timestamp=other.start_time)
+        seen = last - timedelta(weeks=1)
+        redrawn(lifts[3], seen=seen)
+        self.judge()
+        self.assertIn("LIFTS:75", self.held())
+        self.apart(3)  # in the place of the fourth, stored now
+        redrawn(lifts[3], seen=seen)
+        third = self.day(at(2026, 1, 3), lifts[:1])
+        self.judge()
+
+        third.delete()
+        self.judge(removing=True)
+
+        expect("LIFTS:75", self.held())
 
     def apart(self, number):
         lift = make_lift(self.area)

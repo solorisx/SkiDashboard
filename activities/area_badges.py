@@ -14,7 +14,7 @@ ever visited, in the network or before. Visited: a day in the area, or a ride on
 hangs on the day of the last of these areas.
 
 A line that another took the place of after a time was there then, and the other one wasn't: the old one counts, ridden
-if it or the one in its place is.
+if it or the one in its place is. An unridden one only if the last import before that time still had it.
 
 Where removing is allowed it also stays if reached without what came later: by the areas of the day it was made, going by
 the periods stored by then, each with its lines as stored then. A replaced outline counts as visited if the one on the
@@ -40,7 +40,7 @@ from typing import NamedTuple
 
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 
 from api.base import Scope
@@ -75,7 +75,7 @@ PLACE_RARITIES = {
 }
 # An old badge is taken over once: that changes its modified_on, which before was set with created_on
 UNTOUCHED = timedelta(seconds=1)
-FORMAT = 2  # raise when the kept lines of an area change their shape
+FORMAT = 3  # raise when the kept lines of an area change their shape
 LOCK_NAMESPACE = 0x534C4244  # "SLBD": with the user's id, the advisory lock of the user's awards
 
 STEPS = (25, 50, 75, 100)
@@ -109,7 +109,7 @@ REPLACED_SQL = """
         WHERE id = ANY(%(old)s)
     ), near AS (
         -- the points of the old way that each newer one lies on
-        SELECT point.old, point.path, new.id AS new, new.created_on
+        SELECT point.old, point.path, point.verified_on AS seen, new.id AS new, new.created_on
         FROM point
         JOIN osm_piste new ON new.piste_type = point.piste_type AND new.created_on > point.verified_on + %(spread)s
             AND ST_DWithin(point.line, new.geom, 0.002)
@@ -117,28 +117,32 @@ REPLACED_SQL = """
                 point.geom, ST_Scale(new.geom, cos(radians(ST_Y(ST_StartPoint(point.line)))), 1), %(degrees)s
             )
     ), took AS (
-        SELECT old, new, created_on FROM near GROUP BY old, new, created_on HAVING COUNT(*) >= 5
+        SELECT old, seen, new, created_on FROM near GROUP BY old, seen, new, created_on HAVING COUNT(*) >= 5
     )
-    SELECT old, array_agg(new), min(created_on)
+    SELECT old, array_agg(new), min(created_on), seen
     FROM took
     WHERE old IN (SELECT old FROM near GROUP BY old HAVING COUNT(DISTINCT path) >= %(share)s * 20)
-    GROUP BY old
+    GROUP BY old, seen
 """
 
 
 def _replaced_lifts(area, lifts):
-    """{gone lift of ``lifts``: (when another took its place, [the lift on the map there now])}."""
+    """{gone lift of ``lifts``: (when another took its place, [the lift on the map there now], when it was last
+    seen)}."""
     gone = [pk for pk, (_, is_gone) in lifts.items() if is_gone]
     found = history.replacements(gone, area.geom.extent) if gone else {}
     if not found:
         return {}
     ids = {*found, *found.values()}
-    created = dict(Aerialway.objects.filter(pk__in=list(ids)).values_list("pk", "created_on"))
+    rows = Aerialway.objects.filter(pk__in=list(ids)).values_list("pk", "created_on", "verified_on")
+    created, seen = {}, {}
+    for pk, first, last in rows:
+        created[pk], seen[pk] = first, last
     replaced = {}
     for old, new in found.items():
         # Redrawn more than once: each was there until the next one
         later = [created[pk] for pk, other in found.items() if other == new and created[pk] > created[old]]
-        replaced[old] = (min(later, default=created[new]), [new])
+        replaced[old] = (min(later, default=created[new]), [new], seen[old])
     return replaced
 
 
@@ -154,12 +158,23 @@ def _replaced_ways(gone):
     }
     with connection.cursor() as cursor:
         cursor.execute(REPLACED_SQL, params)
-        return {old: (created, new) for old, new, created in cursor.fetchall()}
+        return {old: (created, new, seen) for old, new, created, seen in cursor.fetchall()}
 
 
-def _still_there(replaced, lines, time):
-    """{gone line: [those in its place]} of ``replaced`` that were on the map at ``time``."""
-    return {old: found[1] for old, found in replaced.items() if lines[old][1] <= time < found[0]}
+def _last_import(time):
+    """When the last import before ``time`` was: the latest date that it left on a lift or piste, as it stored one for
+    the first time or saw one for the last time. None without any.
+
+    The dates of living lines are those of the latest import, so older ones are only known from these two.
+    """
+    found = []
+    for model in (Aerialway, Piste):
+        dates = model.objects.aggregate(
+            first=Max("created_on", filter=Q(created_on__lte=time)),
+            last=Max("verified_on", filter=Q(verified_on__lte=time)),
+        )
+        found += dates.values()
+    return max(filter(None, found), default=None)
 
 
 def _build(area_ids):
@@ -329,6 +344,7 @@ class _Rides:
         self.cutoff = next((area["cutoff"] for area in areas.values()), None)
         self.starts = {}  # activity id: start time
         self.found = {}  # the ways asked about: ``pistes`` of them
+        self.imports = {}  # time: ``_last_import`` before it
         rows = (
             self.scope.mine(LiftRide)
             .filter(aerialway_id__in=list({pk for area in areas.values() for pk in area["lifts"]}))
@@ -358,6 +374,25 @@ class _Rides:
         keys = {self.joined.get(way, way) for way in area["own"]}
         found = {way: self.joined.get(way, way) for way in {*area["ways"], *self.joined}}
         return {way: key for way, key in found.items() if key in keys}
+
+    def still_there(self, replaced, lines, time, model, line):
+        """{gone line: [those in its place]} of ``replaced`` that were on the map at ``time``.
+
+        One that the import before had not seen any more was away: it counts only if the user rode it or one in its
+        place, which also keeps it where that import is not known.
+        """
+        there = {old: found for old, found in replaced.items() if lines[old][1] <= time < found[0]}
+        if not there:
+            return {}
+        if time not in self.imports:
+            self.imports[time] = _last_import(time)
+        last = self.imports[time]
+        away = {old: [old, *new] for old, (_, new, seen) in there.items() if last and seen < last - history.SPREAD}
+        ridden = set()
+        if away:
+            rides = self.scope.mine(model).filter(**{f"{line}__in": [pk for asked in away.values() for pk in asked]})
+            ridden = set(rides.values_list(line, flat=True))
+        return {old: new for old, (_, new, _) in there.items() if old not in away or ridden & set(away[old])}
 
     def pistes(self, ways):
         """{piste: (start, activity id)} of the ridden ones; ``ways`` is {way: piste} with all their counted ways."""
@@ -431,13 +466,13 @@ class _Area:
             and kind not in rides.excluded
             and (not gone or pk in rides.lifts)
         }
-        old_lifts = _still_there(area["old_lifts"], area["lifts"], time)
+        old_lifts = rides.still_there(area["old_lifts"], area["lifts"], time, LiftRide, "aerialway_id")
         old_lifts = {pk: new for pk, new in old_lifts.items() if area["lifts"][pk][0] not in rides.excluded}
         lifts = lifts.difference(*old_lifts.values()) | set(old_lifts)
         ridden_lifts = rides.lifts
         if old_lifts:
             ridden_lifts = self._ridden_in_place(old_lifts, {pk: pk for pk in old_lifts}, rides.lifts, rides.lifts)
-        old_ways = _still_there(area["old_ways"], area["ways"], time)
+        old_ways = rides.still_there(area["old_ways"], area["ways"], time, PisteRide, "piste_id")
         in_place = {way for new in old_ways.values() for way in new}
         created = {way: found[1] for way, found in area["ways"].items()}
         unknown = set(self.ways) - set(created)
