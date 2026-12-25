@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
 from django.core.serializers import serialize
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponseNotFound
 from django.shortcuts import get_object_or_404, redirect, render
@@ -76,7 +76,7 @@ def sync_osm(request):
         "aerialways_without_stations": Aerialway.objects.filter(station_nodes__isnull=True).distinct().count(),
         "aerialways_by_type": aerialways_by_type,
         "stations": Station.objects.count(),
-        "nodes": Node.objects.count(),
+        "nodes": _estimated_rows(Node),
     }
 
     last_run = import_status.last_run()
@@ -99,6 +99,14 @@ def sync_osm(request):
             "weekly_import": _weekly_import_text(),
         },
     )
+
+
+def _estimated_rows(model):
+    """The number of rows as Postgres last estimated it, None if it never has; counting reads the whole table."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT reltuples FROM pg_class WHERE oid = %s::regclass", [model._meta.db_table])
+        (rows,) = cursor.fetchone()
+    return None if rows < 0 else int(rows)
 
 
 def _weekly_import_text():

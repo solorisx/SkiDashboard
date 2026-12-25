@@ -14,7 +14,7 @@ from django.contrib.gis.geos import LineString
 from django.utils import timezone
 from .geodesy import line_length_m
 from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary, LiftFilterConfig
-from .osm_segments import mark_outdated_pistes
+from .osm_segments import mark_outdated_pistes, way_points
 from . import history, topology
 from django.db import connection, transaction
 from django.db.models import F
@@ -511,13 +511,7 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict):
     without_line = list(Piste.objects.filter(id__in=[piste.pk for piste in pistes], geom__isnull=True))
     if not without_line:
         return
-    way_nodes = {}
-    for way_id, node_id, geom in (
-        WayNode.objects.filter(way__in=[piste.way_id for piste in without_line])
-        .order_by("sequence")
-        .values_list("way_id", "node_id", "node__geom")
-    ):
-        way_nodes.setdefault(way_id, []).append((node_id, geom.coords))
+    way_nodes = way_points([piste.way_id for piste in without_line])
     for piste in without_line:
         node_ids, points = zip(*way_nodes[piste.way_id])
         # As Piste.update_geometry() and Piste.save() do it: a closed way is an area and has no length
@@ -588,30 +582,30 @@ def process_ways(handler):
             nodes_dict = {osm_id: (node_id, tags) for node_id, osm_id, tags in nodes}
 
             with transaction.atomic():
-                # Stored (node OSM id, sequence) list per way; a closed way repeats a node, so a list, not a dict
+                # Stored (node id, sequence) list per way; a closed way repeats a node, so a list, not a dict.
+                # No join with the nodes, for which Postgres reads their whole table
                 stored = {}
-                for way_id, node_osm_id, sequence in (
+                for way_id, node_id, sequence in (
                     WayNode.objects.filter(way__in=ways_dict.values())
                     .order_by("sequence")
-                    .values_list("way_id", "node__osm_id", "sequence")
+                    .values_list("way_id", "node_id", "sequence")
                 ):
-                    stored.setdefault(way_id, []).append((node_osm_id, sequence))
+                    stored.setdefault(way_id, []).append((node_id, sequence))
 
                 changed_way_ids = []
                 way_nodes_to_create = []
                 for way_data in chunk:
                     way = ways_dict[way_data["osm_id"]]
                     wanted = [
-                        (node_id, sequence)
-                        for sequence, node_id in enumerate(way_data["nodes"])
-                        if node_id in nodes_dict  # Ensure node exists
+                        (nodes_dict[ref][0], sequence)
+                        for sequence, ref in enumerate(way_data["nodes"])
+                        if ref in nodes_dict  # Ensure node exists
                     ]
                     if stored.get(way.id, []) == wanted:
                         continue
                     changed_way_ids.append(way.id)
                     way_nodes_to_create.extend(
-                        WayNode(way=way, node_id=nodes_dict[node_id][0], sequence=sequence)
-                        for node_id, sequence in wanted
+                        WayNode(way=way, node_id=node_id, sequence=sequence) for node_id, sequence in wanted
                     )
 
                 if changed_way_ids:
