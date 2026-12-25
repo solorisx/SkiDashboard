@@ -392,6 +392,99 @@
         "title": "Completeness",
         "type": "object"
       },
+      "CostOut": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "days_without_area": {
+            "title": "Days Without Area",
+            "type": "integer"
+          },
+          "from_lowest": {
+            "title": "From Lowest",
+            "type": "boolean"
+          },
+          "pass_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pass Ids",
+            "type": "array"
+          },
+          "passes": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyOut"
+            },
+            "title": "Passes",
+            "type": "array"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing",
+                  "currencies",
+                  "two_seasons"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "ticket_days": {
+            "title": "Ticket Days",
+            "type": "integer"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyOut"
+            },
+            "title": "Tickets",
+            "type": "array"
+          },
+          "unpriced_days": {
+            "title": "Unpriced Days",
+            "type": "integer"
+          },
+          "unused_pass_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unused Pass Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "per_day",
+          "reason",
+          "from_lowest",
+          "passes",
+          "tickets",
+          "pass_ids",
+          "unused_pass_ids",
+          "days",
+          "ticket_days",
+          "unpriced_days",
+          "days_without_area"
+        ],
+        "title": "CostOut",
+        "type": "object"
+      },
       "DayArea": {
         "properties": {
           "id": {
@@ -8615,6 +8708,111 @@
           }
         ],
         "summary": "Get Recap"
+      }
+    },
+    "/api/v1/recap/cost": {
+      "get": {
+        "description": "What the ski days of a season cost; there is no figure over all time.\n\n``per_day``: the passes with a day counted in the season, at their full price, and one day ticket for each date no\npass covers, divided by the ski days with an area. Only day-ticket prices the user entered count. Without a figure,\n``reason`` says why: a price is ``missing``, there are two ``currencies`` (never converted), or a pass also counts\ndays of another season (``two_seasons``). 404 for a malformed season, 403 ``plan_limit`` for one outside the plan.",
+        "operationId": "get_recap_cost",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Recap Cost"
       }
     },
     "/api/v1/season": {

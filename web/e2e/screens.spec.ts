@@ -11,7 +11,7 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
-import { allSeasons, noRecap, recap, recapArea } from "../src/season/fixtures";
+import { allSeasons, noRecap, recap, recapArea, seasonCost } from "../src/season/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
@@ -1276,6 +1276,90 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+const COST = "**/api/v1/recap/cost?*";
+const FAILED = { error: { code: "validation_error", message: "", fields: [] } };
+// The longest name, one that paid off, one with prices missing, one bought and not used
+const costPasses = [
+  seasonPass({ id: 1, name: "Fictive Pass" }),
+  seasonPass({ id: 2, name: LONG_PASS, price: chf("420.00"), verdict: ahead }),
+  seasonPass({ id: 3, name: "Lone Peak", price: chf("690.00"), valid_until: "2099-04-30", verdict: unpriced }),
+  seasonPass({ id: 4, name: "Spare Hill", verdict: nothing }),
+];
+/** [name, what the season cost, the season asked for, a text of the card] */
+const COSTS = [
+  ["season-cost", seasonCost(), "2025-2026", "a ski day"],
+  ["season-cost-so-far", seasonCost({ per_day: chf("306.67"), passes: [chf("920.00")], tickets: [], days: 3, ticket_days: 0 }), "", "a ski day so far"],
+  ["season-cost-at-least", seasonCost({ from_lowest: true, per_day: chf("50.42"), pass_ids: [1, 2], passes: [chf("1310.00")], unused_pass_ids: [4], days_without_area: 2 }), "2025-2026", "At least CHF"],
+  ["season-cost-missing", seasonCost({ per_day: null, reason: "missing", unpriced_days: 2, pass_ids: [3], passes: [chf("690.00")] }), "2025-2026", "2 days without a price"],
+  ["season-cost-currencies", seasonCost({ per_day: null, reason: "currencies", tickets: [eur("1959.00")] }), "2025-2026", "two currencies"],
+  ["season-cost-two-seasons", seasonCost({ per_day: null, reason: "two_seasons" }), "2025-2026", "another season"],
+  ["season-cost-tickets", seasonCost({ pass_ids: [], passes: [], per_day: chf("63.93") }), "2025-2026", "Day tickets CHF"],
+  ["season-cost-unused", seasonCost({ per_day: null, pass_ids: [], passes: [], tickets: [], ticket_days: 0, unused_pass_ids: [4] }), "2025-2026", "Not included"],
+  ["season-cost-error", null, "2025-2026", "The cost can't be shown."],
+] as const;
+
+const mockCost = async (page: Page, cost: (typeof COSTS)[number][1]) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route(COST, (route) => route.fulfill(cost ? { json: cost } : { status: 400, json: FAILED }));
+  await page.route(PASSES, (route) => route.fulfill({ json: costPasses }));
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, what a season cost`, () => {
+    test.use({ theme });
+    for (const [name, cost, season, text] of COSTS) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockCost(page, cost);
+        await page.goto(season ? `/app/season?season=${season}` : "/app/season");
+        await expect(page.getByRole("region", { name: "What it cost" })).toContainText(text);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+      });
+    }
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`season cost: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    for (const [name, cost, season, text] of [COSTS[2], COSTS[3]]) {
+      await mockCost(page, cost);
+      await page.goto(`/app/season?season=${season}`);
+      const card = page.getByRole("region", { name: "What it cost" });
+      await expect(card).toContainText(text);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+        for (const target of await card.getByRole("link").all()) {
+          expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+        }
+      }
+      await card.screenshot({ path: `e2e-results/screens/${name}-${width}-large-text.png` });
+    }
+  });
+}
+
+test("season cost: right after a price was entered, and when the server can't be reached", async ({ page }) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route(PASSES, (route) => route.fulfill({ json: costPasses }));
+  let cost = COSTS[3][1]!;
+  let reached = true;
+  await page.route(COST, (route) => (reached ? route.fulfill({ json: cost }) : route.abort()));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: someWithout }));
+  await page.goto("/app/season?season=2025-2026");
+  await page.getByRole("link", { name: "2 days without a price" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Days without a pass" })).toBeVisible();
+  cost = seasonCost();
+  await page.goBack();
+  await expect(page.getByText("CHF 41.09 a ski day")).toBeVisible();
+  reached = false;
+  await page.reload();
+  // The page is there without it; the card says so after its attempts
+  await expect(page.getByRole("heading", { name: "Areas" })).toBeVisible();
+  await expect(page.getByText("The cost can't be shown.")).toBeVisible({ timeout: 15_000 });
+});
 
 test("season: a day of the calendar opens by keyboard, and Back returns to the same place", async ({ page }) => {
   await mockDay(page, busy(16));

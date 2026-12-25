@@ -6,9 +6,10 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from core.premium import grant_premium
+from cost.models import SeasonPass, TicketPrice
 from osm.models import Piste
 
-from .test_areas import make_covered_area, make_lift, make_piste, ride
+from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
 from .test_season import SeasonTestCase, on
 
 SEASON = "2025-2026"
@@ -419,3 +420,220 @@ class AllTime(RecapTestCase):
         self.day(2025, 6, 30, 23, 0, timezone="UTC")
         data = self.recap(None)
         self.assertEqual((data["days"], [season["days"] for season in data["seasons"]]), (2, [1, 1]))
+
+
+def chf(amount, currency="CHF"):
+    return {"amount": amount, "currency": currency}
+
+
+class Cost(RecapTestCase):
+    def cost(self, season=SEASON, status=200):
+        response = self.client.get("/api/v1/recap/cost", {"season": season})
+        self.assertEqual(response.status_code, status, response.content)
+        return response.json()
+
+    def season_pass(self, area, price, currency="CHF", user=None, valid=(date(2025, 11, 1), date(2026, 4, 30))):
+        season_pass = make_pass(user or self.user, *valid, skiarea=area)
+        SeasonPass.objects.filter(pk=season_pass.pk).update(price=price, price_currency=currency)
+        return season_pass.pk
+
+    def ticket(self, area, amount, currency="CHF", own=True, user=None, high=None):
+        return TicketPrice.objects.create(
+            skiarea=area,
+            price=amount,
+            price_currency=currency,
+            price_high=high,
+            user=(user or self.user) if own else None,
+            valid_from=date(2020, 1, 1),
+            valid_until=date(2030, 1, 1),
+        )
+
+    def assertFigure(self, per_day, reason=None, **expected):
+        data = self.cost()
+        self.assertEqual((data["per_day"], data["reason"]), (per_day, reason))
+        self.assertEqual({key: data[key] for key in expected}, expected)
+
+    def test_one_pass_and_day_tickets(self):
+        home, away = make_covered_area(), make_covered_area("Far")
+        pk = self.season_pass(home, "890.00")
+        self.ticket(away, "60.00")
+        for day in (1, 2):
+            self.skied(home, [], 2025, 12, day)
+        self.skied(away, [], 2025, 12, 3)
+        self.day(2025, 12, 4)  # no area: named, not counted
+        self.assertEqual(
+            self.cost(),
+            {
+                "per_day": chf("316.67"),  # 950 / 3
+                "reason": None,
+                "from_lowest": False,
+                "passes": [chf("890.00")],
+                "tickets": [chf("60.00")],
+                "pass_ids": [pk],
+                "unused_pass_ids": [],
+                "days": 3,
+                "ticket_days": 1,
+                "unpriced_days": 0,
+                "days_without_area": 1,
+            },
+        )
+
+    def test_two_passes(self):
+        home, away = make_covered_area(), make_covered_area("Far")
+        first = self.season_pass(home, "300.00")
+        second = self.season_pass(away, "201.00", valid=(date(2025, 12, 1), date(2026, 4, 30)))
+        self.skied(home, [], 2025, 12, 1)
+        self.skied(away, [], 2025, 12, 2)
+        self.assertFigure(chf("250.50"), passes=[chf("501.00")], pass_ids=[second, first], ticket_days=0, tickets=[])
+
+    def test_only_tickets_and_a_half_cent_is_rounded_to_even(self):
+        area = make_covered_area()
+        ticket = self.ticket(area, "10.01")
+        for day in (1, 2):
+            self.skied(area, [], 2025, 12, day)
+        self.assertFigure(chf("10.01"), passes=[], pass_ids=[], tickets=[chf("20.02")])
+        TicketPrice.objects.filter(pk=ticket.pk).update(price="10.00")
+        self.season_pass(make_covered_area("Far"), "0.01", valid=(date(2025, 12, 1), date(2025, 12, 31)))
+        self.season_pass(area, "0.01", valid=(date(2025, 12, 1), date(2025, 12, 1)))
+        # (0.01 + 10.00) / 2 = 5.005
+        self.assertFigure(chf("5.00"))
+
+    def test_neither_a_pass_nor_a_ticket_day(self):
+        self.day(2025, 12, 1)
+        self.assertFigure(None, passes=[], tickets=[], pass_ids=[], unused_pass_ids=[], days=0, ticket_days=0)
+
+    def test_two_recordings_on_a_date_cost_one_ticket(self):
+        area = make_covered_area()
+        self.ticket(area, "60.00")
+        self.skied(area, [], 2025, 12, 1)
+        self.skied(area, [], 2025, 12, 1, 14)
+        self.assertFigure(chf("60.00"), tickets=[chf("60.00")], days=1, ticket_days=1)
+
+    def test_a_day_of_the_pass_with_an_area_it_does_not_cover_costs_a_ticket_too(self):
+        home, away = make_covered_area(), make_covered_area("Far")
+        self.season_pass(home, "100.00")
+        self.ticket(away, "60.00")
+        self.skied(home, [], 2025, 12, 1)
+        self.skied(away, [], 2025, 12, 1, 14)
+        self.assertFigure(chf("160.00"), days=1, ticket_days=1)
+
+    def test_a_general_price_is_missing_and_not_used(self):
+        area = make_covered_area()
+        self.ticket(area, "60.00", own=False)
+        self.skied(area, [], 2025, 12, 1)
+        self.assertFigure(None, "missing", tickets=[], ticket_days=1, unpriced_days=1, from_lowest=False)
+
+    def test_a_missing_price_leaves_the_known_parts(self):
+        area, far = make_covered_area(), make_covered_area("Far")
+        self.ticket(area, "60.00")
+        self.skied(area, [], 2025, 12, 1)
+        self.skied(far, [], 2025, 12, 2)
+        self.assertFigure(None, "missing", tickets=[chf("60.00")], ticket_days=2, unpriced_days=1)
+
+    def test_two_currencies_are_not_added_up(self):
+        area, far = make_covered_area(), make_covered_area("Far")
+        self.season_pass(area, "500.00")
+        self.ticket(far, "60.00", "EUR")
+        self.skied(area, [], 2025, 12, 1)
+        self.skied(far, [], 2025, 12, 2)
+        self.assertFigure(None, "currencies", passes=[chf("500.00")], tickets=[chf("60.00", "EUR")])
+
+    def test_a_pass_that_counts_days_of_another_season(self):
+        area = make_covered_area()
+        pk = self.season_pass(area, "500.00", valid=(date(2025, 4, 1), date(2026, 4, 30)))
+        self.skied(area, [], 2025, 5, 1)  # before 1 July
+        self.skied(area, [], 2025, 12, 1)
+        self.assertFigure(None, "two_seasons", passes=[chf("500.00")], pass_ids=[pk], days=1)
+
+    def test_a_pass_bought_but_not_used_is_named_and_not_counted(self):
+        home, away = make_covered_area(), make_covered_area("Far")
+        unused = self.season_pass(away, "500.00")
+        self.season_pass(away, "400.00", valid=(date(2024, 11, 1), date(2025, 4, 30)))  # another season
+        self.ticket(home, "60.00")
+        self.skied(home, [], 2025, 12, 1)
+        self.assertFigure(chf("60.00"), passes=[], pass_ids=[], unused_pass_ids=[unused])
+
+    def test_the_passes_are_those_of_the_passes_tab(self):
+        area = make_covered_area()
+        used = self.season_pass(area, "500.00")
+        spare = self.season_pass(area, "300.00", valid=(date(2025, 12, 1), date(2026, 4, 30)))
+        self.skied(area, [], 2025, 12, 5)
+        verdicts = {row["id"]: row["verdict"]["days"] for row in self.client.get("/api/v1/passes").json()}
+        self.assertEqual(verdicts, {used: 1, spare: 0})
+        self.assertFigure(chf("500.00"), pass_ids=[used], unused_pass_ids=[spare])
+
+    def test_a_range_beside_the_own_price_makes_it_at_least(self):
+        area, far = make_covered_area(), make_covered_area("Far")
+        self.ticket(area, "70.00")
+        self.ticket(far, "65.00", own=False, high="89.00")
+        self.skied(area, [], 2025, 12, 1)
+        self.assertFigure(chf("70.00"), from_lowest=False)
+        self.skied(far, [], 2025, 12, 1, 14)
+        self.assertFigure(chf("70.00"), tickets=[chf("70.00")], from_lowest=True)
+        # A range below the own price says nothing
+        TicketPrice.objects.filter(user=None).update(price="50.00", price_high="70.00")
+        self.assertFigure(chf("70.00"), from_lowest=False)
+
+    def test_a_dearer_general_price_of_the_day_makes_it_at_least(self):
+        area, far = make_covered_area(), make_covered_area("Far")
+        self.ticket(area, "60.00")
+        self.ticket(far, "75.00", own=False)
+        self.skied(area, [], 2025, 12, 1)
+        self.skied(far, [], 2025, 12, 1, 14)
+        self.assertFigure(chf("60.00"), from_lowest=True)
+
+    def test_a_range_alone_is_missing(self):
+        area = make_covered_area()
+        self.ticket(area, "65.00", own=False, high="89.00")
+        self.skied(area, [], 2025, 12, 1)
+        self.assertFigure(None, "missing", from_lowest=False, tickets=[])
+
+    def test_right_after_a_price_and_a_pass_change(self):
+        area = make_covered_area()
+        self.skied(area, [], 2025, 12, 1)
+        url = f"/api/v1/ticket-prices/{area.pk}/{SEASON}"
+        response = self.client.put(url, chf("42.00"), content_type="application/json")
+        self.assertEqual(response.status_code, 204, response.content)
+        self.assertFigure(chf("42.00"))
+        body = {"area_id": area.pk, "price": chf("99.00"), "valid_from": "2025-11-01", "valid_until": "2026-04-30"}
+        response = self.client.post("/api/v1/passes", body, content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertFigure(chf("99.00"), ticket_days=0)
+
+    def test_another_users_passes_and_prices_never_count(self):
+        area = make_covered_area()
+        self.season_pass(area, "500.00", user=self.other)
+        self.ticket(area, "60.00", user=self.other)
+        ride(self.other, area, [], on(2025, 12, 2))
+        self.skied(area, [], 2025, 12, 1)
+        self.assertFigure(None, "missing", passes=[], tickets=[], pass_ids=[], unused_pass_ids=[], days=1)
+
+    def test_the_season_is_required_and_bounded_as_the_recap(self):
+        for season in ("", "this", "2025-2027"):
+            with self.subTest(season=season):
+                self.cost(season, status=404)
+        self.assertEqual(self.client.get("/api/v1/recap/cost").status_code, 422)
+        with self.settings(PREMIUM_ENABLED=True):
+            self.cost("2026-2027")
+            self.assertEqual(self.cost(status=403)["error"]["code"], "plan_limit")
+        self.client.logout()
+        self.cost(status=401)
+
+    def test_as_many_queries_for_60_days_as_for_one(self):
+        home, away = make_covered_area(), make_covered_area("Far")
+        self.season_pass(home, "500.00")
+        self.ticket(away, "60.00")
+
+        def queries():
+            self.cost()
+            with CaptureQueriesContext(connection) as context:
+                self.cost()
+            return len(context.captured_queries)
+
+        self.skied(home, [], 2025, 12, 1)
+        self.skied(away, [], 2025, 12, 2)
+        few = queries()
+        for number in range(3, 61):
+            when = date(2025, 12, 1) + timedelta(days=number)
+            self.skied(home if number % 2 else away, [], when.year, when.month, when.day)
+        self.assertEqual(queries(), few)

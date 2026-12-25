@@ -1,6 +1,12 @@
-"""One season or all of them: what was new, in which areas, on which dates, the best days and the metres."""
+"""One season or all of them: what was new, in which areas, on which dates, the best days and the metres.
+
+And what the ski days of a season cost, at an address of its own: prices change without a day changing.
+"""
 
 import datetime
+from collections import defaultdict
+from decimal import ROUND_HALF_EVEN, Decimal
+from types import SimpleNamespace
 from typing import Literal
 
 from django.db.models import Count, Sum
@@ -9,13 +15,15 @@ from ninja import Schema
 from activities import days
 from activities.models import Activity, Lap, LiftRide, PisteRide
 from activities.utils.seasons import local_date
+from cost.verdict import CENT, day_ticket, ticket_prices
 from osm import area_map as area_maps
 from osm.piste_groups import whole_pistes
 
 from .areas import _period
 from .base import ScopedRouter
 from .days import NewCounts
-from .schemas import Metres
+from .passes import SkiDays, _user_passes
+from .schemas import Metres, MoneyOut
 
 router = ScopedRouter()
 
@@ -69,6 +77,20 @@ class RecapOut(Schema):
     best: list[BestDay] = []  # optional for stored answers, as is ``seasons``
     seasons: list[RecapSeason] | None = None  # only for all time, newest first
     dates: list[RecapDate] | None = None  # only for a season: its ski days, oldest first
+
+
+class CostOut(Schema):
+    per_day: MoneyOut | None  # null with a ``reason``, and without a ski day with an area
+    reason: Literal["missing", "currencies", "two_seasons"] | None
+    from_lowest: bool  # a day ticket may have cost more: ``tickets`` and ``per_day`` are at least that much
+    passes: list[MoneyOut]  # the full prices, a sum per currency
+    tickets: list[MoneyOut]  # likewise, of the days with a price of the user's own
+    pass_ids: list[int]  # with a day counted in the season
+    unused_pass_ids: list[int]  # valid in the season without one
+    days: int  # the ski days with an area
+    ticket_days: int  # those with an area that no pass covers
+    unpriced_days: int  # those of them without a price of the user's own
+    days_without_area: int
 
 
 def _day_pistes(scope, activity_ids):
@@ -246,6 +268,93 @@ def recap(scope, user, label):
         "seasons": seasons,
         "dates": _dates(activities, lift_rides, new) if bounds else None,
     }
+
+
+def _sums(totals):
+    """{currency: amount} as money, by currency."""
+    return [{"amount": totals[code], "currency": code} for code in sorted(totals)]
+
+
+def cost(scope, user, label):
+    """What the ski days of the season ``label`` cost: passes and day tickets, divided by the days.
+
+    A pass counts in full if one of its days is in the season. Each date with an area that no pass covers costs one
+    day ticket, by the prices the user entered only; a general price counts as missing. Which pass a day counts for,
+    and the season of a date, are those of ``SkiDays``. The number of queries doesn't depend on the days.
+    """
+    first, last = (bound.date() for bound in scope.season(label))
+    asking = SimpleNamespace(scope=scope, user=user)  # what api.passes reads of a request
+    passes = _user_passes(asking)
+    ski_days = SkiDays(asking, passes, over_passes=False)
+    price_of = ticket_prices(user, list(ski_days.names))
+
+    def own_price(area_id, day):
+        row = price_of(area_id, day)
+        return row if row and row.user_id is not None else None
+
+    def here(day):
+        return ski_days.season(day) == label
+
+    counted = ski_days.assignment.counted
+    used = [p for p in passes if any(map(here, counted.get(p.pk, ())))]
+    pass_totals = defaultdict(Decimal)
+    for season_pass in used:
+        pass_totals[str(season_pass.price.currency)] += season_pass.price.amount
+
+    ticket_totals, ticket_days, unpriced, from_lowest = defaultdict(Decimal), 0, 0, False
+    for day, areas in ski_days.assignment.uncovered.items():
+        if not here(day):
+            continue
+        ticket_days += 1
+        paid = day_ticket(areas, day, own_price).ticket
+        if paid is None:
+            unpriced += 1
+            continue
+        ticket_totals[str(paid.currency)] += paid.amount
+        # Another area of the day can cost more, by a range or a general price: what was paid is then not less
+        known = day_ticket(areas, day, price_of, paid.currency)
+        from_lowest = from_lowest or (known.ticket_high or known.ticket) > paid
+
+    days = sum(map(here, ski_days.areas))
+    currencies = pass_totals.keys() | ticket_totals.keys()
+    if unpriced:
+        reason = "missing"
+    elif len(currencies) > 1:
+        reason = "currencies"
+    elif not all(all(map(here, counted[p.pk])) for p in used):
+        reason = "two_seasons"
+    else:
+        reason = None
+    per_day = None
+    if reason is None and days and currencies:
+        [currency] = currencies
+        total = pass_totals.get(currency, 0) + ticket_totals.get(currency, 0)
+        per_day = {"amount": (total / days).quantize(CENT, ROUND_HALF_EVEN), "currency": currency}
+    return {
+        "per_day": per_day,
+        "reason": reason,
+        "from_lowest": from_lowest,
+        "passes": _sums(pass_totals),
+        "tickets": _sums(ticket_totals),
+        "pass_ids": [p.pk for p in used],
+        "unused_pass_ids": [p.pk for p in passes if p not in used and p.valid_from <= last and p.valid_until >= first],
+        "days": days,
+        "ticket_days": ticket_days,
+        "unpriced_days": unpriced,
+        "days_without_area": sum(map(here, ski_days.without_area)),
+    }
+
+
+@router.get("/recap/cost", response=CostOut)
+def get_recap_cost(request, season: str):
+    """What the ski days of a season cost; there is no figure over all time.
+
+    ``per_day``: the passes with a day counted in the season, at their full price, and one day ticket for each date no
+    pass covers, divided by the ski days with an area. Only day-ticket prices the user entered count. Without a figure,
+    ``reason`` says why: a price is ``missing``, there are two ``currencies`` (never converted), or a pass also counts
+    days of another season (``two_seasons``). 404 for a malformed season, 403 ``plan_limit`` for one outside the plan.
+    """
+    return cost(request.scope, request.user, season)
 
 
 @router.get("/recap", response=RecapOut)
