@@ -79,6 +79,9 @@ test.each([
   // The DOM keeps fewer digits of a percentage
   expect(parseFloat(document.querySelector<HTMLElement>("[data-fill]")!.style.width)).toBeCloseTo(fill, 3);
   expect(parseFloat(document.querySelector<HTMLElement>("[data-mark]")!.style.left)).toBeCloseTo(mark, 3);
+  // The tickets are what is ridden; the price is a dark mark, not the blue of what can be tapped
+  expect(document.querySelector("[data-fill]")!.classList.contains("bg-ridden")).toBe(true);
+  expect(document.querySelector("[data-mark]")!.classList.contains("bg-text-primary")).toBe(true);
 });
 
 test("with tickets missing: at the latest, and the sums are lower bounds", async () => {

@@ -107,6 +107,8 @@ test("says how much is ridden, with a box per lift and a bar per grade", async (
   const widths = [...container.querySelectorAll<HTMLElement>("[data-grade]")].map((bar) => (bar.firstElementChild as HTMLElement | null)?.style.width);
   expect(widths).toEqual(["50%", undefined, "50%", undefined]);
   expect(container.querySelector("[data-box=new], .bg-new")).toBeNull();
+  // Ridden has its own colour, not that of text or of a black piste
+  for (const part of container.querySelectorAll("[data-box=ridden], [data-grade] > span")) expect(part.classList.contains("bg-ridden")).toBe(true);
   expect(document.title).toBe("Fictive Peak – Slopelog");
   expect(screen.getByText(t("day.osm"))).toBeDefined();
   expect(asked.toSorted()).toEqual(["all", "map"]);
@@ -157,6 +159,7 @@ test("a started piste stays in what is left, with how much of it was ridden, and
   expect(listed()).toContain("Blue pistes 2Blue Run30 % riddenand 1 without a name");
   expect(listed()).toContain("Red pistes 1Red RunPiste A-12 · 50 % ridden");
   const bars = [...container.querySelectorAll<HTMLElement>("[data-share] > span")];
+  expect(bars.every((bar) => bar.classList.contains("bg-ridden"))).toBe(true);
   expect(bars.map((bar) => bar.style.width)).toEqual(["30%", "50%"]);
 });
 

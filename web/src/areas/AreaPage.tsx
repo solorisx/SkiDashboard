@@ -52,7 +52,7 @@ function Grades({ pistes, scheme }: { pistes: Line[]; scheme: Scheme }) {
               <span className={grade.text && "capitalize"}>{grade.text || t("area.noGrade")}</span>
             </span>
             <span aria-hidden="true" data-grade={key} className="h-3 overflow-hidden rounded-full border border-text-faint @max-[14rem]:order-last">
-              {ridden > 0 && <span className="block h-full min-w-1.5 bg-text-primary" style={{ width: `${(ridden / lines.length) * 100}%` }} />}
+              {ridden > 0 && <span className="block h-full min-w-1.5 bg-ridden" style={{ width: `${(ridden / lines.length) * 100}%` }} />}
             </span>
             <span className="text-right text-sm text-text-muted tabular-nums @max-[14rem]:text-left">
               {t("area.gradeFigure", { ridden, total: lines.length })}
@@ -109,7 +109,7 @@ function Figures({ lines, length, scheme, period }: { lines: Line[]; length: num
 function Share({ share }: { share: number }) {
   return (
     <span aria-hidden="true" data-share className="mt-1 block h-1.5 max-w-24 overflow-hidden rounded-full border border-text-faint">
-      <span className="block h-full min-w-1 bg-text-primary" style={{ width: `${share}%` }} />
+      <span className="block h-full min-w-1 bg-ridden" style={{ width: `${share}%` }} />
     </span>
   );
 }
@@ -262,7 +262,7 @@ function List({
         {allRidden ? (
           <h2 className="flex min-h-11 items-center gap-2 text-lg font-bold">
             <Count show="ridden" count={ridden.length} most={lines.length} />
-            <span className="rounded-sm bg-text-primary px-1.5 py-1 text-xs leading-none text-bg-card">{t("areas.allRidden")}</span>
+            <span className="rounded-sm bg-ridden px-1.5 py-1 text-xs leading-none text-on-ridden">{t("areas.allRidden")}</span>
           </h2>
         ) : (
           <div className="flex flex-wrap rounded-lg bg-bg-card ring-1 ring-border-strong">

@@ -173,10 +173,10 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
                 aria-hidden="true"
                 data-box={part ? "part" : ready.count ? "ridden" : "left"}
                 className={`flex size-7 shrink-0 flex-col justify-end overflow-hidden rounded-sm ${
-                  ready.count && !part ? "bg-text-primary" : "border border-text-faint"
+                  ready.count && !part ? "bg-ridden" : "border border-text-faint"
                 }`}
               >
-                {part && <span className="min-h-1 bg-text-primary" style={{ height: `${part}%` }} />}
+                {part && <span className="min-h-1 bg-ridden" style={{ height: `${part}%` }} />}
               </span>
               <p data-figures className="leading-snug font-semibold tabular-nums sm:text-lg">
                 <Parts text={sentence(ready)} />

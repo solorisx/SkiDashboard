@@ -18,6 +18,7 @@ from activities.utils import image_basics, season_image
 from api.tests.test_areas import make_covered_area, make_lift, make_pass, make_piste
 from api.tests.test_recap import SEASON, RecapTestCase
 from core.premium import grant_premium
+from core.tests_design_tokens import contrast, lookup, theme_tokens
 from cost.models import SeasonPass, TicketPrice
 from osm.models import Piste
 
@@ -106,6 +107,12 @@ class DrawingTests(SimpleTestCase):
         # The first name is at 631 without anything new, then one row every 139
         self.assertEqual([image.getpixel((x, 682)) for x in (90, 990)], [ridden, ridden])
         self.assertEqual([image.getpixel((x, 821)) for x in (500, 580)], [ridden, empty])
+
+    def test_the_colour_of_ridden_is_the_dark_themes_and_stands_out(self):
+        tokens = theme_tokens()["dark"]
+        self.assertEqual(season_image.COLOR_RIDDEN, lookup("--sl-ridden", tokens))
+        # On the picture's dark blue
+        self.assertGreaterEqual(contrast(season_image.COLOR_RIDDEN, season_image.COLOR_BG), 3)
 
     def test_the_yellow_lines_and_without_them_the_days(self):
         yellow = image_basics.hex_to_rgb(season_image.COLOR_NEW)

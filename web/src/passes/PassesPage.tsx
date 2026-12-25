@@ -122,8 +122,8 @@ export function Bar({ price, tickets, atLeast }: { price: Money; tickets: Money;
   return (
     <div className="pt-3">
       <div aria-hidden="true" data-bar className="relative h-4 rounded-full border border-text-faint">
-        <span data-fill className="absolute inset-y-0 left-0 rounded-full bg-text-primary" style={{ width: width(tickets) }} />
-        <span data-mark className="absolute -inset-y-1 w-1 -translate-x-full rounded-full bg-link ring-2 ring-bg-card" style={{ left: width(price) }} />
+        <span data-fill className="absolute inset-y-0 left-0 rounded-full bg-ridden" style={{ width: width(tickets) }} />
+        <span data-mark className="absolute -inset-y-1 w-1 -translate-x-full rounded-full bg-text-primary ring-2 ring-bg-card" style={{ left: width(price) }} />
       </div>
       <p className="flex flex-wrap justify-between gap-x-3 pt-2 text-xs text-text-muted">
         <span>{t("passes.tickets", { amount: sum(tickets, atLeast) })}</span>

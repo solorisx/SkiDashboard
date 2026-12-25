@@ -3575,6 +3575,43 @@ test.describe("the map beside the text", () => {
   });
 });
 
+const PETROL = { light: "rgb(15, 118, 110)", dark: "rgb(45, 212, 191)" };
+const YELLOW = "rgb(255, 208, 46)";
+const fillOf = (target: Locator) => target.evaluate((node) => getComputedStyle(node).backgroundColor);
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, ridden and new`, () => {
+    test.use({ theme });
+
+    test("a black piste's dot and the bar of what is ridden differ", async ({ page }) => {
+      await mockLargeArea(page, 1);
+      await page.goto("/app/areas/1");
+      const dot = page.locator("[data-grade=black]").locator("xpath=preceding-sibling::span[1]/span[1]");
+      const bar = page.locator("[data-grade=black] > span");
+      await expect(bar).toBeVisible();
+      expect(await fillOf(bar)).toBe(PETROL[theme]);
+      expect(await fillOf(dot)).not.toBe(PETROL[theme]);
+    });
+
+    test("new is a yellow chip on the days and the season, and nothing of it is cut at 320 px and 200 % text", async ({ page }) => {
+      const size = page.viewportSize()!;
+      for (const path of ["/app/", "/app/season"]) {
+        await page.setViewportSize(size);
+        await page.goto(path);
+        const chip = page.locator("main li b.bg-new").first();
+        await expect(chip).toContainText(/new (piste|lift)/);
+        expect(await fillOf(chip)).toBe(YELLOW);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page), path).toBeLessThanOrEqual(0);
+        for (const found of await page.locator("main li b.bg-new").all()) {
+          expect(await found.evaluate((at) => [at.scrollWidth - at.clientWidth, at.getBoundingClientRect().right <= innerWidth])).toEqual([0, true]);
+        }
+      }
+    });
+  });
+}
+
 const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
 
 // Day tickets with a range, the lowest price counted

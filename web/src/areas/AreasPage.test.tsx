@@ -98,6 +98,7 @@ test("a row says what is ridden, and opens the area's page", async () => {
   expect(row.textContent).toBe("Fictive PeakSwitzerland9 of 15 lifts · 12 of 40 pistesLast visit 10 Jan 2026");
   expect(parseFloat(row.querySelector<HTMLElement>("[data-bar] > span")!.style.width)).toBeCloseTo((21 / 55) * 100, 2);
   expect(row.querySelector("[data-bar]")?.getAttribute("aria-hidden")).toBe("true");
+  expect(row.querySelector("[data-bar] > span")!.classList.contains("bg-ridden")).toBe(true);
 });
 
 test("says 0, some and all ridden, and leaves out what isn't mapped", async () => {
