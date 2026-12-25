@@ -117,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false # every screenshot is taken, also when a shard fails
       matrix:
-        shard: [1, 2, 3, 4, 5, 6] # the number is also in `--shard` below
+        shard: [1, 2, 3, 4, 5, 6] # `strategy.job-total` below is the length of this list
     services:
       postgres: # as in `test`
         image: postgis/postgis:16-3.4
@@ -173,10 +173,12 @@ jobs:
       - name: Screens
         run: >-
           node_modules/.bin/playwright test --config playwright.config.ts
-          --fully-parallel --workers=1 --shard=${{ matrix.shard }}/6
+          --fully-parallel --workers=1 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Name the report after the shard
         if: ${{ !cancelled() }}
-        run: if [ -f e2e-results/report.json ]; then mv e2e-results/report.json e2e-results/report-${{ matrix.shard }}.json; fi
+        run: >-
+          if [ -f e2e-results/report.json ]; then
+          mv e2e-results/report.json e2e-results/report-${{ matrix.shard }}-of-${{ strategy.job-total }}.json; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -185,7 +187,7 @@ jobs:
             web/e2e-results/screens
             web/e2e-results/report-*.json
           overwrite: true # a re-run of the job replaces its artifact
-          retention-days: 1
+          retention-days: 7 # for a re-run of `screens` or of one shard: the other shards' files come from here
 
   # Not a required check yet: see ADR-0012 §5
   screens:
@@ -238,9 +240,16 @@ jobs:
         env:
           TESTS_OK: ${{ needs.screens-shard.result == 'success' }}
         run: node scripts/e2e-report.mjs e2e-results e2e-results/baseline/screens
+      # A shard that didn't finish, or whose files have expired before a re-run, would leave a partial baseline
+      - name: Every report is there
+        id: reports
+        if: ${{ !cancelled() }}
+        run: node scripts/e2e-report.mjs --all-there e2e-results
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # A failed run of main must not become the baseline
-        if: ${{ !cancelled() && (github.event_name != 'push' || needs.screens-shard.result == 'success') }}
+        if: >-
+          ${{ !cancelled() && steps.reports.outcome == 'success'
+          && (github.event_name != 'push' || needs.screens-shard.result == 'success') }}
         with:
           name: ${{ github.event_name == 'push' && 'screens-main' || 'screens' }}
           path: |

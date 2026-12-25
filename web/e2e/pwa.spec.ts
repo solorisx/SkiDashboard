@@ -259,8 +259,10 @@ ownSession("the client keeps nothing of the user that isn't known", async ({ pag
   for (const path of ["areas", "next", "passes", "import", "feedback", "more", ""]) {
     await page.goto(`/app/${path}`);
     await expect(page.locator("main h1")).toBeVisible();
+    // The heading is there before the map of the suggested area is asked for, which notes the area's id
+    if (path === "next") await expect.poll(() => page.evaluate(() => localStorage.getItem("slopelog-areas"))).toMatch(/^\[\d+(,\d+)*\]$/);
   }
-  expect(await kept(page)).toEqual([`slopelog-data-${owner}`, "slopelog-install", "slopelog-owner", "slopelog-theme"]);
+  expect(await kept(page)).toEqual(["slopelog-areas", `slopelog-data-${owner}`, "slopelog-install", "slopelog-owner", "slopelog-theme"]);
   expect(await page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
   // Django's own, which only the server deletes: the client reads the first, the others are closed to scripts
   const cookies = (await context.cookies()).filter(({ httpOnly }) => !httpOnly);
