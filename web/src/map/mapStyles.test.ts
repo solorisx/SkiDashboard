@@ -21,12 +21,13 @@ test("nothing left out of the map's styles is used", () => {
   for (const name of Object.values(UNUSED).flat()) expect(code).not.toContain(`maplibregl-${name}`);
 });
 
+const atRule = (node: unknown) => ((node as AtRule | undefined)?.type === "atrule" ? (node as AtRule) : undefined);
+
 /** Every selector of a stylesheet, after the conditions it stands under, and the names of its animations. */
 function selectors(root: Root) {
   const found: string[] = [];
-  const at = (node: unknown) => ((node as AtRule | undefined)?.type === "atrule" ? (node as AtRule) : undefined);
   root.walkRules((rule) => {
-    const under = at(rule.parent);
+    const under = atRule(rule.parent);
     // The steps of an animation go and stay with its name
     if (under?.name === "keyframes") return;
     for (const selector of rule.selectors) found.push(under ? `@${under.name} ${under.params} ${selector}` : selector);
