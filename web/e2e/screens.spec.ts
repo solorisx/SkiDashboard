@@ -3549,6 +3549,7 @@ const stravaStates = {
   failed: stravaAnswer({ sync: stravaSync({ state: "failed", reason: "reconnect" }) }),
   // What the server answers once "Connect again" is through
   reconnected: stravaAnswer(),
+  unwritten: stravaAnswer({ missing: ["write"] }),
 };
 
 for (const theme of ["light", "dark"] as const) {
@@ -3574,8 +3575,10 @@ for (const theme of ["light", "dark"] as const) {
     test.use({ theme });
     test.slow();
 
-    for (const why of ["other", "cancelled"] as const) {
-      for (const [state, json] of Object.entries({ connect: stravaStates.connect, connected: stravaAnswer() })) {
+    for (const why of ["other", "cancelled", "second"] as const) {
+      // A second link can only be refused to somebody who has one
+      const states = { ...(why !== "second" && { connect: stravaStates.connect }), connected: stravaAnswer() };
+      for (const [state, json] of Object.entries(states)) {
         test(`import-strava-${why}-${state}`, async ({ page, checkScreen }, info) => {
           await page.route(STRAVA, (route) => route.fulfill({ json }));
           await page.goto(`/app/import?strava=${why}`);

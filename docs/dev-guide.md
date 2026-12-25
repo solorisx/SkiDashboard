@@ -541,6 +541,8 @@ python3 manage.py test --keepdb           # Preserve OSM data between runs (reco
 python3 manage.py test --parallel         # Parallel execution
 ```
 
+`manage.py test` refuses connections to other hosts (`core/network_guard.py`; not UDP `sendto`, `gethostbyname` or child processes), so patch the call.
+
 ### API v1 schema
 
 The schema of `/api/v1/` is committed as `api/schema/v1.json`, and a test fails when it differs from the code.
@@ -581,6 +583,15 @@ python3 manage.py shell
 - `DJANGO_DEBUG` — `True` or `False`
 - `ALLOWED_HOSTS` — Comma-separated allowed hosts
 - `CSRF_TRUSTED_ORIGINS` — Comma-separated trusted origins
+
+**HTTPS** (for the web service; change a variable and restart it):
+- `SECURE_COOKIES` — `true` or `false`: whether the session and CSRF cookies go over HTTPS only. Default: `true` on the cloud, else `false`. Empty or misspelt values keep the default
+- `SECURE_HSTS_SECONDS` — how long browsers insist on HTTPS after an HTTPS answer; `0` sends nothing. Default: `3600` on the cloud, else `0`. Negative values, text and anything above `31536000` (one year) keep the default. No subdomains, no preload
+- "On the cloud" means `RAILWAY_PROJECT_ID` is set or `RENDER=true`. DEBUG plays no part. A local copy that carries one of the two and is used over plain HTTP needs `SECURE_COOKIES=false`
+- The app does not redirect to HTTPS (a plain-HTTP health check must keep answering 200). The hosting edge does: before the first deploy with these settings, open `http://` for every domain of the web service and check that the address turns into `https://`. Without the redirect nobody can sign in over HTTP
+- Longer HSTS, in steps, once each has run without trouble: `3600`, then `604800`, then `31536000`. While it lasts, a browser does not let anyone click past a broken certificate
+- The way back: `SECURE_COOKIES=false`, `SECURE_HSTS_SECONDS=0`. Cookies change at once; browsers forget HSTS after at most the last length sent to them (they learn the `0` sooner if they visit)
+- CI runs `check --deploy` with cloud-like settings and fails on any security warning that `SILENCED_SYSTEM_CHECKS` does not list
 
 **Strava:**
 - `STRAVA_CLIENT_ID`
@@ -623,13 +634,17 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
-- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self' blob:` (the map's own worker, `web/src/map/worker.ts`)
+- The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on
 - `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them, or `all` for everyone; invalid entries are dropped, empty means nobody. It also decides where the pages are (`core/moved.py`): set it on web, worker and beat (mails read it) and restart all three. Back to the old app: set the ids again; no data changes. With `all` the site also stands on the client alone: `/sw.js` is the worker that removes itself (`core/templates/pwa/sw-off.js`), and the server pages link `/app/manifest.webmanifest`. A client that hasn't started shows a note with a link to `/old-app/` after 8 s
 - `NEW_CLIENT_WORKER` — `off` switches off the client's service worker (`/app/sw.js`, `core/templates/pwa/app-sw.js`), as `NEW_CLIENT_ENABLED` off does. Set it on the web service and restart. The address then answers with a worker that deletes the client's caches and unregisters itself, at each device's next start with a signal. Keep the address: a 404 would leave the old worker on the devices
   - Before a rollback to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` on the current version and leave it on for a while (a device is cleaned at its next `/app/` start), then redeploy the older one. Afterwards deploy a changed client build
+- `NEW_CLIENT_CSP` — the Content-Security-Policy of `/app/` and `/app/sw.js` (`core/csp.py`); no other page has one. Unset or anything but the two values below: only reported (`Content-Security-Policy-Report-Only`). `enforce`: refused. `off`: no header. Set it on the web service and restart. A device's stored page keeps the old policy until its worker has updated, normally at the next start with a signal. The same after a change of `MAP_TILE_URL`
+  - Tiles: only `http(s)` with a plain host (no IPv6 literal) and perhaps a port gets in, `{s}` spelled out from `MAP_TILE_SUBDOMAINS` letter by letter (`abc` if empty). Anything else is left out with one warning per process: don't enforce while it is logged
+  - Reports: in a production build the client sends a refusal in one of its own files to `/api/v1/client-errors`, at most one per page load; it arrives as an error mail with the name `Other` (which ordinary errors of other kinds have too). The server's limit of 2 client reports per user and day is shared with errors
+  - No mail is no proof: a refused script in the page itself comes before the client listens, and what is refused inside the map's worker reaches no one. Before `enforce`: check that `ERROR_REPORT_EMAIL` is set and that a release has passed without such a mail. After it: open `/app/` and a day's map on an iPhone (the browser tests don't cover Safari). If anything is missing: `off` (or unset) and restart
 
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)
@@ -641,15 +656,18 @@ python3 manage.py shell
 
 - **App module:** `activities` (defined in `activities/celery.py`)
 - **Broker:** Redis (`REDIS_URL`)
+- **Memory:** a starting worker freezes what it loaded (`gc.freeze`), so its processes share it. Import large libraries that not every process needs inside the function that uses them, not at the top of a module (`activities/tests/test_start_memory.py`)
 - **Scheduled Tasks (Beat):** `CELERY_BEAT_SCHEDULE` in `core/settings.py`:
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
+  - `check_database` daily at 06:20 UTC (see [Database check](#database-check))
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
 - **Strava history import** (`activities/history_import.py`, only with `HISTORY_IMPORT_DAILY_ALLOWANCE`): one chain of `history_import_step_task` on the normal queue, users in turn; each step lists one page or imports one activity, `STRAVA_FANOUT_STAGGER_SECONDS` apart (soft limit 600 s, hard 660 s). It sends no summary email and writes nothing to Strava
   - The `scheduled_strava_sync` tick starts it, whether or not scheduled sync is on, and restarts a lost chain within about an hour (the lease). Without beat (local), only a full import starts it
   - It waits while Strava usage is at the campaign's limits (50 % of 15 minutes, 60 % of the day) and after a 429. A user without a working link, or with another Strava error, is left alone until midnight UTC. An activity whose import fails twice for Strava or database trouble, or does not finish, is tried once more when the walk has ended; if it fails again, one error is logged per user. A 404 or another kind of error skips it at once. A full import (staff "sync all") walks the history again
-  - State, all in the cache: `zz-history:lease`, `zz-history:global` (today's count) and `zz-history:user:<id>`. Clearing the cache costs repeated listings and can allow up to N more imports that day; nothing is imported twice
+  - Staff can put a user first ("Older days" on `/activities/admin/`): while there is work for one of those, only they take turns, all their pages are listed before their imports start, their days don't count against the allowance and go on once it is used up. The waits above apply to them too. The mark is removed when their walk is done, or by "Back in turn"
+  - State, all in the cache: `zz-history:lease`, `zz-history:global` (today's count), `zz-history:user:<id>` and `zz-history:first:<id>` (the mark). Clearing the cache costs repeated listings and can allow up to N more imports that day; nothing is imported twice. A user who was first is back in turn
 - **Bulk file imports** (`activities/ingest/bulk.py`, ADR-0013): pending `UploadedFile` rows with `bulk` set are imported one at a time across all users, users in turn. `import_bulk_file_task` imports one file and then queues itself again on the normal queue, so there is at most one bulk message and other tasks (webhooks, single uploads) wait for at most the current file. No extra queue or worker is needed
   - `store_upload(..., bulk=...)` starts the chain; the `scheduled_strava_sync` tick restarts it after a lost message, a killed worker or an unexpected error, within 20 minutes (lease of 15 minutes plus a tick). Without beat (local), an interrupted import waits for the next bulk upload
   - Nothing of this runs while `BULK_IMPORT_ENABLED` is off
@@ -663,6 +681,17 @@ celery -A activities worker -l info    # Worker
 celery -A activities beat -l info      # Scheduler
 celery -A activities flower --port=5555  # Monitoring UI
 ```
+
+#### Job monitor (Flower)
+
+Flower starts only with a login: the variable `FLOWER_BASIC_AUTH=name:password`. For docker compose, put it in `.env`. Outside Docker, export it in the shell (`set -a; . ./.env; set +a`): Flower reads it before the app loads `.env`. The name is not empty, the password has 16 characters or more, all ASCII, without a comma (commas separate several logins, each with the same rule). `openssl rand -hex 24` makes a suitable password. Without one, Flower exits with a message.
+
+- `flowerconfig.py` in the repository root does the check. It also puts `/metrics` behind the login (`/healthcheck` stays open), and leaves out the worker's settings and its waiting and scheduled tasks. The mail task sends a placeholder instead of its arguments (`HiddenArgumentsTask` in `core/tasks.py`); use it for any task whose arguments must not be shown
+- Flower reads the file from its working directory. **`--conf`, the variable `FLOWER_CONF` or another working directory skips all of it**, so use none of them
+- Docker compose publishes port 5555 on `127.0.0.1` only
+- Write the login variable without quotes or trailing spaces
+- After a change to `.env` or to the port, `docker compose up -d flower`; `restart` keeps the old values
+- Recommended: `FLOWER_READ_ONLY=true`. Flower then only shows; it can't start or stop tasks
 
 ### Database
 
@@ -694,6 +723,16 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Static files served via WhiteNoise (no separate static server needed)
 - Railway production services deploy the `production` branch (see Git Workflow)
 
+### Rolling back
+
+- **Before** rolling back to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` and leave it on for a while (see `NEW_CLIENT_WORKER` above).
+- The database stays migrated; the older code runs on it.
+- A version that does not know a table pointing at days or users (`activities` 0027, 0029, 0030, 0032) can fail with an `IntegrityError` when one is deleted. The day or account stays. Delete again after promoting.
+- A failed account deletion has already signed the person out and may have disconnected Strava. They asked for it, so it must be repeated.
+- Days imported by a version from before `activities` 0027 have no source row. After promoting again, once the older worker has stopped, run `python3 manage.py backfill_activity_sources --dry-run`, then `python3 manage.py backfill_activity_sources`. A second dry run reports 0.
+- If the backfill stops with `IntegrityError` on `activitysource_unique_external`, the older version imported as a new day a Strava activity that another day already holds. The error names `(user_id, provider, external_id)`. A person should look at both days, as changes made to the new one are lost with it. Then, in `python3 manage.py shell`, run `Activity.objects.get(user_id=<user_id>, strava_id=<external_id>, sources=None).delete()` and the backfill again (it names one such day at a time). Don't delete it in the app: that also records the Strava id as deleted by the user.
+- Days imported meanwhile can hold `root='AlpineSki'` as their type. This is harmless. A new query that filters on `type` needs the type update of migration 0035 again (see `activities/sport_types.py`).
+
 ## Support
 
 ### A user without access to their mailbox
@@ -723,12 +762,30 @@ With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of 
 
 - A report holds the exception class, up to 30 code locations, the logger, the URL pattern, the task name, the Railway service and the commit. Messages, arguments, variables, real paths and users are left out: look them up in the server logs
 - Errors are the same if the exception class and the innermost function of this repository match (without one: the logger, the innermost function and the page or task). Each is mailed once a day, and at most 20 mails go out a day (UTC); the 20th says so
+- A log call can pass `extra={"report_key": ...}` to make errors at one place count as different ones: the payment webhook does, for one mail per payment that nobody gets. The mail does not name the payment, and past 20 a day none is sent: the log has them all (`BMC payment`)
 - The mail is sent by the worker (`core.tasks.send_error_report`). The request or task that hit the error waits for the publish: under 0.1 s if the broker refuses the connection, about 2 s if it never answers, and at most about 2.5 s if it answers slowly (no command is sent and no reply awaited after 1.5 s; one reply may take 1 s). DNS resolution is not covered by these limits
 - After a publish that failed or took over 1 s, the process reports nothing for 60 s; those errors are only in the logs. One publish waits for about 18 replies, so a broker that answers in more than about 80 ms each gets no reports
 - A new logger in `LOGGING` with `propagate: False` needs the `error_reports` handler, listed before `console`
 - Errors in the new client are mailed too: the browser posts the built-in error name, the route pattern and the position in a built file to `POST /api/v1/client-errors` (`web/src/app/errorReport.ts`, `api/client_errors.py`), never a message or a stack. Production builds only; at most 2 per page load, 2 per user and day (staff exempt) and 5 of the 20 mails a day. To find the line, build the mail's commit with source maps (`npx vite build --config vite.config.ts --sourcemap` in `web/`). API failures, network failures and failed `import()`s are not reported
 - Not covered: gunicorn timeouts, start-up and migration failures, a dead worker or broker, `django.security.*` and unreadable request bodies
 - Test it on web: `python manage.py shell -c "import logging; logging.getLogger('core').error('test')"`; a mail arrives. The same command sends no second mail within 24 h: to test again, use another logger, such as `'cost'` or `'osm'`
+
+### Database check
+
+`core.tasks.check_database` (`core/database_check.py`) runs daily and ends with one INFO line in the worker's log, `Database check: ok` or `Database check: N findings`. No line: it did not run. It needs no special database rights.
+
+A finding is an `ERROR`, so it is mailed with its class name, on the first day, two days later and then every 7 days; the runs in between log a `WARNING`. The log line has the two versions.
+
+- `DatabaseSortingVersionChanged`: the system library that sorts text is not the one the text indexes were built with (another database image), so a search by index can miss a row and a unique index can let a duplicate in. Repair, after a backup, not while a map import or a recalculation runs, with beat and worker stopped:
+  ```sql
+  REINDEX DATABASE <name>;
+  ALTER DATABASE <name> REFRESH COLLATION VERSION;
+  ```
+  Writes wait meanwhile. If `REINDEX` stops with "could not create unique index", there is a duplicate: clean it up first and don't run the second line. The second line alone only silences the warning
+- `PostgisVersionChanged`: compare the versions, `SELECT installed_version, default_version FROM pg_available_extensions WHERE name = 'postgis';`
+  - `default_version` newer: after a backup, `SELECT postgis_extensions_upgrade();` (not tried here), or live with the reminder
+  - `default_version` older: don't upgrade. The database image is too old: change the image
+- `DatabaseCheckFailed`: a query of the check failed; the log line says which. Look in the database's log
 
 ## Performance Optimization
 
@@ -771,7 +828,7 @@ ENABLE_SILK=True  # in .env
 |-----|--------------|
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
 | Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) and `node web/scripts/audit.mjs`: the npm lockfile fails on any advisory in a shipped package and on high or worse in the tools. Exceptions (advisory, reason, planning issue) are listed in the script |
-| Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
+| Tests | `python3 manage.py check`, the security part of `check --deploy` with cloud-like settings (see "HTTPS"), `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
 | Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
 | Client (not yet required) | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
 | Screens (not yet required) | On `ubuntu-24.04`: the browser tests (see "New client"), a summary of changed screenshots and retried tests, and an artifact with the screenshots (`screens-main` from a passing push to `main` is the baseline) |
@@ -788,6 +845,14 @@ node web/scripts/audit.mjs
 # optional, needs the gitleaks binary (v8.19+): scan the working tree and the full history
 gitleaks dir . --redact && gitleaks git --redact --log-opts="--all" .
 ```
+
+**What is pinned, and who moves it on** (Dependabot opens the PRs, the owner merges them):
+
+- **Actions:** by commit, with the version as a comment. Dependabot, monthly. A new action is pinned the same way
+- **Base images** in the `Dockerfile`: tag and digest of the multi-platform index (`docker buildx imagetools inspect <tag>`, the first `Digest:`). Dependabot, monthly. Security fixes of the images arrive only with these PRs, so don't leave them lying. After the first monthly run, check that a PR with a new digest came; if none did, renew the digests by hand
+- **A new Python or Node version** is a decision of its own: `.github/dependabot.yml` ignores those for the images
+- **CI's database image** (`postgis/postgis:16-3.4`) keeps its tag: Dependabot doesn't update service images in a workflow, so a digest would go stale unseen
+- **Python packages:** exact versions, no hashes for now. `requirements.txt` lists only the direct packages, while `pip install --require-hashes` needs every indirect one too: a generated lock file, another tool and another way to build. So indirect packages and `pip` itself are fetched in their newest matching version at each build; `pip-audit` reports known holes in the packages
 
 The 3 checks are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
 

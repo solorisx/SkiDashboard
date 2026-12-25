@@ -31,3 +31,10 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    # A new Python or Node version is a decision of its own. While such a PR waited, the digest of the current
+    # version, and with it the base image's security fixes, would not move on
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"] # 3.x is minor
+      - dependency-name: node
+        update-types: ["version-update:semver-major"] # 24 is the release line

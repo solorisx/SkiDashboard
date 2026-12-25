@@ -20,7 +20,7 @@ urlpatterns = [
     path("strava/webhook/<str:token>/", views.strava_webhook, name="strava_webhook"),
     path("strava/webhook/", views.strava_webhook_retired, name="strava_webhook_retired"),
     path("strava/deleted/<int:pk>/restore/", views.restore_deleted_activity, name="restore_deleted_activity"),
-    path("strava/<strava_id>/", views.activity_detail_strava, name="activity_detail_strava"),
+    path("strava/<int:strava_id>/", views.activity_detail_strava, name="activity_detail_strava"),
     path("skiarea/<int:ski_area_id>/", moved(views.ski_area_completeness_detail), name="skiarea_detail"),
     path(
         "skiarea/<int:ski_area_id>/<str:season>",

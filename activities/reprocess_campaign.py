@@ -28,6 +28,8 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.db.migrations.recorder import MigrationRecorder
 from django.utils import timezone
 
+from core.cache_lock import add_if_free
+
 from . import strava_quota
 from .models import Activity, ActivitySource, Lap, StravaSyncSettings
 from .reprocess import reprocess_provider
@@ -106,7 +108,7 @@ def kick() -> None:
     before = marker()
     if before is None or timezone.now() < before or not _switched_on():
         return
-    if cache.add(cache_key(LEASE), True, LEASE_SECONDS):
+    if add_if_free(cache_key(LEASE), True, LEASE_SECONDS):
         try:
             _queue_step()
         except Exception:

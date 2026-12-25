@@ -85,7 +85,7 @@ class ListingStateTests(SyncStatusBase):
         activities = [ski(i) for i in (1, 2, 3, 4, 5)] + [SimpleNamespace(id=i, type="Run") for i in (6, 7)]
         drain = self.run_listing(activities, ignored=[1], imported={"2": False})
 
-        drain.assert_called_once_with(self.user.id, [3, 4, 5], False)
+        drain.assert_called_once_with(self.user.id, [3, 4, 5], False, track=self.state()["run"])
         status = self.state()
         self.assertEqual(status["state"], "importing")
         self.assertEqual((status["total"], status["ok"], status["failed"]), (3, 0, 0))
@@ -97,7 +97,7 @@ class ListingStateTests(SyncStatusBase):
             mock.patch("activities.tasks.load_activities", return_value=[ski(1)]),
             mock.patch(
                 "activities.tasks.drain_strava_sync_task.delay",
-                side_effect=lambda *a: states.append(self.state()["state"]),
+                side_effect=lambda *a, **k: states.append(self.state()["state"]),
             ),
         ):
             parse_strava_activities_task(self.user.id)
@@ -276,6 +276,110 @@ class DeferralStateTests(SyncStatusBase):
         self.assertEqual((self.state()["total"], self.state()["ok"]), (0, 0))
 
 
+class ListingNumberTests(SyncStatusBase):
+    """``run`` is the listing whose progress the entry shows, ``full`` the newest listing of the whole history."""
+
+    def entry(self):
+        return cache.get(sync_status.key(self.user.id))
+
+    def listing(self, run, full=False, total=2):
+        sync_status.start(self.user.id, sync_status.LISTING, run=run)
+        sync_status.listed(self.user.id, total, NOTHING_SKIPPED, run=run)
+        if full:
+            sync_status.listed_in_full(self.user.id, run)
+
+    def test_the_newest_full_listing_survives_every_replacement(self):
+        self.listing(2000, full=True)
+        for name, replace in (
+            ("web start", lambda: sync_status.start(self.user.id, sync_status.QUEUED)),
+            ("sync now", lambda: self.listing(3000)),
+            ("older full", lambda: self.listing(1000, full=True)),
+            ("fail", lambda: sync_status.fail(self.user.id, sync_status.STRAVA_ERROR)),
+            ("waiting", lambda: sync_status.waiting(self.user.id, 60)),
+        ):
+            with self.subTest(name):
+                replace()
+                self.assertEqual(self.entry()["full"], 2000)
+                self.assertTrue(sync_status.superseded(self.user.id, 1999))
+                self.assertFalse(sync_status.superseded(self.user.id, 2000))
+
+    def test_a_listing_takes_the_entry_back_from_an_older_one(self):
+        self.listing(1000, full=True)
+        old = self.entry()
+        sync_status.start(self.user.id, sync_status.LISTING, run=2000)
+        cache.set(sync_status.key(self.user.id), old)  # a count of the old chain that crossed the start
+
+        sync_status.listed(self.user.id, 5, NOTHING_SKIPPED, run=2000)
+        sync_status.listed_in_full(self.user.id, 2000)
+
+        self.assertEqual((self.state()["run"], self.state()["total"], self.entry()["full"]), (2000, 5, 2000))
+        self.assertTrue(sync_status.superseded(self.user.id, 1000))
+
+    def test_messages_without_a_number_are_never_superseded(self):
+        self.listing(2000, full=True)
+        for track in (True, False, None):
+            self.assertFalse(sync_status.superseded(self.user.id, track))
+
+    def test_only_the_listing_of_the_entry_writes_its_progress(self):
+        self.listing(2000)
+        before = self.entry()
+        for other in (1000, True):
+            sync_status.advance(self.user.id, ok=1, run=other)
+            sync_status.waiting(self.user.id, 60, run=other)
+            sync_status.fail(self.user.id, sync_status.STRAVA_ERROR, run=other)
+        sync_status.listed(self.user.id, 9, NOTHING_SKIPPED, run=1000)
+        self.assertEqual(self.entry(), before)
+        sync_status.advance(self.user.id, ok=1, run=2000)
+        self.assertEqual(self.state()["ok"], 1)
+
+    def test_an_entry_and_messages_from_before_the_numbers_are_counted(self):
+        sync_status.listed(self.user.id, 2, NOTHING_SKIPPED)
+        with (
+            mock.patch("activities.tasks.sync_strava_activity_task.delay") as queued,
+            mock.patch("activities.tasks.drain_strava_sync_task.apply_async") as next_drain,
+        ):
+            drain_strava_sync_task(self.user.id, [1, 2])
+        queued.assert_called_once_with(self.user.id, 1, False, track=True)
+        self.assertNotIn("kwargs", next_drain.call_args.kwargs)
+        with mock.patch("activities.tasks.sync_strava_activity"):
+            sync_strava_activity_task(self.user.id, 1, track=True)
+            sync_strava_activity_task(self.user.id, 2, track=True)
+        self.assertEqual((self.state()["state"], self.state()["ok"]), ("done", 2))
+
+    def test_deferred_and_queued_messages_keep_the_number(self):
+        self.listing(2000)
+        retry = self.defer(sync_strava_activity_task, self.user.id, 1, track=2000)
+        self.assertEqual(retry["track"], 2000)
+        self.assertEqual(self.state()["state"], "waiting")
+        self.assertEqual(self.defer(drain_strava_sync_task, self.user.id, [1], track=2000)["track"], 2000)
+        with (
+            mock.patch("activities.tasks.sync_strava_activity_task.delay") as queued,
+            mock.patch("activities.tasks.drain_strava_sync_task.apply_async") as next_drain,
+        ):
+            drain_strava_sync_task(self.user.id, [1, 2], track=2000)
+        queued.assert_called_once_with(self.user.id, 1, False, track=2000)
+        self.assertEqual(next_drain.call_args.kwargs["kwargs"], {"track": 2000})
+
+    def test_a_listing_deferred_part_way_leaves_a_newer_one_alone(self):
+        def limited(*args, **kwargs):
+            self.listing(10**15)
+            raise fault(429)
+
+        with (
+            mock.patch("activities.tasks.load_activities", side_effect=limited),
+            mock.patch.object(parse_strava_activities_task, "retry", side_effect=Retry()),
+        ):
+            parse_strava_activities_task.apply(args=(self.user.id,))
+        self.assertEqual((self.state()["state"], self.state()["run"]), ("importing", 10**15))
+
+    defer = DeferralStateTests.defer
+
+    def test_numbered_writes_do_not_make_the_web_wait(self):
+        with mock.patch("activities.sync_status.lock_user_imports") as lock:
+            self.listing(2000)
+        lock.assert_not_called()
+
+
 class SyncStatusViewTests(SyncStatusBase):
     url = "/activities/sync/status/"
 
@@ -424,5 +528,5 @@ class StaleStateTests(SyncStatusBase):
             mock.patch("activities.tasks.drain_strava_sync_task.delay") as drain,
         ):
             parse_strava_activities_task(self.user.id, scheduled=True)
-        drain.assert_called_once_with(self.user.id, [1], False)
+        drain.assert_called_once_with(self.user.id, [1], False, track=self.state()["run"])
         self.assertEqual((self.state()["state"], self.state()["total"]), ("importing", 1))
