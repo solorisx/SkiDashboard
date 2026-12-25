@@ -16,11 +16,12 @@ def get_filter_query(request, season):
 
 def get_user_activities_base_query(user):
     """Get base queryset for user activities with common optimizations."""
+    from activities.badges import shown
     from activities.models import Activity, ActivityBadge
 
     # A subquery, not Count("badges"): a join would repeat each activity once per badge in later values() groupings
     badge_count = (
-        ActivityBadge.objects.filter(activity=OuterRef("pk"))
+        ActivityBadge.objects.filter(shown(), activity=OuterRef("pk"))
         .values("activity")
         .annotate(count=Count("pk"))
         .values("count")
@@ -30,7 +31,10 @@ def get_user_activities_base_query(user):
         Activity.objects.filter(user=user)
         .select_related("ski_area", "user", "user__userprofile")
         .prefetch_related(
-            Prefetch("badges", queryset=ActivityBadge.objects.select_related("badge").order_by("badge__sort_key"))
+            Prefetch(
+                "badges",
+                queryset=ActivityBadge.objects.filter(shown()).select_related("badge").order_by("badge__sort_key"),
+            )
         )
         .annotate(badge_count=Coalesce(Subquery(badge_count, output_field=IntegerField()), 0))
     )

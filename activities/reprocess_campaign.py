@@ -91,6 +91,17 @@ def _switched_on() -> bool:
     return StravaSyncSettings.objects.filter(Q(enable_scheduled_sync=True) | Q(enable_webhook_sync=True)).exists()
 
 
+def running() -> bool:
+    """Whether the campaign is at work or about to be: other work on all users waits for it."""
+    if MIGRATION is None:
+        return False
+    if cache.get(cache_key(LEASE)):
+        return True
+    if settings.DEBUG or cache.get(cache_key(DONE)):
+        return False
+    return marker() is not None and _switched_on()
+
+
 def _pending(before: datetime) -> QuerySet:
     return Activity.objects.filter(Q(processed_on__isnull=True) | Q(processed_on__lt=before)).order_by("pk")
 
