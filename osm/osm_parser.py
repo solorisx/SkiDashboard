@@ -127,6 +127,7 @@ class AreaHandler(OSMHandler):
             self.add(
                 {
                     "osm_id": a.orig_id(),
+                    "from_way": a.from_way(),
                     "geom": wkbfab.create_multipolygon(a),
                     "name": a.tags.get("name"),
                     "tags": dict(a.tags),
@@ -710,6 +711,10 @@ def process_areas(handler):
         try:
             with transaction.atomic():
                 name = area_data["name"] or f"Unnamed area {area_data['osm_id']}"
+                # OSM numbers ways and relations separately, and a stored area without a way is from a relation
+                if area_data["from_way"] and SkiArea.objects.filter(osm_id=area_data["osm_id"], way=None).exists():
+                    logger.warning(f"Way {area_data['osm_id']} has the number of a relation's ski area, not stored")
+                    continue
                 way = Way.objects.filter(osm_id=area_data["osm_id"]).first()
                 if way is None:
                     logger.info(f"Way {area_data['osm_id']} for area {name} does not exist")
@@ -731,8 +736,8 @@ def process_areas(handler):
 
                 _, created = SkiArea.objects.update_or_create(
                     osm_id=way.osm_id,
-                    way=way,
                     defaults={
+                        "way": way,
                         "geom": area_data["geom"],
                         "name": area_data["name"] or f"Unnamed area {area_data['osm_id']}",
                         "tags": area_data.get("tags", {}),
