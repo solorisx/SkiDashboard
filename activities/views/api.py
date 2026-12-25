@@ -624,7 +624,7 @@ def lift_ride_api(request, lift_ride_id=None):
     if request.method in ("PATCH", "POST"):
         try:
             data = json.loads(request.body)
-        except ValueError:
+        except (ValueError, RecursionError):
             data = None
         if not isinstance(data, dict):
             return JsonResponse({"error": "Request body must be a JSON object."}, status=400)

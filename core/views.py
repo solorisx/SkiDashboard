@@ -429,7 +429,7 @@ def detect_timezone(request):
     """Store the browser's time zone for a user who is still on UTC and hasn't saved their settings."""
     try:
         zone = json.loads(request.body)["timezone"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         zone = None
     if not profile_settings.is_detectable(zone):
         return JsonResponse({"error": "invalid timezone"}, status=400)
