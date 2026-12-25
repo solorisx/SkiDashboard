@@ -48,6 +48,15 @@ class ClientWorkerTests(TestCase):
         self.assertEqual(response["Cache-Control"], "no-cache")
         return response.content.decode()
 
+    def test_the_built_in_page_gets_the_policy_the_server_sends(self):
+        for mode, name in (("", "Content-Security-Policy-Report-Only"), ("enforce", "Content-Security-Policy")):
+            with self.subTest(mode=mode), mock.patch.dict(os.environ, {"NEW_CLIENT_CSP": mode}):
+                response = self.client.get(URL)
+                self.assertEqual(value(response.content.decode(), "POLICY"), {name: response[name]})
+                self.assertIn("...POLICY,", response.content.decode())
+        with mock.patch.dict(os.environ, {"NEW_CLIENT_CSP": "off"}):
+            self.assertEqual(value(self.body(), "POLICY"), {})
+
     def test_holds_the_built_page_and_exactly_the_program_files(self):
         body = self.body()
         self.assertEqual(value(body, "SHELL"), SHELL)

@@ -339,14 +339,17 @@ class LogPrivacyTests(TestCase):
                 strava_interface.refresh_strava_token(self.user, token, app)
         self.assert_id_only(logs)
 
-    def test_token_refresh_failure_keeps_traceback(self):
+    def test_token_refresh_failure_names_the_place_and_nothing_of_the_answer(self):
         app, token = self.make_token()
         with mock.patch.object(strava_interface, "_client") as client:
-            client.return_value.refresh_access_token.side_effect = RuntimeError("boom")
+            client.return_value.refresh_access_token.side_effect = RuntimeError("answer-of-strava")
             with self.assertLogs("activities.strava_interface", "DEBUG") as logs:
                 with self.assertRaises(RuntimeError):
                     strava_interface.refresh_strava_token(self.user, token, app)
-        self.assertIs(logs.records[0].exc_info[0], RuntimeError)
+        written = logging.Formatter().format(logs.records[0])
+        self.assertIn("RuntimeError", written)
+        self.assertIn("in refresh_strava_token", written)
+        self.assertNotIn("answer-of-strava", written)
         self.assert_id_only(logs)
 
     def test_deauthorize_and_description_update(self):
