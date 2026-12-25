@@ -1,10 +1,11 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { navigation } from "../api/client";
 import { t } from "../messages";
-import { loadEarly, OnDemand, PARTS } from "./onDemand";
+import { DayRoute, loadEarly, OnDemand, PARTS } from "./onDemand";
 import { createQueryClient } from "./queryClient";
 import { routes } from "./routes";
 
@@ -104,7 +105,7 @@ test.each([
   ["/settings", ["settings"]],
   ["/days/7/fix", ["fix"]],
   ["/", []],
-  ["/days/7", []],
+  ["/days/7", ["day"]],
   ["/nope", []],
 ])("started on %s, at once and before who is signed in: %o", (path, parts) => {
   at(path);
@@ -112,7 +113,7 @@ test.each([
   expect(asked()).toEqual(parts);
 });
 
-test.each(["requestIdleCallback", "a timer"])("Areas and Next once the first screen is at rest, by %s", async (by) => {
+test.each(["requestIdleCallback", "a timer"])("a day, Areas and Next once the first screen is at rest, by %s", async (by) => {
   vi.useFakeTimers();
   const idle = vi.fn<(run: () => void) => void>((run) => void setTimeout(run, 50));
   if (by === "requestIdleCallback") vi.stubGlobal("requestIdleCallback", idle);
@@ -128,16 +129,59 @@ test.each(["requestIdleCallback", "a timer"])("Areas and Next once the first scr
   expect(asked()).toEqual([]);
   await act(async () => release());
   await pass(1000);
-  expect(asked()).toEqual(["areas", "next"]);
+  expect(asked()).toEqual(["day", "areas", "next"]);
   expect(idle.mock.calls.length > 0).toBe(by === "requestIdleCallback");
 });
 
-test("nothing of Areas or Next while nobody is signed in", async () => {
+test("nothing of a day, Areas or Next while nobody is signed in", async () => {
   vi.useFakeTimers();
   loadEarly(client, routes);
   void client.prefetchQuery({ queryKey: ["me"], queryFn: () => Promise.reject(new Error("401")), retry: false });
   await pass(5000);
   expect(asked()).toEqual([]);
+});
+
+const showDay = (path: string) =>
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={createMemoryRouter([{ path: "/days/:id", element: <DayRoute part="day" /> }], { initialEntries: [path] })} />
+    </QueryClientProvider>,
+  );
+/** The paths asked of the API, none of which is answered. */
+const requests = () => {
+  const paths: string[] = [];
+  vi.stubGlobal("fetch", (request: Request) => {
+    paths.push(new URL(request.url).pathname);
+    return new Promise<never>(() => {});
+  });
+  return paths;
+};
+
+test("a day whose screen is late: Loading as ever, without a title, and the day is asked for already", async () => {
+  const paths = requests();
+  showDay("/days/7");
+  expect(loading()).not.toBeNull();
+  expect(screen.queryByRole("heading")).toBeNull();
+  await vi.waitFor(() => expect(paths).toContain("/api/v1/days/7"));
+});
+
+test("a day whose screen fails: the error is the heading, and another try loads it", async () => {
+  requests();
+  type Screen = Awaited<ReturnType<typeof PARTS.day>>;
+  const day = { DayPage: () => <p data-screen /> } as unknown as Screen;
+  vi.spyOn(PARTS, "day").mockRejectedValueOnce(new Error("no part")).mockResolvedValue(day);
+  showDay("/days/7");
+  const again = await retry();
+  expect(screen.getByRole("heading", { level: 1, name: t("app.error") })).toBeDefined();
+  fireEvent.click(again);
+  await vi.waitFor(() => expect(shown()).not.toBeNull());
+});
+
+test("an address that is no day asks for no day", async () => {
+  const paths = requests();
+  showDay("/days/nope");
+  await act(async () => {});
+  expect(paths).toEqual([]);
 });
 
 test("with data saving on, nothing is asked for ahead", async () => {
@@ -161,7 +205,7 @@ test("a request that starts shortly after `/me` is answered is waited for, howev
   expect(asked()).toEqual([]);
   await act(async () => release());
   await pass(1000);
-  expect(asked()).toEqual(["areas", "next"]);
+  expect(asked()).toEqual(["day", "areas", "next"]);
 });
 
 test("pressing down on a tab asks for its part", () => {
