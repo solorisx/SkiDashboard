@@ -1,9 +1,10 @@
 // The worker of the new client, served at /app/sw.js with scope /app/. It stores program files only: never an answer
-// of /api/, never a page with user data, never a map tile. core/client_shell.py fills in the three values.
+// of /api/, never a page with user data, never a map tile. core/client_shell.py fills in the four values.
 // It also takes the files another app shares: they wait in a cache of their own for a tap (web/src/import/shared.ts).
 const CACHE = {{ cache }}; // one per build
 const SHELL = {{ shell }}; // the page as the build wrote it, the same for everyone
 const ASSETS = {{ assets }};
+const POLICY = {{ policy }}; // as the server's page: {} when switched off
 
 // What the server sends with the page, for the built-in one
 const HEADERS = {
@@ -12,6 +13,7 @@ const HEADERS = {
   "Referrer-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
+  ...POLICY,
 };
 // Marked, so that the client gives it the stored theme: the server's page comes with its own
 const PAGE = SHELL.replace('<html lang="en">', '<html lang="en" data-stored>');

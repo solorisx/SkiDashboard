@@ -13,7 +13,7 @@ python3 manage.py migrate --noinput -v0
 python3 manage.py createcachetable
 python3 manage.py shell -c "from django.core.cache import cache; cache.clear()"  # sign-in limits don't expire when each run's clock starts over
 NEW_CLIENT_USER_IDS=$(python3 manage.py seed_demo_account | tail -1)
-export NEW_CLIENT_USER_IDS NEW_CLIENT_ENABLED=true MAP_TILE_URL='http://tiles.invalid/{z}/{x}/{y}.png'
+export NEW_CLIENT_USER_IDS NEW_CLIENT_ENABLED=true NEW_CLIENT_CSP=enforce MAP_TILE_URL='http://tiles.invalid/{z}/{x}/{y}.png'
 python3 manage.py collectstatic --noinput -v0
 export NO_FAKE_STAT=1 TZ=UTC
 exec faketime -f "@$E2E_NOW" python3 -m gunicorn core.wsgi:application --bind 127.0.0.1:8001 --workers 2
