@@ -26,15 +26,15 @@ SAMPLE = """
 
     from django.test import SimpleTestCase
 
-    from osm.osm_interface import TimeoutOverpass, get_country_code
+    from osm.osm_interface import TimeoutOverpass, get_osm_data
 
     URL = mock.patch.object(TimeoutOverpass, "default_url", "http://overpass.invalid/")
 
 
     class Unpatched(SimpleTestCase):
-        def test_country(self):
+        def test_query(self):
             with URL:
-                get_country_code(1, "Relation")
+                get_osm_data(1, "Relation")
 
 
     class Other(SimpleTestCase):
@@ -47,7 +47,7 @@ SAMPLE_CLASS_SETUP = """
 
     from django.test import SimpleTestCase
 
-    from osm.osm_interface import TimeoutOverpass, get_country_code
+    from osm.osm_interface import TimeoutOverpass, get_osm_data
 
 
     class Early(SimpleTestCase):
@@ -55,7 +55,7 @@ SAMPLE_CLASS_SETUP = """
         def setUpClass(cls):
             super().setUpClass()
             with mock.patch.object(TimeoutOverpass, "default_url", "http://overpass.invalid/"):
-                get_country_code(1, "Relation")
+                get_osm_data(1, "Relation")
 
         def test_nothing(self):
             pass

@@ -10,7 +10,6 @@ from djmoney.models.fields import MoneyField
 from django_countries.fields import CountryField
 import logging
 from .geodesy import line_length_m
-from .osm_interface import get_country_code
 from django.utils.functional import cached_property
 
 logger = logging.getLogger(__name__)
@@ -476,19 +475,6 @@ class SkiArea(AbstractSkiArea):
 
     def __str__(self):
         return f"{self.name}"
-
-    def set_country(self):
-        """Look up the country and store it if there is none yet. Slow: never call this inside a transaction."""
-        if self.way:
-            country_code = get_country_code(self.way.osm_id, "Way")
-        else:
-            country_code = get_country_code(self.osm_id, "Relation")
-        # A map tag can hold anything, such as a country's name: that is no answer
-        if country_code and len(country_code) == 2 and country_code.isascii() and country_code.isalpha():
-            # Not save(): that writes the whole row back from the copy loaded before the lookup
-            SkiArea.objects.filter(models.Q(country__isnull=True) | models.Q(country=""), pk=self.pk).update(
-                country=country_code.upper(), modified_on=timezone.now()
-            )
 
     def get_osm_url(self):
         if self.way:

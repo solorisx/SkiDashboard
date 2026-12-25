@@ -327,7 +327,6 @@ class KeptSkiAreaTests(TestCase):
         self.user = User.objects.create_user("a", "a@example.com")
         # Its own user: the same times would attach a Strava day to the file's day
         self.strava_user = User.objects.create_user("s", "s@example.com")
-        self._patch("osm.models.get_country_code").return_value = None  # no lookup online
         self.completeness = self._patch("activities.activity_parser.completeness")
         self.completeness.calculate_ski_area_completeness.return_value = None
         self.badges = self._patch("activities.activity_parser.assign_badges")

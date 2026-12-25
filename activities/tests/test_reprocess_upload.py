@@ -313,8 +313,6 @@ class TwoConnectionsTests(TransactionTestCase):
             "cost.tasks.recompute_activity_costs.delay",
         ):
             self.patch(target)
-        # A day without a ticket price asks an outside service for the area's country
-        self.patch("osm.models.get_country_code", return_value=None)
         cache.clear()
         self.area = SkiArea.objects.create(osm_id=1, name="Test Area")
         self.user, self.first = self.make_day("a", START)

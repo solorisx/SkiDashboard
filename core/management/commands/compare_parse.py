@@ -62,8 +62,6 @@ def _isolated():
         with (
             patch.object(Task, "apply_async", _blocked),
             patch("activities.strava_interface._client", _blocked),
-            # A country lookup swallows errors, so the blocked HTTP below would not show: give it no answer
-            patch("osm.models.get_country_code", return_value=None),
             # Anything else that tries HTTP fails into an error row
             patch.object(requests.Session, "request", _blocked),
             override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"),

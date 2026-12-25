@@ -1,28 +1,39 @@
-"""Countries and regions (ADR-0015): the script that makes the file, the file, loading it and the new fields.
+"""Countries and regions (ADR-0015): the script that makes the file, the file, loading it, the new fields and the
+places of the ski areas.
 
-The service is never asked: its answers here are made up.
+The service is never asked: its answers here are made up. Countries and areas of the places tests are boxes in resort
+metres.
 """
 
 import gzip
 import importlib
 import json
 import tempfile
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from celery.signals import worker_ready
 from django.apps import apps
 from django.contrib.auth import get_user_model
-from django.contrib.gis.geos import Point, Polygon
+from django.contrib.gis.geos import MultiPolygon, Point, Polygon
+from django.core.cache import cache
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from activities.models import Activity
+from activities.tests.regression.resort import lonlat
+from cost.tasks import recompute_activity_costs
+from osm import places, tasks
 from osm.boundaries import make_boundaries
 from osm.boundaries.load import FILE, decode_ring, encode_ring, load_regions, outline_of
 from osm.models import Region, SkiArea
+from osm.tests_area_map import make_lift, make_piste, make_way
 
 load_migration = importlib.import_module("osm.migrations.0027_load_regions")
+queue_migration = importlib.import_module("osm.migrations.0028_queue_places")
 
 
 def square(west, south, size=1.0):
@@ -437,3 +448,356 @@ class ScriptTests(TempDirMixin, SimpleTestCase):
         urlopen.assert_called_once()
         self.assertEqual(urlopen.call_args.args[0].get_header("User-agent"), make_boundaries.USER_AGENT)
         self.assertEqual(gzip.decompress(raw.read_bytes()), b"{}")
+
+
+def box(west, south, east, north):
+    """A box in resort metres."""
+    ring = [lonlat(x, y) for x, y in ((west, south), (east, south), (east, north), (west, north), (west, south))]
+    return MultiPolygon(Polygon(ring), srid=4326)
+
+
+def make_region(code, *extent):
+    return Region.objects.create(code=code, country=code[:2], geom=box(*extent))
+
+
+class PlacesTestCase(TestCase):
+    """AA in the west with the regions AA-1 (north) and AA-2, BB in the east without any."""
+
+    def setUp(self):
+        cache.clear()
+        Region.objects.all().delete()  # what the migration loaded
+        self.aa = make_region("AA", -20000, -20000, 0, 20000)
+        self.north = make_region("AA-1", -20000, 0, 0, 20000)
+        self.south = make_region("AA-2", -20000, -20000, 0, 0)
+        self.bb = make_region("BB", 0, -20000, 20000, 20000)
+        self.ids = iter(range(1, 1000))
+
+    def area(self, *extent, name="Area", **fields):
+        geom = box(*extent) if extent else None
+        return SkiArea.objects.create(osm_id=next(self.ids), name=name, geom=geom, **fields)
+
+    def with_lifts(self, count, *extent, **fields):
+        """An area with ``count`` chair lifts inside, 10 m apart from its west edge."""
+        area = self.area(*extent, **fields)
+        for index in range(count):
+            x = extent[0] + 10 + index * 10
+            make_lift(f"Lift {index}", [(x, extent[1] + 10), (x, extent[1] + 100)])
+        return area
+
+    def run_places(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            return places.update_places()
+
+    def place(self, area):
+        area.refresh_from_db()
+        return area.region.code if area.region else None, area.country.code or None
+
+
+class PlaceTests(PlacesTestCase):
+    def test_the_country_with_the_largest_share_then_its_region(self):
+        in_north = self.area(-5000, 1000, -4000, 2000)
+        in_bb = self.area(-400, 1000, 600, 2000)
+        # 55 % in AA, half of that in each region, and 45 % in BB: more of BB than of either region
+        both = self.area(-550, -500, 450, 500)
+        mostly_south = self.area(-3000, -700, -2000, 300)
+        self.run_places()
+        self.assertEqual(self.place(in_north), ("AA-1", "AA"))
+        self.assertEqual(self.place(in_bb), ("BB", "BB"))
+        self.assertEqual(self.place(both)[1], "AA")
+        self.assertIn(self.place(both)[0], ("AA-1", "AA-2"))
+        self.assertEqual(self.place(mostly_south), ("AA-2", "AA"))
+
+    def test_land_in_two_countries_goes_to_the_smaller(self):
+        make_region("CC", 5000, -1000, 8000, 1000)  # inside BB
+        inside = self.area(6000, 0, 6500, 500)
+        mostly = self.area(7400, 0, 8400, 500)  # 60 % also CC
+        partly = self.area(7600, 0, 8600, 500)  # 40 % also CC
+        point = self.area()
+        make_way_of(point, (6000, 0))
+        self.run_places()
+        self.assertEqual([self.place(area)[1] for area in (inside, mostly, partly, point)], ["CC", "CC", "BB", "CC"])
+
+    def test_outside_all_outlines_the_nearest_within_1_km(self):
+        near = self.area(20500, 0, 20600, 100)
+        far = self.area(21200, 0, 21300, 100, country="CH")
+        near_south = self.area(-20600, -5000, -20500, -4900)
+        self.run_places()
+        self.assertEqual(self.place(near), ("BB", "BB"))
+        self.assertEqual(self.place(far), (None, None))
+        self.assertEqual(self.place(near_south), ("AA-2", "AA"))
+
+    def test_without_an_outline_a_piste_decides_else_another_way(self):
+        by_piste, by_way, nothing = self.area(), self.area(), self.area(country="CH")
+        make_way_of(by_piste, (-100, 100))  # in AA, and stored before the piste
+        by_piste.ways.add(make_piste("Run", [(100, 100), (200, 100)]).way)
+        make_way_of(by_way, (-100, 100))
+        self.run_places()
+        self.assertEqual(self.place(by_piste), ("BB", "BB"))
+        self.assertEqual(self.place(by_way), ("AA-1", "AA"))
+        self.assertEqual(self.place(nothing), (None, None))
+
+    def test_a_fixed_place_is_left_alone(self):
+        fixed = self.with_lifts(3, -5000, 1000, -4000, 2000, place_fixed=True, country="BB", region=self.bb)
+        SkiArea.objects.filter(pk=fixed.pk).update(country="bb")
+        self.run_places()
+        self.assertEqual(SkiArea.objects.values_list("country", flat=True).get(pk=fixed.pk), "bb")
+        self.assertEqual(self.place(fixed)[0], "BB")
+        self.assertEqual((fixed.lift_count, fixed.counted_since), (3, date.today()))
+
+    def test_a_place_fixed_during_the_run_is_left_alone(self):
+        area = self.area(-5000, 1000, -4000, 2000)
+        counted = places._counted
+
+        def fix(*args):
+            SkiArea.objects.filter(pk=area.pk).update(place_fixed=True, country="BB", region=self.bb)
+            return counted(*args)
+
+        with mock.patch.object(places, "_counted", side_effect=fix):
+            self.run_places()
+        self.assertEqual(self.place(area), ("BB", "BB"))
+
+    def test_a_stored_country_is_written_in_capitals(self):
+        area = self.area(100, 0, 200, 100)
+        SkiArea.objects.filter(pk=area.pk).update(country="bb")
+        self.run_places()
+        self.assertEqual(SkiArea.objects.values_list("country", flat=True).get(pk=area.pk), "BB")
+
+    def test_a_second_run_writes_nothing(self):
+        self.with_lifts(3, -5000, 1000, -4000, 2000)
+        self.area()
+        self.assertEqual(self.run_places(), 1)
+        before = list(SkiArea.objects.order_by("pk").values_list("modified_on", flat=True))
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.run_places(), 0)
+        self.assertEqual([q["sql"] for q in queries if "UPDATE osm_skiarea" in q["sql"]], [])
+        self.assertEqual(list(SkiArea.objects.order_by("pk").values_list("modified_on", flat=True)), before)
+
+    def test_an_empty_table_is_loaded_first(self):
+        Region.objects.all().delete()
+        with mock.patch.object(places, "load_regions", side_effect=lambda: make_region("BB", 0, 0, 100, 100)) as load:
+            area = self.area(10, 10, 20, 20)
+            self.run_places()
+            self.run_places()
+        load.assert_called_once_with()
+        self.assertEqual(self.place(area), ("BB", "BB"))
+
+    def test_a_failed_load_changes_nothing(self):
+        Region.objects.all().delete()
+        area = self.area(10, 10, 20, 20, country="CH")
+        with mock.patch.object(places, "load_regions", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.run_places()
+        self.assertEqual(self.place(area), (None, "CH"))
+
+
+def make_way_of(area, at):
+    """A way of an area without an outline, starting ``at``."""
+    way, _ = make_way([at, (at[0], at[1] + 50)])
+    area.ways.add(way)
+    return way
+
+
+class CountedTests(PlacesTestCase):
+    def counted(self, *areas):
+        for area in areas:
+            area.refresh_from_db()
+        return [area.counted_since is not None for area in areas]
+
+    def test_lifts_on_the_map_without_carpets_and_rope_tows(self):
+        area = self.with_lifts(3, 100, 0, 1100, 1000)
+        for kind in ("magic_carpet", "rope_tow", "zip_line"):
+            make_lift(kind, [(600, 10), (600, 100)], kind=kind)
+        long_ago = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        make_lift("Gone", [(700, 10), (700, 100)], verified_on=long_ago)
+        for x in (800, 900, 950):
+            make_lift("Living", [(x, 10), (x, 100)], verified_on=datetime.now(timezone.utc))
+        two = self.with_lifts(2, 2000, 0, 3000, 1000)
+        self.run_places()
+        self.assertEqual(self.counted(area, two), [True, False])
+        self.assertEqual((area.lift_count, two.lift_count), (6, 2))
+
+    def test_only_covered_areas_of_the_latest_import_in_a_country(self):
+        now = datetime.now(timezone.utc)
+        living = self.with_lifts(3, 100, 0, 200, 200, verified_on=now)
+        gone = self.with_lifts(3, 300, 0, 400, 200, verified_on=now - timedelta(days=30))
+        unnamed = self.with_lifts(3, 500, 0, 600, 200, name="Unnamed area 5", verified_on=now)
+        nowhere = self.with_lifts(3, 30000, 0, 30100, 200, verified_on=now)
+        self.run_places()
+        self.assertEqual(self.counted(living, gone, unnamed, nowhere), [True, False, False, False])
+        self.assertEqual(gone.lift_count, 3)
+
+    def test_nothing_is_gone_if_under_half_are_recent(self):
+        now = datetime.now(timezone.utc)
+        first = self.with_lifts(3, 100, 0, 200, 200, verified_on=now)
+        old = [self.with_lifts(3, x, 0, x + 100, 200, verified_on=now - timedelta(days=30)) for x in (300, 500)]
+        self.run_places()
+        self.assertEqual(self.counted(first, *old), [True, True, True])
+
+    def test_a_collection_does_not_count_and_the_areas_inside_do(self):
+        west = self.with_lifts(3, 100, 0, 1100, 1000)
+        east = self.with_lifts(3, 2000, 0, 3000, 1000)
+        # 95 % of the eastern one lies inside
+        both = self.area(0, -100, 2950, 1100)
+        self.run_places()
+        self.assertEqual(self.counted(west, east, both), [True, True, False])
+        self.assertEqual(both.lift_count, 6)
+
+    def test_what_is_no_collection(self):
+        # Copies of one outline don't exclude each other
+        inner, copy = self.with_lifts(3, 100, 0, 1100, 1000), self.area(100, 0, 1100, 1000)
+        # Around one area only
+        single = self.with_lifts(3, 4000, 0, 5000, 1000)
+        around_one = self.area(3900, -100, 5100, 1100)
+        # Around two, of one of which only 85 % lie inside
+        first, second = self.with_lifts(3, 6000, 0, 7000, 1000), self.with_lifts(3, 8000, 0, 9000, 1000)
+        partial = self.area(5900, -200, 8850, 1200)
+        # Around two, one of which has too few lifts to count
+        enough, few = self.with_lifts(3, 10000, 0, 11000, 1000), self.with_lifts(2, 11500, 0, 12000, 1000)
+        around_few = self.area(9900, -200, 12100, 1200)
+        self.run_places()
+        self.assertEqual(self.counted(inner, copy, single, around_one, first, second, partial), [True] * 7)
+        self.assertEqual(self.counted(enough, few, around_few), [True, False, True])
+
+    def test_counted_since(self):
+        area = self.with_lifts(3, -5000, -100, -4000, 1000)
+        self.run_places()
+        self.assertEqual(self.counted(area), [True])
+        earlier = date(2025, 1, 1)
+        SkiArea.objects.filter(pk=area.pk).update(counted_since=earlier)
+        self.run_places()
+        area.refresh_from_db()
+        self.assertEqual(area.counted_since, earlier)  # kept
+        SkiArea.objects.filter(pk=area.pk).update(geom=box(-5000, -900, -4000, 200))  # most of it in the south
+        self.run_places()
+        area.refresh_from_db()
+        self.assertEqual((area.region.code, area.counted_since), ("AA-2", date.today()))
+        SkiArea.objects.filter(pk=area.pk).update(geom=box(100, 0, 200, 100))  # none of its lifts
+        self.run_places()
+        self.assertEqual(self.counted(area), [False])
+
+
+class CostFollowUpTests(PlacesTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(recompute_activity_costs, "delay")
+        self.delay = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def user(self, name, *areas):
+        user = get_user_model().objects.create_user(name, f"{name}@example.com", "pw")
+        for area in areas:
+            when = datetime(2026, 1, 20, 9, tzinfo=timezone.utc)
+            Activity.objects.create(
+                user=user,
+                name="run",
+                ski_area=area,
+                timestamp=when,
+                start_time=when,
+                total_elapsed_time=timedelta(hours=5),
+                total_timer_time=timedelta(hours=4),
+                total_distance=1,
+                total_descent=1,
+                total_ascent=1,
+                start_position=Point(0, 0, srid=4326),
+                sport_profile_name="AlpineSki",
+            )
+        return user
+
+    def test_once_per_person_with_days_where_the_country_changed(self):
+        first, second = self.area(100, 0, 200, 100), self.area(300, 0, 400, 100, country="AA")
+        same = self.area(500, 0, 600, 100, country="BB")
+        small = self.area(700, 0, 800, 100)
+        SkiArea.objects.filter(pk=small.pk).update(country="bb")
+        both = self.user("both", first, second)
+        self.user("unchanged", same, small)
+        self.run_places()
+        self.delay.assert_called_once_with(both.pk)
+        self.delay.reset_mock()
+        self.run_places()
+        self.delay.assert_not_called()
+
+    def test_only_after_the_commit(self):
+        self.user("skier", self.area(100, 0, 200, 100))
+        with self.captureOnCommitCallbacks() as callbacks:
+            places.update_places()
+        self.delay.assert_not_called()
+        self.assertEqual(len(callbacks), 1)
+
+    def test_without_a_broker_the_costs_are_recomputed_at_once(self):
+        user = self.user("skier", self.area(100, 0, 200, 100))
+        self.delay.side_effect = OSError("broker down")
+        with mock.patch("cost.tasks.recompute_activity_costs.run") as run, self.assertLogs("osm.places", "WARNING"):
+            self.run_places()
+        run.assert_called_once_with(user.pk)
+
+
+class FirstRunTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_the_migration_queues_a_first_run_for_stored_areas(self):
+        with mock.patch.object(queue_migration.current_app, "send_task") as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                queue_migration.forward(apps, None)
+            send.assert_not_called()
+            SkiArea.objects.create(osm_id=1)
+            with self.captureOnCommitCallbacks(execute=True):
+                queue_migration.forward(apps, None)
+        send.assert_called_once_with("osm.tasks.update_places_task", kwargs={"first_run": True}, countdown=600)
+        self.assertEqual(tasks.update_places_task.name, "osm.tasks.update_places_task")
+
+    def test_a_broker_outage_does_not_fail_the_migration(self):
+        with mock.patch.object(queue_migration.current_app, "send_task", side_effect=OSError):
+            with self.assertLogs("core", "WARNING"):
+                queue_migration.queue_first_run()
+
+    def test_a_starting_worker_asks_until_a_run_has_succeeded(self):
+        with mock.patch.object(tasks.update_places_task, "apply_async") as queue:
+            worker_ready.send(sender=None)
+            queue.assert_called_once_with(kwargs={"first_run": True}, countdown=600)
+            with mock.patch.object(places, "update_places", side_effect=OSError):
+                with self.assertRaises(OSError):
+                    tasks.update_places_task(first_run=True)
+            worker_ready.send(sender=None)
+            self.assertEqual(queue.call_count, 2)
+            with mock.patch.object(places, "update_places") as run:
+                tasks.update_places_task(first_run=True)
+                tasks.update_places_task(first_run=True)  # done: not again
+                run.assert_called_once_with()
+                tasks.update_places_task()  # after an import: every time
+                self.assertEqual(run.call_count, 2)
+            worker_ready.send(sender=None)
+            self.assertEqual(queue.call_count, 2)
+
+
+class AdminPlaceTests(PlacesTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(get_user_model().objects.create_superuser("staff", "staff@example.com", "pw"))
+
+    def save(self, area, **changes):
+        url = reverse("admin:osm_skiarea_change", args=[area.id])
+        form = self.client.get(url).context["adminform"].form
+        data = {name: form[name].value() for name in form.fields}
+        data = {name: value for name, value in data.items() if value not in (None, False)}
+        for name in ("daypass_price", "seasonpass_price"):
+            data.setdefault(f"{name}_0", "")
+            data.setdefault(f"{name}_1", "CHF")
+            data.pop(name, None)
+        if area.geom:
+            data["geom"] = area.geom.geojson
+        response = self.client.post(url, {**data, **changes})
+        self.assertEqual(response.status_code, 302, getattr(response, "context", None) and response.context["errors"])
+        area.refresh_from_db()
+
+    def test_an_area_in_kosovo_can_be_saved(self):
+        area = self.area(country="XK")
+        self.save(area, url="https://example.com")
+        self.assertEqual(area.country.code, "XK")
+
+    def test_a_region_changed_by_staff_counts_from_today(self):
+        area = self.area(region=self.north, country="CH", counted_since=date(2025, 1, 1))
+        self.save(area, region=self.north.pk)
+        self.assertEqual(area.counted_since, date(2025, 1, 1))
+        self.save(area, region=self.south.pk, place_fixed="on")
+        self.assertEqual(area.counted_since, date.today())
