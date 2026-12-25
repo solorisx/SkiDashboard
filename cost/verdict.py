@@ -83,13 +83,17 @@ def assign(passes, visits):
     if no pass covers it that day, or each that does has used up its days there.
     """
     order = sorted(passes, key=lambda p: (p.skiarea_id is None, p.valid_from, p.pk))
-    limits = {
-        (p.pk, member.member_id): member.max_days
-        for p in order
-        if p.skiarea_id is None and p.skiarea_network_id is not None
-        for member in p.skiarea_network.members.all()
-        if 0 < member.max_days < 365
-    }
+
+    def open_on(season_pass, area_id, day):
+        """Whether the pass, which covers the area that day, has a day left there.
+
+        The limit is that of the period that holds the day; the days used count over the whole pass.
+        """
+        if season_pass.skiarea_id is not None:
+            return True
+        limit = season_pass.member_on(area_id, day).max_days
+        return not 0 < limit < 365 or used[season_pass.pk, area_id] < limit
+
     by_day = defaultdict(set)
     for day, area_id in visits:
         by_day[day].add(area_id)
@@ -101,11 +105,7 @@ def assign(passes, visits):
             covered = {a for a in areas if season_pass.covers_day(a, day)}
             if not covered:
                 continue
-            allowed = {
-                a
-                for a in covered
-                if (season_pass.pk, a) not in limits or used[season_pass.pk, a] < limits[season_pass.pk, a]
-            }
+            allowed = {a for a in covered if open_on(season_pass, a, day)}
             held |= allowed
             if taken:
                 elsewhere[season_pass.pk].add(day)
