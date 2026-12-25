@@ -8,6 +8,7 @@ import { TICKET } from "../app/Nav";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
+import { inOrder, passLead } from "./lead";
 
 function figure({ amount }: Money) {
   const value = amount.replace(/^-/, "");
@@ -26,7 +27,7 @@ export const isZero = ({ amount }: Money) => /^-?0*(\.0*)?$/.test(amount);
 /** With tickets missing or counted at the lowest price of a range, a sum of them is only a lower bound. */
 const sum = (value: Money, atLeast: boolean) => (atLeast ? t("passes.atLeast", { amount: money(value) }) : money(value));
 
-const lowerBound = ({ unpriced_days, from_lowest }: SeasonPass["verdict"]) => unpriced_days > 0 || from_lowest;
+export const lowerBound = ({ unpriced_days, from_lowest }: SeasonPass["verdict"]) => unpriced_days > 0 || from_lowest;
 
 export const fullDate = (date: string) => formatDate(date, "UTC");
 
@@ -149,12 +150,13 @@ const hasBar = ({ price, verdict }: SeasonPass) =>
   ["paid_off", "open", "not_paid_off"].includes(verdict.state) && verdict.tickets !== null && !isZero(price);
 
 /** The large line, the bar and the figures. An ended pass speaks of the past. */
-export function Verdict({ pass, ended }: { pass: SeasonPass; ended: boolean }) {
+export function Verdict({ pass, ended, quiet }: { pass: SeasonPass; ended: boolean; quiet?: boolean }) {
   const { state, tickets } = pass.verdict;
   const counted = figures(pass);
   return (
     <>
-      <p data-verdict className="pt-2 text-[length:max(1rem,min(1.5rem,8vw))] leading-tight font-extrabold tracking-tight text-balance">
+      {/* The verdict is large; a pass that has none yet says so in the size of text */}
+      <p data-verdict className={`pt-2 leading-tight text-balance ${quiet ? "font-semibold" : "text-[length:max(1rem,min(1.5rem,8vw))] font-extrabold tracking-tight"}`}>
         {ended ? result(pass) : headline(pass)}
       </p>
       {state === "unpriced" && !ended && <p className="pt-1 text-sm font-semibold">{missing(pass, false)}</p>}
@@ -194,7 +196,7 @@ function Card({ pass }: { pass: SeasonPass }) {
       <p className="text-xs text-text-muted">
         {hasBar(pass) ? datesOf(pass) : `${datesOf(pass)} · ${t("passes.price", { amount: money(pass.price) })}`}
       </p>
-      <Verdict pass={pass} ended={false} />
+      <Verdict pass={pass} ended={false} quiet={!pass.verdict.days} />
       {days_on_other_pass > 0 && (
         <p className="pt-1 text-sm text-text-muted">{tn("passes.elsewhere", days_on_other_pass, { count: formatNumber(days_on_other_pass) })}</p>
       )}
@@ -223,8 +225,8 @@ function withoutText(found: TicketDays) {
   return parts.join(", ");
 }
 
-/** The days of this season that cost a ticket; nothing when there is none. */
-function Without({ season: label }: { season: string }) {
+/** The days of this season that cost a ticket; nothing when there is none. `short` where the sentence above says the cost. */
+function Without({ season: label, short }: { season: string; short?: boolean }) {
   const without = useQuery(ticketDaysQuery(label));
   if (!without.data) {
     return without.isError ? (
@@ -241,7 +243,9 @@ function Without({ season: label }: { season: string }) {
     <Link to="/passes/without" data-without className={`${card} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link`}>
       {/* The sign goes below where large text leaves too little room beside the words */}
       <span className="flex flex-wrap items-center justify-between gap-x-3">
-        <span className="min-w-0 flex-1 basis-40 font-semibold">{t("passes.without", { what: withoutText(without.data) })}</span>
+        <span className="min-w-0 flex-1 basis-40 font-semibold">{t("passes.without", {
+            what: short ? tn("passes.days", without.data.days.length, { count: formatNumber(without.data.days.length) }) : withoutText(without.data),
+          })}</span>
         <Chevron />
       </span>
     </Link>
@@ -304,7 +308,7 @@ const add = (
   </Link>
 );
 
-function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[]; timeZone: string; current: string }) {
+function Passes({ passes, now, current: thisSeason, short }: { passes: SeasonPass[]; now: string; current: string; short: boolean }) {
   if (!passes.length) {
     return (
       <>
@@ -312,13 +316,12 @@ function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[
           <p className="pb-3">{t("passes.empty")}</p>
           {add}
         </Note>
-        <Without season={thisSeason} />
+        <Without season={thisSeason} short={short} />
         <Compare season={thisSeason} />
       </>
     );
   }
-  const now = today(timeZone);
-  const current = passes.filter((pass) => !hasEnded(pass, now));
+  const current = inOrder(passes.filter((pass) => !hasEnded(pass, now)));
   const earlier = passes.filter((pass) => hasEnded(pass, now));
   return (
     <>
@@ -330,7 +333,7 @@ function Passes({ passes, timeZone, current: thisSeason }: { passes: SeasonPass[
           <p>{t("passes.noCurrent")}</p>
         </Note>
       )}
-      <Without season={thisSeason} />
+      <Without season={thisSeason} short={short} />
       <Compare season={thisSeason} />
       <div className="pt-3">{add}</div>
       {earlier.length > 0 && <Earlier passes={earlier} />}
@@ -342,14 +345,26 @@ export function PassesPage() {
   const passes = useQuery(passesQuery);
   // Loaded before any screen shows
   const me = useQuery(meQuery).data;
+  const tickets = useQuery({ ...ticketDaysQuery(me?.current_season ?? ""), enabled: me !== undefined });
+  const now = me ? today(me.time_zone) : "";
+  const lead = passes.data && me ? passLead(passes.data, now, tickets.data) : null;
+  // Room for the sentence while what it is made of is on its way, so that nothing below moves
+  const loading = passes.data
+    ? !passes.data.some((pass) => !hasEnded(pass, now)) && !tickets.isFetched && tickets.failureCount === 0
+    : !passes.isError;
   return (
     <Page>
-      <Heading title={t("passes.title")} className="text-2xl font-bold">
+      <Heading title={t("passes.title")} className="text-base font-semibold text-text-muted">
         {t("passes.title")}
       </Heading>
-      <p className="text-sm text-text-muted">{t("passes.intro")}</p>
+      {(lead || loading) && (
+        <p data-lead className="min-h-[1lh] py-1 text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto">
+          {lead?.text}
+        </p>
+      )}
+      {!lead?.withoutPass && <p className="text-sm text-text-muted">{t("passes.intro")}</p>}
       {passes.data && me ? (
-        <Passes passes={passes.data} timeZone={me.time_zone} current={me.current_season} />
+        <Passes passes={passes.data} now={now} current={me.current_season} short={lead?.withoutPass === true} />
       ) : passes.isError ? (
         <Failed error={passes.error} retry={() => void passes.refetch()} />
       ) : (

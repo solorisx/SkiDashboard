@@ -864,8 +864,8 @@ test("from an old statistics address a note says where to look, and the address 
   expect(router.state.location.search).toBe("?season=this&sort=name&pass=Any&q=");
   expect(router.state.historyAction).toBe("REPLACE");
   expect(document.activeElement).toBe(heading());
-  // Between the intro and what can be chosen
-  expect(note()!.previousElementSibling?.textContent).toBe(t("areas.intro"));
+  // Between the opening sentence and what can be chosen
+  expect(note()!.previousElementSibling?.hasAttribute("data-lead")).toBe(true);
 });
 
 test("the note is gone after Back, and after a reload", async () => {
