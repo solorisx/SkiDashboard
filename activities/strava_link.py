@@ -185,20 +185,25 @@ def _set_missing(request, missing):
 def keeps_old_token(request, sociallogin):
     """Whether the new token is to be dropped in favour of the one held for the account.
 
-    Two cases. A connect of an athlete whose link belongs to somebody else is refused, so it should leave that account
-    as it was: the old token is tried whatever Strava granted this time. A signed-out sign-in asks for reading only,
-    so its token could replace one that may write: the old one is tried if the account's owner has writing on.
+    allauth would store the new one whoever is signed in. Never here for the account's own user. Otherwise the old one
+    is tried:
+
+    - at a ``connect`` or ``redirect``, whatever was granted: neither is a sign-in to the account, so it should stay
+      as it was.
+    - at a sign-in, from whatever page: if its owner has writing on and Strava did not grant both reading and writing,
+      as the new token could then do less than the old one.
 
     It stays if Strava still refreshes it, or somebody else is refreshing it right now. Anything else, also no answer,
-    takes the new one.
+    takes the new one. A refresh shows that the access lives, not that it may write: the setting can be on before
+    Strava grants writing, and then the next write that is refused switches it off and says so.
     """
     owner = sociallogin.account.user
-    process = sociallogin.state.get("process")
-    # ``pk`` is None when signed out: such a connect is refused too
-    if not (process == "connect" and request.user.pk != owner.pk):
-        if not request.user.is_anonymous or process != "login":
-            return False
-        if "activity:write" in request.GET.get("scope", "").split(","):
+    # ``pk`` is None when signed out
+    if request.user.pk == owner.pk:
+        return False
+    if sociallogin.state.get("process") not in ("connect", "redirect"):
+        granted = request.GET.get("scope", "").split(",")
+        if "activity:read" in granted and "activity:write" in granted:
             return False
         if not UserProfile.objects.filter(user=owner, opt_in_strava_write=True).exists():
             return False

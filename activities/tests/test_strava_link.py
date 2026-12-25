@@ -871,6 +871,164 @@ class ConnectFailedTests(FakedStrava, TestCase):
             self.assertNotIn(secret, "\n".join(records + said))
 
 
+@override_settings(NEW_CLIENT_ENABLED=True)
+class SignInFromAnywhereTests(FakedStrava, TestCase):
+    """A sign-in keeps the access of the account it leads to, whatever page it began on and whoever was signed in."""
+
+    def setUp(self):
+        super().setUp()
+        self.link(self.user)
+        self.token()
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True, primary=True)
+        self.other = self.make_user("other", writes=True)
+        self.link(self.other, athlete=ANOTHER)
+        self.token(self.other)
+
+    def ways(self, *processes):
+        """Signed out and signed in as somebody else; a signed-out ``login`` is covered above."""
+        return [(viewer, process) for process in processes for viewer in (None, self.other)]
+
+    def come(self, viewer, process, scope, refresh=None, writes=True):
+        cache.clear()
+        self.client.logout()
+        if viewer:
+            self.client.force_login(viewer)
+        SocialToken.objects.filter(account__user=self.user).delete()
+        self.token()
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=writes)
+        write_access.forget(self.user.pk)
+        return self.back(scope, process=process, refresh=refresh)
+
+    def signed_in(self):
+        found = self.client.session.get("_auth_user_id")
+        return int(found) if found else None
+
+    def assert_other_untouched(self):
+        token = SocialToken.objects.get(account__user=self.other)
+        self.assertEqual((token.token, token.token_secret), ("old-access", "old-refresh"))
+        self.assertEqual(SocialAccount.objects.get(user=self.other).uid, str(ANOTHER))
+        self.assertTrue(self.writes(self.other))
+
+    def test_the_old_access_stays_unless_both_were_granted(self):
+        for viewer, process in self.ways("login", "signup"):
+            for scope in (READ, "read", "read,activity:write", None):
+                with self.subTest(viewer=viewer, process=process, scope=scope):
+                    self.assertEqual(self.come(viewer, process, scope, refresh=200), 3)
+                    self.assertEqual(self.held(), "fresh-access")
+                    self.assertTrue(self.writes())
+                    self.assertEqual(self.signed_in(), self.user.pk)
+                    self.assert_other_untouched()
+
+    def test_reading_and_writing_granted_stores_the_new_token(self):
+        for viewer, process in self.ways("login", "signup"):
+            with self.subTest(viewer=viewer, process=process):
+                self.assertEqual(self.come(viewer, process, WRITE), 2)
+                self.assertEqual(self.held(), "access-value")
+                self.assertTrue(self.writes())
+                self.assertEqual(self.signed_in(), self.user.pk)
+                self.assert_other_untouched()
+
+    def test_a_redirect_leaves_the_account_as_it_was(self):
+        for viewer, process in self.ways("redirect"):
+            for scope in (READ, "read", WRITE, None):
+                for writes in (True, False):
+                    with self.subTest(viewer=viewer, scope=scope, writes=writes):
+                        self.assertEqual(self.come(viewer, process, scope, refresh=200, writes=writes), 3)
+                        self.assertEqual(self.held(), "fresh-access")
+                        self.assertEqual(self.writes(), writes)
+                        self.assertEqual(self.signed_in(), viewer.pk if viewer else None)
+                        self.assert_other_untouched()
+
+    def test_with_writing_off_a_sign_in_stores_the_new_token(self):
+        for viewer, process in self.ways("login", "signup"):
+            for scope in (READ, "read", WRITE, None):
+                with self.subTest(viewer=viewer, process=process, scope=scope):
+                    self.assertEqual(self.come(viewer, process, scope, writes=False), 2)
+                    self.assertEqual(self.held(), "access-value")
+                    self.assertFalse(self.writes())
+                    self.assert_other_untouched()
+
+    def test_an_old_token_that_does_not_refresh_is_replaced_and_told(self):
+        for viewer, process in self.ways("login", "signup", "redirect"):
+            for refresh in (400, 401, 500, requests.ConnectionError("gone")):
+                with self.subTest(viewer=viewer, process=process, refresh=refresh):
+                    self.assertEqual(self.come(viewer, process, READ, refresh=refresh), 3)
+                    self.assertEqual(self.held(), "access-value")
+                    self.assertFalse(self.writes())
+                    self.assertTrue(write_access.is_lost(self.user.pk))
+                    self.assert_other_untouched()
+
+    def test_without_a_scope_a_failed_refresh_leaves_the_setting(self):
+        for viewer, process in self.ways("login", "signup", "redirect"):
+            with self.subTest(viewer=viewer, process=process):
+                self.assertEqual(self.come(viewer, process, None, refresh=400), 3)
+                self.assertEqual(self.held(), "access-value")
+                self.assertTrue(self.writes())
+                self.assertFalse(write_access.is_lost(self.user.pk))
+
+    def test_without_an_old_token(self):
+        SocialToken.objects.filter(account__user=self.user).delete()
+        for viewer, process in self.ways("login", "signup", "redirect"):
+            with self.subTest(viewer=viewer, process=process):
+                SocialToken.objects.filter(account__user=self.user).delete()
+                UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+                cache.clear()
+                self.client.logout()
+                if viewer:
+                    self.client.force_login(viewer)
+                self.assertEqual(self.back(READ, process=process), 2)
+                self.assertEqual(self.held(), "access-value")
+                self.assertFalse(self.writes())
+                self.assert_other_untouched()
+
+    def test_the_owner_signed_in_is_not_refreshed(self):
+        for process in ("connect", "login", "signup", "redirect"):
+            for scope in (READ, WRITE):
+                with self.subTest(process=process, scope=scope):
+                    self.assertEqual(self.come(self.user, process, scope), 2)
+                    self.assertEqual(self.held(), "access-value")
+                    self.assertEqual(self.writes(), scope == WRITE)
+                    self.assert_other_untouched()
+
+    def test_signing_up_with_an_athlete_linked_to_nobody_is_not_refreshed(self):
+        for process in ("login", "signup"):
+            with self.subTest(process=process):
+                cache.clear()
+                self.client.logout()
+                athlete = 100 + len(process)
+                self.assertEqual(self.back(READ, process=process, athlete=athlete), 2)
+                # Strava gives no address: the form for one comes first
+                self.assertEqual(self.address, reverse("socialaccount_signup"))
+                self.client.post(self.address, {"email": f"new-{process}@example.test"})
+                account = SocialAccount.objects.get(uid=str(athlete))
+                self.assertNotIn(account.user_id, (self.user.pk, self.other.pk))
+                self.assertEqual(self.held(account.user), "access-value")
+
+    def test_no_athlete_email_or_token_in_a_log_or_an_address(self):
+        records = []
+        handler = logging.Handler(logging.DEBUG)
+        handler.emit = lambda record: records.append(logging.Formatter().format(record))
+        loggers = [logging.getLogger(name) for name in ("", "activities", "core", "allauth", "django")]
+        levels = [logger.level for logger in loggers]
+        addresses = []
+        for logger in loggers:
+            logger.addHandler(handler)
+            logger.setLevel(logging.DEBUG)
+        try:
+            for viewer, process in self.ways("login", "signup", "redirect"):
+                for refresh in (200, 400):
+                    self.come(viewer, process, READ, refresh=refresh)
+                    addresses.append(self.address)
+        finally:
+            for logger, level in zip(loggers, levels):
+                logger.removeHandler(handler)
+                logger.setLevel(level)
+        self.assertTrue(records)
+        tokens = ("access-value", "refresh-value", "old-access", "old-refresh", "fresh-access", "fresh-refresh")
+        for secret in (str(ATHLETE), self.user.email, *tokens):
+            self.assertNotIn(secret, "\n".join(records + addresses))
+
+
 class TokenBeingRefreshedTests(TransactionTestCase):
     """Committed rows, so that a second connection can hold the lock as a worker's refresh does."""
 
@@ -882,10 +1040,8 @@ class TokenBeingRefreshedTests(TransactionTestCase):
         token = SocialToken.objects.create(
             account=account, app=app, token="old-access", token_secret="old-refresh", expires_at=SYNCED
         )
+        second = User.objects.create_user("second")
         request = RequestFactory().get("/", {"scope": READ})
-        request.user = AnonymousUser()
-        login = SimpleNamespace(account=account, state={"process": "login"})
-
         worker = connections.create_connection("default")
         self.addCleanup(worker.close)
         worker.set_autocommit(False)
@@ -898,11 +1054,20 @@ class TokenBeingRefreshedTests(TransactionTestCase):
         self.addCleanup(lambda: connection.cursor().execute("SET statement_timeout = 0"))
 
         with mock.patch("requests.Session.request") as strava:
-            self.assertTrue(strava_link.keeps_old_token(request, login))
-            # Somebody else's refused connect doesn't wait either
-            request.user = User.objects.create_user("second")
-            connect = SimpleNamespace(account=account, state={"process": "connect"})
-            self.assertTrue(strava_link.keeps_old_token(request, connect))
+            for viewer, process in (
+                (AnonymousUser(), "login"),
+                (AnonymousUser(), "signup"),
+                (AnonymousUser(), "redirect"),
+                (second, "login"),
+                (second, "signup"),
+                (second, "redirect"),
+                # Somebody else's refused connect doesn't wait either
+                (second, "connect"),
+            ):
+                with self.subTest(signed_in=viewer.is_authenticated, process=process):
+                    request.user = viewer
+                    login = SimpleNamespace(account=account, state={"process": process})
+                    self.assertTrue(strava_link.keeps_old_token(request, login))
         strava.assert_not_called()
 
 
