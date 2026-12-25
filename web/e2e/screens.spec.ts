@@ -562,17 +562,19 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-/** Made-up days with the longest name and sentence of a badge; "Early Bird" has no text */
+/** Made-up days: badges of areas with their signs, one of a pass, and two of an answer kept from before the families */
+const LONG_AREA = { id: 5, name: "Grand Exemple – Les Quatre Vallons und Panorama 3000" };
+const FICTIVE = { id: 3, name: "Fictive Peak" };
 const BADGES = [
-  ["Overall Best - Lifts", "platinum", "Your all-time best lift rides day!"],
-  ["30 days in a row in a Ski Area", "platinum", "You visited the same ski area 30 days in a row!"],
-  ["20 lifts in a Day", "gold", "You rode 20 lifts in a single day!"],
-  ["Season Best - Lifts", "gold", "Your best lift rides day of the season!"],
-  ["Daily Conqueror", "platinum", "You rode 100% of lifts in a ski area in one day"],
-  ["Area Scout", "silver", "You rode 50% of lifts in a ski area!"],
-  ["Lift Collector", "silver", "You used 10 different lifts in one day!"],
-  ["Early Bird", "bronze", ""],
-].map(([name, rarity, description]) => ({ name, rarity, description }));
+  ["Fictive Peak: all lifts", "platinum", "You rode every one of the lifts of Fictive Peak!", "lifts", FICTIVE],
+  ["Grand Exemple: 75% of the pistes", "gold", "You rode 75% of the pistes of Grand Exemple!", "pistes", LONG_AREA],
+  ["Fictive Peak: every black piste", "gold", "You rode every black piste of Fictive Peak!", "black", FICTIVE],
+  ["Fictive Peak: every red piste", "gold", "You rode every red piste of Fictive Peak!", "red", FICTIVE],
+  ["Fictive Peak: every blue piste", "silver", "You rode every blue piste of Fictive Peak!", "blue", FICTIVE],
+  ["Example Pass: every area half ridden", "legendary", "You rode half of every ski area of Example Pass!", "network_half", null],
+  ["First visit: Fictive Peak", "bronze", "You skied there for the first time!", "visit", FICTIVE],
+  ["Early Bird", "bronze", "", undefined, undefined],
+].map(([name, rarity, description, family, area]) => ({ name, rarity, description, family, area }));
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, a day's badges`, () => {

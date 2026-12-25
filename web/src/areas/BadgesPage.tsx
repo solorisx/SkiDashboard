@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { type Badges, badgesQuery } from "../api/badges";
 import { Failed, Heading, link, Page } from "../app/ui";
+import { badgeName, KNOWN } from "../days/Medals";
 import { formatDate } from "../format";
 import { Medal } from "../lines/Medal";
 import { t, tn } from "../messages/badges";
@@ -20,18 +21,13 @@ const FIRST = 4;
 const countries = new Intl.DisplayNames(["en"], { type: "region" });
 const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? countries.of(code) : null);
 
-/** Those the app has words for. The server may send a newer family before the app knows it: that one is left out. */
-const KNOWN = new Set(["visit", "lifts", "pistes", "blue", "red", "black", "network_visited", "network_half"]);
+/** A family the app has no words for yet is left out. */
 const isKnown = ({ family }: Badge) => KNOWN.has(family);
 
 const isNetwork = ({ family }: Badge) => family === "network_visited" || family === "network_half";
 
 /** Put together here and not taken from `name`, which names the area too. */
-function nameOf({ family, step }: Badge) {
-  return family === "lifts" || family === "pistes"
-    ? t(`badges.name.${family}.${step as 25 | 50 | 75 | 100}`)
-    : t(`badges.name.${family}`);
-}
+const nameOf = ({ family, step }: Badge) => badgeName(family, step);
 
 /** What a family counts. A first visit counts nothing. */
 const unitOf = (family: Exclude<Badge["family"], "visit">) =>
@@ -71,18 +67,6 @@ function Target({ to, className, children }: { to: string | null; className: str
   );
 }
 
-/** How far it is. Never closed: a badge within reach isn't earned. */
-function Ring({ share }: { share: number }) {
-  return (
-    <svg aria-hidden="true" data-ring viewBox="0 0 44 44" className="size-11 shrink-0 -rotate-90 fill-none" strokeWidth="4">
-      <circle cx="22" cy="22" r="19" className="stroke-border" />
-      {share > 0 && (
-        <circle cx="22" cy="22" r="19" className="stroke-text-primary" pathLength="100" strokeDasharray={`${Math.min(share * 100, 93)} 100`} />
-      )}
-    </svg>
-  );
-}
-
 function NearRow({ badge }: { badge: Next }) {
   // `next` has no first visits
   const unit = unitOf(badge.family as Exclude<Next["family"], "visit">);
@@ -93,7 +77,7 @@ function NearRow({ badge }: { badge: Next }) {
   return (
     <Target to={to} className="flex items-center gap-x-4 rounded-[inherit] px-4 py-3 @max-[16rem]:gap-x-2 @max-[16rem]:px-2">
       <span className="flex @max-[14rem]:hidden">
-        <Ring share={badge.done / badge.needed} />
+        <Medal family={badge.family} rarity={badge.rarity} share={badge.done / badge.needed} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block leading-tight font-semibold hyphens-auto">{name}</span>
@@ -161,7 +145,7 @@ function EarnedRow({ badge }: { badge: Earned }) {
   const name = (isNetwork(badge) ? badge.network : badge.area) ? nameOf(badge) : badge.name;
   return (
     <Target to={to} className="flex items-center gap-x-4 rounded-[inherit] px-4 py-3 @max-[14rem]:flex-col @max-[14rem]:gap-y-2 @max-[14rem]:text-center">
-      <Medal rarity={badge.rarity} />
+      <Medal family={badge.family} rarity={badge.rarity} />
       <span className="flex min-w-0 flex-1 flex-col @max-[14rem]:items-center">
         <span className="leading-tight font-semibold hyphens-auto">{name}</span>
         <span className="pt-0.5 text-sm text-text-muted">
