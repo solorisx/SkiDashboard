@@ -13,10 +13,9 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
-from activities import days
 from activities.models import Activity, LiftRide, PisteRide
 from core.views import _covered_areas
-from osm import area_map, history, topology
+from osm import area_map, history, piste_groups, topology
 from osm.models import Aerialway, Piste, Way
 from osm.nearby import lifts_near
 
@@ -182,8 +181,10 @@ class Totals(GoneTestCase):
             import_without(self.gone_lift, self.gone_piste)
             self.assertIsNotNone(history.cutoff())
             for url in urls:
-                # The area page reads the gone ways that the user rode, then the names of those and of its own
-                self.assertEqual(self.count_queries(url), before[url] + 2 * url.endswith("/ridden"), url)
+                # With a cutoff the grouping also asks which of its ways are gone (a query and three statements around
+                # it), and the area pages first read the gone ways that the user rode
+                extra = 4 + ("/areas" in url and not url.endswith("/map"))
+                self.assertEqual(self.count_queries(url), before[url] + extra, url)
 
     def count_queries(self, url):
         cache.clear()
@@ -337,10 +338,11 @@ class AreaPageParts(GoneTestCase):
         gone_there = run(other, "Far Run", (0, 10), (0, 20))
         ride(self.user, self.area, [here, there, gone_there], at(2026, 1, 5))
         import_without(gone_there)
-        with patch.object(days, "_whole_pistes", wraps=days._whole_pistes) as parts:
+        with patch.object(piste_groups, "lookup", wraps=piste_groups.lookup) as parts:
             self.assertEqual(self.line()["id"], here.pk)
         (call,) = parts.call_args_list
-        self.assertEqual(list(call.args[0]), [here.pk])
+        # The area's ways and the gone ones that the user rode; not what was ridden elsewhere
+        self.assertEqual(set(call.args[0]), {here.pk, gone_there.pk})
 
     def test_a_gone_part_with_only_the_number_counts(self):
         living = run(self.area, "Blue Run", (0, 0), (0, 10), ref="7")
@@ -360,32 +362,37 @@ class AreaPageParts(GoneTestCase):
         self.assertEqual((line["share"], line["started"]), (100, "2026-12-05"))
         self.assertEqual(self.line(season="2025-2026")["started"], "2026-01-05")
 
-    def test_a_gone_way_of_another_season_joins_nothing(self):
-        # 3 km apart, so only the way between them joins them
+    def test_a_gone_way_of_another_season_joins_for_every_season(self):
+        # 3 km apart, so only the way between them joins them: as on the day's page, in every season
         low = run(self.area, "Long Run", (0, 0), (0, 5))
         high = run(self.area, "Long Run", (0, 35), (0, 40))
         between = run(self.area, "Long Run", (0, 5), (0, 35))
         ride(self.user, self.area, [between], at(2026, 1, 5))
         ride(self.user, self.area, [low], at(2026, 12, 5))
         import_without(between)
+        # Half of what counts in the season, on both of the two pieces that the map draws
         found = self.ridden(self.area, season="2026-2027")["pistes"]
-        self.assertEqual([(line["id"], line["share"]) for line in found], [(low.pk, 100)])
+        self.assertEqual([(line["id"], line["share"]) for line in found], [(low.pk, 49), (high.pk, 49)])
         self.assertEqual([line["id"] for line in self.ridden(self.area)["pistes"]], [low.pk, high.pk])
 
-    def test_a_gone_way_that_does_not_count_joins_nothing(self):
+    def test_which_gone_ways_that_do_not_count_join(self):
         # 3 km apart, so only a way between them could join them
         low = run(self.area, "Long Run", (0, 0), (0, 5))
         high = run(self.area, "Long Run", (0, 35), (0, 40))
-        others = [
-            run(self.area, "Long Run", (0, 5), (0, 35), **fields)
-            for fields in ({"piste_type": "sled"}, {"piste_difficulty": "freeride"}, {"piste_grooming": "backcountry"})
-        ]
-        ride(self.user, self.area, others, at(2026, 1, 5))
-        ride(self.user, self.area, [low], at(2026, 12, 5))
-        import_without(*others)
-        with patch.object(days, "_whole_pistes", wraps=days._whole_pistes) as parts:
-            self.assertEqual([line["id"] for line in self.ridden(self.area)["pistes"]], [low.pk])
-        self.assertEqual(sorted(parts.call_args.args[0]), [low.pk, high.pk])
+        for fields, joined in (
+            ({"piste_type": "sled"}, False),
+            ({"piste_difficulty": "freeride"}, False),  # another grade
+            ({"piste_grooming": "backcountry"}, True),  # by its name, as on the day's page and as a living one
+        ):
+            with self.subTest(fields=fields):
+                other = run(self.area, "Long Run", (0, 5), (0, 35), **fields)
+                ride(self.user, self.area, [other], at(2026, 1, 5))
+                ride(self.user, self.area, [low], at(2026, 12, 5))
+                import_without(other)
+                found = [line["id"] for line in self.ridden(self.area)["pistes"]]
+                self.assertEqual(found, [low.pk, high.pk] if joined else [low.pk])
+                Activity.objects.all().delete()  # with its rides
+                other.delete()
 
     def test_another_users_gone_way_changes_nothing(self):
         living = run(self.area, "Blue Run", (0, 0), (0, 10))
@@ -394,9 +401,9 @@ class AreaPageParts(GoneTestCase):
         import_without(gone)
         before = self.ridden(self.area)
         ride(User.objects.create_user("other"), self.area, [gone, living], at(2026, 1, 5))
-        with patch.object(days, "_whole_pistes", wraps=days._whole_pistes) as parts:
+        with patch.object(piste_groups, "lookup", wraps=piste_groups.lookup) as parts:
             self.assertEqual(self.ridden(self.area), before)
-        self.assertEqual(list(parts.call_args.args[0]), [living.pk])
+        self.assertEqual(set(parts.call_args.args[0]), {living.pk})
 
     def test_a_way_without_a_label_has_its_own_share(self):
         bare = run(self.area, "", (0, 0), (0, 10))

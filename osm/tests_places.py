@@ -22,7 +22,7 @@ from osm.boundaries import make_boundaries
 from osm.boundaries.load import FILE, decode_ring, encode_ring, load_regions, outline_of
 from osm.models import Region, SkiArea
 
-load_migration = importlib.import_module("osm.migrations.0026_load_regions")
+load_migration = importlib.import_module("osm.migrations.0027_load_regions")
 
 
 def square(west, south, size=1.0):
@@ -128,6 +128,32 @@ class FieldTests(TestCase):
         self.assertEqual(
             (area.region_id, area.place_fixed, area.lift_count, area.counted_since), (None, False, 0, None)
         )
+
+    def test_staff_can_fix_the_place_of_an_area_without_ways(self):
+        area = SkiArea.objects.create(osm_id=1, name="Area")  # no ways, empty tags
+        region, _ = Region.objects.update_or_create(
+            code="CH-VS", defaults={"country": "CH", "geom": outline_of(row("CH-VS", square(7, 46)))}
+        )
+        self.client.force_login(get_user_model().objects.create_superuser("staff", "staff@example.com", "pw"))
+        url = reverse("admin:osm_skiarea_change", args=[area.id])
+        form = self.client.get(url).context["adminform"].form
+        # None is an input: way and ways would each offer every way of the map
+        self.assertFalse({"way", "ways", "tags"} & set(form.fields))
+        response = self.client.post(
+            url,
+            {
+                "osm_id": 1,
+                "name": "Area",
+                "country": "CH",
+                "region": region.id,
+                "place_fixed": "on",
+                "daypass_price_1": "CHF",
+                "seasonpass_price_1": "CHF",
+            },
+        )
+        self.assertRedirects(response, reverse("admin:osm_skiarea_changelist"))
+        area.refresh_from_db()
+        self.assertEqual((area.region_id, area.place_fixed, str(area.country)), (region.id, True, "CH"))
 
     def test_the_admin_form_of_an_area_reads_no_outline(self):
         area = SkiArea.objects.create(osm_id=1, name="Area")

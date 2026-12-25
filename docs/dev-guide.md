@@ -230,11 +230,14 @@ SkiDashboard/
 - **SkiArea** — Ski resort: `osm_id`, `geom` MultiPolygon, `ways` M2M, `country` (CountryField), price fields
 - **SkiAreaBoundary** — Alternative boundary representation (abstract base `AbstractSkiArea`)
 - **SkiAreaNetwork** — Ski pass network (e.g. Epic Pass): name, `season_pass_price`
-- **SkiAreaNetworkMember** — SkiArea membership in a network with `valid_from`, `valid_to`, `max_days`, `valid_during`
+- **SkiAreaNetworkMember** — one period of a SkiArea in a network: `valid_from`, `valid_to` (both included, empty is open), `max_days`, `valid_during`. An area can have several periods that don't overlap (database constraint, forms, admin); the period that holds a day covers it and its limit applies, and days are counted over the whole pass. In the admin, on the page of the network, enter only changes: the last day of an area that leaves, a new row for one that comes back or joins, both for another limit
 - **LiftFilterConfig** — Not a DB model; a config class that manages global + per-user aerialway type exclusions
 
 ### Cost App
-- **TicketPrice** — Day/season pass pricing per ski area and date range
+- **TicketPrice** — Day-ticket price per ski area and date range: without a user the general (listed) price, with `price_high` where it changes from day to day (`price` is then the lowest, and what calculations read); with a user what they paid
+- **PassOffer** — Listed price of a pass for one season: a `SkiArea` or a `SkiAreaNetwork`, optional pre-sale price and last day, source. No calculation reads it yet
+- **ComparisonRate** — CHF value of one unit of a currency from a day on, only to compare listed offers: the latest that started on or before the last day of the season, or today if that is earlier. Stored amounts and verdicts are never converted
+- Listed prices are adult list prices, entered in the Django admin. "Prices to check" (linked from the ticket prices) lists areas skied in this or last season without a general price on 1 February of this season (`cost/price_check.py`)
 - **SeasonPass** — User season pass: covers a `SkiArea` OR a `SkiAreaNetwork`. Includes `cost_per_day` property
 
 ## Key URL Routes
@@ -286,9 +289,9 @@ SkiDashboard/
 - `PATCH /api/v1/strava` `{may_write}` — 204. `true` only marks the session, so that the next connect asks Strava for writing (409 `not_connected` without a link); the setting goes on when Strava then grants it. `false` switches it off at once. What was granted is the `scope` of Strava's way back (`activities/strava_link.py: note_granted`). Without `scope` the setting stays. A signed-out sign-in that grants no writing keeps the token held so far if writing is on and Strava still refreshes it (`keeps_old_token`). A cancel at Strava, or a connect started elsewhere, forgets that writing was asked for (`core/strava_urls.py`)
 - `POST /api/v1/strava/sync` — queues a sync of new activities: 204, 409 `not_connected`, 429 with `Retry-After` (`strava_sync`, shared with the current pages), 500 if it can't be queued (the allowance is given back)
 - `GET /api/v1/areas?q=&season=` — covered areas the user visited or holds a pass for, newest visit first, with ridden and total lifts and whole pistes (in the total with at least one counted way; ridden once more than half of the length of its counted ways was, counting each way once over all days of the period); without `season`, `on_pass` leaves out network members that left before today; with `q` (2–100 characters after trimming), the first 25 covered areas whose name has the text, ignoring case, accents and typographic apostrophes: names that begin with it first, then those with a word that does, by name inside
-- `GET /api/v1/areas/totals?season=` — ridden and total lifts and whole pistes over the areas of `/areas` (without `q`), each line once also where it lies in several areas (pistes of two areas that share a way are one), and `passes`: `[{name, area_ids, lifts, pistes}]` by name, one entry per network or single area on a pass; a pass without a covered area has 0 of 0
+- `GET /api/v1/areas/totals?season=` — ridden and total lifts and whole pistes over the areas of `/areas` (without `q`), each line once also where it lies in several areas (also a piste with parts in two areas that share no way), and `passes`: `[{name, area_ids, lifts, pistes}]` by name, one entry per network or single area on a pass; a pass without a covered area has 0 of 0
 - `GET /api/v1/areas/next?date=YYYY-MM-DD&season=` — by name, the areas that a pass covers on `date` (`SeasonPass.covers_day`), or the visited ones when `on_pass` is false, with the figures of `/areas` and `passes`: `[{name, max_days}]`; `upcoming` is the next pass that starts later, `unmapped` counts the areas left out (not covered, or no lift for this user); `season` only limits what counts as ridden and visited
-- `GET /api/v1/areas/<id>/ridden?season=` — `lifts` the user has ridden, with first date and ride count; `pistes`: `[{id, share, started, first_ridden}]` per whole piste with a ride (`id` is the map's `piste`; `share` in whole percent, rounded down, at least 1; `first_ridden` is the day the share passed half, null up to half); and the user's excluded lift types
+- `GET /api/v1/areas/<id>/ridden?season=` — `lifts` the user has ridden, with first date and ride count; `pistes`: `[{id, share, started, first_ridden}]` per whole piste with a ride (`id` is the map's `piste`, the lowest way of the piste inside the area; `share` in whole percent, rounded down, at least 1; `first_ridden` is the day the share passed half, null up to half); and the user's excluded lift types
 - `season` is `YYYY-YYYY`; missing or empty means all time, which needs premium features (403 `plan_limit`)
 - `GET /api/v1/days?season=&area_id=&lift_id=&piste_id=&page=` — the user's ski days (one per activity), newest first; `lift_id` keeps the days with a ride on the lift, `piste_id` those with a counted ride on any way of the same whole piste (an unknown id gives an empty list); each row with area, device, lift rides and how many lifts and named pistes were new; without premium features only the current season, also when `season` is missing
 - `GET /api/v1/days/<id>` — one day: runs in order with lifts and pistes, new ever and new this season, other areas, device, badges and season pass; `recorded: false` marks a lift without a track point near it
@@ -301,7 +304,22 @@ SkiDashboard/
 - A day of `/passes/<id>` and `/ticket-days` has its `season`, and each area of it the known `price` for the date and whether it is the user's `own`
 - `PUT /api/v1/ticket-prices/<area_id>/<season>` `{"amount": "67.50", "currency": "CHF"}` and `DELETE` — the user's own full-day price of an area for a whole season, in any season whatever the plan; general prices and other users' rows never change. Own rows that reach beyond the season keep their days outside it; own prices inside it are replaced for good. 204 also when nothing changes; limit `cost_write`
 - One assignment (`api/passes.py: SkiDays`) serves these, `/passes` and `season_pass`/`season_pass_id` of `/days/<id>`. A date counts for one pass, whole: activities there in an area another pass could also take stand with it. The one ticket of a date without a pass is the CHF one if there is one, else the first currency by code
-- A lift or piste is new on the day of the user's first ride on it, by the day's start time (not the import order), computed on each request; a piste with neither name nor number is never new, though it counts as ridden. OSM piste parts with the same name (or ref) and difficulty within 2 km of each other are one piste, chained: a part close to two others joins them. The areas list and map follow the same rule, but only with the map pistes inside the area. A day's season is the one whose bounds (profile time zone) contain its start. Without premium features, another season's day is 403 `plan_limit`; the flags still use the whole history
+- A lift or piste is new on the day of the user's first ride on it, by the day's start time (not the import order), computed on each request; a piste with neither name nor number is never new, though it counts as ridden. Which OSM ways are one piste is one rule for the whole map (below), read by the day, the area map and page and the totals. A day's season is the one whose bounds (profile time zone) contain its start. Without premium features, another season's day is 403 `plan_limit`; the flags still use the whole history
+
+### Which ways are one piste
+
+OpenStreetMap cuts a piste into several ways. Of the types downhill and connection, two are one piste if (`osm/area_map.py`: the constants and `join_pistes`):
+
+1. they have the same grade and label (name, else ref) and are at most 2 km apart, or the same ref, only one of them a name, and at most 50 m apart;
+2. they touch (5 m), have the same number (ref that starts with a digit, after at most two letters) and grade and different names, neither a fun park or timed track, and each whole piste has no other number;
+3. they touch, have the same name, not only a number, and different grades;
+4. one has no label and touches labelled ways of its grade that are all one piste (unlabelled ways that touch form a group first).
+
+Rules 2 to 4 only join map pistes (not freeride, not groomed "backcountry"). The grade shown is that of the longest way, of two as long the harder.
+
+`osm/piste_groups.py` groups the whole map once per map version (task `build_piste_groups_task`, about half a minute) and keeps it in the cache (`zz-piste-groups`). Without an entry for this version and `RULE` (raise it when a rule changes), a walk from the asked ways gives the same answer, only slower, and the task is queued once. Gone ways are in neither: those a user has ridden join by label only (rule 1), for that user, and their numbers count for nothing.
+
+The kept grouping never expires: a data migration that changes pistes must call `topology.bump_map()`, or days and totals stay old until the next import.
 
 ### OSM Admin
 - `POST /osm/admin/sync-osm-api/` — Sync from Overpass API

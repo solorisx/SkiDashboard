@@ -1,0 +1,35 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
+    <a href="{% url 'admin:cost_ticketprice_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a> &rsaquo;
+    {{ title }}
+</div>
+{% endblock %}
+
+{% block content %}
+<p>Ski areas skied in this or last season without a general price on {{ day|date:"j F Y" }}.</p>
+
+<h2>Never had one</h2>
+<ul>
+    {% for row, url in never %}
+    <li><a href="{{ url }}">{{ row.area.name }}</a></li>
+    {% empty %}
+    <li>None.</li>
+    {% endfor %}
+</ul>
+
+<h2>Only an older one, or one for other dates</h2>
+<ul>
+    {% for row, url in older %}
+    <li>
+        <a href="{{ url }}">{{ row.area.name }}</a>:
+        {{ row.older.price }}{% if row.older.price_high is not None %} to {{ row.older.price_high }}{% endif %},
+        {{ row.older.valid_from|date:"j F Y" }} to {{ row.older.valid_until|date:"j F Y" }}
+    </li>
+    {% empty %}
+    <li>None.</li>
+    {% endfor %}
+</ul>
+{% endblock %}

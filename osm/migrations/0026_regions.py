@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("osm", "0024_date_undated_lifts_and_pistes"),
+        ("osm", "0025_network_periods"),
     ]
 
     operations = [

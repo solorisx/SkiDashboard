@@ -7,14 +7,16 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, Point
 from django.db import connection
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 
 from activities import days
-from activities.models import LiftRide, PisteRide
+from activities.models import LiftRide, PisteRide, RideCorrection
 from api.base import Scope
 from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
 from osm import area_map
 from osm.models import Aerialway, Node, Piste, Way, WayNode
+from osm.piste_groups import PARTS_SQL
 
 _ids = count(7_000_000_001)
 
@@ -141,7 +143,9 @@ class NewRides(DayRidesTestCase):
         self.assertEqual(self.counts(self.ride(at(2026, 1, 10), upper))["pistes"], 1)
 
     def test_same_name_another_difficulty_is_another_piste(self):
-        activity = self.ride(at(2026, 1, 10), make_piste("Run"), make_piste("Run", difficulty="advanced"))
+        # Ten metres beside it: two that touch are one piste (TwoGrades)
+        other = make_piste("Run", difficulty="advanced", line=((7.0002, 46.0), (7.0012, 46.001)))
+        activity = self.ride(at(2026, 1, 10), make_piste("Run"), other)
         self.assertEqual(len(self.day(activity)[1]), 2)
         self.assertEqual(self.counts(activity)["pistes"], 2)
 
@@ -181,7 +185,7 @@ class NewRides(DayRidesTestCase):
                 self.assertEqual(item["piste_ids"], [part.pk for part in parts])
 
     def test_a_name_of_only_spaces_is_no_name(self):
-        parts = [make_piste(" "), make_piste(" "), make_piste("  ", kind="connection")]
+        parts = [make_piste(" "), make_piste(" ", north=1), make_piste("  ", kind="connection", north=2)]
         activity = self.ride(at(2026, 1, 10), *parts)
         items = self.day(activity)[1]
         # Two pistes of their own; the connection without a name is left out
@@ -189,7 +193,7 @@ class NewRides(DayRidesTestCase):
 
     def test_different_names_with_one_ref_and_different_grades_stay_apart(self):
         for fields in (
-            [{"name": "One", "ref": "1"}, {"name": "Two", "ref": "1"}],
+            [{"name": "One", "ref": "1"}, {"name": "Two", "ref": "1", "north": 1}],
             [{"name": "Red", "ref": "2"}, {"ref": "2", "difficulty": "advanced"}],
         ):
             with self.subTest(fields=fields):
@@ -209,13 +213,13 @@ class NewRides(DayRidesTestCase):
         (item,) = self.day(self.ride(at(2026, 1, 10), *parts))[1]
         self.assertEqual((item["name"], item["ref"]), ("Run", "4"))
 
-    def test_unnamed_pistes_stay_single_and_uncounted_ones_are_left_out(self):
-        counted = [make_piste(), make_piste()]
+    def test_unnamed_pistes_apart_stay_single_and_uncounted_ones_are_left_out(self):
+        counted = [make_piste(), make_piste(north=1)]
         uncounted = [
-            make_piste(length=80),
-            make_piste(kind="connection"),
-            make_piste(difficulty="freeride"),
-            make_piste(grooming="backcountry"),
+            make_piste(length=80, north=2),
+            make_piste(kind="connection", north=3),
+            make_piste(difficulty="freeride", north=4),
+            make_piste(grooming="backcountry", north=5),
         ]
         activity = self.ride(at(2026, 1, 10), *counted, *uncounted)
         self.assertEqual([x["piste_ids"] for x in self.day(activity)[1]], [[p.pk] for p in counted])
@@ -255,6 +259,219 @@ class UnlabelledPistes(DayRidesTestCase):
     def test_a_number_or_a_name_is_enough(self):
         activity = self.ride(at(2026, 1, 10), make_piste(ref="5"), make_piste("Run"))
         self.assertEqual([(x["is_new_ever"], x["is_new_season"]) for x in self.day(activity)[1]], [(True, True)] * 2)
+
+
+class ShortPieces(DayRidesTestCase):
+    """A short piece is not listed if the run has another piste."""
+
+    def listed(self, *lines):
+        """``listed`` of the given pistes, ridden in one run, in the given order."""
+        items = self.day(self.ride(at(2026, 1, 10), *lines))[1]
+        found = {pk: item["listed"] for item in items for pk in item["piste_ids"]}
+        return [found.get(line.pk) for line in lines]
+
+    def test_without_a_name_and_number_under_250_m(self):
+        for length, listed in ((249, False), (250, True)):
+            with self.subTest(length=length):
+                self.assertEqual(self.listed(make_piste("Run"), make_piste(length=length, north=1)), [True, listed])
+
+    def test_a_connection_under_100_m(self):
+        for name, ref in ((None, "7"), ("Link", None), ("Link", "7")):
+            for length, listed in ((99, False), (100, True)):
+                with self.subTest(name=name, ref=ref, length=length):
+                    link = make_piste(name, ref, kind="connection", length=length, north=1)
+                    self.assertEqual(self.listed(make_piste("Run"), link), [True, listed])
+        # Without a name or number it is not even an item, as it doesn't count
+        self.assertEqual(self.listed(make_piste("Run"), make_piste(kind="connection", length=99, north=2))[1], None)
+
+    def test_a_short_downhill_piste_with_a_name_or_number_is_listed(self):
+        for name, ref in (("Short", None), (None, "9")):
+            with self.subTest(name=name, ref=ref):
+                self.assertEqual(
+                    self.listed(make_piste("Run"), make_piste(name, ref, length=40, north=1)), [True, True]
+                )
+
+    def test_a_run_with_only_short_pieces_lists_all(self):
+        link = make_piste("Link", kind="connection", length=50)
+        self.assertEqual(self.listed(link, make_piste(length=200, north=1)), [True, True])
+
+    def test_a_way_without_a_length_is_not_short(self):
+        unknown = make_piste(kind="connection", ref="7", length=None, north=1)
+        self.assertEqual(self.listed(make_piste("Run"), unknown), [True, True])
+
+    def test_the_length_is_that_of_the_ways_ridden_in_the_run(self):
+        first = make_piste("Link", kind="connection", length=60, line=((7.0, 46.0), (7.0, 46.001)))
+        second = make_piste("Link", kind="connection", length=60, line=((7.0, 46.001), (7.0, 46.002)))
+        run = make_piste("Run", north=1)
+        self.assertEqual(self.listed(run, first), [True, False])
+        self.assertEqual(self.listed(run, first, second), [True, True, True])
+
+    def test_a_piece_added_or_changed_by_hand_is_listed(self):
+        run, piece = make_piste("Run"), make_piste(length=150, north=1)
+        activity = self.ride(at(2026, 1, 10), run, piece)
+        ride = PisteRide.objects.get(lap__activity=activity, piste=piece)
+        other = self.ride(at(2026, 1, 11), user=User.objects.create_user("o"))
+        kinds = RideCorrection.Kind
+        for day, kind, listed in (
+            (activity, kinds.PISTE_ADD, True),
+            (activity, kinds.PISTE_EDIT, True),
+            (activity, kinds.PISTE_DELETE, False),  # ids of different tables: only the piste kinds that keep a ride
+            (activity, kinds.LIFT_ADD, False),
+            (other, kinds.PISTE_ADD, False),
+        ):
+            with self.subTest(kind=kind, own=day == activity):
+                RideCorrection.objects.all().delete()
+                RideCorrection.objects.create(activity=day, kind=kind, ride_id=ride.pk, activity_version=1)
+                # Also asked for with another user's day, a correction there is not read
+                laps = days.day_rides(self.scope, self.user, [activity.pk, other.pk])[activity.pk]
+                found = {tuple(x["piste_ids"]): x["listed"] for lap in laps.values() for x in lap["pistes"]}
+                self.assertEqual(found[(piece.pk,)], listed)
+
+    def test_an_unlisted_piece_changes_no_count(self):
+        activity = self.ride(
+            at(2026, 1, 10), make_piste("Run"), make_piste("Link", kind="connection", length=50, north=1)
+        )
+        self.assertEqual([x["listed"] for x in self.day(activity)[1]], [True, False])
+        for flag in ("is_new_ever", "is_new_season"):
+            self.assertEqual(self.counts(activity, flag), {"lifts": 0, "pistes": 1})
+
+
+class TwoGrades(DayRidesTestCase):
+    """One name in two grades, touching, is one piste."""
+
+    def parts(self, gap=0.0, name="Long Run", kind="downhill", lengths=(300, 200)):
+        first = make_piste(
+            name, difficulty="intermediate", kind=kind, length=lengths[0], line=((7.0, 46.0), (7.0, 46.002))
+        )
+        south = 46.002 + gap / 111_200
+        second = make_piste(name, difficulty="easy", kind=kind, length=lengths[1], line=((7.0, south), (7.0, 46.004)))
+        return first, second
+
+    def test_one_on_the_day_and_in_the_totals_in_the_grade_of_what_was_ridden(self):
+        first, second = self.parts()
+        activity = self.ride(at(2026, 1, 10), first, second)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["piste_ids"], item["difficulty"]), ([first.pk, second.pk], "intermediate"))
+        self.assertEqual(self.counts(activity)["pistes"], 1)
+        (progress,) = days.piste_progress(self.scope.mine(PisteRide)).values()
+        self.assertEqual((progress.share, progress.ways), (1, {first.pk, second.pk}))
+        # The longest part's grade, not that of the first ridden
+        (item,) = self.day(self.ride(at(2026, 1, 12), second, first))[1]
+        self.assertEqual(item["difficulty"], "intermediate")
+        (item,) = self.day(self.ride(at(2026, 1, 11), second))[1]
+        self.assertEqual(item["difficulty"], "easy")
+
+    def test_six_metres_apart_or_named_by_a_number_they_are_two(self):
+        for gap, name in ((6, "Long Run"), (0, "4")):
+            with self.subTest(gap=gap, name=name):
+                PisteRide.objects.all().delete()
+                Piste.objects.all().delete()
+                activity = self.ride(at(2026, 1, 10), *self.parts(gap, name))
+                self.assertEqual(len(self.day(activity)[1]), 2)
+
+    def test_the_short_rule_takes_both_parts_together(self):
+        first, second = self.parts(kind="connection", lengths=(60, 60))
+        run = make_piste("Run", north=1)
+        for lines, listed in (((run, first), [True, False]), ((run, first, second), [True, True])):
+            with self.subTest(parts=len(lines) - 1):
+                items = self.day(self.ride(at(2026, 1, 10), *lines))[1]
+                self.assertEqual([item["listed"] for item in items], listed)
+
+
+class UnlabelledParts(DayRidesTestCase):
+    def red4(self):
+        """Red 4: 300 m with a name and 150 m without, which touch."""
+        main = make_piste("Red 4", "4", length=300, line=((7.0, 46.0), (7.0, 46.003)))
+        first = make_piste(length=80, line=((7.0, 46.003), (7.0, 46.004)))
+        second = make_piste(length=70, line=((7.0, 46.004), (7.0, 46.005)))
+        return main, first, second
+
+    def test_the_ends_alone_show_the_piste_and_count_their_length(self):
+        _, first, second = self.red4()
+        activity = self.ride(at(2026, 1, 10), first, second)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["ref"]), ("Red 4", "4"))
+        self.assertEqual(item["piste_ids"], [first.pk, second.pk])
+        # Both are too short to count, so nothing is ridden yet
+        self.assertEqual(days.piste_progress(self.scope.mine(PisteRide)), {})
+
+    def test_a_counted_end_adds_to_the_share_and_can_be_new(self):
+        main = make_piste("Red 4", length=110, line=((7.0, 46.0), (7.0, 46.001)))
+        end = make_piste(length=150, line=((7.0, 46.001), (7.0, 46.002)))
+        activity = self.ride(at(2026, 1, 10), end)
+        (progress,) = days.piste_progress(self.scope.mine(PisteRide)).values()
+        self.assertAlmostEqual(progress.share, 150 / 260)
+        self.assertEqual(progress.ways, {main.pk, end.pk})
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["is_new_ever"], item["is_new_season"]), ("Red 4", True, True))
+
+    def test_the_label_is_that_of_the_longest_part_then_of_the_lowest_id(self):
+        make_piste("Red 4", "4", length=200, line=((7.0, 46.0), (7.0, 46.001)))
+        make_piste(None, "4", length=300, line=((7.0, 46.001), (7.0, 46.002)))
+        last = make_piste("Red 4", "4b", length=300, line=((7.0, 46.002), (7.0, 46.003)))
+        end = make_piste(length=150, line=((7.0, 46.003), (7.0, 46.004)))
+        activity = self.ride(at(2026, 1, 10), end)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["ref"]), (None, "4"))
+        Piste.objects.filter(pk=last.pk).update(length=301)
+        (item,) = self.day(activity)[1]
+        self.assertEqual((item["name"], item["ref"]), ("Red 4", "4b"))
+
+    def test_one_more_query_only_for_a_ridden_part_without_a_label(self):
+        main, first, _ = self.red4()
+        lone = make_piste(length=150, north=1)
+        queries = {}
+        for name, line in (("named", main), ("end", first), ("lone", lone)):
+            activity = self.ride(at(2026, 1, 10), line)
+            bounds = days.season_of(activity)[1]
+            days.day_rides(self.scope, self.user, [activity.pk], bounds)  # what is read once
+            with CaptureQueriesContext(connection) as found:
+                days.day_rides(self.scope, self.user, [activity.pk], bounds)
+            queries[name] = len(found)
+        self.assertEqual((queries["end"], queries["lone"]), (queries["named"] + 1, queries["named"]))
+
+    def test_a_neighbour_that_only_decides_has_no_line_and_no_share(self):
+        red = make_piste("Red", length=300, line=((7.0, 46.0), (7.0, 46.003)))
+        between = make_piste(length=150, line=((7.0, 46.003), (7.0, 46.004)))
+        # Blue is two ways; the walk sees the one that touches, which alone would be all of it
+        near = make_piste("Blue", length=200, line=((7.0, 46.004), (7.0, 46.005)))
+        make_piste("Blue", length=500, line=((7.0, 46.006), (7.0, 46.01)))
+        self.ride(at(2026, 1, 10), near, red)
+        whole = days._whole_pistes([red.pk])
+        self.assertEqual(set(whole), {red.pk, between.pk})
+        self.assertEqual(set(days.piste_progress(self.scope.mine(PisteRide), whole)), {red.pk})
+
+    def test_a_gone_way_joins_nothing_by_touching(self):
+        main, first, _ = self.red4()
+        cutoff = at(2025, 6, 1)
+        for gone in (main, first):
+            with self.subTest(gone=gone.pk):
+                Piste.objects.update(verified_on=at(2025, 12, 1))
+                Piste.objects.filter(pk=gone.pk).update(verified_on=at(2025, 1, 1))
+                found = days._whole_pistes([main.pk, first.pk], cutoff)
+                self.assertNotEqual(found[main.pk], found[first.pk])
+
+
+class OneNumberTwoNames(DayRidesTestCase):
+    def test_the_longest_part_ridden_names_the_piste_whatever_the_order(self):
+        upper = make_piste("Upper", "5", length=200, line=((7.0, 46.0), (7.0, 46.002)))
+        lower = make_piste("Lower", "5", length=300, line=((7.0, 46.002), (7.0, 46.005)))
+        for hour, rides in ((9, (upper, lower)), (10, (lower, upper))):
+            with self.subTest(hour=hour):
+                (item,) = self.day(self.ride(at(2026, 1, 10, hour), *rides))[1]
+                self.assertEqual((item["name"], item["ref"]), ("Lower", "5"))
+                self.assertEqual(item["piste_ids"], [upper.pk, lower.pk])
+        (item,) = self.day(self.ride(at(2026, 1, 11), upper))[1]
+        self.assertEqual(item["name"], "Upper")
+        # Half of all its parts together
+        (progress,) = days.piste_progress(self.scope.mine(PisteRide)).values()
+        self.assertEqual(progress.ways, {upper.pk, lower.pk})
+
+    def test_of_two_as_long_the_lowest_way(self):
+        first = make_piste("First", "5", line=((7.0, 46.0), (7.0, 46.002)))
+        second = make_piste("Second", "5", line=((7.0, 46.002), (7.0, 46.004)))
+        (item,) = self.day(self.ride(at(2026, 1, 10), second, first))[1]
+        self.assertEqual(item["name"], "First")
 
 
 class HalfOfThePiste(DayRidesTestCase):
@@ -328,7 +545,7 @@ class WholePisteJit(TransactionTestCase):
         during = []
 
         def watch(execute, sql, params, many, context):
-            if sql == days.PARTS_SQL:
+            if sql == PARTS_SQL:
                 during.append(jit())
             return execute(sql, params, many, context)
 

@@ -22,7 +22,7 @@ def load(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("osm", "0025_regions"),
+        ("osm", "0026_regions"),
     ]
 
     operations = [
