@@ -62,7 +62,7 @@ async function forget(url: string, cache: Cache) {
 }
 
 /** The lists and sums a day counts in. */
-const COUNTED = /\/(days|season|areas(\/totals|\/\d+\/ridden)?)$/;
+const COUNTED = /\/(days|season|trips(\/\d+)?|areas(\/totals|\/\d+\/ridden)?)$/;
 
 /** When a day was last changed, in any tab. An answer about days that was asked for before may not know of it. */
 const CHANGED = "slopelog-changed";
@@ -74,14 +74,14 @@ function isOutdated(url: string, sent: number) {
   return (COUNTED.test(path) || /\/days\/\d/.test(path)) && sent <= changed && changed <= Date.now();
 }
 
-/** After every write to a day (api/client.ts): it goes, and with it every list and sum that still has it as it was. Never throws. */
-export async function dropDay(id: string): Promise<void> {
+/** After every write to a day or a trip's name (api/client.ts): the days go, and with it every list and sum that still has it as it was. Never throws. */
+export async function dropDay(...ids: string[]): Promise<void> {
   try {
     const user = holder();
     if (!user) return;
     localStorage.setItem(CHANGED, String(Date.now()));
     await change(user, async (cache) => {
-      await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
+      for (const id of ids) await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
       for (const { url } of await cache.keys()) if (COUNTED.test(pathOf(url))) await cache.delete(url);
     });
   } catch {

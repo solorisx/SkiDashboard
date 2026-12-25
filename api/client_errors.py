@@ -50,6 +50,8 @@ class ClientErrorIn(Schema):
         "/passes/new",
         "/passes/:id",
         "/passes/:id/edit",
+        "/trips",
+        "/trips/:id",
         "/import",
         "/more",
         "/feedback",

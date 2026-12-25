@@ -16,7 +16,7 @@ test("leads to the screens of this app, the trips and signing out", () => {
   );
   expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     [t("more.import"), "/import"],
-    [`${t("more.trips")} ${t("more.oldLook")}`, "/trips/"],
+    [t("more.trips"), "/trips"],
     [t("more.settings"), "/settings"],
     [t("feedback.title"), "/feedback"],
     [t("more.signOut"), "/accounts/logout/"],
