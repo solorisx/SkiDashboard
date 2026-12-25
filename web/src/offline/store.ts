@@ -25,7 +25,7 @@ const OF_A_SEASON = /[?&]season=/;
  * The shape of the answers (api/schema/v1.json): a build may read what another one stored in the same shape. A test
  * fails when the schema changes, and says what to put here.
  */
-export const SHAPE = "af470786a579";
+export const SHAPE = "5b4570c6038b";
 
 /** The same for everyone: these answers name no user. */
 const SHARED = /\/(map-config|areas\/\d+\/map)$/;
