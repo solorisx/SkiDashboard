@@ -107,7 +107,6 @@ class BusyUserTests(BulkLaneTestCase):
         self.assertEqual(self.statuses(), ["done"] * 3)
         self.assertEqual(self.countdowns, [15, 15, 15])
 
-
     def test_a_busy_turn_does_not_forget_that_a_file_did_not_finish(self):
         a = self.add()
 
