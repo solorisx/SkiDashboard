@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,6 +13,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from core import error_reports
 from core.models import UserProfile
 
 PROBE = "signin_probe_text"
@@ -82,6 +84,46 @@ class StravaSignInTests(TestCase):
         self.assertContains(response, "Sign-in failed", status_code=401)
         self.assertNotContains(response, PROBE, status_code=401)
         self.assert_logged(output, "unknown", "OAuth2Error")
+
+    def test_only_a_refused_app_is_an_error(self):
+        def answer(resource, field, code, message=PROBE):
+            return {"message": message, "errors": [{"resource": resource, "field": field, "code": code}]}
+
+        pages = set()
+        for status, payload, level in (
+            (400, answer("Application", "client_id", "invalid"), "ERROR"),
+            (401, answer("Application", "client_secret", "invalid"), "ERROR"),
+            (400, answer("AuthorizationCode", "code", "expired"), "WARNING"),
+            (429, answer("Application", "rate limit", "exceeded", f"Rate Limit Exceeded {PROBE}"), "WARNING"),
+            (429, answer("Application", "rate limit", "Exceeded"), "WARNING"),
+            (503, {"message": f"Application Error {PROBE}"}, "WARNING"),
+        ):
+            with self.subTest(status=status, payload=payload):
+                state = self.start()["state"]
+                with mock.patch("requests.Session.request", return_value=_response(status, payload)):
+                    response, output = self.callback(code="x", state=state)
+                self.assertContains(response, "Sign-in failed", status_code=401)
+                self.assert_logged(output, "unknown", "OAuth2Error", level=level)
+                page = response.content.decode()
+                pages.add(re.sub(r'(csrfmiddlewaretoken" value="|csrfToken["\': ]+)\w+', r"\1", page))
+        self.assertEqual(len(pages), 1)
+
+    @override_settings(ERROR_REPORT_EMAIL="owner@example.com")
+    def test_the_report_of_a_refused_app_holds_nothing_of_the_answer(self):
+        payload = {"message": PROBE, "errors": [{"resource": "Application", "field": PROBE, "code": "invalid"}]}
+        error_reports.reset()
+        self.addCleanup(error_reports.reset)
+        queued = []
+        state = self.start()["state"]
+        with (
+            mock.patch("requests.Session.request", return_value=_response(401, payload)),
+            mock.patch.object(logging.StreamHandler, "emit"),
+            mock.patch.object(error_reports, "_publish", queued.append),
+        ):
+            self.client.get(reverse("strava_callback"), {"code": "x", "state": state})
+        (report,) = queued
+        self.assertEqual(report["logger"], "core.strava_adapter")
+        self.assertNotIn(PROBE, json.dumps(report))
 
     def test_refused_profile_request(self):
         token = _response(200, {"access_token": "new-access", "refresh_token": "r", "expires_in": 3600})

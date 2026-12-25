@@ -547,9 +547,20 @@ def buymeacoffee_webhook(request):
 
     payment = bmc.parse_donation(event.data)
     reason = bmc.eligibility_reason(payment)
+    # Somebody paid and gets nothing: an ERROR, so it is mailed, with a report_key for one mail per payment
+    report = {"report_key": f"{reason}:{payment_id}"}
     if reason == "unsupported_currency":
         currency = payment.currency if isinstance(payment.currency, str) and len(payment.currency) <= 8 else None
-        logger.warning("BMC payment not eligible: reason=%s currency=%r payment_id=%s", reason, currency, payment_id)
+        logger.error(
+            "BMC payment not eligible: reason=%s currency=%r payment_id=%s", reason, currency, payment_id, extra=report
+        )
+        return HttpResponse("OK")
+    if reason == "missing_email" and (
+        # Another currency can't be compared with the threshold
+        bmc.normalized_currency(payment.currency) != bmc.SUPPORTED_CURRENCY
+        or payment.amount >= PremiumConfig.get_config().monthly_threshold_usd
+    ):
+        logger.error("BMC payment not eligible: reason=%s payment_id=%s", reason, payment_id, extra=report)
         return HttpResponse("OK")
     if reason:
         logger.warning("BMC payment not eligible: reason=%s payment_id=%s", reason, payment_id)
@@ -566,11 +577,18 @@ def buymeacoffee_webhook(request):
 
     user_ids = _bmc_find_users(payment.supporter_email)
     if not user_ids:
-        logger.error("BMC payment not granted: reason=unmatched payment_id=%s", payment_id)
+        logger.error(
+            "BMC payment not granted: reason=unmatched payment_id=%s",
+            payment_id,
+            extra={"report_key": f"unmatched:{payment_id}"},
+        )
         return HttpResponse("OK")
     if len(user_ids) > 1:
         logger.error(
-            "BMC payment not granted: reason=ambiguous_email payment_id=%s count=%d", payment_id, len(user_ids)
+            "BMC payment not granted: reason=ambiguous_email payment_id=%s count=%d",
+            payment_id,
+            len(user_ids),
+            extra={"report_key": f"ambiguous_email:{payment_id}"},
         )
         return HttpResponse("OK")
 
