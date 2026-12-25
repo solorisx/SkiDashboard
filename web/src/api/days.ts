@@ -13,7 +13,7 @@ const PAGE_SIZE = 50;
 export const POLL_MS = 5000;
 
 /** The user's days, newest first; with a filter, only those of one lift or piste. */
-const listQuery = (queryKey: readonly unknown[], filter: { lift_id?: number; piste_id?: number } = {}) =>
+const listQuery = (queryKey: readonly unknown[], filter: { season?: string; lift_id?: number; piste_id?: number } = {}) =>
   infiniteQueryOptions({
     queryKey,
     queryFn: async ({ pageParam, signal }) => {
@@ -28,8 +28,12 @@ const listQuery = (queryKey: readonly unknown[], filter: { lift_id?: number; pis
 
 export const daysQuery = listQuery(["days"]);
 
-export const lineDaysQuery = (kind: "lift" | "piste", id: number) =>
-  listQuery(["days", kind, id], kind === "lift" ? { lift_id: id } : { piste_id: id });
+/** The days of one line; with a `season`, only those of that season. */
+export const lineDaysQuery = (kind: "lift" | "piste", id: number, season = "") =>
+  listQuery(season ? ["days", kind, id, season] : ["days", kind, id], {
+    ...(kind === "lift" ? { lift_id: id } : { piste_id: id }),
+    ...(season && { season }),
+  });
 
 // Under "days": whatever reads the days again reads the season again too
 export const seasonQuery = queryOptions({
@@ -40,6 +44,30 @@ export const seasonQuery = queryOptions({
     return data;
   },
   // A new day changes the comparison
+  refetchOnWindowFocus: "always",
+});
+
+/** One season on its own page, or with "all" all of them. Under "days" as well. */
+export const recapQuery = (season: string) =>
+  queryOptions({
+    queryKey: ["days", "recap", season],
+    queryFn: async ({ signal }) => {
+      const query = season === "all" ? {} : { season };
+      const { data } = await api.GET("/api/v1/recap", { params: { query }, signal });
+      if (!data) throw new Error("Empty response");
+      return data;
+    },
+    refetchOnWindowFocus: "always",
+  });
+
+/** The seasons with a ski day, newest first. */
+export const seasonsQuery = queryOptions({
+  queryKey: ["days", "seasons"],
+  queryFn: async ({ signal }) => {
+    const { data } = await api.GET("/api/v1/seasons", { signal });
+    if (!data) throw new Error("Empty response");
+    return data;
+  },
   refetchOnWindowFocus: "always",
 });
 

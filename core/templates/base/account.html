@@ -29,16 +29,18 @@
 
     <link rel="stylesheet" href="{% static 'css/design-tokens.css' %}">
     <link rel="stylesheet" href="{% static 'css/account.css' %}">
+    {% block head %}{% endblock %}
     {{ form.media }}
 </head>
 <body>
-<div class="page">
+<div class="page{% block page_class %}{% endblock %}">
     <header>
         <a class="brand" href="/">
             <img class="mark-light" src="{% static 'brand/mark.svg' %}" alt="" width="48" height="48">
             <img class="mark-dark" src="{% static 'brand/mark-dark.svg' %}" alt="" width="48" height="48">
             Slopelog
         </a>
+        {% block top %}{% endblock %}
     </header>
 
     <main>
@@ -48,6 +50,7 @@
             </div>
         {% endif %}
 
+        {% block main %}
         <section class="card">
             <h1>{% block heading %}{% endblock %}</h1>
             {% block card %}
@@ -93,12 +96,15 @@
             {% endblock %}
         </section>
         {% block below %}{% endblock %}
+        {% endblock %}
     </main>
 
+    {% block footer %}
     <footer>
         <a href="{% url 'privacy_policy' %}">{% trans "Privacy" %}</a>
         <a href="{% url 'terms_of_service' %}">{% trans "Terms" %}</a>
     </footer>
+    {% endblock %}
 </div>
 </body>
 </html>

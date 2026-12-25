@@ -1,7 +1,7 @@
 import type { AreaMap, Ridden } from "../api/areas";
 
 type Lift = [id: number, name: string | null, type: string];
-type Way = [id: number, piste: number, name: string | null, difficulty: string | null, change?: { ref?: string; counted?: boolean; osm_way?: number | null }];
+type Way = [id: number, piste: number, name: string | null, difficulty: string | null, change?: { ref?: string; counted?: boolean; osm_way?: number | null; piste_difficulty?: string | null }];
 
 const line = (lon: number, lat: number, length = 0.01) => ({
   type: "LineString" as const,
@@ -36,6 +36,7 @@ export const areaMap = (lifts: Lift[], ways: Way[], [lon, lat] = [8, 47]): AreaM
         name,
         ref: change.ref ?? null,
         difficulty,
+        piste_difficulty: change.piste_difficulty === undefined ? difficulty : change.piste_difficulty,
         counted: change.counted ?? true,
         piste,
         osm_way: change.osm_way === undefined ? 1000 + id : change.osm_way,
@@ -48,8 +49,14 @@ export const areaMap = (lifts: Lift[], ways: Way[], [lon, lat] = [8, 47]): AreaM
 type Piste = string | { share: number; started: string; first?: string };
 
 /** Lift ids with the day each was first ridden, and piste ids. */
-export const ridden = (lifts: Record<number, string> = {}, pistes: Record<number, Piste> = {}, excluded: string[] = []): Ridden => {
+export const ridden = (
+  lifts: Record<number, string> = {},
+  pistes: Record<number, Piste> = {},
+  excluded: string[] = [],
+  piste_share: number | null = null,
+): Ridden => {
   return {
+    piste_share,
     lifts: Object.entries(lifts).map(([id, first_ridden]) => ({ id: Number(id), first_ridden, rides: 1 })),
     pistes: Object.entries(pistes).map(([id, piste]) =>
       typeof piste === "string"

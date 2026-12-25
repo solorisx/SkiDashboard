@@ -8,6 +8,7 @@ export type Totals = components["schemas"]["TotalsOut"];
 export type AreaMap = components["schemas"]["AreaMapOut"];
 export type Ridden = components["schemas"]["RiddenOut"];
 export type Next = components["schemas"]["NextOut"];
+export type MostRidden = components["schemas"]["MostRiddenOut"];
 
 /** The areas of one season, or of all time when `season` is empty. */
 async function fetchAreas(season: string, signal: AbortSignal) {
@@ -68,6 +69,33 @@ export const seasonTotalsQuery = (season: string) =>
   queryOptions({
     queryKey: ["areas", "totals", "season", season],
     queryFn: ({ signal }) => fetchTotals(season, signal),
+    refetchOnWindowFocus: "always",
+  });
+
+async function fetchMostRidden(season: string, signal: AbortSignal) {
+  const { data } = await api.GET("/api/v1/areas/most-ridden", { params: { query: season ? { season } : {} }, signal });
+  if (!data) throw new Error("Empty response");
+  return data;
+}
+
+/** As `allAreasQuery`: `null` when the plan has no all time. */
+export const allMostRiddenQuery = queryOptions({
+  queryKey: ["areas", "most-ridden", "all"],
+  queryFn: async ({ signal }) => {
+    try {
+      return await fetchMostRidden("", signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "plan_limit") return null;
+      throw error;
+    }
+  },
+  refetchOnWindowFocus: "always",
+});
+
+export const seasonMostRiddenQuery = (season: string) =>
+  queryOptions({
+    queryKey: ["areas", "most-ridden", "season", season],
+    queryFn: ({ signal }) => fetchMostRidden(season, signal),
     refetchOnWindowFocus: "always",
   });
 

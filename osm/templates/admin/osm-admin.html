@@ -115,8 +115,8 @@
             <td style="padding: 5px;">{{ db_stats.stations|default:0 }}</td>
         </tr>
         <tr>
-            <td style="padding: 5px; font-weight: bold;">Nodes:</td>
-            <td style="padding: 5px;">{{ db_stats.nodes|default:0 }}</td>
+            <td style="padding: 5px; font-weight: bold;">Nodes (estimate):</td>
+            <td style="padding: 5px;">{{ db_stats.nodes|default_if_none:"not yet known" }}</td>
         </tr>
     </table>
 </div>

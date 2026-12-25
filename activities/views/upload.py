@@ -44,10 +44,13 @@ def activity_upload(request):
 def _store(request, file):
     """Store a validated file, leave a message with the outcome and redirect."""
     url = reverse("activity_upload")
+    # Never refunded: unpacking and hashing cost time whatever the answer is
+    request_limit = hit("file_import_request", request.user)
+    if not request_limit.allowed:
+        return _too_many(request, url, request_limit)
     limit = hit("file_upload", request.user)
     if not limit.allowed:
-        messages.warning(request, f"You've uploaded several files recently. Please try again in {wait_text(limit)}.")
-        return redirect(url)
+        return _too_many(request, url, limit)
 
     try:
         result = store_upload(request.user, file.name, file.read())
@@ -58,6 +61,10 @@ def _store(request, file):
         messages.error(request, MSG_UPLOAD_ERROR)
         return redirect(url)
 
+    # Only a queued file counts towards the limit
+    if result.status != QUEUED:
+        refund(limit)
+
     if result.status == QUEUED:
         messages.success(request, result.message)
     elif result.status == DUPLICATE:
@@ -66,6 +73,11 @@ def _store(request, file):
             url = f"{url}?dup={result.upload.pk}"
     else:
         messages.error(request, result.message)
+    return redirect(url)
+
+
+def _too_many(request, url, limit):
+    messages.warning(request, f"You've uploaded several files recently. Please try again in {wait_text(limit)}.")
     return redirect(url)
 
 

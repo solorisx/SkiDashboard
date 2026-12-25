@@ -21,14 +21,15 @@ from django.utils import timezone
 from activities.activity_parser import process_track
 from activities.models import Activity, ActivitySource, IgnoredSource, UploadedFile
 from activities.sources import (
+    ImportsRunning,
     delete_failed_uploads,
     ensure_source,
     find_overlapping_activity,
     find_strava_import,
     is_ignored,
-    lock_user_imports,
     try_lock_user_imports,
 )
+from core.cache_lock import add_if_free
 
 from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, gunzip_capped, parse_activity_file
 from .track import Track
@@ -45,6 +46,8 @@ REQUEUE_BATCH = 5
 REQUEUE_KEY = "zz-uploads:again"  # {upload id: (times queued again, when last)}
 REQUEUE_LOCK_KEY = "zz-uploads:again-lock"
 REQUEUE_LOCK_SECONDS = 300
+WAITING_KEY = "zz-uploads:waiting:%s"  # set while the import of this upload waits for its turn
+WAITING_SECONDS = 7200  # renewed by every try; the next one may sit in the queue for long
 QUIET_AFTER = timedelta(hours=24)  # a day this old is imported without any mail
 COMPRESS_LEVEL = 4  # fast, and on recordings close in size to higher levels
 MAX_GZIP_BYTES = 5 * 1024 * 1024  # a gzipped file, as sent
@@ -322,10 +325,22 @@ def _kick_bulk_import() -> None:
 def _fail_stale_uploads(user: User) -> None:
     """Give up on the user's old pending rows. Rows an import is working on are locked and skipped.
 
-    Bulk rows wait for their turn and are never stale.
+    Bulk rows and rows whose import waits for its turn are never stale.
     """
     cutoff = timezone.now() - timedelta(minutes=PENDING_STALE_MINUTES)
-    _give_up(UploadedFile.objects.filter(user=user, bulk=False, created_on__lt=cutoff))
+    old = UploadedFile.objects.filter(user=user, bulk=False, status=UploadedFile.Status.PENDING, created_on__lt=cutoff)
+    _give_up(old.exclude(pk__in=waiting_ids(old.values_list("pk", flat=True))))
+
+
+def note_waiting(upload_id: int) -> None:
+    """Remember that the import of this upload is queued again, so that it isn't taken for lost."""
+    cache.set(WAITING_KEY % upload_id, True, WAITING_SECONDS)
+
+
+def waiting_ids(upload_ids) -> set[int]:
+    """Those of ``upload_ids`` whose import waits for its turn."""
+    keys = {WAITING_KEY % pk: pk for pk in upload_ids}
+    return {keys[key] for key in cache.get_many(keys)}
 
 
 def _give_up(rows) -> None:
@@ -344,7 +359,7 @@ def requeue_lost() -> None:
 
     Bulk files need nothing: their chain is restarted by ``bulk.kick``.
     """
-    if not cache.add(REQUEUE_LOCK_KEY, True, REQUEUE_LOCK_SECONDS):
+    if not add_if_free(REQUEUE_LOCK_KEY, True, REQUEUE_LOCK_SECONDS):
         return
     try:
         _requeue_lost()
@@ -374,8 +389,12 @@ def _requeue_lost() -> None:
         .order_by()
     )
 
+    # Not lost: left as they are, and nothing is counted
+    waiting = waiting_ids(pk for pk, _, _ in lost)
     queued = 0
     for pk, user_id, created_on in lost:
+        if pk in waiting:
+            continue
         tries, last = again.get(pk, (0, None))
         forbidden = user_id in deleted and deleted[user_id] > created_on
         if not forbidden and last is not None and now - last < REQUEUE_GAP:
@@ -426,6 +445,8 @@ def import_upload(upload_id: int) -> None:
     The file is parsed before the row is locked. The lock is then held to the end, and only a
     still pending row is written, so a second run of the same task changes nothing.
 
+    Raises ``ImportsRunning``, with the row left pending, while the user's import lock is taken.
+
     After a deadlock or lock timeout the row stays pending, and ``requeue_lost`` queues it again. For a bulk
     file the error is raised instead: ``bulk.step`` counts the try.
     """
@@ -433,6 +454,10 @@ def import_upload(upload_id: int) -> None:
     upload = pending.first()
     if upload is None:
         return
+    # Tried before the parsing, so that a waiting file isn't parsed at every try. The lock ends with the block
+    with transaction.atomic():
+        if not try_lock_user_imports(upload.user_id):
+            raise ImportsRunning
 
     track = error = None
     try:
@@ -481,6 +506,8 @@ def _write_import(pending, upload_id: int, track: Optional[Track], error: Option
         except SoftTimeLimitExceeded:
             logger.warning("Import of upload %s took too long", upload_id)
             _mark_failed(upload, MSG_TOO_SLOW)
+        except ImportsRunning:
+            raise  # not the file's fault: the transaction rolls back and it stays pending
         except Exception as exc:
             if _is_lock_error(exc):
                 raise
@@ -489,7 +516,8 @@ def _write_import(pending, upload_id: int, track: Optional[Track], error: Option
 
 
 def _import(upload: UploadedFile, track: Track) -> None:
-    lock_user_imports(upload.user_id)
+    if not try_lock_user_imports(upload.user_id):
+        raise ImportsRunning
 
     # Checked again: the id may have been imported or deleted since the file was stored
     activity = None

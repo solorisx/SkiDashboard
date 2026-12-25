@@ -14,10 +14,11 @@ from django.contrib.gis.geos import LineString
 from django.utils import timezone
 from .geodesy import line_length_m
 from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary, LiftFilterConfig
-from .osm_segments import mark_outdated_pistes
+from .osm_segments import lookup_nodes, mark_outdated_pistes, no_parallel_workers, way_points
 from . import history, topology
+from .same_areas import compute_outline_cutoff
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 
 # Get an instance of a logger
 logger = logging.getLogger(__name__)
@@ -64,6 +65,8 @@ class OSMHandler(osmium.SimpleHandler):
         # OSM ids of the lifts and pistes in the file, confirmed when all ways are written
         self.lift_ids = array("q")
         self.piste_ids = array("q")
+        # OSM ids of the outlines in the file, confirmed when all areas are written
+        self.outline_ids = array("q")
 
     def add(self, item):
         batch = getattr(self, self.kind)
@@ -127,6 +130,7 @@ class AreaHandler(OSMHandler):
             self.add(
                 {
                     "osm_id": a.orig_id(),
+                    "from_way": a.from_way(),
                     "geom": wkbfab.create_multipolygon(a),
                     "name": a.tags.get("name"),
                     "tags": dict(a.tags),
@@ -360,7 +364,7 @@ def _piste_defaults(tags):
     # The piste: tags are used exactly where the piste differs from the road or path it is drawn on
     name_keys = ("piste:name",) if tags.get("highway") in STREET_HIGHWAYS else ("piste:name", "name")
     name = _first_tag(tags, *name_keys)
-    ref = _first_tag(tags, "piste:ref", "ref")
+    ref = _first_tag(tags, *(("piste:ref",) if tags.get("highway") in STREET_HIGHWAYS else ("piste:ref", "ref")))
     if ref is None and name and re.fullmatch(r"\s*[0-9]+ ?[a-zA-Z]?\s*", name):
         ref = name  # the name stays too, for pages that show only that
     return {
@@ -511,13 +515,7 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict):
     without_line = list(Piste.objects.filter(id__in=[piste.pk for piste in pistes], geom__isnull=True))
     if not without_line:
         return
-    way_nodes = {}
-    for way_id, node_id, geom in (
-        WayNode.objects.filter(way__in=[piste.way_id for piste in without_line])
-        .order_by("sequence")
-        .values_list("way_id", "node_id", "node__geom")
-    ):
-        way_nodes.setdefault(way_id, []).append((node_id, geom.coords))
+    way_nodes = way_points([piste.way_id for piste in without_line])
     for piste in without_line:
         node_ids, points = zip(*way_nodes[piste.way_id])
         # As Piste.update_geometry() and Piste.save() do it: a closed way is an area and has no length
@@ -584,34 +582,34 @@ def process_ways(handler):
 
             # Fetch all nodes required in this chunk, without their geometry
             node_ids = {node_id for way in chunk for node_id in way["nodes"]}
-            nodes = Node.objects.filter(osm_id__in=node_ids).values_list("id", "osm_id", "tags")
+            nodes = lookup_nodes("osm_id", node_ids, "id", "osm_id", "tags")
             nodes_dict = {osm_id: (node_id, tags) for node_id, osm_id, tags in nodes}
 
             with transaction.atomic():
-                # Stored (node OSM id, sequence) list per way; a closed way repeats a node, so a list, not a dict
+                # Stored (node id, sequence) list per way; a closed way repeats a node, so a list, not a dict.
+                # No join with the nodes, for which Postgres reads their whole table
                 stored = {}
-                for way_id, node_osm_id, sequence in (
+                for way_id, node_id, sequence in (
                     WayNode.objects.filter(way__in=ways_dict.values())
                     .order_by("sequence")
-                    .values_list("way_id", "node__osm_id", "sequence")
+                    .values_list("way_id", "node_id", "sequence")
                 ):
-                    stored.setdefault(way_id, []).append((node_osm_id, sequence))
+                    stored.setdefault(way_id, []).append((node_id, sequence))
 
                 changed_way_ids = []
                 way_nodes_to_create = []
                 for way_data in chunk:
                     way = ways_dict[way_data["osm_id"]]
                     wanted = [
-                        (node_id, sequence)
-                        for sequence, node_id in enumerate(way_data["nodes"])
-                        if node_id in nodes_dict  # Ensure node exists
+                        (nodes_dict[ref][0], sequence)
+                        for sequence, ref in enumerate(way_data["nodes"])
+                        if ref in nodes_dict  # Ensure node exists
                     ]
                     if stored.get(way.id, []) == wanted:
                         continue
                     changed_way_ids.append(way.id)
                     way_nodes_to_create.extend(
-                        WayNode(way=way, node_id=nodes_dict[node_id][0], sequence=sequence)
-                        for node_id, sequence in wanted
+                        WayNode(way=way, node_id=node_id, sequence=sequence) for node_id, sequence in wanted
                     )
 
                 if changed_way_ids:
@@ -687,6 +685,12 @@ def confirm_lifts_and_pistes(handler):
             return False
 
         now = timezone.now()
+        # Before the dates are written, which still say what was away. ``created_on`` of a lift is "on the map since"
+        if limit is not None:
+            back = history.came_back(lift_ids, limit)
+            if back:
+                Aerialway.objects.filter(pk__in=back).update(created_on=now)
+                logger.info(f"{len(back)} lifts are back where others took their place")
         with connection.cursor() as cursor:
             for model, osm_ids in ((Aerialway, lift_ids), (Piste, piste_ids)):
                 table = connection.ops.quote_name(model._meta.db_table)
@@ -703,13 +707,41 @@ def confirm_lifts_and_pistes(handler):
     return True
 
 
+def confirm_outlines(handler):
+    """Date the outlines of the file, all at once and only after all its areas are processed.
+
+    Outlines that are not confirmed keep their date and so are gone (``osm.same_areas``). A file that holds much less
+    than the outlines on the map confirms nothing.
+    """
+    osm_ids = list(handler.outline_ids)
+    with transaction.atomic():
+        limit = compute_outline_cutoff()
+        # Those never dated are left out: the ones just stored would count for the file
+        living = SkiArea.objects.filter(geom__isnull=False, verified_on__isnull=False)
+        if limit is not None:
+            living = living.filter(verified_on__gte=limit)
+        held, stored = living.filter(osm_id__in=osm_ids).count(), living.count()
+        if held < stored * MIN_SHARE:
+            logger.error(f"No outlines confirmed: the file holds {held} of the {stored} outlines on the map")
+            return
+        SkiArea.objects.filter(osm_id__in=osm_ids).update(verified_on=timezone.now())
+    logger.info(f"Confirmed the {len(osm_ids)} outlines of the file")
+
+
 def process_areas(handler):
     logger.debug("Starting to process areas")
     verification_time = timezone.now()
     for area_data in handler.areas:
+        # Also an outline that can't be stored is in the file
+        handler.outline_ids.append(area_data["osm_id"])
         try:
             with transaction.atomic():
                 name = area_data["name"] or f"Unnamed area {area_data['osm_id']}"
+                # OSM numbers ways and relations separately, and a stored area without a way is from a relation
+                if area_data["from_way"] and SkiArea.objects.filter(osm_id=area_data["osm_id"], way=None).exists():
+                    logger.warning(f"Way {area_data['osm_id']} has the number of a relation's ski area, not stored")
+                    handler.outline_ids.pop()  # the stored area of this number is another one
+                    continue
                 way = Way.objects.filter(osm_id=area_data["osm_id"]).first()
                 if way is None:
                     logger.info(f"Way {area_data['osm_id']} for area {name} does not exist")
@@ -731,12 +763,11 @@ def process_areas(handler):
 
                 _, created = SkiArea.objects.update_or_create(
                     osm_id=way.osm_id,
-                    way=way,
                     defaults={
+                        "way": way,
                         "geom": area_data["geom"],
                         "name": area_data["name"] or f"Unnamed area {area_data['osm_id']}",
                         "tags": area_data.get("tags", {}),
-                        "verified_on": verification_time,
                     },
                 )
                 logger.debug(f"{'Created' if created else 'Updated'} ski area: {area_data['osm_id']}")
@@ -754,7 +785,6 @@ def process_areas(handler):
 
 def process_relations(handler):
     logger.debug("Starting to process relations")
-    verification_time = timezone.now()
     for relation_data in handler.relations:
         try:
             with transaction.atomic():
@@ -765,7 +795,6 @@ def process_relations(handler):
                         "url": relation_data["url"],
                         "wikipedia": relation_data["wikipedia"],
                         "tags": relation_data.get("tags", {}),
-                        "verified_on": verification_time,
                     },
                 )
                 if relation_data["name"] is None:
@@ -833,36 +862,28 @@ def delete_orphan_nodes_batch(batch_size=1000, dry_run=False):
         int: Total number of orphan nodes found (and deleted if not dry_run).
     """
 
-    total_deleted = 0
-
-    while True:
-        # Find orphan nodes in batches
-        orphan_node_ids = list(
-            Node.objects.filter(ways__isnull=True, station__isnull=True).values_list("id", flat=True)[:batch_size]
-        )
-
-        if not orphan_node_ids:
-            break
-
-        if dry_run:
-            total_deleted += len(orphan_node_ids)
-            logger.info(f"Found batch of {len(orphan_node_ids)} orphan nodes (dry run)")
-            # In dry run, we break after first batch to avoid infinite loop
-            break
-        else:
-            with transaction.atomic():
-                deleted_count, _ = Node.objects.filter(id__in=orphan_node_ids).delete()
-                total_deleted += deleted_count
-                logger.info(f"Deleted batch of {deleted_count} orphan nodes")
+    orphans = Node.objects.filter(
+        ~Exists(WayNode.objects.filter(node=OuterRef("pk"))), ~Exists(Station.objects.filter(node=OuterRef("pk")))
+    )
+    # All ids in one read: finding them means going through the whole table
+    with no_parallel_workers():
+        orphan_ids = list(orphans.values_list("id", flat=True))
 
     if dry_run:
-        # For dry run, count all orphan nodes
-        total_orphans = Node.objects.filter(ways__isnull=True, station__isnull=True).count()
-        logger.info(f"Total orphan nodes found: {total_orphans} (dry run - not deleting)")
-        return total_orphans
-    else:
-        logger.info(f"Total orphan nodes deleted: {total_deleted}")
-        return total_deleted
+        logger.info(f"Total orphan nodes found: {len(orphan_ids)} (dry run - not deleting)")
+        return len(orphan_ids)
+
+    total_deleted = 0
+    for chunk in chunks(orphan_ids, batch_size):
+        # The delete checks again, so a node that is in use by now stays. _raw_delete: delete() would first read the
+        # nodes and then delete whatever way nodes and stations point to them
+        batch = orphans.filter(id__in=chunk)
+        deleted_count = batch._raw_delete(batch.db)
+        total_deleted += deleted_count
+        logger.info(f"Deleted batch of {deleted_count} orphan nodes")
+
+    logger.info(f"Total orphan nodes deleted: {total_deleted}")
+    return total_deleted
 
 
 def _run_pass(handler_class, file_path, progress, refused=None, **apply_options):
@@ -878,6 +899,8 @@ def _run_pass(handler_class, file_path, progress, refused=None, **apply_options)
             refused()
         # Only now are all ways written; earlier, nodes of later ways would still look like orphans
         delete_orphan_nodes_batch()
+    elif kind == "areas":
+        confirm_outlines(handler)
     peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KiB on Linux
     logger.info(
         f"Processed {handler.processed_count} {kind} in {time.time() - started:.1f} seconds, peak RSS {peak_mib:.0f} MiB"

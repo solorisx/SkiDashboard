@@ -99,6 +99,16 @@ class BackfillTests(TestCase):
         self.assertEqual(backfill_strava_sources(Activity, ActivitySource), 0)
         self.assertFalse(activity.sources.filter(provider="strava").exists())
 
+    def test_backfill_adds_strava_source_beside_non_canonical_file_source(self):
+        activity = make_activity(self.user, 8)
+        file_source = ensure_source(activity, "file", "f")
+        self.assertEqual(backfill_strava_sources(Activity, ActivitySource), 1)
+        strava = activity.sources.get(provider="strava")
+        self.assertEqual((strava.external_id, strava.canonical), ("8", True))
+        file_source.refresh_from_db()
+        self.assertEqual((file_source.external_id, file_source.canonical), ("f", False))
+        self.assertEqual(activity.sources.count(), 2)
+
     def test_command(self):
         make_activity(self.user, 7)
         out = StringIO()

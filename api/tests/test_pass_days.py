@@ -9,7 +9,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from activities.models import Activity
-from cost.models import SeasonPass
+from cost.models import SeasonPass, TicketPrice
 from osm import history
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
@@ -53,13 +53,15 @@ class Page(PassDays):
         found = self.page(season_pass)
         [row] = self.passes()
         self.assertEqual({key: found[key] for key in row}, row)
-        named = [{"id": area.pk, "name": "Fictive Alps", "price": chf("60.00"), "own": False}]
+        named = [{"id": area.pk, "name": "Fictive Alps", "price": chf("60.00"), "price_high": None, "own": False}]
         common = {
             "season": "2025-2026",
             "areas": named,
             "ticket": chf("60.00"),
             "other_ticket": None,
             "source": "listed",
+            "ticket_high": None,
+            "other_ticket_high": None,
         }
         self.assertEqual(
             found["days"],
@@ -304,11 +306,10 @@ class Agreement(PassDays):
         ]
         return passes, activities
 
-    def limit(self, season_pass, area_id):
+    def limit(self, season_pass, area_id, day):
         if season_pass.skiarea_network is None:
             return None
-        member = season_pass.skiarea_network.members.get(member_id=area_id)
-        return member.max_days or None
+        return season_pass.member_on(area_id, day).max_days or None
 
     def test_random_worlds(self):
         chance = random.Random(363)
@@ -371,7 +372,7 @@ class Agreement(PassDays):
                         for d in pages[season_pass.pk]["days"]
                         if d["date"] < day["date"] and area["id"] in [a["id"] for a in d["areas"]]
                     ]
-                    limit = self.limit(season_pass, area["id"])
+                    limit = self.limit(season_pass, area["id"], on)
                     self.assertIsNotNone(limit, (day["date"], area["name"]))
                     self.assertGreaterEqual(len(before), limit)
 
@@ -409,3 +410,72 @@ class Queries(PassDays):
         without = self.count(url)
         self.season_pass(area)
         self.assertGreater(self.count(url), without)
+
+
+class Ranges(PassDays):
+    def ranged(self, area, low, high, currency="CHF"):
+        TicketPrice.objects.create(
+            skiarea=area,
+            price=low,
+            price_currency=currency,
+            price_high=high,
+            valid_from=date(2020, 1, 1),
+            valid_until=date(2030, 1, 1),
+        )
+
+    def test_the_lowest_price_counts_and_the_highest_is_told(self):
+        area = make_covered_area("Fictive Alps")
+        season_pass = self.season_pass(area, "100.00")
+        self.ranged(area, 65, 89)
+        for day in (10, 11):
+            self.activity(area, day)
+        found = self.page(season_pass)
+        verdict = found["verdict"]
+        self.assertEqual(
+            (verdict["tickets"], verdict["saving"], verdict["from_lowest"], verdict["at_latest"]),
+            (chf("130.00"), chf("30.00"), True, True),
+        )
+        row = found["days"][0]
+        self.assertEqual((row["ticket"], row["ticket_high"]), (chf("65.00"), chf("89.00")))
+        self.assertEqual((row["areas"][0]["price"], row["areas"][0]["price_high"]), (chf("65.00"), chf("89.00")))
+        [listed] = self.passes()
+        self.assertEqual(listed["verdict"], verdict)
+
+    def test_an_own_price_is_exact_until_it_is_removed(self):
+        area = make_covered_area("Fictive Alps")
+        season_pass = self.season_pass(area, "100.00")
+        self.ranged(area, 65, 89)
+        self.activity(area, 10)
+
+        def figures():
+            found = self.page(season_pass)
+            return found["verdict"]["from_lowest"], found["days"][0]["ticket_high"]
+
+        url = f"/api/v1/ticket-prices/{area.pk}/2025-2026"
+        price = {"amount": "70", "currency": "CHF"}
+        self.assertEqual(self.client.put(url, price, content_type="application/json").status_code, 204)
+        self.assertEqual(figures(), (False, None))
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertEqual(figures(), (True, chf("89.00")))
+
+    def test_a_range_in_another_currency_is_shown_and_not_counted(self):
+        area = make_covered_area("Fictive Alps")
+        season_pass = self.season_pass(area, "100.00")
+        self.ranged(area, 60, 80, currency="EUR")
+        self.activity(area, 10)
+        found = self.page(season_pass)
+        self.assertEqual((found["verdict"]["from_lowest"], found["verdict"]["unpriced_days"]), (False, 1))
+        [row] = found["days"]
+        self.assertEqual(
+            (row["ticket"], row["ticket_high"], row["other_ticket"], row["other_ticket_high"]),
+            (None, None, {"amount": "60.00", "currency": "EUR"}, {"amount": "80.00", "currency": "EUR"}),
+        )
+
+    def test_days_without_a_pass(self):
+        area = make_covered_area("Fictive Alps")
+        self.ranged(area, 65, 89)
+        self.activity(area, 10)
+        found = self.without()
+        [row] = found["days"]
+        self.assertEqual((row["ticket"], row["ticket_high"]), (chf("65.00"), chf("89.00")))
+        self.assertEqual(found["totals"], [chf("65.00")])

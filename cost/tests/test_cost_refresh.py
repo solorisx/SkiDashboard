@@ -4,7 +4,6 @@ from datetime import date, datetime, timedelta
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-import requests
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
 from django.core.cache import cache
@@ -18,9 +17,8 @@ from activities.models import Activity
 from activities.tests.test_process_track import make_track, square
 from core.models import UserProfile
 from cost.models import SeasonPass, TicketPrice
-from cost.tasks import fill_area_country, recompute_activity_costs
+from cost.tasks import recompute_activity_costs
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
-from osm.osm_interface import OVERPASS_CLIENT_TIMEOUT, get_country_code
 
 ZURICH = ZoneInfo("Europe/Zurich")
 FALLBACK = Money(60, "EUR")
@@ -39,9 +37,6 @@ class CostRefreshTestCase(TestCase):
         delay = mock.patch.object(recompute_activity_costs, "delay", side_effect=recompute_activity_costs)
         self.delay = delay.start()
         self.addCleanup(delay.stop)
-        lookup = mock.patch.object(fill_area_country, "delay")  # no broker here
-        lookup.start()
-        self.addCleanup(lookup.stop)
 
     def activity(self, day, area=None, cost=FALLBACK, value=FALLBACK, user=None):
         when = datetime(day.year, day.month, day.day, 10, 0, tzinfo=ZURICH)
@@ -224,8 +219,8 @@ CHF75 = Money(75, "CHF")
 EUR60 = Money(60, "EUR")
 
 
-class CountryLookupTestCase(TransactionTestCase):
-    """Real commits: an area without a country, and the tasks run in place of being queued."""
+class CountryFollowUpTests(TransactionTestCase):
+    """A day in an area without a country: nothing is asked; an import sets the country (``osm.places``)."""
 
     def setUp(self):
         cache.clear()
@@ -240,20 +235,12 @@ class CountryLookupTestCase(TransactionTestCase):
         self.recompute = self.patch(
             mock.patch.object(recompute_activity_costs, "delay", side_effect=recompute_activity_costs)
         )
-        self.fill = self.patch(mock.patch.object(fill_area_country, "delay", side_effect=fill_area_country))
-        self.in_transaction = []
-        self.lookup = self.patch(mock.patch("osm.models.get_country_code", side_effect=self.answer))
-        self.country = "at"
         self.user = self.make_user("skier")
         self.area = SkiArea.objects.create(osm_id=1, name="Area", geom=square(46.0, 8.0))
 
     def patch(self, patcher):
         self.addCleanup(patcher.stop)
         return patcher.start()
-
-    def answer(self, osm_id, osm_type):
-        self.in_transaction.append(connection.in_atomic_block)
-        return self.country
 
     def make_user(self, name):
         user = User.objects.create_user(name, f"{name}@example.com", "pw")
@@ -289,139 +276,15 @@ class CountryLookupTestCase(TransactionTestCase):
         activity.refresh_from_db()
         return activity.cost, activity.value
 
-    def stored_country(self):
-        return SkiArea.objects.values_list("country", flat=True).get(pk=self.area.pk)
+    def set_country(self, code):
+        SkiArea.objects.filter(pk=self.area.pk).update(country=code)
 
-
-class CountryLookupTests(CountryLookupTestCase):
-    def test_an_analysis_asks_nothing_before_its_commit(self):
-        self.fill.side_effect = None  # queued only
-
-        with transaction.atomic():
-            activity = process_track(self.user, make_track())
-            self.fill.assert_not_called()
-
-        self.assertEqual(activity.ski_area, self.area)
-        self.lookup.assert_not_called()
-        self.fill.assert_called_once_with(self.area.pk)
-        self.assertEqual(self.amounts(activity), (CHF75, CHF75))
-
-    def test_the_price_follows_after_the_commit(self):
+    def test_an_analysis_without_a_country_uses_the_default_price(self):
         activity = process_track(self.user, make_track())
 
-        self.assertEqual(self.in_transaction, [False])
-        self.assertEqual(self.stored_country(), "at")
-        self.assertEqual(self.amounts(activity), (EUR60, EUR60))
-
-    def test_every_skier_of_the_area_follows_and_covered_days_stay_free(self):
-        other = self.make_user("other")
-        theirs = self.day(user=other, cost=CHF75)
-        covered_user = self.make_user("holder")
-        with mock.patch("cost.signals.recompute_activity_costs.delay"):
-            SeasonPass.objects.create(
-                user=covered_user,
-                skiarea=self.area,
-                valid_from=date(2026, 1, 1),
-                valid_until=date(2026, 3, 31),
-                price=Money(300, "CHF"),
-            )
-        covered = self.day(user=covered_user, cost=Money(0, "CHF"))
-        activity = self.day()
-        modified_on = SkiArea.objects.get(pk=self.area.pk).modified_on
-
-        self.price(activity)
-
-        self.assertEqual(self.amounts(activity), (EUR60, EUR60))
-        self.assertEqual(self.amounts(theirs), (EUR60, EUR60))
-        self.assertEqual(self.amounts(covered), (Money(0, "EUR"), EUR60))
-        self.assertGreater(SkiArea.objects.get(pk=self.area.pk).modified_on, modified_on)
-
-    def test_no_answer_keeps_the_price_and_asks_once_a_day(self):
-        self.country = None
-        first, second = self.day(day=20), self.day(day=21)
-
-        with self.assertNoLogs("core", level="WARNING"):
-            self.price(first)
-            self.price(second)
-
-        self.assertEqual(self.lookup.call_count, 1)
-        self.assertIsNone(self.stored_country())
-        self.assertEqual(self.amounts(first), (CHF75, CHF75))
-        self.recompute.assert_not_called()
-
-        cache.clear()  # a day later
-        self.country = "at"
-        self.price(second)
-
-        self.assertEqual(self.lookup.call_count, 2)
-        self.assertEqual(self.amounts(first), (EUR60, EUR60))
-
-    def test_an_answer_that_is_no_country_code_counts_as_none(self):
-        activity = self.day()
-
-        for answer in ("Switzerland", "C", "4x", ""):
-            with self.subTest(answer=answer):
-                self.country = answer
-                with self.assertLogs("core", level="INFO"):
-                    fill_area_country(self.area.pk)  # raises nothing
-                self.assertIsNone(self.stored_country())
-
-        cache.clear()
-        self.lookup.reset_mock()
-        self.country = "Switzerland"
-        self.price(activity)
-        self.price(activity)
-
-        self.assertEqual(self.lookup.call_count, 1)
+        self.assertEqual(activity.ski_area, self.area)
         self.assertEqual(self.amounts(activity), (CHF75, CHF75))
         self.recompute.assert_not_called()
-        self.assertTrue(cache.get(f"zz-area-country:{self.area.pk}"))  # asked again once this expires
-
-    def test_a_service_timing_out_is_asked_once(self):
-        self.lookup.side_effect = get_country_code
-        activity = self.day()
-
-        with mock.patch("osm.osm_interface.requests.post", side_effect=requests.Timeout) as post:
-            with self.assertLogs("core", level="WARNING") as logs:
-                self.price(activity)
-
-        self.assertEqual(len(logs.records), 1)
-        self.assertEqual(post.call_count, 1)
-        self.assertEqual(post.call_args.kwargs["timeout"], OVERPASS_CLIENT_TIMEOUT)
-        self.recompute.assert_not_called()
-        self.assertEqual(self.amounts(activity), (CHF75, CHF75))
-        self.assertLessEqual(fill_area_country.time_limit, 420)
-
-    def test_a_fan_out_that_stops_halfway_is_retried_for_everyone(self):
-        skiers = [self.user] + [self.make_user(f"skier{i}") for i in range(3)]
-        days = [self.day(user=skier, cost=CHF75) for skier in skiers]
-        queued = []
-
-        def queue(user_id):
-            queued.append(user_id)
-            if len(queued) == 2:
-                raise OSError("broker away")
-            recompute_activity_costs(user_id)
-
-        self.recompute.side_effect = queue
-
-        fill_area_country.apply(args=[self.area.pk])
-
-        self.assertEqual(self.lookup.call_count, 1)
-        self.assertEqual(len(queued), 2 + 4)
-        self.assertEqual({self.amounts(day) for day in days}, {(EUR60, EUR60)})
-
-    def test_the_retries_end(self):
-        self.day(cost=CHF75)
-        self.recompute.side_effect = OSError("broker away")
-
-        result = fill_area_country.apply(args=[self.area.pk])
-
-        self.assertTrue(result.failed())
-        self.assertEqual(self.recompute.call_count, 1 + fill_area_country.max_retries)
-        self.assertEqual(self.lookup.call_count, 1)
-        # The main process leaves a task it has not finished with the broker
-        self.assertTrue(fill_area_country.acks_late)
 
     def test_a_country_arriving_before_the_commit_is_used(self):
         activity = self.day()
@@ -429,99 +292,52 @@ class CountryLookupTests(CountryLookupTestCase):
 
         with transaction.atomic():
             ActivityParser().assign_cost(activity)
-            # What the task does in another process meanwhile, before this day could be seen
-            SkiArea.objects.filter(pk=self.area.pk).update(country="at")
+            # What an import does in another process meanwhile, before this day could be seen
+            self.set_country("AT")
 
-        self.fill.assert_not_called()
         self.recompute.assert_called_once_with(self.user.pk)
         self.assertEqual(self.amounts(activity), (EUR60, EUR60))
 
-    def test_a_ticket_price_or_a_known_country_needs_no_lookup(self):
+    def test_the_letter_case_of_a_stored_country_changes_no_cost(self):
+        for osm_id, (code, price) in enumerate((("ch", CHF75), ("at", EUR60)), start=2):
+            for stored in (code, code.upper()):
+                with self.subTest(stored=stored):
+                    area = SkiArea.objects.create(osm_id=osm_id * 10 + stored.isupper(), name=stored)
+                    # update() stores the letters as they are; create() would turn them into capitals
+                    SkiArea.objects.filter(pk=area.pk).update(country=stored)
+                    area.refresh_from_db()
+                    activity = self.day(area=area)
+                    self.price(activity)
+                    self.assertEqual(self.amounts(activity), (price, price))
+
+    def test_a_ticket_price_or_a_known_country_needs_no_follow_up(self):
         TicketPrice.objects.create(
             skiarea=self.area, price=Money(81, "CHF"), valid_from=date(2026, 1, 1), valid_until=date(2026, 3, 31)
         )
         known = SkiArea.objects.create(osm_id=2, name="Known", country="AT")
         unlisted = SkiArea.objects.create(osm_id=3, name="Unlisted", country="JP")
 
-        for area in (self.area, known, unlisted):
-            self.price(self.day(area=area))
+        with mock.patch("cost.costing.queue_country_follow_up") as follow_up:
+            for area in (self.area, known, unlisted):
+                self.price(self.day(area=area))
 
-        self.fill.assert_not_called()
+        follow_up.assert_not_called()
+
+    def test_a_recompute_of_areas_without_a_country_ends(self):
+        for day in (20, 21):
+            self.day(day=day)
+
+        recompute_activity_costs(self.user.pk)
+
         self.recompute.assert_not_called()
-        self.lookup.assert_not_called()
-
-    def test_a_recompute_asks_once_per_area_and_ends(self):
-        other_area = SkiArea.objects.create(osm_id=2, name="Other")
-        for area in (self.area, other_area):
-            for day in (20, 21, 22):
-                self.day(area=area, day=day)
-
-        for country in (None, "at"):
-            with self.subTest(country=country):
-                cache.clear()
-                SkiArea.objects.update(country=None)
-                Activity.objects.update(cost=None, value=None)
-                self.country = country
-                self.lookup.reset_mock()
-                self.recompute.reset_mock()
-
-                with self.assertLogs("core", level="INFO"):
-                    recompute_activity_costs(self.user.pk)
-
-                self.assertEqual(self.lookup.call_count, 2)
-                # Here the tasks run in place: one per area, and one for the second area's older price
-                self.assertEqual(self.recompute.call_count, 3 if country else 0)
-                # Also with the recompute that read "no country" writing its amounts
-                self.assertEqual({a.cost for a in Activity.objects.all()}, {EUR60 if country else CHF75})
-
-    def test_a_country_set_meanwhile_is_not_overwritten(self):
-        def set_by_hand(osm_id, osm_type):
-            SkiArea.objects.filter(pk=self.area.pk).update(country="CH")
-            return "at"
-
-        self.lookup.side_effect = set_by_hand
-        activity = self.day()
-
-        self.price(activity)
-
-        self.assertEqual(self.stored_country(), "CH")
-        self.assertEqual(self.amounts(activity), (CHF75, CHF75))
-
-    def test_the_lookup_writes_only_the_country(self):
-        def rename(osm_id, osm_type):
-            SkiArea.objects.filter(pk=self.area.pk).update(name="New name")
-            return "at"
-
-        self.lookup.side_effect = rename
-
-        fill_area_country(self.area.pk)
-
-        self.area.refresh_from_db()
-        self.assertEqual((self.area.name, self.area.country.code), ("New name", "at".upper()))
+        self.assertEqual({a.cost for a in Activity.objects.all()}, {CHF75})
 
     def test_rolled_back_queues_nothing(self):
         activity = self.day()
 
         with transaction.atomic():
             ActivityParser().assign_cost(activity)
+            self.set_country("AT")
             transaction.set_rollback(True)
 
-        self.fill.assert_not_called()
         self.recompute.assert_not_called()
-        self.assertIsNone(cache.get(f"zz-area-country:{self.area.pk}"))
-
-    def test_a_failed_queuing_is_tried_again(self):
-        self.fill.side_effect = OSError("broker down")
-        activity = self.day()
-
-        with self.assertLogs("django", level="ERROR"):
-            self.price(activity)
-        self.assertIsNone(cache.get(f"zz-area-country:{self.area.pk}"))
-
-        self.fill.side_effect = fill_area_country
-        self.price(activity)
-        self.assertEqual(self.amounts(activity), (EUR60, EUR60))
-
-    def test_a_deleted_area_is_ignored(self):
-        fill_area_country(0)
-        self.lookup.assert_not_called()

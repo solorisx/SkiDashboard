@@ -133,7 +133,7 @@ test("the season is asked for together with the list, and its card stands above 
   await rowOf("Area 1");
   expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
     t("season.title"),
-    "Season 2025/2026",
+    "Season 2025/26",
   ]);
 });
 
@@ -158,8 +158,8 @@ test("groups by season and links each day", async () => {
   expect(first.getAttribute("href")).toBe("/days/1");
   expect(within(first).getByText("10 Jan 2026 · 4 520 m down")).toBeDefined();
   expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
-    "Season 2025/2026",
-    "Season 2024/2025",
+    "Season 2025/26",
+    "Season 2024/25",
   ]);
 });
 
@@ -265,7 +265,10 @@ test("loads older days and keeps each day once", async () => {
   const fetch = show(paged(pages), paged(pages));
   fireEvent.click(await screen.findByRole("button", { name: t("days.more") }));
   await screen.findByText("Area 3");
-  expect(screen.getAllByRole("link")).toHaveLength(3);
+  // Three days, under the one heading of their season, which leads to the season's page
+  expect(screen.getAllByRole("link")).toHaveLength(4);
+  const heading = screen.getByRole("heading", { level: 2 });
+  expect(heading.querySelector("a")?.getAttribute("href")).toBe(`/season?season=${pages[0]![0]!.season}`);
   expect(listed(fetch).map(([request]) => new URL(request.url).search)).toEqual([
     "?page=1&page_size=50",
     "?page=2&page_size=50",

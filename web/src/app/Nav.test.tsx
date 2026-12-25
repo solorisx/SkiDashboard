@@ -46,6 +46,7 @@ test("starts with the mark, named, outside the links", () => {
 test.each([
   ["/", ["Days"]],
   ["/days/7", ["Days"]],
+  ["/season", ["Days"]],
   ["/days/7/", ["Days"]],
   ["/areas", ["Areas"]],
   ["/areas/", ["Areas"]],
@@ -53,6 +54,9 @@ test.each([
   ["/areasx", []],
   ["/next", ["Next"]],
   ["/settings", ["More"]],
+  ["/trips", ["More"]],
+  ["/trips/5", ["More"]],
+  ["/tripsx", []],
   ["/settings/deleted-days", ["More"]],
   ["/next/", ["Next"]],
   ["/nextx", []],

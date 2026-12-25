@@ -1,11 +1,12 @@
 import gzip
+import time
 from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.messages import get_messages
 from django.core import mail
 from django.core.cache import cache
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, transaction
 from django.test import TransactionTestCase
 from django.urls import reverse
 
@@ -16,14 +17,22 @@ from activities.ingest.uploads import import_upload, store_upload
 from activities.delete_day import delete_day
 from activities.models import Activity, ActivityBadge, ActivitySource, Lap, UploadedFile
 from activities.reprocess import reprocess_from_upload, reprocess_provider
-from activities.sources import ensure_source
+from activities.sources import ensure_source, lock_user_imports
 from activities.tasks import reprocess_uploaded_activity_task
-from activities.tests.test_ingest_uploads import START, User, UploadTestCase, make_activity, make_fit, make_gpx
+from activities.tests.test_ingest_uploads import (
+    START,
+    User,
+    UploadTestCase,
+    make_activity,
+    make_fit,
+    make_gpx,
+    run_as_worker,
+)
 from activities.utils import completeness_cache
 from activities.utils.seasons import local_date
 from core import account_deletion
 from core.models import UserProfile
-from core.tests_account_deletion import IMPORT_LOCK, WAIT, Worker, after, blocked_backends
+from core.tests_account_deletion import IMPORT_LOCK, WAIT, Worker, after
 from osm.models import SkiArea
 
 
@@ -297,10 +306,7 @@ class EndToEndTests(ReprocessTestCase):
 
 
 class TwoConnectionsTests(TransactionTestCase):
-    """File days reprocessed while something else writes the user's days, each on its own database connection.
-
-    The ski area has no lifts, so which day first reached a completeness threshold is made up (``self.crossed``).
-    """
+    """File days reprocessed while something else writes the user's days, each on its own database connection."""
 
     def setUp(self):
         for target in (
@@ -313,24 +319,15 @@ class TwoConnectionsTests(TransactionTestCase):
             "cost.tasks.recompute_activity_costs.delay",
         ):
             self.patch(target)
-        # A day without a ticket price asks an outside service for the area's country
-        self.patch("osm.models.get_country_code", return_value=None)
         cache.clear()
         self.area = SkiArea.objects.create(osm_id=1, name="Test Area")
         self.user, self.first = self.make_day("a", START)
         self.second = self.make_day("a", START + timedelta(days=1))[1]
-        self.crossed = {}  # user id -> the day that gets the completeness badge
-        self.patch("activities.badges._mapped_lift_ids", return_value={1})
-        self.patch("activities.badges._completeness_crossings", side_effect=self.crossings)
 
     def patch(self, target, **kwargs):
         patcher = patch(target, **kwargs)
         self.addCleanup(patcher.stop)
         return patcher.start()
-
-    def crossings(self, activity, mapped_ids):
-        day = self.crossed.get(activity.user_id, activity)
-        return {"COMPLETENESS_25": (day.pk, day.start_time)}
 
     def make_day(self, username, start):
         user = User.objects.filter(username=username).first()
@@ -370,43 +367,46 @@ class TwoConnectionsTests(TransactionTestCase):
 
         return match
 
-    def run_during(self, first, second):
-        """Starts ``second`` while ``first`` is paused; returns whether it had to wait for a lock."""
+    def queued_while(self, first, activity, **kwargs):
+        """Runs the task for ``activity`` while ``first`` is paused; returns what it queued again."""
         first.thread.start()
         try:
             self.assertTrue(first.paused.wait(WAIT), f"never reached the pause: {first.error!r}")
-            second.thread.start()
-            second.thread.join(1)
-            waited = second.thread.is_alive() and bool(blocked_backends())
+            started = time.monotonic()
+            again = run_as_worker(reprocess_uploaded_activity_task, activity.pk, **kwargs)
+            took = time.monotonic() - started
         finally:
             first.release.set()
-        for worker in (first, second):
-            self.end(worker)
-        return waited
+        self.end(first)
+        self.assertIsNone(first.error)
+        self.assertIsNotNone(again, "not queued again")
+        self.assertLess(took, 1)
+        args, queued_kwargs, countdown = again
+        self.assertEqual((args, queued_kwargs), ((activity.pk,), kwargs))
+        self.assertTrue(20 <= countdown <= 40, countdown)
+        return again
 
     def versions(self):
         return dict(Activity.objects.values_list("pk", "version"))
 
     def assert_badge(self, activity):
-        held = ActivityBadge.objects.filter(activity__user=activity.user, badge__natural_key="COMPLETENESS_25")
+        held = ActivityBadge.objects.filter(activity__user=activity.user, badge__natural_key="FIRST_SKI_AREA")
         self.assertEqual(list(held.values_list("activity_id", flat=True)), [activity.pk])
 
     def test_two_file_days_of_one_user(self):
-        self.crossed[self.user.pk] = self.second
         before = self.versions()
         first = self.reprocessing(self.first, self.cache_version_written())
-        second = self.reprocessing(self.second)
 
-        waited = self.run_during(first, second)
+        args, kwargs, _ = self.queued_while(first, self.second, force=False, notify_admin=False)
+        self.assertEqual(self.versions()[self.second.pk], before[self.second.pk])
+        self.assertIsNone(run_as_worker(reprocess_uploaded_activity_task, *args, **kwargs))
 
-        self.assertEqual([first.error, second.error], [None, None])
         self.assertEqual(self.versions(), {pk: version + 1 for pk, version in before.items()})
-        self.assert_badge(self.second)
-        self.assertTrue(waited, "the second day did not wait")
+        self.assert_badge(self.first)
+        self.assertIsNone(reprocess_uploaded_activity_task.max_retries)
 
     def test_a_strava_day_and_a_file_day_of_one_user(self):
         Activity.objects.filter(pk=self.first.pk).update(strava_id=7)
-        self.crossed[self.user.pk] = self.second
         self.patch("activities.tasks._needs_campaign_reprocess", return_value=True)
         self.patch("activities.tasks.load_activity")
         self.patch("activities.tasks.load_activity_streams")
@@ -421,14 +421,12 @@ class TwoConnectionsTests(TransactionTestCase):
         self.patch("activities.activity_parser.ActivityParser.sync_strava_activity", autospec=True, side_effect=reparse)
         before = self.versions()
         strava = self.worker(lambda: tasks._reprocess_from_strava(self.first.pk), self.cache_version_written())
-        file = self.reprocessing(self.second)
 
-        waited = self.run_during(strava, file)
+        self.queued_while(strava, self.second)
+        self.assertIsNone(run_as_worker(reprocess_uploaded_activity_task, self.second.pk))
 
-        self.assertEqual([strava.error, file.error], [None, None])
         self.assertEqual(self.versions(), {pk: version + 1 for pk, version in before.items()})
-        self.assert_badge(self.second)
-        self.assertTrue(waited, "the file day did not wait")
+        self.assert_badge(self.first)
 
     def test_two_users_do_not_wait_for_each_other(self):
         other = self.make_day("b", START + timedelta(days=2))[1]
@@ -453,21 +451,24 @@ class TwoConnectionsTests(TransactionTestCase):
         self.assertEqual([first.error, second.error], [None, None])
         self.assertTrue(ended, "the other user waited")
 
+    def test_the_users_lock_is_asked_for_before_the_day(self):
+        def writer():
+            with transaction.atomic():
+                lock_user_imports(self.user.pk)
+                list(Activity.objects.select_for_update().filter(pk=self.first.pk))
+
+        writing = self.worker(writer, after('"activities_activity"', "FOR UPDATE"))
+        self.queued_while(writing, self.first, force=True)
+
     def assert_ends_quietly(self, deletion):
         """``deletion`` holds the user's import lock when the reprocess starts."""
         first = self.worker(deletion, IMPORT_LOCK)
-        second = self.worker(lambda: reprocess_uploaded_activity_task(self.first.pk))
+        self.queued_while(first, self.first)
 
         with self.assertLogs("activities", "WARNING") as logs:
-            waited = self.run_during(first, second)
+            self.assertIsNone(run_as_worker(reprocess_uploaded_activity_task, self.first.pk))
 
-        self.assertEqual([first.error, second.error], [None, None])
-        self.assertTrue(waited, "the reprocess did not wait")
-        self.assertIn(
-            f"WARNING:activities.reprocess:Reprocess: activity {self.first.pk} not found",
-            logs.output,
-        )
-        self.assertEqual([line for line in logs.output if line.startswith("ERROR")], [])
+        self.assertEqual(logs.output, [f"WARNING:activities.reprocess:Reprocess: activity {self.first.pk} not found"])
         self.assertFalse(Activity.objects.filter(pk=self.first.pk).exists())
         return first
 

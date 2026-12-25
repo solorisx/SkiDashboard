@@ -2,21 +2,25 @@ import gzip
 import hashlib
 import random
 import time
+import zlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from activities.ingest import files, fit, uploads
 from activities.ingest.uploads import import_upload, store_upload
 from activities.models import Activity, ActivitySource, LiftRide, UploadedFile
-from activities.sources import ensure_source, find_overlapping_activity
+from activities.sources import USER_IMPORT_LOCK_NAMESPACE, ensure_source, find_overlapping_activity
 from activities.tasks import import_uploaded_file_task, reprocess_uploaded_activity_task
 
 from . import fit_builder as fb
@@ -75,6 +79,42 @@ def fake_process_track(user, track):
     activity = make_activity(user, start=track.start_time)
     ensure_source(activity, track.provider, track.external_id, canonical=True)
     return activity
+
+
+@contextmanager
+def imports_locked(user_id):
+    """The user's import lock, held by another connection. A test that waits for it fails instead of hanging."""
+    other = connection.copy()
+    try:
+        with other.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user_id])
+            assert cursor.fetchone()[0], "the lock is taken already"
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '3s'")
+        yield
+    finally:
+        other.close()
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = 0")
+
+
+def run_as_worker(task, *args, **kwargs):
+    """One run of a bound task as a worker does it, after many tries already.
+
+    Returns what ``retry`` queued, as ``(args, kwargs, countdown)``, or None if the task ended.
+    """
+    task.push_request(args=list(args), kwargs=kwargs, called_directly=False, id="test", retries=1000)
+    try:
+        with patch.object(task, "apply_async") as queued:
+            try:
+                task.run(*args, **kwargs)
+            except Retry:
+                (again_args, again_kwargs), options = queued.call_args
+                return tuple(again_args), again_kwargs, options["countdown"]
+        queued.assert_not_called()
+        return None
+    finally:
+        task.pop_request()
 
 
 class UploadTestCase(TestCase):
@@ -281,6 +321,73 @@ class StoreUploadTests(UploadTestCase):
         self.assertEqual(UploadedFile.objects.filter(status="pending").count(), 3)
 
 
+def in_members(data, count=2):
+    """``data`` as a gzip file of ``count`` members."""
+    size = len(data) // count + 1
+    return b"".join(gzip.compress(data[start : start + size]) for start in range(0, len(data), size))
+
+
+class GzipMemberTests(UploadTestCase):
+    def assert_refused(self, data):
+        result = self.store(data, filename="day.gpx.gz")
+        self.assertEqual((result.status, result.message), ("rejected", uploads.MSG_BAD_GZIP))
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+    def test_two_members_are_read_as_one_file(self):
+        data = make_gpx()
+        upload = self.store(in_members(data), filename="day.gpx.gz").upload
+
+        self.assertEqual(gzip.decompress(bytes(upload.data)), data)
+        self.assertEqual((upload.size_bytes, upload.sha256), (len(data), hashlib.sha256(data).hexdigest()))
+        for sent in (data, gzip.compress(data)):
+            result = self.store(sent)
+            self.assertEqual((result.status, result.upload), ("duplicate", upload))
+
+    def test_every_upload_way_reads_both_members(self):
+        overrides = override_settings(
+            BULK_IMPORT_ENABLED=True, NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({self.user.pk})
+        )
+        overrides.enable()
+        self.addCleanup(overrides.disable)
+        self.client.force_login(self.user)
+        urls = (reverse("activity_upload"), reverse("upload_file"), "/api/v1/imports/files")
+        for days, url in enumerate(urls):
+            with self.subTest(url):
+                data = make_gpx(start=START + timedelta(days=days))
+                response = self.client.post(url, {"file": SimpleUploadedFile("day.gpx", in_members(data))})
+
+                self.assertIn(response.status_code, (200, 302))
+                upload = UploadedFile.objects.get(sha256=hashlib.sha256(data).hexdigest())
+                self.assertEqual(gzip.decompress(bytes(upload.data)), data)
+        self.assertEqual(UploadedFile.objects.count(), 3)
+
+    def test_members_over_the_limit_together(self):
+        half = gzip.compress(b"0" * (files.MAX_FILE_BYTES // 2 + 1))
+        self.assert_refused(half + half)
+
+    def test_damaged_second_member_and_other_bytes(self):
+        data = make_gpx()
+        first, second = gzip.compress(data[:500]), gzip.compress(data[500:])
+        cases = (
+            ("cut off", first + second[:-4]),
+            ("cut off in the header", first + second[:5]),
+            ("damaged", first + second[:-8] + bytes(8)),
+            ("other bytes", first + second + b"other bytes"),
+        )
+        for name, sent in cases:
+            with self.subTest(name):
+                self.assert_refused(sent)
+
+    def test_many_empty_members_are_answered_quickly(self):
+        empty = gzip.compress(b"")
+        sent = empty * (uploads.MAX_GZIP_BYTES // len(empty))
+        started = time.process_time()
+        result = self.store(sent, filename="day.gpx.gz")
+
+        self.assertLess(time.process_time() - started, 5)
+        self.assertEqual((result.status, result.upload.size_bytes), ("queued", 0))  # an empty file, as before
+
+
 class ImportUploadTests(UploadTestCase):
     def assert_failed(self, upload, error):
         upload.refresh_from_db()
@@ -341,8 +448,9 @@ class ImportUploadTests(UploadTestCase):
             import_upload(upload.pk)
 
         sql = [query["sql"] for query in queries]
-        self.assertTrue(any("activities_uploadedfile" in q and "FOR UPDATE" in q for q in sql))
-        lock = next(i for i, q in enumerate(sql) if "pg_advisory_xact_lock" in q)
+        row = next(i for i, q in enumerate(sql) if "activities_uploadedfile" in q and "FOR UPDATE" in q)
+        # The try under the row lock, not the one before the parsing
+        lock = next(i for i, q in enumerate(sql) if i > row and "pg_try_advisory_xact_lock" in q)
         overlap = next(i for i, q in enumerate(sql) if 'FROM "activities_activity"' in q)
         self.assertLess(lock, overlap)
         upload.refresh_from_db()
@@ -419,6 +527,18 @@ class ImportUploadTests(UploadTestCase):
             self.assertEqual(files.gunzip_capped(gzip.compress(b"x" * 100)), b"x" * 100)
             self.assertIsNone(files.gunzip_capped(gzip.compress(b"x" * 102)))
             self.assertIsNone(files.gunzip_capped(gzip.compress(b"x" * 100)[:-4]))
+
+    def test_gunzip_capped_reads_all_members(self):
+        two = gzip.compress(b"x" * 60) + gzip.compress(b"y" * 40)
+        with patch.object(files, "MAX_FILE_BYTES", 100):
+            self.assertEqual(files.gunzip_capped(two), b"x" * 60 + b"y" * 40)
+            self.assertEqual(files.gunzip_capped(two + bytes(512)), b"x" * 60 + b"y" * 40)
+            self.assertIsNone(files.gunzip_capped(two + gzip.compress(b"z")))
+            self.assertIsNone(files.gunzip_capped(two[:-4]))
+            self.assertIsNone(files.gunzip_capped(b""))
+            for damaged in (two + b"other bytes", two[:-8] + bytes(8), b"not gzip"):
+                with self.subTest(damaged=damaged[-12:]), self.assertRaises(zlib.error):
+                    files.gunzip_capped(damaged)
 
     def test_upload_tasks_have_time_limits(self):
         for task in (import_uploaded_file_task, reprocess_uploaded_activity_task):
@@ -704,6 +824,76 @@ class LockErrorTests(UploadTestCase):
             import_upload(upload.pk)
 
         self.assertEqual(UploadedFile.objects.get(pk=upload.pk).status, UploadedFile.Status.FAILED)
+
+
+class WaitingUploadTests(UploadTestCase):
+    """A file whose user's import lock is taken is queued again."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.patch_process_track()
+
+    def assert_queued_again(self, again, upload):
+        args, kwargs, countdown = again
+        self.assertEqual((args, kwargs), ((upload.pk,), {}))
+        self.assertTrue(20 <= countdown <= 40, countdown)
+        row = UploadedFile.objects.get(pk=upload.pk)
+        self.assertEqual((row.status, row.error, row.processed_on), ("pending", "", None))
+        self.assertEqual(bytes(row.data), bytes(upload.data))
+        self.assertEqual(uploads.waiting_ids([upload.pk]), {upload.pk})
+
+    def test_it_is_queued_again_unparsed_and_imported_once_the_lock_is_free(self):
+        upload = self.store().upload
+
+        with imports_locked(self.user.pk), patch.object(uploads, "parse_activity_file") as parse:
+            started = time.monotonic()
+            again = run_as_worker(import_uploaded_file_task, upload.pk)
+            self.assertLess(time.monotonic() - started, 1)
+
+        parse.assert_not_called()
+        self.assert_queued_again(again, upload)
+        self.assertIsNone(import_uploaded_file_task.max_retries)
+
+        self.assertIsNone(run_as_worker(import_uploaded_file_task, upload.pk))
+        self.assertEqual(UploadedFile.objects.get().status, "done")
+        self.assertEqual(Activity.objects.count(), 1)
+
+    def test_a_file_or_account_deleted_meanwhile_ends_quietly(self):
+        for delete in (lambda: UploadedFile.objects.all().delete(), lambda: self.user.delete()):
+            upload = self.store().upload
+            with imports_locked(self.user.pk):
+                self.assertIsNotNone(run_as_worker(import_uploaded_file_task, upload.pk))
+                delete()
+                with self.assertNoLogs("activities", "WARNING"):
+                    self.assertIsNone(run_as_worker(import_uploaded_file_task, upload.pk))
+            self.assertFalse(Activity.objects.exists())
+
+
+class LockTakenDuringParsingTests(TransactionTestCase):
+    def test_the_file_stays_pending_with_its_data(self):
+        cache.clear()
+        user = User.objects.create_user("a", "a@example.com")
+        with patch.object(import_uploaded_file_task, "delay"):
+            upload = store_upload(user, "day.gpx", make_gpx()).upload
+        real = uploads.parse_activity_file
+        lock = imports_locked(user.pk)
+
+        def parse(raw):
+            lock.__enter__()  # free: the try before the parsing has ended with its transaction
+            self.addCleanup(lock.__exit__, None, None, None)
+            return real(raw)
+
+        with patch.object(uploads, "parse_activity_file", side_effect=parse) as parsed:
+            with self.assertNoLogs("activities", "WARNING"):
+                again = run_as_worker(import_uploaded_file_task, upload.pk)
+
+        parsed.assert_called_once()
+        self.assertEqual(again[0], (upload.pk,))
+        row = UploadedFile.objects.get()
+        self.assertEqual((row.status, row.error), ("pending", ""))
+        self.assertTrue(bytes(row.data))
+        self.assertFalse(Activity.objects.exists())
 
 
 class CommitDeadlockTests(TransactionTestCase):

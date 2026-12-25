@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { allAreasQuery, allRiddenQuery, allTotalsQuery, areaMapQuery, seasonAreasQuery, seasonRiddenQuery, seasonTotalsQuery } from "../api/areas";
+import {
+  allAreasQuery,
+  allMostRiddenQuery,
+  allRiddenQuery,
+  allTotalsQuery,
+  areaMapQuery,
+  seasonAreasQuery,
+  seasonMostRiddenQuery,
+  seasonRiddenQuery,
+  seasonTotalsQuery,
+} from "../api/areas";
 import { api } from "../api/client";
 import { dayMapQuery, dayQuery, daysQuery, mapConfigQuery, seasonQuery } from "../api/days";
 import { createQueryClient } from "../app/queryClient";
@@ -103,7 +113,7 @@ afterEach(() => {
 });
 
 const area = (id: number) => [`/api/v1/areas/${id}/map`, `/api/v1/areas/${id}/ridden`, `/api/v1/areas/${id}/ridden?season=${SEASON}`];
-const LISTS = ["map-config", "days?page=1&page_size=50", "season", "areas", `areas?season=${SEASON}`, "areas/totals", `areas/totals?season=${SEASON}`].map(
+const LISTS = ["map-config", "days?page=1&page_size=50", "season", "areas", `areas?season=${SEASON}`, "areas/totals", `areas/totals?season=${SEASON}`, "areas/most-ridden", `areas/most-ridden?season=${SEASON}`].map(
   (path) => `/api/v1/${path}`,
 );
 const openArea = (id: number) => api.GET("/api/v1/areas/{area_id}/map", { params: { path: { area_id: id } } });
@@ -131,6 +141,7 @@ test("the addresses are those of the screens", async () => {
   const client = createQueryClient();
   await client.fetchInfiniteQuery(daysQuery);
   const all = [mapConfigQuery, seasonQuery, allAreasQuery, seasonAreasQuery(SEASON), allTotalsQuery, seasonTotalsQuery(SEASON), dayQuery(100)];
+  all.push(allMostRiddenQuery as never, seasonMostRiddenQuery(SEASON) as never);
   all.push(dayMapQuery(100) as never, areaMapQuery(7) as never, allRiddenQuery(7) as never, seasonRiddenQuery(7, SEASON) as never);
   for (const query of all) await client.fetchQuery(query as typeof seasonQuery);
   expect(asked.toSorted()).toEqual(ahead);

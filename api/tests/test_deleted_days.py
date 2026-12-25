@@ -87,7 +87,7 @@ class DeletedDaysTests(Base, TestCase):
         callbacks[0]()
 
         self.assertEqual(response.json(), {"result": "importing"})
-        self.task.delay.assert_called_once_with(self.user.id, 42)
+        self.task.delay.assert_called_once_with(self.user.id, 42, restored=row.ignored_on.isoformat())
 
     def test_another_users_day_is_not_found_and_stays(self):
         other = User.objects.create_user("b")

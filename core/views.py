@@ -116,7 +116,8 @@ def landing(request):
         return redirect("home")
     # Only the number is shown, so the lifts are not counted here
     count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: covered().count(), 3600)
-    return render(request, "landing.html", {"area_count": f"{count // 10 * 10}+" if count >= 10 else count})
+    # Below ten there is no number worth naming
+    return render(request, "landing.html", {"area_count": f"{count // 10 * 10:,}+" if count >= 10 else ""})
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -429,7 +430,7 @@ def detect_timezone(request):
     """Store the browser's time zone for a user who is still on UTC and hasn't saved their settings."""
     try:
         zone = json.loads(request.body)["timezone"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         zone = None
     if not profile_settings.is_detectable(zone):
         return JsonResponse({"error": "invalid timezone"}, status=400)

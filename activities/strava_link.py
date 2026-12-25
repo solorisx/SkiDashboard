@@ -1,7 +1,8 @@
 """A user's Strava link: what there is to say about it, and starting a sync.
 
 Nothing returned names the athlete or holds an id or a token. Strava is called only at a sign-in, to see whether the
-token held so far still works (``keeps_old_token``), and to revoke at a disconnect (``disconnect``).
+token held so far still works (``keeps_old_token``, also at a refused connect),
+and to revoke at a disconnect (``disconnect``).
 
 What Strava granted is read from the address it sends the browser back to (``note_granted``); ``opt_in_strava_write``
 is only switched on by that, never by asking for it.
@@ -20,7 +21,7 @@ from core.account_deletion import LOCK_TIMEOUT, StravaLink, disconnect_strava, i
 from core.models import UserProfile
 from core.ratelimit import refund
 
-from . import history_import, sync_status
+from . import history_import, sync_status, write_access
 from .strava_interface import refresh_strava_token
 from .tasks import sync_user_activities_task
 
@@ -31,7 +32,8 @@ REAUTH = "strava_reauth_needed"
 ASK_WRITE = "strava_reauth_write_scope"
 # What was asked of Strava, or is needed, and was not granted: a list of "read" and "write"
 MISSING = "strava_missing"
-# (connect, read) of the refresh at a sign-in: with Strava's two answers before it, gunicorn's 30 s must not run out
+# (connect, read) of the refresh at a sign-in or a refused connect:
+# with Strava's two answers before it, gunicorn's 30 s must not run out
 SIGN_IN_REFRESH_TIMEOUT = (3, 5)
 # PostgreSQL's "lock_not_available"
 LOCKED = "55P03"
@@ -87,6 +89,7 @@ def disconnect(user):
         if not is_busy(exc):
             raise
         raise Busy from exc
+    write_access.forget(user.pk)
     return disconnect_strava(user.pk, StravaLink(linked=True, tokens=tokens), started)
 
 
@@ -145,9 +148,14 @@ def note_granted(request, sociallogin):
     if "scope" in request.GET:
         # Writing is no use without reading: a ride is read before it is written to
         if not (writes and "activity:read" in granted):
-            profile.update(opt_in_strava_write=False)
-        elif asked and own:
-            profile.update(opt_in_strava_write=True)
+            # Said only where it was on
+            if profile.filter(opt_in_strava_write=True).update(opt_in_strava_write=False):
+                write_access.lost(owner.pk)
+        elif own:
+            if asked:
+                profile.update(opt_in_strava_write=True)
+            # Granted again, whether or not this session asked: nothing is lost any more
+            write_access.forget(owner.pk)
     # Another account's link that someone tried to connect: nothing to tell them about their own
     if not (own or request.user.is_anonymous):
         return
@@ -175,19 +183,30 @@ def _set_missing(request, missing):
 
 
 def keeps_old_token(request, sociallogin):
-    """Whether a sign-in's new token is to be dropped in favour of the one held for the account.
+    """Whether the new token is to be dropped in favour of the one held for the account.
 
-    A signed-out sign-in asks for reading only, so its token could replace one that may write. The old one stays if
-    the account's owner has writing on and Strava still refreshes it, or somebody else is refreshing it right now.
-    Anything else, also no answer, takes the new one.
+    allauth would store the new one whoever is signed in. Never here for the account's own user. Otherwise the old one
+    is tried:
+
+    - at a ``connect`` or ``redirect``, whatever was granted: neither is a sign-in to the account, so it should stay
+      as it was.
+    - at a sign-in, from whatever page: if its owner has writing on and Strava did not grant both reading and writing,
+      as the new token could then do less than the old one.
+
+    It stays if Strava still refreshes it, or somebody else is refreshing it right now. Anything else, also no answer,
+    takes the new one. A refresh shows that the access lives, not that it may write: the setting can be on before
+    Strava grants writing, and then the next write that is refused switches it off and says so.
     """
-    if not request.user.is_anonymous or sociallogin.state.get("process") != "login":
-        return False
-    if "activity:write" in request.GET.get("scope", "").split(","):
-        return False
     owner = sociallogin.account.user
-    if not UserProfile.objects.filter(user=owner, opt_in_strava_write=True).exists():
+    # ``pk`` is None when signed out
+    if request.user.pk == owner.pk:
         return False
+    if sociallogin.state.get("process") not in ("connect", "redirect"):
+        granted = request.GET.get("scope", "").split(",")
+        if "activity:read" in granted and "activity:write" in granted:
+            return False
+        if not UserProfile.objects.filter(user=owner, opt_in_strava_write=True).exists():
+            return False
     try:
         with transaction.atomic():
             # Locked as in get_access_token, so that only one caller refreshes; a sign-in doesn't wait for another
@@ -222,6 +241,8 @@ def set_write(request, wanted):
 
     Switching on only marks the session: the setting follows what Strava then grants.
     """
+    # Either way they have seen to it themselves
+    write_access.forget(request.user.pk)
     if wanted:
         request.session[ASK_WRITE] = True
         return
@@ -238,6 +259,14 @@ def state(request):
     user = request.user
     profile = UserProfile.objects.filter(user=user).first()
     account = _account(user).first()
+    may_write = bool(profile and profile.opt_in_strava_write)
+    missing = request.session.get(MISSING, []) if account else []
+    if may_write:
+        # Declined in this session and granted in another: writing works
+        missing = [what for what in missing if what != "write"]
+    # Lost without their doing: in every session, not only where Strava's answer came in
+    elif account and "write" not in missing and write_access.is_lost(user.id):
+        missing = [*missing, "write"]
     return {
         "connected": account is not None,
         "can_connect": can_connect(request),
@@ -245,8 +274,8 @@ def state(request):
         "last_synced": profile.last_strava_sync if profile else None,
         "sync": _current_sync(user.id, account),
         "history": history_import.status(user.id),
-        "may_write": bool(profile and profile.opt_in_strava_write),
-        "missing": request.session.get(MISSING, []) if account else [],
+        "may_write": may_write,
+        "missing": missing,
         "has_password": user.has_usable_password(),
         "can_sign_in": can_sign_in(user),
     }

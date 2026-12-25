@@ -167,6 +167,7 @@ const piste = (piste_ids: number[], difficulty: string | null, is_new_ever: bool
   difficulty,
   is_new_ever,
   is_new_season: is_new_ever,
+  listed: true,
 });
 const lift = (lift_id: number, is_new_ever: boolean) => ({ lift_id, name: "L", type: "chair_lift", recorded: true, is_new_ever, is_new_season: is_new_ever });
 // A new piste of two parts, one without grade, an old one, and the first again on a later run
@@ -205,6 +206,29 @@ test("lines in piste colours, over the yellow marker, the track faint below", ()
   expect(paint(options, "new")).toEqual({ "line-color": "new", "line-width": 17 });
   expect(paint(options, "track")).toEqual({ "line-color": "chart-6", "line-width": 1.5, "line-opacity": 0.55 });
   expect(paint(options, "lift")).toEqual({ "line-color": "sign-black", "line-width": 2 });
+  document.documentElement.removeAttribute("style");
+});
+
+const runOf = (...pistes: ReturnType<typeof piste>[]) => ({ started_at: "", lifts: [], pistes });
+
+test("a piste in two grades is drawn in both, in one run or several", () => {
+  const tokens = ["sign-blue", "sign-red"];
+  for (const name of tokens) document.documentElement.style.setProperty(`--sl-${name}`, name);
+  const lines = {
+    ...nothing,
+    pistes: [
+      { id: 1, difficulty: "easy", coordinates: straight(47) },
+      { id: 2, difficulty: "intermediate", coordinates: straight(47.1) },
+    ],
+  };
+  for (const rides of [
+    [runOf(piste([1, 2], "intermediate", false))],
+    [runOf(piste([1], "easy", false)), runOf(piste([1, 2], "intermediate", false))],
+    [runOf(piste([1, 2], "intermediate", false)), runOf(piste([2], "easy", false))],
+  ]) {
+    const features = style(draw({}, rides, lines).options).sources.day.data.features;
+    expect(features.map(({ properties }) => properties.colour)).toEqual(["sign-blue", "sign-red"]);
+  }
   document.documentElement.removeAttribute("style");
 });
 

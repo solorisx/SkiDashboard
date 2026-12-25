@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, type ApiError, live, session } from "../api/client";
 import { signedInAs } from "../api/imports";
 import { offline } from "./state";
-import { ASK_MS, keep, LIMIT, MAX_AGE_MS, sweep, WAIT_MS } from "./store";
-import { cacheOf, claim, MARK } from "./wipe";
+import { ASK_MS, keep, LIMIT, MAX_AGE_MS, MOST_OF_SEASONS, sweep, WAIT_MS } from "./store";
+import { cacheOf, claim, MARK, wipe } from "./wipe";
 
 /** The browser's caches, in memory. `onPut` runs in the middle of a write. */
 class FakeCache {
@@ -88,8 +88,9 @@ afterEach(async () => {
 });
 
 test("what is stored, and what isn't", async () => {
-  const yes = ["me", "map-config", "season", "days", "days?page=1&page_size=50", "days/7", "days/7/map", "areas", "areas?season=2025-2026"];
-  yes.push("areas/totals", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026");
+  const yes = ["me", "map-config", "season", "seasons", "areas?season=2024-2025", "areas/totals?season=2023-2024", "days?page=1&page_size=50&lift_id=1&season=2024-2025", "days", "days?page=1&page_size=50", "days/7", "days/7/map", "areas", "areas?season=2025-2026"];
+  yes.push("areas/totals", "areas/most-ridden", "areas/most-ridden?season=2025-2026", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026");
+  yes.push("trips", "trips/5", "recap?season=2025-2026");
   const no = ["settings", "passes", "imports", "strava", "days/7/rides", "days/7/runs/2/lifts", "areas/next?date=2026-03-12", "areas?q=peak"];
   no.push("areas?season=2025-2026&q=peak", "networks", "meadow");
   server = async (request) => answerOf(/config|3\/map/.test(request.url) ? null : 1, { id: 1 });
@@ -206,7 +207,7 @@ test.each([
   ["POST", "feedback", 200, false],
 ])("%s %s answers %i: the day, and every list and sum it counts in, go before the screen goes on: %s", async (method, path, status, gone) => {
   const stay = ["me", "map-config", "days/70", "days/70/map", "areas/3/map"];
-  const go = ["days?page=1&page_size=50", "days/7", "days/7/map", "season", "areas", "areas?season=2025-2026", "areas/totals", "areas/3/ridden"];
+  const go = ["days?page=1&page_size=50", "days/7", "days/7/map", "season", "seasons", "areas/3/ridden?season=2024-2025", "areas", "areas?season=2025-2026", "areas/totals", "areas/most-ridden", "areas/3/ridden", "recap?season=2025-2026"];
   for (const each of [...stay, ...go]) await keep(at(`/api/v1/${each}`), answerOf(1, {}));
   server = async () => new Response(status === 204 ? null : "{}", { status, headers: { "X-Slopelog-User": "1" } });
   const write = method === "POST" ? api.POST : api.DELETE;
@@ -231,7 +232,7 @@ function askEarly(path: string) {
 }
 const remove = () => (api.DELETE as (path: string) => Promise<unknown>)("/api/v1/days/7");
 
-test.each(["days/7", "days/7/map", "days?page=1&page_size=50", "season", "areas/totals", "areas/3/ridden"])(
+test.each(["days/7", "days/7/map", "days?page=1&page_size=50", "season", "seasons", "areas/totals", "areas/most-ridden", "areas/3/ridden", "recap?season=2025-2026"])(
   "asked for before a day was changed, answered after: %s isn't stored; asked for again, it is",
   async (path) => {
     const release = askEarly(`/api/v1/${path}`);
@@ -568,4 +569,46 @@ test("the start of the app deletes what is too old by itself", async () => {
   vi.resetModules();
   await import("./store");
   await vi.waitFor(() => expect(storedPaths()).toEqual([]));
+});
+
+const TRIP_PATHS = ["days", "days/7", "days/7/map", "days/8", "trips", "trips/5", "areas/3/map"];
+
+test("a day that is changed or gone takes the list and the pages of the trips along", async () => {
+  for (const path of TRIP_PATHS) await keep(at(`/api/v1/${path}`), answerOf(path === "areas/3/map" ? null : 1, {}));
+  server = async () => new Response(null, { status: 204, headers: { "X-Slopelog-User": "1" } });
+  await api.DELETE("/api/v1/days/{day_id}", { params: { path: { day_id: 7 } } });
+  await settle();
+  expect(storedPaths()).toEqual(["/api/v1/days/8", "/api/v1/areas/3/map"]);
+});
+
+test.each([
+  ["renamed: the trips and its days, which alone name it", 200, { rides: [{ id: 7 }] }, ["days", "days/7/map", "days/8", "areas/3/map"]],
+  ["gone: the trips", 404, {}, ["days", "days/7", "days/7/map", "days/8", "areas/3/map"]],
+  ["refused: nothing", 422, {}, TRIP_PATHS],
+])("a trip %s", async (_, status, body, left) => {
+  for (const path of TRIP_PATHS) await keep(at(`/api/v1/${path}`), answerOf(path === "areas/3/map" ? null : 1, {}));
+  server = async () => answerOf(1, body, status);
+  await api.PATCH("/api/v1/trips/{trip_id}", { params: { path: { trip_id: 5 } }, body: { name: "x" } }).catch(() => {});
+  await settle();
+  expect(storedPaths().toSorted()).toEqual(left.map((path) => `/api/v1/${path}`).toSorted());
+});
+
+test("of the seasons looked at only so many answers stay, the newest; the others are not counted against them", async () => {
+  await keep(at("/api/v1/areas"), answerOf(1, []));
+  for (let i = 0; i < MOST_OF_SEASONS + 3; i++) {
+    vi.advanceTimersByTime(1000);
+    await keep(at(`/api/v1/areas?season=${1900 + i}-${1901 + i}`), answerOf(1, []));
+  }
+  const kept = storedPaths();
+  expect(kept).toHaveLength(MOST_OF_SEASONS + 1);
+  expect(kept).toContain("/api/v1/areas");
+  expect(kept).not.toContain("/api/v1/areas?season=1902-1903");
+  expect(kept).toContain("/api/v1/areas?season=1903-1904");
+});
+
+test("signing out takes the answers of every season along", async () => {
+  for (const path of ["seasons", "areas?season=2024-2025", "areas/totals?season=2023-2024"]) await keep(at(`/api/v1/${path}`), answerOf(1, []));
+  expect(storedPaths()).toHaveLength(3);
+  await wipe();
+  expect([...all.keys()]).toEqual([]);
 });

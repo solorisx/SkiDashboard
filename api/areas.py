@@ -5,6 +5,7 @@ whichever area its day was assigned to, because neighbouring areas share lines.
 """
 
 import datetime
+import math
 import re
 import unicodedata
 from typing import Annotated, NamedTuple
@@ -21,7 +22,8 @@ from activities.utils.seasons import local_dates, user_today
 from core.premium import is_premium_user
 from cost.models import SeasonPass
 from osm import area_map as area_maps
-from osm.models import LiftFilterConfig, Piste
+from osm import piste_groups
+from osm.models import LiftFilterConfig
 
 from .base import ScopedRouter
 from .errors import ApiError
@@ -48,6 +50,7 @@ class PisteLine(Schema):
 class RiddenOut(Schema):
     lifts: list[RiddenLine]
     pistes: list[PisteLine]
+    piste_share: int | None = None
     excluded_lift_types: list[str]
 
 
@@ -56,12 +59,16 @@ class Completeness(Schema):
     total: int
 
 
+class PisteCompleteness(Completeness):
+    share: int | None = None  # not in an answer a device stored before
+
+
 class AreaOut(Schema):
     id: int
     name: str
     country: str | None
     lifts: Completeness
-    pistes: Completeness
+    pistes: PisteCompleteness
     last_visit: datetime.date | None
     on_pass: bool
 
@@ -75,7 +82,7 @@ class PassOut(Schema):
 
 class TotalsOut(Schema):
     lifts: Completeness
-    pistes: Completeness
+    pistes: PisteCompleteness
     passes: list[PassOut]
 
 
@@ -185,35 +192,47 @@ def _ridden_lifts(request, lift_ids, period):
     return [{"id": pk, "first_ridden": dates[first[pk]], "rides": count[pk]} for pk in sorted(first)]
 
 
-def _parts_with_gone(scope, rides, counted, cutoff):
-    """{part id: piste key} of the ``counted`` ways of an area and their other parts, also gone ones in ``rides``.
+def _pistes(request, ways, cutoff):
+    """(the map's pistes, the user's) of ``ways`` and their other parts, as ``piste_groups.lookup``.
 
-    A gone way is looked at only if it shares a name or number with a counted way, as on the Day page: to find the
-    parts of every piste the user ever rode takes too long.
+    The parts hold the rides outside the areas. The user's pistes join also by the gone ways they ever rode, as on the
+    Day page; a gone way counts only in a period with a ride on it (``days.piste_progress``).
     """
-    gone = rides.filter(days._counted_q("piste__"), piste__verified_on__lt=cutoff).values_list("piste_id", flat=True)
-    # The ids first: with a subquery in the second read, the whole piste table is read
-    ways = list(scope.shared(Piste).filter(pk__in=counted | set(gone)).values("pk", "name", "ref"))
-    keys = {way["pk"]: days._label_keys(way, ("name", "ref")) for way in ways}
-    wanted = set().union(*(found for pk, found in keys.items() if pk in counted))
-    pistes = days._whole_pistes([pk for pk, found in keys.items() if found & wanted], cutoff)
-    for pk in counted:
-        pistes.setdefault(pk, pk)  # a way without a label is its own
-    return pistes
+    if cutoff:
+        gone = request.scope.mine(PisteRide).filter(piste__verified_on__lt=cutoff)
+        ways = {*ways, *gone.values_list("piste_id", flat=True).distinct()}
+    return piste_groups.lookup(ways, cutoff)
+
+
+def _length_share(keys, lengths):
+    """The ridden percentage of the length of the pistes ``keys``, from the metres of ``days.piste_lengths``.
+
+    Rounded down; at least 1 if anything is ridden, 100 only if every way is. None without a piste.
+    """
+    found = [lengths[key] for key in keys if key in lengths]
+    if not found:
+        return None
+    ridden, left = (math.fsum(metres) for metres in zip(*found))
+    if not ridden:
+        return 0
+    if not left:
+        return 100
+    # The inner round() keeps 28.999999999 at 29
+    return min(99, max(1, int(round(100 * ridden / (ridden + left), 6))))
 
 
 def _started_pistes(request, area_id, ways, period):
-    """[{id, share, started, first_ridden}] of the area's pistes with a ride, by piste id.
+    """([{id, share, started, first_ridden}] of the area's pistes with a ride, by piste id; the area's ``_length_share``).
 
     ``ways`` is {way id: counted} of the area. ``id`` is the ``piste`` of the map document.
     """
     counted = {pk for pk, counts in ways.items() if counts}
     cutoff = days.cutoff_of(request.scope)
-    piste_of = area_maps.whole_pistes([area_id], cutoff)[area_id]
-    rides = _rides(request, PisteRide, period)
     # With all parts of the area's pistes, so that a ride outside the area counts too
-    pistes = _parts_with_gone(request.scope, rides, counted, cutoff) if cutoff else days._whole_pistes(counted)
-    found = days.piste_progress(rides, pistes, cutoff).values()
+    on_map, pistes = _pistes(request, ways, cutoff)
+    piste_of = area_maps.ids_inside(ways, on_map)
+    progress, lengths = days.piste_lengths(_rides(request, PisteRide, period), pistes, cutoff)
+    found = progress.values()
     dates = local_dates({pk for piste in found for pk in (piste.started, piste.ridden) if pk})
     lines = {}
     for piste in found:
@@ -223,10 +242,11 @@ def _started_pistes(request, area_id, ways, period):
             "started": dates[piste.started],
             "first_ridden": dates.get(piste.ridden),
         }
-        # One piste can be two in an area, joined only by a part outside it
-        for pk in {piste_of.get(way, way) for way in piste.ways & counted}:
+        # One piste of the user can be two on the map, joined only by a gone way
+        for pk in {piste_of[way] for way in piste.ways & counted}:
             lines[pk] = {"id": pk, **line}
-    return [lines[pk] for pk in sorted(lines)]
+    share = _length_share({pistes.get(way, way) for way in counted}, lengths)
+    return [lines[pk] for pk in sorted(lines)], share
 
 
 @router.get("/areas/{area_id}/ridden", response=RiddenOut)
@@ -235,6 +255,7 @@ def area_ridden(request, area_id: int, season: str = ""):
 
     A piste's ``share`` is the percentage of its length that was ridden, rounded down and at least 1; ``started`` is
     the day of the first ride and ``first_ridden`` the day the share passed half, null up to half.
+    ``piste_share`` is the same percentage over all counted pistes of the area, null without one.
     """
     period = _period(request, season)
     if not area_maps.covered().filter(pk=area_id).exists():
@@ -242,9 +263,11 @@ def area_ridden(request, area_id: int, season: str = ""):
     found = area_maps.members([area_id], days.cutoff_of(request.scope))
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     lifts = [pk for pk, kind in found.lifts[area_id].items() if kind not in excluded]
+    pistes, share = _started_pistes(request, area_id, found.pistes[area_id], period)
     return {
         "lifts": _ridden_lifts(request, lifts, period),
-        "pistes": _started_pistes(request, area_id, found.pistes[area_id], period),
+        "pistes": pistes,
+        "piste_share": share,
         "excluded_lift_types": sorted(excluded - LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES),
     }
 
@@ -317,10 +340,11 @@ def _ridden_lift_ids(request, lift_ids, period):
     return set(rides.values_list("aerialway_id", flat=True).distinct())
 
 
-def _ridden_ways(request, period):
-    """All counted ways of the whole pistes that the user has ridden."""
-    found = days.piste_progress(_rides(request, PisteRide, period), cutoff=days.cutoff_of(request.scope)).values()
-    return set().union(*(piste.ways for piste in found if piste.ridden))
+def _ridden_ways(request, period, pistes):
+    """(all counted ways of the whole pistes that the user has ridden, the metres of ``days.piste_lengths``)."""
+    rides = _rides(request, PisteRide, period)
+    progress, lengths = days.piste_lengths(rides, pistes, days.cutoff_of(request.scope))
+    return set().union(*(piste.ways for piste in progress.values() if piste.ridden)), lengths
 
 
 def _completeness(lines, ridden, group_of=None):
@@ -336,18 +360,19 @@ class _AreaLines(NamedTuple):
 
     lifts: dict  # {area id: lift ids}, without the user's excluded types
     pistes: dict  # {area id: counted way ids}
-    piste_of: dict  # {area id: {way id: piste id}}
+    piste_of: dict  # {way id: piste id} of the whole map, for all these ways
     ridden_lifts: set
     ridden_pistes: set  # all counted ways of the ridden pistes, also ways outside the areas
+    lengths: dict  # {piste id: (metres ridden, metres left)} of all counted ways, also outside the areas
 
     def completeness(self, area_ids):
-        """{lifts, pistes} over the areas, each line once. Pistes of two areas that share a way are one."""
+        """{lifts, pistes} over the areas, each line once, also a piste with parts in several of them."""
         lifts = set().union(*(self.lifts[a] for a in area_ids))
         pistes = set().union(*(self.pistes[a] for a in area_ids))
-        piste_of = area_maps.join_parts(link for a in area_ids for link in self.piste_of[a].items())
+        share = _length_share({self.piste_of.get(way, way) for way in pistes}, self.lengths)
         return {
             "lifts": _completeness(lifts, self.ridden_lifts),
-            "pistes": _completeness(pistes, self.ridden_pistes, piste_of),
+            "pistes": {**_completeness(pistes, self.ridden_pistes, self.piste_of), "share": share},
         }
 
 
@@ -357,12 +382,13 @@ def _area_lines(request, area_ids, period):
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     lifts = {a: {pk for pk, kind in lines.items() if kind not in excluded} for a, lines in members.lifts.items()}
     pistes = {a: {pk for pk, counted in lines.items() if counted} for a, lines in members.pistes.items()}
+    _, piste_of = _pistes(request, set().union(*pistes.values()), cutoff)
     return _AreaLines(
         lifts,
         pistes,
-        area_maps.whole_pistes(pistes, cutoff),
+        piste_of,
         _ridden_lift_ids(request, set().union(*lifts.values()), period),
-        _ridden_ways(request, period),
+        *_ridden_ways(request, period, piste_of),
     )
 
 
@@ -371,7 +397,7 @@ def areas(request, q: Search = "", season: str = ""):
     """Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.
 
     ``pistes`` counts whole pistes: in the total with at least one counted way, ridden once more than half of the
-    length of its counted ways was.
+    length of its counted ways was. Its ``share`` is the ridden percentage of the length of all those ways.
     """
     period = _period(request, season)
     visits = _last_visits(request, period)
@@ -392,7 +418,8 @@ def areas(request, q: Search = "", season: str = ""):
         {
             "id": area["id"],
             "name": area["name"],
-            "country": str(area["country"]) if area["country"] else None,
+            # Rows stored earlier can be in small letters
+            "country": area["country"].upper() if area["country"] else None,
             # One area: the same figures as over several
             **lines.completeness([area["id"]]),
             "last_visit": visits.get(area["id"]),
@@ -426,11 +453,14 @@ def _pass_name(season_pass):
     return (covered and covered.name) or ""
 
 
-def _limit(season_pass, area_id):
-    """The days the pass allows in the area, or None without a limit under a year. 0 means no limit."""
+def _limit(season_pass, area_id, day):
+    """The days the pass allows in the area on a day it covers, or None without a limit under a year.
+
+    That of the period that holds the day. 0 means no limit.
+    """
     if season_pass.skiarea_id is not None:
         return None
-    days = next(m.max_days for m in season_pass.skiarea_network.members.all() if m.member_id == area_id)
+    days = season_pass.member_on(area_id, day).max_days
     return days if 0 < days < 365 else None
 
 
@@ -445,7 +475,7 @@ def _covered_on(passes, day):
         name = _pass_name(season_pass)
         for area_id in area_ids:
             if season_pass.covers_day(area_id, day):
-                names, limit = found.setdefault(area_id, {}), _limit(season_pass, area_id)
+                names, limit = found.setdefault(area_id, {}), _limit(season_pass, area_id, day)
                 # An area and a network can share a name: then the looser limit counts
                 if name in names and (names[name] is None or limit is None):
                     limit = None

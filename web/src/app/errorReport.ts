@@ -28,7 +28,9 @@ const PER_PAGE = 2;
 const PATTERNS: Record<string, Report["route"]> = {
   "days/:id": "/days/:id",
   "days/:id/fix": "/days/:id/fix",
+  season: "/season",
   areas: "/areas",
+  "areas/most-ridden": "/areas/most-ridden",
   "areas/:id": "/areas/:id",
   "areas/:id/lifts/:line": "/areas/:id/lifts/:line",
   "areas/:id/pistes/:line": "/areas/:id/pistes/:line",
@@ -38,6 +40,8 @@ const PATTERNS: Record<string, Report["route"]> = {
   "passes/new": "/passes/new",
   "passes/:id": "/passes/:id",
   "passes/:id/edit": "/passes/:id/edit",
+  trips: "/trips",
+  "trips/:id": "/trips/:id",
   import: "/import",
   more: "/more",
   feedback: "/feedback",
@@ -47,6 +51,7 @@ const PATTERNS: Record<string, Report["route"]> = {
 };
 
 const sent = new Set<string>();
+let policySent = false;
 
 /** The first frame in a built asset of this site; none for errors of extensions and other hosts. */
 function position(stack: string): Pick<Report, "asset" | "line" | "column"> | undefined {
@@ -75,17 +80,38 @@ export function reportError(error: unknown): void {
     if (sent.has(key) || sent.size >= PER_PAGE) return;
     sent.add(key);
     const name = (NAMES.has(error.name) ? error.name : "Other") as Report["name"];
-    const report: Report = { name, route: route(), ...place };
-    // Not `api`: that one goes to sign-in on a 401 and throws
-    fetch("/api/v1/client-errors", {
-      method: "POST",
-      keepalive: true,
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
-      body: JSON.stringify(report),
-    }).catch(() => {});
+    send({ name, route: route(), ...place });
   } catch {
     // Reporting must never be an error of its own
+  }
+}
+
+function send(report: Report): void {
+  // Not `api`: that one goes to sign-in on a 401 and throws
+  fetch("/api/v1/client-errors", {
+    method: "POST",
+    keepalive: true,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+    body: JSON.stringify(report),
+  }).catch(() => {});
+}
+
+/**
+ * Something the page's policy (core/csp.py) refused, or would refuse, for a script of this build. One a page load, not
+ * counted as an error: many tiles fail at one place. Of the event only the place is read, never what was refused.
+ */
+function reportViolation({ sourceFile, lineNumber, columnNumber }: SecurityPolicyViolationEvent): void {
+  try {
+    const assets = `${window.location.origin}/static/app/assets/`;
+    if (policySent || !sourceFile?.startsWith(assets)) return;
+    const asset = sourceFile.slice(assets.length);
+    if (!/^[\w.-]+\.m?js$/.test(asset)) return;
+    policySent = true;
+    // The API takes no 0
+    send({ name: "Other", route: route(), asset, line: lineNumber || 1, column: columnNumber || 1 });
+  } catch {
+    // As above
   }
 }
 
@@ -94,6 +120,7 @@ export function errorReporting(): RootOptions {
   if (!import.meta.env.PROD) return {};
   window.addEventListener("error", (event) => reportError(event.error));
   window.addEventListener("unhandledrejection", (event) => reportError(event.reason));
+  window.addEventListener("securitypolicyviolation", reportViolation);
   return {
     // Render errors, which the router catches. Uncaught ones reach `window` by themselves.
     onCaughtError(error) {

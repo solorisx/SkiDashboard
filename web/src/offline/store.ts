@@ -17,6 +17,9 @@ export const ASK_MS = 30_000;
 export const LIMIT = 20 * 1024 * 1024;
 /** Since it was last loaded. Later it is neither shown nor kept; while the app stays closed nothing can delete it. */
 export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Any season can be looked at, and an empty answer has hardly a size: so many answers of a season stay at most. */
+export const MOST_OF_SEASONS = 100;
+const OF_A_SEASON = /[?&]season=/;
 
 /** The same for everyone: these answers name no user. */
 const SHARED = /\/(map-config|areas\/\d+\/map)$/;
@@ -62,7 +65,7 @@ async function forget(url: string, cache: Cache) {
 }
 
 /** The lists and sums a day counts in. */
-const COUNTED = /\/(days|season|areas(\/totals|\/\d+\/ridden)?)$/;
+const COUNTED = /\/(days|recap|seasons?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/ridden)?)$/;
 
 /** When a day was last changed, in any tab. An answer about days that was asked for before may not know of it. */
 const CHANGED = "slopelog-changed";
@@ -74,20 +77,33 @@ function isOutdated(url: string, sent: number) {
   return (COUNTED.test(path) || /\/days\/\d/.test(path)) && sent <= changed && changed <= Date.now();
 }
 
-/** After every write to a day (api/client.ts): it goes, and with it every list and sum that still has it as it was. Never throws. */
-export async function dropDay(id: string): Promise<void> {
+/** After a write: what it made wrong goes, and no answer asked for before is stored (`isOutdated`). Never throws. */
+async function written(drop: (cache: Cache) => Promise<unknown>) {
   try {
     const user = holder();
     if (!user) return;
     localStorage.setItem(CHANGED, String(Date.now()));
-    await change(user, async (cache) => {
-      await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
-      for (const { url } of await cache.keys()) if (COUNTED.test(pathOf(url))) await cache.delete(url);
-    });
+    await change(user, drop);
   } catch {
     // Without storage nothing is stored
   }
 }
+
+/** After every write to a day (api/client.ts): it goes, and with it every list and sum that still has it as it was. */
+export const dropDay = (id: string): Promise<void> =>
+  written(async (cache) => {
+    await forget(`${window.location.origin}/api/v1/days/${id}`, cache);
+    for (const { url } of await cache.keys()) if (COUNTED.test(pathOf(url))) await cache.delete(url);
+  });
+
+/** After a write to a trip's name (api/client.ts): the trips and that trip's days, which alone say it, go. */
+export const dropTrips = (dayIds: number[]): Promise<void> =>
+  written(async (cache) => {
+    for (const { url } of await cache.keys()) {
+      const path = pathOf(url);
+      if (/\/trips(\/\d+)?$/.test(path) || dayIds.some((id) => path.endsWith(`/days/${id}`))) await cache.delete(url);
+    }
+  });
 
 /** A good answer to a GET, or one that `isGone`. Never throws: a full or refused storage leaves the app as it is. */
 export async function keep(url: string, response: Response, sent = Date.now()): Promise<void> {
@@ -119,7 +135,7 @@ export async function keep(url: string, response: Response, sent = Date.now()): 
 
 const last = ({ url }: { url: string }) => Number(FIRST.test(pathOf(url)));
 
-/** What is too old goes, then the oldest down to the limit. */
+/** What is too old goes, and the oldest of the seasons beyond their number, then the oldest down to the limit. */
 async function shrink(cache: Cache) {
   const entries: { url: string; size: number; at: number }[] = [];
   for (const entry of await cache.matchAll()) {
@@ -127,8 +143,12 @@ async function shrink(cache: Cache) {
     if (isOld(entry)) await cache.delete(url);
     else entries.push({ url, size: Number(entry.headers.get("X-Stored-Size")), at: timeOf(entry) });
   }
-  let size = entries.reduce((sum, entry) => sum + entry.size, 0);
-  for (const entry of entries.toSorted((a, b) => last(a) - last(b) || a.at - b.at)) {
+  const seasonal = entries.filter(({ url }) => OF_A_SEASON.test(url)).toSorted((a, b) => b.at - a.at);
+  const beyond = new Set(seasonal.slice(MOST_OF_SEASONS));
+  for (const { url } of beyond) await cache.delete(url);
+  const stay = entries.filter((entry) => !beyond.has(entry));
+  let size = stay.reduce((sum, entry) => sum + entry.size, 0);
+  for (const entry of stay.toSorted((a, b) => last(a) - last(b) || a.at - b.at)) {
     if (size <= LIMIT) return;
     await cache.delete(entry.url);
     size -= entry.size;

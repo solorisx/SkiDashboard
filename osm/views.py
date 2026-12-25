@@ -6,8 +6,9 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.serializers import serialize
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponseNotFound
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,6 +18,7 @@ from django.views.decorators.http import require_POST
 
 from dal import autocomplete
 
+from core.text import is_storable
 from . import import_status
 from .forms import (
     OSMSyncForm,
@@ -75,7 +77,7 @@ def sync_osm(request):
         "aerialways_without_stations": Aerialway.objects.filter(station_nodes__isnull=True).distinct().count(),
         "aerialways_by_type": aerialways_by_type,
         "stations": Station.objects.count(),
-        "nodes": Node.objects.count(),
+        "nodes": _estimated_rows(Node),
     }
 
     last_run = import_status.last_run()
@@ -98,6 +100,14 @@ def sync_osm(request):
             "weekly_import": _weekly_import_text(),
         },
     )
+
+
+def _estimated_rows(model):
+    """The number of rows as Postgres last estimated it, None if it never has; counting reads the whole table."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT reltuples FROM pg_class WHERE oid = %s::regclass", [model._meta.db_table])
+        (rows,) = cursor.fetchone()
+    return None if rows < 0 else int(rows)
 
 
 def _weekly_import_text():
@@ -159,16 +169,23 @@ def assign_skiarea_network(request):
         if form.is_valid():
             skiarea = form.cleaned_data["skiarea"]
             skiarea_network = form.cleaned_data["skiarea_network"]
-            _, created = SkiAreaNetworkMember.objects.get_or_create(
-                ski_area_network=skiarea_network,
-                member=skiarea,
-                valid_from=form.cleaned_data["valid_from"],
-                valid_to=form.cleaned_data["valid_until"],
-            )
-            if created:
-                messages.success(request, f"Successfully assigned ski area {skiarea} to network {skiarea_network}")
-            else:
+            period = {
+                "ski_area_network": skiarea_network,
+                "member": skiarea,
+                "valid_from": form.cleaned_data["valid_from"],
+                "valid_to": form.cleaned_data["valid_until"],
+            }
+            if SkiAreaNetworkMember.objects.filter(**period).exists():
                 messages.warning(request, f"Ski area {skiarea} already assigned to network {skiarea_network}")
+                return redirect("sync_osm")
+            member = SkiAreaNetworkMember(**period)
+            try:
+                member.full_clean()
+            except ValidationError as error:
+                messages.error(request, f"Error assigning ski area to network: {' '.join(error.messages)}")
+            else:
+                member.save()
+                messages.success(request, f"Successfully assigned ski area {skiarea} to network {skiarea_network}")
             return redirect("sync_osm")
         else:
             messages.error(request, f"Error assigning ski area to network: {form.errors}")
@@ -179,6 +196,9 @@ class SkiAreaAutocomplete(autocomplete.Select2QuerySetView):
     def get_queryset(self):
 
         if not self.request.user.is_authenticated:
+            return SkiArea.objects.none()
+
+        if not is_storable(self.q):
             return SkiArea.objects.none()
 
         qs = SkiArea.objects.filter(~Q(name__icontains="unnamed"), way__isnull=False)
@@ -193,6 +213,9 @@ class SkiAreaNetworkAutocomplete(autocomplete.Select2QuerySetView):
     def get_queryset(self):
 
         if not self.request.user.is_authenticated:
+            return SkiAreaNetwork.objects.none()
+
+        if not is_storable(self.q):
             return SkiAreaNetwork.objects.none()
 
         qs = SkiAreaNetwork.objects.filter(~Q(name__icontains="unnamed"))
