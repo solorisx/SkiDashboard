@@ -162,8 +162,9 @@ class AreaMoveTests(MovesMixin, TestCase):
             self.assertEqual(area_streaks, [f"STREAK_SKI_AREA_{length}D"])
 
     def test_a_day_that_stays_becomes_the_first_of_the_old_area(self):
-        self.season_pass(skiarea=self.old, valid_from=day(1).date())
-        moved, kept = self.skied(0), self.skied(1)
+        self.season_pass(skiarea=self.old, valid_from=day(5).date())
+        # Days apart, so that no streak has the later one judged anyway
+        moved, kept = self.skied(0), self.skied(5)
         for activity in (moved, kept):
             assign_badges(activity)
         self.assertNotIn("FIRST_SKI_AREA", self.badges(kept))
