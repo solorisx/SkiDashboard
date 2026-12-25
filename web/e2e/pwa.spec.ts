@@ -762,6 +762,65 @@ ownSession("without the part that signs out when there is no signal, nothing is 
   expect(await answers(page)).toEqual([]);
 });
 
+ownSession("after one start the last days are there without a signal with their maps, though never opened, and so is an area opened before", async ({ page, context, owner }) => {
+  // The five seconds before it begins, and the rest of a day in between
+  ownSession.setTimeout(60_000);
+  const outside: string[] = [];
+  const asked: string[] = [];
+  const origin = new URL(page.url()).origin;
+  // From the pages and from the app's worker
+  context.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin && url.protocol !== "blob:") outside.push(url.href);
+    else if (url.pathname.startsWith("/api/v1/")) asked.push(url.pathname + url.search);
+  });
+  await page.goto("/app/areas/1");
+  await expect(page.locator("main h1")).toBeVisible();
+  await page.goto("/app/");
+  await controlled(page);
+  const links = page.locator('main a[href^="/app/days/"]');
+  await expect(links.first()).toBeVisible();
+  const days = await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!));
+  outside.length = 0;
+  // The last step: the figures of this season, which nobody has opened
+  await page.waitForResponse(/\/areas\/1\/ridden\?season=/, { timeout: 30_000 });
+  await expect.poll(async () => (await answers(page, owner)).filter((path) => /\/days\/\d+\/map$/.test(path))).toHaveLength(days.length);
+  await expect.poll(async () => (await answers(page, owner)).filter((path) => path.endsWith("/areas/1/ridden"))).toHaveLength(2);
+  expect(outside).toEqual([]);
+
+  // The next start asks for its own screen only
+  asked.length = 0;
+  await page.reload();
+  await expect(links.first()).toBeVisible();
+  await page.waitForTimeout(7000);
+  expect(asked.filter((path) => !/\/(me|season|days\?[^/]*|settings[^/]*|client-errors)$/.test(path))).toEqual([]);
+
+  await context.setOffline(true);
+  await page.goto(days[0]!);
+  await expect(page.locator("main h1")).toBeVisible();
+  // Outside the covered areas there may be no more than a track
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  await page.goto(days.at(-1)!);
+  await expect(page.locator("[data-ready]")).toBeVisible();
+
+  const from = Date.now();
+  await page.goto("/app/areas/1");
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  expect(Date.now() - from).toBeLessThan(2000);
+  await expect(page.getByRole("heading", { name: /lifts ridden$/ })).toBeVisible();
+  await page.getByRole("button", { name: "This season" }).click();
+  await expect(page.getByRole("heading", { name: /ridden this season$/ }).first()).toBeVisible();
+  // Some line near the middle
+  const map = (await page.locator("[data-ready]").boundingBox())!;
+  const tapped = page.locator("main output").filter({ has: page.getByRole("button", { name: "Close" }) });
+  await expect(async () => {
+    for (let step = 1; step < 12 && !(await tapped.count()); step++) {
+      await page.mouse.click(map.x + map.width / 2, map.y + (map.height * step) / 14);
+    }
+    await expect(tapped).toHaveCount(1, { timeout: 500 });
+  }).toPass({ timeout: 5000 });
+});
+
 /**
  * As another app shares: a post to the share address, which the worker takes. Not by a form: the browser under test
  * can't read files submitted that way. Returns where a form's post would have been sent on to.

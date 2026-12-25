@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.management import call_command
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from pyproj import Geod
 
 from activities.activity_parser import ActivityParser, _lap_line, calc_ridden_segments
@@ -52,7 +54,7 @@ def along(start, end, step=20):
     return [tuple(a + (b - a) * i / steps for a, b in zip(start, end)) for i in range(steps + 1)]
 
 
-class PisteMatchingTests(TestCase):
+class PisteCase(TestCase):
     def setUp(self):
         self.parser = ActivityParser()
         self.osm_ids = count(1)
@@ -60,10 +62,10 @@ class PisteMatchingTests(TestCase):
         self.activity = make_activity(user, START, "1")
         self.samples = []  # (x, y) metres, one every 2 s
 
-    def piste(self, name, *points):
+    def piste(self, name, *points, **fields):
         way = Way.objects.create(osm_id=next(self.osm_ids))
         geom = LineString([lonlat(*p) for p in points], srid=4326)
-        piste = Piste.objects.create(way=way, name=name, geom=geom, piste_type="downhill")
+        piste = Piste.objects.create(way=way, name=name, geom=geom, **{"piste_type": "downhill", **fields})
         segment = PisteSegment.objects.create(geom=geom)
         segment.piste.add(piste)
         return piste
@@ -109,6 +111,16 @@ class PisteMatchingTests(TestCase):
         links = ActivityPisteSegment.objects.filter(activity=self.activity)
         return sorted(piste.name for link in links for piste in link.piste_segment.piste.all())
 
+    def clear(self):
+        """Removes laps, rides and pistes, for the next subtest."""
+        Lap.objects.all().delete()
+        ActivityPisteSegment.objects.all().delete()
+        Piste.objects.all().delete()
+        PisteSegment.objects.all().delete()
+        self.samples = []
+
+
+class PisteMatchingTests(PisteCase):
     def test_noisy_run_rides_its_piste_but_not_one_60_m_away(self):
         self.piste("Skied", (0, 1000), (0, 0))
         self.piste("Parallel", (60, 1000), (60, 0))
@@ -143,13 +155,49 @@ class PisteMatchingTests(TestCase):
         self.match()
         self.assertEqual(self.linked(), [])
 
-    def clear(self):
-        """Removes laps, rides and pistes, for the next subtest."""
-        Lap.objects.all().delete()
-        ActivityPisteSegment.objects.all().delete()
-        Piste.objects.all().delete()
-        PisteSegment.objects.all().delete()
-        self.samples = []
+    def beside_blue(self, **fields):
+        """The names ridden by a run along Blue 1, with a second way 20 m beside it."""
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.piste("Lantern", (20, 1000), (20, 0), **fields)
+        self.lap(along((0, 1000), (0, 0)))
+        self.match()
+        ridden = self.ridden()
+        self.clear()
+        return sorted(ridden)
+
+    def test_only_downhill_pistes_connections_and_fun_parks_are_ridden(self):
+        cases = {
+            True: ("downhill", "connection", "snow_park", "downhill;sled", "sled; downhill", " Downhill ", "Snow_Park")
+            + ("hike;connection", None, ""),
+            False: ("sled", "nordic", "skitour", "hike", "playground", "sled;hike", "downhill_bike", "x_downhill"),
+        }
+        for ridden, types in cases.items():
+            for piste_type in types:
+                with self.subTest(piste_type=piste_type):
+                    expected = ["Blue 1", "Lantern"] if ridden else ["Blue 1"]
+                    self.assertEqual(self.beside_blue(piste_type=piste_type), expected)
+
+    def test_freeride_and_backcountry_stay_excluded(self):
+        for field in ({"piste_difficulty": "freeride"}, {"piste_grooming": "backcountry"}):
+            for piste_type in ("downhill", None):
+                with self.subTest(piste_type=piste_type, **field):
+                    self.assertEqual(self.beside_blue(piste_type=piste_type, **field), ["Blue 1"])
+
+    def test_other_types_add_no_query(self):
+        def queries():
+            with CaptureQueriesContext(connection) as context:
+                self.parser._process_piste_rides(self.activity)
+            return len(context)
+
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.lap(along((0, 1000), (0, 0)))
+        queries()  # so that both counted runs replace a ride
+        alone = queries()
+        for x, piste_type in enumerate(("sled", "nordic", "hike"), 1):
+            self.piste(piste_type, (5 * x, 1000), (5 * x, 0), piste_type=piste_type)
+
+        self.assertEqual(queries(), alone)
+        self.assertEqual(self.ridden(), ["Blue 1"])
 
     def crossing(self, length, angle=90.0, at=0.5, reach=300):
         """A run that crosses a way of ``length`` m from (0, 0) to the north, ``at`` this share of it."""
@@ -345,3 +393,113 @@ class PisteMatchingTests(TestCase):
         ActivityPisteSegment.objects.create(activity=self.activity, piste_segment=old)
         call_command("update_segments", "--reset")
         self.assertFalse(PisteSegment.objects.filter(pk=old.pk).exists())
+
+
+def run_through(*corners, step=20):
+    """(x, y) metres every ``step`` m from each corner to the next."""
+    points = [corners[0]]
+    for a, b in zip(corners, corners[1:]):
+        points += along(a, b, step)[1:]
+    return points
+
+
+class PisteBesideTests(PisteCase):
+    """One run doesn't count for the piste beside it."""
+
+    def ride(self, *corners):
+        self.lap(run_through(*corners))
+        self.match()
+        return sorted(self.ridden())
+
+    def two(self, *corners, x=40):
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.piste("Red 2", (x, 1000), (x, 0))
+        return self.ride(*corners)
+
+    def test_only_the_piste_the_run_was_on(self):
+        self.assertEqual(self.two((0, 1000), (0, 0)), ["Blue 1"])
+        self.assertEqual(self.linked(), ["Blue 1", "Red 2"])  # segments are another rule
+
+    def test_between_them_both_stay(self):
+        self.assertEqual(self.two((20, 1000), (20, 0)), ["Blue 1", "Red 2"])
+
+    def test_from_one_to_the_other_halfway_both_stay(self):
+        self.assertEqual(self.two((0, 1000), (0, 500), (40, 500), (40, 0)), ["Blue 1", "Red 2"])
+
+    def test_a_single_piste_35_m_beside_its_line_stays(self):
+        self.piste("Blue 1", (0, 1000), (0, 0))
+        self.assertEqual(self.ride((35, 1000), (35, 0)), ["Blue 1"])
+
+    def test_the_piste_must_run_beside(self):
+        # Bad GPS on the lower one, and one higher up that fits
+        self.piste("Upper", (0, 900), (0, 500))
+        self.piste("Lower", (0, 400), (0, 0))
+        self.assertEqual(self.ride((0, 900), (0, 500), (35, 400), (35, 0)), ["Lower", "Upper"])
+        self.clear()
+        # Fits, but lies beside less than half of it
+        self.piste("Long", (0, 1000), (0, 0))
+        self.piste("Below", (35, 400), (35, -300))
+        self.assertEqual(self.ride((35, 1000), (35, -300)), ["Below", "Long"])
+
+    def test_a_piste_takes_no_place_if_it_does_not_fit_itself(self):
+        # Beside both, 30 m from Blue 1 and 45 m from Red 2: neither is within 25 m of the run
+        self.assertEqual(self.two((-30, 1000), (-30, 0), x=15), ["Blue 1", "Red 2"])
+
+    def test_the_other_is_at_least_half_as_long(self):
+        for length, expected in ((90, ["Long", "Short"]), (110, ["Short"])):
+            with self.subTest(length=length):
+                self.piste("Long", (0, 200), (0, 0))
+                self.piste("Short", (35, 40 + length), (35, 40))
+                self.assertEqual(self.ride((35, 200), (35, 0)), expected)
+                self.clear()
+
+    def test_the_other_is_at_least_10_m_nearer(self):
+        self.assertEqual(self.two((28, 1000), (28, 0), x=48), ["Blue 1", "Red 2"])  # 8 m
+        self.clear()
+        self.assertEqual(self.two((30, 1000), (30, 0), x=48), ["Red 2"])  # 12 m
+
+    def test_a_piste_that_was_the_nearer_one_for_a_good_part_stays(self):
+        self.assertEqual(self.two((0, 1000), (0, 600), (40, 600), (40, 0)), ["Blue 1", "Red 2"])
+
+    def test_points_up_to_100_m_from_the_piste_are_compared(self):
+        # 26 % nearer to Blue 1, but 32 % if the part 60 m from it were left out
+        self.assertEqual(self.two((8, 1000), (8, 740), (40, 740), (40, 200), (60, 200), (60, 0)), ["Red 2"])
+
+    def test_only_where_the_two_are_side_by_side(self):
+        # The run goes along O, then past the end of the next piste up, a little beside it
+        self.piste("Next", (0, 560), (0, 500))
+        self.piste("O", (0, 500), (0, 0))
+        self.assertEqual(self.ride((28, 530), (28, 505), (0, 495), (0, 0)), ["Next", "O"])
+
+    def test_a_bend_with_many_vertices_does_not_change_the_share(self):
+        self.piste("Bend", (0, 1000), *[(0, 100 - i / 2) for i in range(200)], (0, 0))
+        self.piste("Red 2", (35, 1000), (35, 0))
+        self.assertEqual(self.ride((35, 1000), (35, 100), (0, 100), (0, 0)), ["Red 2"])
+
+    def test_areas_are_left_alone(self):
+        self.piste("Area", (0, 500), (0, 0), (-5, 0), (0, 500))
+        self.piste("Red 2", (40, 500), (40, 0))
+        area, red = Piste.objects.order_by("name")
+        run = LineString([(x, y) for x, y in ((0, 500), (0, 0))], srid=4326)
+        for x, expected in ((40, [area, red]), (0, [area, red])):
+            with self.subTest(x=x):
+                track = LineString([lonlat(x, 500), lonlat(x, 0)], srid=4326)
+                run = track.transform(32632, clone=True)
+                with self.assertNumQueries(0):
+                    self.assertEqual(self.parser._without_pistes_beside([area, red], run, 32632), expected)
+
+    def test_a_kept_ride_keeps_its_time(self):
+        for with_streams in (True, False):
+            with self.subTest(with_streams=with_streams):
+                self.piste("Red 2", (40, 1000), (40, 0))
+                self.piste("Blue 1", (0, 1000), (0, 0))
+                lap = self.lap(run_through((0, 1100), (0, 0)))
+                streams = self.streams() if with_streams else None
+                red, blue = Piste.objects.order_by("-name")
+                expected = {r.piste: r.timestamp for r in self.parser._timed_piste_rides(lap, [red, blue], streams)}
+
+                self.match(streams)
+
+                ride = PisteRide.objects.get()
+                self.assertEqual((ride.piste, ride.timestamp), (blue, expected[blue]))
+                self.clear()
