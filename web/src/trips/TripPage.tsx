@@ -105,9 +105,9 @@ function RenameForm({ trip, close }: { trip: Trip; close: (saved: boolean) => vo
     const typed = name.trim();
     // Counted as the server counts them
     const length = [...typed].length;
-    const problem = !VISIBLE.test(typed) ? t("trip.empty") : length > MOST_CHARACTERS ? t("trip.tooLong", { count: MOST_CHARACTERS }) : "";
-    setWrong(problem);
-    if (problem) {
+    const found = !VISIBLE.test(typed) ? t("trip.empty") : length > MOST_CHARACTERS ? t("trip.tooLong", { count: MOST_CHARACTERS }) : "";
+    setWrong(found);
+    if (found) {
       rename.reset();
       field.current?.focus();
       return;
