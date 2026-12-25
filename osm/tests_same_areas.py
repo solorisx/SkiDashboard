@@ -240,8 +240,8 @@ class OutlineOrderTests(TestCase):
         self.assertEqual(outline_cutoff(), IMPORT - history.SPREAD)
 
     def test_an_outline_never_dated_counts_from_when_it_was_stored(self):
-        dated = seen(around(3, osm_id=101), IMPORT)
         old = around(3, osm_id=100)
+        dated = seen(around(3, osm_id=101), IMPORT)
         SkiArea.objects.filter(pk=old.pk).update(created_on=LONG_AGO)
         topology.bump_map()
 

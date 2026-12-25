@@ -16,7 +16,7 @@ outlines on the map, so nothing can be led back.
 from django.core.cache import cache
 from django.db import connection
 from django.db.models import Case, CharField, Count, Max, Q, Value, When
-from django.db.models.functions import Cast, Coalesce, Concat
+from django.db.models.functions import Cast, Concat
 
 from . import history, topology
 from .models import Aerialway, LiftFilterConfig, Node, SkiArea, Station
@@ -74,9 +74,10 @@ def compute_outline_cutoff():
     if newest is None:
         return None
     limit = newest - history.SPREAD
-    # As for lifts (``history``): the former import could stop half way and leave most rows with an older date
-    seen = outlines.alias(seen=Coalesce("verified_on", "created_on"))
-    counts = seen.aggregate(all=Count("pk"), recent=Count("pk", filter=Q(seen__gte=limit)))
+    # As for lifts (``history``): the former import could stop half way and leave most rows with an older date. Those
+    # stored since and not confirmed yet don't count: a file that confirms nothing must not make any outline gone
+    counted = outlines.filter(Q(verified_on__isnull=False) | Q(created_on__lt=limit))
+    counts = counted.aggregate(all=Count("pk"), recent=Count("pk", filter=Q(verified_on__gte=limit)))
     return limit if counts["recent"] * 2 >= counts["all"] else None
 
 

@@ -236,6 +236,17 @@ class OutlineDatingTests(TestCase):
         self.assertEqual(self.dates()[20], self.LONG_AGO)
         self.assertEqual(self.gone(), [])
 
+    def test_new_outlines_do_not_make_up_while_nothing_counts_as_gone(self):
+        # The former import stopped early: too few are recent for any to be gone
+        SkiArea.objects.filter(osm_id=20).update(verified_on=self.LONG_AGO + timedelta(days=30))
+        ways = self.without(22, 23, 24)
+        ways.update({number: (self.RING, WINTER) for number in range(30, 50)})
+
+        with self.assertLogs("osm.osm_parser", "ERROR"):
+            import_map(ways, scope=ALL)
+
+        self.assertEqual(self.dates()[21], self.LONG_AGO)
+
     def test_an_areas_pass_stopped_half_way_dates_nothing(self):
         real = osm_parser.process_areas
 
