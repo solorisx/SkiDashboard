@@ -7,13 +7,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from activities import sync_status
+from activities import strava_link, sync_status
 from core.models import UserProfile
 
 URL = "/api/v1/strava"
@@ -74,6 +75,8 @@ class StravaApiTests(TestCase):
                 "history": None,
                 "may_write": False,
                 "missing": [],
+                "has_password": False,
+                "can_sign_in": False,
             },
         )
         for secret in SECRETS:
@@ -230,3 +233,84 @@ class StravaApiTests(TestCase):
         response = self.change({"may_write": False}, strict)
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "csrf_failed"))
         self.assertTrue(self.stored())
+
+    def confirm(self, verified=True):
+        EmailAddress.objects.create(user=self.user, email="skier@example.test", verified=verified)
+
+    def disconnect(self, client=None):
+        with patch("activities.strava_link.disconnect_strava", return_value=True) as revoke:
+            response = (client or self.client).delete(URL)
+        return response, revoke
+
+    def test_disconnect(self):
+        self.link()
+        self.link(self.other)
+        self.confirm()
+        UserProfile.objects.update(opt_in_strava_write=True)
+        sync_status.start(self.user.id, sync_status.LISTING)
+        self.session_has(strava_reauth_needed=True, strava_reauth_write_scope=True, strava_missing=["read"])
+        response, revoke = self.disconnect()
+        self.assertEqual((response.status_code, response.json()), (200, {"revoked": True}))
+        revoke.assert_called_once()
+        self.assertEqual(SocialAccount.objects.get().user, self.other)
+        self.assertEqual(SocialToken.objects.get().account.user, self.other)
+        self.assertEqual((self.stored(), self.stored(self.other)), (False, True))
+        for mark in ("strava_reauth_needed", "strava_reauth_write_scope", "strava_missing"):
+            self.assertNotIn(mark, self.client.session)
+        found = self.client.get(URL).json()
+        self.assertEqual((found["connected"], found["sync"]["state"], found["may_write"]), (False, "idle", False))
+        self.assertEqual(self.disconnect()[0].json(), {"revoked": None})
+
+    def test_what_the_ways_in_are(self):
+        self.confirm(verified=False)
+        found = self.client.get(URL).json()
+        self.assertEqual((found["has_password"], found["can_sign_in"]), (False, False))
+        self.user.set_password("pw-not-a-secret")
+        self.user.save()
+        EmailAddress.objects.update(verified=True)
+        self.client.force_login(self.user)
+        found = self.client.get(URL).json()
+        self.assertEqual((found["has_password"], found["can_sign_in"]), (True, True))
+
+    def test_without_a_confirmed_address_nothing_changes(self):
+        self.link()
+        self.confirm(verified=False)
+        UserProfile.objects.update(opt_in_strava_write=True)
+        response, revoke = self.disconnect()
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (409, "no_way_in"))
+        revoke.assert_not_called()
+        self.assertEqual((SocialAccount.objects.count(), SocialToken.objects.count(), self.stored()), (1, 1, True))
+
+    def test_busy(self):
+        self.session_has(strava_missing=["read"])
+        with patch("activities.strava_link.disconnect", side_effect=strava_link.Busy):
+            response = self.client.delete(URL)
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (503, "busy"))
+        self.assertIn("strava_missing", self.client.session)
+
+    def test_disconnect_refused(self):
+        self.link()
+        self.confirm()
+        self.assertEqual(self.disconnect(Client())[0].status_code, 401)
+        strict = Client(enforce_csrf_checks=True)
+        strict.force_login(self.user)
+        response, revoke = self.disconnect(strict)
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (403, "csrf_failed"))
+        revoke.assert_not_called()
+        self.assertEqual(SocialAccount.objects.count(), 1)
+
+    def test_the_old_button_keeps_the_way_in(self):
+        self.link()
+        with patch("activities.strava_link.disconnect_strava", return_value=True) as revoke:
+            response = self.client.post(reverse("strava-unlink"), follow=True)
+        self.assertContains(response, "Confirm your email address first")
+        revoke.assert_not_called()
+        self.assertEqual(SocialAccount.objects.count(), 1)
+        self.confirm()
+        with patch("activities.strava_link.disconnect", side_effect=strava_link.Busy):
+            response = self.client.post(reverse("strava-unlink"), follow=True)
+        self.assertContains(response, "try again in a minute")
+        with patch("activities.strava_link.disconnect_strava", return_value=False):
+            response = self.client.post(reverse("strava-unlink"), follow=True)
+        self.assertContains(response, "under My Apps")
+        self.assertFalse(SocialAccount.objects.exists())

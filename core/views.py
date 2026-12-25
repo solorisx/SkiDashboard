@@ -25,7 +25,7 @@ from activities import history_import
 from activities.models import Activity
 from activities.views import home_stats, season_stats
 
-from activities.strava_interface import deauthorize_strava
+from activities import strava_link
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
@@ -34,8 +34,9 @@ from django.urls import reverse
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
+from allauth.account.models import EmailAddress
 from allauth.account.views import LogoutView
-from allauth.socialaccount.models import SocialAccount, SocialToken
+from allauth.socialaccount.models import SocialAccount
 
 from . import profile_settings
 from .account_deletion import delete_account, disconnect_strava, is_busy
@@ -223,19 +224,20 @@ def strava_connection_view(request):
 @login_required
 @require_http_methods(["POST"])
 def strava_unlink_view(request):
-    sa = SocialAccount.objects.filter(user=request.user, provider="strava").first()
-    if not sa:
-        messages.info(request, "Your account is not linked to Strava.")
-        return redirect("strava-connection")
     try:
-        deauthorize_strava(request.user)
-    except Exception:
-        messages.warning(request, "Could not reach Strava to revoke; unlinking locally.")
-
-    logger.debug("Deleting Strava SocialAccount and SocialToken for user %s", request.user.id)
-    SocialToken.objects.filter(account=sa).delete()
-    sa.delete()
-    messages.success(request, "Strava has been unlinked.")
+        revoked = strava_link.disconnect(request.user)
+    except strava_link.NoWayIn:
+        messages.error(request, "Confirm your email address first: you may have no other way to sign in.")
+    except strava_link.Busy:
+        messages.error(request, "That didn't work just now. Please try again in a minute.")
+    else:
+        strava_link.forget_marks(request)
+        if revoked is None:
+            messages.info(request, "Your account is not linked to Strava.")
+        else:
+            if not revoked:
+                messages.warning(request, "Strava didn't answer: remove Slopelog at Strava under My Apps.")
+            messages.success(request, "Strava has been unlinked.")
     return redirect("strava-connection")
 
 
@@ -469,7 +471,6 @@ def premium_info(request):
 
 def _bmc_find_users(email):
     """Ids of active users with a verified address matching ``email`` (case-insensitive)."""
-    from allauth.account.models import EmailAddress
 
     return sorted(
         set(

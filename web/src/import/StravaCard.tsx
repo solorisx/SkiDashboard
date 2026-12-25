@@ -4,6 +4,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
@@ -14,7 +15,6 @@ import { t } from "../messages/import";
 import { t as settingsText } from "../messages/settings";
 
 const CONNECT = "/accounts/strava/login/?process=connect&next=/app/import";
-const DISCONNECT = "/accounts/strava/connection/";
 const RUNNING = ["queued", "listing", "importing", "waiting"];
 /** A sync that waited is given this long past its time to report again. */
 const RESUME_GRACE_MS = 60_000;
@@ -248,9 +248,9 @@ export function StravaCard() {
               {t("strava.sync")}
             </button>
           )}
-          <a href={DISCONNECT} className={`${link} text-sm`}>
+          <Link to="/settings/strava" className={`${link} text-sm`}>
             {t("strava.disconnect")}
-          </a>
+          </Link>
         </div>
       )}
     </Card>
