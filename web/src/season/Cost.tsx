@@ -52,6 +52,8 @@ function Figure({ cost, soFar }: { cost: SeasonCost; soFar: boolean }) {
 /** A pass with its lines of the Passes tab, or with `unused` that it isn't in the figure. */
 function Pass({ pass, unused, now }: { pass: SeasonPass; unused: boolean; now: string }) {
   const ended = hasEnded(pass, now);
+  // Without prices only what it takes: the pass's own cost a day would seem to contradict the figure above
+  const verdict = () => (pass.verdict.state === "unpriced" ? missing(pass, ended) : ended ? result(pass) : headline(pass));
   return (
     <li className="border-t border-border first:border-0">
       <Link to={`/passes/${pass.id}`} className={row}>
@@ -60,10 +62,7 @@ function Pass({ pass, unused, now }: { pass: SeasonPass; unused: boolean; now: s
           {unused ? (
             <span className="block text-sm text-text-muted">{t("recap.cost.unused")}</span>
           ) : (
-            <>
-              <span className="block text-sm text-text-secondary">{ended ? result(pass) : headline(pass)}</span>
-              {pass.verdict.state === "unpriced" && !ended && <span className="block text-sm text-text-secondary">{missing(pass, false)}</span>}
-            </>
+            <span className="block text-sm text-text-secondary">{verdict()}</span>
           )}
         </span>
         <Chevron />

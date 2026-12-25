@@ -344,3 +344,18 @@ test("the installed app asks once that its storage stays; a tab never does", asy
   expect(persist).toHaveBeenCalledOnce();
   Reflect.deleteProperty(navigator, "storage");
 });
+
+const OLDER = "slopelog-data-1-index-old.js";
+
+test("once the list and the last days are there, what only an older build could read goes", async () => {
+  await startApp(() => entries.set(OLDER, new Map()));
+  expect(asked).toContain("/api/v1/days/91/map");
+  expect([...entries.keys()]).not.toContain(OLDER);
+});
+
+test("with one of the last days missing, what an older build stored stays", async () => {
+  answer = (path) => (path === "/api/v1/days/96/map" ? refusal(500) : byDefault(path));
+  await startApp(() => entries.set(OLDER, new Map()));
+  expect(asked).toContain("/api/v1/days/91/map");
+  expect([...entries.keys()]).toContain(OLDER);
+});

@@ -62,6 +62,7 @@ class ImportTaskTests(TestCase):
         self.load = self.patch(tasks, "load_osm", return_value=True)
         self.parse = self.patch(tasks, "parse_osm_file", return_value=COUNTS)
         self.followups = self.patch(tasks.osm_import_followups_task, "delay")
+        self.places = self.patch(tasks.update_places_task, "delay")
 
     def patch(self, target, name, **kwargs):
         patcher = mock.patch.object(target, name, **kwargs)
@@ -121,6 +122,17 @@ class ImportTaskTests(TestCase):
         for call in cache_set.call_args_list:
             self.assertTrue(call.args[0].startswith("zz-"))
             self.assertIsNone(call.args[2])
+
+    def test_places_alone_after_relations_alone(self):
+        self.run_task([False, False, True, False])
+
+        self.places.assert_called_once_with()
+        self.followups.assert_not_called()
+
+    def test_places_are_part_of_the_follow_ups_otherwise(self):
+        self.run_task([False, False, True, True])
+
+        self.places.assert_not_called()
 
     def test_no_follow_ups_with_relations_alone(self):
         self.run_task([False, False, True, False])
@@ -324,6 +336,9 @@ class FollowupTests(TestCase):
         patcher = mock.patch("activities.area_moves.move_days", self.order.move_days)
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(tasks, "update_places_task", self.order.places)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.object(tasks.update_piste_segments_task, "delay", self.order.segments)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -340,6 +355,7 @@ class FollowupTests(TestCase):
                 mock.call.move_rides(),
                 mock.call.move_days(),
                 mock.call.segments(None),
+                mock.call.places(),
             ],
         )
         self.assertIsNotNone(cache.get(tasks.segment_update_lock_key(None)))
@@ -374,6 +390,25 @@ class FollowupTests(TestCase):
         tasks.osm_import_followups_task()
 
         self.order.move_rides.assert_called_once_with()
+
+    def test_places_that_fail_are_logged(self):
+        self.order.places.side_effect = RuntimeError
+
+        with self.assertLogs("osm.tasks", "ERROR"):
+            tasks.osm_import_followups_task()
+
+        self.order.segments.assert_called_once_with(None)
+
+    def test_places_are_updated_also_while_segments_are_running_or_cannot_be_queued(self):
+        cache.add(tasks.segment_update_lock_key(None), 1)
+        tasks.osm_import_followups_task()
+        self.order.places.assert_called_once_with()
+
+        cache.clear()
+        self.order.segments.side_effect = OSError
+        with self.assertRaises(OSError):
+            tasks.osm_import_followups_task()
+        self.assertEqual(self.order.places.call_count, 2)
 
     def test_held_segment_lock_is_noted(self):
         cache.add(tasks.segment_update_lock_key(None), 1)

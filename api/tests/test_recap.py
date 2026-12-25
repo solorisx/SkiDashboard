@@ -461,6 +461,7 @@ class Cost(RecapTestCase):
             self.skied(home, [], 2025, 12, day)
         self.skied(away, [], 2025, 12, 3)
         self.day(2025, 12, 4)  # no area: named, not counted
+        self.day(2024, 12, 4)  # likewise, in another season
         self.assertEqual(
             self.cost(),
             {
@@ -549,9 +550,14 @@ class Cost(RecapTestCase):
         home, away = make_covered_area(), make_covered_area("Far")
         unused = self.season_pass(away, "500.00")
         self.season_pass(away, "400.00", valid=(date(2024, 11, 1), date(2025, 4, 30)))  # another season
+        self.skied(away, [], 2024, 12, 1)  # its day counts there, not here
+        # Valid in both seasons, with a day in the earlier one only
+        both = make_covered_area("Both")
+        earlier = self.season_pass(both, "300.00", valid=(date(2025, 4, 1), date(2026, 4, 30)))
+        self.skied(both, [], 2025, 5, 1)
         self.ticket(home, "60.00")
         self.skied(home, [], 2025, 12, 1)
-        self.assertFigure(chf("60.00"), passes=[], pass_ids=[], unused_pass_ids=[unused])
+        self.assertFigure(chf("60.00"), passes=[], pass_ids=[], unused_pass_ids=[unused, earlier])
 
     def test_the_passes_are_those_of_the_passes_tab(self):
         area = make_covered_area()
@@ -581,6 +587,17 @@ class Cost(RecapTestCase):
         self.skied(area, [], 2025, 12, 1)
         self.skied(far, [], 2025, 12, 1, 14)
         self.assertFigure(chf("60.00"), from_lowest=True)
+
+    def test_another_area_of_the_day_without_a_price_to_compare_makes_it_at_least(self):
+        area, far = make_covered_area(), make_covered_area("Far")
+        self.ticket(area, "60.00")
+        self.skied(area, [], 2025, 12, 1)
+        self.skied(far, [], 2025, 12, 1, 14)
+        self.assertFigure(chf("60.00"), from_lowest=True)  # no price
+        general = self.ticket(far, "40.00", "EUR", own=False)
+        self.assertFigure(chf("60.00"), from_lowest=True)  # one in another currency
+        TicketPrice.objects.filter(pk=general.pk).update(price_currency="CHF")
+        self.assertFigure(chf("60.00"), from_lowest=False)  # a lower one
 
     def test_a_range_alone_is_missing(self):
         area = make_covered_area()

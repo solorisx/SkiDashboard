@@ -26,15 +26,15 @@ SAMPLE = """
 
     from django.test import SimpleTestCase
 
-    from osm.osm_interface import TimeoutOverpass, get_country_code
+    from osm.osm_interface import TimeoutOverpass, get_osm_data
 
     URL = mock.patch.object(TimeoutOverpass, "default_url", "http://overpass.invalid/")
 
 
     class Unpatched(SimpleTestCase):
-        def test_country(self):
+        def test_query(self):
             with URL:
-                get_country_code(1, "Relation")
+                get_osm_data(1, "Relation")
 
 
     class Other(SimpleTestCase):
@@ -47,7 +47,7 @@ SAMPLE_CLASS_SETUP = """
 
     from django.test import SimpleTestCase
 
-    from osm.osm_interface import TimeoutOverpass, get_country_code
+    from osm.osm_interface import TimeoutOverpass, get_osm_data
 
 
     class Early(SimpleTestCase):
@@ -55,7 +55,7 @@ SAMPLE_CLASS_SETUP = """
         def setUpClass(cls):
             super().setUpClass()
             with mock.patch.object(TimeoutOverpass, "default_url", "http://overpass.invalid/"):
-                get_country_code(1, "Relation")
+                get_osm_data(1, "Relation")
 
         def test_nothing(self):
             pass
@@ -89,7 +89,7 @@ def run_sample(*arguments, source=SAMPLE, **extra):
 class CommandTests(SimpleTestCase):
     def assert_reported(self, run, host):
         self.assertEqual(run.returncode, 1, run.stderr)
-        self.assertIn("ERROR: test_country (guard_sample.Unpatched.test_country)", run.stderr)
+        self.assertIn("ERROR: test_query (guard_sample.Unpatched.test_query)", run.stderr)
         self.assertIn(f"OutsideRequest: a test tried to reach {host}", run.stderr)
 
     def test_a_forgotten_patch_is_an_error_of_its_test(self):
@@ -104,7 +104,7 @@ class CommandTests(SimpleTestCase):
             self.assert_reported(run, "overpass.invalid, port 80")
         else:  # Django can't send a traceback out of a worker: it names the test and stops
             self.assertNotEqual(run.returncode, 0)
-            self.assertIn("test_country", run.stdout + run.stderr)
+            self.assertIn("test_query", run.stdout + run.stderr)
             self.assertIn("OutsideRequest", run.stdout + run.stderr)
 
     def test_in_parallel_outside_a_test_the_run_ends(self):

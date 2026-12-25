@@ -311,9 +311,12 @@ def cost(scope, user, label):
             unpriced += 1
             continue
         ticket_totals[str(paid.currency)] += paid.amount
-        # Another area of the day can cost more, by a range or a general price: what was paid is then not less
+        # Another area of the day can cost more, by a range or a general price, or has no price to compare: what was
+        # paid is then not less
         known = day_ticket(areas, day, price_of, paid.currency)
-        from_lowest = from_lowest or (known.ticket_high or known.ticket) > paid
+        rows = [price_of(area_id, day) for area_id in areas]
+        unknown = any(row is None or row.price.currency != paid.currency for row in rows)
+        from_lowest = from_lowest or unknown or (known.ticket_high or known.ticket) > paid
 
     days = sum(map(here, ski_days.areas))
     currencies = pass_totals.keys() | ticket_totals.keys()

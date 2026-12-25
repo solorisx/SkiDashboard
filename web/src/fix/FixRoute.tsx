@@ -10,5 +10,6 @@ const screenOf = (id: number) => (fix: Awaited<ReturnType<typeof PARTS.fix>>) =>
 export function FixRoute({ part }: { part: "fix" }) {
   const { id = "" } = useParams();
   if (!/^\d{1,15}$/.test(id)) return <NotFoundPage />;
-  return <OnDemand key={id} part={part} title={t("day.correct")} show={screenOf(Number(id))} />;
+  const up = { to: `/days/${id}`, label: t("fix.back") };
+  return <OnDemand key={id} part={part} title={t("day.correct")} up={up} show={screenOf(Number(id))} />;
 }

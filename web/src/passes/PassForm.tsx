@@ -6,10 +6,10 @@ import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { CURRENCIES, deleted, deletePass, type PassIn, passesQuery, savePass, type SeasonPass } from "../api/passes";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { action, Failed, Heading, link, Loading, message, Page } from "../app/ui";
+import { action, danger, Failed, Heading, link, Loading, message, Page, secondary } from "../app/ui";
 import { t } from "../messages/passes";
 import { card, datesOf, name, today } from "./PassesPage";
-import { border, box, DANGER, field, secondary, type Target, TargetSearch } from "./TargetSearch";
+import { border, box, DANGER, field, type Target, TargetSearch } from "./TargetSearch";
 
 /** Where the form was opened from, by the state of its history entry: the pass's page, and the tab before that. */
 type From = { fromTab?: boolean; fromPass?: boolean } | null;
@@ -348,7 +348,7 @@ function Delete({ pass }: { pass: SeasonPass }) {
   if (!asking) {
     return (
       <div className="flex justify-center pt-4">
-        <button ref={opener} type="button" className={secondary} style={{ color: DANGER }} onClick={() => setAsking(true)}>
+        <button ref={opener} type="button" className={`${secondary} ${danger}`} onClick={() => setAsking(true)}>
           {t("form.delete")}
         </button>
       </div>
@@ -377,8 +377,8 @@ function Delete({ pass }: { pass: SeasonPass }) {
         <button
           type="button"
           aria-disabled={busy || undefined}
-          className={`${secondary} ${busy ? "opacity-60" : ""}`}
-          style={{ color: DANGER, ...border(true) }}
+          className={`${secondary} ${danger} ${busy ? "opacity-60" : ""}`}
+          style={border(true)}
           onClick={() => {
             if (busy) return;
             remove.mutate(undefined, {
@@ -417,8 +417,15 @@ function PassFormPage({ id }: { id?: number }) {
   // Opened from the tab or the pass's page and not there now: deleted, also where a reload has forgotten that
   const origin = useLocation().state as From;
   if (gone || (missing && (origin?.fromTab || origin?.fromPass))) return <Navigate to="/passes" replace />;
+  // The pass, as "Cancel" leads there; of one that is gone, the tab
+  const up =
+    id === undefined
+      ? undefined
+      : missing
+        ? { to: "/passes", label: t("passes.title") }
+        : { to: `/passes/${id}`, label: t("pass.yours"), behind: origin?.fromPass, replace: true };
   return (
-    <Page>
+    <Page up={up}>
       {!missing && (
         <Heading title={title} className="pb-3 text-2xl font-bold">
           {title}
@@ -427,16 +434,11 @@ function PassFormPage({ id }: { id?: number }) {
       {start && passes.data && me ? (
         <PassForm pass={start.pass} passes={passes.data} season={me.current_season} now={today(me.time_zone)} />
       ) : missing ? (
-        <>
-          <div className="py-4">
-            <Heading title={t("pass.notFound")} className={message}>
-              {t("pass.notFound")}
-            </Heading>
-          </div>
-          <Link to="/passes" className={link}>
-            {t("pass.all")}
-          </Link>
-        </>
+        <div className="py-4">
+          <Heading title={t("pass.notFound")} className={message}>
+            {t("pass.notFound")}
+          </Heading>
+        </div>
       ) : passes.isError ? (
         <Failed error={passes.error} retry={() => void passes.refetch()} />
       ) : (

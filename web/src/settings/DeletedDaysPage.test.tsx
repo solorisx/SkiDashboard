@@ -36,7 +36,7 @@ const answer = (status: number, code = "x", headers?: Record<string, string>) =>
   Response.json({ error: { code, message: "x", fields: [] } }, { status, ...(headers && { headers }) });
 const restored = (result: string) => async () => Response.json({ result });
 
-function show(list: object = days(2), write: () => Promise<Response> = restored("importing"), page = <DeletedDaysPage />) {
+function show(list: object = days(2), write: () => Promise<Response> = restored("importing"), page = <DeletedDaysPage />, at = "/settings/deleted-days") {
   sent = [];
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname } = new URL(request.url);
@@ -52,7 +52,7 @@ function show(list: object = days(2), write: () => Promise<Response> = restored(
   for (const key of ["days", "areas", "passes"]) client.setQueryData([key], {});
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{page}</MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>{page}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -80,7 +80,7 @@ test("lists each day with its date, its page at Strava and a button that names i
     "noopener noreferrer",
   ]);
   expect(screen.getByText("12 older ones aren't shown.")).toBeDefined();
-  expect(screen.getByRole("link", { name: t("deleted.back") }).getAttribute("href")).toBe("/settings");
+  expect(screen.getByRole("link", { name: t("more.settings") }).getAttribute("href")).toBe("/settings");
 });
 
 test("says when there are none", async () => {
@@ -174,6 +174,7 @@ test("after a restore neither the settings nor the list, seen again, has that da
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/settings/deleted-days" element={<DeletedDaysPage />} />
     </Routes>,
+    "/",
   );
   const serve = window.fetch;
   vi.stubGlobal("fetch", async (request: Request) =>
@@ -184,7 +185,7 @@ test("after a restore neither the settings nor the list, seen again, has that da
   const [row] = await rows();
   fireEvent.click(button(row!));
   await vi.waitFor(() => expect(said(row!)).toBe(t("deleted.importing")));
-  fireEvent.click(screen.getByRole("link", { name: t("deleted.back") }));
+  fireEvent.click(screen.getByRole("link", { name: t("more.settings") }));
   fireEvent.click(await screen.findByRole("link", { name: "Deleted days (1)" }));
   await vi.waitFor(async () => expect(await rows()).toHaveLength(1));
 });

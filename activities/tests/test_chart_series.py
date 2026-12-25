@@ -45,8 +45,8 @@ class ChartSeriesBadgeJoinTests(TestCase):
         area = SkiArea.objects.create(name="Verbier", osm_id=1)
         self.a = make_activity(self.user, utc(2026, 1, 10, 10), 1, total_descent=1000, num_lift_rides=5, ski_area=area)
         self.b = make_activity(self.user, utc(2026, 1, 12, 10), 2, total_descent=500, num_lift_rides=3, ski_area=area)
-        for i in range(3):
-            badge = Badge.objects.create(natural_key=f"test-{i}", name=f"Badge {i}", description="Test")
+        for step in (25, 50, 75):
+            badge = Badge.objects.create(natural_key=f"AREA:1:LIFTS:{step}", name=f"Badge {step}", description="Test")
             ActivityBadge.objects.create(activity=self.a, badge=badge)
 
     def test_insights_monthly_row(self):

@@ -1,4 +1,4 @@
-import type { Money, PassDetail, SeasonPass, TicketDay, TicketDays } from "../api/passes";
+import type { Comparison, ComparisonRow, Money, PassDetail, SeasonPass, TicketDay, TicketDays } from "../api/passes";
 
 export const chf = (amount: string): Money => ({ amount, currency: "CHF" });
 
@@ -57,6 +57,7 @@ export const ticketDays = (change: Partial<TicketDays> = {}): TicketDays => ({
   totals: [],
   unpriced_days: 0,
   days_without_area: 0,
+  compare_season: null,
   ...change,
 });
 
@@ -66,4 +67,62 @@ export function passDay(change: Partial<PassDetail["days"][number]> = {}): PassD
 
 export function passDetail({ days, other_days, ...change }: Change & Partial<Pick<PassDetail, "days" | "other_days">> = {}): PassDetail {
   return { ...seasonPass(change), days: days ?? [passDay()], other_days: other_days ?? [] };
+}
+
+type Compared = ComparisonRow["passes"][number];
+
+/** A listed pass of the season 2025/26 as the comparison names it; invented. */
+export function compared(name: string, price: Money = chf("980.00"), change: Partial<Compared> = {}): Compared {
+  return {
+    name,
+    price,
+    presale_until: null,
+    later_price: null,
+    valid_from: "2025-11-01",
+    valid_until: "2026-04-30",
+    limited: false,
+    ...change,
+  };
+}
+
+/** Of 27 days; equal `low` and `high` unless a second amount is given. */
+export function comparisonRow(passes: Compared[], low: string, high = low, ticket_days = 3, unpriced_days = 0): ComparisonRow {
+  return { passes, low: chf(low), high: chf(high), ticket_days, days_on_passes: 27 - ticket_days, unpriced_days };
+}
+
+const fictive = compared("Fictive Card", chf("899.00"), { presale_until: "2025-11-30", later_price: chf("999.00") });
+// 27 days at CHF 70 to 89
+export const ticketsOnly = comparisonRow([], "1890.00", "2403.00", 27);
+
+const cost = ({ low, high }: ComparisonRow) => Number(low.amount) + Number(high.amount);
+
+/** Throws on an answer the server can't give: rows out of order, or a first name that isn't the cheapest. */
+function possible(answer: Comparison) {
+  const { verdict, rows, named, mine } = answer;
+  if (verdict === "incomplete" || !rows.length) return answer;
+  if (rows.some((row, at) => at > 0 && cost(row) < cost(rows[at - 1]!))) throw new Error("Rows out of order");
+  const [first] = named;
+  if (first === null ? cost(mine!) > cost(rows[0]!) : first !== 0) throw new Error("The first name isn't the cheapest");
+  return answer;
+}
+
+export function comparison(change: Partial<Comparison> = {}): Comparison {
+  return possible({
+    season: "2025-2026",
+    running: false,
+    seasons: ["2025-2026", "2024-2025"],
+    days: 27,
+    days_without_area: 0,
+    currency: "CHF",
+    rates: [],
+    verdict: "cheapest",
+    named: [0],
+    rows: [comparisonRow([fictive], "1109.00", "1166.00"), ticketsOnly],
+    mine: null,
+    mine_left_out: false,
+    left_out: [],
+    tickets: [{ id: 1, name: "Fictive Alps", days: 27, low: chf("70.00"), high: chf("89.00"), currency: "CHF", own: false }],
+    missing: [],
+    ...change,
+  });
 }

@@ -77,8 +77,23 @@ test("two passes: each with its line of the Passes tab, an unpriced one with bot
   await card();
   expect(figure()).toBe("CHF\u00a041.09 a ski dayPasses CHF\u00a01\u202f400");
   expect(links().map(([, text]) => text)).toEqual([
-    "Home HillCHF\u00a0115 a ski dayPays off if the 2 missing tickets cost CHF\u00a080 or more on average",
+    "Home HillPays off if the 2 missing tickets cost CHF\u00a080 or more on average",
     "Fictive AlpsPaid off on 14 Feb, day 15",
+  ]);
+});
+
+test("a pass that has ended speaks of the past", async () => {
+  const short = seasonPass({ valid_until: "2026-04-30", verdict: { state: "not_paid_off", saving: chf("-188.00") } });
+  const unpriced = seasonPass({
+    id: 2,
+    name: "Home Hill",
+    verdict: { state: "unpriced", unpriced_days: 2, cost_per_day: chf("115.00"), break_even_ticket: chf("80.00") },
+  });
+  show({ passes: [short, unpriced], cost: answering({ pass_ids: [1, 2] }) });
+  await card();
+  expect(links().map(([, text]) => text)).toEqual([
+    "Fictive AlpsCHF\u00a0188 more than day tickets",
+    "Home HillPaid off if the 2 missing tickets cost CHF\u00a080 or more on average",
   ]);
 });
 
@@ -97,9 +112,9 @@ test.each([
   show({ soFar, cost: answering({ per_day: null, reason: "missing", unpriced_days: 2 }) });
   await card();
   expect(figure()).toBe(
-    "Pass CHF\u00a0890 · day tickets CHF\u00a0959 for 13 days2 days without a priceNo figure per day: only prices you entered count here.",
+    "Pass CHF\u00a0890 · day tickets CHF\u00a0959 for 13 days2 days without your priceEnter what you paid to see the cost per day.",
   );
-  expect(links()[0]).toEqual([address, "2 days without a price"]);
+  expect(links()[0]).toEqual([address, "2 days without your price"]);
 });
 
 test.each([
