@@ -12,6 +12,7 @@ import type { components } from "../generated/api";
 import { t, tn } from "../messages/season";
 import { AllSeasons, AreaRow } from "./AllSeasons";
 import { BestDays } from "./BestDays";
+import { SkiDays } from "./SkiDays";
 
 type Recap = components["schemas"]["RecapOut"];
 type Area = components["schemas"]["RecapArea"];
@@ -80,6 +81,7 @@ function Season({ season, period }: { season: Recap; period: Period }) {
         </p>
       )}
       <p className={`text-lg leading-snug text-text-secondary ${isNew ? "pt-2" : "pt-5"}`}>{summary(season)}</p>
+      <SkiDays dates={season.dates} />
       <BestDays best={season.best} />
       {season.areas.length > 0 && (
         <section aria-labelledby="recap-areas">

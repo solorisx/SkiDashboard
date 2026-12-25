@@ -1244,6 +1244,54 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+/** A made-up season of `count` ski days, every `step` days from the first; every third with something new */
+function calendar(count: number, step = 1) {
+  const dates = Array.from({ length: count }, (_, i) => ({
+    date: new Date(Date.UTC(2025, 10, 22 + i * step)).toISOString().slice(0, 10),
+    day_id: 1,
+    area: "Fictive Peak",
+    new: i % 3 ? 0 : 4,
+  }));
+  const areas = [recapArea(1, "Fictive Peak", count, { new: { lifts: 0, pistes: dates.reduce((sum, day) => sum + day.new, 0) } })];
+  return { ...recap, days: count, first: dates[0]!.date, last: dates.at(-1)!.date, new: areas[0]!.new, areas, best: [], dates };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's calendar`, () => {
+    test.use({ theme });
+    // Three days lie on both sides of the new year; 120 days fill months of 31
+    for (const [count, step] of [[1, 1], [3, 20], [45, 3], [120, 1]] as const) {
+      test(`season-calendar-${count}`, async ({ page, checkScreen }) => {
+        await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: count === 45 ? recap : calendar(count, step) }));
+        await page.goto("/app/season?season=2025-2026");
+        const marks = page.getByRole("region", { name: "Ski days" }).getByRole("link");
+        await expect(marks).toHaveCount(count);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        for (const mark of await marks.all()) {
+          const box = (await mark.boundingBox())!;
+          expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.5);
+        }
+        await checkScreen(`season-calendar-${count}`);
+      });
+    }
+  });
+}
+
+test("season: a day of the calendar opens by keyboard, and Back returns to the same place", async ({ page }) => {
+  await mockDay(page, busy(16));
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: calendar(120) }));
+  await page.goto("/app/season?season=2025-2026");
+  const mark = page.getByRole("link", { name: "19 March 2026, Fictive Peak, 4 new" });
+  await mark.focus();
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/days\/1$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/season\?season=2025-2026$/);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+});
+
 for (const width of [320, 360]) {
   test(`season: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
     test.skip(info.project.name !== "phone", "sets its own window size");
@@ -1262,6 +1310,9 @@ for (const width of [320, 360]) {
         if (name === "season-all") await expectTotals(page);
         for (const target of await page.locator("main select, main a").all()) {
           expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+        }
+        for (const mark of await page.locator('section[aria-labelledby="recap-dates"] a').all()) {
+          expect((await mark.boundingBox())!.width, size).toBeGreaterThanOrEqual(43.5);
         }
       }
       await page.screenshot({ path: `e2e-results/screens/${name}-${width}-large-text.png`, fullPage: true });

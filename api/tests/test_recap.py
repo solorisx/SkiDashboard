@@ -82,6 +82,7 @@ class Recap(RecapTestCase):
                 "distance": 600.0,  # a run of 100 m in each recording with an area
                 "best": data["best"],  # in Best, below
                 "seasons": None,
+                "dates": data["dates"],  # in Dates, below
             },
         )
 
@@ -312,6 +313,63 @@ class Best(RecapTestCase):
                 with self.subTest(season=season, kind=kind):
                     top = max(sorted(size), key=size.get)
                     self.assertEqual(best[kind], (size[top], top))
+
+
+class Dates(RecapTestCase):
+    def dates(self, season=SEASON):
+        """[(date, day, area, new)]"""
+        return [(row["date"], row["day_id"], row["area"], row["new"]) for row in self.recap(season)["dates"]]
+
+    def test_one_per_ski_day_by_date_with_what_was_new_on_it(self):
+        alp, zeta = make_covered_area("Alp"), make_covered_area("Zeta")
+        old, fresh, other = make_lift(zeta), make_lift(zeta), make_lift(alp)
+        piste = self.piste(zeta)
+        self.skied(zeta, [old], 2025, 1, 5)  # the season before
+        later = self.skied(alp, [other], 2026, 1, 3)
+        first = self.skied(zeta, [old, fresh, piste], 2025, 12, 20)
+        bare = self.day(2026, 1, 6)  # no area
+
+        data = self.recap()
+
+        self.assertEqual(
+            data["dates"],
+            [
+                {"date": "2025-12-20", "day_id": first.pk, "area": "Zeta", "new": 2},
+                {"date": "2026-01-03", "day_id": later.pk, "area": "Alp", "new": 1},
+                {"date": "2026-01-06", "day_id": bare.pk, "area": None, "new": 0},
+            ],
+        )
+        self.assertEqual(len(data["dates"]), data["days"])
+        self.assertEqual(sum(row["new"] for row in data["dates"]), data["new"]["lifts"] + data["new"]["pistes"])
+
+    def test_two_recordings_on_a_date_are_one_leading_to_the_one_with_most_lift_rides(self):
+        alp, zeta = make_covered_area("Alp"), make_covered_area("Zeta")
+        lift, other = make_lift(alp), make_lift(zeta)
+        self.skied(alp, [lift], 2025, 12, 20)
+        more = self.skied(zeta, [other] * 3, 2025, 12, 20, 14)
+        self.assertEqual(self.dates(), [("2025-12-20", more.pk, "Zeta", 2)])
+
+    def test_of_recordings_with_as_many_lift_rides_the_earlier(self):
+        area = make_covered_area("Alp")
+        lift = make_lift(area)
+        self.skied(area, [lift], 2025, 12, 20, 14)
+        earlier = self.skied(area, [lift], 2025, 12, 20, 9)
+        self.assertEqual(self.dates(), [("2025-12-20", earlier.pk, "Alp", 1)])
+
+    def test_the_date_is_where_the_day_was(self):
+        # 23:30 UTC on 31 December is 1 January in Zurich
+        night = self.day(2025, 12, 31, 23, 30)
+        abroad = self.day(2026, 1, 10, 3, 0, timezone="America/Denver")  # the 9th there
+        self.assertEqual(self.dates(), [("2026-01-01", night.pk, None, 0), ("2026-01-09", abroad.pk, None, 0)])
+
+    def test_a_day_being_analysed_is_a_ski_day_without_anything_new(self):
+        waiting = self.day(2025, 12, 1)
+        self.assertEqual(self.dates(), [("2025-12-01", waiting.pk, None, 0)])
+
+    def test_none_over_all_time_and_an_empty_list_without_a_day(self):
+        self.assertEqual(self.dates(), [])
+        self.day(2025, 12, 1)
+        self.assertIsNone(self.recap(None)["dates"])
 
 
 class AllTime(RecapTestCase):
