@@ -21,6 +21,7 @@ ANALYSING = {
 }
 NOT_ANALYSING = {
     "area_backfill_step_task",
+    "place_backfill_step_task",
     "delete_strava_activity_task",
     "drain_strava_sync_task",
     "handle_strava_deauthorization_task",

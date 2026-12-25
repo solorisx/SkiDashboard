@@ -96,8 +96,8 @@ class SkiAreaAdmin(MapAdmin):
     form = SkiAreaForm
 
     def save_model(self, request, obj, form, change):
-        # An area that staff move to another region counts there from now on
-        if "region" in form.changed_data and obj.counted_since:
+        # An area that staff move to another region or country counts there from now on
+        if {"region", "country"} & set(form.changed_data) and obj.counted_since:
             obj.counted_since = timezone.now().date()
         super().save_model(request, obj, form, change)
         # The price of a day depends on the country, and no import recalculates for a fixed place

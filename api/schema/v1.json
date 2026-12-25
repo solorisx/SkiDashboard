@@ -269,7 +269,9 @@
                   "red",
                   "black",
                   "network_visited",
-                  "network_half"
+                  "network_half",
+                  "region",
+                  "country"
                 ],
                 "type": "string"
               },
@@ -942,7 +944,9 @@
               "red",
               "black",
               "network_visited",
-              "network_half"
+              "network_half",
+              "region",
+              "country"
             ],
             "title": "Family",
             "type": "string"
@@ -964,6 +968,16 @@
           "new_since": {
             "title": "New Since",
             "type": "integer"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rarity": {
             "enum": [
@@ -1997,6 +2011,40 @@
         "title": "NamedNetwork",
         "type": "object"
       },
+      "NamedPlace": {
+        "description": "A country or a region of one, from ``Region``.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_de": {
+            "title": "Name De",
+            "type": "string"
+          },
+          "name_en": {
+            "title": "Name En",
+            "type": "string"
+          },
+          "name_fr": {
+            "title": "Name Fr",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "name_en",
+          "name_de",
+          "name_fr"
+        ],
+        "title": "NamedPlace",
+        "type": "object"
+      },
       "NearbyLiftOut": {
         "properties": {
           "counts": {
@@ -2207,7 +2255,9 @@
               "red",
               "black",
               "network_visited",
-              "network_half"
+              "network_half",
+              "region",
+              "country"
             ],
             "title": "Family",
             "type": "string"
@@ -2224,6 +2274,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/NamedNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedPlace"
               },
               {
                 "type": "null"
@@ -5211,7 +5271,7 @@
     },
     "/api/v1/badges": {
       "get": {
-        "description": "All time, so not for a limited plan.\n\n``earned``: the highest step per family and area or network, newest day first. ``next``: per family and area\nvisited, and per network on a pass, the next badge; fewest ``to_go`` first, then the larger share, then by name.",
+        "description": "All time, so not for a limited plan.\n\n``earned``: the highest step per family and area, network, country or region, newest day first. ``next``: per family\nand area visited, per network on a pass, and per country and region with a visited area, the next badge; fewest\n``to_go`` first, then the larger share, then by name.",
         "operationId": "badges",
         "parameters": [],
         "responses": {

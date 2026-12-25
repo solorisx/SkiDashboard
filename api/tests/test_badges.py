@@ -1,6 +1,6 @@
 """The badges over HTTP, on invented areas. The awards are those of ``activities.area_badges``."""
 
-from datetime import date
+from datetime import date, timedelta
 from itertools import count
 from unittest.mock import patch
 
@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from activities import area_badges
 from activities.models import ActivityBadge, Badge, Lap, LiftRide, PisteRide
-from activities.tests.test_area_badges import NetworkTestCase, join, on_the_map
+from activities.tests.test_area_badges import NetworkTestCase, PlaceTestCase, join, on_the_map, place
 from core.models import UserProfile
 from osm import topology
 from osm.models import Piste, SkiArea, SkiAreaNetwork
@@ -370,6 +370,74 @@ class Networks(BadgesApiTestCase):
         make_pass(self.user, skiarea_network=two)
         self.visit(0, at(2026, 1, 1))
         self.assertEqual(self.networks("next"), {})
+
+
+class Places(PlaceTestCase, BadgesApiTestCase):
+    """The network of the base class plays no part: its areas are in no country."""
+
+    VALAIS = {"code": "CH-VS", "name_en": "Valais", "name_fr": "Valais", "name_de": "Wallis"}
+
+    def rows(self, part):
+        return {(row["family"], row["step"]): row for row in self.get()[part] if row["place"]}
+
+    def test_what_is_earned_with_names_and_what_is_new(self):
+        areas, days = self.three_visited()
+        earned = self.rows("earned")
+        self.assertEqual(set(earned), {("region", 100), ("country", 100)})
+        row = earned["region", 100]
+        self.assertEqual({key: row["place"][key] for key in self.VALAIS}, self.VALAIS)
+        self.assertEqual(
+            (row["day_id"], row["new_since"], row["area"], row["network"], row["rarity"], row["name"]),
+            (days[2].pk, 0, None, None, "platinum", "Valais: every area"),
+        )
+        self.assertEqual(earned["country", 100]["place"]["code"], "CH")
+
+        new = self.places(1)[0]
+        place(new, since=timezone.now().date() + timedelta(days=1))
+        earned = self.rows("earned")
+        self.assertEqual({row["new_since"] for row in earned.values()}, {1})
+        self.assertEqual(self.rows("next"), {})  # a held step whose region has grown
+        self.go(new, 1, month=2)
+        self.assertEqual({row["new_since"] for row in self.rows("earned").values()}, {0})
+
+    def test_to_go_only_with_a_visited_area(self):
+        areas = self.places(8)
+        self.places(3, "CH-GR")
+        self.assertEqual(self.rows("next"), {})
+        self.go(areas[0], 1)
+        rows = self.get()["next"]
+        found = {
+            (row["family"], row["place"]["code"]): (row["step"], row["done"], row["needed"], row["to_go"])
+            for row in rows
+            if row["place"]
+        }
+        self.assertEqual(found, {("region", "CH-VS"): (25, 1, 2, 1), ("country", "CH"): (25, 1, 3, 2)})
+        self.assertEqual([row["name"] for row in rows if row["family"] == "region"], ["Valais: a quarter of the areas"])
+
+    def test_nothing_to_go_after_a_day_in_an_area_that_does_not_count_alone(self):
+        areas = self.places(4)
+        SkiArea.objects.filter(pk=areas[0].pk).update(counted_since=None)
+        self.go(areas[0], 1)
+        self.assertEqual(self.rows("next"), {})
+
+    def test_the_day_says_the_family(self):
+        _, days = self.three_visited()
+        badges = self.get(url=f"/api/v1/days/{days[2].pk}")["badges"]
+        found = {(badge["family"], badge["name"]) for badge in badges if badge["family"] in ("region", "country")}
+        self.assertEqual(found, {("region", "Valais: every area"), ("country", "Switzerland: every area")})
+
+    def test_as_many_queries_for_one_country_as_for_two(self):
+        def queries(region):
+            areas = self.places(3, region)
+            for number, area in enumerate(areas[:2]):
+                self.go(area, number + 1)
+            self.judge(*areas)
+            self.get()
+            with CaptureQueriesContext(connection) as captured:
+                self.get()
+            return len(captured)
+
+        self.assertEqual(queries("CH-VS"), queries("FR-73"))
 
 
 class Gate(BadgesApiTestCase):

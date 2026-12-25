@@ -872,6 +872,11 @@ class AdminPlaceTests(PlacesTestCase):
         self.save(area, region=self.south.pk, place_fixed="on")
         self.assertEqual(area.counted_since, date.today())
 
+    def test_a_country_changed_by_staff_counts_from_today_too(self):
+        area = self.area(region=self.north, country="CH", counted_since=date(2025, 1, 1))
+        self.save(area, country="AT", place_fixed="on")
+        self.assertEqual(area.counted_since, date.today())
+
     def test_a_country_changed_by_staff_recalculates_the_costs_once_per_person(self):
         area = self.area(country="CH")
         skier = make_skier("skier", area, area)
