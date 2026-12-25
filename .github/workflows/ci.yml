@@ -113,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false # every screenshot is taken, also when a shard fails
       matrix:
-        shard: [1, 2, 3, 4] # the number is also in `--shard` below
+        shard: [1, 2, 3, 4, 5, 6] # the number is also in `--shard` below
     services:
       postgres: # as in `test`
         image: postgis/postgis:16-3.4
@@ -169,7 +169,7 @@ jobs:
       - name: Screens
         run: >-
           node_modules/.bin/playwright test --config playwright.config.ts
-          --fully-parallel --workers=1 --shard=${{ matrix.shard }}/4
+          --fully-parallel --workers=1 --shard=${{ matrix.shard }}/6
       - name: Name the report after the shard
         if: ${{ !cancelled() }}
         run: if [ -f e2e-results/report.json ]; then mv e2e-results/report.json e2e-results/report-${{ matrix.shard }}.json; fi
@@ -182,9 +182,6 @@ jobs:
             web/e2e-results/report-*.json
           overwrite: true # a re-run of the job replaces its artifact
           retention-days: 1
-      - name: Temporary, to see a failed shard turn the result red
-        if: ${{ matrix.shard == 4 }}
-        run: exit 1
 
   # Not a required check yet: see ADR-0012 §5
   screens:
