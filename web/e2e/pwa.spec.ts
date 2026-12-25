@@ -829,7 +829,7 @@ ownSession("after one start the last days are there without a signal with their 
   await expect(page.locator("[data-ready]")).toBeVisible();
   expect(Date.now() - from).toBeLessThan(2000);
   await expect(page.getByRole("heading", { name: /lifts ridden$/ })).toBeVisible();
-  await page.getByRole("button", { name: "This season" }).click();
+  await page.getByRole("combobox", { name: "Period" }).selectOption("this");
   await expect(page.getByRole("heading", { name: /ridden this season$/ }).first()).toBeVisible();
   // Some line near the middle
   const map = (await page.locator("[data-ready]").boundingBox())!;

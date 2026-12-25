@@ -221,8 +221,9 @@ class Seasons(SeasonTestCase):
         UserProfile.objects.filter(user=self.user).update(season_start_month=9, season_start_day=30)
         area = make_covered_area()
         lift = make_lift(area)
-        # 23:30 UTC on 29 September is 30 September in Zurich: the new season
+        # 23:30 UTC on 29 September is 30 September in the profile's zone, the new season, and still 29 where it was
         ride(self.user, area, [lift], on(2025, 9, 29, 23, 30))
+        Activity.objects.filter(user=self.user).update(timezone="America/Denver")
 
         (label,) = self.seasons()
 

@@ -414,6 +414,9 @@ const SCREENS: Screen[] = [
   { name: "line-lift", path: "/app/areas", row: /^Fictive Peak/, line: /^Alpha Gondola/, ready: "rides on 4 days" },
   { name: "line-piste", path: "/app/areas", row: /^Fictive Peak/, line: /^Bravo Red/, ready: "First ridden" },
   { name: "area-all-ridden", path: "/app/areas", row: /^Fictive Far/, ready: "All ridden", map: true },
+  { name: "areas-past", path: "/app/areas?season=2024-2025", ready: "in 2024/25" },
+  { name: "area-past", path: "/app/areas?season=2024-2025", row: /^Fictive Peak/, ready: "ridden in 2024/25", map: true },
+  { name: "most-ridden-past", path: "/app/areas/most-ridden?season=2024-2025", ready: "rides on" },
   { name: "area-not-covered", path: "/app/areas/999999", ready: "Slopelog has no lifts and pistes of this area here." },
   {
     name: "area-error",
@@ -2292,7 +2295,7 @@ test.describe("navigation", () => {
       await expect(mark(/^Fictive Far/)).toBeHidden();
       const place = () => box(page, "main li a");
       const before = await place();
-      await page.getByRole("button", { name: "This season" }).tap();
+      await page.getByRole("combobox", { name: "Period" }).selectOption("this");
       await expect(page.locator("[data-totals][aria-busy]")).toBeVisible();
       expect(await place()).toEqual(before);
       release();
@@ -2363,23 +2366,84 @@ test.describe("navigation", () => {
     }
   });
 
-  test("the season switch is as high as the order select", async ({ page }) => {
+  test("the season select is as high as the order select", async ({ page }) => {
     await page.goto("/app/areas");
-    const height = async (selector: string) => (await box(page, selector)).height;
-    const select = await height("main select");
-    expect(await height("main div:has(> button[aria-pressed])")).toBe(select);
-    expect(await height("main button[aria-pressed]")).toBe(select);
+    const season = await page.getByRole("combobox", { name: "Period" }).boundingBox();
+    const order = await page.getByRole("combobox", { name: "Order" }).boundingBox();
+    expect(season!.height).toBe(order!.height);
+    expect(season!.height).toBeGreaterThanOrEqual(44);
+    // The word beside the select, where there is one, is on one line
+    const word = page.getByText("Period", { exact: true });
+    if ((await word.boundingBox())!.width > 1) {
+      expect(await word.evaluate((at) => at.getBoundingClientRect().height / parseFloat(getComputedStyle(at).lineHeight))).toBeLessThan(1.5);
+    }
+  });
+
+  test("a past season goes along to an area, the most ridden and a line, and stays through a reload and Back", async ({ page }) => {
+    await page.goto("/app/areas");
+    const season = page.getByRole("combobox", { name: "Period" });
+    await season.selectOption("2024-2025");
+    await expect(page).toHaveURL(/\/app\/areas\?season=2024-2025$/);
+    const listed = async () => {
+      await expect(season).toHaveValue("2024-2025");
+      await expect(page.locator("main [data-totals]")).toContainText("in 2024/25");
+      await expect(page.getByRole("main")).not.toContainText(/ridden this season|visited this season/);
+    };
+    await listed();
+    await page.getByRole("link", { name: /^Fictive Peak/ }).tap();
+    await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025$/);
+    // Nothing is left to ride in a season that is over: it opens on what was ridden
+    const left = page.getByRole("button", { name: /^Left / });
+    await expect(page.getByRole("button", { name: /^Ridden / })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("main")).toContainText("Not ridden");
+    await left.tap();
+    await page.reload();
+    await expect(left).toHaveAttribute("aria-pressed", "true");
+    await expect(season).toHaveValue("2024-2025");
+    await page.goBack();
+    await listed();
+    await page.getByRole("link", { name: "Most ridden lifts and pistes" }).tap();
+    await expect(page).toHaveURL(/\/most-ridden\?season=2024-2025$/);
+    await expect(season).toHaveValue("2024-2025");
+    const first = page.locator("main ol li a").first();
+    const count = (await first.textContent())!.match(/(\d+) rides? on/)![1]!;
+    await first.tap();
+    await expect(page).toHaveURL(/\/lifts\/\d+\?season=2024-2025$/);
+    // The same count as on the row, and only days of that season
+    await expect(page.locator("[data-figures]")).toContainText(new RegExp(`· ${count} rides? on `));
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Season 2024/2025");
+    await page.goBack();
+    await expect(season).toHaveValue("2024-2025");
+  });
+
+  test("on a small phone ten seasons take no more room than two, also at twice the text size", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.route("**/api/v1/seasons", (route) =>
+      route.fulfill({ json: { seasons: Array.from({ length: 10 }, (_, i) => `${2025 - i}-${2026 - i}`) } }),
+    );
+    await page.goto("/app/areas?season=2016-2017");
+    const season = page.getByRole("combobox", { name: "Period" });
+    await expect(season.locator("option")).toHaveCount(11);
+    await expect(season).toHaveValue("2016-2017");
+    await expect(page.getByText("No ski areas in 2016/17.")).toBeVisible();
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    // Each select has a line of its own then, so that what is chosen can be read
+    const order = await page.getByRole("combobox", { name: "Order" }).boundingBox();
+    const large = (await season.boundingBox())!;
+    expect(order!.y).toBeGreaterThanOrEqual(large.y + large.height);
   });
 
   test("the areas keep order and season through a reload and Back", async ({ page }) => {
     await page.goto("/app/areas");
     const order = page.getByRole("combobox", { name: "Order" });
-    const season = page.getByRole("button", { name: "This season" });
+    const season = page.getByRole("combobox", { name: "Period" });
     await order.selectOption("name");
-    await season.tap();
+    await season.selectOption("this");
     await expect(page).toHaveURL(/\/app\/areas\?sort=name&season=this$/);
     const kept = async () => {
-      await expect(season).toHaveAttribute("aria-pressed", "true");
+      await expect(season).toHaveValue("this");
       await expect(order).toHaveValue("name");
       await expect(page.getByRole("main")).toContainText("Fictive Peak");
     };
@@ -2401,15 +2465,15 @@ test.describe("navigation", () => {
   test("an area keeps its choices through a reload and Back", async ({ page }) => {
     await page.goto("/app/areas");
     await page.getByRole("link", { name: /^Fictive Peak/ }).tap();
-    const season = page.getByRole("button", { name: "This season" });
+    const season = page.getByRole("combobox", { name: "Period" });
     const shown = page.getByRole("button", { name: /^Ridden / });
     const kind = page.getByRole("combobox", { name: "Show" });
-    await season.tap();
+    await season.selectOption("this");
     await shown.tap();
     await kind.selectOption("lifts");
     await expect(page).toHaveURL(/\?season=this&show=ridden&kind=lifts$/);
     const kept = async () => {
-      await expect(season).toHaveAttribute("aria-pressed", "true");
+      await expect(season).toHaveValue("this");
       await expect(shown).toHaveAttribute("aria-pressed", "true");
       await expect(kind).toHaveValue("lifts");
     };
@@ -2698,7 +2762,7 @@ test("filter and season change the lines on the same map, without a jump", async
   await openTapMap(page);
   await page.locator(".hero canvas").evaluate((canvas) => (canvas.dataset.first = ""));
   await page.getByRole("combobox", { name: "Show" }).selectOption("lifts");
-  await page.getByRole("button", { name: "This season" }).click();
+  await page.getByRole("combobox", { name: "Period" }).selectOption("this");
   await expect(page.getByRole("heading", { name: "1 of 1 lift ridden this season" })).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
   await tapAt(page, 8.005, 47.006);

@@ -20,7 +20,7 @@ export function SeasonSelect({ period, onChange, className = "" }: { period: Per
       <select
         value={period}
         onChange={(event) => onChange(event.target.value)}
-        className="min-h-11 min-w-[min(9rem,100%)] rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link max-sm:w-full max-sm:min-w-[min(8.5rem,100%)]"
+        className="min-h-11 min-w-[min(9rem,calc(100vw-4rem))] rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link max-sm:w-full"
       >
         <option value="">{t("areas.allTime")}</option>
         <option value="this">{t("areas.thisSeason")}</option>

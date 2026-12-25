@@ -280,7 +280,7 @@ export function AreasPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 max-sm:gap-2">
             {!limited && (
               <SeasonSelect
-                className="max-sm:flex-1"
+                className="max-sm:flex-[1_1_8.5rem]"
                 period={asked}
                 onChange={(value) => {
                   setWanted(choiceKey(value, pass));
@@ -288,7 +288,7 @@ export function AreasPage() {
                 }}
               />
             )}
-            <label className="flex max-w-full items-center justify-end gap-2 text-sm text-text-muted max-sm:flex-1">
+            <label className="flex max-w-full items-center justify-end gap-2 text-sm text-text-muted max-sm:flex-[1_1_8.5rem]">
               <span className="max-sm:sr-only">{t("areas.order")}</span>
               <select
                 value={order}
