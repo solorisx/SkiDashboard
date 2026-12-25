@@ -437,7 +437,7 @@ const SCREENS: Screen[] = [
   { name: "without", path: "/app/passes/without", ready: "at least", mock: { url: WITHOUT, json: someWithout } },
   { name: "without-none", path: "/app/passes/without", ready: "was without a pass this season", mock: { url: WITHOUT, json: ticketDays() } },
   { name: "without-error", path: "/app/passes/without", ready: "Something went wrong.", mock: { url: WITHOUT, status: 400, json: {} } },
-  { name: "more", path: "/app/more", ready: "In the current app" },
+  { name: "more", path: "/app/more", ready: "in the old look" },
   { name: "feedback", path: "/app/feedback", ready: "Sent with it" },
   { name: "settings", path: "/app/settings", ready: "Now it is", mock: { url: SETTINGS, json: settings } },
   // The seeded account has too few lifts for a choice of types
@@ -2459,7 +2459,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(9);
+    await expect(links).toHaveCount(8);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);
@@ -3905,3 +3905,51 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+const NO_START = "Slopelog is taking longer than usual to start.";
+
+test.describe("a client that doesn't start", () => {
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme, () => {
+      test.use({ theme });
+      test("says so after 8 s, not before, and leads to the old app", async ({ page, checkScreen }, info) => {
+        await page.route("**/static/app/assets/*.js", (route) => route.abort());
+        await page.goto("/app/");
+        // The account is light; a dark one has the class from the server
+        if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+        const note = page.getByText(NO_START);
+        const link = page.getByRole("link", { name: "Open the old app" });
+        await page.waitForTimeout(7000);
+        await expect(note).toBeHidden();
+        // Not in the accessibility tree either
+        await expect(link).toHaveCount(0);
+        await expect(note).toBeVisible();
+        await checkScreen("no-start");
+        await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+        // At this size the text is longer than a phone's screen: the page scrolls to the link
+        await link.scrollIntoViewIfNeeded();
+        await expect(link).toBeInViewport();
+        await page.screenshot({ path: `e2e-results/screens/no-start-200-${info.project.name}-${theme}.png`, fullPage: true });
+        // Not followed by the browser: the old pages load from other hosts
+        const went = await page.request.get((await link.getAttribute("href"))!);
+        expect(new URL(went.url()).pathname).toBe("/home/");
+      });
+    });
+  }
+
+  test.describe("without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+    test("says so", async ({ page }) => {
+      await page.goto("/app/");
+      await expect(page.getByRole("link", { name: "Open the old app" })).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByText(NO_START)).toBeVisible();
+    });
+  });
+
+  test("a normal start has no note", async ({ page }) => {
+    await page.goto("/app/");
+    await expect(page.locator("main h1")).toBeVisible();
+    await expect(page.locator(".boot-note")).toHaveCount(0);
+  });
+});

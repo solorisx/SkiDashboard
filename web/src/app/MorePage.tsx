@@ -8,12 +8,6 @@ import { signedOut } from "../offline/wipe";
 import { Mark } from "./Mark";
 import { Heading, link, Page } from "./ui";
 
-// Screens the client doesn't have yet. A line goes when its screen is built
-const CURRENT_APP = [
-  { href: "/trips/", label: t("more.trips") },
-  { href: "/home/", label: t("more.home") },
-];
-
 // Pages of the site, for everyone
 const ABOUT = [
   ["/coverage/", t("more.coverage")],
@@ -68,17 +62,12 @@ export function MorePage() {
             {t("more.import")}
           </Link>
         </li>
-      </ul>
-      <h2 className="pt-6 font-semibold text-text-secondary">{t("more.currentApp")}</h2>
-      <p className="pb-2 text-sm text-text-muted">{t("more.currentAppText")}</p>
-      <ul className="rounded-xl border border-border bg-bg-card">
-        {CURRENT_APP.map(({ href, label }) => (
-          <li key={href} className="border-b border-border last:border-0">
-            <a className={row} href={href}>
-              {label}
-            </a>
-          </li>
-        ))}
+        {/* A page of the server: the client has no screen for trips */}
+        <li className="border-t border-border">
+          <a className={`${row} flex-wrap justify-between gap-x-4`} href="/trips/">
+            {t("more.trips")} <span className="text-sm font-normal text-text-muted">{t("more.oldLook")}</span>
+          </a>
+        </li>
       </ul>
       <ul className="mt-6 rounded-xl border border-border bg-bg-card">
         {HERE.map(([to, label]) => (

@@ -224,9 +224,9 @@ function NoPass({ data, date, go }: { data: Next; date: string; go: (date: strin
         <>
           <p className="pb-3">{t("next.start")}</p>
           {addPass}
-          <a className={`${link} mt-2 flex`} href="/activities/">
+          <Link className={`${link} mt-2 flex`} to="/import">
             {t("days.import")}
-          </a>
+          </Link>
         </>
       )}
     </Note>

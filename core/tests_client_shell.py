@@ -28,15 +28,18 @@ class ClientShellTests(TestCase):
         self.user = User.objects.create_user("lea", "lea@example.com", "pw")
         self.enterContext(override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk})))
 
-    def test_flag_off_is_404_for_everyone(self):
+    def test_flag_off_serves_nobody(self):
         with override_settings(NEW_CLIENT_ENABLED=False):
-            self.assertEqual(self.client.get("/app/").status_code, 404)
+            self.assertEqual(self.client.get("/app/").status_code, 302)
+            self.assertEqual(self.client.post("/app/").status_code, 404)
             self.client.force_login(self.user)
-            self.assertEqual(self.client.get("/app/").status_code, 404)
+            self.assertRedirects(self.client.get("/app/"), "/home/", fetch_redirect_response=False)
+            self.assertEqual(self.client.post("/app/").status_code, 404)
 
-    def test_unlisted_user_gets_404(self):
+    def test_unlisted_user_is_led_to_the_old_page(self):
         self.client.force_login(User.objects.create_user("max", "max@example.com", "pw"))
-        self.assertEqual(self.client.get("/app/").status_code, 404)
+        self.assertRedirects(self.client.get("/app/"), "/home/", fetch_redirect_response=False)
+        self.assertEqual(self.client.post("/app/").status_code, 404)
 
     def test_anonymous_signs_in_and_returns(self):
         SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
@@ -78,6 +81,23 @@ class ClientShellTests(TestCase):
         css = (Path(settings.BASE_DIR) / "static" / "css" / "design-tokens.css").read_text()
         light, dark = re.findall(r"--sl-bg-page:\s*(#[0-9a-f]{6})", css)[:2]
         self.assertEqual(client_shell.PAGE_COLOURS, {False: light, True: dark})
+
+    def test_the_page_has_one_place_for_the_client_and_a_note_in_it_until_it_starts(self):
+        # web/index.html: the note goes into the one empty root, which the client's first render replaces
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertEqual((source.count('id="root"'), source.count(client_shell.ROOT)), (1, 1))
+        self.client.force_login(self.user)
+        page = self.client.get("/app/").content.decode()
+        self.assertIn(f'<div id="root">{client_shell.BOOT_NOTE}</div>', page)
+        self.assertEqual(page.count("boot-note{to{visibility:visible}}"), 1)
+        # Hidden, so also not read out, until the animation shows it after 8 s
+        self.assertIn(".boot-note{visibility:hidden;animation:boot-note 0s 8s forwards;", page)
+        self.assertIn(f'<a href="{reverse("old_app")}">Open the old app</a>', page)
+
+    def test_the_worker_page_of_no_answer_leads_to_the_old_app_too(self):
+        worker = (Path(settings.BASE_DIR) / "core/templates/pwa/app-sw.js").read_text(encoding="utf-8")
+        note = worker[worker.index("const NOTE") : worker.index("const match")]
+        self.assertIn(f'<a href="{reverse("old_app")}"', note)
 
     def test_missing_build_is_503(self):
         self.client.force_login(self.user)
@@ -134,7 +154,10 @@ class WaitingMessageTests(TestCase):
     def test_the_client_drops_other_waiting_messages(self):
         self.leave_a_message()
         self.client.get("/app/")
-        self.assertNotContains(self.client.get(reverse("strava-connection")), self.WAITING)
+        # Nothing waits any more: the old page leads to the client
+        self.assertRedirects(
+            self.client.get(reverse("strava-connection")), "/app/settings/strava", fetch_redirect_response=False
+        )
 
     def test_a_redirect_to_sign_in_drops_none(self):
         self.leave_a_message()
@@ -154,7 +177,9 @@ class WaitingMessageTests(TestCase):
     def test_old_pages_show_messages_once(self):
         self.leave_a_message()
         self.assertContains(self.client.get(reverse("strava-connection")), self.WAITING)
-        self.assertNotContains(self.client.get(reverse("strava-connection")), self.WAITING)
+        self.assertRedirects(
+            self.client.get(reverse("strava-connection")), "/app/settings/strava", fetch_redirect_response=False
+        )
 
     def test_signing_out_still_says_so(self):
         self.client.force_login(self.user)

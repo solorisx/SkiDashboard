@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.models import Activity
 from core.models import UserProfile
+from core.moved import OLD_APP_COOKIE
 from core.premium import grant_premium
 
 from .support import make_activity
@@ -155,6 +156,7 @@ class Season(SeasonTestCase):
             self.assertEqual(self.season(), free)
         self.assertEqual(free["before"]["days"], 2)
 
+        self.client.cookies[OLD_APP_COOKIE] = "1"  # else the dashboard leads to the client
         context = self.client.get("/home/").context
         self.assertEqual(free["now"]["days"], context["total_stats"]["total_ski_days"])
         self.assertEqual(free["now"]["descent"], context["total_stats"]["total_descent"])

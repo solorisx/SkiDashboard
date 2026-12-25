@@ -258,7 +258,7 @@ test("no pass and no days: what to do, with both links", async () => {
   show("/next", { next: () => Response.json(next([], { on_pass: false })) });
   expect(await screen.findByText(t("next.start"))).toBeDefined();
   expect(screen.getByRole("link", { name: t("next.addPass") }).getAttribute("href")).toBe("/passes/new");
-  expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/activities/");
+  expect(screen.getByRole("link", { name: t("days.import") }).getAttribute("href")).toBe("/import");
   expect(main()).not.toContain(t("next.notOpen"));
 });
 
