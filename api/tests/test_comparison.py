@@ -647,6 +647,30 @@ class NextSeason(Ahead):
         found = self.ahead()
         self.assertEqual((found["verdict"], found["tickets"][0]["from_last_season"]), ("cheapest", True))
 
+    def test_next_seasons_price_without_a_rate_gives_way_to_one_with(self):
+        TicketPrice.objects.all().delete()
+        TicketPrice.objects.create(
+            skiarea=self.area,
+            price=50,
+            price_currency="USD",
+            valid_from=date(2026, 7, 1),
+            valid_until=date(2027, 6, 30),
+        )
+        self.next_offer(self.area, 100)
+        self.skied(self.area, 2)
+        found = self.ahead()
+        self.assertEqual((found["verdict"], found["missing"][0]["currency"]), ("incomplete", "USD"))
+        self.price(self.area, 70, user=self.user)
+        TicketPrice.objects.filter(user=self.user).update(valid_from=date(2025, 7, 1), valid_until=date(2026, 6, 30))
+        found = self.ahead()
+        self.assertEqual((found["verdict"], found["missing"]), ("cheapest", []))
+        [ticket] = found["tickets"]
+        self.assertEqual((ticket["low"], ticket["from_last_season"]), (chf("70.00"), True))
+        # With a rate next season's counts again
+        self.rate("USD", Decimal("0.8"))
+        [ticket] = self.ahead()["tickets"]
+        self.assertEqual((ticket["currency"], ticket["from_last_season"]), ("USD", False))
+
     def test_the_basis_without_one_asked_for_has_the_more_days(self):
         self.next_offer(self.area, 100)
         self.assertEqual(self.ahead()["basis"], SEASON)
@@ -720,6 +744,11 @@ class NextSeason(Ahead):
                 return self.get("/api/v1/ticket-days", season=SEASON)["next_season"]
 
         self.assertFalse(way_in())
+        # A day, and an offer for this season only
+        self.skied(self.area, 1)
+        self.offer(self.area, 100)
+        self.assertFalse(way_in())
+        Activity.objects.filter(user=self.user).delete()
         self.next_offer(self.area, 100)
         self.assertFalse(way_in())
         self.skied(None, 1)

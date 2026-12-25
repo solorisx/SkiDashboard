@@ -35,31 +35,43 @@ const wantedOf = (params: URLSearchParams) =>
 const count = (key: "next.fromThis" | "next.fromLast" | "next.same" | "next.with" | "next.counted", n: number) =>
   tn(key, n, { count: formatNumber(n) });
 
-function headline(found: NextComparison) {
+/** The top line: what it says, and before that with how many days. */
+function headline(found: NextComparison): { days?: string; says: string } {
   if (found.verdict === "incomplete") {
-    return tn("compare.noPrice", found.missing.length, { count: formatNumber(found.missing.length) });
+    return { says: tn("compare.noPrice", found.missing.length, { count: formatNumber(found.missing.length) }) };
   }
-  if (found.verdict === "no_days") return t("next.noDaysSet");
+  if (found.verdict === "no_days") return { says: t("next.noDaysSet") };
   const same = found.areas.every((area) => area.wanted === area.days);
   const days = count(same ? "next.same" : "next.with", found.days);
   const [first, second] = found.named;
   if (found.verdict === "close") {
-    return t("next.close", { days, first: inSentence(found, first!), second: inSentence(found, second!) });
+    return { days, says: t("next.close", { first: inSentence(found, first!), second: inSentence(found, second!) }) };
   }
   const what = inSentence(found, first!);
-  if (first === null) return t("next.yours", { days, what });
-  return t("next.cheapest", { days, what, amount: total(found.rows[first!]!) });
+  if (first === null) return { days, says: t("next.yours", { what }) };
+  return { days, says: t("next.cheapest", { what, amount: total(found.rows[first!]!) }) };
+}
+
+/** The top line as one sentence. */
+function sentence(found: NextComparison) {
+  const { days, says } = headline(found);
+  return days ? t("next.said", { days, says }) : says;
 }
 
 function Top({ found, current, pending }: { found: NextComparison; current: string; pending: boolean }) {
   const earlier = found.tickets.filter((area) => area.from_last_season).map((area) => area.name);
+  const { days, says } = headline(found);
   return (
     <section data-card data-top className={card}>
       <p className="flex flex-wrap justify-between gap-x-3 text-sm text-text-muted">
         <span>{count(found.basis === current ? "next.fromThis" : "next.fromLast", found.basis_days)}</span>
         {pending && <span>{t("next.updating")}</span>}
       </p>
-      <h2 className={large}>{headline(found)}</h2>
+      <h2 className={large}>
+        {/* Small and on its own line: with long names the sentence is high enough */}
+        {days && <span className="block text-sm font-semibold tracking-normal">{t("next.lead", { days })}</span>}
+        {says}
+      </h2>
       {found.verdict === "incomplete" && <p className="pt-1 text-sm text-text-secondary">{tn("compare.noWinner", found.missing.length)}</p>}
       {earlier.length > 0 && <p className="pt-1 text-sm text-text-secondary">{t("next.earlier", { names: [...new Set(earlier)].join(", ") })}</p>}
       {found.left_out.length > 0 && (
@@ -209,7 +221,7 @@ export function NextSeasonPage() {
   const change = (next: Map<number, number>) => go({ basis, days: [...next].map(([id, days]) => `${id}:${days}`) });
   const seasons = found ? [...new Set([basis, ...found.seasons])].toSorted().toReversed() : [];
   const failed = query.isError && !pending;
-  const said = touched && !pending && !failed && found && found.rows.length > 0 ? headline(found) : "";
+  const said = touched && !pending && !failed && found && found.rows.length > 0 ? sentence(found) : "";
 
   return (
     <Page>

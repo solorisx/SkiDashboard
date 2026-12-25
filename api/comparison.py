@@ -99,7 +99,8 @@ class ComparisonOut(Schema):
 
 
 class NextTicket(SkiedTicket):
-    from_last_season: bool  # for some of these days next season's price isn't known: the one 364 days earlier counts
+    # For some of these days next season's price isn't known or has no rate: the one 364 days earlier counts
+    from_last_season: bool
 
 
 class PlannedArea(Schema):
@@ -471,12 +472,18 @@ def next_pass_comparison(request, basis: str = "", days: list[str] = Query([])):
             day -= timedelta(weeks=52)
         return day
 
+    convertible = {"CHF", *_rates(request, today)}
+
     def price_of(area_id, day):
-        return known(area_id, day) or known(area_id, earlier(day))
+        """Next season's ticket, else the one before; one in a currency without a rate gives way to one with."""
+        own, before = known(area_id, day), known(area_id, earlier(day))
+        usable = (row for row in (own, before) if row and str(row.price.currency) in convertible)
+        return next(usable, own or before)
 
     _compare(request, out, offers, planned, ski_days.names, price_of, year + 1, today, today, used)
     for ticket in out["tickets"]:
         ticket["from_last_season"] = any(
-            ticket["id"] in areas and not known(ticket["id"], day) for day, areas in planned.items()
+            ticket["id"] in areas and price_of(ticket["id"], day) is not known(ticket["id"], day)
+            for day, areas in planned.items()
         )
     return out

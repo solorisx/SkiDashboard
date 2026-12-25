@@ -10,12 +10,18 @@ import { NextSeasonPage } from "./NextSeasonPage";
 import { PassesPage } from "./PassesPage";
 
 const asked: string[] = [];
+const sent: string[] = [];
 type Answer = NextComparison | Response | Promise<Response>;
 
 function show(answer: (basis: string, days: string[]) => Answer, path = "/passes/next", next = false) {
   asked.length = 0;
+  sent.length = 0;
   vi.stubGlobal("fetch", async (request: Request) => {
     const url = new URL(request.url);
+    if (request.method === "PUT") {
+      sent.push(`${url.pathname} ${await request.text()}`);
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === "/api/v1/me") {
       return Response.json({ id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", flags: {} });
     }
@@ -201,6 +207,24 @@ test("an address the server refuses can be reset", async () => {
   fireEvent.click(button("As this season"));
   expect(router.state.location.search).toBe("?basis=2025-2026");
   await shown("With the same 27 days, Fictive Card would be cheapest: CHF 1 109 to 1 166");
+});
+
+test("a missing price is saved for this season, the one the user knows", async () => {
+  const missing = [{ id: 1, name: "Fictive Alps", days: ["2027-01-09"], currency: null }];
+  show(() => nextComparison({ verdict: "incomplete", named: [], missing, tickets: [] }));
+  await shown("1 area has no day-ticket price");
+  fireEvent.click(screen.getByRole("button", { name: /^Enter the day ticket ?of Fictive Alps$/ }));
+  expect(text("main")).toContain("Day ticket in Fictive Alps, season 2025/26");
+  fireEvent.change(screen.getByRole("textbox", { name: "Amount" }), { target: { value: "70" } });
+  fireEvent.click(button("Save"));
+  await vi.waitFor(() => expect(sent).toEqual(['/api/v1/ticket-prices/1/2025-2026 {"amount":"70","currency":"CHF"}']));
+});
+
+test("with how many days stands on a small line above the names, and is said with them", async () => {
+  show(planned);
+  await shown("With the same 27 days, Fictive Card would be cheapest: CHF 1 109 to 1 166");
+  const line = document.querySelector("[data-top] h2 span")!;
+  expect([clean(line.textContent!).trim(), line.className.includes("block text-sm")]).toEqual(["With the same 27 days,", true]);
 });
 
 test("the Passes tab leads there only when there is something to see", async () => {

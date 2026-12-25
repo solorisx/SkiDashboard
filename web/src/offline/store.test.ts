@@ -97,6 +97,8 @@ test("what is stored, and what isn't", async () => {
   yes.push("trips", "trips/5", "recap?season=2025-2026");
   const no = ["settings", "passes", "imports", "strava", "days/7/rides", "days/7/runs/2/lifts", "areas/next?date=2026-03-12", "areas?q=peak"];
   no.push("areas?season=2025-2026&q=peak", "networks", "meadow");
+  // Every number of days tried is an address of its own
+  no.push("pass-comparison?season=2025-2026", "pass-comparison/next?basis=2025-2026&days=1%3A30");
   server = async (request) => answerOf(/config|3\/map/.test(request.url) ? null : 1, { id: 1 });
   for (const path of [...yes, ...no]) await api.GET(`/api/v1/${path}` as typeof DAYS);
   await settle();
