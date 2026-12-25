@@ -133,6 +133,8 @@ export const en = {
   "season.thisLine": "This season",
   "season.lastLine": "Last season",
   "season.error": "The season can't be shown.",
+  "season.inFull": "The season in full",
+  "recap.name": "Season",
   "days.season": "Season {season}",
   "days.processing": "Being analysed",
   "days.noLiftRides": "No lift rides",

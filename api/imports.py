@@ -194,7 +194,10 @@ def imports(request):
     """The files that wait, and those that finished in the last 48 hours."""
     now = timezone.now()
     # A single file that is still pending this late lost its worker; sending it again fails the old row
-    lost = Q(status=Stored.PENDING, bulk=False, created_on__lt=now - timedelta(minutes=uploads.PENDING_STALE_MINUTES))
+    # Not one that waits for its turn
+    late = Q(status=Stored.PENDING, bulk=False, created_on__lt=now - timedelta(minutes=uploads.PENDING_STALE_MINUTES))
+    waiting = uploads.waiting_ids(request.scope.mine(UploadedFile).filter(late).values_list("pk", flat=True))
+    lost = late & ~Q(pk__in=waiting)
     # compressed_bytes 0: a note that keeps a Strava id, not a file (see views/upload.py)
     recent = (
         request.scope.mine(UploadedFile)

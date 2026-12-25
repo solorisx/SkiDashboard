@@ -11,6 +11,7 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
+import { noRecap, recap, recapArea } from "../src/season/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
@@ -394,6 +395,11 @@ const settings = {
 
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
+  // The seeded clock stands in 2025/26
+  { name: "season", path: "/app/season", ready: "ski days in" },
+  { name: "season-past", path: "/app/season?season=2024-2025", ready: "ski days in" },
+  { name: "season-none", path: "/app/season?season=2023-2024", ready: "No ski day in this season." },
+  { name: "season-error", path: "/app/season", ready: "Something went wrong.", mock: { url: "**/api/v1/recap?*", status: 400, json: {} } },
   { name: "day-new", path: "/app/", map: true, day: "10 Jan 2026", ready: "3 new pistes, 1 new lift" },
   { name: "day-nothing-new", path: "/app/", map: true, day: "11 Jan 2026", ready: "First this season: 2 pistes" },
   { name: "day-two-areas", path: "/app/", map: true, day: "7 Mar 2026", ready: "Fictive Peak · Fictive Far" },
@@ -4332,4 +4338,90 @@ test("trips: the old addresses lead to the new pages", async ({ page }) => {
   await page.goto("/trips/999999/");
   await expect(page).toHaveURL(/\/app\/trips\/999999$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This trip doesn't exist.");
+});
+
+// A season with long names, one with a single day and nothing new, and one that is loading
+const RECAP = "**/api/v1/recap?*";
+const longSeason = {
+  ...recap,
+  days_without_area: 2,
+  areas: [recapArea(1, "Fictive Peak and the Far Side Glacier Arena of Panoramaabfahrtsgletscher", 123, { new: { lifts: 112, pistes: 204 }, first_time: true }), ...recap.areas.slice(1)],
+};
+const oneDay = {
+  ...noRecap("2025-2026"),
+  first: "2025-12-13",
+  last: "2025-12-13",
+  days: 1,
+  areas: [recapArea(1, "Fictive Peak", 1, { new: { lifts: 0, pistes: 0 } })],
+  lift_rides: 9,
+  descent: 3120,
+  distance: 21_400,
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season`, () => {
+    test.use({ theme });
+    for (const [name, json, ready] of [
+      ["season-long", longSeason, "2 ski days without a ski area"],
+      ["season-one-day", oneDay, "1 ski day in 1 area"],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        await page.route(RECAP, (route) => route.fulfill({ json }));
+        await page.goto("/app/season");
+        await expect(page.getByRole("main")).toContainText(ready);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+        const size = page.viewportSize()!;
+        await page.setViewportSize({ width: 320, height: size.height });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await page.setViewportSize(size);
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(`${name}-large-text`);
+        // The last figure can be brought above the tab bar
+        await toEnd(page);
+        const last = (await page.locator("main > :last-child").boundingBox())!;
+        const bar = (await page.getByRole("navigation").boundingBox())!;
+        expect(last.y + last.height).toBeLessThanOrEqual(bar.width < size.width ? size.height : bar.y);
+      });
+    }
+    test("season-loading", async ({ page, checkScreen }) => {
+      const { held, release } = gate();
+      await page.route(RECAP, async (route) => {
+        await held;
+        await route.fulfill({ json: recap });
+      });
+      await page.goto("/app/season?season=2024-2025");
+      await expect(page.getByRole("heading", { level: 1, name: "Season 2024/25" })).toBeVisible();
+      await expect(page.getByText("Loading…")).toBeVisible();
+      await checkScreen("season-loading");
+      release();
+      await expect(page.getByText("Fictive Peak")).toBeVisible();
+    });
+  });
+}
+
+test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }) => {
+  await page.goto("/app/");
+  await page.getByRole("link", { name: "The season in full" }).click();
+  await expect(page).toHaveURL(/\/app\/season$/);
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Season 2025/26");
+  await expect(heading).toBeFocused();
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Days" })).toHaveAttribute("aria-current", "page");
+  const season = page.getByRole("combobox", { name: "Period" });
+  await expect(season).toHaveValue("this");
+  await season.selectOption("2024-2025");
+  await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
+  await expect(heading).toHaveText("Season 2024/25");
+  await page.getByRole("main").getByRole("link", { name: /^Fictive Peak/ }).click();
+  await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025$/);
+  await page.goBack();
+  await expect(heading).toHaveText("Season 2024/25");
+  await page.reload();
+  await expect(season).toHaveValue("2024-2025");
+  await page.goBack();
+  await page.getByRole("link", { name: "Season 2024/2025" }).click();
+  await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
+  await expect(heading).toHaveText("Season 2024/25");
 });

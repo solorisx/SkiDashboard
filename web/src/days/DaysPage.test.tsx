@@ -265,7 +265,10 @@ test("loads older days and keeps each day once", async () => {
   const fetch = show(paged(pages), paged(pages));
   fireEvent.click(await screen.findByRole("button", { name: t("days.more") }));
   await screen.findByText("Area 3");
-  expect(screen.getAllByRole("link")).toHaveLength(3);
+  // Three days, under the one heading of their season, which leads to the season's page
+  expect(screen.getAllByRole("link")).toHaveLength(4);
+  const heading = screen.getByRole("heading", { level: 2 });
+  expect(heading.querySelector("a")?.getAttribute("href")).toBe(`/season?season=${pages[0]![0]!.season}`);
   expect(listed(fetch).map(([request]) => new URL(request.url).search)).toEqual([
     "?page=1&page_size=50",
     "?page=2&page_size=50",
