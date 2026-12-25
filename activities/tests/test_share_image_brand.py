@@ -1,5 +1,6 @@
 """Both share images carry the Slopelog mark and name."""
 
+import io
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
@@ -12,7 +13,7 @@ from PIL import ImageChops
 
 from activities.models import Lap, LiftRide, PisteRide
 from activities.tests.test_ski_days import SkiDaysBase
-from activities.utils import image_generator
+from activities.utils import image_basics, image_generator, season_image
 from activities.utils.image_generator import Image, ImageDraw
 from osm.models import Aerialway, Piste, Way
 
@@ -125,46 +126,20 @@ class DayImageBrandTests(BrandAssertions, SkiDaysBase):
 
 
 class SeasonImageBrandTests(BrandAssertions, SkiDaysBase):
-    def setUp(self):
-        super().setUp()
+    def test_mark_and_name_at_the_top_left(self):
         self.add(2026, 1, 10, 9, device_name="suunto 34")
-
-    def render(self):
         url = reverse("generate_season_share_image", args=["2025-2026"])
-        real = image_generator.create_season_share_image
-        images = []
+        response = []
 
-        def create(*args, **kwargs):
-            images.append(real(*args, **kwargs))
-            return images[-1]
+        _, drawn = render(lambda: response.append(self.client.get(url)))
 
-        def request():
-            with mock.patch.object(image_generator, "create_season_share_image", create):
-                self.assertEqual(self.client.get(url).status_code, 200)
-            return images[0]
-
-        return render(request)
-
-    def test_mark_and_name(self):
-        image, drawn = self.render()
-
-        background = image_generator.hex_to_rgb(image_generator.COLOR_SEASON_BG)
-        self.assert_brand(image, drawn, "Slopelog", 80, 84, 68, background)
-        self.assertNotIn("SlopeLog", [text for _, text, _ in drawn])
-
-    def test_no_triangle_and_the_rest_stays(self):
-        image, drawn = self.render()
-
-        # The triangle and the old name were in the accent colour, below the stripe at the very top
-        accent = image_generator.hex_to_rgb(image_generator.COLOR_SEASON_ACCENT)
-        head = image.crop((0, 6, image.width, 140))
-        self.assertNotIn(accent, [colour for _, colour in head.getcolors(1 << 16)])
-        self.assertFalse(hasattr(image_generator, "_draw_mountain_icon"))
-        self.assertEqual(
-            [(xy, text) for xy, text, _ in drawn[1:4]],
-            [
-                ((540, 148), "S E A S O N   R E C A P"),
-                ((540, 200), "2025 · 2026"),
-                ((540, 308), "Jul 2025  –  Jun 2026"),
-            ],
-        )
+        image = Image.open(io.BytesIO(response[0].content)).convert("RGB")
+        [((x, y), _, kwargs)] = [call for call in drawn if call[1] == "Slopelog"]
+        self.assertEqual((y, kwargs["anchor"], kwargs["font"].size), (146, "lm", 42))
+        mark = Image.open(settings.BASE_DIR / "static" / "brand" / "mark-dark.png").convert("RGBA")
+        width = round(mark.width * 72 / mark.height)
+        self.assertEqual(x, 84 + width + 20)
+        expected = Image.new("RGB", (width, 72), image_basics.hex_to_rgb(season_image.COLOR_BG))
+        mark = mark.resize((width, 72), Image.Resampling.LANCZOS)
+        expected.paste(mark, (0, 0), mark)
+        self.assertEqual(image.crop((84, 110, 84 + width, 182)).tobytes(), expected.tobytes())

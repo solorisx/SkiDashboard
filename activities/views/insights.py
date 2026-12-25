@@ -7,7 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.db import models
 from django.db.models import Count, F, Max, Sum
 from django.db.models.functions import Round
-from django.http import Http404, HttpResponse
+from django.http import HttpResponse
 from django.shortcuts import render
 
 from ..devices import is_garmin
@@ -17,9 +17,8 @@ from ..utils.queries import get_filter_query, get_user_activities_base_query
 from ..utils.seasons import count_ski_days, get_seasons, get_season_dates, local_date, parse_season_string, user_today
 from core.premium import (
     filter_seasons_for_user,
+    get_current_season_label,
     is_premium_user,
-    is_valid_season_label,
-    premium_required,
     premium_season_required,
 )
 from core.ratelimit import hit, refund, wait_text
@@ -244,92 +243,49 @@ def activity_insights(request, season=None):
 
 
 @login_required
-@premium_required
 def generate_season_share_image_view(request, season):
-    """Download a season summary PNG image sized for Instagram Stories. Premium only."""
-    from ..utils.image_generator import generate_season_share_image_bytes
+    """A season as a PNG for sharing, with what a ski day cost only with ``?cost=1``.
 
-    if not is_valid_season_label(season):
-        raise Http404("Invalid season")
+    The season bounds, the plan and the figures are those of ``GET /api/v1/recap``.
+    """
+    # Imported here: the API is not needed to load this module
+    from api.base import Scope
+    from api.errors import ApiError
+    from api.recap import cost, recap
+
+    from ..utils.season_image import season_image_bytes
+
+    def answer(body, status=200, content_type="text/plain", **headers):
+        headers = {"Cache-Control": "private, no-store", "X-Slopelog-User": str(request.user.pk), **headers}
+        return HttpResponse(body, status=status, content_type=content_type, headers=headers)
+
+    scope = Scope(request.user)
+    try:
+        bounds = scope.season(season)  # 404 for a malformed one
+    except ApiError:
+        return answer("This season needs a Premium membership.", 403)
 
     limit = hit("share_image", request.user)
     if not limit.allowed:
-        response = HttpResponse(
-            f"Too many requests. Please try again in {wait_text(limit)}.", content_type="text/plain", status=429
-        )
-        response["Retry-After"] = str(limit.retry_after)
-        return response
-
-    season_start, season_end = parse_season_string(season, user=request.user)
-    filter_query = get_filter_query(request, season)
-    activities = get_user_activities_base_query(request.user).filter(filter_query)
-
-    stats = activities.aggregate(
-        total_activities=Count("id"),
-        total_distance_km=Round(Sum(F("total_distance")) / 1000, 1),
-        total_descent=Round(Sum("total_descent"), 0),
-        total_lift_rides=Sum("num_lift_rides"),
-    )
-    for key in stats:
-        if stats[key] is None:
-            stats[key] = 0
-
-    # Days, months and days per ski area follow each activity's local date, not the UTC date
-    days = set()
-    days_by_area = defaultdict(set)
-    descent_by_month = defaultdict(float)
-    local_activities = (
-        Activity.objects.filter(filter_query, user=request.user)
-        .select_related("ski_area", "user__userprofile")
-        .only("start_time", "timezone", "total_descent", "device_name", "ski_area__name", "user__userprofile__timezone")
-    )
-    from_garmin = False
-    for activity in local_activities:
-        from_garmin = from_garmin or is_garmin(activity.device_name)
-        day = local_date(activity)
-        days.add(day)
-        descent_by_month[(day.year, day.month)] += activity.total_descent or 0
-        if activity.ski_area:
-            days_by_area[activity.ski_area.name].add(day)
-    stats["ski_days"] = len(days)
-    top_ski_areas = [
-        {"ski_area__name": name, "count": len(area_days)}
-        for name, area_days in sorted(days_by_area.items(), key=lambda item: (-len(item[1]), item[0] or ""))[:5]
-    ]
-
-    best_activity = activities.select_related("ski_area").order_by("-total_descent").first()
-
-    activity_badges = ActivityBadge.objects.filter(shown(), activity__in=activities)
-    badges_by_rarity = {
-        item["badge__rarity"]: item["count"]
-        for item in activity_badges.values("badge__rarity").annotate(count=Count("badge"))
-    }
-    total_badge_count = activity_badges.count()
-
-    monthly_stats = [
-        {"month": date(year, month, 1).strftime("%b"), "descent": round(descent)}
-        for (year, month), descent in sorted(descent_by_month.items())
-    ]
+        text = f"Too many requests. Please try again in {wait_text(limit)}."
+        return answer(text, 429, **{"Retry-After": str(limit.retry_after)})
 
     try:
-        img_bytes = generate_season_share_image_bytes(
-            season_label=season,
-            season_start=season_start,
-            season_end=season_end,
-            stats=stats,
-            top_ski_areas=top_ski_areas,
-            best_activity=best_activity,
-            badges_by_rarity=badges_by_rarity,
-            total_badge_count=total_badge_count,
-            monthly_stats=monthly_stats,
-            from_garmin=from_garmin,
+        devices = scope.mine(Activity).filter(start_time__range=bounds).values_list("device_name", flat=True)
+        image = season_image_bytes(
+            season,
+            recap(scope, request.user, season),
+            so_far=season == get_current_season_label(request.user),
+            from_garmin=any(map(is_garmin, devices.order_by().distinct())),
+            cost=cost(scope, request.user, season) if request.GET.get("cost") == "1" else None,
         )
     except Exception as e:
         refund(limit)
         logger.error(f"Error generating season share image for user {request.user.id}: {type(e).__name__}")
-        return HttpResponse("Error generating share image. Please try again later.", status=500)
+        return answer("Error generating share image. Please try again later.", 500)
 
+    # The same name with and without money, and no name of the user
     filename = f"slopelog_season_{season}_summary.png"
-    response = HttpResponse(img_bytes.read(), content_type="image/png")
-    response["Content-Disposition"] = f'attachment; filename="{filename}"'
-    return response
+    return answer(
+        image.read(), content_type="image/png", **{"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
