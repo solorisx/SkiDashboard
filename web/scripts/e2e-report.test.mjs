@@ -2,9 +2,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
-import { summarise } from "./e2e-report.mjs";
+import { missingReports, summarise } from "./e2e-report.mjs";
 
 let root;
 let results;
@@ -88,7 +90,7 @@ test("reads the report of every shard", () => {
   images(dir, { "a.png": "same" });
   const shard = (number, status) =>
     writeFileSync(
-      join(results, `report-${number}.json`),
+      join(results, `report-${number}-of-2.json`),
       JSON.stringify({ suites: [{ specs: [{ title: `shard ${number}`, tests: [{ status, projectName: "phone" }] }] }] }),
     );
   shard(1, "flaky");
@@ -103,4 +105,29 @@ test("doesn't call a screenshot removed when a shard didn't finish", () => {
   report();
 
   expect(summarise(results, { dir }, true).text).toContain("### Not taken (a test failed) or removed: 1\n- d.png\n");
+});
+
+/** An empty report for each of these shards. */
+function shards(total, numbers) {
+  mkdirSync(results, { recursive: true });
+  for (const number of numbers) writeFileSync(join(results, `report-${number}-of-${total}.json`), "{}");
+}
+
+test("passes only with the report of every shard", () => {
+  expect(missingReports(results)).toBe("no report of any shard");
+  shards(6, [2]);
+  expect(missingReports(results)).toBe("no report of shard 1, 3, 4, 5, 6 of 6");
+  shards(6, [1, 3, 4, 6]);
+  expect(missingReports(results)).toBe("no report of shard 5 of 6");
+  shards(6, [5]);
+  expect(missingReports(results)).toBe("");
+});
+
+test("as the workflow runs it, a missing report fails the step", () => {
+  const script = fileURLToPath(new URL("./e2e-report.mjs", import.meta.url));
+  const step = () => execFileSync(process.execPath, [script, "--all-there", results], { encoding: "utf8", stdio: "pipe" });
+  shards(2, [1]);
+  expect(step).toThrow("Command failed");
+  shards(2, [2]);
+  expect(step()).toBe("");
 });
