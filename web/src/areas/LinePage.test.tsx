@@ -136,6 +136,14 @@ test("a ridden lift: sign, name, type, area, first day, rides and days, and the 
   expect(asked).toEqual(["days?page=1&page_size=50&lift_id=1"]);
 });
 
+test("a day of another area keeps that area's name in its row, the page's own lead with the date", async () => {
+  const away = { ...day(2, "2026-01-09"), area: { id: 9, name: "Far Side" } };
+  show("/areas/3/lifts/1", { days: total([day(1), away]) });
+  await vi.waitFor(() => expect(dayLinks()).toHaveLength(2));
+  expect(dayLinks().map((link) => link.textContent!.includes("Far Side"))).toEqual([false, true]);
+  expect(dayLinks()[0]!.textContent).not.toContain("Fictive Peak");
+});
+
 test("one ride on one day, and an unnamed lift", async () => {
   show("/areas/3/lifts/2", { days: total(listOf(1)) });
   await title("Unnamed lift");
