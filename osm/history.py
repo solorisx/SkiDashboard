@@ -103,14 +103,30 @@ def is_newer(row, gone):
 
 def took_place(lift, gone):
     """
-    Whether a lift took the place of a gone one of the same ends: it is newer, or it came back while that one was there.
+    Whether a lift took the place of a gone one of the same ends: it is newer, or one of the two came back while the
+    other was there.
 
-    A lift that came back has a later ``created_on`` than its way, which keeps the date it was first stored.
+    A lift that came back has a later ``created_on`` than its way, which keeps the date it was first stored. Its way
+    says whether it is newer, so that it never counts as newer than a twin of its first import.
     """
-    if is_newer(lift, gone):
-        return True
     first = lift.way_created_on
-    return first is not None and first + SPREAD < lift.created_on and first < gone.created_on < lift.created_on
+    if not _came_back(lift):
+        if is_newer(lift, gone):
+            return True
+    elif first > gone.verified_on + SPREAD or first + SPREAD < gone.created_on < lift.created_on:
+        return True
+    # The gone one had come back beside this one, which was drawn after it: rides of that time are on the gone one
+    return (
+        lift.aerialway == gone.aerialway
+        and _came_back(gone)
+        and first is not None
+        and gone.way_created_on + SPREAD < first
+        and lift.created_on < gone.created_on
+    )
+
+
+def _came_back(lift):
+    return lift.way_created_on is not None and lift.way_created_on + SPREAD < lift.created_on
 
 
 def came_back(osm_ids, limit):

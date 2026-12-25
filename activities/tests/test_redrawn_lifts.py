@@ -238,8 +238,8 @@ class RedrawnLiftTests(RedrawnMixin, HistoryTestCase):
 
 
 # Way ids of lifts drawn side by side, a few metres apart, and how far east each runs
-A, B, C, TWIN = 100, 101, 102, 103
-EAST = {A: 0, B: 0.0001, C: 0.0002, TWIN: 0.0001}
+A, B, C, TWIN, TBAR = 100, 101, 102, 103, 104
+EAST = {A: 0, B: 0.0001, C: 0.0002, TWIN: 0.0001, TBAR: 0.0002}
 # Lifts far away that every file holds, so that it is never much smaller than the one before
 FAR = range(200, 220)
 WEEK = timedelta(days=7)
@@ -255,7 +255,7 @@ def import_lifts(present):
         ]
         ways.append(
             f'<way id="{way}" version="1"><nd ref="{way * 10}"/><nd ref="{way * 10 + 1}"/>'
-            '<tag k="aerialway" v="chair_lift"/></way>'
+            f'<tag k="aerialway" v="{"t-bar" if way == TBAR else "chair_lift"}"/></way>'
         )
     with tempfile.TemporaryDirectory() as directory:
         path = os.path.join(directory, "invented.osm")
@@ -398,6 +398,37 @@ class ComingBackTests(RedrawnMixin, TestCase):
             with self.subTest(present=present):
                 self.week(*present)
                 self.on(A, TWIN)
+
+    def test_a_twin_keeps_its_rides_when_the_other_one_comes_back(self):
+        self.week(A, TWIN)
+        self.ridden(self.lift(A))
+        self.ridden(self.lift(TWIN), SECOND)
+        for present in ((B, TWIN), (B,), (A,), (A, TWIN)):
+            with self.subTest(present=present):
+                self.week(*present)
+
+        self.on(A, TWIN)
+
+    def test_a_lift_that_came_back_is_not_absent_on_old_days_for_another_type(self):
+        self.week(A, TBAR)
+        for present in ((A,), (B,), (A,)):
+            self.week(*present)
+
+        day = (datetime.now(timezone.utc) - 5 * WEEK).date()
+        absent = history.absent_lifts(day, (-180, -90, 180, 90))
+
+        self.assertNotIn(self.lift(A).pk, absent)
+
+    def test_rides_from_the_time_both_were_there_move_to_the_one_left(self):
+        self.start()
+        self.week(B)
+        self.week(A, B)
+        self.ridden(self.lift(A), SECOND)
+
+        for present, rides in (((B,), (B, B)), ((A,), (A, A)), ((A, B), (A, A)), ((B,), (B, B)), ((A, B), (B, B))):
+            with self.subTest(present=present):
+                self.week(*present)
+                self.on(*rides)
 
     def test_a_lift_that_was_away_with_nothing_in_its_place_keeps_its_date(self):
         self.week(A)
