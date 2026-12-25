@@ -27,6 +27,8 @@ NEW = {
     "activity_list": "/app/",
     "activity_detail": "/app/days/{activity_id}",
     "activity_upload": "/app/import",
+    "trip_list": "/app/trips",
+    "trip_detail": "/app/trips/{trip_id}",
     "skiarea_detail": "/app/areas/{ski_area_id}",
     "skiarea_detail_season": "/app/areas/{ski_area_id}",
     "ski_area_completeness_detail": "/app/areas/{ski_area_id}",
@@ -65,6 +67,8 @@ BACK = [
     (r"passes(?:/new|/without)?", "cost"),
     (rf"passes/{ID}(?:/edit)?", "season_pass_detail"),
     (r"import", "activity_upload"),
+    (r"trips", "trip_list"),
+    (rf"trips/{ID}", "trip_detail"),
     (r"settings", "profile_management"),
     (r"settings/(?:strava|deleted-days)", "strava-connection"),
 ]

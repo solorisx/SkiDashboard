@@ -86,6 +86,11 @@ def at(year, month, day, hour=12, minute=0):
     return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
 
 
+def counts(figures):
+    """A figure of ``lifts`` or ``pistes`` without the share of the length (``LengthShare`` checks that)."""
+    return {key: value for key, value in figures.items() if key != "share"}
+
+
 class AreasTestCase(TestCase):
     def setUp(self):
         cache.clear()
@@ -160,7 +165,7 @@ class Ridden(AreasTestCase):
         link = make_piste(area, "connection")
         ride(self.user, area, [link])
         self.assertEqual(self.ridden(area)["pistes"], [])
-        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 0, "total": 0})
+        self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 0, "total": 0})
 
     def test_lift_without_stations_is_not_part_of_the_area(self):
         area = make_covered_area()
@@ -246,7 +251,7 @@ class Areas(AreasTestCase):
                 "name": "Visited",
                 "country": "CH",
                 "lifts": {"ridden": 1, "total": 1},
-                "pistes": {"ridden": 0, "total": 0},
+                "pistes": {"ridden": 0, "total": 0, "share": None},
                 "last_visit": "2026-01-10",
                 "on_pass": False,
             },
@@ -291,20 +296,20 @@ class Areas(AreasTestCase):
         Piste.objects.filter(pk__in=[first.pk, second.pk, third.pk]).update(name="Run")
         ride(self.user, area, [second, third], at(2026, 1, 10))
         ride(self.other, area, [first, third], at(2026, 1, 10))
-        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
+        self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 1, "total": 1})
         self.assertEqual([(x["id"], x["share"]) for x in self.ridden(area)["pistes"]], [(first.pk, 66)])
-        self.assertEqual(self.areas(season="2025-2026")[0]["pistes"], {"ridden": 1, "total": 1})
+        self.assertEqual(counts(self.areas(season="2025-2026")[0]["pistes"]), {"ridden": 1, "total": 1})
         # A ride in another area doesn't count in this one
         neighbour = make_covered_area("Next")
         ride(self.user, neighbour, [make_piste(neighbour)], at(2026, 1, 9))
-        self.assertEqual([a["pistes"] for a in self.areas()], [{"ridden": 1, "total": 1}] * 2)
+        self.assertEqual([counts(a["pistes"]) for a in self.areas()], [{"ridden": 1, "total": 1}] * 2)
 
     def test_a_connection_way_alone_does_not_ride_a_piste(self):
         area = make_covered_area()
         way, link = make_piste(area), make_piste(area, "connection")
         Piste.objects.filter(pk__in=[way.pk, link.pk]).update(name="Run")
         ride(self.user, area, [link])
-        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 0, "total": 1})
+        self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 0, "total": 1})
 
     def test_newest_visit_first(self):
         for name, day in (("B", 3), ("A", 3), ("C", 5)):
@@ -391,7 +396,8 @@ def of(ridden, total):
 
 class Totals(AreasTestCase):
     def totals(self, **params):
-        return self.get("/api/v1/areas/totals", **params)
+        found = self.get("/api/v1/areas/totals", **params)
+        return {**found, "pistes": counts(found["pistes"])}
 
     def passes(self, **params):
         return {found["name"]: found for found in self.totals(**params)["passes"]}
@@ -443,7 +449,7 @@ class Totals(AreasTestCase):
         ride(self.user, wide, [inside])
         for covered in (wide, narrow, other):
             make_pass(self.user, skiarea=covered)
-        rows = {row["name"]: row["pistes"] for row in self.areas()}
+        rows = {row["name"]: counts(row["pistes"]) for row in self.areas()}
         self.assertEqual(rows, {"Wide": of(1, 1), "Narrow": of(1, 1), "Other": of(0, 1)})
         self.assertEqual(self.totals()["pistes"], of(1, 2))
 
@@ -474,7 +480,7 @@ class Totals(AreasTestCase):
         ride(self.user, area, lines[1:3])
         make_pass(self.user, skiarea=area)
         [row], found = self.areas(), self.totals()
-        figures = {"lifts": row["lifts"], "pistes": row["pistes"]}
+        figures = {"lifts": row["lifts"], "pistes": counts(row["pistes"])}
         self.assertEqual(figures, {"lifts": of(1, 2), "pistes": of(1, 2)})
         self.assertEqual(found, {**figures, "passes": [{"name": "Alp", "area_ids": [area.pk], **figures}]})
 
@@ -558,8 +564,8 @@ class HalfOfThePiste(AreasTestCase):
 
     def figures(self, area, **params):
         """Ridden pistes by the areas list, the totals and the next areas, which have to agree."""
-        rows = {row["id"]: row["pistes"] for row in self.areas(**params)}
-        totals = self.get("/api/v1/areas/totals", **params)["pistes"]
+        rows = {row["id"]: counts(row["pistes"]) for row in self.areas(**params)}
+        totals = counts(self.get("/api/v1/areas/totals", **params)["pistes"])
         found = self.get("/api/v1/areas/next", date=DAY.isoformat(), **params)["areas"]
         self.assertEqual({row["id"]: row["pistes"] for row in found}, rows)
         self.assertEqual(totals, rows[area.pk])
@@ -629,7 +635,7 @@ class HalfOfThePiste(AreasTestCase):
         activity = ride(self.user, area, [outside])
         self.assertEqual(self.lines(area), [whole(inside, "2026-01-10", share=60)])
         self.assertEqual(self.assert_consistent(area), 1)
-        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
+        self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 1, "total": 1})
         self.assertEqual(self.get(f"/api/v1/days/{activity.pk}")["new"]["pistes"], 1)
 
     def test_a_piste_without_a_name_counts_as_ridden_and_is_not_new(self):
@@ -639,7 +645,7 @@ class HalfOfThePiste(AreasTestCase):
         Piste.objects.filter(pk=far.pk).update(geom=LineString((x + 0.06, y + 0.06), (x + 0.07, y + 0.07), srid=4326))
         activity = ride(self.user, area, [inside])
         self.assertEqual(self.lines(area), [whole(inside, "2026-01-10")])
-        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 2})
+        self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 1, "total": 2})
         day = self.get(f"/api/v1/days/{activity.pk}")
         (row,) = self.get("/api/v1/days")["items"]
         for found in (day, row):
@@ -660,11 +666,11 @@ class HalfOfThePiste(AreasTestCase):
             Piste.objects.filter(pk=way.pk).update(geom=line, name=name, length=metres)
         activity = ride(self.user, area, ways[1:])
         self.assertEqual(self.lines(area), [whole(ways[0], None, started="2026-01-10", share=47)])
-        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 0, "total": 1})
+        self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 0, "total": 1})
         self.assert_consistent(area)
         PisteRide.objects.create(lap=Lap.objects.get(activity=activity), piste=ways[0], timestamp=activity.start_time)
         self.assertEqual(self.lines(area), [whole(ways[0], "2026-01-10")])
-        self.assertEqual(self.areas()[0]["pistes"], {"ridden": 1, "total": 1})
+        self.assertEqual(counts(self.areas()[0]["pistes"]), {"ridden": 1, "total": 1})
         day = self.get(f"/api/v1/days/{activity.pk}")
         self.assertEqual([x["name"] for x in day["runs"][0]["pistes"]], ["Red 4"])
         self.assertEqual(day["new"]["pistes"], 1)
@@ -860,7 +866,8 @@ class Next(AreasTestCase):
                 self.assertEqual([a["id"] for a in found["areas"]], [area.pk, other.pk])
                 for row in found["areas"]:
                     for key in ("lifts", "pistes", "last_visit"):
-                        self.assertEqual(row[key], rows[row["id"]][key])
+                        expected = rows[row["id"]][key]
+                        self.assertEqual(row[key], counts(expected) if key == "pistes" else expected)
 
     def test_invalid_date(self):
         for params in ({}, {"date": ""}, {"date": "2026-13-01"}, {"date": "tomorrow"}):
@@ -977,10 +984,10 @@ class WholeMap(AreasTestCase):
 
     def figures(self, area):
         (row,) = [row for row in self.areas() if row["id"] == area.pk]
-        return row["pistes"]
+        return counts(row["pistes"])
 
     def total(self):
-        return self.get("/api/v1/areas/totals")["pistes"]
+        return counts(self.get("/api/v1/areas/totals")["pistes"])
 
     def day(self, activity):
         """The ways of each piste on the day's page."""
@@ -1116,7 +1123,7 @@ class WholeMap(AreasTestCase):
         inside = {way for way in living if ways[way]["north"] > -1112 and ways[way]["grooming"] is None}
         document = {way: min(w for w in group if w in inside) for group in maps for way in group if way in inside}
         counts = {way for way, data in ways.items() if data["north"] - data["south"] > 100 and data["grooming"] is None}
-        total, done, lines = 0, 0, {}
+        total, done, lines, all_metres, rode_metres = 0, 0, {}, [], []
         for group in mine:
             counted = [way for way in group & counts if not ways[way]["gone"] or way in ridden]
             length = sum(made[way].length for way in counted)
@@ -1125,6 +1132,8 @@ class WholeMap(AreasTestCase):
             if here:
                 total += 1
                 done += rode > length / 2
+                all_metres += [made[way].length for way in counted]
+                rode_metres += [made[way].length for way in counted if way in ridden]
                 if rode:
                     lines.update({document[way]: max(1, int(100 * rode / length)) for way in here})
         shown = []
@@ -1135,9 +1144,146 @@ class WholeMap(AreasTestCase):
                     on_day = [way for way in on_day if way in counts]
             if on_day:
                 shown.append(on_day)
+        share = None
+        if total:
+            rode, all_of = sum(rode_metres), sum(all_metres)
+            full = len(rode_metres) == len(all_metres)
+            share = 100 if full else 0 if not rode else min(99, max(1, int(100 * rode / all_of)))
         for _ in self.each():
             self.assertEqual(self.on_map(area), document)
             self.assertEqual(self.lines(area), lines)
+            (row,) = [row for row in self.areas() if row["id"] == area.pk]
+            self.assertEqual(row["pistes"]["share"], share)
+            self.assertEqual(self.get("/api/v1/areas/totals")["pistes"]["share"], share)
+            self.assertEqual(self.ridden(area)["piste_share"], share)
             self.assertEqual(self.figures(area), of(done, total))
             self.assertEqual(self.total(), of(done, total))
             self.assertEqual(self.day(activity), sorted(shown))
+
+
+class LengthShare(AreasTestCase):
+    """The ridden percentage of the length of the counted pistes, beside their count."""
+
+    def ways(self, area, *lengths, name="Run"):
+        ways = []
+        for metres in lengths:
+            way = make_piste(area)
+            Piste.objects.filter(pk=way.pk).update(name=name, length=metres)
+            ways.append(way)
+        return ways
+
+    def area(self):
+        area = make_covered_area()
+        make_pass(self.user, date(2024, 11, 1), skiarea=area)
+        return area
+
+    def shares(self, area, **params):
+        """The share by the list, the totals and the area's page, which have to agree."""
+        (row,) = [row for row in self.areas(**params) if row["id"] == area.pk]
+        share = row["pistes"]["share"]
+        self.assertEqual(self.get("/api/v1/areas/totals", **params)["pistes"]["share"], share)
+        self.assertEqual(self.ridden(area, **params)["piste_share"], share)
+        return share
+
+    def count(self, area):
+        (row,) = self.areas()
+        return counts(row["pistes"])
+
+    def test_ridden_twice_counts_once(self):
+        area = self.area()
+        long, _ = self.ways(area, 900, 300)
+        ride(self.user, area, [long], at(2026, 1, 3))
+        ride(self.user, area, [long, long], at(2026, 1, 4))
+        self.assertEqual((self.shares(area), self.count(area)), (75, of(1, 1)))
+
+    def test_a_part_up_to_half_adds_its_length(self):
+        area = self.area()
+        short, _ = self.ways(area, 300, 900)
+        ride(self.user, area, [short])
+        self.assertEqual((self.shares(area), self.count(area)), (25, of(0, 1)))
+
+    def test_99_is_not_100_and_1_is_not_0(self):
+        area = self.area()
+        ways = self.ways(area, *[1000] * 200, 101)
+        self.assertEqual(self.shares(area), 0)
+        ride(self.user, area, ways[-1:])
+        self.assertEqual(self.shares(area), 1)
+        ride(self.user, area, ways[1:-1])
+        self.assertEqual(self.shares(area), 99)  # 99.5 % ridden
+        ride(self.user, area, ways[:1])
+        self.assertEqual(self.shares(area), 100)
+
+    def test_100_needs_every_way(self):
+        area = self.area()
+        long, _ = self.ways(area, 10**11, 101)  # as near to 100 as rounding can reach
+        ride(self.user, area, [long])
+        self.assertEqual(self.shares(area), 99)
+
+    def test_without_a_counted_piste_there_is_none(self):
+        area = self.area()
+        (short,) = self.ways(area, 100)
+        ride(self.user, area, [short])
+        self.assertIsNone(self.shares(area))
+
+    def test_connections_backcountry_and_freeride_are_not_in_it(self):
+        area = self.area()
+        run_way, _ = self.ways(area, 600, 400)
+        others = self.ways(area, 5000, 5000, 5000, name="Other")
+        for way, fields in zip(
+            others,
+            ({"piste_type": "connection"}, {"piste_grooming": "backcountry"}, {"piste_difficulty": "freeride"}),
+        ):
+            Piste.objects.filter(pk=way.pk).update(**fields)
+        ride(self.user, area, [run_way, *others])
+        self.assertEqual(self.shares(area), 60)
+
+    def test_a_piste_in_two_areas_is_whole_in_each_and_once_in_the_totals(self):
+        west = self.area()
+        # Beside it, with a common edge
+        x1, y1, x2, y2 = west.geom.extent
+        geom = MultiPolygon(Polygon.from_bbox((x2, y1, x2 + 0.1, y2)), srid=4326)
+        east = SkiArea.objects.create(osm_id=next(_ids), name="Beside", geom=geom)
+        make_pass(self.user, date(2024, 11, 1), skiarea=east)
+        # One piste with a way on each side of the edge, and one piste of its own on each side
+        over_west, over_east, own_west, own_east = (self.ways(west, m)[0] for m in (200, 800, 300, 500))
+        for way, start, end, name in (
+            (over_west, x2 - 0.01, x2 - 0.001, "Over"),
+            (over_east, x2 + 0.001, x2 + 0.01, "Over"),
+            (own_west, x1 + 0.01, x1 + 0.02, "West"),
+            (own_east, x2 + 0.05, x2 + 0.06, "East"),
+        ):
+            geom = LineString((start, y1 + 0.02), (end, y1 + 0.02), srid=4326)
+            Piste.objects.filter(pk=way.pk).update(geom=geom, name=name)
+        ride(self.user, west, [over_west])
+        topology.bump_map()
+        rows = {row["id"]: row["pistes"]["share"] for row in self.areas()}
+        # Over is 200 of 1,000 m in each; beside it 300 m in the west and 500 m in the east
+        self.assertEqual(rows, {west.pk: int(100 * 200 / 1300), east.pk: int(100 * 200 / 1500)})
+        self.assertEqual(self.get("/api/v1/areas/totals")["pistes"]["share"], int(100 * 200 / 1800))
+        self.assertEqual(self.ridden(east)["piste_share"], rows[east.pk])
+
+    def test_halves_in_two_seasons(self):
+        area = self.area()
+        first, second = self.ways(area, 500, 500)
+        ride(self.user, area, [first], at(2025, 1, 10))
+        ride(self.user, area, [second], at(2026, 1, 10))
+        self.assertEqual(self.shares(area), 100)
+        self.assertEqual(self.shares(area, season="2024-2025"), 50)
+        self.assertEqual(self.shares(area, season="2025-2026"), 50)
+
+    def test_every_user_has_their_own(self):
+        area = self.area()
+        first, second = self.ways(area, 300, 700)
+        ride(self.user, area, [first])
+        ride(self.other, area, [second])
+        self.assertEqual(self.shares(area), 30)
+
+    def test_passes_and_next_areas_have_none(self):
+        area = self.area()
+        make_lift(area)
+        first, _ = self.ways(area, 300, 700)
+        ride(self.user, area, [first])
+        (found,) = self.get("/api/v1/areas/totals")["passes"]
+        (next_area,) = self.get("/api/v1/areas/next", date=DAY.isoformat())["areas"]
+        self.assertNotIn("share", found["pistes"])
+        self.assertNotIn("share", next_area["pistes"])

@@ -161,14 +161,14 @@ BADGE_CONFIGS = {
     # Season best badges
     "SEASON_BEST_LIFTS": {
         "name": "Season Best - Lifts",
-        "description": "Your best lift rides day this season!",
+        "description": "Your best lift rides day of the season!",
         "icon": "fa-solid fa-award",
         "rarity": "gold",
         "sort_key": "300_season_best_lifts",
     },
     "SEASON_BEST_DISTANCE": {
         "name": "Season Best - Distance",
-        "description": "Your longest distance day this season!",
+        "description": "Your longest distance day of the season!",
         "icon": "fa-solid fa-route",
         "rarity": "gold",
         "sort_key": "300_season_best_distance",

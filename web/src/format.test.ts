@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { formatDate, formatDateTime, formatDayMonth, formatNumber, formatTime } from "./format";
+import { formatDate, formatDateRange, formatDateTime, formatDayMonth, formatNumber, formatTime } from "./format";
 
 const NNBSP = "\u202f";
 const morning = "2026-12-21T09:30:00Z";
@@ -21,4 +21,13 @@ test("numbers match the server's num filter", () => {
   expect([999, 2.5, -0.2, 0].map((n) => formatNumber(n))).toEqual(["999", "3", "0", "0"]);
   expect(formatNumber("1.005", 2)).toBe("1.01");
   expect([null, undefined, "", "x", Number.NaN].map((n) => formatNumber(n))).toEqual(["", "", "", "", ""]);
+});
+
+test.each([
+  ["2025-03-09", "2025-03-09", "9 Mar 2025"],
+  ["2026-12-18", "2026-12-20", "18–20 Dec 2026"],
+  ["2026-02-28", "2026-03-02", "28 Feb – 2 Mar 2026"],
+  ["2024-12-28", "2025-01-01", "28 Dec 2024 – 1 Jan 2025"],
+])("the dates from %s to %s", (start, end, expected) => {
+  expect(formatDateRange(start, end)).toBe(expected);
 });
