@@ -19,6 +19,18 @@ logger = logging.getLogger("core")
 GEOMETRY_TOLERANCE = 1e-7
 
 
+# Ids in one lookup of nodes: for a much longer list Postgres reads their whole table instead of the index
+NODE_LOOKUP_SIZE = 10_000
+
+
+def lookup_nodes(field, ids, *columns):
+    """The values of these columns of the nodes whose ``field`` is one of the ids."""
+    ids = list(ids)
+    for start in range(0, len(ids), NODE_LOOKUP_SIZE):
+        chunk = ids[start : start + NODE_LOOKUP_SIZE]
+        yield from Node.objects.filter(**{f"{field}__in": chunk}).values_list(*columns)
+
+
 def way_points(way_ids):
     """{way id: [(node id, (lon, lat)), ...]} of these ways, in way order; ways without nodes are left out.
 
@@ -26,7 +38,7 @@ def way_points(way_ids):
     table of nodes, once for every batch.
     """
     rows = list(WayNode.objects.filter(way__in=way_ids).order_by("sequence").values_list("way_id", "node_id"))
-    nodes = Node.objects.filter(id__in={node_id for _, node_id in rows}).values_list("id", "geom")
+    nodes = lookup_nodes("id", {node_id for _, node_id in rows}, "id", "geom")
     coords = {node_id: geom.coords for node_id, geom in nodes}
     points = {}
     for way_id, node_id in rows:

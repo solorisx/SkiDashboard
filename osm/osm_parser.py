@@ -14,7 +14,7 @@ from django.contrib.gis.geos import LineString
 from django.utils import timezone
 from .geodesy import line_length_m
 from .models import Way, WayNode, Node, Aerialway, Piste, SkiArea, Station, SkiAreaBoundary, LiftFilterConfig
-from .osm_segments import mark_outdated_pistes, way_points
+from .osm_segments import lookup_nodes, mark_outdated_pistes, way_points
 from . import history, topology
 from django.db import connection, transaction
 from django.db.models import F
@@ -578,7 +578,7 @@ def process_ways(handler):
 
             # Fetch all nodes required in this chunk, without their geometry
             node_ids = {node_id for way in chunk for node_id in way["nodes"]}
-            nodes = Node.objects.filter(osm_id__in=node_ids).values_list("id", "osm_id", "tags")
+            nodes = lookup_nodes("osm_id", node_ids, "id", "osm_id", "tags")
             nodes_dict = {osm_id: (node_id, tags) for node_id, osm_id, tags in nodes}
 
             with transaction.atomic():

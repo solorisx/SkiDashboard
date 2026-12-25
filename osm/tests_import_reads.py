@@ -10,7 +10,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from osm.models import Node, WayNode
+from osm.models import Node, Piste, WayNode
 from osm.osm_segments import update_piste_segments
 from osm.tests_import_speed import BOTTOM, run_import
 from osm.tests_streaming import stored_rows
@@ -78,6 +78,21 @@ class WaysStepTests(TestCase):
             [row for row in stored_rows()["way_nodes"] if row[0] == 101],
             [(101, 0, 6), (101, 1, 4)],
         )
+
+    def test_a_batch_with_many_nodes_looks_them_up_in_parts(self):
+        # 4000 of the 20000 nodes in one batch: looked up at once, Postgres reads the whole table
+        ways = {
+            900 + way: ([1000001 + 100 * way + node for node in range(100)], {"piste:type": "downhill"})
+            for way in range(40)
+        }
+        before = full_reads_of_nodes()
+
+        with mock.patch("osm.osm_segments.NODE_LOOKUP_SIZE", 100):
+            run_import(ways, {})
+
+        self.assertEqual(full_reads_of_nodes(), before)
+        self.assertEqual(len(stored_rows()["way_nodes"]), 4000)
+        self.assertEqual(Piste.objects.filter(geom__isnull=False).count(), 40)
 
     def test_a_broken_off_import_keeps_the_node_lists(self):
         run_import(WAYS, {})
