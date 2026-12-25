@@ -507,3 +507,25 @@ test("an answer of an older server hides no piste", async () => {
   await heading();
   expect(screen.getByText("Long Run")).toBeTruthy();
 });
+
+const ofTrip = (name: string | null, days: number) => ({ id: 5, name, areas: [{ id: 3, name: "Fictive Peak" }], days });
+
+test.each([
+  ["a trip with a name of its own", ofTrip("Ten years", 6), "Part of a trip: Ten years"],
+  ["a trip of two days", ofTrip(null, 2), "Part of a trip: Fictive Peak"],
+  ["a single day with a name", ofTrip("First turns", 1), "Part of a trip: First turns"],
+])("the foot leads to %s", async (_, trip, name) => {
+  show(day({ trip }));
+  await heading();
+  expect(linkTo(name)).toBe("/trips/5");
+});
+
+test.each([
+  ["a single day without a name", ofTrip(null, 1)],
+  ["a day without a trip", null],
+  ["a stored answer from before trips", undefined],
+])("no link for %s", async (_, trip) => {
+  show(trip === undefined ? day() : day({ trip }));
+  await heading();
+  expect(document.querySelector('a[href^="/trips"]')).toBeNull();
+});

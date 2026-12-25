@@ -89,7 +89,7 @@ afterEach(async () => {
 
 test("what is stored, and what isn't", async () => {
   const yes = ["me", "map-config", "season", "days", "days?page=1&page_size=50", "days/7", "days/7/map", "areas", "areas?season=2025-2026"];
-  yes.push("areas/totals", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026");
+  yes.push("areas/totals", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026", "trips", "trips/5");
   const no = ["settings", "passes", "imports", "strava", "days/7/rides", "days/7/runs/2/lifts", "areas/next?date=2026-03-12", "areas?q=peak"];
   no.push("areas?season=2025-2026&q=peak", "networks", "meadow");
   server = async (request) => answerOf(/config|3\/map/.test(request.url) ? null : 1, { id: 1 });
@@ -568,4 +568,26 @@ test("the start of the app deletes what is too old by itself", async () => {
   vi.resetModules();
   await import("./store");
   await vi.waitFor(() => expect(storedPaths()).toEqual([]));
+});
+
+const TRIP_PATHS = ["days", "days/7", "days/7/map", "days/8", "trips", "trips/5", "areas/3/map"];
+
+test("a day that is changed or gone takes the list and the pages of the trips along", async () => {
+  for (const path of TRIP_PATHS) await keep(at(`/api/v1/${path}`), answerOf(path === "areas/3/map" ? null : 1, {}));
+  server = async () => new Response(null, { status: 204, headers: { "X-Slopelog-User": "1" } });
+  await api.DELETE("/api/v1/days/{day_id}", { params: { path: { day_id: 7 } } });
+  await settle();
+  expect(storedPaths()).toEqual(["/api/v1/days/8", "/api/v1/areas/3/map"]);
+});
+
+test.each([
+  ["renamed: its days, which name it, and the lists", 200, { rides: [{ id: 7 }] }, ["days/8", "areas/3/map"]],
+  ["gone: the lists and trips", 404, {}, ["days/7", "days/7/map", "days/8", "areas/3/map"]],
+  ["refused: nothing", 422, {}, TRIP_PATHS],
+])("a trip %s", async (_, status, body, left) => {
+  for (const path of TRIP_PATHS) await keep(at(`/api/v1/${path}`), answerOf(path === "areas/3/map" ? null : 1, {}));
+  server = async () => answerOf(1, body, status);
+  await api.PATCH("/api/v1/trips/{trip_id}", { params: { path: { trip_id: 5 } }, body: { name: "x" } }).catch(() => {});
+  await settle();
+  expect(storedPaths().toSorted()).toEqual(left.map((path) => `/api/v1/${path}`).toSorted());
 });
