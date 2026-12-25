@@ -67,8 +67,8 @@ def parse_osm_file_task(osm_file_path, parse_options, only_if_changed=False):
         imported = _import_osm_file(osm_file_path, parse_options, only_if_changed)
     finally:
         cache.delete(OSM_IMPORT_LOCK_KEY)
-    # Only nodes and ways change what the follow-ups work on
-    if imported and (parse_options[0] or parse_options[1]):
+    # Nodes, ways and areas change what the follow-ups work on; relations alone don't
+    if imported and (parse_options[0] or parse_options[1] or parse_options[3]):
         osm_import_followups_task.delay()
 
 

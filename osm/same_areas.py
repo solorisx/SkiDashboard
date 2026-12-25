@@ -9,9 +9,8 @@ areas, and the polygon is the one that counts: it has the map and the totals. Th
 at least half of the area's living lifts have a station in a named polygon. Lifts of the types that are always
 excluded don't count; as in the parser, user preferences don't apply.
 
-A gone outline has a successor by the same rule, with the lifts that have a station inside it, and only on the map. An
-area without a boundary can be led to a gone outline if none on the map is the same place; stored days are not moved
-there. So nothing can be led back.
+A gone outline has a successor by the same rule, with the lifts that have a station inside it. Areas are only led to
+outlines on the map, so nothing can be led back.
 """
 
 from django.core.cache import cache
@@ -30,13 +29,13 @@ MIN_LIFTS = 3
 _SQL = """
 SET LOCAL jit = off;
 WITH source AS (
-    SELECT area_way.skiarea_id AS area_id, aerialway.id AS lift_id, FALSE AS from_outline
+    SELECT area_way.skiarea_id AS area_id, aerialway.id AS lift_id
     FROM {area_way} AS area_way
     JOIN {area} AS area ON area.id = area_way.skiarea_id AND area.geom IS NULL
     JOIN {aerialway} AS aerialway ON aerialway.way_id = area_way.way_id
     WHERE area_way.skiarea_id = ANY(%(areas)s)
     UNION
-    SELECT area.id, lift_station.aerialway_id, TRUE
+    SELECT area.id, lift_station.aerialway_id
     FROM {area} AS area
     JOIN {node} AS node ON ST_Contains(area.geom, node.geom)
     JOIN {station} AS station ON station.node_id = node.id
@@ -44,7 +43,7 @@ WITH source AS (
     WHERE area.id = ANY(%(areas)s)
         AND COALESCE(area.verified_on, area.created_on) < %(outline_gone)s::timestamptz
 ), lift AS (
-    SELECT source.area_id, source.from_outline, aerialway.id AS lift_id
+    SELECT source.area_id, aerialway.id AS lift_id
     FROM source
     JOIN {aerialway} AS aerialway ON aerialway.id = source.lift_id
     WHERE COALESCE(aerialway.aerialway, '') <> ALL(%(excluded)s)
@@ -52,23 +51,22 @@ WITH source AS (
 ), total AS (
     SELECT area_id, COUNT(*) AS lifts FROM lift GROUP BY area_id
 ), inside AS (
-    SELECT lift.area_id, polygon.id AS polygon_id, COUNT(DISTINCT lift.lift_id) AS lifts,
-        COALESCE(polygon.verified_on, polygon.created_on) < %(outline_gone)s::timestamptz AS gone
+    SELECT lift.area_id, polygon.id AS polygon_id, COUNT(DISTINCT lift.lift_id) AS lifts
     FROM lift
     JOIN {lift_station} AS lift_station ON lift_station.aerialway_id = lift.lift_id
     JOIN {station} AS station ON station.id = lift_station.station_id
     JOIN {node} AS node ON node.id = station.node_id
     JOIN {area} AS polygon ON ST_Contains(polygon.geom, node.geom)
     WHERE polygon.name <> '' AND polygon.name <> 'Unnamed area ' || polygon.osm_id
-        AND ((NOT lift.from_outline AND NOT %(on_map)s)
-            OR (COALESCE(polygon.verified_on, polygon.created_on) < %(outline_gone)s::timestamptz) IS NOT TRUE)
+        AND (%(outline_gone)s::timestamptz IS NULL
+            OR COALESCE(polygon.verified_on, polygon.created_on) >= %(outline_gone)s)
     GROUP BY lift.area_id, polygon.id
 )
 SELECT DISTINCT ON (inside.area_id) inside.area_id, inside.polygon_id
 FROM inside
 JOIN total ON total.area_id = inside.area_id
 WHERE inside.lifts >= %(min_lifts)s AND inside.lifts * 2 >= total.lifts
-ORDER BY inside.area_id, inside.gone, inside.polygon_id
+ORDER BY inside.area_id, inside.polygon_id
 """
 
 
@@ -119,10 +117,10 @@ def is_gone(area):
     return limit is not None and area.geom is not None and (area.verified_on or area.created_on) < limit
 
 
-def polygon_of(area_ids, on_map=False):
+def polygon_of(area_ids):
     """
-    {id of an area: id of the outline that is the same place}, for those of ``area_ids`` that are without a boundary
-    or a gone outline and have one. A gone outline is only led to one on the map; with ``on_map``, so is every area.
+    {id of an area: id of the outline on the map that is the same place}, for those of ``area_ids`` that are without
+    a boundary or a gone outline and have one.
     """
     if not area_ids:
         return {}
@@ -140,7 +138,6 @@ def polygon_of(area_ids, on_map=False):
         "excluded": sorted(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES),
         "gone": history.cutoff(),
         "outline_gone": outline_cutoff(),
-        "on_map": on_map,
         "min_lifts": MIN_LIFTS,
     }
     with connection.cursor() as cursor:

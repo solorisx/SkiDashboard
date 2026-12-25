@@ -122,10 +122,15 @@ class ImportTaskTests(TestCase):
             self.assertTrue(call.args[0].startswith("zz-"))
             self.assertIsNone(call.args[2])
 
-    def test_no_follow_ups_without_nodes_or_ways(self):
-        self.run_task([False, False, True, True])
+    def test_no_follow_ups_with_relations_alone(self):
+        self.run_task([False, False, True, False])
 
         self.followups.assert_not_called()
+
+    def test_follow_ups_after_areas_alone_for_the_days_on_outlines(self):
+        self.run_task([False, False, False, True])
+
+        self.followups.assert_called_once_with()
 
     def test_held_lock_leaves_everything_alone(self):
         cache.add(tasks.OSM_IMPORT_LOCK_KEY, 1)

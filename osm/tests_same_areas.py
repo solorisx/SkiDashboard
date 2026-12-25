@@ -105,7 +105,7 @@ class SamePlaceTests(TestCase):
         around(10, osm_id=103)
         self.assertEqual(self.found(area), larger.pk)
 
-    def test_an_area_without_a_boundary_takes_a_gone_outline_only_if_no_other_is_the_same_place(self):
+    def test_an_area_without_a_boundary_is_not_led_to_a_gone_outline(self):
         area, _ = make_relation(10)
         seen(around(10), LONG_AGO)
         living = seen(around(5, osm_id=101), IMPORT)
@@ -114,9 +114,7 @@ class SamePlaceTests(TestCase):
         seen(living, LONG_AGO)
         seen(make_polygon(102, 3000, 4000), IMPORT)
         seen(make_polygon(103, 5000, 6000), IMPORT)
-        topology.bump()
-        self.assertEqual(polygon_of([area.pk]), {area.pk: SkiArea.objects.get(osm_id=100).pk})
-        self.assertEqual(polygon_of([area.pk], on_map=True), {})
+        self.assertIsNone(self.found(area))
 
     def test_types_that_are_excluded_do_not_count(self):
         area, lifts = make_relation(8)

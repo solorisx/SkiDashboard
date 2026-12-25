@@ -325,6 +325,18 @@ class GoneOutlineDayTests(MovesMixin, TestCase):
         # Outside ``self.new``, inside the gone one
         self.assertEqual(self.new_day_at(1800, 500), self.new.pk)
 
+    def test_a_new_day_beside_a_lift_is_not_stored_on_a_gone_outline_with_a_successor(self):
+        # The gone outline around 12 lifts has a successor around 7, too few for the 20 of the relation
+        SkiArea.objects.filter(pk__in=[self.new.pk, self.gone.pk]).delete()
+        gone = seen(around(12, osm_id=301), LONG_AGO)
+        successor = seen(around(7, osm_id=302), IMPORT)
+        self.assertEqual(self.new_day_at(0, 0), successor.pk)
+
+        # Beside a lift of the relation, outside all outlines
+        day_outside = self.new_day_at(1500, -100)
+        self.assertNotEqual(day_outside, gone.pk)
+        self.assertEqual(day_outside, self.old.pk)
+
     def test_a_new_day_in_a_gone_outline_without_a_successor_takes_it(self):
         gone = self.far(400, LONG_AGO)
         self.far(401, IMPORT, name="Elsewhere", north=-10)
