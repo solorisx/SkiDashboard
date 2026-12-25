@@ -1,6 +1,7 @@
 """Lift matching where the plain station-to-station match is not enough: first lap, fallbacks, graph, exceptions."""
 
 from datetime import datetime, timedelta, timezone
+from math import hypot
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -536,6 +537,121 @@ class LiftsInFrontTests(LiftRankingTestCase):
 
         with self.assertNumQueries(1):  # the search for a direct lift
             self.assertEqual(len(parser.get_aerialways(*ride)), 2)
+
+
+def recorded(*parts):
+    """A day of recorded ``parts``, each through (x, y, altitude) corners, a sample every 8 m and 10 min between parts."""
+    points, seconds = [], 0
+    for corners in parts:
+        samples = [corners[0]]
+        for a, b in zip(corners, corners[1:]):
+            steps = max(1, round(hypot(b[0] - a[0], b[1] - a[1]) / 8))
+            samples += [tuple(p + i / steps * (q - p) for p, q in zip(a, b)) for i in range(1, steps + 1)]
+        for x, y, altitude in samples:
+            lon, lat = lonlat(x, y)
+            points.append(TrackPoint(START + timedelta(seconds=seconds), lat, lon, altitude))
+            seconds += 2
+        seconds += 600
+    return Track(provider="file", external_id="t", points=points, timezone="UTC")
+
+
+class TrackAgainstLiftsInFrontTests(FallbackTestCase):
+    """
+    Chair B, 550 m, ends 10 m before chair A begins. A third station near the start is nearer to A than B is long, so
+    only the second search finds B.
+    """
+
+    START_ = (0, 0, 1500)
+    B_TOP, A_BOTTOM, A_TOP = (0, 550, 1700), (0, 560, 1700), (600, 1300, 2000)
+    THIRD = (-150, 190)  # 242 m from the start, 399 m from A
+
+    def build(self, b_down=False, carpet=False):
+        ends = (0, 0), (0, 550)
+        self.lift("B", *(reversed(ends) if b_down else ends))
+        self.lift("A", self.A_BOTTOM[:2], self.A_TOP[:2])
+        self.lift("third", self.THIRD, (-400, 190), kind="magic_carpet" if carpet else "chair_lift")
+        cache.clear()
+
+    def start_again(self):
+        Activity.objects.all().delete()
+        Aerialway.objects.all().delete()
+        Station.objects.all().delete()
+        self.stations.clear()
+        cache.clear()
+        self.parser = ActivityParser()
+
+    def rides(self, *parts):
+        """The first lap's lifts; after the last part's corners the run goes back down."""
+        *before, last = parts
+        track_ = recorded(*before, [*last, self.A_TOP, (300, 500, 1600), self.START_])
+        return [(name, up) for name, up, _ in self.lift_rides(track_)[0]]
+
+    def beside(self, metres):
+        """On foot from the start to A, ``metres`` beside B."""
+        return [self.START_, (metres, 60, 1520), (metres, 500, 1680), self.A_BOTTOM]
+
+    ONLY_A, BOTH = [("A", True)], [("B", True), ("A", True)]
+
+    def test_walked_beside_the_first_chair(self):
+        for metres, carpet in ((60, False), (150, False), (250, False), (60, True)):
+            with self.subTest(metres=metres, carpet=carpet):
+                self.build(carpet=carpet)
+                self.assertEqual(self.rides(self.beside(metres)), self.ONLY_A)
+                self.start_again()
+
+    def test_walked_across_the_line_of_the_first_chair(self):
+        self.build()
+
+        walk = [self.START_, (200, 100, 1540), (-200, 450, 1660), self.A_BOTTOM]
+
+        self.assertEqual(self.rides(walk), self.ONLY_A)
+
+    def test_skied_down_beside_a_lift_that_leads_down(self):
+        down = [(0, 0, 1720), self.A_BOTTOM]
+        for name, parts in (("recorded", [down]), ("in a gap", [down[:1], down[1:]])):
+            with self.subTest(name):
+                self.build(b_down=True)
+                self.assertEqual(self.rides(*parts), self.ONLY_A)
+                self.start_again()
+
+    def test_both_chairs_ridden(self):
+        for name, parts in (
+            ("recorded", [[self.START_, self.B_TOP, self.A_BOTTOM]]),
+            ("in a gap", [[self.START_], []]),  # the straight line to A's top passes up to 185 m beside B
+            ("half in a gap", [[self.START_, (0, 250, 1590)], [(0, 500, 1680), self.A_BOTTOM]]),
+        ):
+            with self.subTest(name):
+                self.build()
+                self.assertEqual(self.rides(*parts), self.BOTH)
+                self.start_again()
+
+    def test_the_first_chair_recorded_and_the_second_in_a_gap(self):
+        self.build()
+
+        self.assertEqual(self.rides([self.START_, self.B_TOP], []), self.BOTH)
+
+    def test_walked_beside_the_first_chair_then_a_gap(self):
+        self.build()
+
+        walk = [self.START_, (60, 60, 1520), (60, 250, 1600)]
+
+        self.assertEqual(self.rides(walk, []), self.ONLY_A)
+
+    def test_of_two_lifts_in_front_one_is_contradicted(self):
+        # Two short chairs in the place of B, up to A's station; the second one walked past 60 m beside it
+        middle = (0, 280, 1600)
+        for name, way, expected in (
+            ("both ridden", [middle], [("lower", True), ("upper", True), *self.ONLY_A]),
+            ("one walked", [middle, (60, 320, 1620), (60, 520, 1690)], self.ONLY_A),
+        ):
+            with self.subTest(name):
+                self.lift("lower", (0, 0), middle[:2])
+                self.lift("upper", middle[:2], self.A_BOTTOM[:2])
+                self.lift("A", self.A_BOTTOM[:2], self.A_TOP[:2])
+                self.lift("third", self.THIRD, (-400, 190))
+                cache.clear()
+                self.assertEqual(self.rides([self.START_, *way, self.A_BOTTOM]), expected)
+                self.start_again()
 
 
 class SecondResultTests(LiftRankingTestCase):

@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import timedelta, datetime
 from types import SimpleNamespace
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple, Any
+from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple, Any
 import polyline
 from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
@@ -1234,12 +1234,14 @@ class ActivityParser:
         start_activity: Optional[Point] = None,
         ride: Optional[List[Tuple[float, float]]] = None,
         without: FrozenSet[int] = frozenset(),
+        contradicted: Optional[Callable[[Aerialway], bool]] = None,
     ) -> List[Tuple[Aerialway, bool]]:
         """
         Find aerialways connecting two points or the closest aerialway to a single point.
 
         ``ride``, (lon, lat) samples between the points, decides between parallel lifts. ``without`` are ids of lifts to
         leave out of the way between two points; such a search does without the fallback for missing stations.
+        ``contradicted`` says whether the recording speaks against a lift that would be added in front.
         """
 
         self.profiler.start_operation("get_aerialways")
@@ -1362,7 +1364,9 @@ class ActivityParser:
         if aerialway_path:
             longer = rides_along(path_in(graph, way_to_start=True))
             if len(longer) > len(aerialway_path) and longer[-len(aerialway_path) :] == aerialway_path:
-                aerialway_path = longer
+                added = longer[: -len(aerialway_path)]
+                if all(uphill and not (contradicted and contradicted(lift)) for lift, uphill in added):
+                    aerialway_path = longer
 
         # Not for a path without a lift: its ends are beside one station, or it is a walk
         if not station_path and start_stations and end_stations and not without:
@@ -2900,6 +2904,7 @@ class ActivityParser:
         repeated. The way that fits best wins, if it is much better, rides no lift down that the first one doesn't, and
         could be ridden in the time.
         """
+        kwargs["contradicted"] = lambda lift: self._track_contradicts(activity_streams, first, last, lift)
         found = self.get_aerialways(start, end, **kwargs)
         parts = [
             samples
@@ -2949,6 +2954,32 @@ class ActivityParser:
             return sum(min(track.distance(place) for track in tracks) for place in places) / len(places)
 
         return max((lift for lift, _ in rides), key=away)
+
+    def _track_contradicts(self, activity_streams: Dict[str, Any], first: int, last: int, lift: Aerialway) -> bool:
+        """
+        Whether the samples ``first`` to ``last`` were recorded away from a lift.
+
+        Judged at five places along its line. A recording gap counts as a straight line between its two samples, and a
+        place nearer to one than to a recorded part says nothing.
+        """
+        latlng = activity_streams["latlng"].data
+        srid = utm_srid(Point(latlng[first][1], latlng[first][0]))
+
+        def track(indices):
+            points = [Point(latlng[i][1], latlng[i][0]) for i in indices]
+            return _project(LineString(points) if len(points) > 1 else points[0], srid)
+
+        parts = _recorded_parts(activity_streams, first, last, self.config.RECORDING_GAP_SECONDS)
+        recorded = [track(range(a, b + 1)) for a, b in parts]
+        gaps = [track((stopped, resumed)) for (_, stopped), (resumed, _) in zip(parts, parts[1:])]
+        line = _project(LineString([point.coords for point in self._line_of(lift)]), srid)
+        distances = []
+        for share in (0.2, 0.35, 0.5, 0.65, 0.8):
+            place = line.interpolate(line.length * share)
+            distance = min(part.distance(place) for part in recorded)
+            if all(distance <= gap.distance(place) for gap in gaps):
+                distances.append(distance)
+        return bool(distances) and sum(distances) / len(distances) > TRACK_FIT_METERS
 
     def _match_ride_part(
         self, activity_instance: Activity, activity_streams: Dict[str, Any], first: int, last: int
