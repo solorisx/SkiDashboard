@@ -591,15 +591,25 @@ class PlaceTests(PlacesTestCase):
 
 
 class LockTests(PlacesTestCase):
-    def test_a_run_waits_for_the_one_before(self):
+    def hold_the_lock(self):
         other = connections.create_connection("default")
         self.addCleanup(other.close)
         with other.cursor() as cursor:  # another run, until its connection closes
             cursor.execute("SELECT pg_advisory_lock(%s, 0)", [places.LOCK_NAMESPACE])
         with connection.cursor() as cursor:
             cursor.execute("SET LOCAL lock_timeout = '200ms'")
+
+    def test_a_run_waits_for_the_one_before(self):
+        self.hold_the_lock()
         with self.assertRaisesMessage(OperationalError, "lock timeout"):
             places.update_places()
+
+    def test_pending_areas_are_forgotten_only_between_runs(self):
+        cache.set(places.PENDING_COSTS_KEY, [1], None)
+        self.hold_the_lock()
+        with self.assertRaisesMessage(OperationalError, "lock timeout"):
+            places._queue_pending_costs([])
+        self.assertEqual(cache.get(places.PENDING_COSTS_KEY), [1])
 
 
 def make_way_of(area, at):
@@ -739,6 +749,32 @@ class CostFollowUpTests(PlacesTestCase):
         self.delay.reset_mock()
         self.run_places()
         self.delay.assert_not_called()
+
+    def test_a_lost_marker_loses_nothing(self):
+        user = make_skier("skier", self.area(100, 0, 200, 100))
+        with self.captureOnCommitCallbacks() as callbacks:
+            places.update_places()
+        cache.delete(places.PENDING_COSTS_KEY)
+        callbacks[0]()
+        self.delay.assert_called_once_with(user.pk)
+
+    def test_a_failing_person_stops_nobody_else_and_their_areas_stay_pending(self):
+        first, second = self.area(100, 0, 200, 100), self.area(300, 0, 400, 100)
+        users = [make_skier("a", first), make_skier("b", second), make_skier("c", first)]
+        cache.set(places.PENDING_COSTS_KEY, [first.pk, second.pk], None)
+        self.delay.side_effect = OSError("broker down")
+        depth, seen = len(connection.atomic_blocks), []
+
+        def calculate(user_id):
+            seen.append((user_id, len(connection.atomic_blocks)))
+            if user_id == users[1].pk:
+                raise ValueError("a bad day")
+
+        with mock.patch("cost.tasks.recompute_activity_costs.run", side_effect=calculate):
+            with self.assertLogs("osm.places", "ERROR"):
+                places._queue_pending_costs([])
+        self.assertEqual(seen, [(user.pk, depth) for user in users])  # outside a transaction of its own
+        self.assertEqual(cache.get(places.PENDING_COSTS_KEY), [second.pk])
 
     def test_only_after_the_commit(self):
         make_skier("skier", self.area(100, 0, 200, 100))

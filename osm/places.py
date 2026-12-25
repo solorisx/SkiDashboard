@@ -210,24 +210,28 @@ def _counted(cursor, lift_counts):
 
 
 def recompute_costs(area_ids):
-    """Once for every person with days in one of the areas."""
+    """Once for every person with days in one of the areas; return the areas where that worked for all of them."""
     from activities.models import Activity
     from cost.tasks import recompute_activity_costs
 
-    users = list(
-        Activity.objects.filter(ski_area_id__in=area_ids)
-        .order_by("user_id")
-        .values_list("user_id", flat=True)
-        .distinct()
-    )
+    days = set(Activity.objects.filter(ski_area_id__in=area_ids).values_list("user_id", "ski_area_id"))
+    users = sorted({user_id for user_id, _ in days})
     logger.info(f"The country of {len(area_ids)} ski areas changed: recomputing the costs of {len(users)} people")
+    failed = set()
     for user_id in users:
         try:
             recompute_activity_costs.delay(user_id)
+            continue
         except Exception:
             # The new countries are stored, so no later run would do this: without a broker, do it here
             logger.warning("Could not queue the costs, recomputing them now")
+        # Not inside the handler above: the traceback would show the broker's error, which can contain its URL
+        try:
             recompute_activity_costs(user_id)
+        except Exception:
+            logger.exception(f"Could not recompute the costs of user {user_id}")
+            failed.add(user_id)
+    return set(area_ids) - {area_id for user_id, area_id in days if user_id in failed}
 
 
 def _lock(cursor):
@@ -235,13 +239,20 @@ def _lock(cursor):
     cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", [LOCK_NAMESPACE])
 
 
-def _queue_pending_costs():
-    """Under the lock, so that no run adds areas between reading and forgetting them."""
+def _queue_pending_costs(area_ids):
+    """Costs of this run's areas and of those still pending; the ones that failed stay pending.
+
+    ``area_ids`` too, as the cache can lose or refuse the key. Calculated outside a transaction: each person's costs
+    are kept, and no days stay locked.
+    """
+    handled = recompute_costs(sorted({*area_ids, *cache.get(PENDING_COSTS_KEY, [])}))
+    # Under the lock, so that no run adds areas between reading and writing
     with transaction.atomic(), connection.cursor() as cursor:
         _lock(cursor)
-        area_ids = cache.get(PENDING_COSTS_KEY)
-        if area_ids:
-            recompute_costs(area_ids)
+        left = set(cache.get(PENDING_COSTS_KEY, [])) - handled
+        if left:
+            cache.set(PENDING_COSTS_KEY, sorted(left), None)
+        else:
             cache.delete(PENDING_COSTS_KEY)
 
 
@@ -281,6 +292,6 @@ def update_places():
             pending.update(new_country)
             cache.set(PENDING_COSTS_KEY, sorted(pending), None)
         if pending:
-            transaction.on_commit(_queue_pending_costs)
+            transaction.on_commit(lambda: _queue_pending_costs(new_country))
     logger.info(f"Places of the ski areas: {len(changed)} of {len(areas)} changed, {len(counted)} count for badges")
     return len(changed)
