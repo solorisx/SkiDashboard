@@ -62,7 +62,7 @@ def _isolated():
         with (
             patch.object(Task, "apply_async", _blocked),
             patch("activities.strava_interface._client", _blocked),
-            # Pricing an area without a country looks it up online; that lookup swallows errors, so skip it
+            # A country lookup swallows errors, so the blocked HTTP below would not show: give it no answer
             patch("osm.models.get_country_code", return_value=None),
             # Anything else that tries HTTP fails into an error row
             patch.object(requests.Session, "request", _blocked),
