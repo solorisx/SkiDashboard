@@ -1,13 +1,14 @@
 import logging
 import threading
+from datetime import datetime
 
-from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.db.migrations.recorder import MigrationRecorder
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 
-from .models import Activity, Badge, ActivityBadge, LiftRide
+from osm import area_map
+
+from .models import Activity, Badge, ActivityBadge
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ BADGE_CONFIGS = {
         "name": "First day in a Ski Area",
         "description": "You visited a new ski area for the first time!",
         "icon": "fa-solid fa-map-location-dot",
-        "rarity": "silver",
+        "rarity": "bronze",
         "sort_key": "200_first_ski_area",
     },
     # Completeness badges
@@ -202,17 +203,13 @@ def get_or_create_badge_by_natural_key(natural_key, **defaults):
     return badge, created
 
 
-# (percentage of the area's lifts, natural key)
+# (percentage of the area's lifts, natural key). Replaced by the lift badges of ``area_badges``, which take them over
 COMPLETENESS_TIERS = (
     (25, "COMPLETENESS_25"),
     (50, "COMPLETENESS_50"),
     (75, "COMPLETENESS_75"),
     (100, "COMPLETENESS_100"),
 )
-COMPLETENESS_KEYS = [key for _, key in COMPLETENESS_TIERS]
-
-# Completeness badges created before this migration was applied are kept when an area's lift total grows
-KEEP_BADGES_MIGRATION = "0034_keep_completeness_badges"
 
 
 def is_retired(natural_key):
@@ -220,141 +217,19 @@ def is_retired(natural_key):
 
     By the names of the kept ones, so that an old key nobody knows counts as retired.
     """
-    return natural_key != "FIRST_SKI_AREA" and not natural_key.startswith("COMPLETENESS_")
+    return natural_key != "FIRST_SKI_AREA" and not natural_key.startswith("AREA:")
 
 
 def shown():
     """The filter for the ``ActivityBadge`` rows that are shown and counted: those that are not ``is_retired``."""
-    return Q(badge__natural_key="FIRST_SKI_AREA") | Q(badge__natural_key__startswith="COMPLETENESS_")
+    return Q(badge__natural_key="FIRST_SKI_AREA") | Q(badge__natural_key__startswith="AREA:")
 
 
-def _available_lift_ids(activity, **options):
-    """Ids of the available lifts in the activity's ski area, or None if the lookup failed.
+def assign_badges(activity: Activity):
+    """Place the first visit of the activity's ski area. Rerunnable. Retired rows (``is_retired``) are never touched.
 
-    A lift that is gone from OSM is among them if the user rode it there: else tearing it down would lower percentages.
+    The badges for lifts and pistes are not judged here but after the commit (``area_badges``, ``refresh_badges``).
     """
-    from .utils.completeness import get_available_lifts_in_ski_area
-
-    try:
-        # A savepoint, so a failed query doesn't break a surrounding transaction
-        with transaction.atomic():
-            ridden = LiftRide.objects.filter(
-                lap__activity__user=activity.user, lap__activity__ski_area=activity.ski_area
-            )
-            lifts = get_available_lifts_in_ski_area(
-                activity.ski_area,
-                user=activity.user,
-                raise_errors=True,
-                keep_gone=ridden.values("aerialway"),
-                **options,
-            )
-            return set(lifts.values_list("id", flat=True))
-    except SoftTimeLimitExceeded:
-        raise
-    except Exception:
-        logger.warning(f"Lift lookup failed for ski area {activity.ski_area_id}, keeping its badges", exc_info=True)
-        return None
-
-
-def _mapped_lift_ids(activity, lift_ids_cache):
-    """Ids of the mapped lifts (the "lifts somebody rode" fallback doesn't count), or None if the lookup failed."""
-    key = (activity.user_id, activity.ski_area_id)
-    if key not in lift_ids_cache:
-        lift_ids = _available_lift_ids(activity, include_ridden_fallback=False)
-        if lift_ids is None:
-            return None
-        lift_ids_cache[key] = lift_ids
-    return lift_ids_cache[key]
-
-
-def _old_badges(queryset, mapped_ids, lift_ids_cache):
-    """The badges of ``queryset`` to keep if possible: old ones whose activity still rode a mapped lift."""
-    if "old_before" not in lift_ids_cache:
-        lift_ids_cache["old_before"] = (
-            MigrationRecorder(connection)
-            .migration_qs.filter(app="activities", name=KEEP_BADGES_MIGRATION)
-            .values_list("applied", flat=True)
-            .first()
-        )
-    # Not applied yet: every badge predates it
-    if lift_ids_cache["old_before"]:
-        queryset = queryset.filter(created_on__lt=lift_ids_cache["old_before"])
-    ride = LiftRide.objects.filter(lap__activity=OuterRef("activity_id"), aerialway__in=mapped_ids)
-    return queryset.filter(Exists(ride))
-
-
-def _completeness_crossings(activity, mapped_ids):
-    """Map each completeness badge key to the (activity id, start time) that first reached it in this ski area."""
-    if not mapped_ids:
-        return {}
-    rides = (
-        LiftRide.objects.filter(
-            lap__activity__user=activity.user,
-            lap__activity__ski_area=activity.ski_area,
-            aerialway__in=mapped_ids,
-        )
-        .order_by("lap__activity__start_time", "lap__activity_id")
-        .values_list("lap__activity_id", "lap__activity__start_time", "aerialway")
-    )
-    ridden = set()
-    crossings = {}
-    for activity_id, start_time, aerialway_id in rides:
-        ridden.add(aerialway_id)
-        for percent, natural_key in COMPLETENESS_TIERS:
-            # Within one activity the set only grows, so the first ride reaching a threshold names the activity
-            if natural_key not in crossings and len(ridden) * 100 >= percent * len(mapped_ids):
-                crossings[natural_key] = (activity_id, start_time)
-    return crossings
-
-
-def _assign_completeness_badges(activity, mapped_ids, lift_ids_cache):
-    """Put each completeness badge of the activity's ski area on the activity that first crossed the threshold.
-
-    An old badge (see ``_old_badges``) stays where it is, unless an earlier activity now crosses its threshold.
-    """
-    if not activity.ski_area:
-        ActivityBadge.objects.filter(activity=activity, badge__natural_key__in=COMPLETENESS_KEYS).delete()
-        return
-
-    crossings = _completeness_crossings(activity, mapped_ids)
-    area_badges = ActivityBadge.objects.filter(activity__user=activity.user, activity__ski_area=activity.ski_area)
-
-    old = {}
-    for held in (
-        _old_badges(area_badges.filter(badge__natural_key__in=COMPLETENESS_KEYS), mapped_ids, lift_ids_cache)
-        .select_related("badge", "activity")
-        .order_by("activity__start_time", "activity_id")
-    ):
-        old.setdefault(held.badge.natural_key, held)
-
-    for natural_key in COMPLETENESS_KEYS:
-        of_threshold = area_badges.filter(badge__natural_key=natural_key)
-        crossing = crossings.get(natural_key)
-        held = old.get(natural_key)
-        if held and not (crossing and (crossing[1], crossing[0]) < (held.activity.start_time, held.activity_id)):
-            of_threshold.exclude(pk=held.pk).delete()
-        elif crossing:
-            activity_id, start_time = crossing
-            of_threshold.exclude(activity_id=activity_id).delete()
-            badge, _ = get_or_create_badge_by_natural_key(natural_key)
-            ActivityBadge.objects.get_or_create(
-                activity_id=activity_id, badge=badge, defaults={"achieved_on": start_time}
-            )
-        else:
-            of_threshold.delete()
-
-
-def assign_badges(activity: Activity, lift_ids_cache=None):
-    """Bring the badges of an activity up to date. Rerunnable. Retired rows (``is_retired``) are never touched.
-
-    Args:
-        activity: The activity.
-        lift_ids_cache: Optional dict shared between calls to look up each ski area's lifts only once.
-    """
-    if lift_ids_cache is None:
-        lift_ids_cache = {}
-    mapped_ids = _mapped_lift_ids(activity, lift_ids_cache) if activity.ski_area else set()
-
     # first day in a ski area - award for first visit to each unique ski area
     first_visit = (
         activity.ski_area
@@ -378,13 +253,10 @@ def assign_badges(activity: Activity, lift_ids_cache=None):
         # It may have been the first before its area or date changed
         ActivityBadge.objects.filter(activity=activity, badge__natural_key="FIRST_SKI_AREA").delete()
 
-    if mapped_ids is not None:
-        _assign_completeness_badges(activity, mapped_ids, lift_ids_cache)
-
 
 def reassign_all_badges(user=None):
     """
-    Reassign all badges for all activities. Uses assign_badges which is rerunnable.
+    Reassign all badges for all activities and areas. Rerunnable.
 
     Args:
         user: If specified, only reassign badges for this user. If None, reassign for all users.
@@ -402,11 +274,12 @@ def reassign_all_badges(user=None):
         # Get all users who have activities
         users = User.objects.filter(activity__isnull=False).distinct()
 
+    from . import area_badges
+
     total_activities = 0
     badges_before = ActivityBadge.objects.count()
 
     logger.info(f"Starting badge reassignment for {len(users)} users")
-    lift_ids_cache = {}
 
     for user_obj in users:
         # Get all activities for this user, ordered by start_time to ensure proper badge assignment
@@ -415,8 +288,9 @@ def reassign_all_badges(user=None):
         logger.info(f"Processing {activities.count()} activities for user {user_obj.id}")
 
         for activity in activities:
-            assign_badges(activity, lift_ids_cache)
+            assign_badges(activity)
             total_activities += 1
+        area_badges.refresh(user_obj, dict.fromkeys(area_badges.visited(user_obj), True))
 
     badges_after = ActivityBadge.objects.count()
 
@@ -447,9 +321,14 @@ def _buffer_user_changes(user_id, change=None):
         transaction.on_commit(_flush_changes, robust=True)
 
 
-def schedule_badge_refresh(user_id, start_time, timezone, area_ids):
-    """Refresh the badges of other activities after one was added, changed or deleted."""
-    change = [start_time.isoformat(), timezone, [area_id for area_id in area_ids if area_id]]
+def schedule_badge_refresh(user_id, start_time, timezone, area_ids, line=None, removing=False):
+    """Refresh the badges of other activities after one was added, changed or deleted.
+
+    ``line`` is the activity's: the areas it meets are judged too. ``removing`` allows an area badge to be taken away,
+    after a correction, a deletion or a re-read; never for a new day.
+    """
+    covered = list(area_map.covered().filter(geom__intersects=line).values_list("pk", flat=True)) if line else []
+    change = [start_time.isoformat(), timezone, [area_id for area_id in area_ids if area_id], covered, removing]
     _buffer_user_changes(user_id, change)
 
 
@@ -467,7 +346,9 @@ def _flush_changes():
 
 
 def refresh_badges(user_id, changes):
-    """Reassign the badges of the activities affected by ``changes`` (see ``schedule_badge_refresh``)."""
+    """Reassign the badges affected by ``changes`` (see ``schedule_badge_refresh``)."""
+    from . import area_badges
+
     if not changes:
         return
     user = get_user_model().objects.select_related("userprofile").filter(pk=user_id).first()
@@ -475,15 +356,24 @@ def refresh_badges(user_id, changes):
         return
 
     activities = Activity.objects.filter(user=user)
-    area_ids = {area_id for _, _, changed_area_ids in changes for area_id in changed_area_ids}
-    # Completeness and first visit: assigning the area's earliest activity places both again
+    first_visits = set()  # area ids
+    areas = {}  # area id: whether removing is allowed
+    starts = []
+    for change in changes:
+        starts.append(datetime.fromisoformat(change[0]))
+        # A task queued before the area badges holds the first three only
+        _, _, area_ids, covered, removing = change if len(change) > 3 else [*change, [], False]
+        first_visits.update(area_ids)
+        for area_id in (*area_ids, *covered):
+            areas[area_id] = areas.get(area_id, False) or removing
+
+    # Assigning the area's earliest activity places the first visit again
     target_ids = set()
-    for area_id in area_ids:
+    for area_id in first_visits:
         target_ids.update(
             activities.filter(ski_area_id=area_id).order_by("start_time", "id").values_list("pk", flat=True)[:1]
         )
-
-    lift_ids_cache = {}
     for activity in activities.filter(pk__in=target_ids).select_related("ski_area").order_by("start_time"):
         activity.user = user
-        assign_badges(activity, lift_ids_cache)
+        assign_badges(activity)
+    area_badges.refresh(user, areas, since=min(starts))

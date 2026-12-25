@@ -319,18 +319,11 @@ class TwoConnectionsTests(TransactionTestCase):
         self.area = SkiArea.objects.create(osm_id=1, name="Test Area")
         self.user, self.first = self.make_day("a", START)
         self.second = self.make_day("a", START + timedelta(days=1))[1]
-        self.crossed = {}  # user id -> the day that gets the completeness badge
-        self.patch("activities.badges._mapped_lift_ids", return_value={1})
-        self.patch("activities.badges._completeness_crossings", side_effect=self.crossings)
 
     def patch(self, target, **kwargs):
         patcher = patch(target, **kwargs)
         self.addCleanup(patcher.stop)
         return patcher.start()
-
-    def crossings(self, activity, mapped_ids):
-        day = self.crossed.get(activity.user_id, activity)
-        return {"COMPLETENESS_25": (day.pk, day.start_time)}
 
     def make_day(self, username, start):
         user = User.objects.filter(username=username).first()
@@ -388,11 +381,10 @@ class TwoConnectionsTests(TransactionTestCase):
         return dict(Activity.objects.values_list("pk", "version"))
 
     def assert_badge(self, activity):
-        held = ActivityBadge.objects.filter(activity__user=activity.user, badge__natural_key="COMPLETENESS_25")
+        held = ActivityBadge.objects.filter(activity__user=activity.user, badge__natural_key="FIRST_SKI_AREA")
         self.assertEqual(list(held.values_list("activity_id", flat=True)), [activity.pk])
 
     def test_two_file_days_of_one_user(self):
-        self.crossed[self.user.pk] = self.second
         before = self.versions()
         first = self.reprocessing(self.first, self.cache_version_written())
         second = self.reprocessing(self.second)
@@ -401,12 +393,11 @@ class TwoConnectionsTests(TransactionTestCase):
 
         self.assertEqual([first.error, second.error], [None, None])
         self.assertEqual(self.versions(), {pk: version + 1 for pk, version in before.items()})
-        self.assert_badge(self.second)
+        self.assert_badge(self.first)
         self.assertTrue(waited, "the second day did not wait")
 
     def test_a_strava_day_and_a_file_day_of_one_user(self):
         Activity.objects.filter(pk=self.first.pk).update(strava_id=7)
-        self.crossed[self.user.pk] = self.second
         self.patch("activities.tasks._needs_campaign_reprocess", return_value=True)
         self.patch("activities.tasks.load_activity")
         self.patch("activities.tasks.load_activity_streams")
@@ -427,7 +418,7 @@ class TwoConnectionsTests(TransactionTestCase):
 
         self.assertEqual([strava.error, file.error], [None, None])
         self.assertEqual(self.versions(), {pk: version + 1 for pk, version in before.items()})
-        self.assert_badge(self.second)
+        self.assert_badge(self.first)
         self.assertTrue(waited, "the file day did not wait")
 
     def test_two_users_do_not_wait_for_each_other(self):

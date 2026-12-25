@@ -92,7 +92,10 @@ def refresh_badges_on_delete(sender, instance, origin=None, **kwargs):
     if _deleting_account(origin):
         schedule_account_deletion(instance.user_id)
         return
-    schedule_badge_refresh(instance.user_id, instance.start_time, instance.timezone, [instance.ski_area_id])
+    # A deferred line can't be read any more
+    line = None if "geom" in instance.get_deferred_fields() else instance.geom
+    areas = [instance.ski_area_id]
+    schedule_badge_refresh(instance.user_id, instance.start_time, instance.timezone, areas, line, removing=True)
 
 
 @receiver(post_save, sender=LiftRide)

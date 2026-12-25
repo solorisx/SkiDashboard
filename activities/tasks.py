@@ -687,6 +687,16 @@ def refresh_badges_task(user_id, changes):
     refresh_badges(user_id, changes)
 
 
+@shared_task(ignore_result=True)
+def backfill_area_badges_task(user_id):
+    """The area badges of the days that were there before them (migration 0038)."""
+    from . import area_badges
+
+    user = User.objects.select_related("userprofile").filter(id=user_id).first()
+    if user:
+        area_badges.backfill(user)
+
+
 @shared_task
 def recalculate_completeness_task(user_id=None, skiarea_id=None):
     from .utils.completeness import calculate_ski_area_completeness

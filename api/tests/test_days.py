@@ -85,7 +85,7 @@ class ParsedDays(DaysTestCase):
             user=self.user, skiarea=area, valid_from="2025-11-01", valid_until="2026-04-30", price=100
         )
         ActivityBadge.objects.filter(activity=activity).delete()
-        for key, name, rarity in (("COMPLETENESS_b", "Bronze one", "bronze"), ("COMPLETENESS_g", "Gold one", "gold")):
+        for key, name, rarity in (("AREA:1:b", "Bronze one", "bronze"), ("AREA:1:g", "Gold one", "gold")):
             badge = Badge.objects.create(natural_key=key, name=name, rarity=rarity)
             ActivityBadge.objects.create(activity=activity, badge=badge)
 
@@ -503,35 +503,35 @@ class BadgeTexts(DaysTestCase):
             self.badge(activity, key, description="An older text")
 
         kept = {key: config["description"] for key, config in BADGE_CONFIGS.items() if not is_retired(key)}
-        self.assertEqual(len(kept), 5)
+        self.assertEqual(len(kept), 1)
         self.assertEqual(self.texts(activity), kept)
 
     def test_the_stored_text_of_a_badge_the_code_does_not_list(self):
         activity = make_activity(self.user)
-        self.badge(activity, "COMPLETENESS_1", description="  Once upon a time!\n", name="gone")
-        self.badge(activity, "COMPLETENESS_2", description="", name="empty")
-        self.badge(activity, "COMPLETENESS_3", description="  \n ", name="spaces")
+        self.badge(activity, "AREA:1:1", description="  Once upon a time!\n", name="gone")
+        self.badge(activity, "AREA:1:2", description="", name="empty")
+        self.badge(activity, "AREA:1:3", description="  \n ", name="spaces")
 
         self.assertEqual(self.texts(activity), {"gone": "Once upon a time!", "empty": "", "spaces": ""})
 
     def test_retired_and_unknown_keys_are_not_shown(self):
         activity = make_activity(self.user)
-        for key in ("LIFTS_5_DAY", "STREAK_GENERAL_7D", "SEASON_BEST_LIFTS", "NOBODY_KNOWS_IT", "COMPLETENESS_25"):
+        for key in ("LIFTS_5_DAY", "STREAK_GENERAL_7D", "COMPLETENESS_100", "NOBODY_KNOWS_IT", "AREA:1:LIFTS:25"):
             self.badge(activity, key)
 
-        self.assertEqual(list(self.texts(activity)), ["COMPLETENESS_25"])
+        self.assertEqual(list(self.texts(activity)), ["AREA:1:LIFTS:25"])
 
     def test_rarest_first_and_no_query_per_badge(self):
         activity = make_activity(self.user)
-        self.badge(activity, "COMPLETENESS_25")
+        self.badge(activity, "AREA:1:LIFTS:25")
         self.day(activity)  # the first request fills the caches
         one = self.queries(f"/days/{activity.pk}")
         for n, rarity in enumerate(("gold", "legendary", "silver", "platinum", "gold", "bronze", "silver")):
-            self.badge(activity, f"COMPLETENESS_x{n}", rarity=rarity, name=f"x{n}")
+            self.badge(activity, f"AREA:1:x{n}", rarity=rarity, name=f"x{n}")
 
         self.assertEqual(
             [badge["name"] for badge in self.day(activity)["badges"]],
-            ["x1", "x3", "x0", "x4", "x2", "x6", "COMPLETENESS_25", "x5"],
+            ["x1", "x3", "x0", "x4", "x2", "x6", "AREA:1:LIFTS:25", "x5"],
         )
         self.assertEqual(self.queries(f"/days/{activity.pk}"), one)
 
