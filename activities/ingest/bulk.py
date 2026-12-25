@@ -31,6 +31,7 @@ from activities.sources import (
     move_file_ids,
     try_lock_user_imports,
 )
+from core.cache_lock import add_if_free
 
 from .uploads import MAX_STRAVA_ID, MSG_BUSY, MSG_STALE, import_upload
 
@@ -74,7 +75,7 @@ def kick() -> None:
     if not settings.BULK_IMPORT_ENABLED or not _pending().exists():
         return
     token = uuid.uuid4().hex
-    if cache.add(LEASE_KEY, token, LEASE_SECONDS):
+    if add_if_free(LEASE_KEY, token, LEASE_SECONDS):
         try:
             _queue_step(token, 0)
         except Exception:
