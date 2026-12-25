@@ -704,6 +704,52 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+const leadArea = (id: number, name: string, ridden: number, total: number) => ({
+  id,
+  name,
+  country: "CH",
+  lifts: { ridden, total },
+  pistes: { ridden, total },
+  last_visit: `2026-02-${20 - id}`,
+  on_pass: false,
+});
+const LEAD_LONG_AREA = "Fictive Glacier Arena and Far Side Panorama World of Testalp";
+const LEADS = [
+  ["lead-complete", "All of Sampletal ridden", [leadArea(1, "Sampletal", 9, 9), leadArea(2, "Probehorn", 4, 20)]],
+  ["lead-few-left", "Only 3 left to ride in Musterberg", [leadArea(1, "Probehorn", 4, 20), { ...leadArea(2, "Musterberg", 12, 12), lifts: { ridden: 9, total: 12 } }]],
+  ["lead-long-name", `All of ${LEAD_LONG_AREA} ridden`, [leadArea(1, LEAD_LONG_AREA, 9, 9)]],
+  ["lead-paid-off", "Muster Card has paid off", [seasonPass({ id: 1, name: "Muster Card" })]],
+  ["lead-no-pass", "Day tickets have cost you", []],
+] as const;
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the opening sentence`, () => {
+    test.use({ theme });
+    for (const [name, sentence, items] of LEADS) {
+      test(name, async ({ page, checkScreen }) => {
+        const passes = name === "lead-paid-off" || name === "lead-no-pass";
+        const ridden = { ridden: 36, total: 80 };
+        await page.route("**/api/v1/areas", (route) => route.fulfill({ json: items }));
+        await page.route(TOTALS, (route) => route.fulfill({ json: { lifts: ridden, pistes: { ...ridden, share: 40 }, passes: [] } }));
+        await page.route(PASSES, (route) => route.fulfill({ json: items }));
+        await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: name === "lead-no-pass" ? someWithout : ticketDays() }));
+        await page.goto(passes ? "/app/passes" : "/app/areas");
+        const lead = page.locator("main [data-lead]");
+        await expect(lead).toContainText(sentence);
+        const first = page.locator("main").locator(passes ? "[data-card], [data-note]" : "[data-totals]").first();
+        await expect(first).toBeVisible();
+        // The sentence and the first card are in the first view
+        expect((await first.boundingBox())!.y).toBeLessThan(page.viewportSize()!.height - 100);
+        await checkScreen(name);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        expect(await lead.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      });
+    }
+  });
+}
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, passes`, () => {
     test.use({ theme });
