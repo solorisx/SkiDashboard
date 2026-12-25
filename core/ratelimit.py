@@ -7,11 +7,12 @@ counter's expiry to the default timeout. Counters are bumped with ``_bump`` and 
 Limits are fixed (calendar-aligned) windows, configured in ``settings.USER_ACTION_RATE_LIMITS`` as
 ``{action: [(limit, window_seconds), ...]}``.
 
-Concurrency: ``cache.add`` on a missing key is atomic, but the ``get`` + ``set`` that follows when the key
-exists is not, and a refund is a read-modify-write too. Concurrent requests can therefore overshoot a window
-(by up to N - 1 for N simultaneous requests) and, rarely, a refund can erase another request's bump. The leak
-is bounded by the number of requests in flight and expires with the window. This is a best-effort throttle,
-not a hard guarantee; an atomic backend (Redis) would remove the gap.
+Concurrency: ``hit`` and ``refund`` run in a transaction that first takes a PostgreSQL advisory lock for the
+user, so the read-modify-write of the counters is one at a time per user, across processes and whatever the cache
+backend. Different users don't wait for each other. Inside a caller's transaction the lock is held until that ends.
+
+On an error nothing is counted or refunded and the action is allowed: the limits guard against heavy use, and an
+outage of ours should lock nobody out.
 """
 
 import logging
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.cache import cache
+from django.db import connection, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +33,22 @@ KEY_PREFIX = "zz-rl"
 
 _EXPIRY_MARGIN = 60  # seconds a counter outlives its window
 
+# First key of the two-key advisory lock; the second is the user id.
+USER_LOCK_NAMESPACE = 0x524C494D  # "RLIM"
+
 
 @dataclass(frozen=True)
 class RateLimitResult:
     allowed: bool
     retry_after: int = 0  # seconds until the denying window resets, 0 if allowed
     keys: tuple[tuple[str, int], ...] = ()  # (key, timeout) bumped, for refund()
+    user_id: int | None = None  # whose lock refund() takes
+
+
+def _lock(user_id):
+    """Wait for the user's counters; held until the current transaction ends."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [USER_LOCK_NAMESPACE, user_id])
 
 
 def _bump(key, timeout):
@@ -71,46 +83,43 @@ def hit(action, user, limits=None):
             # A programming error, not a cache error: never fail open on it.
             raise ImproperlyConfigured(f"Unknown rate limit action: {action!r}")
         limits = settings.USER_ACTION_RATE_LIMITS[action]
-    bumped = []
     try:
-        now = time.time()
-        windows = list(_windows(action, user, now, limits))
+        with transaction.atomic():
+            _lock(user.id)
+            windows = list(_windows(action, user, time.time(), limits))
 
-        # Check first: a refused attempt consumes nothing in any window.
-        denied = [retry for key, _t, limit, retry in windows if (cache.get(key) or 0) >= limit]
-        if denied:
-            return RateLimitResult(False, max(denied))
+            # Check first: a refused attempt consumes nothing in any window.
+            denied = [retry for key, _t, limit, retry in windows if (cache.get(key) or 0) >= limit]
+            if denied:
+                return RateLimitResult(False, max(denied))
 
-        # Bump, then verify: another request may have got in between check and bump.
-        for key, timeout, limit, retry in windows:
-            value = _bump(key, timeout)
-            bumped.append((key, timeout))
-            if value > limit:
-                # Undo only the windows that were still under their limit; the overflowing counter is left
-                # alone, because it is shared with the request that got in first.
-                refund(RateLimitResult(True, keys=tuple(bumped[:-1])))
-                return RateLimitResult(False, retry)
-        return RateLimitResult(True, keys=tuple(bumped))
+            for key, timeout, _limit, _retry in windows:
+                _bump(key, timeout)
+        return RateLimitResult(True, keys=tuple((key, timeout) for key, timeout, _l, _r in windows), user_id=user.id)
     except Exception:
+        # The transaction rolled back, so there is nothing to refund
         logger.warning("Rate limit check failed for action %s, user %s; allowing", action, user.id, exc_info=True)
-        # Keep what was already bumped so a later refund() can still undo it.
-        return RateLimitResult(True, keys=tuple(bumped))
+        return RateLimitResult(True)
 
 
 def refund(result):
     """Undo the bumps of a ``hit()``, e.g. when the action could not be queued. Never goes below 0."""
-    for key, timeout in result.keys:
-        try:
-            value = cache.get(key)
-            if value is None:
-                continue
-            if value <= 1:
-                # Delete rather than store 0, so the next hit goes through the atomic ``add`` again.
-                cache.delete(key)
-            else:
-                cache.set(key, value - 1, timeout)
-        except Exception:
-            logger.warning("Rate limit refund failed", exc_info=True)
+    if not result.keys:
+        return
+    try:
+        with transaction.atomic():
+            _lock(result.user_id)
+            for key, timeout in result.keys:
+                value = cache.get(key)
+                if value is None:
+                    continue
+                if value <= 1:
+                    # Delete rather than store 0, so the next hit goes through ``add`` again.
+                    cache.delete(key)
+                else:
+                    cache.set(key, value - 1, timeout)
+    except Exception:
+        logger.warning("Rate limit refund failed", exc_info=True)
 
 
 def wait_text(result):

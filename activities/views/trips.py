@@ -141,7 +141,7 @@ def rename_trip(request, trip_id):
     try:
         data = json.loads(request.body)
         new_name = data.get("name", "").strip()
-    except (json.JSONDecodeError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):  # also bytes that aren't UTF-8
         return JsonResponse({"error": "Invalid JSON"}, status=400)
 
     if not new_name:

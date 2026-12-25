@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from activities import forms
-from activities.ingest.uploads import DUPLICATE, QUEUED, REJECTED, UploadResult
+from activities.ingest.uploads import BUSY, DELETED, DUPLICATE, QUEUED, REJECTED, UploadResult
 from activities.models import Activity, ActivitySource, UploadedFile
 from activities.sources import ensure_source
 
@@ -166,18 +166,33 @@ class RateLimitTests(UploadViewTestCase):
         self.assertIn("Please try again in about", text)
         self.assertEqual(self.store.call_count, 20)
 
-    def test_duplicates_and_rejections_count(self):
-        with self.settings(USER_ACTION_RATE_LIMITS={"file_upload": [(2, 3600)]}):
-            self.store.return_value = UploadResult(DUPLICATE, "Already there.")
+    def test_only_a_queued_file_counts(self):
+        with self.settings(USER_ACTION_RATE_LIMITS={"file_upload": [(1, 3600)], "file_import_request": [(9, 3600)]}):
+            for status in (REJECTED, DUPLICATE, DELETED, BUSY):
+                self.store.return_value = UploadResult(status, "Not stored.")
+                self.post()
+            self.store.return_value = UploadResult(QUEUED, "Queued.")
             self.post()
-            self.store.return_value = UploadResult(REJECTED, "Storage is full.")
+            self.post()
+        self.assertEqual(self.store.call_count, 5)
+
+    def test_after_1200_requests_in_an_hour_nothing_is_read(self):
+        self.assertEqual(settings.USER_ACTION_RATE_LIMITS["file_import_request"][0], (1200, 3600))
+        self.store.return_value = UploadResult(REJECTED, "Not stored.")
+        with self.settings(USER_ACTION_RATE_LIMITS={"file_upload": [(9, 3600)], "file_import_request": [(2, 3600)]}):
             self.post()
             self.post()
+            self.client.cookies.pop("messages", None)
+            response = self.post()
+        self.assertRedirects(response, URL, fetch_redirect_response=False)
+        level, text = message_list(response)[-1]
+        self.assertEqual(level, "warning")
+        self.assertIn("Please try again in about", text)
         self.assertEqual(self.store.call_count, 2)
 
     def test_failure_refunds_the_hit_and_hides_the_cause(self):
         self.store.side_effect = RuntimeError("secret detail")
-        with self.settings(USER_ACTION_RATE_LIMITS={"file_upload": [(1, 3600)]}):
+        with self.settings(USER_ACTION_RATE_LIMITS={"file_upload": [(1, 3600)], "file_import_request": [(9, 3600)]}):
             with self.assertLogs("activities.views.upload", "ERROR") as logs:
                 response = self.post()
             self.assertEqual(message_list(response), [("error", "The upload failed. Please try again.")])

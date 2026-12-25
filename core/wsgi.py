@@ -8,6 +8,7 @@ django_application = get_wsgi_application()
 
 from django.core.exceptions import BadRequest  # noqa: E402
 from django.core.handlers.wsgi import WSGIRequest, get_str_from_wsgi  # noqa: E402
+from django.http import RawPostDataException  # noqa: E402
 from django.http.cookie import parse_cookie  # noqa: E402
 from django.utils.http import parse_header_parameters  # noqa: E402
 
@@ -18,11 +19,19 @@ FORM_CHARSETS = {"utf-8"}
 
 
 class Request(WSGIRequest):
-    """Django's request: forms and queries are UTF-8, and a form that can't be read is one kind of error."""
+    """Django's request: forms and queries are UTF-8, and a form or body that can't be read is a bad request."""
 
     def _set_content_type_params(self, meta):
         # Django's version also takes the encoding from the charset
         self.content_type, self.content_params = parse_header_parameters(meta.get("CONTENT_TYPE", ""))
+
+    @property
+    def body(self):
+        try:
+            return super().body
+        except RawPostDataException:
+            # A multipart form is already read, by the CSRF check: an address that expects something else got one
+            raise BadRequest("Unexpected form") from None
 
     def _load_post_and_files(self):
         try:
