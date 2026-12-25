@@ -77,6 +77,7 @@ const piste = (change: Partial<Piste> = {}): Piste => ({
   difficulty: null,
   is_new_ever: false,
   is_new_season: false,
+  listed: true,
   ...change,
 });
 

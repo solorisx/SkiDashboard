@@ -12,7 +12,7 @@ from uuid import uuid4
 from django.core.cache import cache
 
 VERSION_KEY = "osm_topology_version"
-MAP_VERSION_KEY = "osm_map_version"
+MAP_VERSION_KEY = "zz-osm_map_version"  # "zz-": culled last; without it the kept grouping is rebuilt
 
 
 def _current(key):
