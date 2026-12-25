@@ -25,7 +25,7 @@ MARKS = Path(settings.BASE_DIR) / "static" / "brand"  # served from /static/bran
 PAGE_COLOURS = {False: "#f8fafc", True: "#0f172a"}  # --sl-bg-page of static/css/design-tokens.css, by dark mode
 MANIFEST_URL = "/app/manifest.webmanifest"
 ROOT = '<div id="root"></div>'
-# What is read of a client that doesn't start: JavaScript off, a file blocked, a browser too old. CSS alone shows it,
+# What is read of a client that doesn't start, or not yet: JavaScript off, a file blocked, a browser too old. CSS alone shows it,
 # after 8 s, and until then it is hidden from screen readers too. The first render replaces it.
 BOOT_NOTE = (
     "<style>.boot-note{visibility:hidden;animation:boot-note 0s 8s forwards;max-width:24rem;margin:0 auto;"
@@ -37,7 +37,8 @@ BOOT_NOTE = (
     "border:1px solid;border-radius:.5rem;color:inherit;font-weight:700}</style>"
     '<div class="boot-note"><img class="on-light" src="/static/brand/mark.svg" alt="" width="48" height="48">'
     '<img class="on-dark" src="/static/brand/mark-dark.svg" alt="" width="48" height="48">'
-    "<p>Slopelog doesn't start in this browser. It needs JavaScript and a recent version.</p>"
+    "<p>Slopelog is taking longer than usual to start. If nothing happens, this browser may be too old: "
+    "Slopelog needs JavaScript and a recent version.</p>"
     '<p><a href="/old-app/">Open the old app</a></p></div>'
 )
 

@@ -3906,7 +3906,7 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-const NO_START = "Slopelog doesn't start in this browser.";
+const NO_START = "Slopelog is taking longer than usual to start.";
 
 test.describe("a client that doesn't start", () => {
   for (const theme of ["light", "dark"] as const) {
@@ -3927,8 +3927,10 @@ test.describe("a client that doesn't start", () => {
         await checkScreen("no-start");
         await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+        // At this size the text is longer than a phone's screen: the page scrolls to the link
+        await link.scrollIntoViewIfNeeded();
         await expect(link).toBeInViewport();
-        await page.screenshot({ path: `e2e-results/screens/no-start-200-${info.project.name}-${theme}.png` });
+        await page.screenshot({ path: `e2e-results/screens/no-start-200-${info.project.name}-${theme}.png`, fullPage: true });
         // Not followed by the browser: the old pages load from other hosts
         const went = await page.request.get((await link.getAttribute("href"))!);
         expect(new URL(went.url()).pathname).toBe("/home/");

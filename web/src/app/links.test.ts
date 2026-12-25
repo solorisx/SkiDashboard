@@ -7,15 +7,25 @@ const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts
   eager: true,
 });
 
-/** Strings that are an address of the server: its pages end with a slash, the client's own screens don't. */
-const ADDRESS = /(["'`])(\/(?:[^"'`\s?]*\/)?)(\?[^"'`]*)?\1/g;
+/** A string that starts like a path, without its query. */
+const LITERAL = /(["'`])(\/[^"'`\s?#]*)([?#][^"'`]*)?\1/g;
+/** Where the server's pages are: an address there counts with and without the final slash. */
+const SERVER = /^\/(accounts|activities|admin|cost|coverage|email|home|manage|old-app|osm|premium|privacy|terms|trips|webhooks)(\/|$)/;
+/** The start page, which leads a signed-in user into the client: where the browser is sent there. */
+const START = /(?:href=\{?|href:\s*|navigation\.assign\(|location\.replace\()\s*(["'`])\/\1/;
 
 test("leads only to pages that stay", () => {
   const found = new Set<string>();
-  for (const source of Object.values(sources))
-    for (const [, , path] of source.matchAll(ADDRESS)) if (path !== "/" && !path!.startsWith("/app/")) found.add(path!);
+  for (const [file, source] of Object.entries(sources)) {
+    if (START.test(source)) found.add(`/ in ${file}`);
+    for (const [, , path] of source.matchAll(LITERAL)) {
+      // The client's own screens have no final slash
+      if (path !== "/" && !path!.startsWith("/app/") && (path!.endsWith("/") || SERVER.test(path!))) found.add(path!);
+    }
+  }
 
   expect([...found].toSorted()).toEqual([
+    "/ in ../offline/signOut.ts", // once the session has ended
     "/accounts/delete/",
     "/accounts/email/",
     "/accounts/export/",
