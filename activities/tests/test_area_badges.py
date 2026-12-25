@@ -813,6 +813,13 @@ class Networks(NetworkTestCase):
             without = queries()
         self.assertLessEqual(with_networks - without, 2)
 
+    def test_the_badges_are_shown(self):
+        self.visit_all()
+        self.judge_all()
+        rows = ActivityBadge.objects.filter(badges.shown(), badge__natural_key__startswith="NETWORK:")
+        self.assertEqual(rows.count(), 2)
+        self.assertFalse(any(badges.is_retired(row.badge.natural_key) for row in rows.select_related("badge")))
+
     def test_the_backfill_awards_once(self):
         self.visit_all()
         area_badges.backfill(self.user)

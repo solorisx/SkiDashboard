@@ -217,12 +217,16 @@ def is_retired(natural_key):
 
     By the names of the kept ones, so that an old key nobody knows counts as retired.
     """
-    return natural_key != "FIRST_SKI_AREA" and not natural_key.startswith("AREA:")
+    return natural_key != "FIRST_SKI_AREA" and not natural_key.startswith(("AREA:", "NETWORK:"))
 
 
 def shown():
     """The filter for the ``ActivityBadge`` rows that are shown and counted: those that are not ``is_retired``."""
-    return Q(badge__natural_key="FIRST_SKI_AREA") | Q(badge__natural_key__startswith="AREA:")
+    return (
+        Q(badge__natural_key="FIRST_SKI_AREA")
+        | Q(badge__natural_key__startswith="AREA:")
+        | Q(badge__natural_key__startswith="NETWORK:")
+    )
 
 
 def assign_badges(activity: Activity):
