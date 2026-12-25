@@ -58,9 +58,11 @@ _WAY_POINTS_SQL = """
 INSERT INTO place_target (id, geom)
 SELECT area.id, point.geom FROM {area} AS area
 CROSS JOIN LATERAL (
-    SELECT way_node.node_id FROM ({ways}) AS way
-    JOIN {way_node} AS way_node ON way_node.way_id = way.way_id
-    ORDER BY way_node.way_id, way_node.sequence, way_node.id LIMIT 1
+    SELECT node.node_id FROM ({ways}) AS way
+    CROSS JOIN LATERAL (
+        SELECT node_id FROM {way_node} WHERE way_id = way.way_id ORDER BY sequence, id LIMIT 1
+    ) AS node
+    ORDER BY way.way_id LIMIT 1
 ) AS first
 CROSS JOIN LATERAL (SELECT geom FROM {node} WHERE id = first.node_id OFFSET 0) AS point
 WHERE area.id = ANY(%s) AND NOT EXISTS (SELECT 1 FROM place_target WHERE place_target.id = area.id)
