@@ -207,11 +207,79 @@
         "title": "AreaOut",
         "type": "object"
       },
+      "BadgeArea": {
+        "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "has_page": {
+            "title": "Has Page",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "country",
+          "has_page"
+        ],
+        "title": "BadgeArea",
+        "type": "object"
+      },
       "BadgeOut": {
         "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "enum": [
+                  "visit",
+                  "lifts",
+                  "pistes",
+                  "blue",
+                  "red",
+                  "black",
+                  "network_visited",
+                  "network_half",
+                  "region",
+                  "country"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
           },
           "name": {
             "title": "Name",
@@ -235,6 +303,30 @@
           "description"
         ],
         "title": "BadgeOut",
+        "type": "object"
+      },
+      "BadgesOut": {
+        "properties": {
+          "earned": {
+            "items": {
+              "$ref": "#/components/schemas/EarnedBadge"
+            },
+            "title": "Earned",
+            "type": "array"
+          },
+          "next": {
+            "items": {
+              "$ref": "#/components/schemas/NextBadge"
+            },
+            "title": "Next",
+            "type": "array"
+          }
+        },
+        "required": [
+          "earned",
+          "next"
+        ],
+        "title": "BadgesOut",
         "type": "object"
       },
       "BestDay": {
@@ -863,6 +955,119 @@
           "revoked"
         ],
         "title": "Disconnected",
+        "type": "object"
+      },
+      "EarnedBadge": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BadgeArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "day_id": {
+            "title": "Day Id",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "family": {
+            "enum": [
+              "visit",
+              "lifts",
+              "pistes",
+              "blue",
+              "red",
+              "black",
+              "network_visited",
+              "network_half",
+              "region",
+              "country"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_since": {
+            "title": "New Since",
+            "type": "integer"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rarity": {
+            "enum": [
+              "bronze",
+              "silver",
+              "gold",
+              "platinum",
+              "legendary"
+            ],
+            "title": "Rarity",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "enum": [
+                  25,
+                  50,
+                  75,
+                  100
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "family",
+          "step",
+          "rarity",
+          "name",
+          "description",
+          "day_id",
+          "date",
+          "area",
+          "network",
+          "new_since"
+        ],
+        "title": "EarnedBadge",
         "type": "object"
       },
       "EditRideIn": {
@@ -1835,6 +2040,58 @@
         "title": "NamedArea",
         "type": "object"
       },
+      "NamedNetwork": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NamedNetwork",
+        "type": "object"
+      },
+      "NamedPlace": {
+        "description": "A country or a region of one, from ``Region``.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_de": {
+            "title": "Name De",
+            "type": "string"
+          },
+          "name_en": {
+            "title": "Name En",
+            "type": "string"
+          },
+          "name_fr": {
+            "title": "Name Fr",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "name_en",
+          "name_de",
+          "name_fr"
+        ],
+        "title": "NamedPlace",
+        "type": "object"
+      },
       "NearbyLiftOut": {
         "properties": {
           "counts": {
@@ -2018,6 +2275,113 @@
           "passes"
         ],
         "title": "NextArea",
+        "type": "object"
+      },
+      "NextBadge": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BadgeArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "family": {
+            "enum": [
+              "visit",
+              "lifts",
+              "pistes",
+              "blue",
+              "red",
+              "black",
+              "network_visited",
+              "network_half",
+              "region",
+              "country"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needed": {
+            "title": "Needed",
+            "type": "integer"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rarity": {
+            "enum": [
+              "bronze",
+              "silver",
+              "gold",
+              "platinum",
+              "legendary"
+            ],
+            "title": "Rarity",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "enum": [
+                  25,
+                  50,
+                  75,
+                  100
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "to_go": {
+            "title": "To Go",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "family",
+          "step",
+          "rarity",
+          "name",
+          "area",
+          "network",
+          "done",
+          "needed",
+          "to_go"
+        ],
+        "title": "NextBadge",
         "type": "object"
       },
       "NextOut": {
@@ -5095,6 +5459,101 @@
           }
         ],
         "summary": "Area Ridden"
+      }
+    },
+    "/api/v1/badges": {
+      "get": {
+        "description": "All time, so not for a limited plan.\n\n``earned``: the highest step per family and area, network, country or region, newest day first. ``next``: per family\nand area visited, per network on a pass, and per country and region with a visited area, the next badge; fewest\n``to_go`` first, then the larger share, then by name.",
+        "operationId": "badges",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadgesOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Badges"
       }
     },
     "/api/v1/client-errors": {
