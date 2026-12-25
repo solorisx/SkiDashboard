@@ -14,7 +14,7 @@ import requests
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from stravalib.exc import Fault
 
@@ -281,10 +281,31 @@ class RefusedRefreshTests(TransactionTestCase):
                     record, raised = self.refused(status, {"message": self.PROBE, "errors": errors})
                     self.assertEqual(record.levelname, "ERROR")
                     self.assertIsInstance(raised, Fault)
-                    report = json.dumps(error_reports._payload(record, record.exc_info, None))
+                    # The record has no exception of its own: the mail takes the one being handled when it is logged
+                    self.assertIsNone(record.exc_info)
+                    written = logging.Formatter().format(record)
                     for probe in (self.PROBE, "probe-secret", "probe-refresh", "a@example.com"):
-                        self.assertNotIn(probe, report)
-                        self.assertNotIn(probe, record.getMessage())
+                        self.assertNotIn(probe, written)
+
+    @override_settings(ERROR_REPORT_EMAIL="reports@example.test")
+    def test_a_refused_app_is_reported_once(self):
+        reply = requests.Response()
+        reply.status_code = 401
+        reply._content = json.dumps({"message": self.PROBE, "errors": self.errors("Application")}).encode()
+        error_reports.reset()
+        self.addCleanup(error_reports.reset)
+        # No assertLogs here: it would take the handler that mails out of the way
+        with mock.patch("requests.Session.request", return_value=reply):
+            with mock.patch.object(error_reports, "_publish") as publish:
+                for _ in range(2):
+                    with self.assertRaises(Fault):
+                        strava_interface.get_access_token(self.user)
+        publish.assert_called_once()
+        report = publish.call_args.args[0]
+        self.assertTrue(report["exception"].startswith("stravalib.exc."), report["exception"])
+        self.assertIn("refresh_strava_token", [frame["function"] for frame in report["frames"]])
+        for probe in (self.PROBE, "probe-secret", "probe-refresh", "a@example.com"):
+            self.assertNotIn(probe, json.dumps(report))
 
     def test_everything_else_is_a_warning(self):
         limit = {"message": "Rate Limit Exceeded", "errors": self.errors("Application", "exceeded")}
