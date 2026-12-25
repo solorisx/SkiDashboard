@@ -313,6 +313,9 @@ class FollowupTests(TestCase):
             patcher = mock.patch.object(tasks, name, getattr(self.order, name))
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = mock.patch("activities.redrawn_lifts.move_rides", self.order.move_rides)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.object(tasks.update_piste_segments_task, "delay", self.order.segments)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -326,10 +329,26 @@ class FollowupTests(TestCase):
             [
                 mock.call.update_piste_geometry_task(),
                 mock.call.create_aerialway_stations_task(),
+                mock.call.move_rides(),
                 mock.call.segments(None),
             ],
         )
         self.assertIsNotNone(cache.get(tasks.segment_update_lock_key(None)))
+
+    def test_rides_that_cannot_be_moved_do_not_stop_the_segments(self):
+        self.order.move_rides.side_effect = RuntimeError
+
+        with self.assertLogs("osm.tasks", "ERROR"):
+            tasks.osm_import_followups_task()
+
+        self.order.segments.assert_called_once_with(None)
+
+    def test_rides_are_moved_also_while_segments_are_running(self):
+        cache.add(tasks.segment_update_lock_key(None), 1)
+
+        tasks.osm_import_followups_task()
+
+        self.order.move_rides.assert_called_once_with()
 
     def test_held_segment_lock_is_noted(self):
         cache.add(tasks.segment_update_lock_key(None), 1)
