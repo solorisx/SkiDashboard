@@ -185,7 +185,12 @@ test.each([
   ["/settings/strava", "/settings", "more.settings"],
   ["/settings/deleted-days", "/settings", "more.settings"],
 ] as const)("the parent of %s is %s", (path, to, label) => {
-  expect(parentOf(path)).toEqual({ to, label: t(label) });
+  expect(parentOf(path)).toMatchObject({ to, label: t(label) });
+});
+
+test("the season and the list of trips have a link for the bar alone: the rail has a place for each", () => {
+  for (const path of ["/season", "/trips"]) expect(parentOf(path)?.bar).toBe(true);
+  for (const path of ["/trips/5", "/import", "/settings", "/feedback", "/areas/3"]) expect(parentOf(path)?.bar).toBeFalsy();
 });
 
 // The five places have none; the pages of a day draw their own link; "*" is the unknown address

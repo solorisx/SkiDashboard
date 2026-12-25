@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type MapConfig, mapConfigQuery } from "../api/days";
 import { reportError } from "../app/errorReport";
 import { useTheme } from "../app/theme";
+import { mapPane, paneMap } from "./panes";
 
 /** How long the lines may take, with their data and scripts. Slow tiles don't count. */
 export const WAIT_MS = 15_000;
@@ -108,14 +109,11 @@ export function MapBox<Module>({ load, queries, ready, empty, draw, onFail, chil
   }, [load, draw, ready, config.data, theme, broken]);
 
   if (empty || broken) return null;
-  // The sheet below covers the last 20 px. On a small window the map gives way: the news stays on the first screen
-  const map = <div ref={box} className="hero isolate -mb-5 h-[clamp(13rem,min(46svh,100svh-22.5rem),26rem)] overflow-hidden bg-bg-subtle" />;
-  // With something over it the box has a parent. A page always does so or never: the map is not made anew
-  return children === undefined ? (
-    map
-  ) : (
-    <div className="relative">
-      {map}
+  // Below 1100 px the sheet covers the last 20 px, and on a small window the map gives way: the news stays on the first
+  // screen. Always in its pane: with something over it or not, the map is not made anew
+  return (
+    <div className={mapPane}>
+      <div ref={box} className={`hero isolate -mb-5 h-[clamp(13rem,min(46svh,100svh-22.5rem),26rem)] overflow-hidden bg-bg-subtle ${paneMap}`} />
       {children}
     </div>
   );

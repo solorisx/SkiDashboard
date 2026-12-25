@@ -94,7 +94,7 @@ afterEach(async () => {
 test("what is stored, and what isn't", async () => {
   const yes = ["me", "map-config", "season", "seasons", "areas?season=2024-2025", "areas/totals?season=2023-2024", "days?page=1&page_size=50&lift_id=1&season=2024-2025", "days", "days?page=1&page_size=50", "days/7", "days/7/map", "areas", "areas?season=2025-2026"];
   yes.push("areas/totals", "areas/most-ridden", "areas/most-ridden?season=2025-2026", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026");
-  yes.push("trips", "trips/5", "recap?season=2025-2026");
+  yes.push("trips", "trips/5", "recap?season=2025-2026", "badges");
   const no = ["settings", "passes", "imports", "strava", "days/7/rides", "days/7/runs/2/lifts", "areas/next?date=2026-03-12", "areas?q=peak"];
   no.push("areas?season=2025-2026&q=peak", "networks", "meadow");
   server = async (request) => answerOf(/config|3\/map/.test(request.url) ? null : 1, { id: 1 });
@@ -211,7 +211,7 @@ test.each([
   ["POST", "feedback", 200, false],
 ])("%s %s answers %i: the day, and every list and sum it counts in, go before the screen goes on: %s", async (method, path, status, gone) => {
   const stay = ["me", "map-config", "days/70", "days/70/map", "areas/3/map"];
-  const go = ["days?page=1&page_size=50", "days/7", "days/7/map", "season", "seasons", "areas/3/ridden?season=2024-2025", "areas", "areas?season=2025-2026", "areas/totals", "areas/most-ridden", "areas/3/ridden", "recap?season=2025-2026"];
+  const go = ["days?page=1&page_size=50", "days/7", "days/7/map", "season", "seasons", "areas/3/ridden?season=2024-2025", "areas", "areas?season=2025-2026", "areas/totals", "areas/most-ridden", "areas/3/ridden", "recap?season=2025-2026", "badges"];
   for (const each of [...stay, ...go]) await keep(at(`/api/v1/${each}`), answerOf(1, {}));
   server = async () => new Response(status === 204 ? null : "{}", { status, headers: { "X-Slopelog-User": "1" } });
   const write = method === "POST" ? api.POST : api.DELETE;
@@ -236,7 +236,7 @@ function askEarly(path: string) {
 }
 const remove = () => (api.DELETE as (path: string) => Promise<unknown>)("/api/v1/days/7");
 
-test.each(["days/7", "days/7/map", "days?page=1&page_size=50", "season", "seasons", "areas/totals", "areas/most-ridden", "areas/3/ridden", "recap?season=2025-2026"])(
+test.each(["days/7", "days/7/map", "days?page=1&page_size=50", "season", "seasons", "areas/totals", "areas/most-ridden", "areas/3/ridden", "recap?season=2025-2026", "badges"])(
   "asked for before a day was changed, answered after: %s isn't stored; asked for again, it is",
   async (path) => {
     const release = askEarly(`/api/v1/${path}`);
@@ -772,4 +772,53 @@ test("a change that fails in one build still reaches the others, and that build'
   await keep(at("/api/v1/days/7"), answerOf(1, {}, 404));
   expect([...all.keys()]).toEqual([cacheOf("1")]);
   expect(storedPaths()).toEqual([]);
+});
+
+/** A start of build `build`, which keeps the list it loads; no round of ahead.ts, as with data saving on. */
+async function update(build: string) {
+  await sweep();
+  readable(build, [DAYS]);
+  vi.advanceTimersByTime(1000);
+}
+
+test("five updates without the round: one older store at most, and the list is there offline", async () => {
+  for (const build of ["index-a.js", "index-b.js", "index-c.js", "index-d.js", "index-e.js"]) {
+    await update(build);
+    expect(all.size).toBeLessThanOrEqual(3);
+  }
+  await sweep();
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-e.js"].toSorted());
+  server = noNetwork;
+  expect(await read()).toEqual(["index-e.js"]);
+});
+
+test("installs that don't finish: the build that can start stays, and it alone", async () => {
+  readable("index-on.js", [DAYS], 5000);
+  programs.add("index-on.js");
+  for (const build of ["index-a.js", "index-b.js"]) await update(build);
+  await sweep();
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-on.js"].toSorted());
+});
+
+test("a build that can start but holds nothing readable: the newest readable stays beside it", async () => {
+  stored("index-on.js", [DAYS]);
+  programs.add("index-on.js");
+  readable("index-b.js", [DAYS], 1000);
+  readable("index-a.js", [DAYS], 2000);
+  await sweep();
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-b.js", "slopelog-data-1-index-on.js"].toSorted());
+});
+
+test.each([
+  ["can start", true],
+  ["can't start", false],
+])("a newer build that %s and holds no list doesn't displace the one with the list", async (_, starts) => {
+  readable("index-a.js", [DAYS], 2000);
+  readable("index-b.js", ["/api/v1/me", "/api/v1/days?page=1&page_size=50&lift_id=1"], 1000);
+  if (starts) programs.add("index-b.js");
+  await sweep();
+  expect([...all.keys()]).toContain("slopelog-data-1-index-a.js");
+  expect(all.has("slopelog-data-1-index-b.js")).toBe(starts);
+  server = noNetwork;
+  expect(await read()).toEqual(["index-a.js"]);
 });

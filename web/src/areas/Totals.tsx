@@ -129,18 +129,30 @@ function Headline({
 
 /**
  * The foot of the totals: the share of the piste length, by length where the count goes by whole pistes (a stored answer
- * can be older than the figure), and the way to "Most ridden". On a phone both share one line without a second bar, so
+ * can be older than the figure), and the ways to "Most ridden" and "Badges". On a phone there is no second bar, so
  * that the list stays in view; `unseen` while the failure to load the figures is said instead.
  */
 function Foot({ totals, pending, unseen, period }: { totals: TotalsData; pending: boolean; unseen: boolean; period: Period }) {
   const percent = totals.pistes.share;
-  const label = t("most.entry");
+  const words = (
+    <>
+      <span className="max-sm:sr-only">{t("areas.length", { share: percent ?? 0 })}</span>
+      <span aria-hidden="true" className="sm:hidden">
+        {t("areas.lengthShort", { share: percent ?? 0 })}
+      </span>
+    </>
+  );
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-3 max-sm:pt-1 sm:block">
       {percent != null && (
         <div className={unseen ? "invisible" : undefined}>
+          {/* On a phone in fewer words, so that the line also holds both ways on; a screen reader hears all of them */}
           <p className="text-sm font-semibold tabular-nums sm:pt-3">
-            {pending ? <Placeholder>{t("areas.length", { share: percent })}</Placeholder> : t("areas.length", { share: percent })}
+            {pending ? (
+              <Placeholder>{words}</Placeholder>
+            ) : (
+              words
+            )}
           </p>
           <div className="max-sm:hidden">
             {pending ? (
@@ -153,17 +165,27 @@ function Foot({ totals, pending, unseen, period }: { totals: TotalsData; pending
           </div>
         </div>
       )}
-      {/* On a phone as large a target as any, in the room of one line */}
-      <Link
-        to={`/areas/most-ridden${searchOf(period)}`}
-        aria-label={label}
-        className="flex items-center justify-between gap-1 font-semibold focus-visible:outline-2 focus-visible:outline-link max-sm:-my-3 max-sm:ml-auto max-sm:py-3 max-sm:text-sm sm:-mx-4 sm:-mb-3 sm:mt-3 sm:min-h-12 sm:gap-3 sm:rounded-b-xl sm:border-t sm:border-border sm:px-4 sm:py-2 sm:focus-visible:-outline-offset-2"
-      >
-        <span className="sm:hidden">{t("most.entryShort")}</span>
-        <span className="max-sm:hidden">{label}</span>
-        <Chevron />
-      </Link>
+      {/* On a phone as large targets as any, in the room of one line */}
+      <div className="flex gap-x-3 max-sm:ml-auto sm:-mx-4 sm:-mb-3 sm:mt-3 sm:gap-0 sm:divide-x sm:divide-border sm:border-t sm:border-border">
+        <Entry to={`/areas/most-ridden${searchOf(period)}`} label={t("most.entry")} short={t("most.entryShort")} />
+        <Entry to="/areas/badges" label={t("badges.title")} short={t("badges.title")} />
+      </div>
     </div>
+  );
+}
+
+/** A way from the totals to a page of its own. */
+function Entry({ to, label, short }: { to: string; label: string; short: string }) {
+  return (
+    <Link
+      to={to}
+      aria-label={label}
+      className="flex items-center justify-between gap-1 font-semibold focus-visible:outline-2 focus-visible:outline-link max-sm:-my-3 max-sm:py-3 max-sm:text-sm sm:min-h-12 sm:flex-auto sm:gap-3 sm:px-4 sm:py-2 sm:first:rounded-bl-xl sm:last:rounded-br-xl sm:focus-visible:-outline-offset-2"
+    >
+      <span className="sm:hidden">{short}</span>
+      <span className="max-sm:hidden">{label}</span>
+      <Chevron />
+    </Link>
   );
 }
 

@@ -62,7 +62,8 @@ export function MorePage() {
             {t("more.import")}
           </Link>
         </li>
-        <li className="border-t border-border">
+        {/* From 992 px the trips are in the rail */}
+        <li className="border-t border-border min-[992px]:hidden">
           <Link className={row} to="/trips">
             {t("more.trips")}
           </Link>

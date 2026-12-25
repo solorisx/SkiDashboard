@@ -1,5 +1,5 @@
 import { focusManager, onlineManager, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -313,6 +313,31 @@ test("a day without lifts or pistes says so", async () => {
   expect(screen.queryByRole("heading", { name: t("day.runs") })).toBeNull();
 });
 
+// The figures end in a line of their own: the foot's line shows only where something lies between the two
+const footer = () => document.querySelector("footer")!.className;
+
+test("a day without rides and an uncovered day show one line between the figures and the foot", async () => {
+  for (const change of [{ lift_rides: 0, runs: [] }, { area: null, lift_rides: 0, runs: [], uncovered_start: { lat: 47, lon: 8 } }]) {
+    show(day(change));
+    await heading();
+    expect(footer()).toContain("border-transparent");
+    cleanup();
+  }
+});
+
+test("with runs, badges or without figures the foot keeps its line", async () => {
+  for (const change of [
+    {},
+    { lift_rides: 0, runs: [], badges: [{ name: "Fictive", description: "", rarity: "gold" as const }] },
+    { processed: false, lift_rides: 0, runs: [] },
+  ]) {
+    show(day(change));
+    await heading();
+    expect(footer()).toContain("border-border");
+    cleanup();
+  }
+});
+
 test("a day being analysed again keeps its runs, without new names and boxes", async () => {
   show(day({ processed: false, new: { lifts: 1, pistes: 0 }, runs: [run([lift("A", { is_new_ever: true })])] }));
   expect((await heading()).textContent).toBe(t("day.processing"));
@@ -402,6 +427,17 @@ test("badges are the items of one list, in the order of the answer", async () =>
   await heading();
   const items = screen.getByRole("region", { name: t("day.badges") }).querySelectorAll("li");
   expect([...items].map((item) => item.textContent)).toEqual(badges.map((b) => `${b.name}${t(`rarity.${b.rarity}`)}`));
+});
+
+test("under the badges of a day, the way to all of them; without a badge, none", async () => {
+  show(day({ badges: [{ name: "Fictive Badge", rarity: "gold", description: "" }] }));
+  await heading();
+  const region = screen.getByRole("region", { name: t("day.badges") });
+  expect(within(region).getByRole("link", { name: "All badges" }).getAttribute("href")).toBe("/areas/badges");
+  cleanup();
+  show(day({ badges: [] }));
+  await heading();
+  expect(screen.queryByRole("link", { name: "All badges" })).toBeNull();
 });
 
 test("the heading takes the focus and the document is named after the day", async () => {
