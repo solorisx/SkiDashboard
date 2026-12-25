@@ -649,6 +649,14 @@ celery -A activities beat -l info      # Scheduler
 celery -A activities flower --port=5555  # Monitoring UI
 ```
 
+#### Job monitor (Flower)
+
+Flower starts only with a login: the variable `FLOWER_BASIC_AUTH=name:password`. For docker compose, put it in `.env`. Outside Docker, export it in the shell (`set -a; . ./.env; set +a`): Flower reads it before the app loads `.env`. The name is not empty, the password has 16 characters or more, all ASCII, without a comma (commas separate several logins, each with the same rule). `openssl rand -hex 24` makes a suitable password. Without one, Flower exits with a message.
+
+- `flowerconfig.py` in the repository root does the check. It also puts `/metrics` behind the login (`/healthcheck` stays open), and leaves out the worker's settings and its waiting and scheduled tasks. The mail task sends a placeholder instead of its arguments (`HiddenArgumentsTask` in `core/tasks.py`); use it for any task whose arguments must not be shown
+- Flower reads the file from its working directory. **`--conf`, the variable `FLOWER_CONF` or another working directory skips all of it**, so use none of them
+- Docker compose publishes port 5555 on `127.0.0.1` only
+
 ### Database
 
 PostGIS is required. The app auto-detects cloud databases and adjusts settings.
