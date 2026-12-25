@@ -60,8 +60,24 @@ function NewLines({ day }: { day: DayRow }) {
 export const useDayList = (options: typeof daysQuery, enabled = true) => useInfiniteQuery({ ...options, enabled });
 type DayListQuery = ReturnType<typeof useDayList>;
 
+/** A season's heading; with `linked`, it leads to the season's page. */
+function SeasonHeading({ season, linked }: { season: string; linked: boolean }) {
+  const title = t("days.season", { season: season.replace("-", "/") });
+  if (!linked) return <h2 className="pt-3 pb-2 font-semibold text-text-secondary">{title}</h2>;
+  return (
+    <h2 className="pt-1 font-semibold text-text-secondary">
+      <Link to={`/season?season=${season}`} className="flex min-h-11 items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link">
+        {title}
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-link stroke-2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m9 6 6 6-6 6" />
+        </svg>
+      </Link>
+    </h2>
+  );
+}
+
 /** The loaded days by season, with "Show older days" and the retry of a failed load. */
-export function DayList({ query }: { query: DayListQuery }) {
+export function DayList({ query, linked = false }: { query: DayListQuery; linked?: boolean }) {
   // An import while the list is open shifts rows between pages: keep each day once
   const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
   const days = [...new Map(rows.map((day) => [day.id, day])).values()];
@@ -70,7 +86,7 @@ export function DayList({ query }: { query: DayListQuery }) {
     <>
       {seasons.map((season) => (
         <Fragment key={season}>
-          <h2 className="pt-3 pb-2 font-semibold text-text-secondary">{t("days.season", { season: season.replace("-", "/") })}</h2>
+          <SeasonHeading season={season} linked={linked} />
           <ul className="rounded-xl border border-border bg-bg-card">
             {days
               .filter((day) => day.season === season)
@@ -190,7 +206,7 @@ export function DaysPage() {
       {readAgain && <ReadAgain />}
       <SeasonCard query={season} />
       <InstallCard />
-      <DayList query={query} />
+      <DayList query={query} linked />
     </Page>
   );
 }

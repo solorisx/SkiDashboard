@@ -12,6 +12,7 @@ import { Failed, Heading, Loading, Page } from "./ui";
 // early
 export const PARTS = {
   areas: () => import("../areas/areaScreens"),
+  season: () => import("../season/SeasonPage"),
   next: () => import("../next/NextPage"),
   passes: () => import("../passes/screens"),
   feedback: () => import("../feedback/FeedbackPage"),
