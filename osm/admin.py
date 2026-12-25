@@ -10,7 +10,7 @@ from django.forms.models import BaseInlineFormSet
 from django.utils import timezone
 from django_countries import countries
 
-from . import topology
+from . import places, topology
 from .models import (
     OVERLAPPING_PERIODS,
     Aerialway,
@@ -100,6 +100,9 @@ class SkiAreaAdmin(MapAdmin):
         if "region" in form.changed_data and obj.counted_since:
             obj.counted_since = timezone.now().date()
         super().save_model(request, obj, form, change)
+        # The price of a day depends on the country, and no import recalculates for a fixed place
+        if change and "country" in form.changed_data:
+            transaction.on_commit(lambda: places.recompute_costs([obj.pk]))
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "region":
