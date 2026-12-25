@@ -3,8 +3,10 @@ import os
 from allauth.socialaccount.models import SocialAccount
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
+from django.db.models import Count
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
@@ -28,11 +30,50 @@ from ..tasks import (
 )
 
 logger = logging.getLogger(__name__)
+User = get_user_model()
 
 MSG_IMPORT_RUNNING = "An import is running. Try again shortly."
 
 # Where "Sync now" may send the user back to: a fixed map, never a URL from the request
 SYNC_RETURN_TO = {"home": "home", "activities": "activity_list", "strava": "strava-connection"}
+
+
+def _strava_users():
+    return User.objects.filter(socialaccount__provider="strava").distinct().order_by("username", "pk")
+
+
+def _older_days():
+    """A row per linked user for the "Older days" section. The queries don't grow with their number."""
+    users = list(_strava_users())
+    stored = dict(
+        ActivitySource.objects.filter(provider=ActivitySource.Provider.STRAVA, user__in=users)
+        .values_list("user_id")
+        .annotate(Count("pk"))
+    )
+    rows = history_import.overview([user.pk for user in users])
+    return [{"user": user, "stored": stored.get(user.pk, 0), **rows[user.pk]} for user in users]
+
+
+def _set_turn(request):
+    """Put a linked user first for the older days, or back in turn."""
+    user = next((u for u in _strava_users() if str(u.pk) == request.POST.get("user")), None)
+    if not history_import.enabled():
+        messages.error(request, "The older-days import is off.")
+    elif user is None:
+        messages.error(request, "No such Strava user.")
+    elif "action_in_turn" in request.POST:
+        history_import.back_in_turn(user.pk)
+        messages.success(request, f"{user} is back in turn.")
+    else:
+        try:
+            if history_import.put_first(user.pk):
+                messages.success(request, f"{user} is first.")
+            else:
+                messages.info(request, f"All older days of {user} are in already.")
+        except Exception as exc:
+            logger.warning("History import: could not start for user %s (%s)", user.pk, type(exc).__name__)
+            messages.warning(request, "Could not start the import now. The next scheduled tick tries again.")
+    return redirect("sync_strava_admin")
 
 
 @staff_member_required
@@ -44,6 +85,9 @@ def sync_strava_admin(request):
     badge_form = BadgeReassignmentForm()
 
     if request.method == "POST":
+        if "action_first" in request.POST or "action_in_turn" in request.POST:
+            return _set_turn(request)
+
         # Single-activity manual sync
         if "action_single_activity" in request.POST:
             activity_form = StravaSyncForm(request.POST)
@@ -109,7 +153,10 @@ def sync_strava_admin(request):
         "peruser_form": peruser_form,
         "global_form": global_form,
         "badge_form": badge_form,
+        "older_days_on": history_import.enabled(),
     }
+    if history_import.enabled():
+        context["older_days"] = _older_days()
     return render(request, "admin/strava-admin.html", context)
 
 

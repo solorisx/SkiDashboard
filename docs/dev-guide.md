@@ -569,6 +569,15 @@ python3 manage.py shell
 - `ALLOWED_HOSTS` — Comma-separated allowed hosts
 - `CSRF_TRUSTED_ORIGINS` — Comma-separated trusted origins
 
+**HTTPS** (for the web service; change a variable and restart it):
+- `SECURE_COOKIES` — `true` or `false`: whether the session and CSRF cookies go over HTTPS only. Default: `true` on the cloud, else `false`. Empty or misspelt values keep the default
+- `SECURE_HSTS_SECONDS` — how long browsers insist on HTTPS after an HTTPS answer; `0` sends nothing. Default: `3600` on the cloud, else `0`. Negative values, text and anything above `31536000` (one year) keep the default. No subdomains, no preload
+- "On the cloud" means `RAILWAY_PROJECT_ID` is set or `RENDER=true`. DEBUG plays no part. A local copy that carries one of the two and is used over plain HTTP needs `SECURE_COOKIES=false`
+- The app does not redirect to HTTPS (a plain-HTTP health check must keep answering 200). The hosting edge does: before the first deploy with these settings, open `http://` for every domain of the web service and check that the address turns into `https://`. Without the redirect nobody can sign in over HTTP
+- Longer HSTS, in steps, once each has run without trouble: `3600`, then `604800`, then `31536000`. While it lasts, a browser does not let anyone click past a broken certificate
+- The way back: `SECURE_COOKIES=false`, `SECURE_HSTS_SECONDS=0`. Cookies change at once; browsers forget HSTS after at most the last length sent to them (they learn the `0` sooner if they visit)
+- CI runs `check --deploy` with cloud-like settings and fails on any security warning that `SILENCED_SYSTEM_CHECKS` does not list
+
 **Strava:**
 - `STRAVA_CLIENT_ID`
 - `STRAVA_CLIENT_SECRET`
@@ -637,7 +646,8 @@ python3 manage.py shell
 - **Strava history import** (`activities/history_import.py`, only with `HISTORY_IMPORT_DAILY_ALLOWANCE`): one chain of `history_import_step_task` on the normal queue, users in turn; each step lists one page or imports one activity, `STRAVA_FANOUT_STAGGER_SECONDS` apart (soft limit 600 s, hard 660 s). It sends no summary email and writes nothing to Strava
   - The `scheduled_strava_sync` tick starts it, whether or not scheduled sync is on, and restarts a lost chain within about an hour (the lease). Without beat (local), only a full import starts it
   - It waits while Strava usage is at the campaign's limits (50 % of 15 minutes, 60 % of the day) and after a 429. A user without a working link, or with another Strava error, is left alone until midnight UTC. An activity whose import fails twice for Strava or database trouble, or does not finish, is tried once more when the walk has ended; if it fails again, one error is logged per user. A 404 or another kind of error skips it at once. A full import (staff "sync all") walks the history again
-  - State, all in the cache: `zz-history:lease`, `zz-history:global` (today's count) and `zz-history:user:<id>`. Clearing the cache costs repeated listings and can allow up to N more imports that day; nothing is imported twice
+  - Staff can put a user first ("Older days" on `/activities/admin/`): while there is work for one of those, only they take turns, all their pages are listed before their imports start, their days don't count against the allowance and go on once it is used up. The waits above apply to them too. The mark is removed when their walk is done, or by "Back in turn"
+  - State, all in the cache: `zz-history:lease`, `zz-history:global` (today's count), `zz-history:user:<id>` and `zz-history:first:<id>` (the mark). Clearing the cache costs repeated listings and can allow up to N more imports that day; nothing is imported twice. A user who was first is back in turn
 - **Bulk file imports** (`activities/ingest/bulk.py`, ADR-0013): pending `UploadedFile` rows with `bulk` set are imported one at a time across all users, users in turn. `import_bulk_file_task` imports one file and then queues itself again on the normal queue, so there is at most one bulk message and other tasks (webhooks, single uploads) wait for at most the current file. No extra queue or worker is needed
   - `store_upload(..., bulk=...)` starts the chain; the `scheduled_strava_sync` tick restarts it after a lost message, a killed worker or an unexpected error, within 20 minutes (lease of 15 minutes plus a tick). Without beat (local), an interrupted import waits for the next bulk upload
   - Nothing of this runs while `BULK_IMPORT_ENABLED` is off
@@ -722,6 +732,7 @@ With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of 
 
 - A report holds the exception class, up to 30 code locations, the logger, the URL pattern, the task name, the Railway service and the commit. Messages, arguments, variables, real paths and users are left out: look them up in the server logs
 - Errors are the same if the exception class and the innermost function of this repository match (without one: the logger, the innermost function and the page or task). Each is mailed once a day, and at most 20 mails go out a day (UTC); the 20th says so
+- A log call can pass `extra={"report_key": ...}` to make errors at one place count as different ones: the payment webhook does, for one mail per payment that nobody gets. The mail does not name the payment, and past 20 a day none is sent: the log has them all (`BMC payment`)
 - The mail is sent by the worker (`core.tasks.send_error_report`). The request or task that hit the error waits for the publish: under 0.1 s if the broker refuses the connection, about 2 s if it never answers, and at most about 2.5 s if it answers slowly (no command is sent and no reply awaited after 1.5 s; one reply may take 1 s). DNS resolution is not covered by these limits
 - After a publish that failed or took over 1 s, the process reports nothing for 60 s; those errors are only in the logs. One publish waits for about 18 replies, so a broker that answers in more than about 80 ms each gets no reports
 - A new logger in `LOGGING` with `propagate: False` needs the `error_reports` handler, listed before `console`
@@ -787,7 +798,7 @@ ENABLE_SILK=True  # in .env
 |-----|--------------|
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
 | Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) and `node web/scripts/audit.mjs`: the npm lockfile fails on any advisory in a shipped package and on high or worse in the tools. Exceptions (advisory, reason, planning issue) are listed in the script |
-| Tests | `python3 manage.py check`, `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
+| Tests | `python3 manage.py check`, the security part of `check --deploy` with cloud-like settings (see "HTTPS"), `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
 | Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
 | Client (not yet required) | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
 | Screens (not yet required) | On `ubuntu-24.04`: the browser tests (see "New client"), a summary of changed screenshots and retried tests, and an artifact with the screenshots (`screens-main` from a passing push to `main` is the baseline) |
@@ -804,6 +815,14 @@ node web/scripts/audit.mjs
 # optional, needs the gitleaks binary (v8.19+): scan the working tree and the full history
 gitleaks dir . --redact && gitleaks git --redact --log-opts="--all" .
 ```
+
+**What is pinned, and who moves it on** (Dependabot opens the PRs, the owner merges them):
+
+- **Actions:** by commit, with the version as a comment. Dependabot, monthly. A new action is pinned the same way
+- **Base images** in the `Dockerfile`: tag and digest of the multi-platform index (`docker buildx imagetools inspect <tag>`, the first `Digest:`). Dependabot, monthly. Security fixes of the images arrive only with these PRs, so don't leave them lying. After the first monthly run, check that a PR with a new digest came; if none did, renew the digests by hand
+- **A new Python or Node version** is a decision of its own: `.github/dependabot.yml` ignores those for the images
+- **CI's database image** (`postgis/postgis:16-3.4`) keeps its tag: Dependabot doesn't update service images in a workflow, so a digest would go stale unseen
+- **Python packages:** exact versions, no hashes for now. `requirements.txt` lists only the direct packages, while `pip install --require-hashes` needs every indirect one too: a generated lock file, another tool and another way to build. So indirect packages and `pip` itself are fetched in their newest matching version at each build; `pip-audit` reports known holes in the packages
 
 The 3 checks are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
 
