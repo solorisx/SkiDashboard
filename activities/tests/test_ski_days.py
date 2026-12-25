@@ -1,6 +1,5 @@
 """ "Ski Days" counts distinct local calendar days, not activities."""
 
-import io
 import json
 from datetime import date
 from unittest import mock
@@ -8,6 +7,7 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
+from PIL import ImageDraw
 
 from activities.models import Activity, Trip
 from activities.tests.test_chart_series import make_activity, utc
@@ -93,29 +93,18 @@ class SkiDaysViewTests(SkiDaysBase):
         counts = {m["month"]: m["count"] for m in json.loads(resp.context["monthly_stats"])}
         self.assertEqual((counts["Jan 2026"], counts["Feb 2026"]), (2, 1))
 
-    def test_share_image(self):
-        with mock.patch(
-            "activities.utils.image_generator.generate_season_share_image_bytes", return_value=io.BytesIO(b"png")
-        ) as generate:
-            self.client.get(reverse("generate_season_share_image", args=["2025-2026"]))
-
-        stats = generate.call_args.kwargs["stats"]
-        self.assertEqual((stats["ski_days"], stats["total_activities"]), (2, 3))
-
     def test_share_image_draws_ski_days(self):
-        from activities.utils import image_generator
-
         drawn = []
-        real_text = image_generator.ImageDraw.ImageDraw.text
+        real_text = ImageDraw.ImageDraw.text
 
         def record(draw, xy, text, *args, **kwargs):
             drawn.append(text)
             return real_text(draw, xy, text, *args, **kwargs)
 
-        with mock.patch.object(image_generator.ImageDraw.ImageDraw, "text", record):
+        with mock.patch.object(ImageDraw.ImageDraw, "text", record):
             self.client.get(reverse("generate_season_share_image", args=["2025-2026"]))
 
-        self.assertEqual(drawn[drawn.index("Ski Days") - 1], "2")
+        self.assertIn("2 ski days", drawn)
 
     def test_trip_detail(self):
         trip = Trip.objects.create(

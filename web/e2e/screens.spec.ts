@@ -1361,6 +1361,92 @@ test("season cost: right after a price was entered, and when the server can't be
   await expect(page.getByText("The cost can't be shown.")).toBeVisible({ timeout: 15_000 });
 });
 
+const PICTURE = "**/activities/insights/*/share-image/**";
+// A picture of one colour: the real one is made by the server below, a few times only, as it is rate limited
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgE9MBAABmAD37a5o0AAAAAElFTkSuQmCC", "base64");
+
+/** The season's page of a made-up season, its picture answered by `picture`; with `sheet` a phone's share sheet. */
+async function mockPicture(page: Page, picture: { status?: number; headers?: Record<string, string>; contentType?: string } = {}, sheet = true) {
+  await mockCost(page, seasonCost());
+  await page.route(PICTURE, (route) => route.fulfill({ contentType: "image/png", body: PIXEL, ...picture }));
+  if (sheet) {
+    await page.addInitScript(() => {
+      const shared: string[] = ((window as unknown as { shared: string[] }).shared = []);
+      Object.assign(navigator, {
+        canShare: (data: ShareData) => !!data.files?.length,
+        share: async (data: ShareData) => void shared.push(...data.files!.map((file) => `${file.name} ${file.type} ${file.size > 0}`)),
+      });
+    });
+  }
+  await page.goto("/app/season?season=2025-2026");
+  await page.getByRole("button", { name: "Make a picture" }).click();
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's picture`, () => {
+    test.use({ theme });
+    test("season-picture: shown, then shared as a file", async ({ page, checkScreen }) => {
+      await mockPicture(page);
+      const share = page.getByRole("button", { name: "Share" });
+      await expect(page.getByRole("img", { name: /^Picture of season 2025\/26/ })).toBeVisible();
+      await share.press("Enter");
+      await expect.poll(() => page.evaluate(() => (window as unknown as { shared: string[] }).shared)).toEqual([
+        "slopelog_season_2025-2026_summary.png image/png true",
+      ]);
+      await checkScreen("season-picture");
+    });
+
+    test("season-picture-limit: a line and no picture", async ({ page, checkScreen }) => {
+      await mockPicture(page, { status: 429, headers: { "Retry-After": "300" } });
+      await expect(page.getByText("Too many pictures. Try again in 5 minutes.")).toBeVisible();
+      await checkScreen("season-picture-limit");
+    });
+  });
+}
+
+test("season picture: an error and no signal say so, and Try again makes it", async ({ page, context }) => {
+  await mockPicture(page, { status: 500 }, false);
+  await expect(page.getByText("The picture couldn't be made.")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("The picture needs a signal.")).toBeVisible();
+  await context.setOffline(false);
+  await page.unroute(PICTURE);
+  await page.route(PICTURE, (route) => route.fulfill({ contentType: "image/png", body: PIXEL }));
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Save" })).toBeVisible();
+});
+
+// The real server makes the picture: the Content-Security-Policy, the file and its name are those of the app
+test("a season's picture is made by the server and saved", async ({ page }) => {
+  await page.goto("/app/season?season=2024-2025");
+  await page.getByRole("button", { name: "Make a picture" }).click();
+  const image = page.getByRole("img", { name: /^Picture of season 2024\/25/ });
+  await expect(image).toBeVisible();
+  expect(await image.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight])).toEqual([1080, 1920]);
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Save" }).click();
+  expect((await download).suggestedFilename()).toBe("slopelog_season_2024-2025_summary.png");
+});
+
+for (const width of [320, 360]) {
+  test(`season picture: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockPicture(page);
+    const panel = page.getByRole("region", { name: "Picture of the season" });
+    await expect(panel.getByRole("img")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page), size).toBeLessThanOrEqual(0);
+      for (const target of await panel.locator("button, a, label").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await panel.screenshot({ path: `e2e-results/screens/season-picture-${width}-large-text.png` });
+  });
+}
+
 test("season: a day of the calendar opens by keyboard, and Back returns to the same place", async ({ page }) => {
   await mockDay(page, busy(16));
   await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: calendar(120) }));

@@ -13,6 +13,7 @@ import { t, tn } from "../messages/season";
 import { AllSeasons, AreaRow } from "./AllSeasons";
 import { BestDays } from "./BestDays";
 import { Cost } from "./Cost";
+import { SeasonPicture } from "./SeasonPicture";
 import { SkiDays } from "./SkiDays";
 
 type Recap = components["schemas"]["RecapOut"];
@@ -91,6 +92,7 @@ function Season({ season, period, label }: { season: Recap; period: Period; labe
         </p>
       )}
       <p className={`text-lg leading-snug text-text-secondary ${isNew ? "pt-2" : "pt-5"}`}>{summary(season)}</p>
+      <SeasonPicture key={label} label={label} season={season} soFar={period === "this"} />
       <SkiDays dates={season.dates} />
       <BestDays best={season.best} />
       {season.areas.length > 0 && (
