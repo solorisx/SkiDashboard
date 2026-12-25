@@ -436,6 +436,7 @@ CASES = {
     ),
     ("GET", "/api/v1/season"): Case(make=two_seasons),
     ("GET", "/api/v1/recap"): Case(make=on_new_area, plain={"query.season": "2025-2026"}),
+    ("GET", "/api/v1/recap/cost"): Case(make=on_new_area, plain={"query.season": "2025-2026"}),
     ("GET", "/api/v1/seasons"): Case(make=a_new_season),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/trips"): Case(make=with_trip),

@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/season";
-import { allSeasons, noRecap, type Recap, recap, recapArea } from "./fixtures";
+import { allSeasons, noCost, noRecap, type Recap, recap, recapArea } from "./fixtures";
 import { SeasonPage } from "./SeasonPage";
 
 const me = { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2026-2027", flags: {} };
@@ -28,6 +28,8 @@ function show(address = "/season", answer: Answer = either, ridden: () => Respon
     if (url.pathname === "/api/v1/seasons") return Response.json({ seasons: SEASONS });
     if (url.pathname === "/api/v1/areas/totals") return ridden();
     if (url.pathname === "/api/v1/areas") return Response.json(areaRows);
+    // Cost.test.tsx
+    if (url.pathname === "/api/v1/recap/cost") return Response.json(noCost);
     asked.push(url.pathname + url.search);
     return answer(url.searchParams.get("season") ?? "");
   });
