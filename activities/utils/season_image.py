@@ -9,7 +9,16 @@ from PIL import Image, ImageDraw
 
 from core.templatetags.sl_format import num
 
-from .image_basics import IMAGE_HEIGHT, IMAGE_WIDTH, _cut_to_width, _draw_brand, font_for, get_font, hex_to_rgb
+from .image_basics import (
+    IMAGE_HEIGHT,
+    IMAGE_WIDTH,
+    _cut_to_width,
+    _draw_brand,
+    font_for,
+    get_font,
+    hex_to_rgb,
+    one_line,
+)
 
 # The dark theme's colours of static/css/design-tokens.css
 COLOR_BG = "#0f172a"
@@ -113,8 +122,9 @@ def _areas(picture, areas, y):
         if new:
             runs += [(" · ", figures, COLOR_SECONDARY), (f"{num(new)} new", strong, COLOR_NEW)]
         start = picture.runs(RIGHT, y, runs)
-        font = font_for(area["name"], name_font)
-        picture.text(LEFT, y, _cut_to_width(picture.draw, area["name"], font, start - LEFT - 32), font)
+        name = one_line(area["name"])
+        font = font_for(name, name_font)
+        picture.text(LEFT, y, _cut_to_width(picture.draw, name, font, start - LEFT - 32), font)
         for color, share in ((COLOR_EMPTY, 1), (COLOR_RIDDEN, area["days"] / most)):
             box = (LEFT, y + 42, LEFT + max(18, round(WIDTH * share)), y + 60)
             picture.draw.rounded_rectangle(box, radius=9, fill=hex_to_rgb(color))

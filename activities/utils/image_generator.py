@@ -20,6 +20,7 @@ from activities.utils.image_basics import (
     font_for,
     get_font,
     hex_to_rgb,
+    one_line,
 )
 from osm.geodesy import line_length_m
 
@@ -198,7 +199,7 @@ def create_shareable_image(activity):
     y_offset = 60
 
     # Activity name
-    activity_name = activity.name or "Ski Activity"
+    activity_name = one_line(activity.name) or "Ski Activity"
     # Wrap text if too long
     activity_name, font = _fitted_name(draw, activity_name, font_title, 25, 22, 1000)
 
@@ -206,7 +207,7 @@ def create_shareable_image(activity):
     y_offset += 100
 
     # Ski area badge
-    ski_area_name = activity.ski_area.name if activity.ski_area else "Unknown Area"
+    ski_area_name = one_line(activity.ski_area and activity.ski_area.name) or "Unknown Area"
     ski_area_name, font_area = _fitted_name(draw, ski_area_name, font_small, 30, 27, 960)
 
     # Draw rounded rectangle for ski area badge
@@ -348,7 +349,7 @@ def create_shareable_image(activity):
     for lap in activity.laps.all():
         for lift_ride in lap.liftride_set.select_related("aerialway").all():
             if lift_ride.aerialway:
-                lift_name = lift_ride.aerialway.name or f"Lift {lift_ride.aerialway.id}"
+                lift_name = one_line(lift_ride.aerialway.name) or f"Lift {lift_ride.aerialway.id}"
                 lift_counts[lift_name] += 1
 
     # Get piste rides for this activity (>500m only)
@@ -442,8 +443,8 @@ def create_shareable_image(activity):
             if i < len(top_pistes):
                 piste_id, count = top_pistes[i]
                 piste_name = (
-                    PisteRide.objects.filter(piste_id=piste_id).first().piste.name
-                    or PisteRide.objects.filter(piste_id=piste_id).first().piste.ref
+                    one_line(PisteRide.objects.filter(piste_id=piste_id).first().piste.name)
+                    or one_line(PisteRide.objects.filter(piste_id=piste_id).first().piste.ref)
                     or f"unnamed_{piste_id}"
                 )
                 display_name, font = _fitted_name(draw, piste_name, font_item_name, 18, 18, 420)

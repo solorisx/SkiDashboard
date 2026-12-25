@@ -42,6 +42,11 @@ def _probe_font(path):
     return ImageFont.truetype(path, 20)
 
 
+def one_line(name):
+    """``name`` with every run of whitespace as one space: a line break in it can't be measured or drawn."""
+    return " ".join((name or "").split())
+
+
 def font_for(text, font):
     """``font``, or the CJK font in its size when that one has more of ``text``'s letters than ``font``."""
     path = getattr(font, "path", None)  # the default font has none

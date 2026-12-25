@@ -159,3 +159,26 @@ class DayPictureFontTests(CjkFontNeeded, SkiDaysBase):
 
         for text in ("A" * 22 + "...", "B" * 27 + "...", "1× " + "C" * 18 + "...", "1× " + "D" * 18 + "..."):
             self.assertIn(text, texts)
+
+
+class NameWhitespaceTests(SkiDaysBase):
+    """A line break, a tab, nothing or only spaces in a name, with or without the CJK font."""
+
+    def test_the_season_picture(self):
+        for name, shown in (("雪の\n丘", "雪の 丘"), ("Höhen\r\n\t Weg ", "Höhen Weg"), ("", ""), (" \n\t ", "")):
+            with self.subTest(name=name):
+                _, texts = drawn(lambda: season_picture(name))
+                self.assertIn(shown, texts)
+
+    def test_the_day_picture(self):
+        cases = (("Höhen\nWeg", "Höhen Weg"), ("雪の\t\u2028丘", "雪の 丘"), ("", None), (" \n\t ", None))
+        for name, shown in cases:
+            with self.subTest(name=name):
+                texts = DayPictureFontTests.render(self, name, name, [name], [name])
+                if shown:
+                    self.assertLessEqual({shown, f"1× {shown}"}, set(texts))
+                else:
+                    self.assertLessEqual({"Ski Activity", "Unknown Area"}, set(texts))
+                self.assertFalse([text for text in texts if text != " ".join(text.split())])
+                for model in (Lap, Aerialway, Piste):
+                    model.objects.all().delete()
