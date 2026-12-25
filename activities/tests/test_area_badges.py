@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import LineString
+from django.contrib.gis.geos import LineString, Point
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -21,7 +21,7 @@ from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, ma
 from api.tests.test_gone import import_without, run
 from core.models import UserProfile
 from osm import piste_groups, topology
-from osm.models import Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
+from osm.models import Node, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 QUERIES_OF_A_DAY = 12  # the most that the area badges of one day in one area may add
 
@@ -334,6 +334,58 @@ class DrawnAnew(AreaBadgesTestCase):
         other.delete()
         self.judge(removing=True)
         self.assertIn("PISTES:50", self.held())
+
+
+class RedrawnTogether(AreaBadgesTestCase):
+    """Lines that others take the place of after the award are judged as the old ones that were there."""
+
+    def test_two_pistes_redrawn_as_one_and_read_again_keep_the_badge(self):
+        self.lifts(1)  # what is gone is told by the lifts that the latest import confirmed
+        first = run(self.area, "Ahorn", (0, 0), (5, 0))
+        second = run(self.area, "Birke", (5, 0), (10, 0))
+        third, unridden = run(self.area, "Cembra", (0, 3), (5, 3)), run(self.area, "Dachs", (0, 6), (5, 6))
+        on_the_map(first, second, third, unridden)
+        day = self.day(at(2026, 1, 1), [first, second, third])
+        other = self.day(at(2026, 1, 2), [third])
+        self.judge()
+        self.assertIn("PISTES:75", self.held())
+        joined = run(self.area, "Ahorn", (0, 0), (10, 0))  # stored now, after the awards
+        PisteRide.objects.filter(lap__activity=day, piste=second).delete()
+        PisteRide.objects.filter(piste=first).update(piste=joined)
+        import_without(first, second)
+
+        self.judge(removing=True)
+        self.assertIn("PISTES:75", self.held())
+
+        PisteRide.objects.filter(lap__activity=day, piste=joined).delete()
+        other.delete()
+        self.judge(removing=True)
+        self.assertNotIn("PISTES:75", self.held())
+
+    def test_unridden_lifts_drawn_anew_still_count_at_a_correction(self):
+        lifts = []
+        for number in range(4):  # each in a place of its own, so that each has one successor
+            lifts.append(self.apart(number))
+        on_the_map(*lifts)
+        self.day(at(2026, 1, 1), lifts[:1])
+        second = self.day(at(2026, 1, 2), lifts[1:2])
+        self.judge()
+        self.assertIn("LIFTS:50", self.held())
+        for number in (2, 3):
+            self.apart(number)
+        import_without(*lifts[2:])
+
+        LiftRide.objects.filter(lap__activity=second).delete()
+        self.judge(removing=True)
+
+        self.assertEqual(set(self.held()), {"LIFTS:25"})
+
+    def apart(self, number):
+        lift = make_lift(self.area)
+        for station in lift.station_nodes.select_related("node"):
+            x, y = station.node.geom.coords
+            Node.objects.filter(pk=station.node_id).update(geom=Point(x + number / 100, y, srid=4326))
+        return lift
 
 
 class Running(AreaBadgesTestCase):
@@ -996,6 +1048,28 @@ class Networks(NetworkTestCase):
         other.delete()
         self.judge(area, removing=True)
         self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
+
+    def test_a_replaced_outline_is_visited_by_a_day_in_the_one_that_took_its_place(self):
+        self.lifts(1, self.areas[0])  # three: fewer don't say where an outline went
+        days = [self.visit(number, at(2026, 1, 1 + number), rides=0) for number in range(3)]
+        second = self.day(at(2026, 1, 9), [], self.areas[0])
+        self.judge_all()
+        self.assertEqual(set(self.network_held()), {"VISITED"})
+        old = self.areas[0]
+        new = SkiArea.objects.create(osm_id=old.osm_id + 900_000, name="Alp", geom=old.geom)
+        join(self.network, new, stored=timezone.now())
+        Activity.objects.filter(ski_area=old).update(ski_area=new)
+        SkiArea.objects.filter(pk=old.pk).update(verified_on=timezone.now() - timedelta(days=30))
+        SkiArea.objects.exclude(pk=old.pk).update(verified_on=timezone.now())
+        topology.bump()
+
+        second.delete()
+        self.judge(old, new, removing=True)
+        self.assertEqual(set(self.network_held()), {"VISITED"})
+
+        days[0].delete()
+        self.judge(old, new, removing=True)
+        self.assertEqual(self.network_held(), {})
 
     def test_the_badges_are_shown(self):
         self.visit_all()

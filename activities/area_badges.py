@@ -13,8 +13,12 @@ those of the day the award is made: one that has left isn't needed any more, and
 ever visited, in the network or before. Visited: a day in the area, or a ride on one of its lifts or pistes. The award
 hangs on the day of the last of these areas.
 
+A line that another took the place of after a time was there then, and the other one wasn't: the old one counts, ridden
+if it or the one in its place is.
+
 Where removing is allowed it also stays if reached without what came later: by the areas of the day it was made, going by
-the periods stored by then, each with its lines as stored then. A line first ridden before then was there, though it may
+the periods stored by then, each with its lines as stored then. A replaced outline counts as visited if the one on the
+map for the same place is. A line first ridden before then was there, though it may
 be stored later: drawn anew or back, with the rides moved to it. A badge is only removed after a day was corrected or
 deleted, and one of the areas then unreached is one where removing is allowed: a change of the network or the map alone
 takes it away with no correction elsewhere.
@@ -30,10 +34,11 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from api.base import Scope
-from osm import area_map, history, piste_groups, topology
+from osm import area_map, history, piste_groups, same_areas, topology
 from osm.models import Aerialway, LiftFilterConfig, Piste, SkiAreaNetworkMember, ValidDuring
 
 from . import days
+from .activity_parser import REDRAWN_PISTE_METERS, REDRAWN_PISTE_SHARE
 from .badges import COMPLETENESS_TIERS, get_or_create_badge_by_natural_key
 from .models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 
@@ -42,7 +47,7 @@ NETWORK_PREFIX = "NETWORK:"
 NETWORK_MINIMUM = 3  # fewer areas than this have no badge of the network
 # An old badge is taken over once: that changes its modified_on, which before was set with created_on
 UNTOUCHED = timedelta(seconds=1)
-FORMAT = 1  # raise when the kept lines of an area change their shape
+FORMAT = 2  # raise when the kept lines of an area change their shape
 LOCK_NAMESPACE = 0x534C4244  # "SLBD": with the user's id, the advisory lock of the user's awards
 
 STEPS = (25, 50, 75, 100)
@@ -64,6 +69,69 @@ def _colours_at(lon, lat):
     if 80 <= lon <= 146 and 18 <= lat <= 46 and not (lon < 88 and lat < 36):
         return _EAST_ASIA
     return _EUROPE
+
+
+# For each gone way, the newer ways that lie on it, if together they took its place; one with a quarter of it at least
+REPLACED_SQL = """
+    WITH point AS (
+        SELECT id AS old, piste_type, verified_on, geom AS line, (ST_DumpPoints(
+            ST_LineInterpolatePoints(ST_Scale(geom, cos(radians(ST_Y(ST_StartPoint(geom)))), 1), 0.05)
+        )).*
+        FROM osm_piste
+        WHERE id = ANY(%(old)s)
+    ), near AS (
+        -- the points of the old way that each newer one lies on
+        SELECT point.old, point.path, new.id AS new, new.created_on
+        FROM point
+        JOIN osm_piste new ON new.piste_type = point.piste_type AND new.created_on > point.verified_on + %(spread)s
+            AND ST_DWithin(point.line, new.geom, 0.002)
+            AND ST_DWithin(
+                point.geom, ST_Scale(new.geom, cos(radians(ST_Y(ST_StartPoint(point.line)))), 1), %(degrees)s
+            )
+    ), took AS (
+        SELECT old, new, created_on FROM near GROUP BY old, new, created_on HAVING COUNT(*) >= 5
+    )
+    SELECT old, array_agg(new), min(created_on)
+    FROM took
+    WHERE old IN (SELECT old FROM near GROUP BY old HAVING COUNT(DISTINCT path) >= %(share)s * 20)
+    GROUP BY old
+"""
+
+
+def _replaced_lifts(area, lifts):
+    """{gone lift of ``lifts``: (when another took its place, [the lift on the map there now])}."""
+    gone = [pk for pk, (_, is_gone) in lifts.items() if is_gone]
+    found = history.replacements(gone, area.geom.extent) if gone else {}
+    if not found:
+        return {}
+    ids = {*found, *found.values()}
+    created = dict(Aerialway.objects.filter(pk__in=list(ids)).values_list("pk", "created_on"))
+    replaced = {}
+    for old, new in found.items():
+        # Redrawn more than once: each was there until the next one
+        later = [created[pk] for pk, other in found.items() if other == new and created[pk] > created[old]]
+        replaced[old] = (min(later, default=created[new]), [new])
+    return replaced
+
+
+def _replaced_ways(gone):
+    """``_replaced_lifts`` for the ways ``gone`` of pistes."""
+    if not gone:
+        return {}
+    params = {
+        "old": gone,
+        "degrees": REDRAWN_PISTE_METERS / 111200,
+        "share": REDRAWN_PISTE_SHARE,
+        "spread": history.SPREAD,
+    }
+    with connection.cursor() as cursor:
+        cursor.execute(REPLACED_SQL, params)
+        return {old: (created, new) for old, new, created in cursor.fetchall()}
+
+
+def _still_there(replaced, lines, time):
+    """{gone line: [those in its place]} of ``replaced`` that were on the map at ``time``."""
+    return {old: found[1] for old, found in replaced.items() if lines[old][1] <= time < found[0]}
 
 
 def _build(area_ids):
@@ -102,7 +170,14 @@ def _build(area_ids):
         colours = _colours_at(area.geom.centroid.x, area.geom.centroid.y)
         keys = {piste_of.get(way, way) for way in counted[pk]}
         near = {way for key in keys for way in ways_of.get(key, [key])} | set(counted[pk])
+        old_ways = _replaced_ways([way for way in counted[pk] if ways[way][1]])
+        rows = Piste.objects.filter(pk__in=list(old_ways)).values_list("pk", "length", "piste_difficulty")
         found[pk] = {
+            "old_lifts": _replaced_lifts(area, {line: lifts[line] for line in members.lifts[pk]}),
+            "old_ways": old_ways,
+            "old_colours": {
+                way: colours.get(area_map.shown_grade([(length, difficulty)])) for way, length, difficulty in rows
+            },
             "osm_id": area.osm_id,
             "name": area.name,
             "cutoff": cutoff,
@@ -276,6 +351,14 @@ class _Area:
             and kind not in rides.excluded
             and (not gone or pk in rides.lifts)
         }
+        old_lifts = _still_there(area["old_lifts"], area["lifts"], time)
+        old_lifts = {pk: new for pk, new in old_lifts.items() if area["lifts"][pk][0] not in rides.excluded}
+        lifts = lifts.difference(*old_lifts.values()) | set(old_lifts)
+        ridden_lifts = rides.lifts
+        if old_lifts:
+            ridden_lifts = self._ridden_in_place(old_lifts, {pk: pk for pk in old_lifts}, rides.lifts, rides.lifts)
+        old_ways = _still_there(area["old_ways"], area["ways"], time)
+        in_place = {way for new in old_ways.values() for way in new}
         created = {way: found[1] for way, found in area["ways"].items()}
         unknown = set(self.ways) - set(created)
         if unknown:  # parts that only gone ways join
@@ -284,6 +367,7 @@ class _Area:
         if later and ridden_by_then:
             before = rides.scope.mine(PisteRide).filter(piste_id__in=later, lap__activity__start_time__lte=time)
             later = set(later) - set(before.values_list("piste_id", flat=True))
+        later = {*later, *(in_place & set(self.ways))}
         ways = {way: key for way, key in self.ways.items() if way not in later}
         gone = set(rides.gone)
         own = [way for way in area["own"] if way in ways and (not area["ways"][way][2] or way in gone)]
@@ -293,8 +377,37 @@ class _Area:
         if len(ways) != len(self.ways):
             ways, colours = self._grouped_then(ways, colours)
             ridden = rides.pistes(ways)
+        if old_ways:
+            ways, colours = self._with_old(ways, colours, old_ways)
+            own += list(old_ways)
+            found = rides.scope.mine(PisteRide).filter(piste_id__in=list(in_place))
+            found = found.order_by("-lap__activity__start_time", "-lap__activity_id")
+            rows = found.values_list("piste_id", "lap__activity__start_time", "lap__activity_id")
+            first = {way: (start, activity) for way, start, activity in rows}  # the earliest one is kept
+            ridden = self._ridden_in_place(old_ways, ways, rides.pistes(ways), first)
         pistes = {ways[way] for way in own}
-        return self._families(lifts, rides.lifts, pistes, ways, ridden, colours)
+        return self._families(lifts, ridden_lifts, pistes, ways, ridden, colours)
+
+    def _with_old(self, ways, colours, old_ways):
+        """(``ways``, ``colours``) with the gone ways too, each with its piste as for gone ways that are ridden."""
+        joined = piste_groups.lookup({*ways, *self.rides.gone, *old_ways}, self.rides.cutoff)[1]
+        keys = {joined.get(way, way): key for way, key in ways.items()}
+        ways, colours = dict(ways), dict(colours)
+        for way in old_ways:
+            piste = joined.get(way, way)
+            ways[way] = keys.get(piste, piste)
+            if self.area["old_colours"].get(way):
+                colours.setdefault(ways[way], self.area["old_colours"][way])
+        return ways, colours
+
+    def _ridden_in_place(self, old, keys, ridden, first):
+        """``ridden`` with each old line also ridden if one of those in its place is; ``first`` has their first rides."""
+        ridden = dict(ridden)
+        for line, new in old.items():
+            found = [first[pk] for pk in new if pk in first]
+            if found:
+                ridden.setdefault(keys[line], min(found))
+        return ridden
 
     def _grouped_then(self, ways, colours):
         """(``ways`` as they were grouped without the later ones, the colours by those pistes).
@@ -566,9 +679,16 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
                 # Only a correction in an area that is now missing can take it away. None missing, or none left to ask
                 # for, as after an upload that made every row anew: it stays where it is
                 missing = {area for area, found in was.items() if _network_day(kind, {area: found}, visits) is None}
-                if not was or (missing and not any(areas.get(area) for area in missing)):
+                seen, moved = visits, {}
+                if missing and kind == "VISITED":  # days move with a replaced outline, and needn't have rides
+                    moved = same_areas.polygon_of(missing)
+                    there = _first_visits(rides, set(moved.values())) if moved else {}
+                    seen = {**visits, **{old: there[new] for old, new in moved.items() if new in there}}
+                    missing = {area for area in missing if area not in seen}
+                changed = missing or set(moved)
+                if not was or (changed and not any(areas.get(a) or areas.get(moved.get(a)) for a in changed)):
                     return holder
-                return _network_day(kind, was, visits)
+                return _network_day(kind, was, seen)
 
             def then(created, holder):
                 return reached(created, holder, True) or reached(created, holder, False)
