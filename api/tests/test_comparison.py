@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from django.db import connection
+from django.db import connection, reset_queries
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -379,6 +379,7 @@ class Boundaries(Comparisons):
         self.price(area, 60)
 
         def queries():
+            reset_queries()  # a request empties the log, so the capture has to start from an empty one
             with CaptureQueriesContext(connection) as context:
                 self.compare()
             return len(context.captured_queries)
@@ -393,6 +394,7 @@ class Boundaries(Comparisons):
         self.season_pass(self.network("Mine", area))
         self.skied(area, 1)
         few = queries()
+        self.assertGreater(few, 5)
         add_offers(11)
         for month in (1, 2, 3, 4):
             self.skied(area, 28, month=month)

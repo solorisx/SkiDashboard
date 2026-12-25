@@ -106,17 +106,18 @@ def _rates(request, on):
 
 
 def _tickets(days, names, price_of, convertible):
-    """The ticket prices of the areas skied, and those areas and days without a price that can be used."""
-    priced, missing = defaultdict(list), defaultdict(list)
+    """The ticket prices of the areas skied, and the areas with days without a price that can be used."""
+    priced, missing, unconvertible = defaultdict(list), defaultdict(list), {}
     for day, area_ids in sorted(days.items()):
         for area_id in area_ids:
             row = price_of(area_id, day)
             code = str(row.price.currency) if row else None
             if code in convertible:
                 priced[area_id, code].append(row)
-            if code not in convertible:
-                missing[area_id, code].append(day)
-    by_name = lambda key: (names[key[0]], key[0], key[1] or "")  # noqa: E731
+                continue
+            missing[area_id].append(day)
+            if code:
+                unconvertible[area_id] = code
     tickets = [
         {
             "id": area_id,
@@ -127,12 +128,12 @@ def _tickets(days, names, price_of, convertible):
             "currency": code,
             "own": any(row.user_id is not None for row in rows),
         }
-        for area_id, code in sorted(priced, key=by_name)
+        for area_id, code in sorted(priced, key=lambda key: (names[key[0]], *key))
         for rows in [priced[area_id, code]]
     ]
     return tickets, [
-        {"id": area_id, "name": names[area_id], "days": missing[area_id, code], "currency": code}
-        for area_id, code in sorted(missing, key=by_name)
+        {"id": area_id, "name": names[area_id], "days": missing[area_id], "currency": unconvertible.get(area_id)}
+        for area_id in sorted(missing, key=lambda area_id: (names[area_id], area_id))
     ]
 
 

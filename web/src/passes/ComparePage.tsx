@@ -81,7 +81,7 @@ function Missing({ found, season, editor }: { found: Comparison; season: string;
           source: null,
         }));
         return (
-          <li key={`${area.id}-${area.currency}`} data-missing className="border-b border-border last:border-0">
+          <li key={area.id} data-missing className="border-b border-border last:border-0">
             <div className="flex flex-wrap items-center justify-between gap-x-3 px-[min(1rem,4vw)] py-1">
               <p className="min-w-0 flex-1 basis-40">
                 <span className="block font-bold">{area.name}</span>
@@ -207,7 +207,7 @@ function Rows({ found }: { found: Comparison }) {
       <h2 className={heading}>{t(found.verdict === "incomplete" ? "compare.unordered" : "compare.options")}</h2>
       <ul data-rows className={box}>
         {found.rows.map((row, at) => (
-          <li key={title(row)} className="border-b border-border last:border-0">
+          <li key={`${at} ${title(row)}`} className="border-b border-border last:border-0">
             <Row row={row} badge={badge(at)} />
           </li>
         ))}

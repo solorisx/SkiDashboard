@@ -563,7 +563,7 @@ SCREENS.push(
   compareScreen("compare-close", "are close", ownTwo),
   compareScreen("compare-yours", "Your choice was the cheapest", yours),
   compareScreen("compare-incomplete", "2 areas have no day-ticket price", unpricedComparison),
-  compareScreen("compare-no-offers", "No pass prices are presold", nothingToCompare("no_offers")),
+  compareScreen("compare-no-offers", "No pass prices are listed", nothingToCompare("no_offers")),
   compareScreen("compare-no-days", "No ski day in a ski area", nothingToCompare("no_days")),
   { name: "compare-error", path: "/app/passes/compare", ready: "Something went wrong.", mock: { url: COMPARISON, status: 400, json: {} } },
   { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: COMPARISON, json: cheapest } },
@@ -4522,6 +4522,8 @@ test("the comparison by keyboard: the way in, the season and what was counted", 
   await season.selectOption("2024-2025");
   await expect(page).toHaveURL(/\?season=2024-2025$/);
   await expect(season).toBeFocused();
+  // The figures of the chosen season are there before the next step
+  await expect(page.getByText("What was counted")).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.getByText("What was counted")).toBeFocused();
   await page.keyboard.press("Enter");
