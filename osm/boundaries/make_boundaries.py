@@ -97,12 +97,6 @@ def simplify(line, tolerance_m=TOLERANCE_M):
     """Douglas-Peucker of one OSM way, its ends kept: neighbours share the way, so they share what is left of it."""
     if len(line) < 3:
         return line
-    if line[0] == line[-1]:  # a ring in one way: in two halves, or it may shrink to its start
-        start_x, start_y = line[0]
-        far = max(range(len(line)), key=lambda i: (line[i][0] - start_x) ** 2 + (line[i][1] - start_y) ** 2)
-        if not 0 < far < len(line) - 1:
-            return line
-        return simplify(line[: far + 1], tolerance_m)[:-1] + simplify(line[far:], tolerance_m)
     # Degrees of longitude are shorter than those of latitude
     shrink = max(math.cos(math.radians(sum(y for _, y in line) / len(line))), 0.01)
     scaled = [(x * shrink, y) for x, y in line]

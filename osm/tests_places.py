@@ -131,6 +131,10 @@ class FieldTests(TestCase):
 
     def test_the_admin_form_of_an_area_reads_no_outline(self):
         area = SkiArea.objects.create(osm_id=1, name="Area")
+        Region.objects.update_or_create(
+            code="CH-VS",
+            defaults={"country": "CH", "geom": outline_of(row("CH-VS", square(7, 46)))},
+        )
         self.client.force_login(get_user_model().objects.create_superuser("staff", "staff@example.com", "pw"))
         with CaptureQueriesContext(connection) as queries:
             response = self.client.get(reverse("admin:osm_skiarea_change", args=[area.id]))
@@ -141,7 +145,13 @@ class FieldTests(TestCase):
 
 
 class FileTests(TestCase):
-    """The file in the repository, as the migration loaded it."""
+    """The file in the repository, loaded."""
+
+    @classmethod
+    def setUpTestData(cls):
+        # The migration has loaded it, unless a test that empties the database ran in a kept one
+        if not Region.objects.exists():
+            load_regions()
 
     # A point in the middle of a place, away from a border unless the name says so
     PLACES = {
@@ -286,9 +296,7 @@ class RingTests(SimpleTestCase):
 
     def test_a_hole_goes_to_the_smallest_larger_shell_around_it(self):
         # A lake with an island that has a pond: the middle of the lake is on the island
-        parts = make_boundaries.outline(
-            [square(0, 0, 10), square(4, 4, 2)], [square(3, 3, 4), square(4.5, 4.5, 0.5)]
-        )
+        parts = make_boundaries.outline([square(0, 0, 10), square(4, 4, 2)], [square(3, 3, 4), square(4.5, 4.5, 0.5)])
         self.assertEqual(sorted((part.extent, len(part)) for part in parts), [((0, 0, 10, 10), 2), ((4, 4, 6, 6), 2)])
 
 
@@ -364,6 +372,22 @@ class ScriptTests(TempDirMixin, SimpleTestCase):
             points = set(outline[0][0].coords)
             self.assertNotIn(self.BORDER[1], points)
             self.assertLessEqual(set(self.BORDER[2:4]), points)
+
+    def test_a_border_broken_in_the_map_still_gives_a_row(self):
+        answer = self.answer()
+        # Way 11 stops about 1 km before it meets way 10
+        answer["elements"][4] = way(11, (8.0, 47.0), (7.0, 47.0), (7.0, 46.0), (7.987, 46.0))
+        (_, first, _), _ = self.make(answer)
+        self.assertEqual(first["code"], "AA")
+        self.assertAlmostEqual(outline_of(first).area, 1.0, delta=0.05)
+
+    def test_a_failed_build_keeps_the_old_file(self):
+        _, out = self.make(self.answer())
+        before = out.read_bytes()
+        with mock.patch.object(make_boundaries, "outline", side_effect=ValueError("no")):
+            with self.assertRaises(ValueError):
+                self.make(self.answer())
+        self.assertEqual(out.read_bytes(), before)
 
     def test_the_same_answer_gives_the_same_file(self):
         _, out = self.make(self.answer())
