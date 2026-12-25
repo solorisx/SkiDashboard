@@ -253,6 +253,22 @@ class ReportedErrorsTests(ReportTestCase):
         self.assertNotEqual(report(middleware, "a", "x/"), report(middleware, "a", "y/"))
         self.assertNotEqual(report("/usr/lib/x.py", "a", "x/"), report("/usr/lib/x.py", "a", "y/"))
 
+    def test_report_key_makes_errors_at_one_place_different_and_stays_out_of_the_report(self):
+        def report(**extra):
+            record = logging.LogRecord(
+                "core", logging.ERROR, os.path.abspath("core/views.py"), 1, "m", None, None, func="a"
+            )
+            record.__dict__.update(extra)
+            return error_reports._payload(record, (None, None, None), None)
+
+        # A record without one keeps the key it always had: sha256 of "None|core/views.py|a"
+        self.assertEqual(report()["key"], "7a98a336ef2ef4b99733db55d5c7cbf2")
+        first, second = report(report_key="unmatched:41414141"), report(report_key="unmatched:42424242")
+        self.assertEqual(len({report()["key"], first["key"], second["key"]}), 3)
+        self.assertEqual(first["key"], report(report_key="unmatched:41414141")["key"])
+        self.assertNotIn("41414141", json.dumps(first))
+        self.assertNotIn("41414141", self.mail_text(first))
+
     def test_at_most_thirty_frames(self):
         def recurse(depth):
             if not depth:
