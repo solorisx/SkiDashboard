@@ -1,7 +1,8 @@
 """The map document of a covered ski area: the same for every user, built once per map version (ADR-0012 §3).
 
 Direct SQL and data migrations don't call ``topology.bump_map()``; documents show such changes after ``CACHE_SECONDS``.
-The kept grouping of pistes (``piste_groups``) never expires: a data migration that changes pistes must call it.
+What is kept of the areas (``members``, ``without_lines``) and the grouping of pistes (``piste_groups``) never
+expires: a data migration that changes ski areas, lifts, stations or pistes must call it.
 """
 
 import gzip
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 FORMAT = 9  # raise when the document changes
 CACHE_SECONDS = 24 * 3600
+MEMBERS_FORMAT = 1  # raise when the rule of the members or their kept shape changes
+MEMBERS_KEY = "zz-area-members:{}"  # "zz-": culled last, as the other entries of the map version
 # First key of the advisory lock that lets one reader build a document; the second is the area id
 BUILD_LOCK_NAMESPACE = 0x534D4150  # "SMAP"
 LOCK_TIMEOUT = "5s"  # after this a waiting reader builds without the lock
@@ -55,15 +58,22 @@ GRADE_ORDER = ("novice", "easy", "intermediate", "advanced", "expert")  # easies
 # cutoff; without one it is NULL and the condition holds for every row.
 _READ = object()  # "read the cutoff here": a request that needs it more than once reads it once and passes it on
 # A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty
-LIFT_MEMBERS_SQL = """
-    SELECT DISTINCT area.id, lift.id, lift.aerialway
+_LIFT_MEMBERS = """
+    SELECT DISTINCT area.id, lift.id, lift.aerialway, lift.verified_on
     FROM osm_skiarea area
-    JOIN osm_node node ON ST_Intersects(area.geom, node.geom)
+    {nodes}
     JOIN osm_station station ON station.node_id = node.id
     JOIN osm_aerialway_station_nodes link ON link.station_id = station.id
     JOIN osm_aerialway lift ON lift.id = link.aerialway_id
     WHERE area.id = ANY(%s) AND NOT lift.aerialway = ANY(%s) AND (lift.verified_on < %s::timestamptz) IS NOT TRUE
 """
+# For most areas of the world at once (osm.places, without_lines)
+LIFT_MEMBERS_SQL = _LIFT_MEMBERS.format(nodes="JOIN osm_node node ON ST_Intersects(area.geom, node.geom)")
+# For a few areas: LATERAL with OFFSET 0 looks the nodes up in their index area by area, whatever the planner guesses.
+# Far faster for a few areas, far slower for all of them
+FEW_LIFT_MEMBERS_SQL = _LIFT_MEMBERS.format(
+    nodes="CROSS JOIN LATERAL (SELECT id FROM osm_node WHERE ST_Intersects(area.geom, geom) OFFSET 0) node"
+)
 # The pistes of the maps; "piste" is the alias of osm_piste
 MAP_PISTES = """
     piste.piste_type IN ('downhill', 'connection')
@@ -114,7 +124,7 @@ def same_number_sql(a, b):
 
 # "counted" is the rule of completeness.get_available_pistes_in_ski_area
 PISTE_MEMBERS_SQL = f"""
-    SELECT area.id, piste.id, COALESCE(piste.piste_type = 'downhill' AND piste.length > 100, false)
+    SELECT area.id, piste.id, COALESCE(piste.piste_type = 'downhill' AND piste.length > 100, false), piste.verified_on
     FROM osm_skiarea area
     JOIN osm_piste piste ON ST_Intersects(area.geom, piste.geom)
     WHERE area.id = ANY(%s) AND {MAP_PISTES} AND (piste.verified_on < %s::timestamptz) IS NOT TRUE
@@ -154,6 +164,17 @@ OUTSIDE_GRADES_SQL = f"""
 BOUNDARY_SQL = "SELECT ST_AsGeoJSON(ST_Multi(ST_Simplify(geom, %s, true)), %s) FROM osm_skiarea WHERE id = %s"
 
 
+# The rule of ``members``, stopping at the first lift or piste of each area: listing them all takes five times as long
+_ANY_AREA = "area.id = ANY(%s)"
+WITH_LINES_SQL = f"""
+    SET LOCAL jit = off;
+    SELECT wanted.id FROM unnest(%s::bigint[]) AS wanted(id)
+    WHERE EXISTS ({PISTE_MEMBERS_SQL.replace(_ANY_AREA, "area.id = wanted.id")})
+        OR EXISTS ({LIFT_MEMBERS_SQL.replace(_ANY_AREA, "area.id = wanted.id")})
+"""
+WITHOUT_LINES_KEY = "zz-areas-without-lines"  # "zz-": culled last
+
+
 class Members(NamedTuple):
     lifts: dict  # {area id: {lift id: aerialway type}}
     pistes: dict  # {area id: {piste id: counted for completeness}}
@@ -164,23 +185,74 @@ def covered():
     return SkiArea.objects.filter(geom__isnull=False, name__gt="").exclude(name__icontains="unnamed")
 
 
+def without_lines():
+    """Ids of the covered areas with neither a lift nor a piste on the map now.
+
+    Kept per map version, as ``members``: working it out takes about a second for the whole world.
+    """
+    version = topology.map_version()  # before the reads, as in ``_store``
+    entry = cache.get(WITHOUT_LINES_KEY)
+    if entry and entry[0] == version:
+        return entry[1]
+    ids = list(covered().values_list("pk", flat=True))
+    cutoff = history.cutoff()
+    with connection.cursor() as cursor:
+        excluded = list(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
+        cursor.execute(WITH_LINES_SQL, [ids, cutoff, excluded, cutoff])
+        cursor.nextset()  # past the result of SET
+        empty = set(ids) - {row[0] for row in cursor.fetchall()}
+    cache.set(WITHOUT_LINES_KEY, (version, empty), None)
+    return empty
+
+
+def covered_with_lines():
+    """The covered areas as the public list and number name them: with something to ride."""
+    return covered().exclude(pk__in=without_lines())
+
+
 def members(area_ids, cutoff=_READ):
-    """The lifts and pistes of the areas, in two queries. Lifts that only a user's settings exclude are included.
+    """The lifts and pistes of the areas. Lifts that only a user's settings exclude are included.
 
     Without the gone ones; ``cutoff`` is ``history.cutoff()``, if already read.
     """
     if cutoff is _READ:
         cutoff = history.cutoff()
     area_ids = list(area_ids)
-    found = Members({area_id: {} for area_id in area_ids}, {area_id: {} for area_id in area_ids})
+    kept = _kept_members(area_ids)
+
+    def living(lines):
+        return {pk: value for pk, (value, seen) in lines.items() if cutoff is None or seen is None or seen >= cutoff}
+
+    return Members(*({area_id: living(kept[area_id][kind]) for area_id in area_ids} for kind in (0, 1)))
+
+
+def _kept_members(area_ids):
+    """{area id: ({lift id: (type, verified_on)}, {piste id: (counted, verified_on)})}, gone ones included.
+
+    Kept per area for this map version; the areas without an entry are read in two queries.
+    """
+    version = topology.map_version()  # before the reads: a map that changes meanwhile has another one
+    keys = {MEMBERS_KEY.format(area_id): area_id for area_id in area_ids}
+    found = {
+        keys[key]: entry["lines"]
+        for key, entry in cache.get_many(keys).items()
+        if (entry["format"], entry["version"]) == (MEMBERS_FORMAT, version)
+    }
+    read = {area_id: ({}, {}) for area_id in area_ids if area_id not in found}
+    if not read:
+        return found
+    excluded = list(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES)
     with connection.cursor() as cursor:
-        cursor.execute(LIFT_MEMBERS_SQL, [area_ids, list(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES), cutoff])
-        for area_id, lift_id, kind in cursor.fetchall():
-            found.lifts[area_id][lift_id] = kind
-        cursor.execute(PISTE_MEMBERS_SQL, [area_ids, cutoff])
-        for area_id, piste_id, counted in cursor.fetchall():
-            found.pistes[area_id][piste_id] = counted
-    return found
+        cursor.execute(FEW_LIFT_MEMBERS_SQL, [list(read), excluded, None])
+        for area_id, lift_id, kind, seen in cursor.fetchall():
+            read[area_id][0][lift_id] = (kind, seen)
+        cursor.execute(PISTE_MEMBERS_SQL, [list(read), None])
+        for area_id, piste_id, counted, seen in cursor.fetchall():
+            read[area_id][1][piste_id] = (counted, seen)
+    for area_id, lines in read.items():
+        # No expiry, and one entry per area: a new version replaces it
+        cache.set(MEMBERS_KEY.format(area_id), {"format": MEMBERS_FORMAT, "version": version, "lines": lines}, None)
+    return {**found, **read}
 
 
 def join_parts(links):

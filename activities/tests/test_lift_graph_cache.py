@@ -7,7 +7,7 @@ from django.test import TestCase
 
 from activities.activity_parser import ActivityParser
 from osm import topology
-from osm.models import Aerialway, Node, Station, Way
+from osm.models import Aerialway, Node, Station, Way, WayNode
 from osm.osm_parser import parse_osm_file
 from osm.tasks import create_aerialway_stations_task
 
@@ -120,6 +120,10 @@ class TopologyVersionTests(TestCase):
         self.assertNotEqual(topology.version(), version)
 
     def test_station_task_bumps(self):
+        lift = make_lift(1, 7.0)  # then without stations but with its way nodes: the task has some to make
+        for sequence, station in enumerate(lift.station_nodes.order_by("node__osm_id")):
+            WayNode.objects.create(way=lift.way, node=station.node, sequence=sequence)
+        lift.station_nodes.clear()
         version = topology.version()
         create_aerialway_stations_task()
         self.assertNotEqual(topology.version(), version)

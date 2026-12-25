@@ -13,7 +13,7 @@ from django.db import OperationalError, connection
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
 from osm import history
-from osm.area_map import covered
+from osm.area_map import covered_with_lines
 from osm.models import LiftFilterConfig
 
 
@@ -97,7 +97,7 @@ LIFTS_PER_AREA_SQL = """
 
 
 def _covered_areas():
-    """Named ski areas with a boundary and their lift counts, cached for an hour (two queries)."""
+    """Named ski areas with something to ride and their lift counts, cached for an hour (two queries)."""
     areas = cache.get(COVERED_AREAS_CACHE_KEY)
     if areas is None:
         with connection.cursor() as cursor:
@@ -105,7 +105,7 @@ def _covered_areas():
             lift_counts = dict(cursor.fetchall())
         areas = [
             {**area, "lift_count": lift_counts.get(area["id"], 0)}
-            for area in covered().order_by("name").values("id", "name", "country")
+            for area in covered_with_lines().order_by("name").values("id", "name", "country")
         ]
         cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
     return areas
@@ -115,7 +115,7 @@ def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
     # Only the number is shown, so the lifts are not counted here
-    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: covered().count(), 3600)
+    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: covered_with_lines().count(), 3600)
     # Below ten there is no number worth naming
     return render(request, "landing.html", {"area_count": f"{count // 10 * 10:,}+" if count >= 10 else ""})
 

@@ -71,6 +71,7 @@ PLACE_RARITIES = {
 # An old badge is taken over once: that changes its modified_on, which before was set with created_on
 UNTOUCHED = timedelta(seconds=1)
 FORMAT = 1  # raise when the kept lines of an area change their shape
+KEPT_KEY = "zz-area-badges:{}"  # "zz-": culled last, as the other entries of the map version
 LOCK_NAMESPACE = 0x534C4244  # "SLBD": with the user's id, the advisory lock of the user's awards
 
 STEPS = (25, 50, 75, 100)
@@ -144,14 +145,14 @@ def _build(area_ids):
 
 def _areas(area_ids):
     """``_build``, from the cache where this map version has it."""
-    version = topology.map_version()
-    keys = {f"area-badges:{FORMAT}:{version}:{pk}": pk for pk in area_ids}
-    kept = cache.get_many(keys)
-    found = {keys[key]: value for key, value in kept.items()}
+    stamp = (FORMAT, topology.map_version())  # before the reads: a map that changes meanwhile has another one
+    keys = {KEPT_KEY.format(pk): pk for pk in area_ids}
+    found = {keys[key]: area for key, (kept_for, area) in cache.get_many(keys).items() if kept_for == stamp}
     missing = [pk for pk in area_ids if pk not in found]
     if missing:
         built = _build(missing)
-        cache.set_many({key: built[pk] for key, pk in keys.items() if pk in built}, area_map.CACHE_SECONDS)
+        # No expiry, and one entry per area: a new version replaces it
+        cache.set_many({key: (stamp, built[pk]) for key, pk in keys.items() if pk in built}, None)
         found.update(built)
     return {pk: area for pk, area in found.items() if area}
 
