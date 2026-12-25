@@ -9,7 +9,7 @@ import requests
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.models import UserProfile
@@ -61,6 +61,12 @@ class StravaSignInTests(TestCase):
         self.assertRedirects(response, reverse("socialaccount_login_cancelled"))
         self.assertTemplateUsed(self.client.get(response["Location"]), "base/account.html")
         self.assert_logged(output, "cancelled", level="INFO")
+
+    @override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({"all"}))
+    def test_cancelled_sign_in_from_the_import_screen_is_as_before(self):
+        state = self.start(next="/app/import")["state"]
+        response, _ = self.callback(error="access_denied", state=state)
+        self.assertRedirects(response, reverse("socialaccount_login_cancelled"))
 
     def test_wrong_state(self):
         self.start()
