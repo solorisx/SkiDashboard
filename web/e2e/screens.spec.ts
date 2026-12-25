@@ -13,7 +13,19 @@ import {
 import { strava as stravaExport } from "../src/import/zipFixture";
 import { allSeasons, noRecap, recap, recapArea, seasonCost } from "../src/season/fixtures";
 
-import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
+import {
+  area as dayArea,
+  chf,
+  compared,
+  comparison,
+  comparisonRow,
+  passDay,
+  passDetail,
+  seasonPass,
+  ticketDay,
+  ticketDays,
+  ticketsOnly,
+} from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
 
 // `ready`: text that only this screen shows
@@ -515,6 +527,64 @@ const SCREENS: Screen[] = [
     mock: { url: "**/api/v1/days/1", json: analysing },
   },
 ];
+
+// What would have been cheapest: invented passes and prices
+const COMPARISON = "**/api/v1/pass-comparison*";
+const eurOf = (amount: string) => ({ amount, currency: "EUR" });
+const presold = compared(LONG_PASS, chf("899.00"), { presale_until: "2025-11-30", later_price: chf("999.00") });
+const hill = compared("Home Hill", eurOf("420.00"), { limited: true });
+const ticketsOf = (id: number, name: string, low: string, high: string, days: number, own = false) =>
+  ({ id, name, days, low: chf(low), high: chf(high), currency: "CHF", own });
+// 27 days, day tickets at CHF 70 to 89: every total is a pass price and that many tickets
+const offered = [
+  comparisonRow([presold], "1109.00", "1166.00"),
+  comparisonRow([presold, compared("Lone Peak", chf("310.00"))], "1279.00", "1298.00", 1),
+  comparisonRow([compared("Lone Peak", chf("310.00"))], "1640.00", "2001.00", 19),
+  ticketsOnly,
+];
+// Another pass would have been cheaper than the own one
+const cheapest = comparison({
+  days_without_area: 1,
+  rows: offered,
+  mine: comparisonRow([compared("Lone Peak", chf("350.00"))], "1680.00", "2041.00", 19),
+  tickets: [ticketsOf(1, "Fictive Glacier Arena and Far Side Panorama World", "70.00", "89.00", 24), ticketsOf(2, "Lone Peak", "54.00", "54.00", 3, true)],
+});
+const ownClose = comparison({
+  verdict: "close",
+  named: [0, null],
+  running: true,
+  rows: offered,
+  mine: comparisonRow([hill], "1141.80", "1236.80", 5),
+  rates: [{ currency: "EUR", chf: "0.93", valid_from: "2025-07-01" }],
+});
+const yours = comparison({
+  named: [null],
+  left_out: ["Sterling Fell"],
+  rows: offered,
+  mine: comparisonRow([compared(LONG_PASS, chf("850.00"), { limited: true })], "1060.00", "1117.00"),
+});
+const unpricedComparison = comparison({
+  verdict: "incomplete",
+  named: [],
+  rows: [comparisonRow([presold], "899.00", "899.00", 3, 3), comparisonRow([], "1680.00", "2136.00", 27, 3)],
+  missing: [
+    { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: ["2026-01-10", "2026-01-11", "2026-01-12"], currency: null },
+    { id: 2, name: "Far Side", days: ["2026-01-10"], currency: "GBP" },
+  ],
+});
+const nothingToCompare = (verdict: "no_offers" | "no_days") => comparison({ verdict, rows: [], named: [], tickets: [] });
+const comparable = { ...someWithout, compare_season: "2025-2026" };
+const compareScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/compare", ready, mock: { url: COMPARISON, json } });
+SCREENS.push(
+  compareScreen("compare-cheapest", "Cheapest would have been", cheapest),
+  compareScreen("compare-close", "Too close to call", ownClose),
+  compareScreen("compare-yours", "Your choice was the cheapest", yours),
+  compareScreen("compare-incomplete", "2 areas have no day-ticket price", unpricedComparison),
+  compareScreen("compare-no-offers", "No pass prices are listed", nothingToCompare("no_offers")),
+  compareScreen("compare-no-days", "No ski day in a ski area", nothingToCompare("no_days")),
+  { name: "compare-error", path: "/app/passes/compare", ready: "Something went wrong.", mock: { url: COMPARISON, status: 400, json: {} } },
+  { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: PASSES, json: allPasses }, without: comparable },
+);
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
@@ -5112,3 +5182,68 @@ for (const width of [320, 360]) {
     }
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, what would have been cheapest`, () => {
+    test.use({ theme });
+
+    test("compare-counted-and-form", async ({ page, checkScreen }) => {
+      await page.route(COMPARISON, (route) => route.fulfill({ json: ownClose }));
+      await page.goto("/app/passes/compare");
+      await page.getByText("What was counted").click();
+      await expect(page.locator("[data-counted]")).toBeVisible();
+      await checkScreen("compare-counted");
+      await page.route(COMPARISON, (route) => route.fulfill({ json: unpricedComparison }));
+      await page.reload();
+      await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      await expect(page.getByRole("textbox", { name: "Amount" })).toBeFocused();
+      await checkScreen("compare-form");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`the comparison: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    for (const json of [cheapest, ownClose, yours, unpricedComparison, nothingToCompare("no_offers")]) {
+      await page.unroute(COMPARISON);
+      await page.route(COMPARISON, (route) => route.fulfill({ json }));
+      await page.goto("/app/passes/compare");
+      await expect(page.locator("[data-top], [data-note]")).toBeVisible();
+      if (json.verdict !== "no_offers") await page.getByText("What was counted").click();
+      if (json.verdict === "incomplete") await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const cut = await page.locator("main *").evaluateAll((all) =>
+          all.filter((at) => !at.closest(".sr-only, select") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1).map((at) => at.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect(await splitWords(page)).toEqual([]);
+      }
+    }
+  });
+}
+
+test("the comparison by keyboard: the way in, the season and what was counted", async ({ page }) => {
+  await page.route(COMPARISON, (route) => route.fulfill({ json: cheapest }));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: comparable }));
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "What would have been cheapest?" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "What would have been cheapest?" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const season = page.getByRole("combobox", { name: "Season" });
+  await expect(season).toBeFocused();
+  await season.selectOption("2024-2025");
+  await expect(page).toHaveURL(/\?season=2024-2025$/);
+  await expect(season).toBeFocused();
+  // The figures of the chosen season are there before the next step
+  await expect(page.getByText("What was counted")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByText("What was counted")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-counted]")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+});

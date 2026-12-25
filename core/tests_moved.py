@@ -107,6 +107,7 @@ BACK = [
     ("/app/passes", "cost", []),
     ("/app/passes/new", "cost", []),
     ("/app/passes/without", "cost", []),
+    ("/app/passes/compare?season=2025-2026", "cost", []),
     ("/app/passes/4", "season_pass_detail", [4]),
     ("/app/passes/4/edit", "season_pass_detail", [4]),
     ("/app/import?shared=0", "activity_upload", []),
