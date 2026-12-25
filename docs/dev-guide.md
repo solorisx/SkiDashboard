@@ -651,6 +651,7 @@ python3 manage.py shell
 - **Scheduled Tasks (Beat):** `CELERY_BEAT_SCHEDULE` in `core/settings.py`:
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
+  - `check_database` daily at 06:20 UTC (see [Database check](#database-check))
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
 - **Strava history import** (`activities/history_import.py`, only with `HISTORY_IMPORT_DAILY_ALLOWANCE`): one chain of `history_import_step_task` on the normal queue, users in turn; each step lists one page or imports one activity, `STRAVA_FANOUT_STAGGER_SECONDS` apart (soft limit 600 s, hard 660 s). It sends no summary email and writes nothing to Strava
@@ -670,6 +671,17 @@ celery -A activities worker -l info    # Worker
 celery -A activities beat -l info      # Scheduler
 celery -A activities flower --port=5555  # Monitoring UI
 ```
+
+#### Job monitor (Flower)
+
+Flower starts only with a login: the variable `FLOWER_BASIC_AUTH=name:password`. For docker compose, put it in `.env`. Outside Docker, export it in the shell (`set -a; . ./.env; set +a`): Flower reads it before the app loads `.env`. The name is not empty, the password has 16 characters or more, all ASCII, without a comma (commas separate several logins, each with the same rule). `openssl rand -hex 24` makes a suitable password. Without one, Flower exits with a message.
+
+- `flowerconfig.py` in the repository root does the check. It also puts `/metrics` behind the login (`/healthcheck` stays open), and leaves out the worker's settings and its waiting and scheduled tasks. The mail task sends a placeholder instead of its arguments (`HiddenArgumentsTask` in `core/tasks.py`); use it for any task whose arguments must not be shown
+- Flower reads the file from its working directory. **`--conf`, the variable `FLOWER_CONF` or another working directory skips all of it**, so use none of them
+- Docker compose publishes port 5555 on `127.0.0.1` only
+- Write the login variable without quotes or trailing spaces
+- After a change to `.env` or to the port, `docker compose up -d flower`; `restart` keeps the old values
+- Recommended: `FLOWER_READ_ONLY=true`. Flower then only shows; it can't start or stop tasks
 
 ### Database
 
@@ -736,6 +748,23 @@ With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of 
 - Errors in the new client are mailed too: the browser posts the built-in error name, the route pattern and the position in a built file to `POST /api/v1/client-errors` (`web/src/app/errorReport.ts`, `api/client_errors.py`), never a message or a stack. Production builds only; at most 2 per page load, 2 per user and day (staff exempt) and 5 of the 20 mails a day. To find the line, build the mail's commit with source maps (`npx vite build --config vite.config.ts --sourcemap` in `web/`). API failures, network failures and failed `import()`s are not reported
 - Not covered: gunicorn timeouts, start-up and migration failures, a dead worker or broker, `django.security.*` and unreadable request bodies
 - Test it on web: `python manage.py shell -c "import logging; logging.getLogger('core').error('test')"`; a mail arrives. The same command sends no second mail within 24 h: to test again, use another logger, such as `'cost'` or `'osm'`
+
+### Database check
+
+`core.tasks.check_database` (`core/database_check.py`) runs daily and ends with one INFO line in the worker's log, `Database check: ok` or `Database check: N findings`. No line: it did not run. It needs no special database rights.
+
+A finding is an `ERROR`, so it is mailed with its class name, on the first day, two days later and then every 7 days; the runs in between log a `WARNING`. The log line has the two versions.
+
+- `DatabaseSortingVersionChanged`: the system library that sorts text is not the one the text indexes were built with (another database image), so a search by index can miss a row and a unique index can let a duplicate in. Repair, after a backup, not while a map import or a recalculation runs, with beat and worker stopped:
+  ```sql
+  REINDEX DATABASE <name>;
+  ALTER DATABASE <name> REFRESH COLLATION VERSION;
+  ```
+  Writes wait meanwhile. If `REINDEX` stops with "could not create unique index", there is a duplicate: clean it up first and don't run the second line. The second line alone only silences the warning
+- `PostgisVersionChanged`: compare the versions, `SELECT installed_version, default_version FROM pg_available_extensions WHERE name = 'postgis';`
+  - `default_version` newer: after a backup, `SELECT postgis_extensions_upgrade();` (not tried here), or live with the reminder
+  - `default_version` older: don't upgrade. The database image is too old: change the image
+- `DatabaseCheckFailed`: a query of the check failed; the log line says which. Look in the database's log
 
 ## Performance Optimization
 
