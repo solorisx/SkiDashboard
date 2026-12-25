@@ -258,6 +258,22 @@ class CorrectedDayTests(DayMixin, HistoryTestCase):
         self.reprocess(activity)
         self.assertEqual(self.rides(lap), ["Far"])
 
+    def test_a_run_whose_stored_points_are_all_at_one_place_counts_as_without_a_line(self):
+        self.piste("Blue", (0, 1000), (0, 0))
+        far = self.piste("Far", (300, 1000), (300, 0))
+        self.import_done()
+        activity = self.day()
+        still, other = self.run_(activity), self.run_(activity)
+        place = lonlat(0, 1000)
+        Lap.objects.filter(pk=still.pk).update(
+            geom=LineString([place, place], srid=4326), end_position=Point(*place, srid=4326)
+        )
+        self.ridden(still, far)
+
+        self.assertTrue(self.reprocess(activity))
+
+        self.assertEqual((self.rides(still), self.rides(other)), (["Far"], ["Blue"]))
+
     def test_a_second_run_changes_nothing(self):
         self.piste("Blue", (0, 1000), (0, 0))
         self.import_done()
