@@ -2087,7 +2087,7 @@ class ActivityParser:
                     logger.debug("The recording starts with a run")
                     # No gap before the run: the parts beside one that is no climb are matched above
                     lift_rides = self._lift_before_first_run(activity_instance, activity_streams, lap)
-                    self._create_lift_rides(lap, lift_rides, activity_instance.start_time)
+                    self._create_lift_rides(lap, lift_rides or [], activity_instance.start_time)
                     continue
                 lat, lon = activity_streams["latlng"].data[0]
                 lift_start_pos = Point(lon, lat, srid=4326)
@@ -2101,7 +2101,8 @@ class ActivityParser:
             )
             if not lift_rides and not prev_lap and len(parts) == 1:
                 lift_rides = self._lift_before_first_run(activity_instance, activity_streams, lap)
-                if not lift_rides:
+                # None: a guess that was refused, which the track's start mustn't bring back
+                if lift_rides == []:
                     # The track may start away from the lift, at a car park for example: the lift nearest to its top
                     track = activity_streams["latlng"].data[: lap.start_index_stream + 1]
                     lift_rides = [
@@ -2110,7 +2111,7 @@ class ActivityParser:
                         if self._passed_far_end(lift, lift_end_pos, track)
                     ]
 
-            self._create_lift_rides(lap, lift_rides, lift_start_time)
+            self._create_lift_rides(lap, lift_rides or [], lift_start_time)
 
         last_lap = activity_instance.laps.order_by("lap_index").last()
         if last_lap:
@@ -2141,12 +2142,12 @@ class ActivityParser:
 
     def _lift_before_first_run(
         self, activity_instance: Activity, activity_streams: Dict[str, Any], lap: Lap
-    ) -> List[Tuple[Aerialway, bool]]:
+    ) -> Optional[List[Tuple[Aerialway, bool]]]:
         """
         The lift that brought the skier to the first run, where matching the ends of the way to it finds none.
 
         It ends at the start of the run. If part of the ride is recorded, it is the one along the samples. Otherwise it
-        is guessed.
+        is guessed. None if there is a guess but a funicular ends there.
         """
         lat, lon = activity_streams["latlng"].data[0]
         first_sample = Point(lon, lat, srid=4326)
@@ -2154,15 +2155,18 @@ class ActivityParser:
         if _metres_between(first_sample, lap.start_position) > self.config.DEFAULT_MAX_DISTANCE:
             return self._lift_along(lifts, _span_samples(activity_streams, 0, lap.start_index_stream))
         lift = self._guess_first_lift(lifts, self._has_earlier_recording(activity_instance))
-        if not lift or self._funicular_ends_near(lap.start_position):
+        if not lift:
             return []
+        if self._funicular_ends_near(lap.start_position):
+            return None
         return [(lift, True)]
 
     def _funicular_ends_near(self, point: Point) -> bool:
         """
         Whether a funicular ends within ``FUNICULAR_END_METERS`` of a point, in one query.
 
-        Its line may be drawn in pieces: a node that two of them share, a joint or a passing loop, is no end.
+        Its line may be drawn in pieces: a node that two of them share, a joint or a passing loop, is no end. A way whose
+        nodes all belong to another one is left over from merging pieces, and is ignored.
         """
         nearby = Node.objects.filter(geom__dwithin=(point, _dwithin_deg(point, FUNICULAR_END_METERS)))
         ways = WayNode.objects.filter(node__in=nearby, way__tags__railway="funicular").values("way_id")
@@ -2171,6 +2175,12 @@ class ActivityParser:
         for way_id, node_id, position in way_nodes.values_list("way_id", "node_id", "node__geom"):
             lines[way_id].append((node_id, position))
             ways_at[node_id].add(way_id)
+        node_sets = {way_id: {node_id for node_id, _ in line} for way_id, line in lines.items()}
+        for way_id, nodes in node_sets.items():
+            if any(nodes < other for other in node_sets.values()):
+                del lines[way_id]
+                for node_id in nodes:
+                    ways_at[node_id].discard(way_id)
         return any(
             len(ways_at[node_id]) == 1 and _metres_between(position, point) <= FUNICULAR_END_METERS
             for line in lines.values()
