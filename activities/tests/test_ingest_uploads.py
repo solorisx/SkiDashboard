@@ -9,7 +9,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -652,3 +652,89 @@ class FindOverlappingActivityTests(TestCase):
         activity.strava_id = 1
         activity.save()
         self.assertIsNone(self.find(provider="strava"))
+
+
+def database_error(sqlstate):
+    """A real database error of that SQLSTATE, as a lock that was not had raises it."""
+    with connection.cursor() as cursor:
+        cursor.execute(f"DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '{sqlstate}'; END $$")
+
+
+class LockErrorTests(UploadTestCase):
+    """A deadlock or lock timeout says nothing about the file: it waits for another try."""
+
+    def assert_waits(self, upload):
+        before = UploadedFile.objects.values().get(pk=upload.pk)
+        with self.assertLogs("activities.ingest.uploads", "WARNING") as logs:
+            import_upload(upload.pk)
+
+        self.assertEqual(
+            logs.output,
+            [f"WARNING:activities.ingest.uploads:Import of upload {upload.pk} met another write: it stays pending"],
+        )
+        row = UploadedFile.objects.values().get(pk=upload.pk)
+        self.assertEqual(row, before)
+        self.assertEqual(row["status"], UploadedFile.Status.PENDING)
+        self.assertTrue(row["data"])
+
+    def test_deadlock_and_lock_timeout_keep_the_file_for_the_next_try(self):
+        for number, sqlstate in enumerate(("40P01", "55P03")):
+            with self.subTest(sqlstate=sqlstate):
+                upload = self.store(make_gpx(start=START + timedelta(days=number))).upload
+
+                def fail(user, track, **quiet):
+                    fake_process_track(user, track)
+                    database_error(sqlstate)
+
+                activities = Activity.objects.count()
+                with patch.object(uploads, "process_track", side_effect=fail):
+                    self.assert_waits(upload)
+                self.assertEqual(Activity.objects.count(), activities)
+
+                with patch.object(uploads, "process_track", side_effect=fake_process_track):
+                    import_upload(upload.pk)
+                self.assertEqual(UploadedFile.objects.get(pk=upload.pk).status, UploadedFile.Status.DONE)
+                self.assertEqual(Activity.objects.count(), activities + 1)
+
+    def test_another_database_error_still_fails_the_file(self):
+        upload = self.store().upload
+        self.patch_process_track(side_effect=lambda user, track, **quiet: database_error("22012"))
+
+        with self.assertLogs("activities.ingest.uploads", "ERROR"):
+            import_upload(upload.pk)
+
+        self.assertEqual(UploadedFile.objects.get(pk=upload.pk).status, UploadedFile.Status.FAILED)
+
+
+class CommitDeadlockTests(TransactionTestCase):
+    """Foreign keys are checked at the commit, so a deadlock can come that late."""
+
+    def test_the_file_stays_pending(self):
+        user = User.objects.create_user("a", "a@example.com")
+        with patch.object(import_uploaded_file_task, "delay"):
+            upload = store_upload(user, "day.gpx", make_gpx()).upload
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE FUNCTION test_deadlock() RETURNS trigger AS "
+                "$$ BEGIN RAISE EXCEPTION USING ERRCODE = '40P01'; END $$ LANGUAGE plpgsql"
+            )
+            cursor.execute(
+                "CREATE CONSTRAINT TRIGGER test_deadlock AFTER UPDATE ON activities_uploadedfile "
+                "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_deadlock()"
+            )
+        self.addCleanup(self.drop_trigger)
+
+        with (
+            patch.object(uploads, "process_track", side_effect=fake_process_track),
+            self.assertLogs("activities.ingest.uploads", "WARNING"),
+        ):
+            import_upload(upload.pk)
+
+        row = UploadedFile.objects.get(pk=upload.pk)
+        self.assertEqual(row.status, UploadedFile.Status.PENDING)
+        self.assertTrue(bytes(row.data))
+        self.assertFalse(Activity.objects.exists())
+
+    def drop_trigger(self):
+        with connection.cursor() as cursor:
+            cursor.execute("DROP FUNCTION IF EXISTS test_deadlock() CASCADE")
