@@ -16,6 +16,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gdal-bin libgdal-dev libgeos-dev proj-bin libproj-dev postgresql-client\
     build-essential gcc \
+    # fonts of the shared pictures (activities/utils/image_basics.py)
+    fonts-dejavu-core fonts-wqy-microhei \
     # optional but useful:
     curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
