@@ -347,7 +347,8 @@ def networks(request):
     current = Q(members__valid_to__isnull=True) | Q(members__valid_to__gte=user_today(request.user))
     return list(
         request.scope.shared(SkiAreaNetwork)
-        .annotate(areas=Count("members", filter=current))
+        # An area with several periods is one area
+        .annotate(areas=Count("members__member", distinct=True, filter=current))
         .order_by("name", "pk")
         .values("id", "name", "areas")
     )

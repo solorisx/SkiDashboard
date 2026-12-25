@@ -230,7 +230,7 @@ SkiDashboard/
 - **SkiArea** — Ski resort: `osm_id`, `geom` MultiPolygon, `ways` M2M, `country` (CountryField), price fields
 - **SkiAreaBoundary** — Alternative boundary representation (abstract base `AbstractSkiArea`)
 - **SkiAreaNetwork** — Ski pass network (e.g. Epic Pass): name, `season_pass_price`
-- **SkiAreaNetworkMember** — SkiArea membership in a network with `valid_from`, `valid_to`, `max_days`, `valid_during`
+- **SkiAreaNetworkMember** — one period of a SkiArea in a network: `valid_from`, `valid_to` (both included, empty is open), `max_days`, `valid_during`. An area can have several periods that don't overlap (database constraint, forms, admin); the period that holds a day covers it and its limit applies, and days are counted over the whole pass. In the admin, on the page of the network, enter only changes: the last day of an area that leaves, a new row for one that comes back or joins, both for another limit
 - **LiftFilterConfig** — Not a DB model; a config class that manages global + per-user aerialway type exclusions
 
 ### Cost App

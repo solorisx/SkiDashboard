@@ -87,12 +87,24 @@ class SeasonPass(models.Model):
             return ski_area_id == self.skiarea_id
         if self.skiarea_network_id is None:
             return False
-        # Membership dates apply to the day itself; an empty date means open-ended
-        return any(
-            member.member_id == ski_area_id
-            and (member.valid_from is None or member.valid_from <= day)
-            and (member.valid_to is None or day <= member.valid_to)
-            for member in self.skiarea_network.members.all()
+        return self.member_on(ski_area_id, day) is not None
+
+    def member_on(self, ski_area_id, day):
+        """The ski area's period in the pass's network that holds ``day``, or None.
+
+        The dates apply to the day itself; an empty date means open-ended.
+        """
+        if self.skiarea_network_id is None:
+            return None
+        return next(
+            (
+                member
+                for member in self.skiarea_network.members.all()
+                if member.member_id == ski_area_id
+                and (member.valid_from is None or member.valid_from <= day)
+                and (member.valid_to is None or day <= member.valid_to)
+            ),
+            None,
         )
 
     def _covered(self, date_from=None, date_until=None):
