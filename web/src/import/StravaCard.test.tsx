@@ -360,10 +360,23 @@ test("says that Strava didn't allow reading, with its button to connect again", 
   expect(connect()).not.toBeNull();
 });
 
-test("says nothing about writing, which the import doesn't need", async () => {
+const UNWRITTEN = "Slopelog can't write to Strava at the moment. Switch it on in the settings.";
+
+test("says once that writing is off, with the way to the settings", async () => {
   await show({ missing: ["write"] });
-  expect(text()).not.toContain("Strava didn't allow");
+  expect(text().split(UNWRITTEN)).toHaveLength(2);
+  expect(screen.getByRole("link", { name: "in the settings" }).getAttribute("href")).toBe("/settings/strava");
+  // The import needs no writing: no button of Strava's
   expect(connect()).toBeNull();
+});
+
+test.each([
+  ["reading is missing too", { missing: ["read", "write"] }],
+  ["nothing is missing", { missing: [] }],
+  ["there is no link", { connected: false, missing: ["write"] }],
+] as const)("says nothing of writing when %s", async (_, change) => {
+  await show(change as unknown as Partial<Strava>);
+  expect(text()).not.toContain("can't write");
 });
 
 const OTHER = "This Strava account is connected to another Slopelog account. Sign in with that one, or write to us.";

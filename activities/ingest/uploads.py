@@ -29,6 +29,7 @@ from activities.sources import (
     lock_user_imports,
     try_lock_user_imports,
 )
+from core.cache_lock import add_if_free
 
 from .files import MAX_FILE_BYTES, MSG_TOO_LARGE, FileParseError, gunzip_capped, parse_activity_file
 from .track import Track
@@ -344,7 +345,7 @@ def requeue_lost() -> None:
 
     Bulk files need nothing: their chain is restarted by ``bulk.kick``.
     """
-    if not cache.add(REQUEUE_LOCK_KEY, True, REQUEUE_LOCK_SECONDS):
+    if not add_if_free(REQUEUE_LOCK_KEY, True, REQUEUE_LOCK_SECONDS):
         return
     try:
         _requeue_lost()

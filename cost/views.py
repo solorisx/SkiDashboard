@@ -82,9 +82,6 @@ class SeasonPassAPI(LoginRequiredMixin, View):
             return JsonResponse({"error": "Season pass tracking requires a Premium membership."}, status=403)
         return None
 
-    def get(self, request, season_pass_id=None):
-        raise NotImplementedError("GET method not implemented in SeasonPassAPI.")
-
     def _read_payload(self, request):
         """The JSON object in the request body as form data, or None if there is no such object."""
         try:
@@ -107,13 +104,18 @@ class SeasonPassAPI(LoginRequiredMixin, View):
         form.save()
         return HttpResponse(status=status)
 
-    def post(self, request):
+    def post(self, request, season_pass_id=None):
+        # A new pass has no id yet; both addresses lead here
+        if season_pass_id is not None:
+            return self.http_method_not_allowed(request)
         err = self._check_premium(request)
         if err:
             return err
         return self._save(request, SeasonPass(user=request.user), status=201)
 
-    def patch(self, request, season_pass_id):
+    def patch(self, request, season_pass_id=None):
+        if season_pass_id is None:
+            return self.http_method_not_allowed(request)
         err = self._check_premium(request)
         if err:
             return err
@@ -122,7 +124,9 @@ class SeasonPassAPI(LoginRequiredMixin, View):
             return JsonResponse({"error": "Season pass not found or does not belong to user."}, status=404)
         return self._save(request, season_pass, status=204)
 
-    def delete(self, request, season_pass_id):
+    def delete(self, request, season_pass_id=None):
+        if season_pass_id is None:
+            return self.http_method_not_allowed(request)
         err = self._check_premium(request)
         if err:
             return err
