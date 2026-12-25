@@ -115,21 +115,6 @@ function Headline({
           )}
         </div>
         {pending ? barRoom : <Bar of={totals} />}
-        {/* By length, where the count goes by whole pistes. A stored answer can be older than the figure */}
-        {totals.pistes.share != null && (
-          <>
-            <p className="pt-3 text-sm font-semibold tabular-nums">
-              {room(t("areas.length", { share: totals.pistes.share }))}
-            </p>
-            {pending ? (
-              barRoom
-            ) : (
-              <span aria-hidden="true" data-length className={track}>
-                {filled(totals.pistes.share)}
-              </span>
-            )}
-          </>
-        )}
       </div>
       {pending && failed && (
         <div role="alert" className="flex flex-col items-start justify-center gap-1">
@@ -137,6 +122,46 @@ function Headline({
           {retryLink}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The foot of the totals: the share of the piste length, by length where the count goes by whole pistes (a stored answer
+ * can be older than the figure), and the way to "Most ridden". On a phone both share one line without a second bar, so
+ * that the list stays in view; `unseen` while the failure to load the figures is said instead.
+ */
+function Foot({ totals, pending, unseen, thisSeason }: { totals: TotalsData; pending: boolean; unseen: boolean; thisSeason: boolean }) {
+  const percent = totals.pistes.share;
+  const label = t("most.entry");
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-3 max-sm:pt-1 sm:block">
+      {percent != null && (
+        <div className={unseen ? "invisible" : undefined}>
+          <p className="text-sm font-semibold tabular-nums sm:pt-3">
+            {pending ? <Placeholder>{t("areas.length", { share: percent })}</Placeholder> : t("areas.length", { share: percent })}
+          </p>
+          <div className="max-sm:hidden">
+            {pending ? (
+              barRoom
+            ) : (
+              <span aria-hidden="true" data-length className={track}>
+                {filled(percent)}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {/* On a phone as large a target as any, in the room of one line */}
+      <Link
+        to={`/areas/most-ridden${thisSeason ? "?season=this" : ""}`}
+        aria-label={label}
+        className="flex items-center justify-between gap-1 font-semibold focus-visible:outline-2 focus-visible:outline-link max-sm:-my-3 max-sm:ml-auto max-sm:py-3 max-sm:text-sm sm:-mx-4 sm:-mb-3 sm:mt-3 sm:min-h-12 sm:gap-3 sm:rounded-b-xl sm:border-t sm:border-border sm:px-4 sm:py-2 sm:focus-visible:-outline-offset-2"
+      >
+        <span className="sm:hidden">{t("most.entryShort")}</span>
+        <span className="max-sm:hidden">{label}</span>
+        <Chevron />
+      </Link>
     </div>
   );
 }
@@ -239,16 +264,9 @@ export function Totals({
   return (
     <>
       {total(totals) > 0 && (
-        <section data-totals aria-busy={busy || undefined} className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-3">
+        <section data-totals aria-busy={busy || undefined} className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-3 max-sm:mt-3 max-sm:py-2">
           <Headline totals={totals} pending={pending} thisSeason={thisSeason} failed={failed} retry={retry} />
-          {/* The foot of the card, of the same period */}
-          <Link
-            to={`/areas/most-ridden${thisSeason ? "?season=this" : ""}`}
-            className="-mx-4 -mb-3 mt-3 flex min-h-12 items-center justify-between gap-3 rounded-b-xl border-t border-border px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
-          >
-            {t("most.entry")}
-            <Chevron />
-          </Link>
+          <Foot totals={totals} pending={pending} unseen={pending && failed} thisSeason={thisSeason} />
         </section>
       )}
       {passes.length > 0 && (
