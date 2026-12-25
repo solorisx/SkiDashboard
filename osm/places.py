@@ -6,6 +6,7 @@ stay in the database: nothing here loads one into the process.
 
 import logging
 
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
@@ -22,6 +23,9 @@ NEAR_DEGREES = 0.1  # a box that surely holds NEAR_M, for the index
 MIN_LIFTS = 3  # fewer, and the area does not count for badges
 COLLECTION_SHARE = 0.9  # of a smaller area inside a larger one
 COLLECTION_AREAS = 2  # this many inside make the larger one a collection
+# Areas with a new country whose costs are not queued yet. The cache is a table, so this commits with the countries.
+# The database cache culls by key order: "zz-" sorts after the many per-user keys, so those go first
+PENDING_COSTS_KEY = "zz-places:costs"
 
 # The outlines in small pieces: a join with whole countries takes a minute, this one a second
 _PIECES_SQL = """
@@ -226,12 +230,27 @@ def recompute_costs(area_ids):
             recompute_activity_costs(user_id)
 
 
+def _lock(cursor):
+    """Until the transaction ends: one at a time."""
+    cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", [LOCK_NAMESPACE])
+
+
+def _queue_pending_costs():
+    """Under the lock, so that no run adds areas between reading and forgetting them."""
+    with transaction.atomic(), connection.cursor() as cursor:
+        _lock(cursor)
+        area_ids = cache.get(PENDING_COSTS_KEY)
+        if area_ids:
+            recompute_costs(area_ids)
+            cache.delete(PENDING_COSTS_KEY)
+
+
 def update_places():
     """Bring country, region, lift count and ``counted_since`` of all areas up to date; return how many changed."""
     if not Region.objects.exists():
         load_regions()  # the load of the migration failed
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", [LOCK_NAMESPACE])
+        _lock(cursor)
         cursor.execute("SET LOCAL jit = off")
         areas = list(
             SkiArea.objects.values_list("pk", "region_id", "country", "place_fixed", "lift_count", "counted_since")
@@ -256,7 +275,12 @@ def update_places():
                     new_country.append(area_id)
         if changed:
             cursor.execute(_sql(_WRITE_SQL), [timezone.now(), *map(list, zip(*changed))])
+        # Also those of an earlier run whose worker died before it could queue them
+        pending = set(cache.get(PENDING_COSTS_KEY, []))
         if new_country:
-            transaction.on_commit(lambda: recompute_costs(new_country))
+            pending.update(new_country)
+            cache.set(PENDING_COSTS_KEY, sorted(pending), None)
+        if pending:
+            transaction.on_commit(_queue_pending_costs)
     logger.info(f"Places of the ski areas: {len(changed)} of {len(areas)} changed, {len(counted)} count for badges")
     return len(changed)

@@ -718,6 +718,16 @@ class CostFollowUpTests(PlacesTestCase):
         self.run_places()
         self.delay.assert_not_called()
 
+    def test_a_run_queues_what_a_killed_worker_left(self):
+        user = make_skier("skier", self.area(100, 0, 200, 100))
+        with self.captureOnCommitCallbacks():  # committed, and killed before anything was queued
+            places.update_places()
+        self.assertEqual(self.run_places(), 0)
+        self.delay.assert_called_once_with(user.pk)
+        self.delay.reset_mock()
+        self.run_places()
+        self.delay.assert_not_called()
+
     def test_only_after_the_commit(self):
         make_skier("skier", self.area(100, 0, 200, 100))
         with self.captureOnCommitCallbacks() as callbacks:
