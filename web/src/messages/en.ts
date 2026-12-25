@@ -67,6 +67,7 @@ export const en = {
   "list.and": "{first} and {second}",
   "most.title": "Most ridden",
   "most.intro": "Your lifts and pistes, over all ski areas.",
+  "badges.title": "Badges",
   "most.entry": "Most ridden lifts and pistes",
   "most.entryShort": "Most ridden",
   "most.lifts": "Lifts",

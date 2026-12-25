@@ -65,7 +65,7 @@ async function forget(url: string, cache: Cache) {
 }
 
 /** The lists and sums a day counts in. */
-const COUNTED = /\/(days|recap|seasons?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/ridden)?)$/;
+const COUNTED = /\/(badges|days|recap|seasons?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/ridden)?)$/;
 
 /** When a day was last changed, in any tab. An answer about days that was asked for before may not know of it. */
 const CHANGED = "slopelog-changed";

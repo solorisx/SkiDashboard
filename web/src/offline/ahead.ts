@@ -79,6 +79,8 @@ async function round(user: string, signal: AbortSignal) {
   await both("/api/v1/areas");
   await both("/api/v1/areas/totals");
   await both("/api/v1/areas/most-ridden");
+  // All time only
+  if (!limited) await get("/api/v1/badges");
   const days = list ? (JSON.parse(list) as { items: DayRow[] }).items.filter((day) => day.processed) : [];
   for (const { id } of days.slice(0, DAYS)) {
     if (await get(`/api/v1/days/${id}`)) await get(`/api/v1/days/${id}/map`);
