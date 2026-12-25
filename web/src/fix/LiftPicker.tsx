@@ -48,10 +48,11 @@ const matches = (lift: NearbyLift, words: string) =>
 /** The name, and what tells equal names apart. */
 export function LiftText({ lift }: { lift: { name: string | null; type: string | null; metres?: number; counts?: boolean } }) {
   const facts = [liftType(lift).text, lift.metres === undefined ? "" : distance(lift.metres)].filter(Boolean);
+  // The text goes under the sign where large text leaves it no room beside it
   return (
-    <span className="flex min-w-0 items-center gap-2.5 text-left">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-left">
       <LiftSign lift={lift} />
-      <span className="min-w-0">
+      <span className="min-w-0 flex-[1_1_7rem]">
         <span className="block font-semibold">{liftLabel(lift)}</span>
         <span className="block text-sm text-text-muted first-letter:uppercase">{facts.join(" · ")}</span>
         {lift.counts === false && <span className="block text-sm text-text-muted">{t("fix.notCounted")}</span>}

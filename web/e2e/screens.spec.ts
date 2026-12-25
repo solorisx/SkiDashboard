@@ -1809,6 +1809,14 @@ const openFix = async (page: Page, date: string) => {
   await expect(page.locator("[data-run]").first()).toBeVisible();
 };
 
+// A long list runs on under the tab bar, where axe calls a half hidden row too small: checked with all of it in view
+const allInView = async (page: Page, check: () => Promise<void>) => {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 6000 });
+  await check();
+  await page.setViewportSize(size);
+};
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, fix a day`, () => {
     test.use({ theme });
@@ -1818,13 +1826,13 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Add a lift/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add");
+      await allInView(page, () => checkScreen("fix-add"));
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.waitForTimeout(500);
       await page.getByRole("button", { name: /^Add a piste/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add-piste");
+      await allInView(page, () => checkScreen("fix-add-piste"));
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fix-add-piste-200-${test.info().project.name}-${theme}.png`, fullPage: true });
@@ -1854,7 +1862,7 @@ for (const theme of ["light", "dark"] as const) {
       answer!(null);
       const rows = page.locator("[data-choices] button");
       await expect(rows).toHaveCount(50);
-      await checkScreen("fix-add-long");
+      await allInView(page, () => checkScreen("fix-add-long"));
       await picture("lifts-top");
       const search = page.getByRole("searchbox", { name: "Search 120 lifts" });
       // In view, and nothing over it, however far down the list is
@@ -1869,7 +1877,6 @@ for (const theme of ["light", "dark"] as const) {
       const more = page.getByRole("button", { name: "Show 50 more" });
       await more.click();
       await expect(rows).toHaveCount(100);
-      await more.scrollIntoViewIfNeeded();
       await page.getByRole("button", { name: "Show 20 more" }).focus();
       await page.keyboard.press("Enter");
       await expect(rows).toHaveCount(120);
