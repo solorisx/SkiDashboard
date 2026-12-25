@@ -538,6 +538,38 @@ class StravaCacheTests(CompareParseTestCase):
             self.assertEqual(row[f"new_{figure}"], value, figure)
         self.assertEqual(json.loads(row["new_lifts"]), expected["lifts"])
 
+    def test_stale_positions_are_replaced_as_in_the_strava_sync(self):
+        payload = strava_payload()
+        streams = {name: stream["data"] for name, stream in payload["streams"].items()}
+        # A gap after the first sample, then two more at the old place, 500 m from where the recording goes on
+        lat, lon = streams["latlng"][3]
+        streams["latlng"][:3] = [[lat - 0.0045, lon]] * 3
+        streams["time"][1:] = [seconds + 900 for seconds in streams["time"][1:]]
+        streams["altitude"][0] -= 100
+        streams["distance"][3:] = [metres + 500 for metres in streams["distance"][3:]]
+        strava_cache.write_payload(strava_cache.cache_path(self.cache, STRAVA_ID), payload)
+        detail, loaded, _ = strava_cache.load_payload(strava_cache.cache_path(self.cache, STRAVA_ID))
+        parser = "activities.activity_parser"
+
+        with patch.object(
+            ActivityParser,
+            "_process_strava_activity",
+            autospec=True,
+            side_effect=ActivityParser._process_strava_activity,
+        ) as parsed:
+            self.row()
+            with (
+                patch(f"{parser}.load_activity", return_value=detail),
+                patch(f"{parser}.load_activity_streams", return_value=loaded),
+                patch.object(ActivityParser, "update_strava_description"),
+            ):
+                ActivityParser().sync_strava_activity(self.user, STRAVA_ID, update=True)
+
+        compared, imported = (call.args[2] for call in parsed.call_args_list)
+        for name in ("latlng", "distance"):
+            self.assertEqual(compared[name].data, imported[name].data, name)
+            self.assertNotEqual(compared[name].data, streams[name], name)
+
     def test_cache_wins_over_an_attached_file(self):
         self.activity.delete()
         self.activity = self.import_day()
