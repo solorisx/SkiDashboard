@@ -174,6 +174,19 @@ class UnusableJsonTests(RequestTestCase):
                     self.assert_answer(400, "POST", path, body, **XHR)
 
 
+class SearchTests(RequestTestCase):
+    def test_area_search(self):
+        for path in (
+            "/osm/skiarea-autocomplete/",
+            "/cost/skiarea-autocomplete/",
+            "/cost/home/skiarea-autocomplete/",
+        ):
+            with self.subTest(path), self.assertNoLogs("django.request", "ERROR"):
+                response = self.client.get(path, {"q": "a\x00b"})
+                self.assertEqual((response.status_code, response.json()["results"]), (200, []))
+                self.publish.assert_not_called()
+
+
 class MethodAndAddressTests(RequestTestCase):
     def test_season_pass_methods(self):
         season_pass = f"/api/season-pass/{self.activity.pk}/"
