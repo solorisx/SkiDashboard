@@ -134,12 +134,25 @@ function Headline({
  */
 function Foot({ totals, pending, unseen, period }: { totals: TotalsData; pending: boolean; unseen: boolean; period: Period }) {
   const percent = totals.pistes.share;
+  const words = (
+    <>
+      <span className="max-sm:sr-only">{t("areas.length", { share: percent ?? 0 })}</span>
+      <span aria-hidden="true" className="sm:hidden">
+        {t("areas.lengthShort", { share: percent ?? 0 })}
+      </span>
+    </>
+  );
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-3 max-sm:pt-1 sm:block">
       {percent != null && (
         <div className={unseen ? "invisible" : undefined}>
+          {/* On a phone in fewer words, so that the line also holds both ways on; a screen reader hears all of them */}
           <p className="text-sm font-semibold tabular-nums sm:pt-3">
-            {pending ? <Placeholder>{t("areas.length", { share: percent })}</Placeholder> : t("areas.length", { share: percent })}
+            {pending ? (
+              <Placeholder>{words}</Placeholder>
+            ) : (
+              words
+            )}
           </p>
           <div className="max-sm:hidden">
             {pending ? (
@@ -153,7 +166,7 @@ function Foot({ totals, pending, unseen, period }: { totals: TotalsData; pending
         </div>
       )}
       {/* On a phone as large targets as any, in the room of one line */}
-      <div className="flex gap-x-4 max-sm:ml-auto sm:-mx-4 sm:-mb-3 sm:mt-3 sm:gap-0 sm:divide-x sm:divide-border sm:border-t sm:border-border">
+      <div className="flex gap-x-3 max-sm:ml-auto sm:-mx-4 sm:-mb-3 sm:mt-3 sm:gap-0 sm:divide-x sm:divide-border sm:border-t sm:border-border">
         <Entry to={`/areas/most-ridden${searchOf(period)}`} label={t("most.entry")} short={t("most.entryShort")} />
         <Entry to="/areas/badges" label={t("badges.title")} short={t("badges.title")} />
       </div>

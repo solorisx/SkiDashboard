@@ -13,6 +13,8 @@ export const { t, tn } = translator({
   "badges.unlisted": "No longer listed",
   "badges.of": "{done} of {needed}",
   "badges.when": "{level} · {date}",
+  // After name and place, for a screen reader
+  "badges.heard": ", {level}, {left}",
   "badges.name.visit": "First visit",
   "badges.name.lifts.25": "A quarter of the lifts",
   "badges.name.lifts.50": "Half of the lifts",

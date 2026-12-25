@@ -33,6 +33,13 @@ const rows = (region: HTMLElement) => within(region).queryAllByRole("listitem");
 
 afterEach(cleanup);
 
+/** What a screen reader reads of it. */
+const heard = (row: HTMLElement) => {
+  const copy = row.cloneNode(true) as HTMLElement;
+  for (const hidden of copy.querySelectorAll("[aria-hidden]")) hidden.remove();
+  return copy.textContent;
+};
+
 test("within reach: name, place, what is left and how far, each row one link to what is missing", async () => {
   show(
     found(
@@ -45,21 +52,21 @@ test("within reach: name, place, what is left and how far, each row one link to 
     ),
   );
   const listed = rows(await section(/Nearly there/));
-  expect(listed.map((row) => row.textContent)).toEqual([
-    "Every red pisteFictive Peak1 red piste to go23 of 24",
-    "Half of the pistesFictive Peak4 pistes to go98 of 102",
-    "Every area visitedExample Pass5 areas to go15 of 20",
+  expect(listed.map(heard)).toEqual([
+    "Every red pisteFictive Peak, Gold, 1 of 24 red piste to go",
+    "Half of the pistesFictive Peak, Silver, 4 of 102 pistes to go",
+    "Every area visitedExample Pass, Platinum, 5 of 20 areas to go",
+  ]);
+  expect(listed.map((row) => row.querySelector("span[aria-hidden]:not(.flex-col, :has(svg))")?.textContent)).toEqual([
+    "1 red piste to go23 of 24",
+    "4 pistes to go98 of 102",
+    "5 areas to go15 of 20",
   ]);
   const links = listed.map((row) => within(row).getByRole("link"));
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     "/areas/3?show=left&kind=red",
     "/areas/3?show=left&kind=pistes",
     "/areas?pass=Example+Pass",
-  ]);
-  expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
-    "Every red piste, Fictive Peak, Gold, 1 of 24 red piste to go",
-    "Half of the pistes, Fictive Peak, Silver, 4 of 102 pistes to go",
-    "Every area visited, Example Pass, Platinum, 5 of 20 areas to go",
   ]);
   for (const row of listed) expect(row.querySelector("[data-ring]")?.getAttribute("aria-hidden")).toBe("true");
   expect(screen.queryByRole("region", { name: /Earned/ })).toBeNull();
@@ -79,6 +86,7 @@ test.each([
   const [first, second] = rows(await section(/Nearly there/));
   expect(first!.textContent).toContain(one);
   expect(second!.textContent).toContain(several);
+  expect(first!.querySelector(".sr-only")!.textContent).toContain("1 of 9 ");
 });
 
 test("the ring is never closed", async () => {

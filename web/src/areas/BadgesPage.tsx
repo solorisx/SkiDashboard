@@ -50,9 +50,9 @@ const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-vis
 const sectionTitle = "pt-6 pb-3 text-xl font-bold";
 
 /** A link where there is somewhere to go. */
-function Target({ to, className, label, children }: { to: string | null; className: string; label?: string; children: ReactNode }) {
+function Target({ to, className, children }: { to: string | null; className: string; children: ReactNode }) {
   return to ? (
-    <Link to={to} aria-label={label} className={`${className} ${focus}`}>
+    <Link to={to} className={`${className} ${focus}`}>
       {children}
     </Link>
   ) : (
@@ -79,16 +79,17 @@ function NearRow({ badge }: { badge: Next }) {
   const where = (isNetwork(badge) ? badge.network?.name : badge.area?.name) ?? "";
   const to = missing(badge);
   const said = tn(`badges.said.${unit}`, badge.to_go, { needed: badge.needed });
-  const label = [name, where, t(`rarity.${badge.rarity}`), said].filter(Boolean).join(", ");
   return (
-    <Target to={to} label={label} className="flex items-center gap-x-4 rounded-[inherit] px-4 py-3 @max-[16rem]:gap-x-2 @max-[16rem]:px-2">
+    <Target to={to} className="flex items-center gap-x-4 rounded-[inherit] px-4 py-3 @max-[16rem]:gap-x-2 @max-[16rem]:px-2">
       <span className="flex @max-[14rem]:hidden">
         <Ring share={badge.done / badge.needed} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block leading-tight font-semibold hyphens-auto">{name}</span>
         <span className="block text-sm">{where}</span>
-        <span className="flex flex-wrap justify-between gap-x-3 text-sm tabular-nums">
+        {/* One item: the level, and the two figures in one sentence */}
+        <span className="sr-only">{t("badges.heard", { level: t(`rarity.${badge.rarity}`), left: said })}</span>
+        <span aria-hidden="true" className="flex flex-wrap justify-between gap-x-3 text-sm tabular-nums">
           <span className="font-semibold">{tn(`badges.togo.${unit}`, badge.to_go)}</span>
           <span className="text-text-muted">{t("badges.of", { done: badge.done, needed: badge.needed })}</span>
         </span>
