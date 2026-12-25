@@ -569,6 +569,7 @@ const unpricedComparison = comparison({
   ],
 });
 const nothingToCompare = (verdict: "no_offers" | "no_days") => comparison({ verdict, rows: [], named: [], tickets: [] });
+const comparable = { ...someWithout, compare_season: "2025-2026" };
 const compareScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/compare", ready, mock: { url: COMPARISON, json } });
 SCREENS.push(
   compareScreen("compare-cheapest", "Cheapest would have been", cheapest),
@@ -578,7 +579,7 @@ SCREENS.push(
   compareScreen("compare-no-offers", "No pass prices are listed", nothingToCompare("no_offers")),
   compareScreen("compare-no-days", "No ski day in a ski area", nothingToCompare("no_days")),
   { name: "compare-error", path: "/app/passes/compare", ready: "Something went wrong.", mock: { url: COMPARISON, status: 400, json: {} } },
-  { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: COMPARISON, json: cheapest } },
+  { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: PASSES, json: allPasses }, without: comparable },
 );
 
 for (const theme of ["light", "dark"] as const) {
@@ -4610,6 +4611,7 @@ for (const width of [320, 360]) {
 
 test("the comparison by keyboard: the way in, the season and what was counted", async ({ page }) => {
   await page.route(COMPARISON, (route) => route.fulfill({ json: cheapest }));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: comparable }));
   await page.goto("/app/passes");
   await page.getByRole("link", { name: "What would have been cheapest?" }).focus();
   await page.keyboard.press("Enter");
