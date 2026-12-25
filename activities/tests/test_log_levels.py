@@ -26,7 +26,6 @@ from activities.utils import completeness, image_generator
 from core import signals
 from core.models import UserProfile
 from core.core import skiarea_manager
-from osm import osm_interface
 
 PRIVATE = "quoted-text-of-the-error"
 NOTHING_SKIPPED = {"not_ski": 0, "deleted": 0, "already_imported": 0}
@@ -328,20 +327,6 @@ class ImportPathTests(LevelsTestCase):
             (record.levelname, record.getMessage()),
             ("WARNING", f"Failed to refresh Strava token for user {self.user.id}: RuntimeError"),
         )
-
-    def test_country_lookup(self):
-        way = mock.Mock()
-        way.get_nodes.return_value = [mock.Mock(tags={}, lat=0, lon=0)]
-        with mock.patch.object(osm_interface, "get_osm_data", return_value=mock.Mock(ways=[way])):
-            with mock.patch.object(osm_interface.requests, "get", return_value=mock.Mock(ok=False, status_code=503)):
-                with every_record() as records:
-                    osm_interface.get_country_code("1", "Way")
-        self.assertEqual(self.levels(records, "Nominatim API request failed"), ["WARNING"])
-        with mock.patch.object(osm_interface, "get_osm_data", side_effect=RuntimeError(PRIVATE)):
-            with every_record() as records:
-                osm_interface.get_country_code("1", "Way")
-        self.assertEqual(self.levels(records, "OSM ID 1: RuntimeError"), ["WARNING"])
-        self.assertEqual(self.levels(records, PRIVATE), [])
 
 
 class OtherLineTests(LevelsTestCase):

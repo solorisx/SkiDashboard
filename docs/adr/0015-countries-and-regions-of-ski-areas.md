@@ -1,6 +1,6 @@
 # ADR-0015: Countries and regions of ski areas
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Milestone:** 2.0
 - **Issues:** slopelog-planning #543 (this decision and the spec), #282 (badges)

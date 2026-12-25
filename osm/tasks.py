@@ -1,5 +1,6 @@
 from billiard.exceptions import SoftTimeLimitExceeded
 from celery import shared_task
+from celery.signals import worker_ready
 from django.conf import settings
 from django.core.cache import cache
 from time import monotonic
@@ -7,7 +8,7 @@ import logging
 
 from core.cache_lock import add_if_free
 from osm.osm_downloader import load_osm
-from . import import_status, piste_groups, topology
+from . import import_status, piste_groups, places, topology
 from .osm_parser import parse_osm_file, create_stations_from_way_endpoints
 from .models import Aerialway, Piste
 import os
@@ -25,6 +26,10 @@ SEGMENT_UPDATE_SOFT_TIME_LIMIT = SEGMENT_UPDATE_TIME_LIMIT - 300
 OSM_IMPORT_LOCK_KEY = "zz-lock:osm-import"
 OSM_IMPORT_SOFT_TIME_LIMIT = import_status.SOFT_TIME_LIMIT
 OSM_IMPORT_FOLLOWUPS_TIME_LIMIT = 3600
+
+# Set once the places of the ski areas were worked out; "zz-" keys are culled last (see core/ratelimit.py)
+PLACES_DONE_KEY = "zz-places:done"
+FIRST_PLACES_DELAY = 600  # until all services run the new code and its migrations
 
 
 def segment_update_lock_key(osm_id=None):
@@ -67,9 +72,11 @@ def parse_osm_file_task(osm_file_path, parse_options, only_if_changed=False):
         imported = _import_osm_file(osm_file_path, parse_options, only_if_changed)
     finally:
         cache.delete(OSM_IMPORT_LOCK_KEY)
-    # Nodes, ways and areas change what the follow-ups work on; relations alone don't
+    # Nodes, ways and areas change what the follow-ups work on; relations alone only the places of the ski areas
     if imported and (parse_options[0] or parse_options[1] or parse_options[3]):
         osm_import_followups_task.delay()
+    elif imported and parse_options[2]:
+        update_places_task.delay()
 
 
 def _import_osm_file(osm_file_path, parse_options, only_if_changed):
@@ -125,7 +132,7 @@ def weekly_osm_import_task():
 @shared_task(time_limit=OSM_IMPORT_FOLLOWUPS_TIME_LIMIT)
 def osm_import_followups_task():
     """After an import: fill in piste geometry and aerialway stations, move rides on redrawn lifts and days of areas
-    without a boundary, then queue the segment update."""
+    without a boundary, queue the segment update, then bring the places of the ski areas up to date."""
     from activities.area_moves import move_days
     from activities.redrawn_lifts import move_rides
 
@@ -140,6 +147,17 @@ def osm_import_followups_task():
     except Exception:
         logger.exception("Could not move the days of areas without a boundary")
 
+    try:
+        _queue_segment_update()
+    finally:
+        # Last, as it counts the lifts of each area by their stations
+        try:
+            update_places_task()
+        except Exception:
+            logger.exception("Could not update the places of the ski areas")
+
+
+def _queue_segment_update():
     lock_key = segment_update_lock_key(None)
     if not cache.add(lock_key, 1, timeout=SEGMENT_UPDATE_LOCK_SECONDS):
         logger.info("Segment update is already queued or running")
@@ -150,6 +168,31 @@ def osm_import_followups_task():
     except Exception:
         cache.delete(lock_key)
         raise
+
+
+@shared_task(time_limit=OSM_IMPORT_FOLLOWUPS_TIME_LIMIT, ignore_result=True)
+def update_places_task(first_run=False):
+    """Country, region, lift count and ``counted_since`` of the ski areas (``osm.places``).
+
+    ``first_run``: only if no run has succeeded yet, as after the deploy that added these.
+    """
+    if first_run and cache.get(PLACES_DONE_KEY):
+        return
+    started = monotonic()
+    places.update_places()
+    cache.set(PLACES_DONE_KEY, True, None)
+    logger.info(f"Updated the places of the ski areas ({monotonic() - started:.0f}s)")
+
+
+@worker_ready.connect
+def queue_first_places_run(**kwargs):
+    """A worker of the previous release drops the task the migration queued: ask again when a worker starts."""
+    try:
+        if not cache.get(PLACES_DONE_KEY):
+            update_places_task.apply_async(kwargs={"first_run": True}, countdown=FIRST_PLACES_DELAY)
+    except Exception as exc:
+        # No exception text: it can contain the broker URL
+        logger.warning(f"Could not queue the places of the ski areas: {type(exc).__name__}")
 
 
 @shared_task(soft_time_limit=piste_groups.LOCK_SECONDS - 60, time_limit=piste_groups.LOCK_SECONDS, ignore_result=True)
