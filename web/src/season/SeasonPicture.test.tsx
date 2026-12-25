@@ -16,6 +16,13 @@ let asked: string[] = [];
 let shared: ShareData[] = [];
 const revoked: string[] = [];
 let urls = 0;
+const nothing = () => {};
+/** What fetch answers when the server sent the request on to sign-in. */
+const signIn = () =>
+  Object.defineProperties(png({ "Content-Type": "text/html" }), {
+    redirected: { value: true },
+    url: { value: `${window.location.origin}/accounts/login/?next=x` },
+  });
 
 type Answers = { picture?: () => Response | Promise<Response>; cost?: SeasonCost; soFar?: boolean };
 
@@ -112,7 +119,7 @@ test("the alt text says the figures, and the money only with the switch", async 
 
 test("the switch loads again, and the other picture can't be shared meanwhile", async () => {
   phone();
-  let answer: (response: Response) => void = () => {};
+  let answer: (response: Response) => void = nothing;
   let held = false;
   show({ picture: () => (held ? new Promise<Response>((resolve) => (answer = resolve)) : png()) });
   make();
@@ -178,7 +185,8 @@ test.each([
 ])("over the limit with Retry-After %s: try again in %s", async (seconds, text) => {
   show({ picture: () => new Response("", { status: 429, headers: { "Retry-After": seconds } }) });
   make();
-  await screen.findByText(`Too many pictures. Try again in ${text}`);
+  expect(await screen.findByText(`Too many pictures. Try again in ${text}`)).toBeTruthy();
+  expect(screen.queryByRole("img")).toBeNull();
 });
 
 test.each([
@@ -215,10 +223,6 @@ test("offline nothing is asked, and Try again works once there is a signal", asy
 test("a session that ended leads to sign-in, and somebody else's picture is not shown", async () => {
   const assign = vi.spyOn(navigation, "assign").mockImplementation(() => {});
   const ended = vi.spyOn(session, "ended").mockImplementation(() => {});
-  const signIn = () => Object.defineProperties(png({ "Content-Type": "text/html" }), {
-    redirected: { value: true },
-    url: { value: `${window.location.origin}/accounts/login/?next=x` },
-  });
   show({ picture: signIn });
   make();
   await vi.waitFor(() => expect(assign).toHaveBeenCalledOnce());
