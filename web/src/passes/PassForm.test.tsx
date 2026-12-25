@@ -336,6 +336,91 @@ test("Cancel on a new pass goes back to the tab, not to a second one", async () 
   expect(router.state.historyAction).toBe("POP");
 });
 
+const cancelLink = () => screen.getByRole("link", { name: t("form.cancel") });
+const fromTheTab = { pathname: "/passes/new", state: { fromTab: true } };
+
+test.each([
+  // With an entry further back than where one step leads
+  ["the tab", ["/passes/1", "/passes", fromTheTab], "/passes"],
+  ["the pass's page", fromThePass, "/passes/7"],
+])("two clicks on Cancel in a row go back once, to %s", async (_, entries, back) => {
+  show(entries, [mine]);
+  await ready();
+  const link = cancelLink();
+  // One `act`: the form is still there for the second click, as in a browser until its history has moved
+  await act(async () => {
+    link.click();
+    link.click();
+  });
+  expect(where()).toBe(back);
+});
+
+test.each(["ctrlKey", "metaKey", "shiftKey"])("a click on Cancel with %s is left to the browser", async (key) => {
+  show(fromTheTab, []);
+  await ready();
+  type(price(), "12");
+  // True: nobody has called preventDefault
+  expect(fireEvent.click(cancelLink(), { [key]: true })).toBe(true);
+  expect([where(), price().value]).toEqual(["/passes/new", "12"]);
+});
+
+test("a new pass saved from the tab: Back leads from its page to the tab", async () => {
+  show(fromTheTab, []);
+  await ready();
+  await chooseNetwork();
+  save();
+  await vi.waitFor(() => expect(where()).toBe("/passes/9"));
+  expect(router.state.location.state).toEqual({ fromTab: true });
+  await router.navigate(-1);
+  expect(where()).toBe("/passes");
+});
+
+test.each([
+  ["cancelling a new pass", "/passes/new", "/passes", () => fireEvent.click(cancelLink())],
+  ["cancelling a change", "/passes/7/edit", "/passes/7", () => fireEvent.click(cancelLink())],
+  ["saving a change", "/passes/7/edit", "/passes/7", () => save()],
+  [
+    "deleting",
+    "/passes/7/edit",
+    "/passes",
+    () => {
+      fireEvent.click(button(t("form.delete")));
+      fireEvent.click(button(t("form.deleteYes")));
+    },
+  ],
+])("without a state, %s takes the form's place", async (_, path, to, leave) => {
+  show(path, [mine], done);
+  await ready();
+  leave();
+  await vi.waitFor(() => expect(where()).toBe(to));
+  expect(router.state.historyAction).toBe("REPLACE");
+});
+
+test.each([{ fromTab: true }, { fromPass: true }, { fromTab: true, fromPass: true }])(
+  "a pass gone after a reload, opened with %j, leads to the tab",
+  async (state) => {
+    show({ pathname: "/passes/8/edit", state }, [mine]);
+    await vi.waitFor(() => expect(where()).toBe("/passes"));
+    expect(router.state.historyAction).toBe("REPLACE");
+  },
+);
+
+test("a pass that isn't there is said so also with a state from elsewhere", async () => {
+  show({ pathname: "/passes/8/edit", state: { other: true } }, [mine]);
+  expect(await screen.findByRole("heading", { level: 1, name: t("pass.notFound") })).toBeDefined();
+  expect(where()).toBe("/passes/8/edit");
+});
+
+test("a list that fails offers another try, also with a state", async () => {
+  show({ pathname: "/passes/7/edit", state: { fromTab: true } }, [mine]);
+  const answered = globalThis.fetch;
+  vi.stubGlobal("fetch", async (request: Request) =>
+    new URL(request.url).pathname === "/api/v1/passes" ? refused(400) : answered(request),
+  );
+  expect(await screen.findByRole("button", { name: t("app.retry") })).toBeDefined();
+  expect(where()).toBe("/passes/7/edit");
+});
+
 const button = (name: string) => screen.getByRole("button", { name });
 const ask = async () => {
   await ready();
