@@ -11,6 +11,8 @@ export type Parent = {
   behind?: boolean | undefined;
   /** Where it isn't: the parent takes this page's place, as with "Cancel". */
   replace?: boolean;
+  /** Only below 992 px: the page has a place of its own in the rail. */
+  bar?: boolean | undefined;
 };
 
 /**
@@ -33,7 +35,8 @@ export function parentOf(pathname: string): Parent | undefined {
   const found = PARENTS.find(([at]) => at.test(path));
   if (!found) return undefined;
   const [at, to, label] = found;
-  return { to: to === "$1" ? path.replace(at, to) : to, label };
+  // These two have a place of their own in the rail
+  return { to: to === "$1" ? path.replace(at, to) : to, label, bar: path === "/season" || path === "/trips" };
 }
 
 /** The link of the address that is shown, where it has a parent. */
@@ -68,7 +71,7 @@ const onMap =
  * A plain tap goes back where the entry before is the parent, so that place, filters and season stay. Else it opens
  * `to`. `map`: on a page with a map at the top, whose `main` is `relative`.
  */
-export function Up({ to, label, behind = false, replace = false, map = false }: Parent & { map?: boolean }) {
+export function Up({ to, label, behind = false, replace = false, bar = false, map = false }: Parent & { map?: boolean }) {
   const navigate = useNavigate();
   const click = (event: MouseEvent) => {
     // A modified click is the browser's: a new tab or window
@@ -80,7 +83,7 @@ export function Up({ to, label, behind = false, replace = false, map = false }: 
     going = true;
   };
   return (
-    <Link to={to} replace={replace} onClick={click} className={`${base} ${map ? onMap : "-ml-2"}`}>
+    <Link to={to} replace={replace} onClick={click} className={`${base} ${map ? onMap : "-ml-2"} ${bar ? "min-[992px]:hidden" : ""}`}>
       <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round">
         <path d="m15 5-7 7 7 7" />
       </svg>

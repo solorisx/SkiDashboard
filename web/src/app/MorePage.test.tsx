@@ -26,6 +26,16 @@ test("leads to the screens of this app, the trips and signing out", () => {
   ]);
 });
 
+test("the row of the trips goes where the rail has them, and only that row", () => {
+  render(
+    <MemoryRouter>
+      <MorePage />
+    </MemoryRouter>,
+  );
+  const rows = screen.getAllByRole("listitem").filter((item) => item.className.includes("min-[992px]:hidden"));
+  expect(rows.map((item) => item.textContent)).toEqual([t("more.trips")]);
+});
+
 test("is named and takes the focus", async () => {
   render(
     <MemoryRouter>
