@@ -180,8 +180,6 @@ class ThereTests(Base):
 
     def test_without_the_client_the_old_view_answers(self):
         self.listed([])
-        # There is no area 3: some old pages answer that with an error, which is theirs to answer
-        self.client = self.client_class(raise_request_exception=False)
         self.client.force_login(self.user)
         for name, values, _ in ROWS:
             with self.subTest(name):
@@ -265,6 +263,17 @@ class BackTests(Base):
                     self.assertEqual(response.status_code, 302)
                     self.assertTrue(response["Location"].startswith("/accounts/login/?next=/app/"))
 
+    def test_an_area_that_does_not_exist_is_not_found(self):
+        self.listed([])
+        self.client.force_login(self.user)
+        for path in (
+            "/app/areas/999999",
+            "/app/areas/999999/lifts/1",
+            "/activities/ski-area-piste-completeness/999999/",
+        ):
+            with self.subTest(path):
+                self.assertEqual(self.client.get(path, follow=True).status_code, 404)
+
     def test_the_api_stays_closed(self):
         self.listed([])
         self.client.force_login(self.user)
@@ -339,6 +348,11 @@ class MessageTests(Base):
         response = self.client.post(reverse("restore_deleted_activity", args=[ignored.pk]))
         self.assert_said_once(response, "Import the archive or the file again")
         self.assert_said_once(self.client.post(reverse("strava-unlink")), "Your account is not linked to Strava.")
+
+    def test_the_start_page_keeps_a_message_for_the_page_it_leads_to(self):
+        self.client.force_login(self.user)
+        self.client.post(reverse("sync_strava"))
+        self.assertContains(self.client.get("/", follow=True), "Connect your Strava account first.")
 
     def test_a_redirect_leaves_the_message_waiting(self):
         self.client.force_login(self.user)

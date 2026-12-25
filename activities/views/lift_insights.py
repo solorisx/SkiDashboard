@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Max, Min, Sum
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, render
 from django.http import JsonResponse
 
 from core.ratelimit import hit, wait_text
@@ -176,7 +176,7 @@ def lift_insights(request, season=None):
 @premium_season_required
 def ski_area_completeness_detail(request, ski_area_id, season=None):
     """Show detailed completeness view for a specific ski area."""
-    ski_area = SkiArea.objects.get(id=ski_area_id)
+    ski_area = get_object_or_404(SkiArea, id=ski_area_id)
 
     # Get season filter
     filter_query = get_filter_query(request, season)
