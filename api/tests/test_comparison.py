@@ -11,6 +11,7 @@ from django.db import connection, reset_queries, transaction
 from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
+from activities.models import Activity
 from api.comparison import _named
 from core.models import UserProfile
 from cost import advisor
@@ -304,6 +305,25 @@ class OwnPasses(Comparisons):
         tickets = sum(Decimal(total["amount"]) for total in without["totals"])
         self.assertEqual(Decimal(found["mine"]["low"]["amount"]), 250 + tickets)
         self.assertEqual(names(found["mine"]), [on_tab["name"]])
+
+    def test_the_same_pass_with_other_dates_is_a_rival(self):
+        area, hill = make_covered_area("Glacier"), make_covered_area("Dome")
+        PassOffer.objects.all().delete()
+        Activity.objects.filter(user=self.user).delete()
+        both = make_covered_area("Saddle")
+        self.price(area, 10, 50)
+        self.price(hill, 10, 45)
+        self.price(both, 100)
+        network = self.network("Card", area, hill, both)
+        self.skied(both, 3, month=2)
+        self.skied(area, 2)
+        self.skied(hill, 2, month=3)
+        # The listed pass misses the two days in January, the user's own the two in March
+        self.offer(network, 100, valid_from=date(2026, 2, 1), valid_until=date(2026, 4, 30))
+        self.season_pass(network, 90, valid_from=date(2025, 11, 1), valid_until=date(2026, 2, 28))
+        found = self.compare()
+        # With day tickets of CHF 10 in January and 45 in March the own pass comes to 180 and the listed to 120
+        self.assertEqual((found["verdict"], named(found)), ("close", ["yours", ["Card"]]))
 
     def test_a_pass_with_day_limits_says_so(self):
         network = SkiAreaNetwork.objects.create(name="Limited")

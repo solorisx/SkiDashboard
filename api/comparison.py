@@ -212,7 +212,7 @@ def _shown(result):
 def _named(rows, mine, same_passes):
     """(verdict, what it names: rows, None for the user's own passes), for ``rows`` cheapest first.
 
-    ``same_passes(row)``: whether the row is made of what the user holds. The own passes stand among the rows by
+    ``same_passes(row)``: whether the row is made of what the user holds, for the same ski days. The own passes stand among the rows by
     low plus high, behind a row on a tie; the first is named, with the next one that overlaps it. Left out are the
     own passes where they are the cheapest row's at a higher price, and, as no rivals of the own
     passes, rows of the same passes at no lower price and a row at the very same fixed amount.
@@ -324,11 +324,22 @@ def _compare(request, out, offers, days, names, price_of, year, rate_day, bought
 
     # Without a day every pass is listed: they are prices, not a ranking
     rows = _shown(result) if days else result.rows
-    by_pk = {offer.pk: (offer.skiarea_id, offer.skiarea_network_id) for offer in offers}
-    held_targets = sorted(((p.skiarea_id, p.skiarea_network_id) for p in own), key=str)
+
+    def held(season_pass):
+        """What a pass is for, and which of the days it covers: with other dates it is another pass."""
+        covered = sorted(
+            (day, area_id)
+            for day, area_ids in days.items()
+            for area_id in area_ids
+            if season_pass.covers_day(area_id, day)
+        )
+        return str((season_pass.skiarea_id, season_pass.skiarea_network_id)), covered
+
+    by_pk = {season_pass.pk: held(season_pass) for season_pass in passes}
+    own_held = sorted(map(held, own))
 
     def same_passes(row):
-        return sorted((by_pk[pk] for pk in row.passes), key=str) == held_targets
+        return sorted(by_pk[pk] for pk in row.passes) == own_held
 
     if not days:
         out["verdict"] = "no_days"
