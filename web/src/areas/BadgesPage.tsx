@@ -53,6 +53,13 @@ const card = "rounded-xl border border-border bg-bg-card";
 const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
 const sectionTitle = "pt-6 pb-3 text-xl font-bold";
 
+/** Says that it opens something. With large text on a small phone the words have the room. */
+const Opens = () => (
+  <span className="flex @max-[14rem]:hidden">
+    <Chevron />
+  </span>
+);
+
 /** A link where there is somewhere to go. */
 function Target({ to, className, children }: { to: string | null; className: string; children: ReactNode }) {
   return to ? (
@@ -99,7 +106,7 @@ function NearRow({ badge }: { badge: Next }) {
         </span>
       </span>
       {/* Keeps the figures of a row without a page in line with the others */}
-      {to ? <Chevron /> : <span className="size-4 shrink-0" />}
+      {to ? <Opens /> : <span className="size-4 shrink-0 @max-[14rem]:hidden" />}
     </Target>
   );
 }
@@ -166,7 +173,7 @@ function EarnedRow({ badge }: { badge: Earned }) {
           </span>
         )}
       </span>
-      {to && <Chevron />}
+      {to && <Opens />}
     </Target>
   );
 }
@@ -206,7 +213,7 @@ function AreaCard({ title, country, to, badges }: Card) {
             <span className="block text-lg leading-tight font-bold hyphens-auto">{title}</span>
             {country && <span className="block text-xs font-normal text-text-muted">{country}</span>}
           </span>
-          {to && <Chevron />}
+          {to && <Opens />}
         </Target>
       </h3>
       <ul>
