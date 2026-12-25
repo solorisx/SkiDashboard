@@ -687,6 +687,12 @@ def confirm_lifts_and_pistes(handler):
             return False
 
         now = timezone.now()
+        # Before the dates are written, which still say what was away. ``created_on`` of a lift is "on the map since"
+        if limit is not None:
+            back = history.came_back(lift_ids, limit)
+            if back:
+                Aerialway.objects.filter(pk__in=back).update(created_on=now)
+                logger.info(f"{len(back)} lifts are back where others took their place")
         with connection.cursor() as cursor:
             for model, osm_ids in ((Aerialway, lift_ids), (Piste, piste_ids)):
                 table = connection.ops.quote_name(model._meta.db_table)

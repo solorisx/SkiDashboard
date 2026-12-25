@@ -5,6 +5,7 @@ import tempfile
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from importlib import import_module
+from types import SimpleNamespace
 from unittest import mock
 
 from billiard.exceptions import SoftTimeLimitExceeded
@@ -309,6 +310,37 @@ class RefusedTests(TestCase):
         with self.assertLogs("osm.osm_parser", "WARNING"):
             import_file(ways(without=PISTES), refused=refused)
         refused.assert_called_once_with()
+
+
+class CameBackTests(HistoryTestCase):
+    def test_no_lift_that_was_gone_no_search(self):
+        with mock.patch.object(history, "_lifts_where") as search:
+            import_file(ways(without=(103,)))
+
+        search.assert_not_called()
+
+    def test_took_place(self):
+        day = datetime(2026, 1, 1, tzinfo=dt_timezone.utc)
+
+        def lift(way, created, seen=None):
+            return SimpleNamespace(
+                way_created_on=way if way is None else day + way * timedelta(weeks=1),
+                created_on=day + created * timedelta(weeks=1),
+                verified_on=seen if seen is None else day + seen * timedelta(weeks=1),
+            )
+
+        gone_one = lift(1, 1, seen=3)
+        cases = {
+            "newer than the last sight": (lift(4, 4), True),
+            "came back while it was there": (lift(0, 2), True),
+            "came back before it was drawn": (lift(0, 0.5), False),
+            "its way is newer than the gone one": (lift(1.5, 2), False),
+            "stored with its way": (lift(2, 2), False),
+            "without a way": (lift(None, 2), False),
+        }
+        for name, (row, expected) in cases.items():
+            with self.subTest(name):
+                self.assertIs(history.took_place(row, gone_one), expected)
 
 
 class ExcludedTypeTests(HistoryTestCase):

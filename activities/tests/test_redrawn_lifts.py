@@ -1,12 +1,15 @@
 """After a map import the rides on a redrawn lift move to the new one, so it never counts as new again. Invented rows."""
 
+import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection
-from django.test import TransactionTestCase
+from django.db.models import F
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from activities import days, redrawn_lifts, ride_edits, summary_mail
@@ -15,9 +18,10 @@ from activities.models import Activity, ActivityBadge, LiftRide, RideCorrection
 from activities.utils.completeness import calculate_activity_completeness, calculate_ski_area_completeness
 from api.base import Scope
 from api.tests.support import make_activity, make_lap
-from osm import history, topology
-from osm.models import Aerialway, SkiArea
+from osm import history, osm_parser, topology
+from osm.models import Aerialway, SkiArea, Way
 from osm.tests_area_map import make_lift
+from osm.tests_history import ALL, age
 
 from .test_map_history import IMPORT, SEEN, HistoryTestCase
 
@@ -231,6 +235,217 @@ class RedrawnLiftTests(RedrawnMixin, HistoryTestCase):
             self.move()
 
         self.assertEqual(self.lift_of(activity), old)
+
+
+# Way ids of lifts drawn side by side, a few metres apart, and how far east each runs
+A, B, C, TWIN = 100, 101, 102, 103
+EAST = {A: 0, B: 0.0001, C: 0.0002, TWIN: 0.0001}
+# Lifts far away that every file holds, so that it is never much smaller than the one before
+FAR = range(200, 220)
+WEEK = timedelta(days=7)
+
+
+def import_lifts(present):
+    """One real import of an invented file that holds the lifts ``present``, by way id, and the far ones."""
+    nodes, ways = [], []
+    for way in (*present, *FAR):
+        lon = 7 + EAST[way] if way in EAST else 8 + way / 1000
+        nodes += [
+            f'<node id="{way * 10 + end}" version="1" lat="{46.5 + end / 100}" lon="{lon:.4f}"/>' for end in (0, 1)
+        ]
+        ways.append(
+            f'<way id="{way}" version="1"><nd ref="{way * 10}"/><nd ref="{way * 10 + 1}"/>'
+            '<tag k="aerialway" v="chair_lift"/></way>'
+        )
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "invented.osm")
+        with open(path, "w") as file:
+            file.write(f'<?xml version="1.0" encoding="UTF-8"?><osm version="0.6">{"".join(nodes + ways)}</osm>')
+        osm_parser.parse_osm_file(path, ALL)
+
+
+class ComingBackTests(RedrawnMixin, TestCase):
+    """A lift that was redrawn comes back, by imports a week apart with their follow-up."""
+
+    move = RedrawnLiftTests.move
+    is_new = RedrawnLiftTests.is_new
+
+    def setUp(self):
+        cache.clear()
+        super().setUp()
+        self.user = User.objects.create_user("skier", "skier@example.com")
+
+    def lift(self, way):
+        return Aerialway.objects.get(way__osm_id=way)
+
+    def created(self):
+        return dict(Aerialway.objects.values_list("way__osm_id", "created_on"))
+
+    def ride_lifts(self):
+        return list(LiftRide.objects.order_by("pk").values_list("aerialway__way__osm_id", flat=True))
+
+    def one_import(self, present):
+        age(WEEK)
+        Way.objects.update(created_on=F("created_on") - WEEK)
+        topology.bump()
+        created = self.created()
+        import_lifts(present)
+        for lift in Aerialway.objects.filter(way__osm_id__in=EAST):
+            lift.way.ski_areas.add(self.area)
+        self.move()
+        return created
+
+    def week(self, *present):
+        """An import and its follow-up, then the same file again, which moves and dates nothing."""
+        self.one_import(present)
+        rides = self.ride_lifts()
+        before = self.one_import(present)
+        self.assertEqual(self.ride_lifts(), rides)
+        self.assertEqual(self.created(), before)
+
+    def on(self, *ways):
+        self.assertEqual(self.ride_lifts(), list(ways))
+
+    def start(self):
+        self.week(A)
+        return self.ridden(self.lift(A))
+
+    def test_a_b_a(self):
+        self.start()
+        self.week(B)
+        self.on(B)
+
+        self.week(A)
+
+        self.on(A)
+        found = calculate_ski_area_completeness(self.user, self.area)
+        self.assertEqual((found["total_available"], found["total_ridden"]), (1, 1))
+        self.assertEqual(self.is_new(self.ridden(self.lift(A), SECOND)), (False, False))
+
+    def test_a_b_a_b_a(self):
+        self.start()
+        for way in (B, A, B, A):
+            with self.subTest(way=way):
+                self.week(way)
+                self.on(way)
+
+    def test_both_on_the_map_then_the_first_one_again(self):
+        for times in (1, 3):
+            with self.subTest(times=times):
+                self.start()
+                self.week(B)
+                for _ in range(times):
+                    self.week(A, B)
+                    self.on(B)
+
+                self.week(A)
+
+                self.on(A)
+                self.clear()
+
+    def test_both_on_the_map_then_the_second_one_stays(self):
+        self.start()
+        self.week(B)
+        self.week(A, B)
+
+        self.week(B)
+
+        self.on(B)
+
+    def test_both_after_both_were_away(self):
+        self.start()
+        self.week(B)
+        self.week()
+
+        self.week(A, B)
+        self.on(B)
+        self.week(A)
+        self.on(A)
+
+    def test_none_on_the_map_in_between(self):
+        self.start()
+        self.week(B)
+        self.week()
+        self.on(B)
+
+        self.week(A)
+
+        self.on(A)
+
+    def test_a_day_that_was_busy_on_b_gets_back_too(self):
+        busy = self.start()
+        self.ridden(self.lift(A), SECOND)
+        self.week(B)
+        lock = ride_edits._lock_activity
+
+        def skip(activity_id, owner):
+            return None if activity_id == busy.pk else lock(activity_id, owner)
+
+        with patch.object(redrawn_lifts, "_lock_activity", skip):
+            self.week(C)
+        self.on(B, C)
+
+        self.week(A)
+
+        self.on(A, A)
+
+    def test_twins_stored_by_one_import(self):
+        self.week(A, TWIN)
+        self.ridden(self.lift(A))
+        self.ridden(self.lift(TWIN), SECOND)
+
+        for present in ((A,), (A, TWIN), (TWIN,)):
+            with self.subTest(present=present):
+                self.week(*present)
+                self.on(A, TWIN)
+
+    def test_a_lift_that_was_away_with_nothing_in_its_place_keeps_its_date(self):
+        self.week(A)
+        self.week()
+        stored = self.lift(A).created_on
+
+        self.one_import((A,))
+
+        # Aged by that import's week only
+        self.assertEqual(self.lift(A).created_on, stored - WEEK)
+
+    def test_an_import_that_confirms_nothing_dates_no_lift_anew(self):
+        self.week(A)
+        self.week(B)
+        with patch.object(osm_parser, "MIN_SHARE", 2), self.assertLogs("osm.osm_parser", "ERROR"):
+            before = self.one_import((A,))
+
+        self.assertEqual(self.created(), before)
+
+    def test_a_corrected_day_moves_back(self):
+        self.week(A)
+        activity = self.ridden(self.lift(A), version=3, processed_on=SECOND, manually_modified=True)
+        RideCorrection.objects.create(activity=activity, kind="lift_add", ride_id=1, activity_version=3)
+        self.week(B)
+
+        self.week(A)
+
+        self.on(A)
+        activity.refresh_from_db()
+        self.assertEqual((activity.version, activity.manually_modified, activity.processed_on), (3, True, SECOND))
+        self.assertEqual(RideCorrection.objects.count(), 1)
+
+    def test_badges_are_up_to_date_after_the_way_back(self):
+        self.week(A)
+        self.week(B)
+        self.ridden(self.lift(B))
+
+        self.week(A)
+
+        keys = list(ActivityBadge.objects.values_list("badge__natural_key", flat=True))
+        self.assertIn("DAILY_COMPLETENESS_100", keys)
+        self.assertIn("COMPLETENESS_100", keys)
+        self.assertEqual(len(keys), len(set(keys)))
+
+    def clear(self):
+        LiftRide.objects.all().delete()
+        Activity.objects.all().delete()
+        Aerialway.objects.filter(way__osm_id__in=EAST).delete()
 
 
 class LockedDayTests(RedrawnMixin, TransactionTestCase):
