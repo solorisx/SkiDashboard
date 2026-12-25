@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 
 import { recapQuery } from "../api/days";
 import { meQuery } from "../api/me";
@@ -10,6 +10,9 @@ import { newText } from "../days/newText";
 import { formatDate, formatDateRange, formatNumber } from "../format";
 import type { components } from "../generated/api";
 import { t, tn } from "../messages/season";
+import { AllSeasons, AreaRow } from "./AllSeasons";
+import { BestDays } from "./BestDays";
+import { SkiDays } from "./SkiDays";
 
 type Recap = components["schemas"]["RecapOut"];
 type Area = components["schemas"]["RecapArea"];
@@ -25,46 +28,24 @@ function summary({ days, areas }: Recap): string {
   return t(first === 1 ? "recap.firstOnly" : "recap.firstAll", { summary: text });
 }
 
-function AreaRow({ area, search }: { area: Area; search: string }) {
-  const isNew = newText(area.new);
-  // Below each other where there is no room beside, as with large text
-  const inner = (
-    <>
-      <span className="min-w-0 flex-1">
-        <span className="block font-semibold">{area.name || t("days.noArea")}</span>
-        {(area.first_time || isNew) && (
-          <span className="block text-sm">
-            {area.first_time && <b className="font-semibold">{t("recap.firstTime")}</b>}
-            {area.first_time && isNew && " · "}
-            {isNew && <span className="font-semibold text-link">{isNew}</span>}
-          </span>
-        )}
-      </span>
-      <span className="shrink-0 text-sm text-text-muted">
-        <b className="text-lg text-text-primary tabular-nums">{formatNumber(area.days)}</b> {tn("recap.areaDays", area.days)}
-      </span>
-      {/* The room of the arrow also without one, so that the days stand below each other */}
-      <svg aria-hidden="true" viewBox="0 0 24 24" className={`size-5 shrink-0 fill-none stroke-text-muted stroke-2 @max-[14rem]:hidden ${area.page ? "" : "invisible"}`} strokeLinecap="round" strokeLinejoin="round">
-        <path d="m9 6 6 6-6 6" />
-      </svg>
-    </>
-  );
-  const row = "flex min-h-16 items-center gap-3 px-4 py-2 @max-[14rem]:flex-col @max-[14rem]:items-start @max-[14rem]:justify-center @max-[14rem]:gap-1 @max-[14rem]:px-2";
+/** An area in one season: what was new there, and whether it was the first time. */
+function SeasonArea({ area, search }: { area: Area; search: string }) {
+  const isNew = area.new ? newText(area.new) : "";
   return (
-    <li className="@container border-b border-border last:border-0">
-      {area.page ? (
-        <Link to={`/areas/${area.id}${search}`} className={`${row} focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link`}>
-          {inner}
-        </Link>
-      ) : (
-        <div className={row}>{inner}</div>
+    <AreaRow name={area.name} days={area.days} to={area.page ? `/areas/${area.id}${search}` : null}>
+      {(area.first_time || isNew) && (
+        <span className="block text-sm">
+          {area.first_time && <b className="font-semibold">{t("recap.firstTime")}</b>}
+          {area.first_time && isNew && " · "}
+          {isNew && <span className="font-semibold text-link">{isNew}</span>}
+        </span>
       )}
-    </li>
+    </AreaRow>
   );
 }
 
 /** Metres and distance come last, and small. */
-function Figures({ season }: { season: Recap }) {
+function Figures({ season, label }: { season: Recap; label: string }) {
   const figures = [
     [season.lift_rides, formatNumber(season.lift_rides), tn("recap.liftRides", season.lift_rides)],
     [Math.round(season.descent), t("recap.metres", { metres: formatNumber(season.descent) }), t("recap.down")],
@@ -72,7 +53,7 @@ function Figures({ season }: { season: Recap }) {
   ] as const;
   if (!figures.some(([value]) => value)) return null;
   return (
-    <ul aria-label={t("recap.figures")} className="mt-8 flex flex-wrap gap-x-6 gap-y-1 border-t border-border pt-3 text-sm text-text-muted">
+    <ul aria-label={label} className="mt-8 flex flex-wrap gap-x-6 gap-y-1 border-t border-border pt-3 text-sm text-text-muted">
       {figures.map(
         ([value, number, word]) =>
           value > 0 && (
@@ -85,11 +66,13 @@ function Figures({ season }: { season: Recap }) {
   );
 }
 
+function Empty({ text }: { text: string }) {
+  return <p className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-6 text-center text-lg font-semibold">{text}</p>;
+}
+
 function Season({ season, period }: { season: Recap; period: Period }) {
-  if (!season.days) {
-    return <p className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-6 text-center text-lg font-semibold">{t("recap.none")}</p>;
-  }
-  const isNew = newText(season.new);
+  if (!season.days) return <Empty text={t("recap.none")} />;
+  const isNew = season.new ? newText(season.new) : "";
   return (
     <>
       {isNew && (
@@ -98,6 +81,8 @@ function Season({ season, period }: { season: Recap; period: Period }) {
         </p>
       )}
       <p className={`text-lg leading-snug text-text-secondary ${isNew ? "pt-2" : "pt-5"}`}>{summary(season)}</p>
+      <SkiDays dates={season.dates} />
+      <BestDays best={season.best} />
       {season.areas.length > 0 && (
         <section aria-labelledby="recap-areas">
           <h2 id="recap-areas" className="pt-7 pb-2 text-lg font-bold">
@@ -105,14 +90,23 @@ function Season({ season, period }: { season: Recap; period: Period }) {
           </h2>
           <ul className="rounded-xl border border-border bg-bg-card">
             {season.areas.map((area) => (
-              <AreaRow key={area.id} area={area} search={searchOf(period)} />
+              <SeasonArea key={area.id} area={area} search={searchOf(period)} />
             ))}
           </ul>
           {season.days_without_area > 0 && <p className="pt-2 text-sm text-text-muted">{tn("recap.withoutArea", season.days_without_area)}</p>}
         </section>
       )}
-      <Figures season={season} />
+      <Figures season={season} label={t("recap.figures")} />
     </>
+  );
+}
+
+function All({ recap }: { recap: Recap }) {
+  if (!recap.days) return <Empty text={t("recap.noneYet")} />;
+  return (
+    <AllSeasons recap={recap}>
+      <Figures season={recap} label={t("recap.allFigures")} />
+    </AllSeasons>
   );
 }
 
@@ -122,24 +116,33 @@ function dates({ first, last }: Recap, period: Period) {
   return period === "this" ? t("recap.soFar", { date: formatDate(last, "UTC") }) : formatDateRange(first, last);
 }
 
+/** "Since 2019/20", the first season with a ski day */
+function since({ seasons }: Recap) {
+  const oldest = seasons?.at(-1);
+  return oldest ? t("recap.since", { season: short(oldest.season) }) : "";
+}
+
 export function SeasonPage() {
   const [params, setParams] = useSearchParams();
   const current = useQuery(meQuery).data?.current_season;
   // Without one, or with anything that isn't a season, it is the running one
-  const period = periodOf(params.get("season"), current) || "this";
-  const label = labelOf(period, current);
+  const asked = params.get("season");
+  const period = asked === "all" ? "" : periodOf(asked, current) || "this";
+  const all = period === "";
+  // "" while the running season isn't known yet
+  const label = all ? "all" : labelOf(period, current);
   const query = useQuery({ ...recapQuery(label), enabled: label !== "" });
-  const title = label ? t("days.season", { season: short(label) }) : t("recap.name");
-  const when = query.data && dates(query.data, period);
+  const title = all ? t("recap.allSeasons") : label ? t("days.season", { season: short(label) }) : t("recap.name");
+  const under = query.data && (all ? since(query.data) : dates(query.data, period));
   return (
     <Page>
       <Heading title={title} className="text-2xl font-bold">
         {title}
       </Heading>
-      {when && <p className="text-sm text-text-muted">{when}</p>}
-      <SeasonSelect period={period} noAllTime onChange={(season) => setParams({ season }, { replace: true, preventScrollReset: true })} className="mt-3" />
+      {under && <p className="text-sm text-text-muted">{under}</p>}
+      <SeasonSelect period={period} onChange={(season) => setParams({ season: season || "all" }, { replace: true, preventScrollReset: true })} className="mt-3" />
       {query.data ? (
-        <Season season={query.data} period={period} />
+        all ? <All recap={query.data} /> : <Season season={query.data} period={period} />
       ) : query.isError ? (
         <Failed error={query.error} retry={() => void query.refetch()} texts={{ plan: t("area.planLimit") }} />
       ) : (

@@ -5,17 +5,18 @@ from unittest.mock import MagicMock, patch
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import LineString
+from django.core.cache import cache
 from django.test import TestCase
 
-from activities import days
+from activities import area_badges, days
 from activities.activity_parser import ActivityParser, ProfileManager, process_track
-from activities.badges import _available_lift_ids
 from activities.models import Activity
 from activities.signals import _flush_trip_reclusters, _local
-from activities.tasks import send_activity_summary_email_task
+from activities.tasks import refresh_badges_task, send_activity_summary_email_task
 from activities.utils import completeness
+from api.tests.test_areas import make_covered_area, make_lift
 from core.models import UserProfile
-from osm.models import Piste, Way
+from osm.models import Piste, SkiAreaNetwork, SkiAreaNetworkMember, Way
 
 from .test_process_track import make_track
 
@@ -90,9 +91,27 @@ class SoftTimeLimitTests(TestCase):
         self.patch(completeness.connection, "cursor", side_effect=SoftTimeLimitExceeded())
         self.assert_propagates(completeness._find_lifts_by_constructed_geometry, area, MagicMock())
 
-    def test_from_badge_lift_lookup(self):
-        self.patch(completeness, "get_available_lifts_in_ski_area", side_effect=SoftTimeLimitExceeded())
-        self.assert_propagates(_available_lift_ids, MagicMock(user=self.user, ski_area=None))
+    def test_from_area_badge_lines(self):
+        cache.clear()
+        area = make_covered_area()
+        members = self.patch(area_badges.area_map, "members", side_effect=SoftTimeLimitExceeded())
+
+        self.assert_propagates(area_badges.refresh, self.user, {area.pk: False})
+        members.assert_called_once()
+
+    def test_from_area_and_network_badge_judging(self):
+        cache.clear()
+        area = make_covered_area()
+        network = SkiAreaNetwork.objects.create(name="Pass")
+        for member in (area, make_covered_area("B"), make_covered_area("C")):
+            make_lift(member)
+            SkiAreaNetworkMember.objects.create(ski_area_network=network, member=member)
+        for target in ("_visit_rows", "_judge_area"):
+            with self.subTest(target), patch.object(area_badges, target, side_effect=SoftTimeLimitExceeded()) as heavy:
+                self.assert_propagates(
+                    refresh_badges_task, self.user.pk, [["2026-01-01T12:00:00+00:00", "", [area.pk]]]
+                )
+                heavy.assert_called_once()
 
     def test_from_trip_clustering(self):
         with patch("activities.trips.cluster_activities_into_trips", side_effect=SoftTimeLimitExceeded()):

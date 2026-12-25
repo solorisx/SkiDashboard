@@ -68,6 +68,17 @@ class TempDirMixin:
         return path
 
 
+class NameTests(SimpleTestCase):
+    def test_the_file_names_regions_as_they_are_called(self):
+        with gzip.open(FILE, "rt", encoding="utf-8") as lines:
+            next(lines)
+            rows = {row["code"]: row for row in map(json.loads, lines)}
+        for code, record in rows.items():
+            self.assertEqual(make_boundaries.renamed(dict(record)), record, code)
+        self.assertEqual((rows["IT-BZ"]["name_de"], rows["IT-TN"]["name_en"]), ("Südtirol", "Trentino"))
+        self.assertEqual((rows["CH-VS"]["name_en"], rows["FR-73"]["name_de"]), ("Valais", "Savoie"))
+
+
 class EncodingTests(SimpleTestCase):
     def test_round_trip(self):
         ring = [(7.0001, 46.5), (-0.5, 46.5), (-0.5, -33.0009), (7.0001, 46.5)]

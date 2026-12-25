@@ -1,0 +1,78 @@
+/* The public front page, on top of account.css. Colours come from design-tokens.css. */
+
+/* Side padding stays narrow on a small screen with large text */
+.page.landing { gap: 1.5rem; padding-inline: min(1.25rem, 5vw); }
+
+.landing header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; }
+.landing .brand { justify-content: flex-start; min-height: 2.75rem; font-size: 1.375rem; }
+.landing .brand img { width: 2.5rem; height: 2.5rem; }
+.sign-in { display: inline-flex; align-items: center; justify-content: flex-end; min-width: 2.75rem; min-height: 2.75rem; font-weight: 700; }
+
+.landing main { gap: 1.5rem; }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+
+.landing h1 {
+    max-width: 7.5em;
+    margin: 0 0 0.5rem;
+    font-size: 2rem;
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    overflow-wrap: break-word; /* whole words */
+    hyphens: manual;
+}
+.intro p { margin: 0; color: var(--sl-text-secondary); }
+
+.example {
+    margin: 0;
+    overflow: hidden;
+    background: var(--sl-bg-card);
+    border: 1px solid var(--sl-border);
+    border-radius: 0.75rem;
+}
+.ridge { display: block; width: 100%; height: auto; background: var(--sl-bg-subtle); }
+.hill { fill: var(--sl-border-strong); }
+.cable { stroke: var(--sl-text-secondary); }
+.run { stroke: var(--sl-sign-red); }
+.cabins { fill: var(--sl-text-secondary); }
+
+.example figcaption { padding: 0.5rem min(1rem, 4vw) 0; font-size: 0.75rem; font-weight: 600; color: var(--sl-text-muted); }
+.fresh { margin: 0; padding: 0.25rem min(1rem, 4vw) 0; font-size: 1.25rem; font-weight: 800; line-height: 1.5; }
+.fresh mark {
+    padding: 0.125rem 0.375rem;
+    color: var(--sl-on-new);
+    background: var(--sl-new);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.example ul { display: grid; gap: 0.5rem; margin: 0; padding: 0.75rem min(1rem, 4vw); list-style: none; }
+/* With large text the name goes below its sign, so that words stay whole */
+.example li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+.example li > :last-child { flex: 1 1 8em; min-width: 0; line-height: 1.25; }
+.example strong, .example small { display: block; }
+.example small { font-size: 0.75rem; color: var(--sl-text-muted); }
+
+.sign { display: inline-grid; flex: none; place-items: center; width: 2.25rem; height: 2.25rem; border: 2px solid var(--sl-new); }
+.sign.lift { color: var(--sl-text-primary); background: var(--sl-bg-card); border-radius: 0.5rem; }
+.sign.lift svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sign.piste { color: var(--sl-on-primary); background: var(--sl-sign-red); border-radius: 50%; font-size: 0.875rem; font-weight: 700; }
+
+.points { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--sl-border); }
+.landing h2 { margin: 0 0 0.5rem; padding: 0; font-size: 1.125rem; line-height: 1.3; border: 0; }
+.points p { margin: 0; color: var(--sl-text-secondary); }
+
+.covered { display: inline-flex; align-self: flex-start; align-items: center; min-height: 2.75rem; font-weight: 700; }
+
+/* Two columns from 800 px; in em, so that a larger text setting keeps one */
+@media (min-width: 50em) {
+    .page.landing { max-width: 62.5rem; }
+    .hero { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 4rem; padding-top: 3rem; }
+    .intro { align-self: end; }
+    .example { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+    .start { align-self: start; }
+    .start .button { display: inline-flex; width: auto; padding-inline: 1.75rem; }
+    .landing h1 { font-size: 3rem; }
+    .points { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; padding-top: 2rem; }
+    .points p { font-size: 0.9375rem; }
+}

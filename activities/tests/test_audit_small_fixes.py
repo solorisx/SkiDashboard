@@ -62,7 +62,7 @@ class TemplateLinkTests(SimpleTestCase):
 
 class AnonymousNavbarTests(TestCase):
     def test_brand_and_links_are_public(self):
-        html = self.client.get(reverse("landing")).content.decode()
+        html = self.client.get(reverse("privacy_policy")).content.decode()
         navbar = html[html.index("<nav") : html.index("</nav>")]
         links = [a["href"] for tag, a in Elements(navbar).elements if tag == "a"]
         self.assertEqual(links, ["/", reverse("account_login"), reverse("account_signup")])

@@ -31,6 +31,13 @@ REGIONS_AT_LEVEL_4 = ("CH", "AT", "DE", "IT")
 REGIONS_AT_LEVEL_6 = ("FR",)
 SPLIT_REGION = "IT-32"
 SPLIT_INTO = ("IT-BZ", "IT-TN")
+# Where the map's tags don't name the region as it is called in a language
+NAMES = {
+    "CH-VS": {"name_en": "Valais"},
+    "IT-36": {"name_en": "Friuli-Venezia Giulia"},
+    "IT-BZ": {"name": "Südtirol - Alto Adige", "name_de": "Südtirol"},
+    "IT-TN": {"name": "Trentino", "name_en": "Trentino", "name_de": "Trentino", "name_fr": "Trentin"},
+}
 QUERY = """
 [out:json][timeout:900][maxsize:1073741824];
 (
@@ -91,6 +98,14 @@ def code_of(tags):
     if level == "6" and (country in REGIONS_AT_LEVEL_6 or code in SPLIT_INTO):
         return code
     return None
+
+
+def renamed(row):
+    """The row with the names it goes by. A French département has its French name in every language."""
+    if row["code"].startswith("FR-"):
+        row.update(dict.fromkeys(("name_en", "name_de", "name_fr"), row["name"]))
+    row.update(NAMES.get(row["code"], {}))
+    return row
 
 
 def simplify(line, tolerance_m=TOLERANCE_M):
@@ -302,7 +317,7 @@ def rows(relations, ways, problems):
         row = {"code": code, "country": code[:2], "name": name}
         row.update({f"name_{language}": tags.get(f"name:{language}") or name for language in ("en", "de", "fr")})
         row["polygons"] = [[encode_ring(ring.coords) for ring in part] for part in parts]
-        yield row
+        yield renamed(row)
 
 
 def write(path, date, found):

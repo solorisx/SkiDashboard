@@ -420,6 +420,14 @@ class Places(PlaceTestCase, BadgesApiTestCase):
         self.go(areas[0], 1)
         self.assertEqual(self.rows("next"), {})
 
+    def test_two_regions_are_two_rows(self):
+        areas = [*self.places(3), *self.places(3, "CH-GR")]
+        for number, area in enumerate(areas):
+            self.go(area, number + 1)
+        self.judge(*areas)
+        found = [(row["family"], row["place"]["code"]) for row in self.get()["earned"] if row["place"]]
+        self.assertEqual(sorted(found), [("country", "CH"), ("region", "CH-GR"), ("region", "CH-VS")])
+
     def test_the_day_says_the_family(self):
         _, days = self.three_visited()
         badges = self.get(url=f"/api/v1/days/{days[2].pk}")["badges"]

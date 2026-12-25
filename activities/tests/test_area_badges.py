@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from activities import area_backfill, area_badges, badges, reprocess_campaign, ride_edits, tasks
 from activities.badges import assign_badges, reassign_all_badges, refresh_badges, schedule_badge_refresh
-from activities.models import Activity, ActivityBadge, Badge, LiftRide
+from activities.models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, make_piste, name_apart, ride
 from api.tests.test_gone import import_without, run
 from core.models import UserProfile
@@ -187,6 +187,11 @@ class Keeping(AreaBadgesTestCase):
         self.judge(removing=True)
         self.assertEqual(self.held(), before)
 
+        # Ridden on a day before the award, as after a re-read: with it too few, without it enough
+        self.day(at(2025, 12, 1), [Piste.objects.latest("pk")])
+        self.judge(removing=True)
+        self.assertEqual(self.held()["PISTES:75"], before["PISTES:75"])
+
     def test_a_new_lift_takes_nothing_away(self):
         lifts = self.lifts(4)
         first = self.day(at(2026, 1, 1), lifts)
@@ -291,6 +296,44 @@ class Keeping(AreaBadgesTestCase):
         topology.bump()
         self.judge(removing=True)
         self.assertEqual({self.held()["PISTES:100"], self.held()["BLACK"]}, {day.pk})
+
+
+class DrawnAnew(AreaBadgesTestCase):
+    """A ridden line is drawn anew after the award, with the rides on the new one, and the map grows."""
+
+    def redraw(self, old, make, rides, field):
+        new = make(self.area)  # stored now, after the awards
+        rides.objects.filter(**{field: old}).update(**{field: new})
+        import_without(old)
+        return new
+
+    def test_a_redrawn_lift_stays_counted_at_a_correction_elsewhere(self):
+        lifts = self.lifts(4)
+        self.day(at(2026, 1, 1), lifts[:2])
+        other = self.day(at(2026, 1, 2), lifts[:1])
+        self.judge()
+        self.assertIn("LIFTS:50", self.held())
+        self.redraw(lifts[1], make_lift, LiftRide, "aerialway")
+        make_lift(self.area)
+        make_lift(self.area)
+        topology.bump()
+        other.delete()
+        self.judge(removing=True)
+        self.assertIn("LIFTS:50", self.held())
+
+    def test_a_redrawn_piste_stays_counted_at_a_correction_elsewhere(self):
+        self.lifts(1)  # what is gone is told by the lifts that the latest import confirmed
+        pistes = self.pistes(4)
+        self.day(at(2026, 1, 1), pistes[:2])
+        other = self.day(at(2026, 1, 2), pistes[:1])
+        self.judge()
+        self.assertIn("PISTES:50", self.held())
+        new = self.redraw(pistes[1], make_piste, PisteRide, "piste")
+        name_apart(new, make_piste(self.area), make_piste(self.area))
+        topology.bump()
+        other.delete()
+        self.judge(removing=True)
+        self.assertIn("PISTES:50", self.held())
 
 
 class Running(AreaBadgesTestCase):
@@ -937,6 +980,23 @@ class Networks(NetworkTestCase):
         self.assertEqual(read(self.areas[2]), {area.pk for area in self.areas})
         self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
 
+    def test_a_redrawn_lift_takes_no_network_badge_away(self):
+        self.visit_all()
+        other = self.visit(1, at(2026, 1, 9))
+        self.judge_all()
+        self.assertIn("HALF", self.network_held())
+        area = self.areas[1]
+        old = self.of[area.pk][0]
+        new = make_lift(area)  # stored now, after the awards
+        LiftRide.objects.filter(aerialway=old).update(aerialway=new)
+        import_without(old)
+        for _ in range(2):
+            make_lift(area)
+        topology.bump()
+        other.delete()
+        self.judge(area, removing=True)
+        self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
+
     def test_the_badges_are_shown(self):
         self.visit_all()
         self.judge_all()
@@ -976,7 +1036,7 @@ def place(area, region="CH-VS", since=date(2020, 1, 1)):
     """Count the area in the country and region, as ``osm.places`` would."""
     region_row(region[:2])
     found = region_row(region)
-    SkiArea.objects.filter(pk=area.pk).update(region=found, country=found.country, counted_since=since)
+    SkiArea.objects.filter(pk=area.pk).update(region=found, country=found.country, counted_since=since, lift_count=3)
 
 
 class PlaceTestCase(AreaBadgesTestCase):
@@ -1239,6 +1299,17 @@ class PlacesKept(PlaceTestCase):
         self.correct(areas[2], days[0])
         self.assertEqual(self.place_held(), {50: days[1].pk})
 
+    def test_an_area_that_never_counted_does_not_keep_it(self):
+        areas = self.places(3)
+        small = self.places(1)[0]
+        SkiArea.objects.filter(pk=small.pk).update(counted_since=None, lift_count=2)
+        days = [self.go(area, number + 1) for number, area in enumerate([*areas[:2], small])]
+        self.judge(*areas, small)
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+        self.unride(days[1])
+        self.correct(areas[1], days[1])
+        self.assertEqual((self.place_held(), self.place_held("CH")), ({}, {}))
+
     def test_a_later_day_takes_over_when_the_holder_lost_its_rides(self):
         areas, days = self.three_visited()
         again = self.go(areas[2], 1, month=2)
@@ -1398,6 +1469,44 @@ class AtOnce(TransactionTestCase):
 
         self.assertEqual(errors, [])
         self.assertEqual(ActivityBadge.objects.count(), 1)
+
+
+class PlaceBackfillAtOnce(TransactionTestCase):
+    def test_two_runs_make_one_award(self):
+        cache.clear()
+        user = User.objects.create_user("u")
+        UserProfile.objects.create(user=user)
+        for number in range(3):
+            area = make_covered_area(f"Area {number}")
+            place(area)
+            ride(user, area, [make_lift(area)], at(2026, 1, 1 + number))
+        errors = []
+        real = area_badges._held
+
+        def slow(*args):
+            found = real(*args)
+            time.sleep(0.5)  # the other run has time to find no award
+            return found
+
+        def task():
+            try:
+                area_badges.backfill_places(User.objects.select_related("userprofile").get(pk=user.pk))
+            except Exception as error:
+                errors.append(error)
+            finally:
+                connection.close()
+
+        with patch.object(area_badges, "_held", slow):
+            threads = [threading.Thread(target=task) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+
+        self.assertEqual(errors, [])
+        keys = list(ActivityBadge.objects.values_list("badge__natural_key", flat=True))
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(len(keys), 4)  # half and all, of the region and the country
 
 
 class NetworkAtOnce(TransactionTestCase):

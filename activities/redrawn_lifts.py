@@ -102,5 +102,6 @@ def _move_day(activity_id, user_id, moves):
         move_to(rides, moves)
         activity.user = owner
         assign_badges(activity)
-        schedule_badge_refresh(user_id, activity.start_time, activity.timezone, [activity.ski_area_id])
+        # With the line: the lift can lie in an area that the day crosses but isn't assigned to
+        schedule_badge_refresh(user_id, activity.start_time, activity.timezone, [activity.ski_area_id], activity.geom)
     return len(rides)

@@ -11,7 +11,7 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
-import { noRecap, recap, recapArea } from "../src/season/fixtures";
+import { allSeasons, noRecap, recap, recapArea } from "../src/season/fixtures";
 
 import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
@@ -394,12 +394,15 @@ const settings = {
 };
 
 const SCREENS: Screen[] = [
-  { name: "days", path: "/app/", ready: "Season 2024/2025" },
+  { name: "days", path: "/app/", ready: "Season 2024/25" },
   // The seeded clock stands in 2025/26
   { name: "season", path: "/app/season", ready: "ski days in" },
   { name: "season-past", path: "/app/season?season=2024-2025", ready: "ski days in" },
   { name: "season-none", path: "/app/season?season=2023-2024", ready: "No ski day in this season." },
   { name: "season-error", path: "/app/season", ready: "Something went wrong.", mock: { url: "**/api/v1/recap?*", status: 400, json: {} } },
+  { name: "season-all", path: "/app/season?season=all", ready: "ridden" },
+  { name: "season-all-error", path: "/app/season?season=all", ready: "Something went wrong.", mock: { url: "**/api/v1/recap", status: 400, json: {} } },
+  { name: "season-all-none", path: "/app/season?season=all", ready: "No ski day yet.", mock: { url: "**/api/v1/recap", json: { ...allSeasons, days: 0, seasons: [], areas: [], best: [] } } },
   { name: "day-new", path: "/app/", map: true, day: "10 Jan 2026", ready: "3 new pistes, 1 new lift" },
   { name: "day-nothing-new", path: "/app/", map: true, day: "11 Jan 2026", ready: "First this season: 2 pistes" },
   { name: "day-two-areas", path: "/app/", map: true, day: "7 Mar 2026", ready: "Fictive Peak · Fictive Far" },
@@ -1197,6 +1200,130 @@ const splitWords = (page: Page) =>
   });
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** Ten seasons with more months than fit beside each other, and only one */
+const TEN_SEASONS = {
+  ...allSeasons,
+  seasons: Array.from({ length: 10 }, (_, i) => ({
+    season: `${2026 - i}-${2027 - i}`,
+    days: 36,
+    months: [10, 11, 12, 13, 14, 15, 16, 17, 18].map((at) => ({ month: `${2026 - i + Math.floor((at - 1) / 12)}-${String(((at - 1) % 12) + 1).padStart(2, "0")}-01`, days: at - 9 })),
+  })),
+};
+const ONE_SEASON = { ...allSeasons, days: 3, seasons: allSeasons.seasons!.slice(0, 1), areas: allSeasons.areas.slice(3, 5), best: [] };
+
+/** Each season's total is inside its card, in the column or under the season, without scrolling */
+async function expectTotals(page: Page) {
+  const card = (await page.getByRole("table").locator("..").boundingBox())!;
+  for (const row of await page.locator("tbody tr").all()) {
+    const column = row.locator("td").last();
+    const total = (await column.isVisible()) ? column : row.locator("th b");
+    const box = (await total.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(card.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+  }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, all seasons`, () => {
+    test.use({ theme });
+    for (const [name, json] of [
+      ["season-all-fictive", allSeasons],
+      ["season-all-ten", TEN_SEASONS],
+      ["season-all-one", ONE_SEASON],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        await page.route("**/api/v1/recap", (route) => route.fulfill({ json }));
+        await page.goto("/app/season?season=all");
+        await expect(page.getByRole("table")).toBeVisible();
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await expectTotals(page);
+        await checkScreen(name);
+      });
+    }
+  });
+}
+
+/** A made-up season of `count` ski days, every `step` days from the first; every third with something new */
+function calendar(count: number, step = 1) {
+  const dates = Array.from({ length: count }, (_, i) => ({
+    date: new Date(Date.UTC(2025, 10, 22 + i * step)).toISOString().slice(0, 10),
+    day_id: 1,
+    area: "Fictive Peak",
+    new: i % 3 ? 0 : 4,
+  }));
+  const areas = [recapArea(1, "Fictive Peak", count, { new: { lifts: 0, pistes: dates.reduce((sum, day) => sum + day.new, 0) } })];
+  return { ...recap, days: count, first: dates[0]!.date, last: dates.at(-1)!.date, new: areas[0]!.new, areas, best: [], dates };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's calendar`, () => {
+    test.use({ theme });
+    // Three days lie on both sides of the new year; 120 days fill months of 31
+    for (const [count, step] of [[1, 1], [3, 20], [45, 3], [120, 1]] as const) {
+      test(`season-calendar-${count}`, async ({ page, checkScreen }) => {
+        await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: count === 45 ? recap : calendar(count, step) }));
+        await page.goto("/app/season?season=2025-2026");
+        const marks = page.getByRole("region", { name: "Ski days" }).getByRole("link");
+        await expect(marks).toHaveCount(count);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        for (const mark of await marks.all()) {
+          const box = (await mark.boundingBox())!;
+          expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.5);
+        }
+        await checkScreen(`season-calendar-${count}`);
+      });
+    }
+  });
+}
+
+test("season: a day of the calendar opens by keyboard, and Back returns to the same place", async ({ page }) => {
+  await mockDay(page, busy(16));
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: calendar(120) }));
+  await page.goto("/app/season?season=2025-2026");
+  const mark = page.getByRole("link", { name: "19 March 2026, Fictive Peak, 4 new" });
+  await mark.focus();
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/days\/1$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/season\?season=2025-2026$/);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+});
+
+for (const width of [320, 360]) {
+  test(`season: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await page.route("**/api/v1/recap", (route) => route.fulfill({ json: TEN_SEASONS }));
+    await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+    for (const [name, path] of [
+      ["season-all", "/app/season?season=all"],
+      ["season", "/app/season"],
+    ]) {
+      await page.goto(path!);
+      await expect(page.getByRole("heading", { name: "Best days" })).toBeVisible();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+        if (name === "season-all") await expectTotals(page);
+        for (const target of await page.locator("main select, main a").all()) {
+          expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+        }
+        for (const mark of await page.locator('section[aria-labelledby="recap-dates"] a').all()) {
+          expect((await mark.boundingBox())!.width, size).toBeGreaterThanOrEqual(43.5);
+        }
+      }
+      await page.screenshot({ path: `e2e-results/screens/${name}-${width}-large-text.png`, fullPage: true });
+      if (name === "season-all") {
+        await page.addStyleTag({ content: "html { font-size: 100% }" });
+        await expectTotals(page);
+        await page.screenshot({ path: `e2e-results/screens/${name}-${width}.png`, fullPage: true });
+      }
+    }
+  });
+}
 
 // Long names, an unnamed lift, never ridden, one day, 60 days; at 320 px and at the size of the project
 for (const theme of ["light", "dark"] as const) {
@@ -2427,7 +2554,7 @@ test.describe("navigation", () => {
     await expect(page).toHaveURL(/\/lifts\/\d+\?season=2024-2025$/);
     // The same count as on the row, and only days of that season
     await expect(page.locator("[data-figures]")).toContainText(new RegExp(`· ${count} rides? on `));
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Season 2024/2025");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Season 2024/25");
     await page.goBack();
     await expect(season).toHaveValue("2024-2025");
   });
@@ -4492,7 +4619,7 @@ test("the season's page is reached from the days, and keeps its season through a
   await page.reload();
   await expect(season).toHaveValue("2024-2025");
   await page.goBack();
-  await page.getByRole("link", { name: "Season 2024/2025" }).click();
+  await page.getByRole("link", { name: "Season 2024/25" }).click();
   await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
   await expect(heading).toHaveText("Season 2024/25");
 });
