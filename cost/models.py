@@ -1,5 +1,7 @@
 from django.db import models
+from django.db.models import F, Q
 from djmoney.models.fields import MoneyField
+from djmoney.settings import CURRENCY_CHOICES
 from osm.models import SkiArea, SkiAreaNetwork
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -14,11 +16,29 @@ class TicketPrice(models.Model):
     skiarea = models.ForeignKey(SkiArea, on_delete=models.CASCADE)
     name = models.CharField(max_length=255, null=True, blank=True)
     price = MoneyField(max_digits=14, decimal_places=2, default_currency="CHF")
+    # The highest price where the area changes it from day to day, in the currency of ``price``, which is then
+    # the lowest. Empty: a fixed price. Only for general prices: what a user paid is exact
+    price_high = models.DecimalField("highest price", max_digits=14, decimal_places=2, null=True, blank=True)
     valid_from = models.DateField()
     valid_until = models.DateField()
     user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        # Two constraints: a form leaves out one that names a field it doesn't show, such as the user
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(price_high__isnull=True) | Q(price_high__gte=F("price")),
+                name="cost_ticket_price_high_not_below",
+                violation_error_message="The highest price must not be below the price.",
+            ),
+            models.CheckConstraint(
+                condition=Q(price_high__isnull=True) | Q(user__isnull=True),
+                name="cost_ticket_price_high_general_only",
+                violation_error_message="Only a general price can have a highest price.",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.name} - {self.price} - {self.skiarea}"
@@ -46,6 +66,123 @@ class TicketPrice(models.Model):
         ):
             raise ValidationError("A price for this ski area, type and date range already exists")
         super().clean()
+
+
+class PassOffer(models.Model):
+    """What a pass is sold for in one season: the adult list price. ``SeasonPass`` is what a user paid."""
+
+    skiarea = models.ForeignKey(SkiArea, on_delete=models.CASCADE, related_name="pass_offers", null=True, blank=True)
+    skiarea_network = models.ForeignKey(
+        SkiAreaNetwork, on_delete=models.CASCADE, related_name="pass_offers", null=True, blank=True
+    )
+    price = MoneyField(max_digits=14, decimal_places=2, default_currency="CHF")
+    valid_from = models.DateField()
+    valid_until = models.DateField()
+    presale_price = models.DecimalField(
+        "pre-sale price", max_digits=14, decimal_places=2, null=True, blank=True, help_text="In the price's currency."
+    )
+    presale_until = models.DateField("pre-sale until", null=True, blank=True)
+    source_url = models.URLField("source", max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(skiarea__isnull=True, skiarea_network__isnull=False)
+                | Q(skiarea__isnull=False, skiarea_network__isnull=True),
+                name="cost_offer_one_target",
+                violation_error_message="Choose either a ski area or a ski area network.",
+            ),
+            models.CheckConstraint(
+                condition=Q(valid_until__gte=F("valid_from")),
+                name="cost_offer_dates_in_order",
+                violation_error_message="Valid until must not be before valid from.",
+            ),
+            models.CheckConstraint(
+                condition=Q(price__gte=0),
+                name="cost_offer_price_not_negative",
+                violation_error_message="The price must not be negative.",
+            ),
+            models.CheckConstraint(
+                condition=Q(presale_price__isnull=True) | Q(presale_price__gte=0),
+                name="cost_offer_presale_not_negative",
+                violation_error_message="The pre-sale price must not be negative.",
+            ),
+            models.CheckConstraint(
+                condition=Q(presale_price__isnull=True, presale_until__isnull=True)
+                | Q(presale_price__isnull=False, presale_until__isnull=False),
+                name="cost_offer_presale_complete",
+                violation_error_message="Fill in both the pre-sale price and its last day, or neither.",
+            ),
+            models.CheckConstraint(
+                condition=Q(presale_price__isnull=True) | Q(presale_price__lte=F("price")),
+                name="cost_offer_presale_not_above",
+                violation_error_message="The pre-sale price must not be above the price.",
+            ),
+            models.UniqueConstraint(
+                fields=["skiarea", "valid_from"],
+                name="cost_offer_one_per_area_and_start",
+                violation_error_message="This ski area already has an offer from this day.",
+            ),
+            models.UniqueConstraint(
+                fields=["skiarea_network", "valid_from"],
+                name="cost_offer_one_per_network_and_start",
+                violation_error_message="This network already has an offer from this day.",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.skiarea or self.skiarea_network} - {self.price} - {self.valid_from} - {self.valid_until}"
+
+    def clean(self):
+        super().clean()
+        # Overlapping dates are refused here only; the database refuses the same start
+        if (self.skiarea_id is None) == (self.skiarea_network_id is None) or not (self.valid_from and self.valid_until):
+            return
+        if (
+            PassOffer.objects.filter(
+                skiarea_id=self.skiarea_id,
+                skiarea_network_id=self.skiarea_network_id,
+                valid_from__lte=self.valid_until,
+                valid_until__gte=self.valid_from,
+            )
+            .exclude(pk=self.pk)
+            .exists()
+        ):
+            raise ValidationError("Another offer for this ski area or network covers some of these days.")
+
+
+class ComparisonRate(models.Model):
+    """What one unit of a currency is worth in CHF, from a day on. Only to compare listed offers."""
+
+    currency = models.CharField(max_length=3, choices=CURRENCY_CHOICES)
+    valid_from = models.DateField()
+    chf = models.DecimalField("value in CHF", max_digits=14, decimal_places=6, help_text="Value of one unit.")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(chf__gt=0),
+                name="cost_rate_positive",
+                violation_error_message="The value must be more than 0.",
+            ),
+            models.CheckConstraint(
+                condition=~Q(currency="CHF"),
+                name="cost_rate_not_chf",
+                violation_error_message="CHF needs no rate.",
+            ),
+            models.UniqueConstraint(
+                fields=["currency", "valid_from"],
+                name="cost_rate_one_per_currency_and_start",
+                violation_error_message="This currency already has a rate from this day.",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.currency} {self.chf} from {self.valid_from}"
 
 
 class PassUsage(NamedTuple):

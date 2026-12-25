@@ -234,7 +234,10 @@ SkiDashboard/
 - **LiftFilterConfig** — Not a DB model; a config class that manages global + per-user aerialway type exclusions
 
 ### Cost App
-- **TicketPrice** — Day/season pass pricing per ski area and date range
+- **TicketPrice** — Day-ticket price per ski area and date range: without a user the general (listed) price, with `price_high` where it changes from day to day (`price` is then the lowest, and what calculations read); with a user what they paid
+- **PassOffer** — Listed price of a pass for one season: a `SkiArea` or a `SkiAreaNetwork`, optional pre-sale price and last day, source. No calculation reads it yet
+- **ComparisonRate** — CHF value of one unit of a currency from a day on, only to compare listed offers: the latest that started on or before the last day of the season, or today if that is earlier. Stored amounts and verdicts are never converted
+- Listed prices are adult list prices, entered in the Django admin. "Prices to check" (linked from the ticket prices) lists areas skied in this or last season without a general price on 1 February of this season (`cost/price_check.py`)
 - **SeasonPass** — User season pass: covers a `SkiArea` OR a `SkiAreaNetwork`. Includes `cost_per_day` property
 
 ## Key URL Routes
