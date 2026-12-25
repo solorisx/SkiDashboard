@@ -227,27 +227,30 @@ export async function dropOlder() {
   }
 }
 
+/** The list of the days, not that of one lift or piste. */
+const LIST = /\/api\/v1\/days(\?(?!.*_id=)|$)/;
+
 /**
- * Of other builds' answers: those of a build that can still start without a signal stay. If this build can read none of
- * them, the newest that it can read stays too, until it has its own (`dropOlder`): without that round, as with data
- * saving on, there would be one more after every update. None stays longer than any stored answer.
+ * Of other builds' answers: those of a build that can still start without a signal stay. If this build can read the list
+ * of the days in none of them, the newest that has one it can read stays too, until it has its own (`dropOlder`):
+ * without that round, as with data saving on, there would be one more after every update. Where no build has the list,
+ * any answer counts. None stays longer than any stored answer.
  */
 async function thin(user: string) {
-  let served = false;
-  let newest: { name: string; at: number } | undefined;
+  const others: { name: string; starts: boolean; any: number; list: number }[] = [];
   for (const name of await buildsOf(user)) {
     if (name === cacheOf(user)) continue;
     const starts = await canStart(user, name);
     await change(user, shrink, name);
     const readable = (await (await caches.open(name)).matchAll()).filter(isReadable);
-    const at = Math.max(0, ...readable.map(timeOf));
-    if (starts) served ||= at > 0;
-    else if (at > (newest?.at ?? 0)) {
-      if (newest) await caches.delete(newest.name);
-      newest = { name, at };
-    } else await caches.delete(name);
+    const list = readable.filter(({ headers }) => LIST.test(headers.get("X-Stored-Url")!));
+    others.push({ name, starts, any: Math.max(0, ...readable.map(timeOf)), list: Math.max(0, ...list.map(timeOf)) });
   }
-  if (served && newest) await caches.delete(newest.name);
+  const by = others.some(({ list }) => list) ? "list" : "any";
+  const served = others.some((other) => other.starts && other[by]);
+  const rest = others.filter(({ starts }) => !starts).toSorted((a, b) => b[by] - a[by]);
+  const spare = !served && rest[0]?.[by] ? rest[0] : undefined;
+  for (const other of rest) if (other !== spare) await caches.delete(other.name);
 }
 
 /** At the start of the app, which loads this file. */

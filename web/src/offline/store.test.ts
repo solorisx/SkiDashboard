@@ -808,3 +808,17 @@ test("a build that can start but holds nothing readable: the newest readable sta
   await sweep();
   expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-b.js", "slopelog-data-1-index-on.js"].toSorted());
 });
+
+test.each([
+  ["can start", true],
+  ["can't start", false],
+])("a newer build that %s and holds no list doesn't displace the one with the list", async (_, starts) => {
+  readable("index-a.js", [DAYS], 2000);
+  readable("index-b.js", ["/api/v1/me", "/api/v1/days?page=1&page_size=50&lift_id=1"], 1000);
+  if (starts) programs.add("index-b.js");
+  await sweep();
+  expect([...all.keys()]).toContain("slopelog-data-1-index-a.js");
+  expect(all.has("slopelog-data-1-index-b.js")).toBe(starts);
+  server = noNetwork;
+  expect(await read()).toEqual(["index-a.js"]);
+});
