@@ -54,7 +54,7 @@ One person maintains this, for a small number of passes and areas.
 
 **`SkiAreaNetworkMember`**: an area may have several periods in a network, each with its own `max_days`.
 - The unique pair of network and area is replaced by a constraint that periods of the same pair don't overlap. Both dates count as included; an empty one is open. No database extension is needed.
-- A day is covered by the period that holds it, and that period's limit applies. Days are counted per pass and period.
+- A day is covered by the period that holds it, and that period's limit applies. Days are counted over the whole pass.
 
 Constraints are in the database and the forms. Staff edit all of this in the admin, which stays in Django (ADR-0012).
 
