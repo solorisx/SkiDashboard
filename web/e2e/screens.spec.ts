@@ -94,6 +94,7 @@ const pistes = GRADES.map((difficulty, i) => ({
   difficulty,
   is_new_ever: i < 6,
   is_new_season: true,
+  listed: true,
 }));
 
 /** A day with everything: long names, every grade, lift type and rarity; an area with `total` lifts */

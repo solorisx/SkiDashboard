@@ -252,9 +252,7 @@ test.each([
 /** The fill and the edge of a line of the area, its third piste without a grade. */
 function colours(dark: boolean, key: string, difficulty: string | null = null) {
   const input = data();
-  input.lines = input.lines.map((line) =>
-    keyOf(line) === "piste-13" && "piste" in line ? { ...line, piste: { ...line.piste, difficulty } } : line,
-  );
+  for (const one of input.geometry.pistes.features) if (one.properties.piste === 13) one.properties.difficulty = difficulty;
   const { colour, edge } = areaFeatures(input, dark).find((feature) => feature.properties.key === key)!.properties;
   return [colour, edge];
 }
@@ -268,6 +266,16 @@ test("on the dark ground the edges are lightened, and the grey of a piste withou
   expect(colours(true, "piste-13")).toEqual(["#9aa2ad", "#9aa2ad"]);
   // Freeride is the same grey: its fill is lightened too
   expect(colours(true, "piste-13", "freeride")).toEqual(["#9aa2ad", "#9aa2ad"]);
+});
+
+test("each way of a piste is drawn in its own grade", () => {
+  for (const [name, value] of Object.entries(TOKENS)) document.documentElement.style.setProperty(`--sl-${name}`, value);
+  const input = data();
+  const [first] = input.geometry.pistes.features.filter((one) => one.properties.piste === 11);
+  first!.properties.difficulty = "expert";
+  const drawn = areaFeatures(input).filter((feature) => feature.properties.key === "piste-11");
+  expect(drawn.map((feature) => feature.properties.colour)).toEqual(["#0b1220", ...drawn.slice(1).map(() => "#1d4ed8")]);
+  expect(drawn.length).toBeGreaterThan(1);
 });
 
 test.each([

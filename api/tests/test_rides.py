@@ -23,7 +23,7 @@ from activities.ingest.track import Track, TrackPoint
 from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide, RideCorrection
 from activities.utils import completeness_cache
 from core.models import UserProfile
-from osm import topology
+from osm import piste_groups, topology
 from osm.nearby import gone_parts
 from osm.models import Aerialway, Node, Piste, Station, Way, WayNode
 
@@ -482,7 +482,10 @@ class Refusals(RideTestCase):
                 self.assert_error(self.add(lift_id=huge, revision=revision), 404, "not_found")
                 self.assert_error(self.remove_piste(Aerialway(pk=huge), revision=revision), 404, "not_found")
             self.assert_error(self.change(self.ride, lift_id=10**9, revision=revision), 404, "not_found")
-            self.assert_error(self.remove_piste(make_piste(self.area), revision=revision), 404, "not_found")
+            elsewhere = make_piste(self.area)
+            # Apart, or it would be part of the unnamed piste on the run
+            Piste.objects.filter(pk=elsewhere.pk).update(geom=LineString((20, 30), (20, 30.001), srid=4326))
+            self.assert_error(self.remove_piste(elsewhere, revision=revision), 404, "not_found")
             for activity in (foreign, Activity(pk=10**9)):
                 self.assert_error(self.add(activity=activity, revision=revision), 404, "not_found")
         self.assertEqual(self.state(), before)
@@ -647,6 +650,23 @@ class NearbyPistes(PisteTestCase):
         self.assertNotIn(away.pk, [i for x in found for i in x["piste_ids"]])
         self.assertTrue(crossed.pk and sled.pk and route.pk)
 
+    def test_a_piste_in_two_grades_is_offered_once_in_the_longest_parts(self):
+        short = self.way("Twice", (0.001, 0), (0.001, 0.003), difficulty="advanced")
+        long = self.way("Twice", (0.001, 0.003), (0.001, 0.01))
+        (found,) = self.near()
+        self.assertEqual((found["piste_ids"], found["difficulty"]), ([short.pk, long.pk], "easy"))
+        # A longer part that doesn't count names the grade, as on the area's page
+        self.way("Twice", (0.001, 0.01), (0.001, 0.03), difficulty="intermediate", kind="connection")
+        (found,) = self.near()
+        self.assertEqual((found["piste_ids"], found["difficulty"]), ([short.pk, long.pk], "intermediate"))
+
+    def test_a_piste_of_two_names_takes_that_of_its_longest_way(self):
+        ways = [self.way("Top Part", (0.001, 0), (0.001, 0.003)), self.way("Bottom", (0.001, 0.003), (0.001, 0.01))]
+        Piste.objects.filter(pk__in=[way.pk for way in ways]).update(ref="5")
+        Piste.objects.filter(pk=ways[1].pk).update(length=ways[0].length + 500)
+        (found,) = self.near()
+        self.assertEqual((found["piste_ids"], found["name"], found["ref"]), ([way.pk for way in ways], "Bottom", "5"))
+
     def test_without_a_line_it_is_near_the_start(self):
         Lap.objects.filter(pk=self.run.pk).update(geom=None)
         self.way("Near", (0.015, 0), (0.015, 0.001))  # 1.4 km from the start
@@ -659,14 +679,13 @@ class NearbyPistes(PisteTestCase):
         nameless = self.chain(None, 2, east=0.002)
         long = self.chain("Long", 20, east=0.003)
         found = {tuple(x["piste_ids"]): (x["name"], x["ref"]) for x in self.near()}
-        # Another grade is another piste; an unnamed way is its own
+        # Another grade is another piste; unnamed ways that touch are one
         self.assertEqual(
             found,
             {
                 (one.pk,): ("Twin", None),
                 (two.pk,): ("Twin", None),
-                (nameless[0].pk,): (None, None),
-                (nameless[1].pk,): (None, None),
+                (nameless[0].pk, nameless[1].pk): (None, None),
                 tuple(way.pk for way in long): ("Long", None),
             },
         )
@@ -681,6 +700,7 @@ class NearbyPistes(PisteTestCase):
     def test_400_pistes(self):
         for i in range(400):
             self.way(f"Run {i}", (0.00001 * i, 0), (0.00001 * i, 0.002))
+        piste_groups.build()
         with CaptureQueriesContext(connection) as queries:
             self.assertEqual(len(self.near()), 400)
         self.assertLess(len(queries), 30)
@@ -699,6 +719,19 @@ class NearbyPistes(PisteTestCase):
         self.assertEqual(found["piste_ids"], [way.pk for way in ways])
         self.assertEqual(self.add_piste(ways).status_code, 201)
 
+    def test_a_gone_way_the_user_rode_joins_but_is_not_offered(self):
+        self.gone(self.lift, utc(1, 0))
+        # Two parts near the run, more than 2 km apart; only a gone way joins them
+        low = self.way("Long", (0.001, 0), (0.001, 0.001))
+        high = self.way("Long", (0.001, 0.03), (0.001, 0.031))
+        away = self.way("Long", (0.015, 0.001), (0.015, 0.029))
+        self.gone(away, utc(1, 0, year=2020))  # long before the day: only its rider's history holds it
+        Lap.objects.filter(pk=self.run.pk).update(geom=LineString((20, 30), (20, 30.031), srid=4326))
+        topology.bump()
+        self.assertEqual(sorted(x["piste_ids"] for x in self.near()), [[low.pk], [high.pk]])
+        PisteRide.objects.create(lap=self.run, piste=away, timestamp=self.run.start_time)
+        self.assertEqual([x["piste_ids"] for x in self.near()], [[low.pk, high.pk]])
+
     def test_gone_ways_elsewhere_are_not_looked_at(self):
         self.gone(self.lift, utc(1, 0))
         near = self.chain("1", 2)
@@ -706,7 +739,6 @@ class NearbyPistes(PisteTestCase):
         for way in (*near, *far):
             self.gone(way, utc(1, 0, month=12, year=2025))
         topology.bump()
-        self.run.refresh_from_db()
         redrawn = (40, 0.6)
         found = gone_parts(self.run.geom, self.run.start_position, ["1"], [], self.run.start_time.date(), redrawn)
         self.assertEqual(sorted(found), [way.pk for way in near])
@@ -787,7 +819,11 @@ class PisteWrites(PisteTestCase):
         make_pass(self.user, skiarea=self.area)
         way = self.ways[0]
         piste = Piste.objects.create(
-            way=Way.objects.create(osm_id=next(self.numbers)), geom=way.geom, name="Extra", piste_type="downhill"
+            way=Way.objects.create(osm_id=next(self.numbers)),
+            geom=way.geom,
+            name="Extra",
+            piste_type="downhill",
+            piste_difficulty="advanced",  # of the same grade, the unnamed ways it lies on would be its parts
         )
         (new, _), (ridden, listed, ahead) = seen()
         self.assertEqual(self.add_piste([piste]).status_code, 201)
@@ -831,6 +867,18 @@ class PisteWrites(PisteTestCase):
         self.assertEqual(self.swap(ways[0], ways[:1]).status_code, 200)
         self.assertEqual(sorted(way for way, _ in self.on_run()), sorted(way.pk for way in [ways[0], *other]))
 
+    def test_the_unlabelled_part_goes_with_its_piste(self):
+        ways = [self.way("Down", (0, 0), (0, 0.004)), self.way(None, (0, 0.004), (0, 0.006))]
+        other = self.chain("Other", 1, east=0.001)
+        [found] = [x for x in self.near() if x["name"] == "Down"]
+        self.assertEqual(found["piste_ids"], [way.pk for way in ways])
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+        self.assertEqual(self.swap(ways[1], other).status_code, 200)
+        self.assertEqual([way for way, _ in self.on_run()], [other[0].pk])
+        self.assertEqual(self.swap(other[0], ways).status_code, 200)
+        self.assertEqual(self.remove_piste(ways[0], run=self.run).status_code, 200)
+        self.assertEqual(self.on_run(), [])
+
     def test_undo_of_a_removal_restores_the_same_ways(self):
         ways = self.chain("Down", 3)
         for way in ways[:2]:
@@ -843,7 +891,7 @@ class PisteWrites(PisteTestCase):
         down = self.way("Down", (0, 0), (0, 0.01))
         for name, ways in {
             "two pistes": [down, self.way("Other", (0, 0), (0, 0.01))],
-            "two unnamed": [self.way(None, (0, 0), (0, 0.01)), self.way(None, (0, 0), (0, 0.01))],
+            "two unnamed apart": [self.way(None, (0, 0), (0, 0.01)), self.way(None, (0.001, 0), (0.001, 0.01))],
             "a connection": [self.way("Link", (0, 0), (0, 0.01), kind="connection")],
             "a freeride route": [self.way("Route", (0, 0), (0, 0.01), difficulty="freeride")],
             "backcountry": [self.way("Tour", (0, 0), (0, 0.01), piste_grooming="backcountry")],

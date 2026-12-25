@@ -360,7 +360,7 @@ def _piste_defaults(tags):
     # The piste: tags are used exactly where the piste differs from the road or path it is drawn on
     name_keys = ("piste:name",) if tags.get("highway") in STREET_HIGHWAYS else ("piste:name", "name")
     name = _first_tag(tags, *name_keys)
-    ref = _first_tag(tags, "piste:ref", "ref")
+    ref = _first_tag(tags, *(("piste:ref",) if tags.get("highway") in STREET_HIGHWAYS else ("piste:ref", "ref")))
     if ref is None and name and re.fullmatch(r"\s*[0-9]+ ?[a-zA-Z]?\s*", name):
         ref = name  # the name stays too, for pages that show only that
     return {
