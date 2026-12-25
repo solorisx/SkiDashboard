@@ -14,7 +14,7 @@ Badges such as "half of Graubünden" need the country and region of every ski ar
 - 1,505 areas have no outline, but can have days, whose price depends on the country.
 - Many areas lie on a border ridge, and some cross it.
 
-Memory is the largest hosting cost: neither outlines in the app processes nor the table of all map points may be read for a page or an award.
+Memory is the largest hosting cost: app processes must not hold outlines, and the table of all map points may not be searched by area for a page or an award. Reading single points by key is fine.
 
 ## Options
 
@@ -53,18 +53,18 @@ Memory is the largest hosting cost: neither outlines in the app processes nor th
 
 Stored countries are worked out again. The outside lookup is removed.
 
-**An area counts** if it is covered, was in the latest import, has at least 3 lifts and isn't a collection: it doesn't contain two or more other areas that meet these three conditions. The rule is the same for all users; today it gives about 1,790 areas. By a rough estimate, before leaving out collections: Valais 35, Graubünden 30, Tyrol 70.
+**An area counts** if it is covered, was in the latest import, has at least 3 lifts and isn't a collection: it doesn't contain two or more smaller areas that meet these three conditions. The rule is the same for all users; today it gives about 1,790 areas. By a rough estimate, before leaving out collections: Valais 35, Graubünden 30, Tyrol 70.
 
 **Badges**
-- An area is **visited** by a day linked to it or a ridden piste that meets its outline. A lift alone isn't enough: placing it needs the map points.
+- An area is **visited** by a day linked to it, or a ridden lift or piste that meets its outline. Ridden lifts are placed by their stations.
 - Steps for regions and countries with at least 3 counted areas: half and all, and a quarter from 8 areas on.
-- An earned badge isn't lost when the map, an outline or a region changes. It says "2 new areas since", from `counted_since`. If areas disappear, the rest can complete a badge at the next refresh.
+- An earned badge isn't lost when the map, an outline or a region changes. It says "2 new areas since", by comparing `counted_since` with the time of the award. If areas disappear, the rest can complete a badge at the next refresh.
 
 ## Consequences
 
 - **For the owner: about 6 of 280 days on the local copy change their stored cost once:** 3 without a country (CHF 75 to EUR 60) and 3 in Zermatt-Cervinia (EUR 60 to CHF 75), which lies mostly in Switzerland by a rough measurement. Passes still cover what they cover.
 - **Schema:** an additive, reversible migration, then a data migration that loads the file and queues the first run. The previous release ignores both.
-- **Cost:** under 20 MB in the database, read only after an import. The lift count takes 10 to 20 s per import, a user's visited areas 0.4 s for 57,000 piste rides, without map points.
+- **Cost:** under 20 MB in the database, read only after an import. The lift count takes 10 to 20 s per import, a user's visited areas 0.4 s for 57,000 piste rides, plus 0.2 s for 406 different lifts.
 - **Licence:** the file is a derived database under ODbL 1.0, apart from the code. Beside it: "© OpenStreetMap contributors", a link to the licence, the date and "simplified". The badges page shows the credit.
 - **Privacy:** no location is sent anywhere; the new data is map data only.
 - **Harder:** the file is made by a script that has to be kept working.
