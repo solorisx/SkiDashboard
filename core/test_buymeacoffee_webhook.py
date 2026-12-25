@@ -2,6 +2,7 @@ import copy
 import hashlib
 import hmac
 import json
+import logging
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -9,12 +10,16 @@ from unittest import mock
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
+from django.core import mail
+from django.core.cache import cache
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from core import buymeacoffee as bmc
+from core import error_reports
 from core.logging_filters import RedactSecretsFilter
 from core.models import UserProfile
+from core.tasks import send_error_report
 
 SECRET = "test-signing-secret-value"
 URL = "/webhooks/buymeacoffee/"
@@ -369,6 +374,75 @@ class WebhookTests(TestCase):
         errors(unmatched, "unmatched")
         EmailAddress.objects.create(user=other, email=EMAIL.upper(), verified=True)
         errors(self.base, "ambiguous_email")
+
+    def mails(self, *payloads):
+        """The mails that the payloads give, sent one after the other on the same day."""
+        cache.clear()
+        mail.outbox.clear()
+        queued = []
+        with (
+            override_settings(ERROR_REPORT_EMAIL="owner@example.com"),
+            mock.patch.object(logging.StreamHandler, "emit"),
+            mock.patch.object(error_reports, "_publish", queued.append),
+        ):
+            for payload in payloads:
+                error_reports.reset()  # as another process, so that only the claim of the day holds a mail back
+                self.assertEqual(self.post(payload).status_code, 200)
+            for report in queued:
+                send_error_report(report)
+        error_reports.reset()
+        self.assertFalse(self.profile().is_premium)
+        sent = [f"{message.subject}\n{message.body}" for message in mail.outbox]
+        self.assertNoSensitive(sent)
+        for payload in payloads:
+            for text in sent:
+                self.assertNotIn(str(payload["data"]["id"]), text)
+                self.assertNotIn("nobody@example.com", text)
+        return len(sent)
+
+    def payment(self, payment_id, **data):
+        payload = copy.deepcopy(self.base)
+        payload["data"].update(id=payment_id, **data)
+        return payload
+
+    def test_one_mail_for_each_unmatched_payment(self):
+        first, second = (self.payment(n, supporter_email="nobody@example.com") for n in (41414141, 42424242))
+        self.assertEqual(self.mails(first, second), 2)
+        self.assertEqual(self.mails(first, first), 1)
+
+    def test_one_mail_for_each_ambiguous_payment(self):
+        other = self.make_user("other", "other@example.com")
+        EmailAddress.objects.create(user=other, email=EMAIL.upper(), verified=True)
+        first, second = self.payment(41414141), self.payment(42424242)
+        self.assertEqual(self.mails(first, second, first), 2)
+
+    def test_a_payment_without_an_address_or_not_in_usd_is_mailed(self):
+        # The monthly threshold is 5 USD. In another currency the amount can't be compared
+        for data in (
+            {"supporter_email": "", "amount": 5},
+            {"supporter_email": "", "amount": 1, "currency": "EUR"},
+            {"currency": "EUR", "amount": 1},
+            {"currency": None},
+        ):
+            with self.subTest(data):
+                first, second = self.payment(41414141, **data), self.payment(42424242, **data)
+                self.assertEqual(self.mails(first), 1)
+                self.assertEqual(self.mails(first, second, first), 2)
+
+    def test_no_mail_where_nothing_was_paid_or_it_is_a_small_tip(self):
+        for data in (
+            {"supporter_email": "", "amount": 4.99},
+            {"supporter_email": "", "amount": 1, "currency": " usd "},
+            {"supporter_email": "nobody@example.com", "amount": 4.99},
+            {"refunded": "true"},
+            {"refunded": "true", "supporter_email": ""},
+            {"status": "pending"},
+            {"status": "pending", "currency": "EUR"},
+            {"object": "commission"},
+            {"amount": 0},
+        ):
+            with self.subTest(data):
+                self.assertEqual(self.mails(self.payment(41414141, **data)), 0)
 
     def test_unknown_email(self):
         self.assertNotGranted(mutate(self.base, ["data", "supporter_email"], "other@example.com"), "unmatched")
