@@ -539,9 +539,9 @@ def _visit_rows(scope, ids, columns="NULL", params=()):
         return cursor.fetchall()
 
 
-def _first_visits(rides, ids):
+def _first_visits(scope, ids):
     """{area id: (start, activity id)} of the first day in the area, or with a ride on a lift or piste of it."""
-    return {area: (start, activity) for area, start, activity, _ in _visit_rows(rides.scope, ids) if activity}
+    return {area: (start, activity) for area, start, activity, _ in _visit_rows(scope, ids) if activity}
 
 
 def _to_judge(user, networks, found):
@@ -650,7 +650,7 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
     ids = {area for _, periods in networks.values() for area in periods} & set(lines)
     if not ids:
         return
-    visits = _first_visits(rides, ids)
+    visits = _first_visits(rides.scope, ids)
     now = {area: lines[area].today() for area in ids}
     stored = {}  # (area, award time, ridden by then): its families as stored then
 
@@ -682,7 +682,7 @@ def _judge_networks(rides, areas, lines, held, networks, since, corrected):
                 seen, moved = visits, {}
                 if missing and kind == "VISITED":  # days move with a replaced outline, and needn't have rides
                     moved = same_areas.polygon_of(missing)
-                    there = _first_visits(rides, set(moved.values())) if moved else {}
+                    there = _first_visits(rides.scope, set(moved.values())) if moved else {}
                     seen = {**visits, **{old: there[new] for old, new in moved.items() if new in there}}
                     missing = {area for area in missing if area not in seen}
                 changed = missing or set(moved)
