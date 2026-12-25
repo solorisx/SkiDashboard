@@ -18,7 +18,7 @@ import { joinLines, type Line, middle } from "./pistes";
 
 type Kind = "lift" | "piste";
 
-const NOTHING: Ridden = { lifts: [], pistes: [], excluded_lift_types: [] };
+const NOTHING: Ridden = { days: 0, lifts: [], pistes: [], excluded_lift_types: [] };
 
 /**
  * The lift or whole piste of the address, with its first day. A piste can be named by any of its ways. Lifts of a type

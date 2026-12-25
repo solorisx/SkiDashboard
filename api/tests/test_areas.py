@@ -224,6 +224,69 @@ class Season(AreasTestCase):
         self.areas(season=f"{start}-{start + 1}")
 
 
+class SkiDaysInAnArea(AreasTestCase):
+    def setUp(self):
+        super().setUp()
+        self.area, self.next_door = make_covered_area("Here"), make_covered_area("There")
+        self.lift = make_lift(self.area)
+
+    def skied(self, when, area=None, user=None):
+        return ride(user or self.user, area or self.area, [self.lift], when)
+
+    def count(self, **params):
+        return self.ridden(self.area, **params)["days"]
+
+    def rows(self, **params):
+        return self.get("/api/v1/days", area_id=self.area.pk, **params)["count"]
+
+    def on_the_season_page(self, season):
+        areas = self.get("/api/v1/recap", season=season)["areas"]
+        return next((area["days"] for area in areas if area["id"] == self.area.pk), 0)
+
+    def test_two_recordings_of_a_date_are_one_day_and_two_rows(self):
+        self.skied(at(2026, 1, 10, 9))
+        self.skied(at(2026, 1, 10, 14))
+        self.assertEqual((self.count(), self.rows()), (1, 2))
+
+    def test_a_day_at_the_edge_counts_in_the_season_of_the_seasons(self):
+        # 1 July in Zurich, still 30 June in UTC
+        UserProfile.objects.update_or_create(user=self.user, defaults={"timezone": "Europe/Zurich"})
+        self.skied(at(2025, 6, 30, 22, 30))
+        self.assertEqual(self.get("/api/v1/seasons")["seasons"], ["2025-2026"])
+        self.assertEqual([self.count(season=s) for s in ("2024-2025", "2025-2026")], [0, 1])
+        self.assertEqual([self.rows(season=s) for s in ("2024-2025", "2025-2026")], [0, 1])
+
+    def test_each_period_and_the_season_page_agree(self):
+        for when in (at(2024, 12, 1), at(2024, 12, 2), at(2026, 1, 10)):
+            self.skied(when)
+        self.assertEqual(self.count(), 3)
+        for season, expected in (("2024-2025", 2), ("2025-2026", 1), ("2020-2021", 0)):
+            self.assertEqual((self.count(season=season), self.on_the_season_page(season)), (expected, expected), season)
+        self.get(f"/api/v1/areas/{self.area.pk}/ridden", 404, season="2025")
+
+    def test_only_own_days_assigned_to_the_area(self):
+        # A ride on this area's lift, but the day is next door's
+        self.skied(at(2026, 1, 10), self.next_door)
+        self.skied(at(2026, 1, 11), user=self.other)
+        found = self.ridden(self.area)
+        self.assertEqual((found["days"], [line["id"] for line in found["lifts"]]), (0, [self.lift.pk]))
+        self.assertEqual(self.rows(), 0)
+        self.skied(at(2026, 1, 12))
+        self.assertEqual((self.count(), self.rows()), (1, 1))
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_a_limited_plan_counts_this_season_only(self):
+        today = date.today()
+        start = today.year if today.month >= 7 else today.year - 1
+        self.skied(at(start - 1, 8, 1))
+        self.skied(at(start, 7, 1))
+        self.assertEqual(self.count(season=f"{start}-{start + 1}"), 1)
+        for season in ("", f"{start - 1}-{start}"):
+            self.get(f"/api/v1/areas/{self.area.pk}/ridden", 403, season=season)
+        # Whatever is asked, the list has this season
+        self.assertEqual(self.rows(), 1)
+
+
 class Areas(AreasTestCase):
     def test_visited_and_passes(self):
         visited = make_covered_area("Visited", country="CH")

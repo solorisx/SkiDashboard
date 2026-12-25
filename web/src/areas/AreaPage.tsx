@@ -12,6 +12,7 @@ import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { textBleed, textPane } from "../map/panes";
 import { t, tn } from "../messages";
+import { DaysRow } from "./AreaDaysPage";
 import { AreaMap } from "./AreaMap";
 import { MapFoot, useOsm } from "./MapProblem";
 import { firstRidden, isPast, labelOf, type Period, periodOf, searchOf, short, when } from "./period";
@@ -455,6 +456,7 @@ function AreaView({ id }: { id: number }) {
           lines.length ? (
             <>
               <Figures lines={lines} length={ridden?.piste_share} scheme={scheme} period={shownPeriod} />
+              <DaysRow areaId={id} days={ridden?.days} period={shownPeriod} search={limited ? "" : searchOf(shownPeriod)} />
               {/* The filter stays at the top only as far as the list goes, and never over the foot of the page */}
               <div>
                 <List lines={lines} scheme={scheme} period={shownPeriod} show={show} kind={kind} choose={choose} />

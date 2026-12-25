@@ -26,7 +26,7 @@ const OF_A_SEASON = /[?&]season=/;
  * fails when the schemas change, and says what to put here. It sees the schemas only: change this by hand when an address
  * gets another of them, or a field another meaning with the same type.
  */
-export const SHAPE = "a8b070eba9c5";
+export const SHAPE = "adfeb5fcc8df";
 
 /** The same for everyone: these answers name no user. */
 const SHARED = /\/(map-config|areas\/\d+\/map)$/;
