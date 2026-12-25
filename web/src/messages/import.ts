@@ -93,6 +93,8 @@ export const { t, tn } = translator({
   "strava.againLater": "You can sync again later.",
   "strava.notStarted": "The sync couldn't be started. Try again later.",
   "strava.disconnect": "Disconnect Strava",
+  "strava.writeLost": "Slopelog can't write to Strava at the moment. Switch it on again {settings}.",
+  "strava.inSettings": "in the settings",
   "strava.unknown": "The connection to Strava can't be shown.",
   "strava.elsewhere": "This Strava account is connected to another Slopelog account. Sign in with that one, or {write}.",
   "strava.write": "write to us",

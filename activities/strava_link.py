@@ -20,7 +20,7 @@ from core.account_deletion import LOCK_TIMEOUT, StravaLink, disconnect_strava, i
 from core.models import UserProfile
 from core.ratelimit import refund
 
-from . import history_import, sync_status
+from . import history_import, sync_status, write_access
 from .strava_interface import refresh_strava_token
 from .tasks import sync_user_activities_task
 
@@ -87,6 +87,7 @@ def disconnect(user):
         if not is_busy(exc):
             raise
         raise Busy from exc
+    write_access.forget(user.pk)
     return disconnect_strava(user.pk, StravaLink(linked=True, tokens=tokens), started)
 
 
@@ -145,9 +146,12 @@ def note_granted(request, sociallogin):
     if "scope" in request.GET:
         # Writing is no use without reading: a ride is read before it is written to
         if not (writes and "activity:read" in granted):
-            profile.update(opt_in_strava_write=False)
+            # Said only where it was on
+            if profile.filter(opt_in_strava_write=True).update(opt_in_strava_write=False):
+                write_access.lost(owner.pk)
         elif asked and own:
             profile.update(opt_in_strava_write=True)
+            write_access.forget(owner.pk)
     # Another account's link that someone tried to connect: nothing to tell them about their own
     if not (own or request.user.is_anonymous):
         return
@@ -222,6 +226,8 @@ def set_write(request, wanted):
 
     Switching on only marks the session: the setting follows what Strava then grants.
     """
+    # Either way they have seen to it themselves
+    write_access.forget(request.user.pk)
     if wanted:
         request.session[ASK_WRITE] = True
         return
@@ -238,6 +244,11 @@ def state(request):
     user = request.user
     profile = UserProfile.objects.filter(user=user).first()
     account = _account(user).first()
+    may_write = bool(profile and profile.opt_in_strava_write)
+    missing = request.session.get(MISSING, []) if account else []
+    # Lost without their doing: in every session, not only where Strava's answer came in
+    if account and not may_write and "write" not in missing and write_access.is_lost(user.id):
+        missing = [*missing, "write"]
     return {
         "connected": account is not None,
         "can_connect": can_connect(request),
@@ -245,8 +256,8 @@ def state(request):
         "last_synced": profile.last_strava_sync if profile else None,
         "sync": _current_sync(user.id, account),
         "history": history_import.status(user.id),
-        "may_write": bool(profile and profile.opt_in_strava_write),
-        "missing": request.session.get(MISSING, []) if account else [],
+        "may_write": may_write,
+        "missing": missing,
         "has_password": user.has_usable_password(),
         "can_sign_in": can_sign_in(user),
     }

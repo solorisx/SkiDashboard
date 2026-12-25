@@ -23,7 +23,7 @@ from django.template.loader import render_to_string
 from django.test import TransactionTestCase, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
-from activities import strava_link, sync_status
+from activities import strava_link, sync_status, write_access
 from activities.models import Activity
 from core.models import UserProfile
 from core.tests_account_deletion import StravaStub
@@ -812,6 +812,128 @@ class TokenBeingRefreshedTests(TransactionTestCase):
         with mock.patch("requests.Session.request") as strava:
             self.assertTrue(strava_link.keeps_old_token(request, login))
         strava.assert_not_called()
+
+
+@override_settings(NEW_CLIENT_ENABLED=True)
+class LostWriteAccessTests(FakedStrava, TestCase):
+    """Writing that went off without the user's doing is told, in every session."""
+
+    def setUp(self):
+        super().setUp()
+        self.link(self.user)
+
+    def writer(self):
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=True)
+
+    def told(self):
+        """What the state says in a session that knows nothing of any answer of Strava."""
+        request = RequestFactory().get("/")
+        request.user = self.user
+        request.session = {}
+        return strava_link.state(request)["missing"]
+
+    def cached(self):
+        return cache.get(write_access.key(self.user.pk))
+
+    def replaced_at_sign_in(self):
+        self.writer()
+        self.token()
+        self.back(READ, process="login", refresh=400)
+
+    def test_a_sign_in_that_cannot_keep_the_token(self):
+        self.replaced_at_sign_in()
+        self.assertFalse(self.writes())
+        self.assertEqual(self.told(), ["write"])
+        # The session that signed in was told nothing of Strava's answer
+        self.assertIsNone(self.missing())
+
+    def test_a_sign_in_that_keeps_the_token_says_nothing(self):
+        self.writer()
+        self.token()
+        self.back(READ, process="login", refresh=200)
+        self.assertEqual(self.told(), [])
+
+    def test_never_switched_on_says_nothing(self):
+        self.token()
+        for scope in (READ, "read"):
+            with self.subTest(scope=scope):
+                self.client.logout()
+                self.back(scope, process="login")
+                self.assertEqual(self.told(), [])
+
+    def test_never_twice(self):
+        write_access.lost(self.user.pk)
+        request = RequestFactory().get("/")
+        request.user = self.user
+        request.session = {"strava_missing": ["write"]}
+        self.assertEqual(strava_link.state(request)["missing"], ["write"])
+        request.session = {"strava_missing": ["read"]}
+        self.assertEqual(strava_link.state(request)["missing"], ["read", "write"])
+        self.assertEqual(request.session["strava_missing"], ["read"])
+
+    def test_only_while_connected_and_off(self):
+        write_access.lost(self.user.pk)
+        self.writer()
+        self.assertEqual(self.told(), [])
+        UserProfile.objects.filter(user=self.user).update(opt_in_strava_write=False)
+        self.assertEqual(self.told(), ["write"])
+        SocialAccount.objects.all().delete()
+        self.assertEqual(self.told(), [])
+
+    def test_granted_again(self):
+        write_access.lost(self.user.pk)
+        self.client.force_login(self.user)
+        self.ask_to_write()
+        self.back(WRITE)
+        self.assertIsNone(self.cached())
+
+    def test_not_granted_again_stays_said(self):
+        write_access.lost(self.user.pk)
+        self.client.force_login(self.user)
+        self.ask_to_write()
+        self.back(None)
+        self.back(READ)
+        self.assertEqual(self.told(), ["write"])
+
+    def test_a_switch_either_way_ends_it(self):
+        for wanted in (True, False):
+            with self.subTest(wanted=wanted):
+                write_access.lost(self.user.pk)
+                request = RequestFactory().get("/")
+                request.user = self.user
+                request.session = {}
+                strava_link.set_write(request, wanted)
+                self.assertIsNone(self.cached())
+
+    def test_disconnecting_ends_it(self):
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True)
+        write_access.lost(self.user.pk)
+        with mock.patch("activities.strava_link.disconnect_strava", return_value=True):
+            strava_link.disconnect(self.user)
+        self.assertIsNone(self.cached())
+
+    def test_nothing_of_strava_is_kept_or_logged(self):
+        with self.assertLogs(level="INFO") as logs:
+            self.replaced_at_sign_in()
+        self.assertIs(self.cached(), True)
+        self.assertEqual(write_access.key(self.user.pk), f"zz-strava-write-lost:{self.user.pk}")
+        for secret in (str(ATHLETE), "access-value", "refresh-value", "old-access", "old-refresh"):
+            self.assertNotIn(secret, "\n".join(logs.output))
+
+    def test_with_the_cache_down_all_goes_on(self):
+        broken = mock.Mock()
+        for method in (broken.get, broken.set, broken.delete):
+            method.side_effect = RuntimeError("secret-of-the-cache")
+        with mock.patch("activities.write_access.cache", broken), self.assertLogs("activities.write_access") as logs:
+            self.replaced_at_sign_in()
+            self.assertFalse(self.writes())
+            self.assertEqual(self.told(), [])
+            self.client.force_login(self.user)
+            self.ask_to_write()
+            self.back(WRITE)
+            self.assertTrue(self.writes())
+        self.assertEqual((broken.set.call_count, broken.delete.call_count), (1, 1))
+        self.assertNotIn("secret-of-the-cache", "\n".join(logs.output))
 
 
 @override_settings(NEW_CLIENT_ENABLED=True)

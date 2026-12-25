@@ -14,7 +14,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from activities import strava_link, sync_status
+from activities import strava_link, sync_status, write_access
 from core.models import UserProfile
 
 URL = "/api/v1/strava"
@@ -212,6 +212,26 @@ class StravaApiTests(TestCase):
         # Connecting again doesn't ask for writing
         response = self.client.get(reverse("strava_login"), {"process": "connect"})
         self.assertNotIn("activity:write", parse_qs(urlsplit(response["Location"]).query)["scope"][0])
+
+    def test_lost_write_access_is_told_in_every_session(self):
+        self.link()
+        write_access.lost(self.user.id)
+        self.assertEqual(self.client.get(URL).json()["missing"], ["write"])
+        another = Client()
+        another.force_login(self.user)
+        self.assertEqual(another.get(URL).json()["missing"], ["write"])
+        another.force_login(self.other)
+        self.assertEqual(another.get(URL).json()["missing"], [])
+        # Switched off, and gone for good
+        self.assertEqual(self.change({"may_write": False}).status_code, 204)
+        self.assertEqual(self.client.get(URL).json()["missing"], [])
+
+    def test_with_the_cache_down_the_state_is_answered(self):
+        self.link()
+        write_access.lost(self.user.id)
+        with patch("activities.write_access.cache.get", side_effect=RuntimeError):
+            response = self.client.get(URL)
+        self.assertEqual((response.status_code, response.json()["missing"]), (200, []))
 
     def test_without_a_link(self):
         self.session_has(strava_missing=["read"])

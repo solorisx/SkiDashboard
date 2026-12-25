@@ -42,7 +42,7 @@ from django.db import DatabaseError, transaction
 import numpy as np
 import shapely
 from pyproj import Geod, Transformer
-from . import summary_mail
+from . import summary_mail, write_access
 from .utils import get_turning_points, completeness, completeness_cache
 from .badges import assign_badges, schedule_badge_refresh
 from .utils.seasons import local_date
@@ -3409,6 +3409,7 @@ class ActivityParser:
             # Token lacks activity:write — reset user to read-only and propagate
             profile.opt_in_strava_write = False
             profile.save(update_fields=["opt_in_strava_write"])
+            write_access.lost(activity_instance.user_id)
             logger.warning(
                 f"Reset opt_in_strava_write=False for user {activity_instance.user_id}: "
                 "Strava token is missing activity:write_permission"

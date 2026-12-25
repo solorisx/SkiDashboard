@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.utils import timezone
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
-from activities import strava_interface
+from activities import strava_interface, write_access
 from activities.activity_parser import ActivityParser
 from activities.models import Activity, Lap, LiftRide
 from activities.tasks import (
@@ -266,6 +266,27 @@ class GivingUpTests(DescriptionBase):
         self.assertNotIn("ERROR", [record.levelname for record in logs.records])
         self.assert_nothing_quoted(logs)
         self.assert_nothing_quoted(core_logs)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.opt_in_strava_write)
+        self.assertTrue(write_access.is_lost(self.user.pk))
+
+    def test_other_errors_do_not_count_as_lost_access(self):
+        errors = [fault(code) for code in (400, 403, 429, 500, 503)]
+        errors += [fault(401, AccessUnauthorized), requests.ReadTimeout(), requests.ConnectionError()]
+        for error in errors:
+            for call in ("get", "put"):
+                with self.subTest(error=str(error), call=call):
+                    cache.clear()
+                    self.strava.fail[call] = [error]
+                    self.run_task()
+                    self.assertFalse(write_access.is_lost(self.user.pk))
+
+    def test_a_refused_write_with_the_cache_down(self):
+        self.strava.fail["put"] = [fault(401, AccessUnauthorized, "activity:write_permission missing")]
+        with mock.patch("activities.write_access.cache.set", side_effect=RuntimeError):
+            with self.assertLogs("activities", "INFO") as logs:
+                self.assertIsNone(self.run_task())
+        self.assertEqual(self.levels(logs), ["WARNING"])
         self.profile.refresh_from_db()
         self.assertFalse(self.profile.opt_in_strava_write)
 
