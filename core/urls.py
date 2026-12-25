@@ -21,6 +21,7 @@ from django.urls import include, path, re_path
 from . import views
 from .client_shell import client_manifest, client_share, client_shell, client_worker
 from .confirm_first import changes, confirm_first, has_no_password, only_sends_the_confirmation
+from .moved import closed_connections, moved, old_app, old_app_off
 from .password_reset import ConfirmedFirstResetPasswordForm
 from activities.views.api import lift_ride_api, piste_ride_api
 from cost.views import SeasonPassAPI
@@ -30,18 +31,20 @@ handler400 = "core.error_pages.bad_request"
 handler404 = "core.error_pages.page_not_found"
 
 urlpatterns = [
-    path("", views.landing, name="landing"),
+    path("", moved(views.landing), name="landing"),
     path("activities/", include("activities.urls")),
     path("trips/", include("activities.trips_urls")),
     path("init_networks/", views.initialize_ski_area_networks, name="init_networks"),
     path("admin/", admin.site.urls),
-    path("home/", views.home, name="home"),
+    path("home/", moved(views.home), name="home"),
     path("sw.js", views.service_worker, name="service_worker"),
     path("manifest.webmanifest", views.web_manifest, name="web_manifest"),
     path("app/sw.js", client_worker, name="client_worker"),  # before the client's own paths
     path("app/manifest.webmanifest", client_manifest, name="client_manifest"),  # likewise
     path("app/share", client_share, name="client_share"),  # likewise
     re_path(r"^app/", client_shell, name="client_shell"),
+    path("old-app/", old_app, name="old_app"),
+    path("old-app/off", old_app_off, name="old_app_off"),
     # Custom Strava OAuth URLs must come BEFORE allauth.urls
     path("accounts/strava/login/", include("core.strava_urls")),
     path("accounts/logout/", views.SignOutView.as_view(), name="account_logout"),  # before allauth's
@@ -61,15 +64,16 @@ urlpatterns = [
         PasswordResetView.as_view(form_class=ConfirmedFirstResetPasswordForm),
         name="account_reset_password",
     ),
+    path("accounts/3rdparty/", closed_connections, name="socialaccount_connections"),  # before allauth's
     path("accounts/", include("allauth.urls")),
     path(  # a deletion gives nobody access: with nothing to ask for, no question
         "accounts/delete/",
         confirm_first("account_delete", allow_without=lambda request: True)(views.UserDeleteView.as_view()),
         name="account_delete",
     ),
-    path("accounts/profile/", views.profile_management, name="profile_management"),
+    path("accounts/profile/", moved(views.profile_management), name="profile_management"),
     path("accounts/export/", views.data_export, name="data_export"),
-    path("accounts/strava/connection/", views.strava_connection_view, name="strava-connection"),
+    path("accounts/strava/connection/", moved(views.strava_connection_view), name="strava-connection"),
     path("accounts/strava/unlink/", views.strava_unlink_view, name="strava-unlink"),
     path("cost/", include("cost.urls")),
     path("osm/", include("osm.urls")),

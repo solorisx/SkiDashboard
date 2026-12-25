@@ -14,6 +14,7 @@ from django.utils.safestring import mark_safe
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
+from .moved import uses_new, way_back
 from .new_client import client_enabled_for, worker_enabled
 
 logger = logging.getLogger(__name__)
@@ -36,14 +37,20 @@ def _page(dark=False):
 
 
 def client_shell(request):
-    """The built page with the user's theme set, so dark mode doesn't flash. Same gate as /api/v1/."""
-    if not settings.NEW_CLIENT_ENABLED:
+    """The built page with the user's theme set, so dark mode doesn't flash.
+
+    Who doesn't get the client is led back to the old page (core/moved.py), signed out by way of sign-in.
+    """
+    reading = request.method in ("GET", "HEAD")
+    if not reading and not settings.NEW_CLIENT_ENABLED:
         raise Http404
     if not request.user.is_authenticated:
         return redirect_to_login(request.get_full_path())
+    if reading and not uses_new(request):
+        return way_back(request.path_info.removeprefix("/app/"))
     if not client_enabled_for(request.user):
         raise Http404
-    if request.method not in ("GET", "HEAD"):
+    if not reading:
         return HttpResponseNotAllowed(["GET", "HEAD"])
     profile = getattr(request.user, "userprofile", None)
     try:

@@ -28,15 +28,18 @@ class ClientShellTests(TestCase):
         self.user = User.objects.create_user("lea", "lea@example.com", "pw")
         self.enterContext(override_settings(NEW_CLIENT_USER_IDS=frozenset({self.user.pk})))
 
-    def test_flag_off_is_404_for_everyone(self):
+    def test_flag_off_serves_nobody(self):
         with override_settings(NEW_CLIENT_ENABLED=False):
-            self.assertEqual(self.client.get("/app/").status_code, 404)
+            self.assertEqual(self.client.get("/app/").status_code, 302)
+            self.assertEqual(self.client.post("/app/").status_code, 404)
             self.client.force_login(self.user)
-            self.assertEqual(self.client.get("/app/").status_code, 404)
+            self.assertRedirects(self.client.get("/app/"), "/home/", fetch_redirect_response=False)
+            self.assertEqual(self.client.post("/app/").status_code, 404)
 
-    def test_unlisted_user_gets_404(self):
+    def test_unlisted_user_is_led_to_the_old_page(self):
         self.client.force_login(User.objects.create_user("max", "max@example.com", "pw"))
-        self.assertEqual(self.client.get("/app/").status_code, 404)
+        self.assertRedirects(self.client.get("/app/"), "/home/", fetch_redirect_response=False)
+        self.assertEqual(self.client.post("/app/").status_code, 404)
 
     def test_anonymous_signs_in_and_returns(self):
         SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="s")
@@ -134,7 +137,10 @@ class WaitingMessageTests(TestCase):
     def test_the_client_drops_other_waiting_messages(self):
         self.leave_a_message()
         self.client.get("/app/")
-        self.assertNotContains(self.client.get(reverse("strava-connection")), self.WAITING)
+        # Nothing waits any more: the old page leads to the client
+        self.assertRedirects(
+            self.client.get(reverse("strava-connection")), "/app/settings/strava", fetch_redirect_response=False
+        )
 
     def test_a_redirect_to_sign_in_drops_none(self):
         self.leave_a_message()
@@ -154,7 +160,9 @@ class WaitingMessageTests(TestCase):
     def test_old_pages_show_messages_once(self):
         self.leave_a_message()
         self.assertContains(self.client.get(reverse("strava-connection")), self.WAITING)
-        self.assertNotContains(self.client.get(reverse("strava-connection")), self.WAITING)
+        self.assertRedirects(
+            self.client.get(reverse("strava-connection")), "/app/settings/strava", fetch_redirect_response=False
+        )
 
     def test_signing_out_still_says_so(self):
         self.client.force_login(self.user)
