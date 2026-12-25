@@ -205,7 +205,7 @@ def _counted(cursor, lift_counts):
     return set(ids) - {row[0] for row in cursor.fetchall()}
 
 
-def _recompute_costs(area_ids):
+def recompute_costs(area_ids):
     """Once for every person with days in one of the areas."""
     from activities.models import Activity
     from cost.tasks import recompute_activity_costs
@@ -257,6 +257,6 @@ def update_places():
         if changed:
             cursor.execute(_sql(_WRITE_SQL), [timezone.now(), *map(list, zip(*changed))])
         if new_country:
-            transaction.on_commit(lambda: _recompute_costs(new_country))
+            transaction.on_commit(lambda: recompute_costs(new_country))
     logger.info(f"Places of the ski areas: {len(changed)} of {len(areas)} changed, {len(counted)} count for badges")
     return len(changed)
