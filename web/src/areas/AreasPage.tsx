@@ -91,7 +91,15 @@ function Row({ area, unvisited, search }: { area: Area; unvisited: string; searc
         ) : (
           <span className="block pt-2 text-sm text-text-muted">{t("areas.nothingMapped")}</span>
         )}
-        {visit && <span className="block pt-2 text-xs text-text-muted">{visit}</span>}
+        {/* A stored answer can be older than the share */}
+        {area.pistes.share != null ? (
+          <span className="flex flex-wrap justify-between gap-x-3 pt-2 text-xs text-text-muted">
+            <span className="text-text-secondary tabular-nums">{t("areas.length", { share: area.pistes.share })}</span>
+            {visit && <span>{visit}</span>}
+          </span>
+        ) : (
+          visit && <span className="block pt-2 text-xs text-text-muted">{visit}</span>
+        )}
       </Link>
     </li>
   );

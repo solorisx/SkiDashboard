@@ -11,6 +11,7 @@ from . import (
     imports,
     maps,
     me,
+    most_ridden,
     passes,
     rides,
     season,
@@ -24,6 +25,7 @@ api = V1Api()
 api.add_router("", me.router)
 api.add_router("", maps.router)
 api.add_router("", areas.router)
+api.add_router("", most_ridden.router)
 api.add_router("", days.router)
 api.add_router("", season.router)
 api.add_router("", rides.router)

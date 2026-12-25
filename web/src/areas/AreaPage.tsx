@@ -63,8 +63,8 @@ function Grades({ pistes, scheme }: { pistes: Line[]; scheme: Scheme }) {
   );
 }
 
-/** How much of the area is ridden: a box per lift, a bar per grade of pistes. */
-function Figures({ lines, scheme, thisSeason }: { lines: Line[]; scheme: Scheme; thisSeason: boolean }) {
+/** How much of the area is ridden: a box per lift, a bar per grade of pistes and the share of their length. */
+function Figures({ lines, length, scheme, thisSeason }: { lines: Line[]; length: number | null | undefined; scheme: Scheme; thisSeason: boolean }) {
   const lifts = lines.filter(isLift);
   const pistes = lines.filter((line) => !isLift(line));
   const heading = "text-lg leading-snug font-bold";
@@ -88,6 +88,7 @@ function Figures({ lines, scheme, thisSeason }: { lines: Line[]; scheme: Scheme;
             <h2 className={heading}>
               {tn(thisSeason ? "area.pistesSeason" : "area.pistes", pistes.length, { ridden: riddenOf(pistes) })}
             </h2>
+            {length != null && <p className="pt-0.5 text-sm text-text-muted tabular-nums">{t("areas.length", { share: length })}</p>}
             <Grades pistes={pistes} scheme={scheme} />
           </>
         ) : (
@@ -420,7 +421,7 @@ function AreaView({ id }: { id: number }) {
         {lines ? (
           lines.length ? (
             <>
-              <Figures lines={lines} scheme={scheme} thisSeason={shownSeason} />
+              <Figures lines={lines} length={ridden?.piste_share} scheme={scheme} thisSeason={shownSeason} />
               {/* The filter stays at the top only as far as the list goes, and never over the foot of the page */}
               <div>
                 <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />

@@ -109,6 +109,15 @@ def on_new_area(owner, shared):
     return {}
 
 
+def on_new_favourite(owner, shared):
+    """A lift ridden more often than any before, so that it shows among the ten most ridden."""
+    area = make_covered_area()
+    lift = make_lift(area)
+    for _ in range(Aerialway.objects.count()):
+        ride(owner, area, [lift])
+    return {}
+
+
 def search_setup():
     """A search lists every covered area by name, so A's data must go to one that exists beforehand."""
     ridden_area_setup()
@@ -397,6 +406,7 @@ CASES = {
     ("GET", "/api/v1/ticket-days"): ticket_days_case(),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
+    ("GET", "/api/v1/areas/most-ridden"): Case(make=on_new_favourite, plain={"query.season": ""}),
     ("GET", "/api/v1/areas/next"): Case(make=on_new_area, plain={"query.date": "2026-01-10", "query.season": ""}),
     ("GET", "/api/v1/areas/{area_id}/ridden"): Case(
         make=on_covered_area,
@@ -586,6 +596,13 @@ class RealApiWalk(TestCase):
             cases = {**CASES, ("GET", "/api/v1/areas/next"): case}
             with self.subTest(day):
                 self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
+    def test_most_ridden_with_a_season(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        case = Case(make=on_new_favourite, plain={"query.season": "2025-2026"})
+        cases = {**CASES, ("GET", "/api/v1/areas/most-ridden"): case}
+        self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
     def test_area_totals_with_a_season(self):
         a = User.objects.create_user("a", first_name="Ann")
