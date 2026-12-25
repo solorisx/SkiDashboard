@@ -210,6 +210,8 @@ test("nothing is kept that isn't known here", () => {
     "../app/theme.ts": ['if (localStorage.getItem(MARK)) return device()?.matches ? "dark" : "light";'],
     // `import-unsent:*`, as send.ts
     "../import/bulk.ts": ["if (count) sessionStorage.setItem(note, String(count + Number(sessionStorage.getItem(note))));"],
+    // `slopelog-statistics-note`, so it goes with the rest
+    "../areas/MovedNote.tsx": ['return localStorage.getItem(CLOSED) === "closed";', 'localStorage.setItem(CLOSED, "closed");'],
     // `slopelog-read-again`, so it goes with the rest
     "../days/DaysPage.tsx": ['return localStorage.getItem(READ_AGAIN) === "closed";', 'localStorage.setItem(READ_AGAIN, "closed");'],
     "../import/send.ts": [

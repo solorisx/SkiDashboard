@@ -408,6 +408,7 @@ const SCREENS: Screen[] = [
   { name: "day-two-areas", path: "/app/", map: true, day: "7 Mar 2026", ready: "Fictive Peak · Fictive Far" },
   { name: "day-uncovered", path: "/app/", map: true, day: "14 Mar 2026", ready: "Outside the covered ski areas" },
   { name: "areas", path: "/app/areas", ready: "Fictive Peak" },
+  { name: "areas-moved", path: "/app/areas?from=statistics", ready: "not part of the new app" },
   {
     name: "areas-60",
     path: "/app/areas",
@@ -1111,6 +1112,31 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("an old statistics address leads to the areas, which say once where to look", async ({ page }, info) => {
+  await page.goto("/activities/insights/");
+  const note = page.locator("[data-moved]");
+  await expect(note).toContainText("The old statistics pages are not part of the new app.");
+  await expect(page).toHaveURL(/\/app\/areas$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate((value) => (document.documentElement.style.fontSize = value), size);
+    expect(await overflow(page), `text at ${size}`).toBeLessThanOrEqual(0);
+    for (const target of await note.locator("a, button").all()) {
+      const box = (await target.boundingBox())!;
+      expect(box.height, `text at ${size}`).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.screenshot({ path: `e2e-results/screens/areas-moved-320-large-text-${info.project.name}.png`, fullPage: true });
+  await note.getByRole("button", { name: "Close" }).press("Enter");
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.goto("/activities/insights/");
+  await expect(page).toHaveURL(/\/app\/areas$/);
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
 
 // The real server, from the link to "Sent", by keyboard
 test("feedback from a page is taken by the server", async ({ page, checkScreen }) => {
