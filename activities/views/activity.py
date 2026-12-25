@@ -1,6 +1,7 @@
 import logging
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import BadRequest
 from django.views import View
 from django.http import JsonResponse
 from django.core.paginator import Paginator
@@ -33,6 +34,7 @@ else:
 
 
 from activities.models import LiftRide, PisteRide
+from core.text import is_storable
 from cost.models import mark_season_pass
 from osm.models import Aerialway, Piste, PisteSegment, SkiArea
 from osm.geodesy import line_length_m
@@ -550,7 +552,13 @@ class ActivityAPI(LoginRequiredMixin, View):
             activity = Activity.objects.filter(id=activity_id, user=request.user).first()
             if activity is None:
                 return not_found
-            data = json.loads(request.body)
+            try:
+                data = json.loads(request.body)
+            except (ValueError, RecursionError):
+                return JsonResponse({"success": False, "error": "Invalid JSON"}, status=400)
+            name = data.get("name", "") if isinstance(data, dict) else None
+            if not isinstance(name, str) or not is_storable(name):
+                return JsonResponse({"success": False, "error": "Invalid JSON"}, status=400)
 
             # Update activity name if provided
             if "name" in data:
@@ -580,8 +588,8 @@ class ActivityAPI(LoginRequiredMixin, View):
 
             return JsonResponse({"success": False, "error": "No valid fields to update"}, status=400)
 
-        except json.JSONDecodeError:
-            return JsonResponse({"success": False, "error": "Invalid JSON"}, status=400)
+        except BadRequest:
+            raise
         except Exception as e:
             logging.getLogger(__name__).error(f"Error updating activity {activity_id}: {e}")
             return JsonResponse({"success": False, "error": "Server error"}, status=500)

@@ -49,7 +49,9 @@ def restore_deleted(user, pk: int, delay=None, on_queued=None) -> Restored | Non
 
     def queue_import(ignored):
         try:
-            (delay or sync_strava_activity_task.delay)(user.id, int(ignored.external_id))
+            (delay or sync_strava_activity_task.delay)(
+                user.id, int(ignored.external_id), restored=ignored.ignored_on.isoformat()
+            )
         except Exception as e:
             # Put the row back so the user can try again
             IgnoredSource.objects.bulk_create([ignored], ignore_conflicts=True)

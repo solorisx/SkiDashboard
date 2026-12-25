@@ -637,13 +637,17 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
-- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self' blob:` (the map's own worker, `web/src/map/worker.ts`)
+- The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on
 - `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them, or `all` for everyone; invalid entries are dropped, empty means nobody. It also decides where the pages are (`core/moved.py`): set it on web, worker and beat (mails read it) and restart all three. Back to the old app: set the ids again; no data changes. With `all` the site also stands on the client alone: `/sw.js` is the worker that removes itself (`core/templates/pwa/sw-off.js`), and the server pages link `/app/manifest.webmanifest`. A client that hasn't started shows a note with a link to `/old-app/` after 8 s
 - `NEW_CLIENT_WORKER` — `off` switches off the client's service worker (`/app/sw.js`, `core/templates/pwa/app-sw.js`), as `NEW_CLIENT_ENABLED` off does. Set it on the web service and restart. The address then answers with a worker that deletes the client's caches and unregisters itself, at each device's next start with a signal. Keep the address: a 404 would leave the old worker on the devices
   - Before a rollback to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` on the current version and leave it on for a while (a device is cleaned at its next `/app/` start), then redeploy the older one. Afterwards deploy a changed client build
+- `NEW_CLIENT_CSP` — the Content-Security-Policy of `/app/` and `/app/sw.js` (`core/csp.py`); no other page has one. Unset or anything but the two values below: only reported (`Content-Security-Policy-Report-Only`). `enforce`: refused. `off`: no header. Set it on the web service and restart. A device's stored page keeps the old policy until its worker has updated, normally at the next start with a signal. The same after a change of `MAP_TILE_URL`
+  - Tiles: only `http(s)` with a plain host (no IPv6 literal) and perhaps a port gets in, `{s}` spelled out from `MAP_TILE_SUBDOMAINS` letter by letter (`abc` if empty). Anything else is left out with one warning per process: don't enforce while it is logged
+  - Reports: in a production build the client sends a refusal in one of its own files to `/api/v1/client-errors`, at most one per page load; it arrives as an error mail with the name `Other` (which ordinary errors of other kinds have too). The server's limit of 2 client reports per user and day is shared with errors
+  - No mail is no proof: a refused script in the page itself comes before the client listens, and what is refused inside the map's worker reaches no one. Before `enforce`: check that `ERROR_REPORT_EMAIL` is set and that a release has passed without such a mail. After it: open `/app/` and a day's map on an iPhone (the browser tests don't cover Safari). If anything is missing: `off` (or unset) and restart
 
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)
@@ -655,6 +659,7 @@ python3 manage.py shell
 
 - **App module:** `activities` (defined in `activities/celery.py`)
 - **Broker:** Redis (`REDIS_URL`)
+- **Memory:** a starting worker freezes what it loaded (`gc.freeze`), so its processes share it. Import large libraries that not every process needs inside the function that uses them, not at the top of a module (`activities/tests/test_start_memory.py`)
 - **Scheduled Tasks (Beat):** `CELERY_BEAT_SCHEDULE` in `core/settings.py`:
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
@@ -720,6 +725,16 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Set `REDIS_URL` for Celery
 - Static files served via WhiteNoise (no separate static server needed)
 - Railway production services deploy the `production` branch (see Git Workflow)
+
+### Rolling back
+
+- **Before** rolling back to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` and leave it on for a while (see `NEW_CLIENT_WORKER` above).
+- The database stays migrated; the older code runs on it.
+- A version that does not know a table pointing at days or users (`activities` 0027, 0029, 0030, 0032) can fail with an `IntegrityError` when one is deleted. The day or account stays. Delete again after promoting.
+- A failed account deletion has already signed the person out and may have disconnected Strava. They asked for it, so it must be repeated.
+- Days imported by a version from before `activities` 0027 have no source row. After promoting again, once the older worker has stopped, run `python3 manage.py backfill_activity_sources --dry-run`, then `python3 manage.py backfill_activity_sources`. A second dry run reports 0.
+- If the backfill stops with `IntegrityError` on `activitysource_unique_external`, the older version imported as a new day a Strava activity that another day already holds. The error names `(user_id, provider, external_id)`. A person should look at both days, as changes made to the new one are lost with it. Then, in `python3 manage.py shell`, run `Activity.objects.get(user_id=<user_id>, strava_id=<external_id>, sources=None).delete()` and the backfill again (it names one such day at a time). Don't delete it in the app: that also records the Strava id as deleted by the user.
+- Days imported meanwhile can hold `root='AlpineSki'` as their type. This is harmless. A new query that filters on `type` needs the type update of migration 0035 again (see `activities/sport_types.py`).
 
 ## Support
 

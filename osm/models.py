@@ -457,7 +457,7 @@ class SkiArea(AbstractSkiArea):
         if country_code and len(country_code) == 2 and country_code.isascii() and country_code.isalpha():
             # Not save(): that writes the whole row back from the copy loaded before the lookup
             SkiArea.objects.filter(models.Q(country__isnull=True) | models.Q(country=""), pk=self.pk).update(
-                country=country_code, modified_on=timezone.now()
+                country=country_code.upper(), modified_on=timezone.now()
             )
 
     def get_osm_url(self):

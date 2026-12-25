@@ -342,6 +342,27 @@ def activity_completeness_api(request, activity_id):
         return JsonResponse({"error": "Error calculating completeness"}, status=500)
 
 
+def _read_activity_ids(request):
+    """The list of ids in a JSON object body (``[]`` without one), or None if the body holds no such thing.
+
+    An id is a whole number; the activity list sends them as text.
+    """
+    try:
+        data = json.loads(request.body)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    ids = data.get("activity_ids", [])
+    if not isinstance(ids, list):
+        return None
+    for value in ids:
+        text = isinstance(value, str) and len(value) <= 18 and value.isascii() and value.isdigit()
+        if not (type(value) is int or text):
+            return None
+    return ids
+
+
 @login_required
 def activity_completeness_batch_api(request):
     """Batch API endpoint to get completeness data for multiple activities."""
@@ -351,12 +372,12 @@ def activity_completeness_batch_api(request):
     if request.method != "POST":
         return JsonResponse({"error": "POST requests only"}, status=405)
 
+    # Outside the try, so that a body that can't be read stays a bad request
+    activity_ids = _read_activity_ids(request)
+    if activity_ids is None:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
     try:
-        import json
-
-        data = json.loads(request.body)
-        activity_ids = data.get("activity_ids", [])
-
         if not activity_ids:
             return JsonResponse({"error": "No activity IDs provided"}, status=400)
 
@@ -375,8 +396,6 @@ def activity_completeness_batch_api(request):
 
         return JsonResponse({"results": results})
 
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "Invalid JSON"}, status=400)
     except Exception as e:
         logger.error(f"Error in batch completeness API: {e}")
         return JsonResponse({"error": "Server error"}, status=500)
@@ -419,10 +438,12 @@ def activity_piste_completeness_batch_api(request):
     if not request.headers.get("X-Requested-With") == "XMLHttpRequest":
         return JsonResponse({"error": "AJAX requests only"}, status=400)
 
-    try:
-        data = json.loads(request.body)
-        activity_ids = data.get("activity_ids", [])
+    # Outside the try, so that a body that can't be read stays a bad request
+    activity_ids = _read_activity_ids(request)
+    if activity_ids is None:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
 
+    try:
         if not activity_ids:
             return JsonResponse({"error": "No activity IDs provided"}, status=400)
 
@@ -441,8 +462,6 @@ def activity_piste_completeness_batch_api(request):
 
         return JsonResponse({"results": results})
 
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "Invalid JSON"}, status=400)
     except Exception as e:
         logger.error(f"Error in batch piste completeness API: {e}")
         return JsonResponse({"error": "Server error"}, status=500)
@@ -605,7 +624,7 @@ def lift_ride_api(request, lift_ride_id=None):
     if request.method in ("PATCH", "POST"):
         try:
             data = json.loads(request.body)
-        except ValueError:
+        except (ValueError, RecursionError):
             data = None
         if not isinstance(data, dict):
             return JsonResponse({"error": "Request body must be a JSON object."}, status=400)

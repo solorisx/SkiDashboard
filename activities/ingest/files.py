@@ -5,7 +5,9 @@ Everything here handles untrusted input. Pure functions only: no DB, no network,
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import logging
 import math
 import xml.etree.ElementTree as ET
@@ -59,10 +61,19 @@ class FileParseError(ValueError):
 
 
 def gunzip_capped(data: bytes) -> Optional[bytes]:
-    """Decompress a stored file without ever holding more than the file limit. None if incomplete or too big."""
-    decompressor = zlib.decompressobj(wbits=31)
-    raw = decompressor.decompress(data, MAX_FILE_BYTES + 1)
-    return raw if decompressor.eof and len(raw) <= MAX_FILE_BYTES else None
+    """Decompress a gzip file, all its members, without ever holding more than the file limit.
+
+    None if it is incomplete or too big; ``zlib.error`` if it is damaged or other bytes than zeros follow it.
+    """
+    if not data:
+        return None
+    try:
+        raw = gzip.GzipFile(fileobj=io.BytesIO(data)).read(MAX_FILE_BYTES + 1)
+    except EOFError:
+        return None
+    except gzip.BadGzipFile:
+        raise zlib.error("Not a readable gzip file") from None
+    return raw if len(raw) <= MAX_FILE_BYTES else None
 
 
 def _local(tag: str) -> str:
