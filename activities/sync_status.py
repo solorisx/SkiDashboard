@@ -6,8 +6,8 @@ An active state that nothing has written to for ``SYNC_STALE_SECONDS`` was left 
 Exception text is never stored.
 
 A listing that reports its progress has a number, its start in milliseconds. The entry keeps two of them: ``run``, the
-listing whose progress it shows, and ``full``, the newest listing of the whole history. Import chains older than
-``full`` stop. A chain carries its number as the value of ``track``; ``True`` comes from a message without one.
+listing whose progress it shows, and ``full``, the newest listing of the whole history that has queued its imports.
+Import chains older than ``full`` stop. A chain carries its number as the value of ``track``; ``True`` comes from a message without one.
 """
 
 import logging
@@ -89,7 +89,7 @@ def _peek(user_id):
 
 
 def superseded(user_id, run):
-    """Whether a listing of the whole history started after the listing ``run``. Never for a chain without one."""
+    """Whether a newer listing of the whole history than ``run`` has queued its imports. Never for a chain without one."""
     if isinstance(run, bool) or not run:
         return False
     return _peek(user_id).get("full", 0) > run
@@ -132,33 +132,42 @@ def _replace(user_id, entry):
         logger.warning(f"Could not store the sync state of user {user_id}: {type(exc).__name__}")
 
 
-def start(user_id, state, run=None, full=False):
-    """Begin a new sync in ``state``, dropping the previous one.
-
-    A listing passes its number as ``run``, and ``full`` if it lists the whole history.
-    """
+def start(user_id, state, run=None):
+    """Begin a new sync in ``state``, dropping the previous one. A listing passes its number as ``run``."""
+    previous = _peek(user_id)
     entry = _entry(state)
-    newest = _peek(user_id).get("full", 0)
+    if "full" in previous:
+        entry["full"] = previous["full"]
     if run is not None:
         entry["run"] = run
-        if full:
-            newest = max(newest, run)
-    if newest:
-        entry["full"] = newest
     _replace(user_id, entry)
 
 
 def listed(user_id, total, skipped, run=None):
-    """The listing found ``total`` activities to import. Ignored if another listing has taken over."""
+    """The listing found ``total`` activities to import. Ignored if a newer listing has taken over."""
     previous = _peek(user_id)
-    # An entry without a number was queued after this listing started: the next listing replaces it anyway
-    if run is not None and previous.get("run", run) != run:
+    # An older number is an entry that a late write of its chain brought back: this listing takes over again
+    if run is not None and previous.get("run", 0) > run:
         return
     entry = _entry(IMPORTING if total else DONE)
     entry.update(_numbers(previous), total=total, skipped=dict(skipped))
     if run is not None:
         entry["run"] = run
     _replace(user_id, entry)
+
+
+def listed_in_full(user_id, run):
+    """The listing ``run`` of the whole history has queued its imports, or had none: older chains can stop.
+
+    Not before, so that a listing that fails leaves the running import alone.
+    """
+
+    def change(entry):
+        entry = entry or _entry()
+        entry["full"] = max(entry.get("full", 0), run)
+        return entry
+
+    _write(user_id, change)
 
 
 def advance(user_id, ok=0, failed=0, run=None):

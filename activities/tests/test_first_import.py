@@ -17,7 +17,7 @@ from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from stravalib.exc import ObjectNotFound
+from stravalib.exc import Fault, ObjectNotFound
 
 from activities import first_import, strava_link, strava_quota, sync_status
 from activities.models import StravaSyncSettings
@@ -367,7 +367,7 @@ class ScheduledSweepDuringImportTests(TestCase):
 
     def test_without_a_running_import_the_sweep_reports_its_progress(self):
         drain = self.sweep([SimpleNamespace(id=1, type="AlpineSki")])
-        drain.assert_called_once_with(self.user.id, [1], False, track=mock.ANY)
+        drain.assert_called_once_with(self.user.id, [1], False, track=sync_status.get(self.user.id)["run"])
         self.assertEqual(sync_status.get(self.user.id)["state"], "importing")
 
     def test_a_deferred_sweep_leaves_no_waiting_state_behind(self):
@@ -499,6 +499,61 @@ class OneFullImportTests(TestCase):
         self.assertEqual(self.queue, queue)
         self.assertEqual(len(queue), 1)
         self.assertIsNotNone(synced.get())
+
+    def test_a_full_listing_that_fails_leaves_the_running_import_alone(self):
+        class Killed(BaseException):
+            """Nothing handles it, as when the worker is killed."""
+
+        for error, card in (
+            (ConnectionError("timed out"), ("failed", "strava_error")),
+            (Fault("500", response=SimpleNamespace(status_code=500)), ("failed", "strava_error")),
+            (Killed(), ("listing", None)),  # reads as idle once stale
+        ):
+            with self.subTest(error=type(error).__name__):
+                cache.clear()
+                self.queue.clear()
+                self.stored.clear()
+                self.fetched.clear()
+                self.listing()
+                while len(self.stored) < 10:
+                    self.step()
+
+                def part_way(user, after):
+                    def days():
+                        yield from (ski(i) for i in self.days[:10])
+                        for _ in range(4):
+                            self.step()  # the first import runs on while the second lists
+                        raise error
+
+                    return days()
+
+                with mock.patch("activities.tasks.load_activities", side_effect=part_way):
+                    with self.assertRaises(type(error)):
+                        self.listing()
+                self.run_queue()
+
+                self.assertEqual(sorted(self.fetched), self.days)
+                self.assertEqual(sorted(self.stored), self.days)
+                entry = sync_status.get(self.user.id)
+                self.assertEqual((entry["state"], entry["reason"]), card)
+
+    def test_a_listing_whose_imports_cannot_be_queued_stops_nothing(self):
+        self.listing()
+        with mock.patch.object(drain_strava_sync_task, "delay", side_effect=ConnectionError):
+            with self.assertRaises(ConnectionError):
+                self.listing()
+        self.run_queue()
+
+        self.assertEqual(sorted(self.stored), self.days)
+
+    def test_a_full_listing_with_nothing_to_queue_stops_the_older_import(self):
+        self.listing()
+        self.step()
+        self.days = []
+        self.listing()
+        self.run_queue()
+
+        self.assertEqual(self.fetched, [1])
 
     def test_days_of_another_strava_account_do_not_count_as_failed(self):
         self.listing()

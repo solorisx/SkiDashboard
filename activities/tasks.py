@@ -480,7 +480,7 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False, on_
         run = int(time.time() * 1000)
         if on_number:
             on_number(run)
-        sync_status.start(user.id, sync_status.LISTING, run=run, full=all)
+        sync_status.start(user.id, sync_status.LISTING, run=run)
     # The listing is lazy: if Strava answers 429 part-way, the retry starts again at page 1. That is accepted, as
     # the scan is bounded by `after`.
     try:
@@ -536,6 +536,9 @@ def _list_and_queue_strava_activities(user_id, all, update, scheduled=False, on_
             if report:
                 _fail_sync(user.id, exc, run)
             raise
+
+    if report and all:
+        sync_status.listed_in_full(user.id, run)
 
     UserProfile.objects.filter(user=user).update(last_strava_sync=timezone.now())
 

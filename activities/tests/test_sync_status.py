@@ -85,7 +85,7 @@ class ListingStateTests(SyncStatusBase):
         activities = [ski(i) for i in (1, 2, 3, 4, 5)] + [SimpleNamespace(id=i, type="Run") for i in (6, 7)]
         drain = self.run_listing(activities, ignored=[1], imported={"2": False})
 
-        drain.assert_called_once_with(self.user.id, [3, 4, 5], False, track=mock.ANY)
+        drain.assert_called_once_with(self.user.id, [3, 4, 5], False, track=self.state()["run"])
         status = self.state()
         self.assertEqual(status["state"], "importing")
         self.assertEqual((status["total"], status["ok"], status["failed"]), (3, 0, 0))
@@ -283,8 +283,10 @@ class ListingNumberTests(SyncStatusBase):
         return cache.get(sync_status.key(self.user.id))
 
     def listing(self, run, full=False, total=2):
-        sync_status.start(self.user.id, sync_status.LISTING, run=run, full=full)
+        sync_status.start(self.user.id, sync_status.LISTING, run=run)
         sync_status.listed(self.user.id, total, NOTHING_SKIPPED, run=run)
+        if full:
+            sync_status.listed_in_full(self.user.id, run)
 
     def test_the_newest_full_listing_survives_every_replacement(self):
         self.listing(2000, full=True)
@@ -300,6 +302,18 @@ class ListingNumberTests(SyncStatusBase):
                 self.assertEqual(self.entry()["full"], 2000)
                 self.assertTrue(sync_status.superseded(self.user.id, 1999))
                 self.assertFalse(sync_status.superseded(self.user.id, 2000))
+
+    def test_a_listing_takes_the_entry_back_from_an_older_one(self):
+        self.listing(1000, full=True)
+        old = self.entry()
+        sync_status.start(self.user.id, sync_status.LISTING, run=2000)
+        cache.set(sync_status.key(self.user.id), old)  # a count of the old chain that crossed the start
+
+        sync_status.listed(self.user.id, 5, NOTHING_SKIPPED, run=2000)
+        sync_status.listed_in_full(self.user.id, 2000)
+
+        self.assertEqual((self.state()["run"], self.state()["total"], self.entry()["full"]), (2000, 5, 2000))
+        self.assertTrue(sync_status.superseded(self.user.id, 1000))
 
     def test_messages_without_a_number_are_never_superseded(self):
         self.listing(2000, full=True)
@@ -362,7 +376,7 @@ class ListingNumberTests(SyncStatusBase):
 
     def test_numbered_writes_do_not_make_the_web_wait(self):
         with mock.patch("activities.sync_status.lock_user_imports") as lock:
-            self.listing(2000, full=True)
+            self.listing(2000)
         lock.assert_not_called()
 
 
@@ -514,5 +528,5 @@ class StaleStateTests(SyncStatusBase):
             mock.patch("activities.tasks.drain_strava_sync_task.delay") as drain,
         ):
             parse_strava_activities_task(self.user.id, scheduled=True)
-        drain.assert_called_once_with(self.user.id, [1], False, track=mock.ANY)
+        drain.assert_called_once_with(self.user.id, [1], False, track=self.state()["run"])
         self.assertEqual((self.state()["state"], self.state()["total"]), ("importing", 1))

@@ -63,7 +63,7 @@ class LevelsTestCase(TestCase):
 
 class SupersededImportTests(LevelsTestCase):
     def test_a_stopped_import_queue_is_one_info_line(self):
-        sync_status.start(self.user.id, sync_status.LISTING, run=2000, full=True)
+        sync_status.listed_in_full(self.user.id, 2000)
 
         with every_record() as records:
             drain_strava_sync_task(self.user.id, [42], track=1000)
