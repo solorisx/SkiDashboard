@@ -34,6 +34,7 @@ from core.logging_filters import describe_database_error, without_database_messa
 from core.models import UserProfile
 from . import corrected_days, history_import, reprocess_campaign, ride_edits, strava_quota, sync_status
 from .strava_interface import load_activities, load_activity, load_activity_streams
+from .utils.data_processing import load_analysis_libraries
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -226,6 +227,7 @@ def sync_strava_activity_task(
     ``restored`` (a deleted day brought back) is when it had been deleted: no summary email, and if the task ends
     without the day, it is deleted again as of then. Not if Strava no longer has it: its file must stay importable.
     """
+    load_analysis_libraries()
     gone = False
 
     def skipped(user):
@@ -877,16 +879,19 @@ def send_activity_summary_email_task(activity_id):
 
 @shared_task(soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
 def import_uploaded_file_task(upload_id):
+    load_analysis_libraries()
     import_upload(upload_id)
 
 
 @shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
 def import_bulk_file_task(token, after_user=0):
+    load_analysis_libraries()
     bulk.step(token, after_user)
 
 
 @shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
 def reprocess_uploaded_activity_task(activity_id, force=False, *, notify_admin=True):
+    load_analysis_libraries()
     try:
         reprocess_from_upload(activity_id, force, notify_admin=notify_admin)
     except SoftTimeLimitExceeded:
@@ -924,6 +929,7 @@ def reprocess_corrected_day_task(self, activity_id):
 
 @shared_task(ignore_result=True, soft_time_limit=HISTORY_SOFT_TIME_LIMIT, time_limit=HISTORY_TIME_LIMIT)
 def history_import_step_task(token):
+    load_analysis_libraries()
     history_import.step(token)
 
 
@@ -938,6 +944,7 @@ def reprocess_strava_activity_task(self, activity_id, _deferrals=0):
 
     Waits at a lower Strava usage than the other tasks. A failure is logged and not retried.
     """
+    load_analysis_libraries()
     label = f"Reprocess of activity {activity_id}"
     if not self.request.called_directly and reprocess_campaign.usage_high():
         if _deferrals >= MAX_STRAVA_DEFERRALS:
