@@ -1,6 +1,7 @@
 """Ski days: what was ridden, and what was new."""
 
 import datetime
+from typing import Literal
 
 from django.contrib.gis.db.models.functions import Area
 from django.db.models import BigIntegerField, Case, F, Func, OuterRef, Subquery, Value, When
@@ -24,7 +25,7 @@ from .areas import Completeness
 from .base import ScopedRouter
 from .errors import ApiError, ErrorOut
 from .passes import SkiDays
-from .schemas import BadgeFamily, Instant, Metres, NamedArea, Rarity, paged
+from .schemas import BadgeFamily, Instant, Metres, NamedArea, NamedPlace, Rarity, paged
 
 router = ScopedRouter()
 
@@ -88,8 +89,10 @@ class BadgeOut(Schema):
     name: str
     rarity: Rarity
     description: str  # what the badge is awarded for; empty if there is no text
-    family: BadgeFamily | None = None  # both optional for stored answers
-    area: NamedArea | None = None  # null also for a pass network
+    family: BadgeFamily | None = None  # this and what follows is optional for stored answers
+    step: Literal[25, 50, 75, 100] | None = None  # of lifts, pistes, or the areas of a country or region
+    area: NamedArea | None = None  # null also for a pass network, a country or a region
+    place: NamedPlace | None = None  # of the families "region" and "country"
 
     @staticmethod
     def resolve_description(badge):
@@ -326,7 +329,10 @@ def _season_pass(request, activity):
 
 
 def _badges(scope, activity, day_area):
-    """The shown badges of the day, rarest first, each with its family and area, in one query."""
+    """The shown badges of the day, rarest first, each with its family and area or place.
+
+    One query, and one more for the names where the day has a badge of a country or region.
+    """
     osm_id = Case(
         When(
             badge__natural_key__regex=r"^AREA:-?[0-9]+:",
@@ -341,10 +347,13 @@ def _badges(scope, activity, day_area):
         .annotate(area_osm_id=osm_id)
         .annotate(area_pk=Subquery(of_key.values("pk")), area_name=Subquery(of_key.values("name")))
     )
+    found = [(row, area_badges.parse_key(row.badge.natural_key)) for row in rows]
+    places = area_badges.place_names({key.place for _, key in found if key and key.place})
     badges = []
-    for row in rows:
-        badge, key = row.badge, area_badges.parse_key(row.badge.natural_key)
-        badge.family = key and key.family
+    for row, key in found:
+        badge = row.badge
+        badge.family, badge.step = (key.family, key.step) if key else (None, None)
+        badge.place = places.get(key.place) if key else None
         badge.area = {"id": row.area_pk, "name": row.area_name} if row.area_pk else None
         if badge.family == "visit":
             badge.area = day_area

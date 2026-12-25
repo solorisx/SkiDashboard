@@ -3,11 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
-/** Keys in order, without the texts about them. */
+/** Keys in order, without the texts about them; a field of such a name is no text. */
 const plain = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(plain);
   if (!value || typeof value !== "object") return value;
-  const entries = Object.entries(value).filter(([key]) => key !== "description" && key !== "title");
+  const entries = Object.entries(value).filter(([key, inner]) => !((key === "description" || key === "title") && typeof inner === "string"));
   return Object.fromEntries(entries.toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([key, inner]) => [key, plain(inner)]));
 };
 

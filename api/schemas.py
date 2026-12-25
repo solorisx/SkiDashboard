@@ -29,6 +29,16 @@ class NamedArea(Schema):
     name: str
 
 
+class NamedPlace(Schema):
+    """A country or a region of one, from ``Region``."""
+
+    code: str  # ISO 3166: "CH", "CH-VS"; "XK" for Kosovo
+    name: str  # in the local language
+    name_en: str
+    name_de: str
+    name_fr: str
+
+
 class MoneyOut(Schema):
     """A djmoney value, e.g. {"amount": "12.50", "currency": "CHF"}."""
 

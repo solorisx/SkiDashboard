@@ -69,7 +69,7 @@ const SIZES = {
 type Look = { size?: keyof typeof SIZES; fresh?: boolean };
 
 /** Most pistes in OSM have no number: a ski track stands in for it. */
-const TRACK = "M15.5 2.5C6 6 17.5 9.5 11.5 13S7 18 10 21.5";
+export const TRACK = "M15.5 2.5C6 6 17.5 9.5 11.5 13S7 18 10 21.5";
 const numberOf = ({ ref }: Pick<Piste, "ref">) => (ref && ref.length <= 3 ? ref : "");
 /** The number of a named piste that is too long for its sign. An unnamed piste has it as its name. */
 const numberBeside = (piste: Pick<Piste, "name" | "ref">) => (piste.name && piste.ref && !numberOf(piste) ? t("day.pisteNumber", { ref: piste.ref }) : "");
@@ -99,7 +99,7 @@ export function PisteSign({ piste, scheme, size = "sm", fresh = false }: { piste
 }
 
 // Drawn for Slopelog on a 24 px grid
-const LIFTS = {
+export const LIFTS = {
   cabin: "M2 4.5 22 2.5M12 3.5V8M6.5 8h11A2.5 2.5 0 0 1 20 10.5V18a3.5 3.5 0 0 1-3.5 3.5h-9A3.5 3.5 0 0 1 4 18v-7.5A2.5 2.5 0 0 1 6.5 8ZM4 15h16M12 8v7",
   chair: "M2 4.5 22 2.5M12 3.5V13M4.5 10v9M19.5 10v9M4.5 13h15M2.5 19h19",
   bar: "M2 4.5 22 2.5M12 3.5V20M5 16.5c.5 2.5 3 3.5 7 3.5s6.5-1 7-3.5",

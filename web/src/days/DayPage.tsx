@@ -8,6 +8,7 @@ import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
 import { Up } from "../app/up";
 import { formatDate, formatTime } from "../format";
+import { textPane } from "../map/panes";
 import { t } from "../messages";
 import { AreaProgress } from "./AreaProgress";
 import { DayActions, Picture } from "./DayActions";
@@ -104,12 +105,14 @@ function DayView({ id }: { id: number }) {
   const title = [date, ...(day.uncovered_start ? [t("day.uncoveredShort")] : areas)].join(" · ");
   const times = `${formatTime(day.started_at, day.time_zone)}–${formatTime(day.ended_at, day.time_zone)}`;
   const mapFailed = day.processed && noMap && <p className="py-1 text-sm text-text-muted">{t("map.failed")}</p>;
+  // Nothing comes between the figures and the foot
+  const bare = day.processed && !day.runs.length && !day.badges.length && !mapFailed;
   return (
     <main className="relative mx-auto max-w-2xl wrap-anywhere">
       <Up to="/" label={t("days.title")} map />
       {day.processed && <DayMap day={day} onFail={setNoMap} />}
-      {/* A sheet over the foot of the map */}
-      <div className="relative rounded-t-2xl bg-bg-page px-4 pt-3 pb-12">
+      {/* A sheet over the foot of the map, or beside it */}
+      <div className={`${textPane} pt-3`}>
         <p className="text-sm text-text-muted">
           {areas.length > 0 && <span className="block font-semibold">{areas.join(" · ")}</span>}
           {[date, times, day.device].filter(Boolean).join(" · ")}
@@ -139,7 +142,8 @@ function DayView({ id }: { id: number }) {
             </ol>
           </section>
         )}
-        <footer className="mt-8 border-t border-border pt-4 text-sm text-text-muted">
+        {/* The figures end in a line of their own: nothing between it and this one, only one shows */}
+        <footer className={`mt-8 border-t pt-4 text-sm text-text-muted ${bare ? "border-transparent" : "border-border"}`}>
           {/* A single day is listed as a trip only once it has a name */}
           {day.trip && (day.trip.days > 1 || day.trip.name !== null) && (
             <p>

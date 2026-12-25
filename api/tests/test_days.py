@@ -531,7 +531,13 @@ class BadgeTexts(DaysTestCase):
         self.badge(activity, "AREA:1:PISTES:50", name="gone area")
         self.badge(activity, "FIRST_SKI_AREA", name="visit")
 
-        found = {badge["name"]: (badge["family"], badge["area"]) for badge in self.day(activity)["badges"]}
+        badges = self.day(activity)["badges"]
+        found = {badge["name"]: (badge["family"], badge["area"]) for badge in badges}
+        self.assertEqual(
+            {badge["name"]: badge["step"] for badge in badges},
+            {"pass": None, "next door": 75, "black": None, "gone area": 50, "visit": None},
+        )
+        self.assertEqual({badge["place"] for badge in badges}, {None})
 
         next_door = {"id": near.pk, "name": "Neighbour"}
         self.assertEqual(

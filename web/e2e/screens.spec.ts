@@ -636,17 +636,27 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-/** Made-up days with the longest name and sentence of a badge; "Early Bird" has no text */
+/** Made-up days: badges of areas with their signs, one of a pass, and two of an answer kept from before the families */
+const LONG_AREA = { id: 5, name: "Grand Exemple – Les Quatre Vallons und Panorama 3000" };
+const FICTIVE = { id: 3, name: "Fictive Peak" };
 const BADGES = [
-  ["Overall Best - Lifts", "platinum", "Your all-time best lift rides day!"],
-  ["30 days in a row in a Ski Area", "platinum", "You visited the same ski area 30 days in a row!"],
-  ["20 lifts in a Day", "gold", "You rode 20 lifts in a single day!"],
-  ["Season Best - Lifts", "gold", "Your best lift rides day of the season!"],
-  ["Daily Conqueror", "platinum", "You rode 100% of lifts in a ski area in one day"],
-  ["Area Scout", "silver", "You rode 50% of lifts in a ski area!"],
-  ["Lift Collector", "silver", "You used 10 different lifts in one day!"],
-  ["Early Bird", "bronze", ""],
-].map(([name, rarity, description]) => ({ name, rarity, description }));
+  ["Fictive Peak: all lifts", "platinum", "You rode every one of the lifts of Fictive Peak!", "lifts", FICTIVE],
+  ["Grand Exemple: 75% of the pistes", "gold", "You rode 75% of the pistes of Grand Exemple!", "pistes", LONG_AREA],
+  ["Fictive Peak: every black piste", "gold", "You rode every black piste of Fictive Peak!", "black", FICTIVE],
+  ["Fictive Peak: every blue piste", "silver", "You rode every blue piste of Fictive Peak!", "blue", FICTIVE],
+  ["Example Pass: every area half ridden", "legendary", "You rode half of every ski area of Example Pass!", "network_half", null],
+  ["First visit: Fictive Peak", "bronze", "You skied there for the first time!", "visit", FICTIVE],
+  ["United Kingdom: half of the areas", "gold", "You visited half of the ski areas of United Kingdom!", "country", null],
+  ["Early Bird", "bronze", "", undefined, undefined],
+].map(([name, rarity, description, family, area]) => ({
+  name,
+  rarity,
+  description,
+  family,
+  area,
+  step: family === "lifts" ? 100 : family === "pistes" ? 75 : family === "country" ? 50 : null,
+  place: family === "country" ? { code: "GB", name: "United Kingdom", name_en: "United Kingdom", name_de: "-", name_fr: "-" } : null,
+}));
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, a day's badges`, () => {
@@ -2152,8 +2162,10 @@ for (const [part, pattern, answer] of [
     await expect(page.getByText("The map can't be shown.")).toBeVisible({ timeout: 25_000 });
     await expect(page.locator(".hero")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Lifts and pistes" })).toBeVisible();
-    // The page starts with the headline
+    // The page starts with the headline, in one column, and the focus stays
     expect((await box(page, "main h1")).y).toBeLessThan(150);
+    await expect(page.getByRole("main")).toHaveCSS("display", "block");
+    await expect(page.locator("main h1")).toBeFocused();
   });
 }
 
@@ -3422,6 +3434,7 @@ for (const [part, pattern, answer] of [
     await expect(page.getByRole("button", { name: "Left 533", exact: true })).toBeVisible();
     await expect(page.getByText("Left to ride")).toHaveCount(0);
     expect((await box(page, "main h1")).y).toBeLessThan(150);
+    await expect(page.getByRole("main")).toHaveCSS("display", "block");
   });
 }
 
@@ -3483,6 +3496,217 @@ for (const width of [320, 360]) {
     });
   }
 }
+
+const column = (page: Page) => page.locator("main > div:last-child");
+/** One column or two: two where the text starts right of the map. */
+const besides = async (page: Page) => (await box(page, "main > div:last-child")).x >= (await box(page, ".hero")).x + (await box(page, ".hero")).width - 1;
+/** Signs of the map that aren't all on it. */
+const strays = async (page: Page) => {
+  const frame = await box(page, ".hero");
+  const found = await Promise.all((await page.locator(".maplibregl-marker").all()).map((sign) => sign.boundingBox()));
+  return found.filter(
+    (at) => !at || at.x < frame.x || at.y < frame.y || at.x + at.width > frame.x + frame.width || at.y + at.height > frame.y + frame.height,
+  ).length;
+};
+/** The map fills the window's height, with the link one level up, the zoom buttons and the credits on it. */
+async function expectPane(page: Page, up: string) {
+  await expect(async () => {
+    const window = page.viewportSize()!;
+    const map = await box(page, ".hero");
+    // To a pixel: the page may be scrolled by a fraction
+    expect(Math.abs(map.y)).toBeLessThanOrEqual(1);
+    expect(map.height).toBeCloseTo(window.height, 0);
+    for (const part of [".maplibregl-ctrl-group", ".maplibregl-ctrl-attrib"]) {
+      const at = await box(page, `.hero ${part}`);
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y + at.height).toBeLessThanOrEqual(window.height + 1);
+      expect(at.x + at.width).toBeLessThanOrEqual(map.x + map.width);
+    }
+  }).toPass();
+  const link = page.getByRole("main").getByRole("link", { name: up, exact: true });
+  await expect(link).toBeInViewport({ ratio: 1 });
+  // Nothing lies over it
+  await link.click({ trial: true });
+}
+
+/** As the card of `NewVersion`, which only another build of the client brings (pwa.spec.ts). */
+const newVersion = (page: Page) =>
+  page.locator("div ~ [aria-live]").last().evaluate((region) => {
+    region.innerHTML = `<span class="m-2 flex items-center gap-2 rounded-xl border border-border bg-bg-card py-2 pr-2 pl-4 shadow-lg min-[992px]:max-w-96"><span class="flex flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1"><span class="font-semibold">A new version is ready.</span><button type="button" class="min-h-11 px-4">Reload</button></span><button type="button" class="size-11 shrink-0">x</button></span>`;
+  });
+
+test.describe("the map beside the text", () => {
+  // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "sets its own window size"));
+
+  for (const [width, height, map] of [
+    [1100, 800, 542],
+    [1280, 800, 640],
+    [1440, 900, 800],
+  ] as const) {
+    test(`at ${width} x ${height} a day and an area show the whole map with the text beside it`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openDay(page);
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await expectPane(page, "Your ski days");
+      expect((await box(page, ".hero")).width).toBeCloseTo(map, 0);
+      expect(await besides(page)).toBe(true);
+      // Beside the map at the first look: headline, new signs, area progress and the picture button
+      for (const part of [
+        page.getByRole("heading", { level: 1 }),
+        column(page).locator("h1 + ul"),
+        column(page).getByRole("link", { name: /^See the/ }),
+        column(page).getByRole("link", { name: "Save as picture" }),
+      ])
+        await expect(part).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => strays(page)).toBe(0);
+      expect(await overflow(page)).toBe(0);
+      // Text that all fits doesn't make the page scroll, the link below it stands under the text
+      const below = await box(page, 'a[href="/app/feedback"]');
+      expect(below.x).toBeGreaterThanOrEqual((await box(page, "main > div:last-child")).x);
+
+      await toEnd(page);
+      await expectPane(page, "Your ski days");
+      await expect(page.getByRole("button", { name: "Delete this day" })).toBeInViewport({ ratio: 1 });
+      await page.getByRole("button", { name: "Delete this day" }).click({ trial: true });
+      await page.getByRole("link", { name: /Tell us/ }).click({ trial: true });
+
+      await page.goto("/app/areas");
+      await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await expectPane(page, "Your ski areas");
+      expect(await besides(page)).toBe(true);
+      await expect(page.getByRole("heading", { name: /lifts? ridden/ })).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("main [data-row]").first()).toBeInViewport({ ratio: 1 });
+      await toEnd(page);
+      await expectPane(page, "Your ski areas");
+    });
+  }
+
+  test("the map stays while the area's list scrolls, and the filter stays at the top of its column", async ({ page }) => {
+    await mockLargeArea(page);
+    await page.goto("/app/areas/1");
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 3000));
+    await expectPane(page, "Your ski areas");
+    const filter = page.getByRole("combobox", { name: "Show" }).locator("xpath=ancestor::div[1]");
+    const at = (await filter.boundingBox())!;
+    const text = await box(page, "main > div:last-child");
+    expect(Math.abs(at.y)).toBeLessThanOrEqual(1);
+    // From one edge of the column to the other, and not onto the map
+    expect(at.x).toBeCloseTo(text.x, 0);
+    expect(at.width).toBeCloseTo(text.width, 0);
+    await toEnd(page);
+    await expectPane(page, "Your ski areas");
+    expect(await overflow(page)).toBe(0);
+  });
+
+  test("from 1280 to 1000 to 360 px and back the same map keeps all lines in view", async ({ page }) => {
+    await openDay(page);
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await expect(page.locator(".maplibregl-marker")).toHaveCount(4);
+    await page.locator(".hero canvas").evaluate((canvas) => (canvas.dataset.first = ""));
+    for (const [width, two] of [
+      [1280, true],
+      [1099, false],
+      [1000, false],
+      [360, false],
+      [1100, true],
+      [1280, true],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => besides(page), `${width}`).toBe(two);
+      await expect.poll(() => strays(page), `${width}`).toBe(0);
+      await expect(page.locator(".hero canvas[data-first]")).toHaveCount(1);
+      expect(await overflow(page)).toBe(0);
+    }
+  });
+
+  // 200 % zoom at 1280 px is a window of 640 px
+  test("with 200 % text nothing is cut or scrolls sideways, and at 200 % zoom there is one column", async ({ page }) => {
+    for (const path of ["day", "area"] as const) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      if (path === "day") await openDay(page);
+      else await page.goto("/app/areas/1");
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+      await expect.poll(() => overflow(page)).toBe(0);
+      expect(await splitWords(page)).toEqual([]);
+      // The link one level up is whole, on the map
+      const up = await box(page, "main > a");
+      expect(up.x + up.width).toBeLessThanOrEqual((await box(page, ".hero")).x + (await box(page, ".hero")).width);
+      await page.evaluate(() => (document.documentElement.style.fontSize = "100%"));
+      await page.setViewportSize({ width: 640, height: 400 });
+      await expect.poll(() => besides(page)).toBe(false);
+      expect(await overflow(page)).toBe(0);
+    }
+  });
+
+  for (const [width, text] of [
+    [1280, "100%"],
+    [1100, "200%"],
+  ] as const) {
+    test(`the card for a new version leaves the map where it is at the end of the page, ${width} px at ${text} text`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      for (const path of ["day", "area"] as const) {
+        if (path === "day") await openDay(page);
+        else await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        await page.evaluate((size) => (document.documentElement.style.fontSize = size), text);
+        await newVersion(page);
+        await toEnd(page);
+        await expectPane(page, path === "day" ? "Your ski days" : "Your ski areas");
+        // Beside the map, and over neither the last of the text nor the link below it
+        const prompt = await box(page, "div ~ [aria-live] > span");
+        expect(prompt.x).toBeGreaterThanOrEqual((await box(page, "main > div:last-child")).x);
+        expect(prompt.y + prompt.height).toBeLessThanOrEqual(800);
+        const last = path === "day" ? page.getByRole("button", { name: "Delete this day" }) : page.locator("main > div:last-child > :last-child");
+        const at = (await last.boundingBox())!;
+        expect(at.y + at.height, path).toBeLessThanOrEqual(prompt.y);
+        const below = page.getByRole("link", { name: /Tell us/ });
+        if (await below.count()) await below.click({ trial: true });
+      }
+    });
+  }
+
+  for (const width of [1100, 1140, 1180]) {
+    test(`an area does not scroll sideways with 200 % text at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await mockLargeArea(page);
+      await page.goto("/app/areas/1");
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+      await expect.poll(() => overflow(page)).toBe(0);
+      await expect(page.getByRole("combobox", { name: "Show" })).toBeVisible();
+    });
+  }
+
+  test("the rail brings the marked place into view, and the page stays", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto("/app/passes");
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    // Not by a tap: that would scroll the rail before the tap
+    await page.evaluate(() => {
+      history.pushState(null, "", "/app/more");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await expect(page.getByRole("navigation").locator("[aria-current=page]")).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("with the line without a signal above, the foot of the map stays in the window", async ({ page }) => {
+    await page.route("**/api/v1/areas/1/ridden?season=*", (route) => route.abort());
+    await page.goto("/app/areas/1");
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await page.getByRole("combobox", { name: "Period" }).selectOption("this");
+    const line = page.locator("main").locator("xpath=preceding::p[1]");
+    await expect(line).toContainText(/Can't reach|Offline/, { timeout: 15_000 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const credits = await box(page, ".hero .maplibregl-ctrl-attrib");
+    expect(credits.y + credits.height).toBeLessThanOrEqual(800);
+    expect((await box(page, ".hero")).y).toBeGreaterThan(20);
+  });
+});
 
 const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
 
@@ -4962,7 +5186,8 @@ test("trips: without a signal a new name is not saved, and the field keeps it", 
 test("trips: from More to a trip, renamed on the server and seen on list and day, then the automatic name", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "writes");
   await page.goto("/app/more");
-  await page.getByRole("main").getByRole("link", { name: "Trips" }).click();
+  // At this width the trips have a place of their own in the rail
+  await page.getByRole("navigation").getByRole("link", { name: "Trips" }).click();
   await page.getByRole("button", { name: /^With single days/ }).click();
   await page.locator("main li a").first().click();
   const title = page.getByRole("heading", { level: 1 });
@@ -5054,14 +5279,16 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }) => {
+test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }, info) => {
   await page.goto("/app/");
   await page.getByRole("link", { name: "The season in full" }).click();
   await expect(page).toHaveURL(/\/app\/season$/);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText("Season 2025/26");
   await expect(heading).toBeFocused();
-  await expect(page.getByRole("navigation").getByRole("link", { name: "Days" })).toHaveAttribute("aria-current", "page");
+  // In the rail the season has a place of its own
+  const place = info.project.name === "desktop" ? "Season" : "Days";
+  await expect(page.getByRole("navigation").getByRole("link", { name: place })).toHaveAttribute("aria-current", "page");
   const season = page.getByRole("combobox", { name: "Period" });
   await expect(season).toHaveValue("this");
   await season.selectOption("2024-2025");
@@ -5077,6 +5304,213 @@ test("the season's page is reached from the days, and keeps its season through a
   await page.getByRole("link", { name: "Season 2024/25" }).click();
   await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
   await expect(heading).toHaveText("Season 2024/25");
+});
+
+const BADGES_OF = "**/api/v1/badges";
+const badgeHill = (id: number, name: string, country: string | null = "CH", has_page = true) => ({ id, name, country, has_page });
+const PEAK = badgeHill(3, "Fictive Peak");
+const MUSTER = badgeHill(4, "Musterberg", "AT");
+const GRAND = badgeHill(5, "Grand Exemple – Les Quatre Vallons und Panorama 3000", "FR");
+const EXAMPLE = { id: 7, name: "Example Pass" };
+const withinReach = (family: string, step: number | null, done: number, needed: number, area: typeof PEAK | null, rarity = "gold") => ({
+  family,
+  step,
+  rarity,
+  name: "",
+  area,
+  network: area ? null : EXAMPLE,
+  place: null,
+  done,
+  needed,
+  to_go: needed - done,
+});
+const held = (family: string, step: number | null, rarity: string, date: string, area: typeof PEAK | null, new_since = 0) => ({
+  family,
+  step,
+  rarity,
+  name: "",
+  description: "",
+  day_id: 1,
+  date,
+  area,
+  network: area ? null : EXAMPLE,
+  place: null,
+  new_since,
+});
+const badgePlace = (code: string, name_en: string) => ({ code, name: name_en, name_en, name_de: name_en, name_fr: name_en });
+/** A row of a country or region: no area and no pass */
+const ofPlace = <T,>(row: T, family: string, step: number, code: string, name: string) => ({
+  ...row,
+  family,
+  step,
+  area: null,
+  network: null,
+  place: badgePlace(code, name),
+});
+const badgesPage = {
+  next: [
+    withinReach("red", null, 23, 24, PEAK),
+    ofPlace(withinReach("", null, 1, 4, null, "silver"), "region", 50, "CH-GR", "Grisons"),
+    withinReach("lifts", 100, 7, 9, MUSTER, "platinum"),
+    withinReach("pistes", 50, 98, 102, GRAND, "silver"),
+    withinReach("network_visited", null, 15, 20, null, "platinum"),
+    ...Array.from({ length: 10 }, (_, i) => withinReach("pistes", 25, 9 - (i % 8), 10, badgeHill(20 + i, `Fictive Area ${i + 1}`), "bronze")),
+  ],
+  earned: [
+    held("lifts", 100, "platinum", "2025-03-09", PEAK, 2),
+    held("black", null, "gold", "2025-02-02", PEAK),
+    held("pistes", 75, "gold", "2025-03-09", PEAK),
+    held("visit", null, "bronze", "2019-12-14", PEAK),
+    held("lifts", 75, "gold", "2025-01-05", MUSTER),
+    held("pistes", 50, "silver", "2025-01-05", MUSTER),
+    held("visit", null, "bronze", "2023-12-28", badgeHill(9, "Bare Hill", null, false)),
+    held("pistes", 25, "bronze", "2025-02-16", GRAND),
+    held("network_half", null, "legendary", "2025-02-16", null),
+    ofPlace(held("", null, "gold", "2025-03-09", null, 2), "country", 50, "GB", "United Kingdom"),
+    ofPlace(held("", null, "bronze", "2025-03-09", null), "region", 25, "DE-NW", "North Rhine-Westphalia"),
+  ],
+};
+const mockBadges = (page: Page, json: unknown = badgesPage, status = 200) =>
+  page.route(BADGES_OF, (route) => route.fulfill({ status, json }));
+
+/** Everything in the page ends above the tab bar once scrolled to the end. */
+const clearOfTabs = async (page: Page) => {
+  if (page.viewportSize()!.width >= 640) return;
+  await toEnd(page);
+  const last = await page.locator("main > :last-child").boundingBox();
+  expect(last!.y + last!.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, badges`, () => {
+    test.use({ theme });
+
+    test("badges", async ({ page, checkScreen }) => {
+      await mockBadges(page);
+      await page.goto("/app/areas/badges");
+      await expect(page.getByRole("region", { name: /^Earned 11/ })).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main a, main button").all()) {
+        expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      await checkScreen("badges");
+      await clearOfTabs(page);
+      await page.setViewportSize({ width: 320, height: 740 });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await clearOfTabs(page);
+      await checkScreen("badges-large-text");
+    });
+
+    for (const [name, mock, ready] of [
+      ["badges-waiting", null, "Loading…"],
+      ["badges-none", { earned: [], next: [] }, "Import a ski day"],
+      ["badges-first", { earned: [], next: badgesPage.next.slice(0, 1) }, "Nearly there"],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        if (mock) await mockBadges(page, mock);
+        else await page.route(BADGES_OF, () => {});
+        await page.goto("/app/areas/badges");
+        await expect(page.getByRole("main")).toContainText(ready);
+        await checkScreen(name);
+      });
+    }
+
+    test("badges-failed", async ({ page, checkScreen }) => {
+      await mockBadges(page, {}, 400);
+      await page.goto("/app/areas/badges");
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+      await checkScreen("badges-failed");
+    });
+  });
+}
+
+const BAR = ["Days", "Areas", "Next", "Passes", "More"];
+const RAIL = ["Days", "Season", "Trips", "Areas", "Next", "Passes", "More"];
+const marked = (page: Page) => nav(page).locator("[aria-current=page]");
+
+test.describe("the rail's own places", () => {
+  // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "sets its own window size"));
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme, () => {
+      test.use({ theme });
+      test("at 992 x 600 seven places fit, and one of them is marked on every path", async ({ page, checkScreen }) => {
+        await page.setViewportSize({ width: 992, height: 600 });
+        for (const [path, place] of [
+          ["/app/", "Days"],
+          ["/app/season", "Season"],
+          ["/app/season?season=all", "Season"],
+          ["/app/trips", "Trips"],
+          ["/app/trips/999999", "Trips"],
+          ["/app/areas", "Areas"],
+          ["/app/next", "Next"],
+          ["/app/passes", "Passes"],
+          ["/app/more", "More"],
+          ["/app/settings", "More"],
+        ] as const) {
+          await page.goto(path);
+          await expect(page.getByRole("heading", { level: 1 }), path).toBeVisible();
+          await expect(nav(page).getByRole("link"), path).toHaveText(RAIL);
+          await expect(marked(page), path).toHaveText([place]);
+        }
+        for (const link of await nav(page).getByRole("link").all()) await expect(link).toBeInViewport({ ratio: 1 });
+        await page.goto("/app/season");
+        await expect(page.getByRole("main")).toContainText("ski days in");
+        await checkScreen("rail-season");
+      });
+    });
+  }
+
+  test("with 200 % text the rail scrolls in itself and nothing in it is cut", async ({ page }) => {
+    await page.setViewportSize({ width: 992, height: 600 });
+    await page.goto("/app/more");
+    await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    for (const link of await nav(page).getByRole("link").all()) {
+      expect(await link.evaluate((at) => [at.scrollHeight - at.clientHeight, at.scrollWidth - at.clientWidth])).toEqual([0, 0]);
+      await link.focus();
+      await expect(link).toBeInViewport({ ratio: 1 });
+    }
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+
+  test("the pages with a place of their own have no link up, and a resize brings both back without a reload", async ({ page }) => {
+    const rows = page.getByRole("main").getByRole("link", { name: "Trips", exact: true });
+    for (const [path, up, place, bar] of [
+      ["/app/season", "Your ski days", "Season", "Days"],
+      ["/app/trips", "More", "Trips", "More"],
+    ] as const) {
+      await page.setViewportSize({ width: 992, height: 600 });
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await page.evaluate(() => (document.body.dataset.same = ""));
+      const link = page.getByRole("main").getByRole("link", { name: up, exact: true });
+      await expect(link).toHaveCount(0);
+      await expect(marked(page)).toHaveText([place]);
+      await page.setViewportSize({ width: 991, height: 600 });
+      await expect(link).toBeVisible();
+      await expect(nav(page).getByRole("link")).toHaveText(BAR);
+      await expect(marked(page)).toHaveText([bar]);
+      await page.setViewportSize({ width: 992, height: 600 });
+      await expect(link).toHaveCount(0);
+      await expect(marked(page)).toHaveText([place]);
+      await expect(page.locator("body[data-same]")).toHaveCount(1);
+    }
+    // The row of More, out of reach where the rail has the place
+    await page.goto("/app/more");
+    await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await page.setViewportSize({ width: 991, height: 600 });
+    await expect(rows).toBeVisible();
+  });
+
+  test("a trip keeps its link to the trips", async ({ page }) => {
+    await page.goto("/app/trips/999999");
+    await expect(page.getByRole("main").getByRole("link", { name: "Your trips" })).toBeVisible();
+  });
 });
 
 const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });
@@ -5226,6 +5660,65 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("badges: Show all opens the rest where one is, and Back returns to the open list", async ({ page }) => {
+  await mockBadges(page);
+  await page.goto("/app/areas/badges");
+  const near = page.getByRole("region", { name: "Nearly there" });
+  await expect(near.getByRole("listitem")).toHaveCount(4);
+  const button = page.getByRole("button", { name: "Show all 15 in progress" });
+  await button.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await button.click();
+  await expect(near.getByRole("listitem")).toHaveCount(15);
+  const fifth = near.getByRole("listitem").nth(4).getByRole("link");
+  await expect(fifth).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await page.goto("/app/areas");
+  await page.goBack();
+  await expect(near.getByRole("listitem")).toHaveCount(15);
+});
+
+// A country or region has no page, so its row has no link
+test("badges: Show all keeps the focus in place also where the first new row leads nowhere", async ({ page }) => {
+  const next = [...badgesPage.next];
+  const [region] = next.splice(1, 1);
+  next.splice(4, 0, region!);
+  await mockBadges(page, { ...badgesPage, next });
+  await page.goto("/app/areas/badges");
+  const near = page.getByRole("region", { name: "Nearly there" });
+  await page.getByRole("button", { name: "Show all 15 in progress" }).click();
+  const fifth = near.getByRole("listitem").nth(4);
+  await expect(fifth).toContainText("Grisons");
+  await expect(fifth).toBeFocused();
+  // Tab goes on to the next row, not past the rest
+  await page.keyboard.press("Tab");
+  await expect(near.getByRole("listitem").nth(5).getByRole("link")).toBeFocused();
+});
+
+test("badges: from the totals of the areas, and from there the page is one item a row", async ({ page }) => {
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: "Badges", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Badges" })).toBeFocused();
+});
+
+// Against the server's own figures: a part step needs fewer lines than are left
+test("badges: each link shows what is left under its filter", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/app/areas/badges");
+  await expect(page.getByRole("region", { name: "Nearly there" })).toBeVisible();
+  const { next } = (await (await page.request.get("/api/v1/badges")).json()) as typeof badgesPage;
+  const lines = next.filter((badge) => badge.area?.has_page);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const badge of lines) {
+    await page.goto(`/app/areas/${badge.area!.id}?show=left&kind=${badge.family}`);
+    await expect(page.getByRole("combobox", { name: "Show" })).toHaveValue(badge.family);
+    const left = Number((await page.getByRole("button", { name: /^Left \d+$/ }).textContent())!.match(/\d+/)![0]);
+    const all = badge.step === null || badge.step === 100;
+    if (all) expect(left, `${badge.family} of ${badge.area!.name}`).toBe(badge.to_go);
+    else expect(left, `${badge.family} of ${badge.area!.name}`).toBeGreaterThanOrEqual(badge.to_go);
+  }
+});
 
 // As from the home screen: the page asked for is the first of the history
 test("opened on a sub-page, the link up opens the parent", async ({ page }) => {
