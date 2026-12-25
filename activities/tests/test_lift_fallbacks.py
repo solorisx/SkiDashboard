@@ -283,6 +283,52 @@ class OneStationLiftTests(LiftRankingTestCase):
     def found(self, start, end):
         return [(lift.name, uphill) for lift, uphill in ActivityParser().get_aerialways(point(start), point(end))]
 
+    def left_out(self, name, without):
+        parser = ActivityParser()
+        ids = frozenset(Aerialway.objects.filter(name=without).values_list("pk", flat=True))
+        rides = parser.get_aerialways(point(self.START_), point(self.END), without=ids)
+        return [lift.name for lift, _ in rides]
+
+    def test_a_left_out_lift_does_not_come_back_through_its_far_end(self):
+        self.lift("short", self.START_, (0, 1700))
+        self.one_station("far", (0, 1750), self.END)
+
+        self.assertEqual(self.left_out("short", without="far"), [])
+
+    def test_a_left_out_twin_does_not_come_back_on_its_edge(self):
+        for name in ("one", "two"):
+            self.lift(name, self.START_, self.MIDDLE)
+        self.lift("upper", self.MIDDLE, self.END)
+
+        for name, other in (("one", "two"), ("two", "one")):
+            with self.subTest(left_out=name):
+                cache.clear()
+                self.assertEqual(self.left_out(other, without=name), [other, "upper"])
+
+    def test_a_left_out_lift_does_not_count_against_the_path_over_a_far_end(self):
+        start, stored_end = self.station(self.START_, "bottom"), self.station(self.END, "top")
+        far = Station(id=-7, node=stored_end.node)
+        lifts = {name: Aerialway(id=number, name=name) for number, name in enumerate(("far", "stored", "gone"), 1)}
+        graph = {
+            start: [(2100, far, lifts["far"]), (2100, far, lifts["gone"]), (2100, stored_end, lifts["stored"])],
+            far: [],
+            stored_end: [],
+        }
+
+        def preferred(*without):
+            return ActivityParser()._prefer_stored_stations(
+                graph,
+                [start, far],
+                point(self.START_),
+                point(self.END),
+                [start],
+                [stored_end],
+                frozenset(lifts[name].pk for name in without),
+            )
+
+        self.assertEqual(preferred("gone"), [start, stored_end])
+        self.assertEqual(preferred("gone", "stored"), [start, far])
+
     def test_in_a_chain_with_another_lift_in_either_order(self):
         for first, keep in ((True, "bottom"), (True, "top"), (False, "bottom"), (False, "top")):
             with self.subTest(one_station_lift_first=first, station=keep):
