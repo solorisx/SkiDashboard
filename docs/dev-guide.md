@@ -526,7 +526,7 @@ python3 manage.py test --keepdb           # Preserve OSM data between runs (reco
 python3 manage.py test --parallel         # Parallel execution
 ```
 
-Tests can't reach other hosts: `manage.py test` refuses them (`core/network_guard.py`), so patch the call.
+`manage.py test` refuses connections to other hosts (`core/network_guard.py`; not UDP `sendto`, `gethostbyname` or child processes), so patch the call.
 
 ### API v1 schema
 

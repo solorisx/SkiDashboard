@@ -1,7 +1,7 @@
-"""While tests run, nothing is sent to another host. ``manage.py test`` puts ``network_guard`` around the run.
+"""While tests run, connections to other hosts are refused. ``manage.py test`` puts ``network_guard`` around the run.
 
-It covers Python's sockets in this process and in the processes forked from it, not C libraries such as libpq
-and not other programs a test starts.
+It covers ``connect``, ``connect_ex`` and ``getaddrinfo`` in this process and the processes forked from it, not UDP
+``sendto``, ``gethostbyname``, C libraries such as libpq or child processes a test starts.
 """
 
 import ipaddress
