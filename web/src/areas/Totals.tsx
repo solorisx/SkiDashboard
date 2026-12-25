@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 
 import type { Area, Totals as TotalsData } from "../api/areas";
 import { action, link } from "../app/ui";
@@ -14,6 +15,13 @@ export const total = ({ lifts, pistes }: Figures) => lifts.total + pistes.total;
 export const isVisited = (area: Figures & Pick<Area, "last_visit">) => area.last_visit !== null || ridden(area) > 0;
 /** Areas with nothing mapped come after those with nothing ridden. */
 export const share = (of: Figures) => (total(of) ? ridden(of) / total(of) : -1);
+
+/** Says that a row opens a page. */
+export const Chevron = () => (
+  <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m9 5 7 7-7 7" />
+  </svg>
+);
 
 /** In the room of a figure that isn't there yet: as large as `children`, which are neither seen nor read. */
 function Placeholder({ children }: { children: ReactNode }) {
@@ -233,6 +241,14 @@ export function Totals({
       {total(totals) > 0 && (
         <section data-totals aria-busy={busy || undefined} className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-3">
           <Headline totals={totals} pending={pending} thisSeason={thisSeason} failed={failed} retry={retry} />
+          {/* The foot of the card, of the same period */}
+          <Link
+            to={`/areas/most-ridden${thisSeason ? "?season=this" : ""}`}
+            className="-mx-4 -mb-3 mt-3 flex min-h-12 items-center justify-between gap-3 rounded-b-xl border-t border-border px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link"
+          >
+            {t("most.entry")}
+            <Chevron />
+          </Link>
         </section>
       )}
       {passes.length > 0 && (

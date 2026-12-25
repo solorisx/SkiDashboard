@@ -89,7 +89,7 @@ afterEach(async () => {
 
 test("what is stored, and what isn't", async () => {
   const yes = ["me", "map-config", "season", "days", "days?page=1&page_size=50", "days/7", "days/7/map", "areas", "areas?season=2025-2026"];
-  yes.push("areas/totals", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026");
+  yes.push("areas/totals", "areas/most-ridden", "areas/most-ridden?season=2025-2026", "areas/3/map", "areas/3/ridden", "areas/3/ridden?season=2025-2026");
   const no = ["settings", "passes", "imports", "strava", "days/7/rides", "days/7/runs/2/lifts", "areas/next?date=2026-03-12", "areas?q=peak"];
   no.push("areas?season=2025-2026&q=peak", "networks", "meadow");
   server = async (request) => answerOf(/config|3\/map/.test(request.url) ? null : 1, { id: 1 });
@@ -206,7 +206,7 @@ test.each([
   ["POST", "feedback", 200, false],
 ])("%s %s answers %i: the day, and every list and sum it counts in, go before the screen goes on: %s", async (method, path, status, gone) => {
   const stay = ["me", "map-config", "days/70", "days/70/map", "areas/3/map"];
-  const go = ["days?page=1&page_size=50", "days/7", "days/7/map", "season", "areas", "areas?season=2025-2026", "areas/totals", "areas/3/ridden"];
+  const go = ["days?page=1&page_size=50", "days/7", "days/7/map", "season", "areas", "areas?season=2025-2026", "areas/totals", "areas/most-ridden", "areas/3/ridden"];
   for (const each of [...stay, ...go]) await keep(at(`/api/v1/${each}`), answerOf(1, {}));
   server = async () => new Response(status === 204 ? null : "{}", { status, headers: { "X-Slopelog-User": "1" } });
   const write = method === "POST" ? api.POST : api.DELETE;
@@ -231,7 +231,7 @@ function askEarly(path: string) {
 }
 const remove = () => (api.DELETE as (path: string) => Promise<unknown>)("/api/v1/days/7");
 
-test.each(["days/7", "days/7/map", "days?page=1&page_size=50", "season", "areas/totals", "areas/3/ridden"])(
+test.each(["days/7", "days/7/map", "days?page=1&page_size=50", "season", "areas/totals", "areas/most-ridden", "areas/3/ridden"])(
   "asked for before a day was changed, answered after: %s isn't stored; asked for again, it is",
   async (path) => {
     const release = askEarly(`/api/v1/${path}`);

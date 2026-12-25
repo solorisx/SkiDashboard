@@ -171,6 +171,38 @@ const passTotals = {
   ],
 };
 const TOTALS = "**/api/v1/areas/totals*";
+const MOST = "**/api/v1/areas/most-ridden*";
+// Long names and words, equal counts, four figures, a line gone from the map and one in no area
+const mostArea = { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World" };
+const mostLine = (i: number) => ({
+  id: i + 1,
+  area: i === 8 ? null : mostArea,
+  gone: i === 6,
+  count: i === 0 ? 1284 : i < 3 ? 104 : 80 - i,
+  days: i === 9 ? 1 : 31 - i,
+});
+const longMost = {
+  lifts: {
+    items: Array.from({ length: 10 }, (_, i) => ({
+      ...mostLine(i),
+      name: i % 3 === 0 ? "Panoramagletscherschnellsesselbahn Mittelstation" : `Fictive Lift ${i + 1}`,
+      type: ["chair_lift", "gondola", "t-bar", "platter"][i % 4],
+    })),
+    unnamed: true,
+  },
+  pistes: {
+    items: Array.from({ length: 10 }, (_, i) => ({
+      ...mostLine(i),
+      name: i % 3 === 0 ? "Panoramaabfahrt Unterer Gletscherweg zur Mittelstation" : i === 4 ? null : `Fictive Run ${i + 1}`,
+      ref: i % 2 === 0 ? "12" : i === 1 ? "A-108" : null,
+      difficulty: ["easy", "intermediate", "advanced", "novice", null][i % 5],
+      lon: 8,
+      lat: 47,
+    })),
+    unnamed: true,
+  },
+};
+const nothingRidden = { lifts: { items: [], unnamed: false }, pistes: { items: [], unnamed: false } };
 const shortPasses = {
   ...passTotals,
   passes: [
@@ -374,6 +406,10 @@ const SCREENS: Screen[] = [
     mock: { url: "**/api/v1/areas*", json: manyAreas },
     totals: passTotals,
   },
+  { name: "most-ridden", path: "/app/areas/most-ridden", ready: "rides on" },
+  { name: "most-ridden-long", path: "/app/areas/most-ridden", ready: "no longer on the map", mock: { url: MOST, json: longMost } },
+  { name: "most-ridden-empty", path: "/app/areas/most-ridden", ready: "No lift rides yet.", mock: { url: MOST, json: nothingRidden } },
+  { name: "most-ridden-error", path: "/app/areas/most-ridden", ready: "Something went wrong.", mock: { url: MOST, status: 400, json: {} } },
   { name: "area", path: "/app/areas", row: /^Fictive Peak/, ready: "lifts ridden", map: true },
   { name: "line-lift", path: "/app/areas", row: /^Fictive Peak/, line: /^Alpha Gondola/, ready: "rides on 4 days" },
   { name: "line-piste", path: "/app/areas", row: /^Fictive Peak/, line: /^Bravo Red/, ready: "First ridden" },
@@ -2073,6 +2109,8 @@ test.describe("navigation", () => {
       };
       await doubled("/app/areas", "Your passes");
       await doubled("/app/areas/1", "lifts ridden");
+      await page.route(MOST, (route) => route.fulfill({ json: longMost }));
+      await doubled("/app/areas/most-ridden", "no longer on the map");
     });
   }
 
@@ -2085,6 +2123,18 @@ test.describe("navigation", () => {
     const said = share.exec((await row.textContent())!)![0];
     await row.click();
     await expect(page.getByRole("main")).toContainText(said);
+  });
+
+  test("from the totals to the most ridden, and on to a lift's own page with the same figures", async ({ page }) => {
+    await page.goto("/app/areas");
+    await page.getByRole("link", { name: "Most ridden lifts and pistes" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Most ridden" })).toBeFocused();
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    const first = page.getByRole("main").getByRole("listitem").first();
+    const [, rides, days] = /(\d+) rides? on (\d+ days?)/.exec((await first.textContent())!)!;
+    await first.getByRole("link").click();
+    await expect(page.locator("[data-figures]")).toContainText(`${rides} ride`);
+    await expect(page.locator("[data-figures]")).toContainText(days!);
   });
 
   test("where next: at 360x740 the card's button and a row are in view", async ({ page }) => {

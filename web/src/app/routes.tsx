@@ -17,6 +17,7 @@ export const routes: RouteObject[] = [
       { path: "days/:id", element: <DayPage /> },
       { path: "days/:id/fix", element: <FixRoute part="fix" /> },
       { path: "areas", element: <OnDemand part="areas" title={t("areas.title")} show={(areas) => <areas.AreasPage />} /> },
+      { path: "areas/most-ridden", element: <OnDemand part="areas" title={t("most.title")} show={(areas) => <areas.MostRiddenPage />} /> },
       { path: "areas/:id", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.AreaPage />} /> },
       { path: "areas/:id/lifts/:line", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.LinePage kind="lift" />} /> },
       { path: "areas/:id/pistes/:line", element: <OnDemand part="areas" title={t("area.title")} show={(areas) => <areas.LinePage kind="piste" />} /> },

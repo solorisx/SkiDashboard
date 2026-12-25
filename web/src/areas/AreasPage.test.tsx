@@ -401,7 +401,7 @@ const ROWS = [area(1, "Able"), area(2, "Bravo"), area(3, "Charlie", unridden)];
 const PASSES = [pass("Fictive Pass", [1, 3]), pass("Nowhere Pass", [], figures(0, 0), figures(0, 0)), pass("Other Pass", [2])];
 const TOTALS = totalsOf({ lifts: figures(2, 9), pistes: figures(3, 1210), passes: PASSES });
 const whole = () => Response.json(TOTALS);
-const sentence = () => document.querySelector("[data-totals]")?.textContent;
+const sentence = () => document.querySelector("[data-totals] > div")?.textContent;
 const card = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) }) as HTMLButtonElement;
 const cards = () => [...document.querySelectorAll("button[aria-pressed] [data-name]")].map((e) => e.textContent);
 const status = () => document.querySelector("[data-count]")!.textContent;
@@ -681,7 +681,7 @@ test("after a switch with slow totals the headline and the cards stay, without t
   expect(document.querySelector("[aria-busy]")).toBeNull();
   fireEvent.click(thisSeasonButton());
   await vi.waitFor(() => expect(document.querySelector("[data-totals][aria-busy]")).not.toBeNull(), { timeout: 1500 });
-  expect(seen(document.querySelector("[data-totals]")!)).toBe(t("app.loading"));
+  expect(seen(document.querySelector("[data-totals] > div")!)).toBe(t("app.loading"));
   expect(cards()).toEqual(["Fictive Pass", "Other Pass"]);
   expect(seen(card("Fictive Pass"))).toBe("Fictive Pass");
   expect(card("Fictive Pass").querySelector("[data-bar]")).toBeNull();
@@ -691,7 +691,7 @@ test("after a switch with slow totals the headline and the cards stay, without t
   expect(status()).toBe("");
   release(Response.json(seasonCards));
   await vi.waitFor(() => expect(seen(card("Fictive Pass"))).toBe("Fictive PassAll ridden1 of 1 lift"));
-  expect(seen(document.querySelector("[data-totals]")!)).toBe("1 lift riddenof 1 lift this season");
+  expect(seen(document.querySelector("[data-totals] > div")!)).toBe("1 lift riddenof 1 lift this season");
   expect(document.querySelector("[aria-busy]")).toBeNull();
   await vi.waitFor(() => expect(status()).toBe("2 areas on Fictive Pass this season"));
 });
@@ -751,4 +751,13 @@ test("an answer stored before the share, and pistes that are none, show no share
   await vi.waitFor(() => expect(sentence()).toBeDefined());
   expect(sentence()).not.toContain("piste length");
   expect(document.querySelector("[data-length]")).toBeNull();
+});
+
+test.each([
+  ["/areas", "/areas/most-ridden"],
+  ["/areas?season=this", "/areas/most-ridden?season=this"],
+])("on %s the foot of the totals leads to the most ridden of the same period", async (path, to) => {
+  show(list(area(1, "Able")), path, 0, () => Response.json(totalsOf({ lifts: figures(1, 4) })));
+  const entry = await screen.findByRole("link", { name: t("most.entry") });
+  expect(entry.getAttribute("href")).toBe(to);
 });

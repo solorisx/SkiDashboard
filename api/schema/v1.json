@@ -287,6 +287,7 @@
               "/days/:id",
               "/days/:id/fix",
               "/areas",
+              "/areas/most-ridden",
               "/areas/:id",
               "/areas/:id/lifts/:line",
               "/areas/:id/pistes/:line",
@@ -1515,6 +1516,198 @@
           "currency"
         ],
         "title": "MoneyOut",
+        "type": "object"
+      },
+      "MostLift": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "gone": {
+            "title": "Gone",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "area",
+          "gone",
+          "count",
+          "days",
+          "name",
+          "type"
+        ],
+        "title": "MostLift",
+        "type": "object"
+      },
+      "MostLifts": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MostLift"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "unnamed": {
+            "title": "Unnamed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "unnamed"
+        ],
+        "title": "MostLifts",
+        "type": "object"
+      },
+      "MostPiste": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamedArea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "gone": {
+            "title": "Gone",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "id",
+          "area",
+          "gone",
+          "count",
+          "days",
+          "name",
+          "ref",
+          "difficulty",
+          "lon",
+          "lat"
+        ],
+        "title": "MostPiste",
+        "type": "object"
+      },
+      "MostPistes": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MostPiste"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "unnamed": {
+            "title": "Unnamed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "unnamed"
+        ],
+        "title": "MostPistes",
+        "type": "object"
+      },
+      "MostRiddenOut": {
+        "properties": {
+          "lifts": {
+            "$ref": "#/components/schemas/MostLifts"
+          },
+          "pistes": {
+            "$ref": "#/components/schemas/MostPistes"
+          }
+        },
+        "required": [
+          "lifts",
+          "pistes"
+        ],
+        "title": "MostRiddenOut",
         "type": "object"
       },
       "MultiPolygonOut": {
@@ -3742,6 +3935,112 @@
           }
         ],
         "summary": "Areas"
+      }
+    },
+    "/api/v1/areas/most-ridden": {
+      "get": {
+        "description": "The ten lifts and ten pistes ridden most, by count, then days, then lowest id.\n\n``area`` is the covered area of the line with most of the user's days on it; a gone line has that of most of its\ndays, also if it was not in it. Lifts of types the user leaves out are not listed.",
+        "operationId": "most_ridden",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MostRiddenOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Most Ridden"
       }
     },
     "/api/v1/areas/next": {
