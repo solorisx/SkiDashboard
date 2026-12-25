@@ -1,21 +1,18 @@
-{% extends "base/base.html" %}
-{% load i18n %}
+{% extends "base/account.html" %}
+{% load i18n account_back %}
 
-{% block content %}
-<div class="container mt-5 text-center" style="max-width: 560px;">
-  <div class="p-4 bg-white rounded shadow-sm">
-    <h1 class="fw-bold">{% trans "Download my data" %}</h1>
-    <p class="text-muted">
-      {% trans "A ZIP file with your account, profile, activities, trips, season passes, ticket prices and a GPX file for each GPS track." %}
-    </p>
-    {% if error %}
-      <div class="alert alert-warning" role="alert">{{ error }}</div>
-    {% endif %}
-    <form method="post" action="{% url 'data_export' %}">
-      {% csrf_token %}
-      <button type="submit" class="btn btn-primary w-100 fw-bold">{% trans "Download" %}</button>
-    </form>
-    <p class="mt-3 mb-0"><a href="{% url 'profile_management' %}">{% trans "Back to profile" %}</a></p>
-  </div>
-</div>
+{% block title %}{% trans "Download my data" %} - Slopelog{% endblock %}
+{% block heading %}{% trans "Download my data" %}{% endblock %}
+{% block card %}
+  <p>{% trans "A ZIP file with your account, profile, ski days, trips, season passes, ticket prices and a GPX file for each GPS track." %}</p>
+  {% if error %}<p class="errors summary" role="alert">{{ error }}</p>{% endif %}
+  {{ block.super }}
+{% endblock %}
+{% block action %} action="{% url 'data_export' %}"{% endblock %}
+{% block next %}{% endblock %}
+{% block button %}{% trans "Download" %}{% endblock %}
+
+{% block below %}
+  {% settings_path as settings_page %}
+  <a class="more" href="{{ settings_page }}">{% trans "Back to settings" %}</a>
 {% endblock %}
