@@ -20,6 +20,10 @@ const FIRST = 4;
 const countries = new Intl.DisplayNames(["en"], { type: "region" });
 const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? countries.of(code) : null);
 
+/** Those the app has words for. The server may send a newer family before the app knows it: that one is left out. */
+const KNOWN = new Set(["visit", "lifts", "pistes", "blue", "red", "black", "network_visited", "network_half"]);
+const isKnown = ({ family }: Badge) => KNOWN.has(family);
+
 const isNetwork = ({ family }: Badge) => family === "network_visited" || family === "network_half";
 
 /** Put together here and not taken from `name`, which names the area too. */
@@ -251,9 +255,10 @@ function Waiting() {
 }
 
 function Lists({ badges }: { badges: Badges }) {
-  const { earned, next } = badges;
-  // Both empty: no ski day yet
-  if (!earned.length && !next.length) {
+  const earned = badges.earned.filter(isKnown);
+  const next = badges.next.filter(isKnown);
+  // Both empty: no ski day yet. Judged by the answer, not by what of it is shown
+  if (!badges.earned.length && !badges.next.length) {
     return (
       <div className="pt-4">
         <p>{t("areas.empty")}</p>

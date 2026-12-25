@@ -189,6 +189,23 @@ test("60 badges and a name of 60 characters", async () => {
   expect(rows(await section(/Earned 60/))).toHaveLength(60);
 });
 
+test("a family the app doesn't know yet is left out: no row, no card, not counted", async () => {
+  const unknown = { family: "region" as never, area: null };
+  show(found([earnedBadge("lifts"), earnedBadge("visit", unknown)], [nextBadge("lifts", 1, 2, unknown), ...near(4)]));
+  expect(rows(await section(/Earned 1/))).toHaveLength(1);
+  expect(within(await section(/Earned 1/)).getAllByRole("heading", { level: 3 })).toHaveLength(1);
+  expect(rows(await section(/Nearly there/))).toHaveLength(4);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(document.body.textContent).not.toContain("badges.");
+});
+
+test("only unknown families: neither part, and not the words for no ski day", async () => {
+  show(found([earnedBadge("visit", { family: "country" as never })]));
+  await vi.waitFor(() => expect(document.querySelector("[data-waiting]")).toBeNull());
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
 test("loading: room for the list, said to a screen reader", async () => {
   show(() => new Promise<Response>(() => {}));
   expect((await screen.findByRole("status")).textContent).toBe("Loading…");
