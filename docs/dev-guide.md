@@ -622,13 +622,17 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
-- There is no CSP today; if one is added, `img-src` must allow the `MAP_TILE_URL` host, and for the new client also `connect-src`, with `worker-src 'self' blob:` (the map's own worker, `web/src/map/worker.ts`)
+- The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on
 - `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them, or `all` for everyone; invalid entries are dropped, empty means nobody. It also decides where the pages are (`core/moved.py`): set it on web, worker and beat (mails read it) and restart all three. Back to the old app: set the ids again; no data changes. With `all` the site also stands on the client alone: `/sw.js` is the worker that removes itself (`core/templates/pwa/sw-off.js`), and the server pages link `/app/manifest.webmanifest`. A client that hasn't started shows a note with a link to `/old-app/` after 8 s
 - `NEW_CLIENT_WORKER` — `off` switches off the client's service worker (`/app/sw.js`, `core/templates/pwa/app-sw.js`), as `NEW_CLIENT_ENABLED` off does. Set it on the web service and restart. The address then answers with a worker that deletes the client's caches and unregisters itself, at each device's next start with a signal. Keep the address: a 404 would leave the old worker on the devices
   - Before a rollback to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` on the current version and leave it on for a while (a device is cleaned at its next `/app/` start), then redeploy the older one. Afterwards deploy a changed client build
+- `NEW_CLIENT_CSP` — the Content-Security-Policy of `/app/` and `/app/sw.js` (`core/csp.py`); no other page has one. Unset or anything but the two values below: only reported (`Content-Security-Policy-Report-Only`). `enforce`: refused. `off`: no header. Set it on the web service and restart. A device's stored page keeps the old policy until its worker has updated, normally at the next start with a signal. The same after a change of `MAP_TILE_URL`
+  - Tiles: only `http(s)` with a plain host (no IPv6 literal) and perhaps a port gets in, `{s}` spelled out from `MAP_TILE_SUBDOMAINS` letter by letter (`abc` if empty). Anything else is left out with one warning per process: don't enforce while it is logged
+  - Reports: in a production build the client sends a refusal in one of its own files to `/api/v1/client-errors`, at most one per page load; it arrives as an error mail with the name `Other` (which ordinary errors of other kinds have too). The server's limit of 2 client reports per user and day is shared with errors
+  - No mail is no proof: a refused script in the page itself comes before the client listens, and what is refused inside the map's worker reaches no one. Before `enforce`: check that `ERROR_REPORT_EMAIL` is set and that a release has passed without such a mail. After it: open `/app/` and a day's map on an iPhone (the browser tests don't cover Safari). If anything is missing: `off` (or unset) and restart
 
 **Optional:**
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — enable the Cloudflare Turnstile bot check on signup (off unless both are set)

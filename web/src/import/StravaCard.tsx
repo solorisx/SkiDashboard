@@ -93,12 +93,12 @@ function useReturned() {
     setParams(rest, { replace: true });
   }, [params, setParams]);
 
-  if (why !== "other" && why !== "cancelled") return null;
+  if (why !== "other" && why !== "cancelled" && why !== "second") return null;
   const [before, after] = t("strava.elsewhere").split("{write}");
   return (
     <p role="alert" className="mt-2 rounded-lg border border-border-strong px-3 py-2 text-sm">
-      {why === "cancelled" ? (
-        t("strava.cancelled")
+      {why !== "other" ? (
+        t(why === "cancelled" ? "strava.cancelled" : "strava.second")
       ) : (
         <>
           {before}

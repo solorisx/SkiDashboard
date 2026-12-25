@@ -143,7 +143,7 @@ test("hooks: uncaught errors, rejected promises and caught render errors", async
   const added = vi.spyOn(window, "addEventListener");
   const options = errorReporting();
   expect(Object.keys(options)).toEqual(["onCaughtError"]);
-  expect(added.mock.calls.map(([type]) => type)).toEqual(["error", "unhandledrejection"]);
+  expect(added.mock.calls.map(([type]) => type)).toEqual(["error", "unhandledrejection", "securitypolicyviolation"]);
   const [onError, onRejection] = added.mock.calls.map(([, listener]) => listener as (event: unknown) => void);
   onError!({ error: failure([frame(1)]) });
   onRejection!({ reason: failure([frame(2)]) });
@@ -156,6 +156,7 @@ test("an error while a route renders reaches the hook, which logs and reports it
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const error = failure([frame(8)]);
+  const added = vi.spyOn(window, "addEventListener");
   const Broken = () => {
     throw error;
   };
@@ -163,8 +164,68 @@ test("an error while a route renders reaches the hook, which logs and reports it
   // jsdom has no production build: the options are handed to React as `createRoot` would get them
   render(<RouterProvider router={router} />, { onCaughtError: errorReporting().onCaughtError! });
   await act(async () => {});
+  // Its window hooks would answer in the tests below
+  for (const [type, listener] of added.mock.calls) window.removeEventListener(type, listener);
   expect(logged).toHaveBeenCalledWith(error);
   expect(bodies()).toMatchObject([{ line: 8 }]);
+});
+
+/** What the browser dispatches when the page's policy refuses something, with what a report must not carry. */
+function violate(sourceFile: string, lineNumber = 5, columnNumber = 9) {
+  const event = new Event("securitypolicyviolation", { bubbles: true });
+  const rest = { blockedURI: `https://elsewhere.invalid/${PROBE}`, sample: PROBE, documentURI: window.location.href };
+  Object.assign(event, { sourceFile, lineNumber, columnNumber, ...rest });
+  document.dispatchEvent(event);
+}
+
+/** Loads the hooks and takes them off again after `run`, so that they don't pile up over the tests. */
+async function hooked(run: (report: (error: unknown) => void) => void) {
+  const { errorReporting, reportError } = await load();
+  const added = vi.spyOn(window, "addEventListener");
+  errorReporting();
+  run(reportError);
+  for (const [type, listener] of added.mock.calls) window.removeEventListener(type, listener);
+}
+
+const ASSET = `${ORIGIN}/static/app/assets/maplibre-Ab_1.js`;
+
+test("a policy violation of our asset is one report of the place alone, one a page load", async () => {
+  await hooked(() => {
+    violate(ASSET);
+    violate(ASSET, 6);
+    violate(`${ORIGIN}/static/app/assets/other.mjs`);
+  });
+  const report = { name: "Other", route: "/days/:id", asset: "maplibre-Ab_1.js", line: 5, column: 9 };
+  expect(requests.map(({ init }) => init.body)).toEqual([JSON.stringify(report)]);
+});
+
+test("a violation without a line or column is sent with 1", async () => {
+  await hooked(() => violate(ASSET, 0, 0));
+  expect(bodies()).toMatchObject([{ line: 1, column: 1 }]);
+});
+
+test("policy reports are counted apart from errors", async () => {
+  await hooked((reportError) => {
+    violate(ASSET);
+    for (const line of [1, 2, 3]) reportError(failure([frame(line)]));
+  });
+  expect(bodies().map((body) => body.line)).toEqual([5, 1, 2]);
+});
+
+test.each([
+  ["an extension", "chrome-extension://abc/content.js"],
+  ["another host", "https://elsewhere.invalid/static/app/assets/a.js"],
+  ["the page itself", `${ORIGIN}/app/days/4711`],
+  ["a style of ours", `${ORIGIN}/static/app/assets/index-1.css`],
+  ["an address with a query", `${ASSET}?${PROBE}`],
+  ["no file", ""],
+])("sends nothing for a violation from %s, and the next of ours still counts", async (_, source) => {
+  await hooked(() => {
+    violate(source);
+    expect(requests).toEqual([]);
+    violate(ASSET);
+  });
+  expect(requests).toHaveLength(1);
 });
 
 test("outside a production build nothing is hooked", async () => {
