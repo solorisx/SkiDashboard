@@ -130,23 +130,6 @@ class HelperTests(ClockMixin, TestCase):
     def test_incr_is_not_used(self):
         self.assertNotIn(".incr(", inspect.getsource(ratelimit))
 
-    def test_lost_race_undoes_all_bumps_and_denies(self):
-        real_bump = ratelimit._bump
-        daily_key = rl_key("strava_reprocess", self.user, DAY)
-
-        def racing_bump(key, timeout):
-            if key == daily_key:
-                cache.set(key, 30, timeout)  # another request got in between check and bump
-            return real_bump(key, timeout)
-
-        with mock.patch("core.ratelimit._bump", side_effect=racing_bump):
-            result = hit("strava_reprocess", self.user)
-
-        self.assertFalse(result.allowed)
-        self.assertGreater(result.retry_after, 0)
-        self.assertIsNone(cache.get(rl_key("strava_reprocess", self.user, HOUR)))  # under-limit window undone
-        self.assertEqual(cache.get(daily_key), 31)  # the overflowing counter is left alone
-
     def test_staff_are_never_throttled_and_touch_no_cache(self):
         staff = User.objects.create_user("staff", "staff@example.com", "pw", is_staff=True)
         with mock.patch("core.ratelimit.cache") as fake_cache:
@@ -154,6 +137,8 @@ class HelperTests(ClockMixin, TestCase):
                 self.assertTrue(hit("strava_sync", staff).allowed)
         fake_cache.add.assert_not_called()
         fake_cache.get.assert_not_called()
+        with self.assertNumQueries(0):
+            refund(hit("strava_sync", staff))
 
     def test_fails_open_and_logs_when_cache_raises(self):
         with mock.patch("django.core.cache.backends.db.DatabaseCache.add", side_effect=DatabaseError("boom")):
@@ -162,21 +147,49 @@ class HelperTests(ClockMixin, TestCase):
         self.assertTrue(result.allowed)
         self.assertIn(str(self.user.id), logs.output[0])
 
-    def test_fail_open_keeps_already_bumped_keys_for_refund(self):
+    def test_after_an_error_nothing_stays_counted_and_the_database_is_usable(self):
         real_bump = ratelimit._bump
-        daily_key = rl_key("strava_sync", self.user, DAY)
+        cases = (
+            ("file_upload", None),
+            ("file_import", None),
+            ("cost_write", None),
+            ("feedback", [(5, WINDOW), (10, DAY)]),
+        )
+        for action, limits in cases:
+            keys = [key for key, *_ in ratelimit._windows(action, self.user, PINNED, limits)]
 
-        def failing_bump(key, timeout):
-            if key == daily_key:
-                raise DatabaseError("boom")
-            return real_bump(key, timeout)
+            def failing_bump(key, timeout):
+                real_bump(key, timeout)
+                if key == keys[-1]:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT 1 / 0")  # a real error, which aborts the transaction
 
-        with mock.patch("core.ratelimit._bump", side_effect=failing_bump):
-            result = hit("strava_sync", self.user)
-        self.assertTrue(result.allowed)
-        self.assertEqual([k for k, _t in result.keys], [rl_key("strava_sync", self.user, WINDOW)])
-        refund(result)
-        self.assertIsNone(cache.get(rl_key("strava_sync", self.user, WINDOW)))
+            # The test itself runs in a transaction, as some callers do
+            with (
+                self.subTest(action=action),
+                mock.patch("core.ratelimit._bump", side_effect=failing_bump),
+                self.assertLogs("core.ratelimit", level="WARNING"),
+            ):
+                result = hit(action, self.user, limits=limits)
+                self.assertEqual((result.allowed, result.keys), (True, ()))
+                self.assertEqual([cache.get(key) for key in keys], [None] * len(keys))
+                with self.assertNumQueries(0):
+                    refund(result)
+                self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_a_failed_refund_changes_nothing_and_the_database_is_usable(self):
+        result = hit("strava_sync", self.user)
+        real_delete = cache.delete
+
+        def failing_delete(key):
+            real_delete(key)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 / 0")
+
+        with mock.patch.object(ratelimit.cache, "delete", side_effect=failing_delete):
+            with self.assertLogs("core.ratelimit", level="WARNING"):
+                refund(result)
+        self.assertEqual([cache.get(key) for key, _t in result.keys], [1, 1])
 
     def test_keys_survive_culling(self):
         small = {

@@ -310,7 +310,7 @@ class CountryLookupTests(CountryLookupTestCase):
         activity = process_track(self.user, make_track())
 
         self.assertEqual(self.in_transaction, [False])
-        self.assertEqual(self.stored_country(), "at")
+        self.assertEqual(self.stored_country(), "AT")
         self.assertEqual(self.amounts(activity), (EUR60, EUR60))
 
     def test_every_skier_of_the_area_follows_and_covered_days_stay_free(self):
@@ -436,6 +436,19 @@ class CountryLookupTests(CountryLookupTestCase):
         self.recompute.assert_called_once_with(self.user.pk)
         self.assertEqual(self.amounts(activity), (EUR60, EUR60))
 
+    def test_the_letter_case_of_a_stored_country_changes_no_cost(self):
+        for osm_id, (code, price) in enumerate((("ch", CHF75), ("at", EUR60)), start=2):
+            for stored in (code, code.upper()):
+                with self.subTest(stored=stored):
+                    area = SkiArea.objects.create(osm_id=osm_id * 10 + stored.isupper(), name=stored)
+                    # update() stores the letters as they are; create() would turn them into capitals
+                    SkiArea.objects.filter(pk=area.pk).update(country=stored)
+                    area.refresh_from_db()
+                    activity = self.day(area=area)
+                    self.price(activity)
+                    self.assertEqual(self.amounts(activity), (price, price))
+        self.lookup.assert_not_called()
+
     def test_a_ticket_price_or_a_known_country_needs_no_lookup(self):
         TicketPrice.objects.create(
             skiarea=self.area, price=Money(81, "CHF"), valid_from=date(2026, 1, 1), valid_until=date(2026, 3, 31)
@@ -497,7 +510,7 @@ class CountryLookupTests(CountryLookupTestCase):
         fill_area_country(self.area.pk)
 
         self.area.refresh_from_db()
-        self.assertEqual((self.area.name, self.area.country.code), ("New name", "at".upper()))
+        self.assertEqual((self.area.name, self.area.country.code), ("New name", "AT"))
 
     def test_rolled_back_queues_nothing(self):
         activity = self.day()

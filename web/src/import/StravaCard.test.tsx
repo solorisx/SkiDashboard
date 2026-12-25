@@ -360,18 +360,35 @@ test("says that Strava didn't allow reading, with its button to connect again", 
   expect(connect()).not.toBeNull();
 });
 
-test("says nothing about writing, which the import doesn't need", async () => {
+const UNWRITTEN = "Slopelog can't write to Strava at the moment. Switch it on in the settings.";
+
+test("says once that writing is off, with the way to the settings", async () => {
   await show({ missing: ["write"] });
-  expect(text()).not.toContain("Strava didn't allow");
+  expect(text().split(UNWRITTEN)).toHaveLength(2);
+  expect(screen.getByRole("link", { name: "in the settings" }).getAttribute("href")).toBe("/settings/strava");
+  // The import needs no writing: no button of Strava's
   expect(connect()).toBeNull();
+});
+
+test.each([
+  ["reading is missing too", { missing: ["read", "write"] }],
+  ["nothing is missing", { missing: [] }],
+  ["there is no link", { connected: false, missing: ["write"] }],
+] as const)("says nothing of writing when %s", async (_, change) => {
+  await show(change as unknown as Partial<Strava>);
+  expect(text()).not.toContain("can't write");
 });
 
 const OTHER = "This Strava account is connected to another Slopelog account. Sign in with that one, or write to us.";
 const CANCELLED = "Connecting was cancelled at Strava. Nothing was changed.";
 
+const SECOND =
+  "You're signed in at Strava with another account than the one connected here. Sign in there with that one, or disconnect Strava here first.";
+
 test.each([
   ["other", OTHER],
   ["cancelled", CANCELLED],
+  ["second", SECOND],
 ])("?strava=%s is told under the title, with and without a link, and taken out of the address", async (why, words) => {
   for (const connected of [true, false]) {
     const view = await show({ connected }, `/import?shared=0&strava=${why}`);
