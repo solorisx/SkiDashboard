@@ -196,3 +196,56 @@ class Season(SeasonTestCase):
         self.assertEqual(Activity.objects.count(), 120)
 
         self.assertEqual(queries(), one)
+
+
+class Seasons(SeasonTestCase):
+    def seasons(self):
+        response = self.client.get("/api/v1/seasons")
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["seasons"]
+
+    def test_no_day_at_all(self):
+        self.assertEqual(self.seasons(), [])
+
+    def test_only_seasons_with_days_newest_first(self):
+        self.day(2023, 2, 1)  # one day
+        self.day(2025, 12, 1)
+        self.day(2025, 12, 1, 14)
+        self.day(2026, 1, 5)
+        self.day(2026, 12, 1)
+        self.day(2020, 12, 1, user=self.other)
+
+        self.assertEqual(self.seasons(), ["2026-2027", "2025-2026", "2022-2023"])
+
+    def test_a_day_at_the_edge_is_offered_where_the_figures_hold_it(self):
+        UserProfile.objects.filter(user=self.user).update(season_start_month=9, season_start_day=30)
+        area = make_covered_area()
+        lift = make_lift(area)
+        # 23:30 UTC on 29 September is 30 September in Zurich: the new season
+        ride(self.user, area, [lift], on(2025, 9, 29, 23, 30))
+
+        (label,) = self.seasons()
+
+        self.assertEqual(label, "2025-2026")
+        areas = self.client.get("/api/v1/areas", {"season": label}).json()
+        self.assertEqual([found["lifts"]["ridden"] for found in areas], [1])
+
+    @override_settings(PREMIUM_ENABLED=True)
+    def test_a_limited_plan_gets_the_current_season_only(self):
+        self.day(2025, 12, 1)
+        self.assertEqual(self.seasons(), [])
+        self.day(2026, 12, 1)
+        self.assertEqual(self.seasons(), ["2026-2027"])
+
+        grant_premium(self.user, "manual")
+        self.assertEqual(self.seasons(), ["2026-2027", "2025-2026"])
+
+    def test_as_many_queries_for_many_days_as_for_one(self):
+        self.day(2025, 12, 1)
+        with CaptureQueriesContext(connection) as one:
+            self.seasons()
+        for month in range(1, 6):
+            self.day(2024, month, 1)
+        with CaptureQueriesContext(connection) as many:
+            self.seasons()
+        self.assertEqual(len(many), len(one))

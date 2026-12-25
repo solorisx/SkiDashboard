@@ -45,6 +45,7 @@ function show(
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname, searchParams } = new URL(request.url);
     if (pathname === "/api/v1/me") return Response.json(me);
+    if (pathname === "/api/v1/seasons") return Response.json({ seasons: ["2024-2025", "2023-2024", "2019-2020"] });
     const season = searchParams.get("season") ?? "";
     if (pathname === "/api/v1/areas/totals") {
       askedTotals.push(season);
@@ -76,7 +77,9 @@ const headings = () =>
     .filter((heading) => heading.nextElementSibling?.querySelector("li a"))
     .map((heading) => heading.textContent);
 const order = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("areas.order") });
-const pressed = () => screen.queryAllByRole("button", { pressed: true }).map((button) => button.textContent);
+const seasonSelect = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("season.period") });
+/** A choice in the select: "" is all time, "this" the running season. */
+const choose = (value: string) => fireEvent.change(seasonSelect(), { target: { value } });
 
 afterEach(cleanup);
 
@@ -125,7 +128,7 @@ test("visited areas come first, then those of a pass that weren't visited", asyn
 test("under this season the pass heading speaks of the season", async () => {
   show(list(area(1, "Pass only", unridden), area(2, "Been there")), "/areas?season=this");
   await rowOf("Pass only");
-  expect(headings()).toEqual([t("areas.visited"), t("areas.onPassSeason")]);
+  expect(headings()).toEqual([t("areas.visited"), t("areas.onPassSeason", { when: "this season" })]);
 });
 
 test.each(["/areas", "/areas?season=this"])("on %s an area ridden from a day next door counts as visited", async (path) => {
@@ -193,10 +196,10 @@ test("the season switch changes the figures, and keeps the old rows while it loa
     "/areas?sort=name",
   );
   await rowOf("Old row");
-  expect(pressed()).toEqual([t("areas.allTime")]);
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  expect(seasonSelect().value).toBe("");
+  choose("this");
   await vi.waitFor(() => expect(asked).toEqual(["", "2025-2026"]));
-  expect(pressed()).toEqual([t("areas.thisSeason")]);
+  expect(seasonSelect().value).toBe("this");
   expect(screen.getByText("Old row")).toBeDefined();
   release(Response.json([area(2, "New row")]));
   await rowOf("New row");
@@ -208,7 +211,7 @@ test("the address of this season opens it", async () => {
   const { asked } = show(list(area(1, "Fictive Peak")), "/areas?season=this");
   await rowOf("Fictive Peak");
   expect(asked.toSorted()).toEqual(["", "2025-2026"]);
-  expect(pressed()).toEqual([t("areas.thisSeason")]);
+  expect(seasonSelect().value).toBe("this");
 });
 
 test.each(["/areas", "/areas?season=this"])("a plan without all time gets this season on %s, and never a switch", async (path) => {
@@ -219,7 +222,7 @@ test.each(["/areas", "/areas?season=this"])("a plan without all time gets this s
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("combobox")).toBeNull();
   release(planLimit());
-  expect((await rowOf("Pass only")).textContent).toContain(t("areas.notVisitedSeason"));
+  expect((await rowOf("Pass only")).textContent).toContain(t("areas.notVisitedSeason", { when: "this season" }));
   expect(asked.toSorted()).toEqual(["", "2025-2026"]);
   expect(screen.queryByRole("button")).toBeNull();
   expect(order()).toBeDefined();
@@ -266,7 +269,7 @@ const failsOnce = (failing: "this season" | "all time") => {
     return ++tries === 1 ? Response.json({}, { status: 400 }) : promise;
   };
 };
-const press = (name: "areas.allTime" | "areas.thisSeason" | "app.retry") => fireEvent.click(screen.getByRole("button", { name: t(name) }));
+const press = (name: "app.retry") => fireEvent.click(screen.getByRole("button", { name: t(name) }));
 
 const CASES: Case[] = [
   ["a load", "this season", null, async () => void show(seasonHeld(), "/areas?season=this")],
@@ -292,7 +295,7 @@ const CASES: Case[] = [
     async () => {
       show(failsOnce("this season"));
       await rowOf("All row");
-      press("areas.thisSeason");
+      choose("this");
       await screen.findByRole("alert");
       press("app.retry");
     },
@@ -304,9 +307,9 @@ const CASES: Case[] = [
     async () => {
       show(failsOnce("all time"));
       await screen.findByRole("alert");
-      press("areas.thisSeason");
+      choose("this");
       await rowOf("Season row");
-      press("areas.allTime");
+      choose("");
       await screen.findByRole("alert");
       press("app.retry");
     },
@@ -318,7 +321,7 @@ const CASES: Case[] = [
     async () => {
       show(seasonHeld());
       await rowOf("All row");
-      press("areas.thisSeason");
+      choose("this");
     },
   ],
   [
@@ -328,7 +331,7 @@ const CASES: Case[] = [
     async () => {
       show(seasonHeld());
       await rowOf("All row");
-      press("areas.thisSeason");
+      choose("this");
       fireEvent.change(order(), { target: { value: "name" } });
     },
   ],
@@ -340,7 +343,7 @@ const CASES: Case[] = [
     async () => {
       show((season) => Response.json([area(season ? 2 : 1, season ? "Season row" : "All row")]), "/areas?season=this");
       await rowOf("Season row");
-      press("areas.allTime");
+      choose("");
     },
   ],
 ];
@@ -364,9 +367,9 @@ test("each switch of the season is announced once, with the number of areas", as
   // Without act, which would draw both changes of a switch at once; a browser draws them one by one
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
   observer.observe(status, { childList: true, characterData: true, subtree: true });
-  screen.getByRole("button", { name: t("areas.thisSeason") }).click();
+  choose("this");
   await vi.waitFor(() => expect(status.textContent).toBe("1 area this season"));
-  screen.getByRole("button", { name: t("areas.allTime") }).click();
+  choose("");
   await vi.waitFor(() => expect(status.textContent).toBe("2 areas, all time"));
   observer.disconnect();
   vi.unstubAllGlobals();
@@ -415,7 +418,7 @@ test("above the list: what is ridden altogether, and a card per pass with a cove
   expect(card("Fictive Pass").textContent).toBe("Fictive Pass1 of 4 lifts · 2 of 8 pistes");
   expect(card("Fictive Pass").title).toBe("Fictive Pass");
   expect(parseFloat(card("Fictive Pass").querySelector<HTMLElement>("[data-bar] > span")!.style.width)).toBeCloseTo(25, 2);
-  expect(pressed()).toEqual([t("areas.allTime")]);
+  expect(seasonSelect().value).toBe("");
 });
 
 test.each([
@@ -484,7 +487,7 @@ test.each(["Unknown", "Nowhere Pass", ""])("?pass=%s shows all", async (name) =>
   show(list(...ROWS), `/areas?pass=${name}`, 0, whole);
   await rowOf("Able");
   expect(names()).toHaveLength(3);
-  expect(pressed()).toEqual([t("areas.allTime")]);
+  expect(seasonSelect().value).toBe("");
 });
 
 test("passes of the same name are chosen together", async () => {
@@ -492,7 +495,7 @@ test("passes of the same name are chosen together", async () => {
   show(list(...ROWS), "/areas?pass=Twin", 0, () => Response.json(totalsOf({ passes })));
   await rowOf("Able");
   expect(names()).toEqual(["Able", "Bravo"]);
-  expect(document.querySelectorAll("button[aria-pressed=true]")).toHaveLength(3);
+  expect(document.querySelectorAll("button[aria-pressed=true]")).toHaveLength(2);
 });
 
 const seasonTotals = totalsOf({ lifts: figures(1, 4), passes: [pass("Season Pass", [2])] });
@@ -503,7 +506,7 @@ test("under this season the totals, the cards and the announcement are of the se
   await rowOf("Able");
   // Only the shown period is asked for
   expect(askedTotals).toEqual([""]);
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  choose("this");
   await vi.waitFor(() => expect(sentence()).toBe("1 lift riddenof 4 lifts this season"));
   expect(askedTotals).toEqual(["", "2025-2026"]);
   // The season has no such pass: all are shown, and said so
@@ -518,7 +521,7 @@ test("the rows of a period come only with its totals", async () => {
   const { promise, release } = held();
   show((season) => Response.json([area(1, season ? "Season row" : "All row")]), "/areas", 0, (season) => (season ? promise : whole()));
   await rowOf("All row");
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  choose("this");
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   // The season's rows are there, its totals aren't: all time stays, under its own name
   expect(names()).toEqual(["All row"]);
@@ -642,7 +645,7 @@ test("with a pass chosen, a season whose totals take long is announced once, whe
   show((season) => Response.json(season ? ROWS.slice(1) : ROWS), "/areas?pass=Other+Pass", 0, (season) => (season ? promise : whole()));
   await rowOf("Bravo");
   const texts = announced();
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  choose("this");
   // The season's rows are there; the pass stays chosen, by the areas it last had
   await vi.waitFor(() => expect(document.querySelector("[data-totals][aria-busy]")).not.toBeNull(), { timeout: 1500 });
   expect(names()).toEqual(["Bravo"]);
@@ -657,7 +660,7 @@ test("a switch before the first totals are there keeps the rows that were shown"
   const { promise } = held();
   show((season) => (season ? held().promise : Response.json(ROWS)), "/areas", 0, () => promise);
   await vi.waitFor(() => expect(names()).toHaveLength(3), { timeout: 1500 });
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  choose("this");
   await wait(20);
   expect(names()).toHaveLength(3);
 });
@@ -672,14 +675,13 @@ const seasonCards = totalsOf({
   lifts: figures(1, 1),
   passes: [pass("Fictive Pass", [1, 3], figures(1, 1), figures(0, 0)), pass("Other Pass", [2])],
 });
-const thisSeasonButton = () => screen.getByRole("button", { name: t("areas.thisSeason") });
 
 test("after a switch with slow totals the headline and the cards stay, without the figures of the other period", async () => {
   const { promise, release } = held();
   show(list(...ROWS), "/areas?pass=Fictive+Pass", 0, (season) => (season ? promise : whole()));
   await rowOf("Able");
   expect(document.querySelector("[aria-busy]")).toBeNull();
-  fireEvent.click(thisSeasonButton());
+  choose("this");
   await vi.waitFor(() => expect(document.querySelector("[data-totals][aria-busy]")).not.toBeNull(), { timeout: 1500 });
   expect(seen(document.querySelector("[data-totals] > div")!)).toBe(t("app.loading"));
   expect(cards()).toEqual(["Fictive Pass", "Other Pass"]);
@@ -702,7 +704,7 @@ test("after a switch with totals that fail, their room says so, and the cards st
     season && failing ? Response.json({}, { status: 400 }) : season ? Response.json(seasonCards) : whole(),
   );
   await rowOf("Able");
-  fireEvent.click(thisSeasonButton());
+  choose("this");
   expect((await screen.findByRole("alert")).textContent).toBe(t("totals.failed") + t("app.retry"));
   expect(screen.getByRole("alert").closest("[data-totals]")).not.toBeNull();
   expect(cards()).toEqual(["Fictive Pass", "Other Pass"]);
@@ -718,7 +720,7 @@ test("after a switch with totals that fail, their room says so, and the cards st
 test("the wait for one period's totals doesn't count for the other's", async () => {
   show((season) => Response.json(season ? [area(1, "Season row")] : [area(1, "All row")]), "/areas", 0, () => held().promise);
   await vi.waitFor(() => expect(names()).toEqual(["All row"]), { timeout: 1500 });
-  fireEvent.click(thisSeasonButton());
+  choose("this");
   await wait(500);
   expect(names()).toEqual(["All row"]);
   await vi.waitFor(() => expect(names()).toEqual(["Season row"]), { timeout: 1500 });
@@ -761,4 +763,72 @@ test.each([
   show(list(area(1, "Able")), path, 0, () => Response.json(totalsOf({ lifts: figures(1, 4) })));
   const entry = await screen.findByRole("link", { name: t("most.entry") });
   expect(entry.getAttribute("href")).toBe(to);
+});
+
+// Any season: the rows name it by their number of ridden lifts
+const RIDDEN_IN: Record<string, number> = { "": 4, "2025-2026": 3, "2024-2025": 2, "2023-2024": 1, "2019-2020": 0 };
+const ofSeason = (season: string) =>
+  Response.json(season === "2019-2020" ? [] : [area(1, "Able", { lifts: figures(RIDDEN_IN[season]!, 4) }), area(2, "Pass only", unridden)]);
+const lifts = () => document.querySelector("li a")?.textContent?.match(/(\d) of 4 lifts/)?.[1];
+/** All the page says, without the choices of the select */
+const said = () => {
+  const main = document.querySelector("main")!.cloneNode(true) as HTMLElement;
+  main.querySelectorAll("select").forEach((select) => select.remove());
+  return main.textContent!;
+};
+
+test("a past season is asked for, said everywhere, and kept on the way to an area and to the most ridden", async () => {
+  const { asked, askedTotals } = show(ofSeason, "/areas?season=2024-2025", 0, () =>
+    Response.json(totalsOf({ lifts: figures(2, 8), pistes: figures(1, 4) })),
+  );
+  await vi.waitFor(() => expect(said()).toContain("of 8 lifts and 4 pistes in 2024/25"));
+  expect(asked.toSorted()).toEqual(["", "2024-2025"]);
+  expect(askedTotals).toEqual(["2024-2025"]);
+  expect(seasonSelect().value).toBe("2024-2025");
+  expect(headings()).toEqual([t("areas.visited"), "On your pass, not visited in 2024/25"]);
+  expect(said()).not.toContain("this season");
+  expect((await rowOf("Able")).getAttribute("href")).toBe("/areas/1?season=2024-2025");
+  expect(screen.getByRole("link", { name: t("most.entry") }).getAttribute("href")).toBe("/areas/most-ridden?season=2024-2025");
+});
+
+test("a season without a day stays chosen and says so", async () => {
+  show(ofSeason, "/areas?season=2019-2020");
+  await screen.findByText("No ski areas in 2019/20.");
+  expect(seasonSelect().value).toBe("2019-2020");
+});
+
+test.each(["2024-2026", "nonsense"])("?season=%s is all time", async (season) => {
+  const { asked } = show(ofSeason, `/areas?season=${season}`);
+  await vi.waitFor(() => expect(lifts()).toBe("4"));
+  expect(seasonSelect().value).toBe("");
+  expect(asked).toEqual([""]);
+});
+
+test("the running season's label is this season", async () => {
+  show(ofSeason, "/areas?season=2025-2026");
+  await vi.waitFor(() => expect(lifts()).toBe("3"));
+  expect(seasonSelect().value).toBe("this");
+});
+
+test("only the season shown before stands in while another loads", async () => {
+  const older = held();
+  const oldest = held();
+  const { router } = show((season) => (season === "2024-2025" ? older.promise.then((response) => response.clone()) : season === "2023-2024" ? oldest.promise : ofSeason(season)));
+  await vi.waitFor(() => expect(lifts()).toBe("4"));
+  // Neither has come yet: all time, which was shown, stays
+  choose("2024-2025");
+  choose("2023-2024");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(lifts()).toBe("4");
+  expect(router.state.location.search).toBe("?season=2023-2024");
+  choose("this");
+  await vi.waitFor(() => expect(lifts()).toBe("3"));
+  // Now this season was shown: not all time
+  choose("2024-2025");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(lifts()).toBe("3");
+  expect(said()).toContain("not visited this season");
+  older.release(ofSeason("2024-2025"));
+  await vi.waitFor(() => expect(lifts()).toBe("2"));
+  expect(said()).toContain("not visited in 2024/25");
 });

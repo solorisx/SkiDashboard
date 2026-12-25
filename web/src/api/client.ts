@@ -39,7 +39,7 @@ export const navigation = {
 export const session = { ended: () => {}, left: () => {}, other: () => {} };
 
 /** What is stored for reading without a signal (offline/store.ts). Not a search, nor what is changed on its page. */
-const KEPT = /\/api\/v1\/(me|map-config|season|days(\/\d+(\/map)?)?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
+const KEPT = /\/api\/v1\/(me|map-config|seasons?|days(\/\d+(\/map)?)?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
 const isKept = ({ method, url }: Request) => method === "GET" && KEPT.test(url) && "caches" in window;
 const store = () => import("../offline/store");
 /** A day, or a part of it: deleted, corrected, or found to be gone while doing so. */

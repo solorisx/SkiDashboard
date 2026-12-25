@@ -38,7 +38,7 @@ const handle = { update: vi.fn<(data: AreaData) => void>(), light: vi.fn<(key: s
 const onFail = vi.fn<(failed: boolean) => void>();
 let tap: (key: string | null) => void;
 
-type Props = { data: AreaData | undefined; thisSeason?: boolean; failed?: boolean };
+type Props = { data: AreaData | undefined; period?: string; failed?: boolean };
 
 function show(first: Props = { data }, { configStatus = 200 } = {}) {
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -46,7 +46,7 @@ function show(first: Props = { data }, { configStatus = 200 } = {}) {
     return pathname.endsWith("/map-config") ? Response.json(config, { status: configStatus }) : Response.json({ theme: "light" });
   });
   const client = createQueryClient();
-  const element = ({ data: given, thisSeason = false, failed = false }: Props) => (
+  const element = ({ data: given, period = "", failed = false }: Props) => (
     <StrictMode>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={["/areas/3"]}>
@@ -57,7 +57,7 @@ function show(first: Props = { data }, { configStatus = 200 } = {}) {
                 <AreaMap
                   data={given}
                   queries={[{ data: {}, errorUpdateCount: 0 }, { data: failed ? undefined : {}, errorUpdateCount: failed ? 1 : 0 }]}
-                  thisSeason={thisSeason}
+                  period={period}
                   onFail={onFail}
                 />
               }
@@ -155,12 +155,12 @@ test.each([
 });
 
 test("this season says so", async () => {
-  show({ data, thisSeason: true });
+  show({ data, period: "this" });
   await drawn();
   await touch("lift-1");
   expect(card().textContent).toContain("First this season 2 Jan 2025");
   await touch("lift-2");
-  expect(card().textContent).toContain(t("line.noneSeason"));
+  expect(card().textContent).toContain(t("line.noneSeason", { when: "this season" }));
 });
 
 test.each([

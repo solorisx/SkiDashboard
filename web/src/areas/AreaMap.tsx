@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import type { MapConfig } from "../api/days";
-import { formatDate } from "../format";
 import { LiftSign, pisteName, PisteSign } from "../lines/signs";
 import { MapBox } from "../map/MapBox";
 import { t } from "../messages";
 import type { AreaData, drawArea } from "./drawArea";
+import { firstRidden, type Period, when } from "./period";
 import { keyOf, type Line } from "./pistes";
 
 // Loaded on an area page only: with the map's library it is by far the largest part
@@ -17,12 +17,10 @@ type Handle = ReturnType<typeof drawArea>;
 type Query = Pick<UseQueryResult, "data" | "errorUpdateCount">;
 
 /** What the card says of a line: since when it is ridden, how far it got, or that it is left. */
-function status(line: Line, thisSeason: boolean) {
-  if (line.firstRidden) {
-    return t(thisSeason ? "area.firstSeason" : "area.first", { date: formatDate(line.firstRidden, "UTC") });
-  }
+function status(line: Line, period: Period) {
+  if (line.firstRidden) return firstRidden(period, line.firstRidden);
   if (line.share) return t("area.share", { share: line.share });
-  return t(thisSeason ? "line.noneSeason" : "line.none");
+  return period ? t("line.noneSeason", { when: when(period) }) : t("line.none");
 }
 
 /**
@@ -45,7 +43,7 @@ function above(card: HTMLElement | null, container: HTMLElement) {
 const focusRing = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
 
 /** The tapped line, at the foot of the map. */
-function Card({ line, scheme, thisSeason, close }: { line: Line; scheme: AreaData["scheme"]; thisSeason: boolean; close: () => void }) {
+function Card({ line, scheme, period, close }: { line: Line; scheme: AreaData["scheme"]; period: Period; close: () => void }) {
   const isLift = "lift" in line;
   const name = isLift ? line.name || t("day.unnamedLift") : pisteName({ name: line.name, ref: line.piste.ref });
   return (
@@ -57,7 +55,7 @@ function Card({ line, scheme, thisSeason, close }: { line: Line; scheme: AreaDat
         </span>
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 leading-snug font-semibold">{name}</span>
-          <span className="block text-xs text-text-muted">{status(line, thisSeason)}</span>
+          <span className="block text-xs text-text-muted">{status(line, period)}</span>
         </span>
         {/* Says that the card opens a page */}
         <svg aria-hidden="true" viewBox="0 0 24 24" className="hidden size-4 shrink-0 fill-none stroke-current stroke-2 text-text-muted @[14rem]:block" strokeLinecap="round" strokeLinejoin="round">
@@ -80,12 +78,12 @@ function Card({ line, scheme, thisSeason, close }: { line: Line; scheme: AreaDat
 export function AreaMap({
   data,
   queries,
-  thisSeason,
+  period,
   onFail,
 }: {
   data: AreaData | undefined;
   queries: [Query, ...Query[]];
-  thisSeason: boolean;
+  period: Period;
   onFail: (failed: boolean) => void;
 }) {
   // While the other period loads the map stays as it is: a new one would jump
@@ -146,7 +144,7 @@ export function AreaMap({
     >
       {/* Above the 20 px the sheet covers until the credits are measured, and beside the zoom buttons */}
       <output ref={card} className="pointer-events-none absolute right-[56px] bottom-7 left-[8px] z-[1] max-w-sm">
-        {line && kept && <Card line={line} scheme={kept.scheme} thisSeason={thisSeason} close={close} />}
+        {line && kept && <Card line={line} scheme={kept.scheme} period={period} close={close} />}
       </output>
     </MapBox>
   );

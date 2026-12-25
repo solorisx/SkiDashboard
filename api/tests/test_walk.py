@@ -1,5 +1,6 @@
 """The cross-user walk: run over the real API, and checked against endpoints that leak on purpose."""
 
+import itertools
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -183,6 +184,16 @@ def two_seasons(owner, shared):
     for start in (timezone.now(), timezone.now() - timedelta(days=365)):
         # A descent, so that a second run adds to the figures
         make_activity(owner, start_time=start, timestamp=start, total_descent=1000)
+    return {}
+
+
+_YEARS_BACK = itertools.count(10)
+
+
+def a_new_season(owner, shared):
+    """A day in a season neither user has a day in yet: the labels carry no id, so only a new one shows."""
+    start = timezone.now() - timedelta(days=365 * next(_YEARS_BACK))
+    make_activity(owner, start_time=start, timestamp=start)
     return {}
 
 
@@ -415,6 +426,7 @@ CASES = {
         plain={"query.season": ""},
     ),
     ("GET", "/api/v1/season"): Case(make=two_seasons),
+    ("GET", "/api/v1/seasons"): Case(make=a_new_season),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/trips"): Case(make=with_trip),
     ("GET", "/api/v1/trips/{trip_id}"): Case(make=own_trip, owned=frozenset({"path.trip_id"})),

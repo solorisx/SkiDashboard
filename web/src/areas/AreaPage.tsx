@@ -7,14 +7,14 @@ import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { NotFoundPage } from "../app/NotFoundPage";
 import { Failed, Heading, Loading, Page } from "../app/ui";
-import { formatDate } from "../format";
 import { Boxes } from "../lines/Boxes";
 import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
 import { AreaMap } from "./AreaMap";
 import { MapFoot, useOsm } from "./MapProblem";
+import { firstRidden, isPast, labelOf, type Period, periodOf, short, when } from "./period";
 import { groupOf, joinLines, keyOf, LIFT_GROUPS, type Line, middle } from "./pistes";
-import { SeasonSwitch } from "./SeasonSwitch";
+import { SeasonSelect } from "./SeasonSelect";
 
 type Scheme = ReturnType<typeof schemeAt>;
 type Show = "left" | "ridden";
@@ -64,7 +64,7 @@ function Grades({ pistes, scheme }: { pistes: Line[]; scheme: Scheme }) {
 }
 
 /** How much of the area is ridden: a box per lift, a bar per grade of pistes and the share of their length. */
-function Figures({ lines, length, scheme, thisSeason }: { lines: Line[]; length: number | null | undefined; scheme: Scheme; thisSeason: boolean }) {
+function Figures({ lines, length, scheme, period }: { lines: Line[]; length: number | null | undefined; scheme: Scheme; period: Period }) {
   const lifts = lines.filter(isLift);
   const pistes = lines.filter((line) => !isLift(line));
   const heading = "text-lg leading-snug font-bold";
@@ -74,7 +74,9 @@ function Figures({ lines, length, scheme, thisSeason }: { lines: Line[]; length:
         {lifts.length ? (
           <>
             <h2 className={`${heading} pb-3`}>
-              {tn(thisSeason ? "area.progressSeason" : "area.progress", lifts.length, { ridden: riddenOf(lifts) })}
+              {period
+                ? tn("area.progressSeason", lifts.length, { ridden: riddenOf(lifts), when: when(period) })
+                : tn("area.progress", lifts.length, { ridden: riddenOf(lifts) })}
             </h2>
             <Boxes ridden={riddenOf(lifts)} total={lifts.length} />
           </>
@@ -86,7 +88,9 @@ function Figures({ lines, length, scheme, thisSeason }: { lines: Line[]; length:
         {pistes.length ? (
           <>
             <h2 className={heading}>
-              {tn(thisSeason ? "area.pistesSeason" : "area.pistes", pistes.length, { ridden: riddenOf(pistes) })}
+              {period
+                ? tn("area.pistesSeason", pistes.length, { ridden: riddenOf(pistes), when: when(period) })
+                : tn("area.pistes", pistes.length, { ridden: riddenOf(pistes) })}
             </h2>
             {length != null && <p className="pt-0.5 text-sm text-text-muted tabular-nums">{t("areas.length", { share: length })}</p>}
             <Grades pistes={pistes} scheme={scheme} />
@@ -108,14 +112,14 @@ function Share({ share }: { share: number }) {
   );
 }
 
-function Row({ line, scheme, thisSeason }: { line: Line; scheme: Scheme; thisSeason: boolean }) {
+function Row({ line, scheme, period }: { line: Line; scheme: Scheme; period: Period }) {
   // The group's heading says the type or the colour; a number too long for the sign stands beside the name
   const number =
     "piste" in line && line.name && line.piste.ref && line.piste.ref.length > 3 ? t("day.pisteNumber", { ref: line.piste.ref }) : "";
   // A started piste that isn't ridden says how far it got
   const part = line.firstRidden ? undefined : line.share;
   const date = line.firstRidden
-    ? t(thisSeason ? "area.firstSeason" : "area.first", { date: formatDate(line.firstRidden, "UTC") })
+    ? firstRidden(period, line.firstRidden)
     : part
       ? t("area.share", { share: part })
       : "";
@@ -142,7 +146,7 @@ function Row({ line, scheme, thisSeason }: { line: Line; scheme: Scheme; thisSea
 }
 
 /** One type of lift or one grade: the named ones by name, then how many have none. */
-function Group({ title, lines, scheme, thisSeason }: { title: string; lines: Line[]; scheme: Scheme; thisSeason: boolean }) {
+function Group({ title, lines, scheme, period }: { title: string; lines: Line[]; scheme: Scheme; period: Period }) {
   const named = lines.filter((line) => nameOf(line) !== null).toSorted(byName);
   const unnamed = lines.length - named.length;
   return (
@@ -152,7 +156,7 @@ function Group({ title, lines, scheme, thisSeason }: { title: string; lines: Lin
       </h3>
       <ul className="divide-y divide-border rounded-xl border border-border bg-bg-card">
         {named.map((line) => (
-          <Row key={`${isLift(line)}-${line.id}`} line={line} scheme={scheme} thisSeason={thisSeason} />
+          <Row key={`${isLift(line)}-${line.id}`} line={line} scheme={scheme} period={period} />
         ))}
         {unnamed > 0 && (
           <li className="px-4 py-3 text-sm text-text-muted">{t(named.length ? "area.moreUnnamed" : "area.unnamed", { count: unnamed })}</li>
@@ -164,6 +168,10 @@ function Group({ title, lines, scheme, thisSeason }: { title: string; lines: Lin
 
 const choice =
   "min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold whitespace-nowrap text-text-secondary tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link aria-pressed:bg-btn-primary-bg aria-pressed:text-on-primary";
+
+/** A season that is over opens on what was ridden: nothing is left to ride in it. */
+const showOf = (asked: string | null, period: Period): Show =>
+  asked === "ridden" || asked === "left" ? asked : isPast(period) ? "ridden" : "left";
 
 /** What the list shows of the lines: by the filter, then left or ridden. */
 function pick(lines: Line[], scheme: Scheme, show: Show, kind: string | null) {
@@ -205,14 +213,14 @@ function Count({ show, count, most }: { show: Show; count: number; most: number 
 function List({
   lines,
   scheme,
-  thisSeason,
+  period,
   show,
   kind,
   choose,
 }: {
   lines: Line[];
   scheme: Scheme;
-  thisSeason: boolean;
+  period: Period;
   show: Show;
   kind: string | null;
   choose: (name: "show" | "kind", value: string) => void;
@@ -224,7 +232,10 @@ function List({
   // Under a filter the sentence is about what the filter shows, not about the area
   const emptyText = () => {
     const id = filter ? (`${empty}In` as const) : empty;
-    return t(thisSeason ? `${id}Season` : id, { filter });
+    if (!period) return t(id, { filter });
+    // Nothing is "left to ride" in a season that is over
+    if (isPast(period) && (id === "area.nothingLeft" || id === "area.nothingLeftIn")) return t(`${id}Past`, { filter, season: short(period) });
+    return t(`${id}Season`, { filter, when: when(period) });
   };
   const options = (groups: readonly (typeof GROUPS)[number][]) =>
     groups
@@ -278,21 +289,24 @@ function List({
       {!rows.length && <p className="pt-3 text-text-muted">{emptyText()}</p>}
       {GROUPS.map((group) => {
         const of = rows.filter((line) => groupOf(line, scheme) === group);
-        return of.length ? <Group key={group} title={t(`group.${group}`)} lines={of} scheme={scheme} thisSeason={thisSeason} /> : null;
+        return of.length ? <Group key={group} title={t(`group.${group}`)} lines={of} scheme={scheme} period={period} /> : null;
       })}
     </>
   );
 }
 
 /** What a choice brought, for screen readers. */
-function announcement(lines: Line[], scheme: Scheme, thisSeason: boolean, show: Show, kind: string | null) {
+function announcement(lines: Line[], scheme: Scheme, period: Period, show: Show, kind: string | null) {
   const { shown, rows } = pick(lines, scheme, show, kind);
   const id = shown === "left" ? "area.countLeft" : "area.countRidden";
-  return t(thisSeason ? `${id}Season` : id, { count: rows.length });
+  const count = rows.length;
+  if (!period) return t(id, { count });
+  if (isPast(period) && id === "area.countLeft") return t("area.countLeftPast", { count, season: short(period) });
+  return t(`${id}Season`, { count, when: when(period) });
 }
 
 /** Filled is ridden, empty is left, as on the map and in the boxes. */
-function Legend() {
+function Legend({ period }: { period: Period }) {
   return (
     <ul className="flex flex-wrap gap-x-4 text-sm whitespace-nowrap text-text-muted">
       <li className="flex items-center gap-2">
@@ -301,7 +315,7 @@ function Legend() {
       </li>
       <li className="flex items-center gap-2">
         <span aria-hidden="true" className="h-2 w-6 rounded-full border border-text-faint" />
-        {t("map.left")}
+        {t(isPast(period) ? "map.notRidden" : "map.left")}
       </li>
     </ul>
   );
@@ -323,18 +337,25 @@ export function NotCovered() {
 
 export const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
 
+/** The choice an announcement belongs to. */
+const key = (period: Period, show: Show, kind: string | null) => `${period}|${show}|${kind ?? ""}`;
+
 function AreaView({ id }: { id: number }) {
   const [params, setParams] = useSearchParams();
-  const show: Show = params.get("show") === "ridden" ? "ridden" : "left";
   const kind = params.get("kind");
-  const asked = params.get("season") === "this";
   const current = useQuery(meQuery).data?.current_season;
+  const asked = periodOf(params.get("season"), current);
   const map = useQuery(areaMapQuery(id));
   const all = useQuery(allRiddenQuery(id));
   useOsm();
   const limited = all.data === null;
-  const thisSeason = asked || limited;
-  const season = useQuery({ ...seasonRiddenQuery(id, current ?? ""), enabled: thisSeason && current !== undefined });
+  const period = limited ? "this" : asked;
+  const show = showOf(params.get("show"), period);
+  const label = labelOf(period, current);
+  const season = useQuery({ ...seasonRiddenQuery(id, label), enabled: label !== "" });
+  // The period whose figures were shown last: only it may stand in for another that is loading
+  const [before, setBefore] = useState<Period>();
+  const seasonBefore = useQuery({ ...seasonRiddenQuery(id, labelOf(before ?? "", current)), enabled: false });
   // What the last choice on this page asked for. The address follows a render later: until then nothing is announced
   const [wanted, setWanted] = useState<string>();
 
@@ -343,12 +364,15 @@ function AreaView({ id }: { id: number }) {
   const replaced = useNavigationType() === "REPLACE";
   const justSwitched = replaced && location.state?.switched === true;
 
-  const chosen = thisSeason ? season : all;
-  // The other period's figures stay only right after a switch, while the chosen one loads for the first time.
+  const chosen = period ? season : all;
+  if (chosen.data && before !== period) setBefore(period);
+  // The figures shown before stay only right after a switch, while the chosen ones load for the first time.
   // Their sentences speak of their own period
-  const borrowed = justSwitched && !chosen.isFetched ? (thisSeason ? all : season).data : undefined;
+  const standIn = before === undefined ? undefined : (before ? seasonBefore : all).data;
+  const borrowed = justSwitched && !chosen.isFetched ? standIn : undefined;
   const ridden = chosen.data ?? borrowed;
-  const shownSeason = chosen.data ? thisSeason : !thisSeason;
+  // Without figures of its own the map keeps what it showed
+  const shownPeriod = chosen.data ? period : (before ?? period);
   const scheme = useMemo(() => map.data && schemeAt(...middle(map.data.boundary)), [map.data]);
   const lines = useMemo(() => map.data && ridden && joinLines(map.data, ridden), [map.data, ridden]);
   const drawn = useMemo(() => {
@@ -364,23 +388,23 @@ function AreaView({ id }: { id: number }) {
   // The address follows a choice a moment later: a second choice builds on the first, not on the address still shown
   const pending = useRef<{ from: string; search: string; state: unknown }>(undefined);
 
-  const key = (asSeason: boolean, asShow: Show, asKind: string | null) => `${asSeason}|${asShow}|${asKind ?? ""}`;
   /** The choice goes into the address. Replaced, so that Back leaves the page instead of undoing each choice. */
   const choose = (name: "season" | "show" | "kind", value: string) => {
     const waiting = pending.current?.from === location.key ? pending.current : undefined;
     const from = waiting ?? { search: params.toString(), state: replaced ? location.state : null };
     const next = new URLSearchParams(from.search);
-    if (value && value !== "left") next.set(name, value);
+    const periodNow = () => (limited ? "this" : periodOf(next.get("season"), current));
+    if (value && !(name === "show" && value === showOf(null, periodNow()))) next.set(name, value);
     else next.delete(name);
     // Another choice keeps the mark of the switch before it, unless the entry was left and come back to
     const state = name === "season" ? { switched: true } : from.state;
     pending.current = { from: location.key, search: next.toString(), state };
-    setWanted(key(next.get("season") === "this" || limited, next.get("show") === "ridden" ? "ridden" : "left", next.get("kind")));
+    setWanted(key(periodNow(), showOf(next.get("show"), periodNow()), next.get("kind")));
     setParams(next, { replace: true, preventScrollReset: true, state });
   };
 
   if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
-  // Nothing until the plan is known: the switch would come and go
+  // Nothing until the plan is known: the select would come and go
   if (map.isPending || !all.isFetched) return <Loading />;
   const retry = () => {
     if (!map.data) void map.refetch();
@@ -398,10 +422,10 @@ function AreaView({ id }: { id: number }) {
   return (
     <main className="mx-auto max-w-2xl wrap-anywhere">
       {/* Once drawn, the map stays when the rides of the other period fail: the page says so below */}
-      <AreaMap data={drawn} queries={drawnOnce ? [map] : [map, chosen]} thisSeason={shownSeason} onFail={setNoMap} />
+      <AreaMap data={drawn} queries={drawnOnce ? [map] : [map, chosen]} period={shownPeriod} onFail={setNoMap} />
       {/* A sheet over the foot of the map */}
       <div className={`relative rounded-t-2xl bg-bg-page px-4 pb-12 ${mapped ? "pt-3" : "pt-4"}`}>
-        {mapped && drawnOnce && <Legend />}
+        {mapped && drawnOnce && <Legend period={shownPeriod} />}
         {noMap && <p className="pb-1 text-sm text-text-muted">{t("map.failed")}</p>}
         <Heading title={map.data.name} className="pt-1 text-2xl leading-tight font-extrabold tracking-tight">
           {map.data.name}
@@ -410,21 +434,21 @@ function AreaView({ id }: { id: number }) {
         {limited && <p className="pt-1 text-sm text-text-muted">{t("area.planLimit")}</p>}
         {!limited && (
           <div className="flex pt-3">
-            <SeasonSwitch thisSeason={asked} onChange={(value) => choose("season", value ? "this" : "")} />
+            <SeasonSelect period={asked} onChange={(value) => choose("season", value)} />
           </div>
         )}
         {/* Says what a choice brought, to screen readers only */}
         <output data-count className="sr-only">
-          {chosen.data && lines && wanted === key(thisSeason, show, kind) ? announcement(lines, scheme, thisSeason, show, kind) : ""}
+          {chosen.data && lines && wanted === key(period, show, kind) ? announcement(lines, scheme, period, show, kind) : ""}
         </output>
         {/* A failed refetch leaves what is there */}
         {lines ? (
           lines.length ? (
             <>
-              <Figures lines={lines} length={ridden?.piste_share} scheme={scheme} thisSeason={shownSeason} />
+              <Figures lines={lines} length={ridden?.piste_share} scheme={scheme} period={shownPeriod} />
               {/* The filter stays at the top only as far as the list goes, and never over the foot of the page */}
               <div>
-                <List lines={lines} scheme={scheme} thisSeason={shownSeason} show={show} kind={kind} choose={choose} />
+                <List lines={lines} scheme={scheme} period={shownPeriod} show={show} kind={kind} choose={choose} />
               </div>
             </>
           ) : (

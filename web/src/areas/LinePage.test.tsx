@@ -322,3 +322,30 @@ test("the block shows without rides and when the rides fail, not while they load
   expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
   expect(osmLinks()).toHaveLength(2);
 });
+
+const earlier = { lifts: [{ id: 1, first_ridden: "2024-12-05", rides: 2 }], pistes: [], excluded_lift_types: [] };
+
+test("opened from a season it has that season's rides and days, and leads back into it", async () => {
+  const { asked } = show("/areas/3/lifts/1?season=2024-2025", { season: replies(earlier), days: total(listOf(1)) });
+  expect(await sentence()).toBe("First in 2024/25 on 5 Dec 2024 · 2 rides on 1 day");
+  expect(asked).toEqual(["days?page=1&page_size=50&lift_id=1&season=2024-2025"]);
+  expect(screen.getByRole("link", { name: "Fictive Peak" }).getAttribute("href")).toBe("/areas/3?season=2024-2025");
+  expect(screen.queryByText(t("area.planLimit"))).toBeNull();
+});
+
+test("opened from this season it asks for this season", async () => {
+  const { asked } = show("/areas/3/lifts/4?season=this", { days: total([]) });
+  expect(await sentence()).toBe("Not ridden this season");
+  expect(asked).toEqual(["days?page=1&page_size=50&lift_id=4&season=2025-2026"]);
+});
+
+test("not ridden in a past season", async () => {
+  show("/areas/3/lifts/4?season=2024-2025", { days: total([]) });
+  expect(await sentence()).toBe("Not ridden in 2024/25");
+});
+
+test("under a plan limit the address's season is not asked for", async () => {
+  const { asked } = show("/areas/3/lifts/4?season=2024-2025", { all: () => error(403, "plan_limit"), days: total([]) });
+  await vi.waitFor(() => expect(figures()).toBe("Not ridden this season"));
+  expect(asked.at(-1)).toBe("days?page=1&page_size=50&lift_id=4");
+});

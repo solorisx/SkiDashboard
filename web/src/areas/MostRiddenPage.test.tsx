@@ -47,6 +47,7 @@ function show(answer: (season: string) => Response | Promise<Response>, path = "
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname, searchParams } = new URL(request.url);
     if (pathname === "/api/v1/me") return Response.json(me);
+    if (pathname === "/api/v1/seasons") return Response.json({ seasons: ["2024-2025", "2023-2024", "2019-2020"] });
     const season = searchParams.get("season") ?? "";
     asked.push(season);
     return answer(season);
@@ -60,6 +61,9 @@ function show(answer: (season: string) => Response | Promise<Response>, path = "
   return { asked, router };
 }
 
+const seasonSelect = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("season.period") });
+/** A choice in the select: "" is all time, "this" the running season. */
+const choose = (value: string) => fireEvent.change(seasonSelect(), { target: { value } });
 const found = (body: MostRidden) => () => Response.json(body);
 const lists = async () => {
   await screen.findByRole("heading", { level: 2, name: "Lifts" });
@@ -119,7 +123,7 @@ test("says nothing about unnamed ones otherwise", async () => {
 test("this season is its own list, kept in the address", async () => {
   const { asked, router } = show((season) => Response.json(most([lift(1, season ? 3 : 30)])));
   await lists();
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  choose("this");
   await vi.waitFor(() => expect(document.body.textContent).toContain("3 rides on 2 days"));
   expect(router.state.location.search).toBe("?season=this");
   expect(asked).toEqual(["", "2025-2026"]);
@@ -127,15 +131,15 @@ test("this season is its own list, kept in the address", async () => {
 
 test("an empty season says so", async () => {
   show(found(most()), "/areas/most-ridden?season=this");
-  await screen.findByText(t("most.noLiftsSeason"));
-  expect(screen.getByText(t("most.noPistesSeason"))).toBeDefined();
+  await screen.findByText(t("most.noLiftsSeason", { when: "this season" }));
+  expect(screen.getByText(t("most.noPistesSeason", { when: "this season" }))).toBeDefined();
 });
 
 test("a plan without all time gets this season, without the choice", async () => {
   const { asked } = show((season) => (season ? Response.json(most([lift(1, 2)])) : error(403, "plan_limit")));
   await lists();
   expect(screen.getByText(t("area.planLimit"))).toBeDefined();
-  expect(screen.queryByRole("button", { name: t("areas.allTime") })).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
   expect(asked).toEqual(["", "2025-2026"]);
 });
 
@@ -148,4 +152,25 @@ test("loading, then a failure that can be tried again", async () => {
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: t("app.retry") }));
   await lists();
+});
+
+test("a past season is its own list, and its rows lead to the pages of that season", async () => {
+  const { asked, router } = show((season) => Response.json(most([lift(1, season ? 3 : 30)], [piste(11, 2)])));
+  await lists();
+  await screen.findByRole("option", { name: "2024/25" });
+  choose("2024-2025");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("3 rides on 2 days"));
+  expect(router.state.location.search).toBe("?season=2024-2025");
+  expect(asked).toEqual(["", "2024-2025"]);
+  expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+    "/areas/3/lifts/1?season=2024-2025",
+    "/areas/3/pistes/11?season=2024-2025",
+  ]);
+});
+
+test("an empty past season says so", async () => {
+  show(found(most()), "/areas/most-ridden?season=2024-2025");
+  await screen.findByText("No lift rides in 2024/25.");
+  expect(screen.getByText("No piste runs in 2024/25.")).toBeDefined();
+  expect(seasonSelect().value).toBe("2024-2025");
 });

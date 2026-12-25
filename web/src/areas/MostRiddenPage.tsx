@@ -7,16 +7,17 @@ import { meQuery } from "../api/me";
 import { Failed, Heading, Loading, Page } from "../app/ui";
 import { beside, gradeOf, LiftSign, liftType, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
-import { SeasonSwitch } from "./SeasonSwitch";
+import { labelOf, type Period, periodOf, searchOf, when } from "./period";
+import { SeasonSelect } from "./SeasonSelect";
 import { Chevron } from "./Totals";
 
 type Line = MostRidden["lifts"]["items"][number] | MostRidden["pistes"]["items"][number];
 
 const isLift = (line: Line) => "type" in line;
 
-/** The line's own page, in the area it is listed under. A line gone from the map has none. */
-const pageOf = (line: Line) =>
-  line.area && !line.gone ? `/areas/${line.area.id}/${isLift(line) ? "lifts" : "pistes"}/${line.id}` : null;
+/** The line's own page, in the area it is listed under and of the same period. A line gone from the map has none. */
+const pageOf = (line: Line, period: Period) =>
+  line.area && !line.gone ? `/areas/${line.area.id}/${isLift(line) ? "lifts" : "pistes"}/${line.id}${searchOf(period)}` : null;
 
 /** The name, the sign and what the line is in words. */
 function describe(line: Line) {
@@ -42,8 +43,8 @@ function whereabouts(line: Line) {
 const focus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";
 
 /** A link to the line's page where it has one. */
-function Target({ line, className, children }: { line: Line; className: string; children: ReactNode }) {
-  const to = pageOf(line);
+function Target({ line, period, className, children }: { line: Line; period: Period; className: string; children: ReactNode }) {
+  const to = pageOf(line, period);
   return to ? (
     <Link to={to} className={`${className} ${focus}`}>
       {children}
@@ -54,14 +55,14 @@ function Target({ line, className, children }: { line: Line; className: string; 
 }
 
 /** The first of a list, large. */
-function First({ line }: { line: Line }) {
+function First({ line, period }: { line: Line; period: Period }) {
   const { name, type, large } = describe(line);
   const where = whereabouts(line);
   const words = tn(isLift(line) ? "most.ridesOn" : "most.runsOn", line.count, { days: tn("line.days", line.days) });
   // The space is for a screen reader, which would else run the figure into the words
   const said = ` ${words}`;
   return (
-    <Target line={line} className="block rounded-t-xl px-4 py-4">
+    <Target line={line} period={period} className="block rounded-t-xl px-4 py-4">
       <span className="flex items-center gap-3 @max-[14rem]:flex-wrap">
         <span className="grid size-12 shrink-0 place-items-center">
           <span className="flex scale-150">{large}</span>
@@ -71,7 +72,7 @@ function First({ line }: { line: Line }) {
           <span className="block text-sm text-text-muted first-letter:uppercase">{[type, where].filter(Boolean).join(" · ")}</span>
         </span>
         {/* With large text on a small phone the name has the room; the whole card is the link */}
-        {pageOf(line) && (
+        {pageOf(line, period) && (
           <span className="flex @max-[14rem]:hidden">
             <Chevron />
           </span>
@@ -85,13 +86,13 @@ function First({ line }: { line: Line }) {
   );
 }
 
-function Row({ line, place }: { line: Line; place: number }) {
+function Row({ line, place, period }: { line: Line; place: number; period: Period }) {
   const { name, type, sign } = describe(line);
   const where = whereabouts(line);
   const kind = type && `${type}, `;
   const word = ` ${tn(isLift(line) ? "most.rides" : "most.runs", line.count)}`;
   return (
-    <Target line={line} className="flex min-h-14 items-center gap-x-3 rounded-[inherit] px-4 py-2 @max-[14rem]:flex-wrap @max-[14rem]:px-2">
+    <Target line={line} period={period} className="flex min-h-14 items-center gap-x-3 rounded-[inherit] px-4 py-2 @max-[14rem]:flex-wrap @max-[14rem]:px-2">
       <span className="min-w-5 text-sm text-text-muted tabular-nums">{place}</span>
       {sign}
       {/* The sign says it to the eye only */}
@@ -108,13 +109,13 @@ function Row({ line, place }: { line: Line; place: number }) {
         <span className="block pt-0.5 text-xs text-text-muted tabular-nums">{tn("line.days", line.days)}</span>
       </span>
       {/* Keeps the figures of a row without a page in line with the others */}
-      {pageOf(line) ? <Chevron /> : <span className="size-4 shrink-0 @max-[14rem]:hidden" />}
+      {pageOf(line, period) ? <Chevron /> : <span className="size-4 shrink-0 @max-[14rem]:hidden" />}
     </Target>
   );
 }
 
 /** The ten of one kind. Equal counts share a place. */
-function List({ title, lines, empty, unnamed }: { title: string; lines: Line[]; empty: string; unnamed: string }) {
+function List({ title, lines, period, empty, unnamed }: { title: string; lines: Line[]; period: Period; empty: string; unnamed: string }) {
   const [first, ...rest] = lines;
   const placeOf = (line: Line) => lines.findIndex((other) => other.count === line.count) + 1;
   return (
@@ -123,11 +124,11 @@ function List({ title, lines, empty, unnamed }: { title: string; lines: Line[]; 
       {first ? (
         <ol className="@container rounded-xl border border-border bg-bg-card">
           <li>
-            <First line={first} />
+            <First line={first} period={period} />
           </li>
           {rest.map((line) => (
             <li key={line.id} className="border-t border-border last:rounded-b-xl">
-              <Row line={line} place={placeOf(line)} />
+              <Row line={line} place={placeOf(line)} period={period} />
             </li>
           ))}
         </ol>
@@ -142,13 +143,14 @@ function List({ title, lines, empty, unnamed }: { title: string; lines: Line[]; 
 /** The lifts and pistes ridden most, over all areas. */
 export function MostRiddenPage() {
   const [params, setParams] = useSearchParams();
-  const asked = params.get("season") === "this";
   const current = useQuery(meQuery).data?.current_season;
+  const asked = periodOf(params.get("season"), current);
   const all = useQuery(allMostRiddenQuery);
   const limited = all.data === null;
-  const thisSeason = asked || limited;
-  const season = useQuery({ ...seasonMostRiddenQuery(current ?? ""), enabled: thisSeason && current !== undefined });
-  const chosen = thisSeason ? season : all;
+  const period = limited ? "this" : asked;
+  const label = labelOf(period, current);
+  const season = useQuery({ ...seasonMostRiddenQuery(label), enabled: label !== "" });
+  const chosen = period ? season : all;
   const found = chosen.data;
   return (
     <Page>
@@ -157,12 +159,12 @@ export function MostRiddenPage() {
       </Heading>
       <p className="pt-1 pb-3 text-sm text-text-muted">{t("most.intro")}</p>
       {limited && <p className="pb-3 text-sm text-text-muted">{t("area.planLimit")}</p>}
-      {/* Nothing until the plan is known: the switch would come and go */}
+      {/* Nothing until the plan is known: the select would come and go */}
       {all.isFetched && !limited && (
         <div className="flex">
-          <SeasonSwitch
-            thisSeason={asked}
-            onChange={(value) => setParams(value ? { season: "this" } : {}, { replace: true, preventScrollReset: true })}
+          <SeasonSelect
+            period={asked}
+            onChange={(value) => setParams(value ? { season: value } : {}, { replace: true, preventScrollReset: true })}
           />
         </div>
       )}
@@ -171,13 +173,15 @@ export function MostRiddenPage() {
           <List
             title={t("most.lifts")}
             lines={found.lifts.items}
-            empty={t(thisSeason ? "most.noLiftsSeason" : "most.noLifts")}
+            period={period}
+            empty={period ? t("most.noLiftsSeason", { when: when(period) }) : t("most.noLifts")}
             unnamed={found.lifts.unnamed ? t("most.unnamedLifts") : ""}
           />
           <List
             title={t("most.pistes")}
             lines={found.pistes.items}
-            empty={t(thisSeason ? "most.noPistesSeason" : "most.noPistes")}
+            period={period}
+            empty={period ? t("most.noPistesSeason", { when: when(period) }) : t("most.noPistes")}
             unnamed={found.pistes.unnamed ? t("most.unnamedPistes") : ""}
           />
         </>

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 
 import { allRiddenQuery, type AreaMap, areaMapQuery, type Ridden, seasonRiddenQuery } from "../api/areas";
 import { lineDaysQuery } from "../api/days";
@@ -13,6 +13,7 @@ import { beside, gradeOf, LiftSign, liftType, pisteName, PisteSign, schemeAt } f
 import { t, tn } from "../messages";
 import { isGone, NotCovered } from "./AreaPage";
 import { MapFoot, useOsm } from "./MapProblem";
+import { firstRidden, labelOf, periodOf, searchOf, when } from "./period";
 import { joinLines, type Line, middle } from "./pistes";
 
 type Kind = "lift" | "piste";
@@ -66,17 +67,22 @@ function Parts({ text }: { text: string }) {
 }
 
 function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number }) {
+  const [params] = useSearchParams();
   const current = useQuery(meQuery).data?.current_season;
+  const asked = periodOf(params.get("season"), current);
   const map = useQuery(areaMapQuery(areaId));
   const all = useQuery(allRiddenQuery(areaId));
   useOsm();
   // A limited plan shows this season, as the list does
   const limited = all.data === null;
-  const season = useQuery({ ...seasonRiddenQuery(areaId, current ?? ""), enabled: limited && current !== undefined });
-  const chosen = limited ? season : all;
+  const period = limited ? "this" : asked;
+  const label = labelOf(period, current);
+  const season = useQuery({ ...seasonRiddenQuery(areaId, label), enabled: label !== "" });
+  const chosen = period ? season : all;
   const ridden = chosen.data ?? undefined;
   const line = useMemo(() => map.data && findLine(map.data, ridden ?? NOTHING, kind, id), [map.data, ridden, kind, id]);
-  const days = useDayList(lineDaysQuery(kind, line?.id ?? id), line !== undefined);
+  // A limited plan's days are those of its season without one being named
+  const days = useDayList(lineDaysQuery(kind, line?.id ?? id, limited ? "" : label), line !== undefined && (period === "" || limited || label !== ""));
 
   if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
   // Nothing until the plan is known: its sentence would push the page down
@@ -89,7 +95,8 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
     );
   }
   const area = map.data.name;
-  const areaPath = `/areas/${areaId}`;
+  // Back to the area in the same period
+  const areaPath = `/areas/${areaId}${limited ? "" : searchOf(asked)}`;
   if (!line) {
     const text = t(kind === "lift" ? "line.noLift" : "line.noPiste", { area });
     return (
@@ -117,7 +124,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   // Of a piste up to half ridden, how much was
   const part = ready?.count && !line.firstRidden ? line.share : undefined;
   const sentence = ({ ridden: known, first: page, count }: NonNullable<typeof ready>) => {
-    if (!count) return t(limited ? "line.noneSeason" : "line.none");
+    if (!count) return period ? t("line.noneSeason", { when: when(period) }) : t("line.none");
     const onDays = tn("line.days", count);
     if (part) return t("line.sharePiste", { share: t("area.share", { share: part }), days: onDays });
     // The list's own date. A lift the list has none for (of a type that is left out) has the oldest day, if all
@@ -125,7 +132,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
     const oldest = kind === "lift" && page.items.length === page.count ? page.items.at(-1)?.date : undefined;
     const date = line.firstRidden ?? oldest;
     if (!date) return t("line.riddenOnDays", { days: onDays });
-    const since = t(limited ? "area.firstSeason" : "area.first", { date: formatDate(date, "UTC") });
+    const since = firstRidden(period, date);
     const rides = known.lifts.find((lift) => kind === "lift" && lift.id === line.id)?.rides;
     if (rides !== undefined) return t("line.firstLift", { first: since, rides: tn("line.rides", rides), days: onDays });
     const text = t("line.firstPiste", { first: since, days: onDays });
