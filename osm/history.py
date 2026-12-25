@@ -14,7 +14,7 @@ from django.db.models import Count, Max, Q
 from pyproj import Geod
 
 from . import topology
-from .models import Aerialway, LiftFilterConfig, Node, Station, WayNode
+from .models import Aerialway, LiftFilterConfig, Node, Station, Way, WayNode
 
 # The former import dated rows batch by batch, so those of one import are not all equal
 SPREAD = timedelta(days=1)
@@ -25,23 +25,32 @@ SAME_END_M = 100
 
 _GEOD = Geod(ellps="WGS84")
 
-# The lifts with a station in the box, with the ends of their lines. The estimated cost grows with the tables, so
+# Lifts with the first date of their way and the ends of their lines. The estimated cost grows with the tables, so
 # Postgres would compile the query, which takes longer than it. Inside a transaction the setting lasts until it ends
-_LIFTS_IN_BOX_SQL = """
+_LIFTS_SQL = """
 SET LOCAL jit = off;
-SELECT lift.id, lift.aerialway, lift.created_on, lift.verified_on, first.lon, first.lat, last.lon, last.lat
+SELECT lift.id, lift.aerialway, lift.created_on, lift.verified_on, way.created_on,
+    first.lon, first.lat, last.lon, last.lat
 FROM {lift} AS lift
+LEFT JOIN {way} AS way ON way.id = lift.way_id
 LEFT JOIN LATERAL (
     SELECT ST_X(node.geom) AS lon, ST_Y(node.geom) AS lat
-    FROM {way_node} AS way_node JOIN {node} AS node ON node.id = way_node.node_id
-    WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence, way_node.id LIMIT 1
+    FROM (
+        SELECT way_node.node_id FROM {way_node} AS way_node
+        WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence, way_node.id LIMIT 1
+    ) AS end_of_line JOIN {node} AS node ON node.id = end_of_line.node_id
 ) AS first ON TRUE
 LEFT JOIN LATERAL (
     SELECT ST_X(node.geom) AS lon, ST_Y(node.geom) AS lat
-    FROM {way_node} AS way_node JOIN {node} AS node ON node.id = way_node.node_id
-    WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence DESC, way_node.id DESC LIMIT 1
+    FROM (
+        SELECT way_node.node_id FROM {way_node} AS way_node
+        WHERE way_node.way_id = lift.way_id ORDER BY way_node.sequence DESC, way_node.id DESC LIMIT 1
+    ) AS end_of_line JOIN {node} AS node ON node.id = end_of_line.node_id
 ) AS last ON TRUE
-WHERE lift.id IN (
+WHERE """
+
+# Those with a station in the box
+_IN_BOX_SQL = """lift.id IN (
     SELECT link.aerialway_id
     FROM {link} AS link
     JOIN {station} AS station ON station.id = link.station_id
@@ -92,11 +101,69 @@ def is_newer(row, gone):
     return row.created_on > gone.verified_on + SPREAD
 
 
+def took_place(lift, gone):
+    """
+    Whether a lift took the place of a gone one of the same ends: it is newer, or, if both are of one type, one of the
+    two came back while the other was there.
+
+    A lift that came back has a later ``created_on`` than its way, which keeps the date it was first stored. Its way
+    says whether it is newer, so that it never counts as newer than a twin of its first import.
+
+    Accepted: where a way was stored before it became a lift, or with three or more lifts in one place, rides can
+    stay on a gone lift or join a twin's, as the stored dates don't tell these apart.
+    """
+    first = lift.way_created_on
+    if not _came_back(lift):
+        if is_newer(lift, gone):
+            return True
+    elif first > gone.verified_on + SPREAD:
+        return True
+    elif lift.aerialway == gone.aerialway and first + SPREAD < gone.created_on < lift.created_on - SPREAD:
+        return True
+    # The gone one had come back beside this one, which was drawn after it: rides of that time are on the gone one
+    return (
+        lift.aerialway == gone.aerialway
+        and _came_back(gone)
+        and first is not None
+        and gone.way_created_on + SPREAD < first
+        and lift.created_on + SPREAD < gone.created_on
+    )
+
+
+def _came_back(lift):
+    return lift.way_created_on is not None and lift.way_created_on + SPREAD < lift.created_on
+
+
+def came_back(osm_ids, limit):
+    """
+    The ids of the gone lifts that are on the map again, as the ways ``osm_ids``, after another took their place.
+
+    For the import, before it dates the lifts of its file; ``limit`` is ``compute_cutoff()`` of the rows as they are.
+    """
+    osm_ids = set(osm_ids)
+    gone = Aerialway.objects.filter(verified_on__lt=limit).values_list("pk", "aerialway", "way__osm_id")
+    back = {pk: kind for pk, kind, osm_id in gone if osm_id in osm_ids}
+    if not back:
+        return []
+    # Living and gone ones: the lift that took the place may be gone again by now
+    lifts = _lifts_where("lift.aerialway = ANY(%s)", [sorted(set(back.values()))])
+    nearby = _by_end(lifts)
+    return [
+        old.id
+        for old in lifts
+        if old.id in back
+        and any(
+            new.aerialway == old.aerialway and took_place(new, old) and _same_ends(old, new)
+            for new in _with_an_end_near(old, nearby)
+        )
+    ]
+
+
 def absent_lifts(day, box, limit=None):
     """
     The ids of the lifts in ``box``, as (west, south, east, north), that a ride on ``day`` can't have been on.
 
-    A gone lift is absent long after it was last seen, or if a newer one of the same type took its place. A newer
+    A gone lift is absent long after it was last seen, or if another of the same type took its place. A newer
     lift of another type counts from the day it was first stored, the gone one only before it.
     ``limit`` is ``cutoff()``, if already read.
     """
@@ -112,9 +179,9 @@ def absent_lifts(day, box, limit=None):
     nearby = _by_end(living)
     for old in gone:
         for new in _with_an_end_near(old, nearby):
-            if not is_newer(new, old) or not _same_ends(old, new):
+            if not took_place(new, old) or not _same_ends(old, new):
                 continue
-            stored = new.created_on.astimezone(timezone.utc).date()
+            stored = (new.way_created_on if _came_back(new) else new.created_on).astimezone(timezone.utc).date()
             if new.aerialway == old.aerialway or day >= stored:
                 absent.add(old.id)
             else:
@@ -128,7 +195,7 @@ def replacements(lift_ids, box):
     """
     {id of a gone lift in ``lift_ids``: id of the lift that was redrawn in its place}, among the lifts in ``box``.
 
-    The living lift is of the same type, newer, and ends where the gone one did (see ``absent_lifts``). Of several,
+    The living lift is of the same type, took its place and ends where the gone one did (see ``took_place``). Of several,
     the one with the gone one's name; without exactly one such, there is no replacement.
     """
     limit = cutoff()
@@ -144,7 +211,7 @@ def replacements(lift_ids, box):
         matches = [
             new.id
             for new in _with_an_end_near(old, nearby)
-            if new.aerialway == old.aerialway and is_newer(new, old) and _same_ends(old, new)
+            if new.aerialway == old.aerialway and took_place(new, old) and _same_ends(old, new)
         ]
         if len(matches) > 1:
             names = dict(Aerialway.objects.filter(pk__in=[old.id, *matches]).values_list("pk", "name"))
@@ -159,23 +226,29 @@ class _Lift(NamedTuple):
     aerialway: str
     created_on: datetime
     verified_on: datetime | None
+    way_created_on: datetime | None
     ends: tuple  # ((lon, lat), (lon, lat)) of the line, or () without one
 
 
 def _lifts_in(box):
     """The lifts with a station in ``box``, in one query."""
+    return _lifts_where(_IN_BOX_SQL, box)
+
+
+def _lifts_where(where, params):
     tables = {
         "lift": Aerialway,
+        "way": Way,
         "link": Aerialway.station_nodes.through,
         "station": Station,
         "node": Node,
         "way_node": WayNode,
     }
-    sql = _LIFTS_IN_BOX_SQL.format(**{key: model._meta.db_table for key, model in tables.items()})
+    sql = (_LIFTS_SQL + where).format(**{key: model._meta.db_table for key, model in tables.items()})
     with connection.cursor() as cursor:
-        cursor.execute(sql, box)
+        cursor.execute(sql, params)
         cursor.nextset()  # past the result of SET
-        return [_Lift(*row[:4], ((row[4], row[5]), (row[6], row[7])) if row[4] is not None else ()) for row in cursor]
+        return [_Lift(*row[:5], ((row[5], row[6]), (row[7], row[8])) if row[5] is not None else ()) for row in cursor]
 
 
 def _cell(point):
