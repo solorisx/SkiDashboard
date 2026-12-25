@@ -693,3 +693,10 @@ test.each([
   show({ season: json(lifts) }, `${PAST}&kind=${kind}&show=left`);
   expect(await screen.findByText(text)).toBeDefined();
 });
+
+test.each(["2024-2025", "this"])("the rows of %s lead to the lines' pages of the same season", async (season) => {
+  show({}, `/areas/3?season=${season}&show=ridden`);
+  await loaded();
+  await vi.waitFor(() => expect(groups()).toEqual(["Chairlifts 1"]));
+  expect(document.querySelector("li[data-row] a")?.getAttribute("href")).toBe(`/areas/3/lifts/1?season=${season}`);
+});

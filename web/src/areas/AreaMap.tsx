@@ -7,7 +7,7 @@ import { LiftSign, pisteName, PisteSign } from "../lines/signs";
 import { MapBox } from "../map/MapBox";
 import { t } from "../messages";
 import type { AreaData, drawArea } from "./drawArea";
-import { firstRidden, type Period, when } from "./period";
+import { firstRidden, type Period, searchOf, when } from "./period";
 import { keyOf, type Line } from "./pistes";
 
 // Loaded on an area page only: with the map's library it is by far the largest part
@@ -49,7 +49,7 @@ function Card({ line, scheme, period, close }: { line: Line; scheme: AreaData["s
   return (
     // Where large text leaves no room, the sign and the arrow go: the words stay
     <div className="@container pointer-events-auto flex items-stretch rounded-xl border border-border bg-bg-card shadow-lg">
-      <Link to={`${isLift ? "lifts" : "pistes"}/${line.id}`} className={`flex min-w-0 flex-1 items-center gap-[12px] rounded-l-xl py-2 pl-[12px] ${focusRing}`}>
+      <Link to={`${isLift ? "lifts" : "pistes"}/${line.id}${searchOf(period)}`} className={`flex min-w-0 flex-1 items-center gap-[12px] rounded-l-xl py-2 pl-[12px] ${focusRing}`}>
         <span className="hidden shrink-0 @[14rem]:flex">
           {isLift ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}
         </span>

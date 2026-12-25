@@ -349,3 +349,43 @@ test("under a plan limit the address's season is not asked for", async () => {
   await vi.waitFor(() => expect(figures()).toBe("Not ridden this season"));
   expect(asked.at(-1)).toBe("days?page=1&page_size=50&lift_id=4");
 });
+
+const half = replies(ridden({}, { 11: { share: 30, started: "2025-02-03" } }));
+
+test.each([
+  ["2024-2025", "30 % ridden in 2024/25 · on 2 days"],
+  ["this", "30 % ridden this season · on 2 days"],
+])("a piste up to half ridden in %s names the season", async (season, text) => {
+  show(`/areas/3/pistes/11?season=${season}`, { season: half, days: total(listOf(2)) });
+  expect(await sentence()).toBe(text);
+});
+
+test("days without a first day name the season too", async () => {
+  show("/areas/3/lifts/3?season=2024-2025", { season: replies(ridden()), days: total(listOf(50), 60) });
+  expect(await sentence()).toBe("Ridden in 2024/25 on 60 days");
+});
+
+test("a season's page leads to all time, in place of itself", async () => {
+  const { router } = show("/areas/3/lifts/1?season=2024-2025", { season: replies(earlier), days: total(listOf(1)) });
+  await sentence();
+  fireEvent.click(screen.getByRole("link", { name: t("line.allTime") }));
+  await vi.waitFor(() => expect(figures()).toBe("First ridden 10 Jan 2025 · 23 rides on 1 day"));
+  expect(router.state.location.search).toBe("");
+  expect(router.state.historyAction).toBe("REPLACE");
+  expect(screen.queryByRole("link", { name: t("line.allTime") })).toBeNull();
+});
+
+test.each([
+  ["/areas/3/lifts/1", {}],
+  ["/areas/3/lifts/1?season=2024-2025", { all: () => error(403, "plan_limit") }],
+])("no way to all time on %s where it is shown already or the plan has none", async (path, answers) => {
+  show(path, answers);
+  await sentence();
+  expect(screen.queryByRole("link", { name: t("line.allTime") })).toBeNull();
+});
+
+test("a past season without a ride offers the area, not what is left", async () => {
+  show("/areas/3/lifts/4?season=2024-2025", { days: total([]) });
+  await sentence();
+  expect(screen.getByRole("link", { name: t("area.see") }).getAttribute("href")).toBe("/areas/3?season=2024-2025");
+});

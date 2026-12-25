@@ -13,7 +13,7 @@ import { beside, gradeOf, LiftSign, liftType, pisteName, PisteSign, schemeAt } f
 import { t, tn } from "../messages";
 import { isGone, NotCovered } from "./AreaPage";
 import { MapFoot, useOsm } from "./MapProblem";
-import { firstRidden, labelOf, periodOf, searchOf, when } from "./period";
+import { firstRidden, isPast, labelOf, periodOf, searchOf, when } from "./period";
 import { joinLines, type Line, middle } from "./pistes";
 
 type Kind = "lift" | "piste";
@@ -126,12 +126,15 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   const sentence = ({ ridden: known, first: page, count }: NonNullable<typeof ready>) => {
     if (!count) return period ? t("line.noneSeason", { when: when(period) }) : t("line.none");
     const onDays = tn("line.days", count);
-    if (part) return t("line.sharePiste", { share: t("area.share", { share: part }), days: onDays });
+    if (part) {
+      const share = t("area.share", { share: part });
+      return period ? t("line.sharePisteSeason", { share, when: when(period), days: onDays }) : t("line.sharePiste", { share, days: onDays });
+    }
     // The list's own date. A lift the list has none for (of a type that is left out) has the oldest day, if all
     // days are here
     const oldest = kind === "lift" && page.items.length === page.count ? page.items.at(-1)?.date : undefined;
     const date = line.firstRidden ?? oldest;
-    if (!date) return t("line.riddenOnDays", { days: onDays });
+    if (!date) return period ? t("line.riddenOnDaysSeason", { when: when(period), days: onDays }) : t("line.riddenOnDays", { days: onDays });
     const since = firstRidden(period, date);
     const rides = known.lifts.find((lift) => kind === "lift" && lift.id === line.id)?.rides;
     if (rides !== undefined) return t("line.firstLift", { first: since, rides: tn("line.rides", rides), days: onDays });
@@ -182,10 +185,19 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
           )}
         </div>
       </div>
+      {/* Replaces the address, so that Back still leads to where the page was opened from */}
+      {period !== "" && !limited && (
+        <p className="pt-1">
+          <Link className={link} to={{ search: "" }} replace>
+            {t("line.allTime")}
+          </Link>
+        </p>
+      )}
       {ready && ready.count > 0 && <DayList query={days} />}
       {ready && !ready.count && (
         <Link className={`${action} mt-4 py-2`} to={areaPath}>
-          {t("day.whatsLeft", { area })}
+          {/* Nothing is left to ride in a season that is over */}
+          {isPast(period) ? t("area.see") : t("day.whatsLeft", { area })}
         </Link>
       )}
       {/* Not while loading: the days would push it down */}

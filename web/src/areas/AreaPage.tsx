@@ -12,7 +12,7 @@ import { gradeOf, LiftSign, pisteName, PisteSign, schemeAt } from "../lines/sign
 import { t, tn } from "../messages";
 import { AreaMap } from "./AreaMap";
 import { MapFoot, useOsm } from "./MapProblem";
-import { firstRidden, isPast, labelOf, type Period, periodOf, short, when } from "./period";
+import { firstRidden, isPast, labelOf, type Period, periodOf, searchOf, short, when } from "./period";
 import { groupOf, joinLines, keyOf, LIFT_GROUPS, type Line, middle } from "./pistes";
 import { SeasonSelect } from "./SeasonSelect";
 
@@ -127,7 +127,7 @@ function Row({ line, scheme, period }: { line: Line; scheme: Scheme; period: Per
     // The outline of the first and last row follows the card's corners
     <li data-row className="first:*:rounded-t-xl last:*:rounded-b-xl">
       <Link
-        to={`${isLift(line) ? "lifts" : "pistes"}/${line.id}`}
+        to={`${isLift(line) ? "lifts" : "pistes"}/${line.id}${searchOf(period)}`}
         className="flex min-h-11 items-center gap-3 px-4 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link @max-[14rem]:flex-wrap @max-[14rem]:gap-y-1 @max-[14rem]:px-2"
       >
         {"lift" in line ? <LiftSign lift={line.lift} /> : <PisteSign piste={line.piste} scheme={scheme} />}

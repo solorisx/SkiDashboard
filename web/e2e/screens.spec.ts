@@ -2396,6 +2396,16 @@ test.describe("navigation", () => {
     const left = page.getByRole("button", { name: /^Left / });
     await expect(page.getByRole("button", { name: /^Ridden / })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("main")).toContainText("Not ridden");
+    // A row leads to the line's page of that season, and both ways back lead to the area in it
+    await page.locator("[data-row] a").first().tap();
+    await expect(page).toHaveURL(/\/lifts\/\d+\?season=2024-2025$/);
+    await expect(page.locator("[data-figures]")).toContainText("in 2024/25");
+    await expect(page.getByRole("main").getByRole("link", { name: "Fictive Peak", exact: true })).toHaveAttribute("href", /\?season=2024-2025$/);
+    await page.getByRole("link", { name: "See all time" }).tap();
+    await expect(page).toHaveURL(/\/lifts\/\d+$/);
+    await expect(page.locator("[data-figures]")).not.toContainText("2024/25 on");
+    await page.goBack();
+    await expect(season).toHaveValue("2024-2025");
     await left.tap();
     await page.reload();
     await expect(left).toHaveAttribute("aria-pressed", "true");

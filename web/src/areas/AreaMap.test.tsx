@@ -163,6 +163,13 @@ test("this season says so", async () => {
   expect(card().textContent).toContain(t("line.noneSeason", { when: "this season" }));
 });
 
+test.each(["this", "2024-2025"])("the card of %s leads to the line's page of the same season", async (period) => {
+  show({ data, period });
+  await drawn();
+  await touch("lift-1");
+  expect(screen.getByRole("link").getAttribute("href")).toBe(`/areas/3/lifts/1?season=${period}`);
+});
+
 test.each([
   ["a tap beside it", () => touch(null)],
   ["Escape", async () => void fireEvent.keyDown(document.body, { key: "Escape" })],
