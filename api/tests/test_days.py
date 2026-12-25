@@ -13,6 +13,7 @@ from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from activities.activity_parser import process_track
+from activities.badges import BADGE_CONFIGS, get_streak_badge_config
 from activities.models import Activity, ActivityBadge, Badge, IgnoredSource, Lap, LiftRide, PisteRide
 from activities.ride_edits import Busy
 from activities.tests.regression import resort, tracks
@@ -106,7 +107,8 @@ class ParsedDays(DaysTestCase):
         self.assertEqual(data["other_areas"], [])
         self.assertEqual(data["lift_rides"], 2)
         self.assertEqual(
-            data["badges"], [{"name": "Gold one", "rarity": "gold"}, {"name": "Bronze one", "rarity": "bronze"}]
+            [(badge["name"], badge["rarity"]) for badge in data["badges"]],
+            [("Gold one", "gold"), ("Bronze one", "bronze")],
         )
         self.assertEqual(data["season_pass"], "Fictive Peak")
         self.assertEqual((data["processed"], data["corrected"], data["strava_url"]), (True, False, None))
@@ -482,6 +484,65 @@ class Figures(DaysTestCase):
             with self.subTest(change=change):
                 Activity.objects.filter(pk=activity.pk).update(**change)
                 self.assertIsNone(self.day(activity)["area_lifts"])
+
+
+class BadgeTexts(DaysTestCase):
+    def badge(self, activity, natural_key, description="Stored text", rarity="bronze", name=None):
+        badge, _ = Badge.objects.update_or_create(
+            natural_key=natural_key,
+            defaults={"name": name or natural_key, "description": description, "rarity": rarity},
+        )
+        ActivityBadge.objects.create(activity=activity, badge=badge)
+
+    def texts(self, activity):
+        return {badge["name"]: badge["description"] for badge in self.day(activity)["badges"]}
+
+    def test_the_text_of_the_code_before_the_stored_one(self):
+        activity = make_activity(self.user)
+        for key in BADGE_CONFIGS:
+            self.badge(activity, key, description="An older text")
+
+        self.assertEqual(self.texts(activity), {key: config["description"] for key, config in BADGE_CONFIGS.items()})
+
+    def test_the_stored_text_of_a_badge_the_code_does_not_list(self):
+        activity = make_activity(self.user)
+        key, config = get_streak_badge_config(7)
+        self.badge(activity, key, description=config["description"], name="streak")
+        self.badge(activity, "NO_LONGER_AWARDED", description="  Once upon a time!\n", name="gone")
+        self.badge(activity, "EMPTY", description="", name="empty")
+        self.badge(activity, "SPACES", description="  \n ", name="spaces")
+
+        self.assertEqual(
+            self.texts(activity),
+            {"streak": "You skied 7 days in a row!", "gone": "Once upon a time!", "empty": "", "spaces": ""},
+        )
+
+    def test_a_season_best_of_an_earlier_season_does_not_say_this_season(self):
+        activity = make_activity(self.user, start_time=on(2023, 1, 10))
+        for key in ("SEASON_BEST_LIFTS", "SEASON_BEST_DISTANCE"):
+            self.badge(activity, key, description="Your day this season!")
+
+        self.assertEqual(
+            self.texts(activity),
+            {
+                "SEASON_BEST_LIFTS": "Your best lift rides day of the season!",
+                "SEASON_BEST_DISTANCE": "Your longest distance day of the season!",
+            },
+        )
+
+    def test_rarest_first_and_no_query_per_badge(self):
+        activity = make_activity(self.user)
+        self.badge(activity, "LIFTS_5_DAY")
+        self.day(activity)  # the first request fills the caches
+        one = self.queries(f"/days/{activity.pk}")
+        for n, rarity in enumerate(("gold", "legendary", "silver", "platinum", "gold", "bronze", "silver")):
+            self.badge(activity, f"X{n}", rarity=rarity, name=f"x{n}")
+
+        self.assertEqual(
+            [badge["name"] for badge in self.day(activity)["badges"]],
+            ["x1", "x3", "x0", "x4", "x2", "x6", "LIFTS_5_DAY", "x5"],
+        )
+        self.assertEqual(self.queries(f"/days/{activity.pk}"), one)
 
 
 class Queries(DaysTestCase):

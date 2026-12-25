@@ -19,7 +19,7 @@ from osm import area_map, history, piste_groups, topology
 from osm.models import Aerialway, Piste, Way
 from osm.nearby import lifts_near
 
-from .test_areas import AreasTestCase, _corner, at, make_covered_area, make_lift, make_piste, ride
+from .test_areas import AreasTestCase, _corner, at, counts, make_covered_area, make_lift, make_piste, ride
 
 LATEST = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)  # of the last complete import
 LAST_SEEN = datetime(2026, 3, 1, 12, tzinfo=timezone.utc)  # of what is gone
@@ -49,7 +49,7 @@ class GoneTestCase(AreasTestCase):
 
     def row(self, **params):
         (row,) = self.areas(**params)
-        return row
+        return {**row, "pistes": counts(row["pistes"])}
 
     def document(self):
         body, etag = area_map.document(self.area.pk)
@@ -80,7 +80,7 @@ class Totals(GoneTestCase):
         nine = {"ridden": 1, "total": 9}
         self.assertEqual((self.row()["lifts"], self.row()["pistes"]), (nine, nine))
         totals = self.get("/api/v1/areas/totals")
-        self.assertEqual((totals["lifts"], totals["pistes"]), (nine, nine))
+        self.assertEqual((totals["lifts"], counts(totals["pistes"])), (nine, nine))
         (next_area,) = self.get("/api/v1/areas/next", date="2026-12-24")["areas"]
         self.assertEqual((next_area["lifts"], next_area["pistes"]), (nine, nine))
         found = self.ridden(self.area)
@@ -433,7 +433,9 @@ class AreaPageParts(GoneTestCase):
     def test_nothing_to_show(self):
         gone = run(self.area, "Blue Run", (0, 0), (0, 10))
         import_without(gone)
-        self.assertEqual(self.ridden(self.area), {"lifts": [], "pistes": [], "excluded_lift_types": ANY})
+        self.assertEqual(
+            self.ridden(self.area), {"lifts": [], "pistes": [], "piste_share": None, "excluded_lift_types": ANY}
+        )
         run(self.area, "Blue Run", (0, 10), (0, 20))
         import_without(gone)
         self.assertEqual(self.ridden(self.area)["pistes"], [])
@@ -500,3 +502,30 @@ class OfferedLifts(GoneTestCase):
 
     def test_without_a_cutoff_all_are_offered(self):
         self.assertEqual(self.offered(self.activity(at(2026, 12, 5))), [self.living.pk, self.gone.pk])
+
+
+class LengthShareWithGoneWays(GoneTestCase):
+    def setUp(self):
+        super().setUp()
+        make_lift(self.area)  # the cutoff is read from the lifts
+
+    def share(self, **params):
+        share = self.ridden(self.area, **params)["piste_share"]
+        (row,) = self.areas(**params)
+        self.assertEqual(row["pistes"]["share"], share)
+        self.assertEqual(self.get("/api/v1/areas/totals", **params)["pistes"]["share"], share)
+        return share
+
+    def test_a_gone_way_counts_on_both_sides_only_in_a_period_that_rode_it(self):
+        living = run(self.area, "Blue Run", (0, 0), (0, 10))
+        other = run(self.area, "Blue Run", (0, 10), (0, 20))
+        gone = run(self.area, "Blue Run", (0, 20), (0, 40))
+        ride(self.user, self.area, [gone], at(2025, 1, 5))
+        ride(self.user, self.area, [living], at(2026, 1, 5))
+        import_without(gone, seen=at(2025, 3, 1))
+        metres = {way.pk: way.length for way in (living, other, gone)}
+        both = metres[gone.pk] + metres[living.pk]
+        self.assertEqual(self.share(), int(100 * both / sum(metres.values())))
+        self.assertEqual(
+            self.share(season="2025-2026"), int(100 * metres[living.pk] / (metres[living.pk] + metres[other.pk]))
+        )

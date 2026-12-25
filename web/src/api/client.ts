@@ -39,11 +39,13 @@ export const navigation = {
 export const session = { ended: () => {}, left: () => {}, other: () => {} };
 
 /** What is stored for reading without a signal (offline/store.ts). Not a search, nor what is changed on its page. */
-const KEPT = /\/api\/v1\/(me|map-config|season|days(\/\d+(\/map)?)?|areas(\/totals|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
+const KEPT = /\/api\/v1\/(me|map-config|seasons?|days(\/\d+(\/map)?)?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
 const isKept = ({ method, url }: Request) => method === "GET" && KEPT.test(url) && "caches" in window;
 const store = () => import("../offline/store");
 /** A day, or a part of it: deleted, corrected, or found to be gone while doing so. */
 const DAY = /\/api\/v1\/days\/(\d+)/;
+/** A trip: its name is also on the pages of its days. */
+const TRIP = /\/api\/v1\/trips\/\d+$/;
 
 /** Only what the server says now. Looked up per call, so tests can replace it. */
 export const live = (request: Request) => globalThis.fetch(request);
@@ -82,6 +84,10 @@ const auth: Middleware = {
     const day = !SAFE.has(request.method) && (response.ok || response.status === 404) && DAY.exec(request.url)?.[1];
     // Before the screen goes on and asks again
     if (day) await store().then(({ dropDay }) => dropDay(day)).catch(() => {});
+    if (!SAFE.has(request.method) && (response.ok || response.status === 404) && TRIP.test(request.url)) {
+      const answer = response.ok ? ((await response.clone().json()) as components["schemas"]["TripOut"]) : null;
+      await store().then(({ dropTrips }) => dropTrips(answer?.rides.map((ride) => ride.id) ?? [])).catch(() => {});
+    }
     const stored = response.headers.has("X-Stored-At");
     const copy = !stored && isKept(request) ? response.clone() : null;
     // Which of them stay or go: offline/store.ts
