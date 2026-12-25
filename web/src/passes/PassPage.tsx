@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router";
 
+import { ApiError } from "../api/client";
 import { meQuery } from "../api/me";
 import { deleted, type PassDetail, passQuery, type TicketDay } from "../api/passes";
 import { NotFoundPage } from "../app/NotFoundPage";
@@ -199,7 +200,10 @@ function PassView({ id }: { id: number }) {
   const timeZone = useQuery(meQuery).data?.time_zone;
   // Back after deleting it
   const [gone] = useState(() => deleted.has(id));
-  if (gone) return <Navigate to="/passes" replace />;
+  // Opened from the tab and not there now: deleted, also where a reload has forgotten that
+  const origin = useLocation().state as { fromTab?: boolean; fromPass?: boolean } | null;
+  const lost = !query.data && query.error instanceof ApiError && query.error.status === 404;
+  if (gone || (lost && (origin?.fromTab || origin?.fromPass))) return <Navigate to="/passes" replace />;
   return (
     <Page>
       {query.data && timeZone ? (
