@@ -96,7 +96,7 @@ function show() {
       if (url.pathname.endsWith("/lifts")) return Response.json(lifts);
       if (url.pathname.endsWith("/pistes")) return Response.json(pistes);
       if (url.pathname.endsWith("/areas")) return Response.json([]);
-      return Response.json(day);
+      return Response.json(day ?? {}, { status: day ? 200 : 404 });
     }
     const text = await request.text();
     const found = { method: request.method, path: url.pathname, query: url.search, body: text ? JSON.parse(text) : null };
@@ -141,7 +141,7 @@ const said = () => document.querySelector("[data-outcome]")!.textContent;
 const saying = (text: string) => vi.waitFor(() => expect(said()).toBe(text));
 const alert = () => document.querySelector("form [role=alert]")?.textContent;
 const focused = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent;
-const ridesShown = () => [...document.querySelectorAll("[data-ride] .font-semibold")].map((found) => found.textContent);
+const ridesShown = () => [...document.querySelectorAll("[data-ride] .block.font-semibold")].map((found) => found.textContent);
 const time = () => screen.getByLabelText(t("fix.time")) as HTMLInputElement;
 const down = () => screen.getByRole("checkbox") as HTMLInputElement;
 const loaded = () => screen.findByRole("button", { name: t("fix.removeWhat", { name: "Sunny Chair", time: "09:05" }) });
@@ -249,7 +249,7 @@ test("saving without a change writes nothing", async () => {
   await vi.waitFor(() => expect(focused()).toBe(CHANGE));
 });
 
-const pistesShown = () => [...document.querySelectorAll("[data-piste] .font-semibold")].map((found) => found.textContent);
+const pistesShown = () => [...document.querySelectorAll("[data-piste] .block.font-semibold")].map((found) => found.textContent);
 const CHANGE_PISTE = t("fix.changeWhat", { name: "Piste 5", time: "09:05" });
 const ADD_PISTE = t("fix.addPisteWhat", { time: "09:05" });
 const LONG = /^Long Run/;
@@ -1078,4 +1078,39 @@ test("the rides that don't load: a message and another try", async () => {
   readRides = () => Response.json(state);
   fireEvent.click(retry);
   expect(await screen.findByText("Sunny Chair")).toBeDefined();
+});
+
+test("the link back to the day is above the heading, the first control of the page", async () => {
+  show();
+  await loaded();
+  const up = screen.getByRole("link", { name: t("fix.back") });
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(document.querySelector("main a[href], main button, main input, main select")).toBe(up);
+  expect(up.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(document.activeElement).toBe(heading);
+});
+
+test("a day that is gone has the link back too", async () => {
+  day = null as unknown as typeof day;
+  show();
+  await screen.findByRole("heading", { level: 1, name: t("day.notFound") });
+  expect(screen.getByRole("link", { name: t("fix.back") }).getAttribute("href")).toBe("/days/7");
+});
+
+test("Change and Add are buttons, Remove is a red link after Change, and Undo comes after them", async () => {
+  show();
+  await loaded();
+  const [change, remove, add] = [button(CHANGE), button(REMOVE), button(ADD)];
+  for (const outlined of [change, add, button(t("fix.addPisteWhat", { time: "09:05" }))]) {
+    expect(outlined.classList.contains("border")).toBe(true);
+    expect(outlined.classList.contains("underline")).toBe(false);
+  }
+  expect(remove.classList.contains("text-danger-text")).toBe(true);
+  expect(remove.classList.contains("border")).toBe(false);
+  // The order of the keyboard
+  expect([...change.parentElement!.children]).toEqual([change, remove]);
+  press(REMOVE);
+  await saying("Lift removed: Sunny Chair, 09:05.");
+  const undo = button(t("fix.undo"));
+  expect(add.compareDocumentPosition(undo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

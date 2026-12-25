@@ -12,6 +12,8 @@ import type { components } from "../generated/api";
 import { t, tn } from "../messages/season";
 import { AllSeasons, AreaRow } from "./AllSeasons";
 import { BestDays } from "./BestDays";
+import { Cost } from "./Cost";
+import { SeasonPicture } from "./SeasonPicture";
 import { SkiDays } from "./SkiDays";
 
 type Recap = components["schemas"]["RecapOut"];
@@ -70,8 +72,17 @@ function Empty({ text }: { text: string }) {
   return <p className="mt-4 rounded-xl border border-border bg-bg-card px-4 py-6 text-center text-lg font-semibold">{text}</p>;
 }
 
-function Season({ season, period }: { season: Recap; period: Period }) {
-  if (!season.days) return <Empty text={t("recap.none")} />;
+function Season({ season, period, label }: { season: Recap; period: Period; label: string }) {
+  const cost = <Cost season={label} soFar={period === "this"} />;
+  // A pass bought for a season without a day is still named
+  if (!season.days) {
+    return (
+      <>
+        <Empty text={t("recap.none")} />
+        {cost}
+      </>
+    );
+  }
   const isNew = season.new ? newText(season.new) : "";
   return (
     <>
@@ -81,6 +92,7 @@ function Season({ season, period }: { season: Recap; period: Period }) {
         </p>
       )}
       <p className={`text-lg leading-snug text-text-secondary ${isNew ? "pt-2" : "pt-5"}`}>{summary(season)}</p>
+      <SeasonPicture key={label} label={label} season={season} soFar={period === "this"} />
       <SkiDays dates={season.dates} />
       <BestDays best={season.best} />
       {season.areas.length > 0 && (
@@ -96,6 +108,7 @@ function Season({ season, period }: { season: Recap; period: Period }) {
           {season.days_without_area > 0 && <p className="pt-2 text-sm text-text-muted">{tn("recap.withoutArea", season.days_without_area)}</p>}
         </section>
       )}
+      {cost}
       <Figures season={season} label={t("recap.figures")} />
     </>
   );
@@ -142,7 +155,7 @@ export function SeasonPage() {
       {under && <p className="text-sm text-text-muted">{under}</p>}
       <SeasonSelect period={period} onChange={(season) => setParams({ season: season || "all" }, { replace: true, preventScrollReset: true })} className="mt-3" />
       {query.data ? (
-        all ? <All recap={query.data} /> : <Season season={query.data} period={period} />
+        all ? <All recap={query.data} /> : <Season season={query.data} period={period} label={label} />
       ) : query.isError ? (
         <Failed error={query.error} retry={() => void query.refetch()} texts={{ plan: t("area.planLimit") }} />
       ) : (

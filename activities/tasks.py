@@ -688,6 +688,10 @@ def scheduled_strava_sync(manual=False):
     except Exception as exc:
         logger.error(f"Area badge backfill: could not start: {type(exc).__name__}")
     try:
+        area_backfill.kick(area_backfill.PLACES)
+    except Exception as exc:
+        logger.error(f"Region badge backfill: could not start: {type(exc).__name__}")
+    try:
         bulk.kick()
     except Exception as exc:
         logger.error(f"Bulk import: could not start: {type(exc).__name__}")
@@ -726,6 +730,13 @@ def area_backfill_step_task():
     from . import area_backfill
 
     area_backfill.step()
+
+
+@shared_task(ignore_result=True)
+def place_backfill_step_task():
+    from . import area_backfill
+
+    area_backfill.step(area_backfill.PLACES)
 
 
 @shared_task

@@ -4,7 +4,6 @@ import { en } from "./en";
 // The texts of the trips' screens, loaded with them and not with the app
 export const { t, tn } = translator({
   ...en,
-  "trips.title": "Your trips",
   "trips.intro": "Ski days with at most one day off in between.",
   "trips.only": "Trips {count}",
   "trips.all": "With single days {count}",
@@ -13,7 +12,6 @@ export const { t, tn } = translator({
   "trips.empty": "No trip yet",
   "trips.emptyText": "Two ski days with at most one day off between them become a trip here, by themselves.",
   "trip.one": "Trip",
-  "trip.back": "Go to your trips",
   "trip.notFound": "This trip doesn't exist.",
   "trip.skiDays": "Ski days",
   "trip.best": "Most, on {date}",

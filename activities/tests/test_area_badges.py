@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import LineString, Point
+from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -21,7 +21,7 @@ from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, ma
 from api.tests.test_gone import import_without, run
 from core.models import UserProfile
 from osm import piste_groups, topology
-from osm.models import Node, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
+from osm.models import Node, Piste, Region, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 QUERIES_OF_A_DAY = 12  # the most that the area badges of one day in one area may add
 
@@ -1088,6 +1088,382 @@ class Networks(NetworkTestCase):
         self.assertEqual(list(rows.values_list("pk", "activity_id", "created_on")), before)
 
 
+# (name, name_de) of the countries and regions of the tests; French and English are as ``name``
+PLACE_NAMES = {
+    "CH": ("Switzerland", "Schweiz"),
+    "CH-VS": ("Valais", "Wallis"),
+    "CH-GR": ("Grisons", "Graubünden"),
+    "FR": ("France", "Frankreich"),
+    "FR-73": ("Savoie", "Savoyen"),
+}
+
+
+def region_row(code):
+    """The row of the country or region, with a made-up outline. Other tests empty the table."""
+    name, german = PLACE_NAMES[code]
+    geom = MultiPolygon(Polygon.from_bbox((0, 0, 1, 1)), srid=4326)
+    names = {"country": code[:2], "name": name, "name_en": name, "name_de": german, "name_fr": name, "geom": geom}
+    return Region.objects.defer("geom").get_or_create(code=code, defaults=names)[0]
+
+
+def place(area, region="CH-VS", since=date(2020, 1, 1)):
+    """Count the area in the country and region, as ``osm.places`` would."""
+    region_row(region[:2])
+    found = region_row(region)
+    SkiArea.objects.filter(pk=area.pk).update(region=found, country=found.country, counted_since=since, lift_count=3)
+
+
+class PlaceTestCase(AreaBadgesTestCase):
+    """Areas of one lift each in the Valais; a visit is all that counts."""
+
+    def places(self, number, region="CH-VS"):
+        found = [make_covered_area(f"Area {region} {i}") for i in range(number)]
+        for area in found:
+            place(area, region)
+            self.of[area.pk] = self.lifts(1, area)
+        return found
+
+    def setUp(self):
+        super().setUp()
+        Region.objects.all().delete()
+        self.of = {}
+
+    def go(self, area, day, month=1):
+        return self.day(at(2026, month, day), self.of[area.pk], area)
+
+    def place_held(self, code="CH-VS"):
+        """{step: the day that holds it} of the country or region."""
+        prefix = f"{'REGION' if '-' in code else 'COUNTRY'}:{code}:VISITED:"
+        rows = ActivityBadge.objects.filter(activity__user=self.user, badge__natural_key__startswith=prefix)
+        found = {
+            int(key.removeprefix(prefix)): day for key, day in rows.values_list("badge__natural_key", "activity_id")
+        }
+        self.assertEqual(len(found), rows.count(), "one award per user and step")
+        return found
+
+    def unride(self, day):
+        """Correct the day's rides away and leave it in no area."""
+        LiftRide.objects.filter(lap__activity=day).delete()
+        Activity.objects.filter(pk=day.pk).update(ski_area=None)
+
+    def correct(self, area, day):
+        """As after a correction of ``day``, which touches ``area``."""
+        start = Activity.objects.values_list("start_time", flat=True).get(pk=day.pk)
+        area_badges.refresh(self.user, {area.pk: True}, since=start)
+
+    def three_visited(self):
+        areas = self.places(3)
+        days = [self.go(area, number + 1) for number, area in enumerate(areas)]
+        self.judge(*areas)
+        return areas, days
+
+
+class Places(PlaceTestCase):
+    def test_the_steps_with_2_3_7_and_8_areas(self):
+        for number, steps in ((2, {}), (3, {50: 2, 100: 3}), (7, {50: 4, 100: 7}), (8, {25: 2, 50: 4, 100: 8})):
+            with self.subTest(areas=number):
+                ActivityBadge.objects.all().delete()
+                Activity.objects.all().delete()
+                SkiArea.objects.update(counted_since=None)
+                areas = self.places(number)
+                days = []
+                for count, area in enumerate(areas, 1):
+                    days.append(self.go(area, count))
+                    self.judge(area)
+                expected = {step: days[needed - 1].pk for step, needed in steps.items()}
+                self.assertEqual(self.place_held("CH-VS"), expected)
+                self.assertEqual(self.place_held("CH"), expected)
+        rows = dict(Badge.objects.filter(natural_key__contains=":VISITED:").values_list("natural_key", "rarity"))
+        self.assertEqual(
+            [rows[f"REGION:CH-VS:VISITED:{step}"] for step in (25, 50, 100)], ["bronze", "silver", "platinum"]
+        )
+        self.assertEqual(
+            [rows[f"COUNTRY:CH:VISITED:{step}"] for step in (25, 50, 100)], ["silver", "gold", "legendary"]
+        )
+        badge = Badge.objects.get(natural_key="REGION:CH-VS:VISITED:100")
+        self.assertEqual(
+            (badge.name, badge.description), ("Valais: every area", "You visited every ski area of Valais!")
+        )
+
+    def test_a_country_counts_the_areas_of_all_its_regions(self):
+        valais, grisons = self.places(3), self.places(3, "CH-GR")
+        days = [self.go(area, number) for number, area in enumerate([*valais, *grisons], 1)]
+        self.judge(*valais, *grisons)
+        self.assertEqual(self.place_held("CH"), {50: days[2].pk, 100: days[5].pk})
+        self.assertEqual(self.place_held("CH-VS"), {50: days[1].pk, 100: days[2].pk})
+        self.assertEqual(self.place_held("CH-GR"), {50: days[4].pk, 100: days[5].pk})
+
+    def test_only_areas_that_count_are_needed_and_a_gone_one_completes_it(self):
+        areas = self.places(4)
+        days = [self.go(area, number) for number, area in enumerate(areas[:3], 1)]
+        self.judge(*areas[:3])
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+        SkiArea.objects.filter(pk=areas[3].pk).update(counted_since=None)
+        self.judge(areas[0])
+        self.assertEqual(self.place_held(), {50: days[1].pk, 100: days[2].pk})
+
+    def test_lifts_only_on_a_day_of_a_collection_visit_the_area_inside(self):
+        areas = self.places(3)
+        collection = make_covered_area("All of them")
+        days = [self.day(at(2026, 1, number), self.of[area.pk], collection) for number, area in enumerate(areas, 1)]
+        self.judge(*areas)
+        self.assertEqual(self.place_held(), {50: days[1].pk, 100: days[2].pk})
+
+    def test_a_piste_met_from_next_door_and_a_day_without_rides_are_visits(self):
+        areas = self.places(3)
+        piste = make_piste(areas[0])
+        next_door = make_covered_area("Next")
+        first = self.day(at(2026, 1, 1), [piste], next_door)
+        second = self.day(at(2026, 1, 2), [], areas[1])
+        self.judge(*areas)
+        self.assertEqual(self.place_held(), {50: second.pk})
+        self.assertLess(first.start_time, second.start_time)
+
+    def test_another_users_days_count_for_nothing(self):
+        areas = self.places(3)
+        other = User.objects.create_user("o")
+        for number, area in enumerate(areas, 1):
+            ride(other, area, self.of[area.pk], at(2025, 1, number))
+        self.go(areas[0], 1)
+        self.judge(*areas)
+        self.assertEqual(self.place_held(), {})
+
+    def test_an_older_day_imported_later_takes_the_award_with_its_age(self):
+        areas, days = self.three_visited()
+        made = ActivityBadge.objects.get(badge__natural_key="REGION:CH-VS:VISITED:100").created_on
+        older = self.day(at(2025, 1, 1), self.of[areas[2].pk], areas[2])
+        self.judge(areas[2])
+        self.assertEqual(self.place_held(), {50: days[0].pk, 100: days[1].pk})
+        self.assertLess(older.start_time, days[0].start_time)
+        self.assertEqual(ActivityBadge.objects.get(badge__natural_key="REGION:CH-VS:VISITED:100").created_on, made)
+
+    def test_run_twice_and_on_a_reassignment_nothing_changes(self):
+        areas, _ = self.three_visited()
+        reassign_all_badges(self.user)  # adds the first visits
+
+        def rows():
+            return list(ActivityBadge.objects.order_by("pk").values())
+
+        before = rows()
+        self.judge(*areas)
+        self.judge(*areas, removing=True)
+        with CaptureQueriesContext(connection) as context:
+            area_badges.refresh(self.user, {areas[0].pk: True})
+        self.assertEqual([q for q in context if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))], [])
+        reassign_all_badges(self.user)
+        self.assertEqual(rows(), before)
+
+    def test_a_day_adds_at_most_two_queries_and_none_searches_nodes_by_area(self):
+        areas, days = self.three_visited()
+        change = [days[0].start_time.isoformat(), "UTC", [-2 * areas[0].pk]]
+
+        def queries():
+            refresh_badges(self.user.pk, [change])
+            with CaptureQueriesContext(connection) as context:
+                refresh_badges(self.user.pk, [change])
+            return [query["sql"] for query in context.captured_queries]
+
+        with_places = queries()
+        with patch.object(area_badges, "_places", return_value={}):
+            without = queries()
+        self.assertEqual(len(with_places) - len(without), 2)
+        # From cold, lines and all: whatever reads nodes for a place reads those of ridden lifts, by key
+        cache.clear()
+        with patch.object(area_badges, "_areas", return_value={}), CaptureQueriesContext(connection) as context:
+            area_badges.refresh(self.user, {areas[0].pk: True})
+            area_badges.progress(self.user, {"REGION:CH-VS:VISITED:100": timezone.now()}, set())
+        reading = [query["sql"] for query in context.captured_queries if "osm_node" in query["sql"]]
+        self.assertTrue(reading)
+        for sql in reading:
+            self.assertNotRegex(sql, r"(?i)join osm_node \w+ on st_")
+            self.assertIn("JOIN osm_node node ON node.id = station.node_id", sql)
+
+
+class PlacesKept(PlaceTestCase):
+    """An earned badge stays unless a day was corrected or deleted."""
+
+    def assert_kept(self, areas, *other):
+        """After a new day, a correction of a day somewhere else, and a reassignment."""
+        before = self.place_held(), self.place_held("CH")
+        self.assertEqual(before[0].keys(), {50, 100})
+        self.judge(*areas, *other)
+        # As after a correction of an older day somewhere in these areas
+        area_badges.refresh(self.user, {area.pk: True for area in [areas[0], *other]}, since=at(2000, 1, 1))
+        reassign_all_badges(self.user)
+        self.assertEqual((self.place_held(), self.place_held("CH")), before)
+
+    def elsewhere(self):
+        """A fourth area of the Valais that is counted and never visited, with a day before all others next to it."""
+        area = self.places(1)[0]
+        day = self.day(at(2025, 1, 1), [], make_covered_area("Next"))
+        return area, day
+
+    def test_a_new_area(self):
+        areas, _ = self.three_visited()
+        new, day = self.elsewhere()
+        place(new, since=timezone.now().date() + timedelta(days=1))
+        self.assert_kept(areas, new)
+        self.correct(new, day)
+        self.assertEqual(self.place_held().keys(), {50, 100})
+
+    def test_an_outline_moved_off_the_rides(self):
+        areas, _ = self.three_visited()
+        day = self.day(at(2025, 1, 1), [], make_covered_area("Next"))
+        # The area's days were linked elsewhere all along: its rides are what made it visited
+        Activity.objects.filter(ski_area=areas[0]).update(ski_area=None)
+        moved = make_covered_area("Elsewhere").geom
+        SkiArea.objects.filter(pk=areas[0].pk).update(geom=moved)
+        self.assert_kept(areas[1:])
+        other = self.places(1, "CH-GR")[0]
+        self.correct(other, day)
+        self.correct(areas[1], day)
+        self.assertEqual(self.place_held().keys(), {50, 100})
+
+    def test_an_area_that_stops_counting_or_returns(self):
+        areas, days = self.three_visited()
+        SkiArea.objects.filter(pk=areas[0].pk).update(counted_since=None)
+        self.assert_kept(areas)
+        place(areas[0], since=timezone.now().date() + timedelta(days=1))  # counts again, as new
+        self.assert_kept(areas)
+        self.correct(areas[1], days[0])
+        self.assertEqual(self.place_held().keys(), {50, 100})
+
+    def test_a_country_or_region_corrected_by_staff(self):
+        areas, days = self.three_visited()
+        place(areas[0], "FR-73", since=timezone.now().date())
+        self.assert_kept(areas)
+        SkiArea.objects.filter(pk=areas[1].pk).update(country="FR")
+        self.assert_kept(areas)
+
+    def test_a_shrunk_region_and_a_correction_of_a_later_day(self):
+        areas = self.places(4)
+        days = [self.go(area, number + 1) for number, area in enumerate(areas[:2])]
+        self.judge(*areas)
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+        moved = make_covered_area("Elsewhere").geom
+        SkiArea.objects.filter(pk=areas[0].pk).update(geom=moved)
+        Activity.objects.filter(pk=days[0].pk).update(ski_area=None)
+        later = self.day(at(2026, 6, 1), [], make_covered_area("Next"))
+        self.correct(areas[2], later)
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+
+    def test_changed_lift_types_and_edited_periods(self):
+        areas, _ = self.three_visited()
+        network = SkiAreaNetwork.objects.create(name="Pass")
+        for area in areas:
+            join(network, area, valid_to=date(2020, 1, 1))
+        self.user.userprofile.excluded_lift_types = ["chair_lift"]
+        self.user.userprofile.save()
+        self.assert_kept(areas)
+
+    def test_correcting_away_the_only_day_in_an_area_removes_it(self):
+        areas, days = self.three_visited()
+        self.unride(days[2])
+        self.judge(areas[2])  # a new day takes nothing away
+        self.assertEqual(self.place_held(), {50: days[1].pk, 100: days[2].pk})
+        self.correct(areas[2], days[2])
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+        self.assertEqual(self.place_held("CH"), {50: days[1].pk})
+
+    def test_a_visit_of_an_area_that_no_longer_counts_still_keeps_it(self):
+        areas = self.places(4)
+        days = [self.go(area, number + 1) for number, area in enumerate(areas[:2])]
+        self.judge(*areas)
+        SkiArea.objects.filter(pk=areas[0].pk).update(counted_since=None)
+        self.correct(areas[2], days[0])
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+
+    def test_an_area_that_never_counted_does_not_keep_it(self):
+        areas = self.places(3)
+        small = self.places(1)[0]
+        SkiArea.objects.filter(pk=small.pk).update(counted_since=None, lift_count=2)
+        days = [self.go(area, number + 1) for number, area in enumerate([*areas[:2], small])]
+        self.judge(*areas, small)
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+        self.unride(days[1])
+        self.correct(areas[1], days[1])
+        self.assertEqual((self.place_held(), self.place_held("CH")), ({}, {}))
+
+    def test_a_later_day_takes_over_when_the_holder_lost_its_rides(self):
+        areas, days = self.three_visited()
+        again = self.go(areas[2], 1, month=2)
+        self.judge(areas[2])
+        self.assertEqual(self.place_held()[100], days[2].pk)
+        self.unride(days[2])
+        self.correct(areas[2], days[2])
+        self.assertEqual(self.place_held()[100], again.pk)
+
+    def test_a_correction_that_makes_it_later_moves_it_and_then_that_day_can_take_it(self):
+        areas = self.places(4)
+        days = [self.go(area, number + 1) for number, area in enumerate(areas[:3])]
+        self.judge(*areas)
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+        self.unride(days[0])
+        self.correct(areas[0], days[0])
+        self.assertEqual(self.place_held(), {50: days[2].pk})
+        self.unride(days[2])
+        self.correct(areas[2], days[2])
+        self.assertEqual(self.place_held(), {})
+
+    def test_a_correction_that_alone_would_not_have_cost_it_takes_nothing(self):
+        areas = self.places(4)
+        days = [self.go(area, number + 1) for number, area in enumerate(areas[:2])]
+        self.judge(*areas)
+        SkiArea.objects.filter(pk=areas[0].pk).update(geom=make_covered_area("Elsewhere").geom)
+        Activity.objects.filter(pk=days[0].pk).update(ski_area=None)  # the map leaves it unvisited
+        self.unride(days[1])
+        self.correct(areas[1], days[1])
+        self.assertEqual(self.place_held(), {50: days[1].pk})
+
+    def test_deleting_the_only_day_takes_the_badges_with_it(self):
+        areas = self.places(3)
+        days = [self.go(area, number + 1) for number, area in enumerate(areas)]
+        self.judge(*areas)
+        for day in days:
+            with self.captureOnCommitCallbacks() as callbacks:
+                day.delete()
+            del callbacks
+        self.judge(*areas, removing=True)
+        self.assertEqual((self.place_held(), self.place_held("CH")), ({}, {}))
+
+
+class PlaceBackfill(PlaceTestCase):
+    def setUp(self):
+        super().setUp()
+        self.now = timezone.now() + timedelta(days=1)
+        patch.object(timezone, "now", side_effect=lambda: self.now).start()
+        patch.object(reprocess_campaign, "running", return_value=False).start()
+        self.queued = patch.object(tasks.place_backfill_step_task, "apply_async").start()
+        self.addCleanup(patch.stopall)
+
+    def test_it_waits_for_the_first_places_and_runs_although_the_area_backfill_is_done(self):
+        cache.set(area_backfill.DONE, True, None)
+        areas = self.places(3)
+        days = [self.go(area, number + 1) for number, area in enumerate(areas)]
+        SkiArea.objects.update(counted_since=None)
+        area_backfill.kick(area_backfill.PLACES)
+        self.queued.assert_not_called()
+        for area in areas:
+            place(area)
+
+        area_backfill.kick(area_backfill.PLACES)
+        self.assertEqual(self.queued.call_count, 1)
+        for _ in range(2):
+            area_backfill.step(area_backfill.PLACES)
+
+        self.assertEqual(self.place_held(), {50: days[1].pk, 100: days[2].pk})
+        self.assertEqual(self.held(areas[0]), {}, "the round of the countries and regions only")
+        self.assertTrue(cache.get(area_backfill.PLACES.done))
+        calls = self.queued.call_count
+        area_backfill.kick(area_backfill.PLACES)
+        self.assertEqual(self.queued.call_count, calls)
+
+    def test_the_tick_kicks_both_rounds(self):
+        with patch.object(area_backfill, "kick") as kick, patch.object(tasks, "run_scheduled_strava_sync"):
+            tasks.scheduled_strava_sync()
+        self.assertEqual([call.args for call in kick.call_args_list], [(), (area_backfill.PLACES,)])
+
+
 class TwoUsersAtOnce(TransactionTestCase):
     """Two users whose days reach the same new badges in the opposite order."""
 
@@ -1167,6 +1543,44 @@ class AtOnce(TransactionTestCase):
 
         self.assertEqual(errors, [])
         self.assertEqual(ActivityBadge.objects.count(), 1)
+
+
+class PlaceBackfillAtOnce(TransactionTestCase):
+    def test_two_runs_make_one_award(self):
+        cache.clear()
+        user = User.objects.create_user("u")
+        UserProfile.objects.create(user=user)
+        for number in range(3):
+            area = make_covered_area(f"Area {number}")
+            place(area)
+            ride(user, area, [make_lift(area)], at(2026, 1, 1 + number))
+        errors = []
+        real = area_badges._held
+
+        def slow(*args):
+            found = real(*args)
+            time.sleep(0.5)  # the other run has time to find no award
+            return found
+
+        def task():
+            try:
+                area_badges.backfill_places(User.objects.select_related("userprofile").get(pk=user.pk))
+            except Exception as error:
+                errors.append(error)
+            finally:
+                connection.close()
+
+        with patch.object(area_badges, "_held", slow):
+            threads = [threading.Thread(target=task) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+
+        self.assertEqual(errors, [])
+        keys = list(ActivityBadge.objects.values_list("badge__natural_key", flat=True))
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(len(keys), 4)  # half and all, of the region and the country
 
 
 class NetworkAtOnce(TransactionTestCase):

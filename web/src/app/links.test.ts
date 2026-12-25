@@ -35,6 +35,7 @@ test("leads only to pages that stay", () => {
     "/accounts/password/set/",
     "/accounts/strava/login/",
     "/activities/${id}/share-image/", // a download
+    "/activities/insights/${label}/share-image/", // the picture of a season
     "/api/profile-timezone/", // not a page: the time zone is sent there
     "/coverage/",
     "/home/", // for a user without the client, who stays there

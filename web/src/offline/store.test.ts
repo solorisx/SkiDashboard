@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, type ApiError, live, session } from "../api/client";
 import { signedInAs } from "../api/imports";
 import { offline } from "./state";
-import { ASK_MS, keep, LIMIT, MAX_AGE_MS, MOST_OF_SEASONS, sweep, WAIT_MS } from "./store";
+import { ASK_MS, dropOlder, keep, LIMIT, MAX_AGE_MS, MOST_OF_SEASONS, SHAPE, stored as lookUp, sweep, WAIT_MS } from "./store";
 import { cacheOf, claim, MARK, wipe } from "./wipe";
 
 /** The browser's caches, in memory. `onPut` runs in the middle of a write. */
@@ -27,6 +27,8 @@ class FakeCache {
   }
 }
 let all: Map<string, FakeCache>;
+/** The entry files that a worker has stored. */
+let programs: Set<string>;
 let onPut: () => void | Promise<void>;
 let server: (request: Request) => Promise<Response>;
 const asked: string[] = [];
@@ -55,11 +57,13 @@ beforeEach(async () => {
   document.cookie = "csrftoken=one";
   window.history.replaceState(null, "", "/app/");
   all = new Map();
+  programs = new Set();
   onPut = () => {};
   asked.length = 0;
   vi.stubGlobal("caches", {
     open: async (name: string) => all.get(name) ?? all.set(name, new FakeCache()).get(name)!,
-    match: async (url: string, { cacheName }: { cacheName: string }) => all.get(cacheName)?.match(url),
+    match: async (url: string, { cacheName }: { cacheName?: string }) =>
+      cacheName ? all.get(cacheName)?.match(url) : programs.has(new URL(url).pathname.split("/").at(-1)!) || undefined,
     keys: async () => [...all.keys()],
     delete: async (name: string) => all.delete(name),
   });
@@ -611,4 +615,161 @@ test("signing out takes the answers of every season along", async () => {
   expect(storedPaths()).toHaveLength(3);
   await wipe();
   expect([...all.keys()]).toEqual([]);
+});
+
+/** Stored by another build of user `id`, `age` ago. */
+function stored(build: string, paths: string[], id = 1, age = 0) {
+  const cache = new FakeCache();
+  for (const path of paths) {
+    const headers = { "X-Stored-At": String(Date.now() - age), "X-Stored-Size": "2", "X-Stored-Url": at(path) };
+    cache.entries.set(at(path), new Response("[]", { headers }));
+  }
+  all.set(`slopelog-data-${id}-${build}`, cache);
+}
+const pathsOf = (build: string) => [...all.get(`slopelog-data-1-${build}`)!.entries.keys()].map((url) => url.slice(window.location.origin.length));
+
+test("while an update isn't complete, the answers of the build that can still start stay, at every start", async () => {
+  stored("index-old.js", [DAYS, "/api/v1/days/7"]);
+  programs.add("index-old.js");
+  await read();
+  await settle();
+  await sweep();
+  await sweep();
+  expect(pathsOf("index-old.js")).toEqual([DAYS, "/api/v1/days/7"]);
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-old.js"].toSorted());
+  // The new worker has taken over and deleted the old program
+  programs.clear();
+  await sweep();
+  expect([...all.keys()]).toEqual([cacheOf("1")]);
+});
+
+test("over several updates that don't complete, only what can start stays", async () => {
+  for (const build of ["index-a.js", "index-b.js", "index-c.js"]) stored(build, [DAYS]);
+  stored("index-a.js", [DAYS], 2);
+  programs.add("index-a.js");
+  await sweep();
+  expect([...all.keys()].toSorted()).toEqual([cacheOf("1"), "slopelog-data-1-index-a.js"].toSorted());
+});
+
+test("what is too old goes from the other builds too", async () => {
+  stored("index-old.js", [DAYS], 1, MAX_AGE_MS + 1);
+  programs.add("index-old.js");
+  await sweep();
+  expect(pathsOf("index-old.js")).toEqual([]);
+});
+
+test.each([
+  ["signed out", () => wipe()],
+  ["signed out without a signal", async () => localStorage.setItem(MARK, "one")],
+])("%s: nothing of a build that can start stays either", async (_, leave) => {
+  stored("index-old.js", [DAYS]);
+  programs.add("index-old.js");
+  await leave();
+  await sweep();
+  expect([...all.keys()]).toEqual([]);
+});
+
+test("another user takes over the device: nothing of the one before stays, in any build", async () => {
+  stored("index-old.js", [DAYS]);
+  programs.add("index-old.js");
+  await read();
+  await settle();
+  await claim(2, false);
+  expect([...all.keys()]).toEqual([]);
+});
+
+const CHANGES = ["days", "days/7", "days/7/map", "days/8", "trips", "trips/5", "areas/3/map"];
+test.each([
+  [
+    "a day deleted",
+    204,
+    () => api.DELETE("/api/v1/days/{day_id}", { params: { path: { day_id: 7 } } }),
+    ["days/8", "areas/3/map"],
+  ],
+  [
+    "a day found to be gone",
+    404,
+    () => api.GET("/api/v1/days/{day_id}", { params: { path: { day_id: 7 } } }),
+    ["days", "days/8", "trips", "trips/5", "areas/3/map"],
+  ],
+  [
+    "a trip renamed",
+    200,
+    () => api.PATCH("/api/v1/trips/{trip_id}", { params: { path: { trip_id: 5 } }, body: { name: "x" } }),
+    ["days", "days/7/map", "days/8", "areas/3/map"],
+  ],
+])("%s: no build goes on showing it", async (_, status, change, left) => {
+  stored("index-old.js", CHANGES.map((path) => `/api/v1/${path}`));
+  server = async () =>
+    status === 204 ? new Response(null, { status, headers: { "X-Slopelog-User": "1" } }) : answerOf(1, { rides: [{ id: 7 }] }, status);
+  await change().catch(() => {});
+  await settle();
+  expect(pathsOf("index-old.js")).toEqual(left.map((path) => `/api/v1/${path}`));
+});
+
+test("signed out while what is gone is taken from the other builds: no cache comes back", async () => {
+  stored("index-old.js", [DAYS, "/api/v1/days/7"]);
+  const { open } = caches;
+  vi.spyOn(caches, "open").mockImplementation((name) => {
+    localStorage.removeItem("slopelog-owner");
+    all.clear();
+    return open(name);
+  });
+  await keep(at("/api/v1/days/7"), answerOf(1, {}, 404));
+  expect([...all.keys()]).toEqual([]);
+});
+
+/** As `stored`, but in the shape that this build reads. */
+function readable(build: string, paths: string[], age = 0, body = build) {
+  stored(build, paths, 1, age);
+  const cache = all.get(`slopelog-data-1-${build}`)!;
+  for (const [url, entry] of cache.entries) {
+    cache.entries.set(url, new Response(JSON.stringify([body]), { headers: { ...Object.fromEntries(entry.headers), "X-Stored-Shape": SHAPE } }));
+  }
+}
+
+test("a new build whose worker took over while the app was closed shows what the one before stored", async () => {
+  readable("index-old.js", [DAYS, "/api/v1/days/7"]);
+  // No worker has the old files any more, and there is no signal
+  await sweep();
+  server = noNetwork;
+  expect(await read()).toEqual(["index-old.js"]);
+  expect(pathsOf("index-old.js")).toEqual([DAYS, "/api/v1/days/7"]);
+});
+
+test("borrowed: the newest, never of another shape or too old, and its own answer before any", async () => {
+  readable("index-a.js", [DAYS], 2000);
+  readable("index-b.js", [DAYS], 1000);
+  stored("index-c.js", [DAYS]);
+  const url = at(DAYS);
+  expect(await (await lookUp(url))!.json()).toEqual(["index-b.js"]);
+  expect(await lookUp(url, true)).toBeUndefined();
+  await keep(url, answerOf(1, ["own"]));
+  expect(await (await lookUp(url))!.json()).toEqual(["own"]);
+  vi.advanceTimersByTime(MAX_AGE_MS + 1);
+  expect(await lookUp(url)).toBeUndefined();
+});
+
+test("of another shape, or too old, and no build's files: it goes at the start", async () => {
+  stored("index-c.js", [DAYS]);
+  readable("index-d.js", [DAYS], MAX_AGE_MS + 1);
+  await sweep();
+  expect([...all.keys()]).toEqual([cacheOf("1")]);
+});
+
+test("once this build has its list and days, the others go, but for one that can still start", async () => {
+  readable("index-old.js", [DAYS]);
+  readable("index-on.js", [DAYS]);
+  programs.add("index-on.js");
+  await dropOlder();
+  expect([...all.keys()].filter((name) => name !== cacheOf("1"))).toEqual(["slopelog-data-1-index-on.js"]);
+});
+
+test("a change that fails in one build still reaches the others, and that build's answers go", async () => {
+  readable("index-old.js", [DAYS, "/api/v1/days/7"]);
+  await keep(at("/api/v1/days/7"), answerOf(1, {}));
+  all.get("slopelog-data-1-index-old.js")!.delete = () => Promise.reject(new DOMException("refused", "UnknownError"));
+  await keep(at("/api/v1/days/7"), answerOf(1, {}, 404));
+  expect([...all.keys()]).toEqual([cacheOf("1")]);
+  expect(storedPaths()).toEqual([]);
 });
