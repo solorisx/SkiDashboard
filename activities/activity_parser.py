@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import timedelta, datetime
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Set, Tuple, Any
+from typing import Dict, FrozenSet, List, Optional, Set, Tuple, Any
 import polyline
 from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
@@ -124,6 +124,10 @@ STALE_STEP_METERS = 200
 GAP_END_METERS = 500
 # No lift is guessed where a funicular ends this near the first run: it is no lift for us, and may well have been taken
 FUNICULAR_END_METERS = 200
+# Lifts this near the track, in every recorded part, are taken as they are found. Else up to this many other ways
+# between the same ends are searched, and one that is BETTER_FIT_METERS nearer replaces them
+TRACK_FIT_METERS = 40
+OTHER_WAYS = 3
 FIT_END_METERS = 250
 FIT_MIN_SAMPLES = 5
 # Over this the climb as a whole is doubtful, and its parts and gaps are matched one by one
@@ -866,12 +870,17 @@ class ActivityParser:
         return closest_aerialways[0] if closest_aerialways else None
 
     def find_direct_lift(
-        self, start: Point, end: Point, ride: Optional[List[Tuple[float, float]]] = None
+        self,
+        start: Point,
+        end: Point,
+        ride: Optional[List[Tuple[float, float]]] = None,
+        without: FrozenSet[int] = frozenset(),
     ) -> Tuple[Optional[Aerialway], bool]:
         """
         Finds a direct lift (Aerialway) connecting two points, and whether it was ridden uphill.
 
         If several lifts do, ``ride``, (lon, lat) samples between the points, decides; see ``_pick_lift``.
+        ``without`` are ids of lifts to leave out.
         """
         logger.debug(f"Finding direct lift between {start} and {end}")
         logger.debug(f"Start OSM URL Lift: {self.get_osm_url(start)}")
@@ -900,6 +909,8 @@ class ActivityParser:
 
         candidates = []
         for lift in direct_lifts:
+            if lift.id in without:
+                continue
             # The lift's own station nearest to each end: the lists are sorted by distance
             own_stations = {station.id: station for station in lift.station_nodes.all()}
             start_station, end_station = (
@@ -1139,8 +1150,9 @@ class ActivityParser:
         start_nodes: List[Station],
         end_nodes: List[Station],
         graph: Dict[Station, List[Tuple[float, Station, Optional[Aerialway]]]],
+        without: FrozenSet[int] = frozenset(),
     ) -> List[Station]:
-        """Finds the shortest path between any start node and any end node."""
+        """Finds the shortest path between any start node and any end node, not over the lifts ``without``."""
         logger.info("Running Dijkstra's algorithm")
         self.profiler.start_operation("dijkstra")
 
@@ -1163,7 +1175,7 @@ class ActivityParser:
                 return path  # Return path if any destination is reached
 
             for weight, neighbor, aerialway in graph.get(current, []):
-                if neighbor not in visited:
+                if neighbor not in visited and not (aerialway and aerialway.id in without):
                     heapq.heappush(queue, (dist + weight, next(pushed), neighbor, path))
 
         duration = self.profiler.end_operation("dijkstra")
@@ -1176,11 +1188,13 @@ class ActivityParser:
         end: Optional[Point] = None,
         start_activity: Optional[Point] = None,
         ride: Optional[List[Tuple[float, float]]] = None,
+        without: FrozenSet[int] = frozenset(),
     ) -> List[Tuple[Aerialway, bool]]:
         """
         Find aerialways connecting two points or the closest aerialway to a single point.
 
-        ``ride``, (lon, lat) samples between the points, decides between parallel lifts.
+        ``ride``, (lon, lat) samples between the points, decides between parallel lifts. ``without`` are ids of lifts to
+        leave out of the way between two points; such a search does without the fallback for missing stations.
         """
 
         self.profiler.start_operation("get_aerialways")
@@ -1200,7 +1214,7 @@ class ActivityParser:
             else:
                 return []
 
-        direct_lift, uphill = self.find_direct_lift(start, end, ride=ride)
+        direct_lift, uphill = self.find_direct_lift(start, end, ride=ride, without=without)
         if direct_lift:
             self.profiler.end_operation("get_aerialways")
             return [(direct_lift, uphill)]
@@ -1210,7 +1224,7 @@ class ActivityParser:
         start_stations = self.get_closest_stations(start, max_distance=max_distance)
         end_stations = self.get_closest_stations(end, max_distance=max_distance)
 
-        if not start_stations or not end_stations:
+        if (not start_stations or not end_stations) and not without:
             logger.debug("No valid stations found, trying to find aerialway without stations")
             lift = self._find_aerialway_fallback(start, end, start_stations, end_stations)
             if lift:
@@ -1224,23 +1238,28 @@ class ActivityParser:
             graph = self.build_lift_graph(start)
             logger.debug("graph built from start point")
 
-        # The far ends of one-station lifts count as stations too, after the stored ones
-        start_ends = start_stations + self._far_ends_near(graph, start)
-        end_ends = end_stations + self._far_ends_near(graph, end)
+        def path_in(graph: Dict[Station, List]) -> List[Station]:
+            # The far ends of one-station lifts count as stations too, after the stored ones
+            start_ends, end_ends = (
+                stations + [s for s in self._far_ends_near(graph, point) if -s.pk not in without]
+                for stations, point in ((start_stations, start), (end_stations, end))
+            )
+            return self.dijkstra(start_ends, end_ends, graph, without) if start_ends and end_ends else []
+
         # Get the shortest station path from multiple start and end stations
-        station_path = self.dijkstra(start_ends, end_ends, graph) if start_ends and end_ends else []
+        station_path = path_in(graph)
         if not station_path and start_activity:
             # try again with start point if path not found on graph centered on activity start
             logger.debug("No path found, trying again with graph centered on start point")
             graph = self.build_lift_graph(start)
-            start_ends = start_stations + self._far_ends_near(graph, start)
-            end_ends = end_stations + self._far_ends_near(graph, end)
-            station_path = self.dijkstra(start_ends, end_ends, graph) if start_ends and end_ends else []
+            station_path = path_in(graph)
 
         # The shortest path takes no account of how near it starts and ends
         made_up = {station for station in graph if station.pk < 0}
         if station_path and start_stations and end_stations and made_up & set(station_path):
-            station_path = self._prefer_stored_stations(graph, station_path, start, end, start_stations, end_stations)
+            station_path = self._prefer_stored_stations(
+                graph, station_path, start, end, start_stations, end_stations, without
+            )
 
         logger.debug(f"Station path: {station_path}")
 
@@ -1262,7 +1281,11 @@ class ActivityParser:
             logger.debug(f"Connection: {station_a} -> {station_b}")
             logger.debug(graph[station_a])
 
-            lifts = {lift.id: lift for _, neighbor, lift in graph[station_a] if neighbor == station_b and lift}
+            lifts = {
+                lift.id: lift
+                for _, neighbor, lift in graph[station_a]
+                if neighbor == station_b and lift and lift.id not in without
+            }
             candidates = [(lift, station_a, station_b) for lift in lifts.values()]
             connection = None
             if candidates:
@@ -1280,7 +1303,7 @@ class ActivityParser:
 
         aerialway_path = [(lift, _leg_uphill(first, last)) for lift, first, last in stretches]
         # Not for a path without a lift: its ends are beside one station, or it is a walk
-        if not station_path and start_stations and end_stations:
+        if not station_path and start_stations and end_stations and not without:
             lift = self._find_aerialway_fallback(start, end, start_stations, end_stations)
             if lift:
                 aerialway_path = [(lift, True)]
@@ -1296,6 +1319,7 @@ class ActivityParser:
         end: Point,
         start_stations: List[Station],
         end_stations: List[Station],
+        without: FrozenSet[int],
     ) -> List[Station]:
         """
         Instead of a ``path`` over a made-up far end, the path over stored stations only.
@@ -1306,12 +1330,16 @@ class ActivityParser:
         stored = {
             station: [edge for edge in edges if edge[1].pk > 0] for station, edges in graph.items() if station.pk > 0
         }
-        other = self.dijkstra(start_stations, end_stations, stored)
+        other = self.dijkstra(start_stations, end_stations, stored, without)
 
         def lifts_and_metres(stations):
             lifts, metres = set(), 0.0
             for a, b in zip(stations, stations[1:]):
-                edges = [(distance, lift) for distance, neighbor, lift in graph[a] if neighbor == b]
+                edges = [
+                    (distance, lift)
+                    for distance, neighbor, lift in graph[a]
+                    if neighbor == b and not (lift and lift.id in without)
+                ]
                 lifts.update(lift.id for _, lift in edges if lift)
                 metres += min(distance for distance, _ in edges)
             return len(lifts), metres
@@ -2096,8 +2124,14 @@ class ActivityParser:
             ride = _ride_samples(activity_streams, prev_lap, lap)
 
             # Find aerialways connecting the positions
-            lift_rides = self.get_aerialways(
-                lift_start_pos, lift_end_pos, start_activity=activity_instance.start_position, ride=ride
+            lift_rides = self._aerialways_by_track(
+                activity_streams,
+                prev_lap.end_index_stream if prev_lap else 0,
+                lap.start_index_stream,
+                lift_start_pos,
+                lift_end_pos,
+                start_activity=activity_instance.start_position,
+                ride=ride,
             )
             if not lift_rides and not prev_lap and len(parts) == 1:
                 lift_rides = self._lift_before_first_run(activity_instance, activity_streams, lap)
@@ -2788,6 +2822,72 @@ class ActivityParser:
             self._cached_lines[lift.pk] = points
         return self._cached_lines[lift.pk]
 
+    def _aerialways_by_track(
+        self,
+        activity_streams: Dict[str, Any],
+        first: int,
+        last: int,
+        start: Point,
+        end: Point,
+        **kwargs,
+    ) -> List[Tuple[Aerialway, bool]]:
+        """
+        ``get_aerialways`` for the samples ``first`` to ``last``, where the track may tell another way between the ends.
+
+        If the lifts found are far from a recorded part, the one farthest from the track is left out and the search
+        repeated. The way that fits best wins, if it is much better, rides no lift down that the first one doesn't, and
+        could be ridden in the time.
+        """
+        found = self.get_aerialways(start, end, **kwargs)
+        parts = [
+            samples
+            for a, b in _recorded_parts(activity_streams, first, last, self.config.RECORDING_GAP_SECONDS)
+            if (samples := self._part_samples(activity_streams, first, last, a, b))
+            # A stop says nothing about the way taken: a part counts if it climbs or gets somewhere
+            and (
+                self._climbing(activity_streams["altitude"].data, a, b)
+                or any(_metres_between(samples[0], sample) > TRACK_FIT_METERS for sample in samples)
+            )
+        ]
+        if not found or sum(map(len, parts)) < FIT_MIN_SAMPLES:
+            return found
+
+        def fit(rides: List[Tuple[Aerialway, bool]]) -> float:
+            return max(self._mean_distance(samples, rides) for samples in parts)
+
+        first_fit = fit(found)
+        if first_fit <= TRACK_FIT_METERS:
+            return found
+        ridden_down = not all(uphill for _, uphill in found)
+        best, best_fit = found, None
+        left_out, current = set(), found
+        for _ in range(OTHER_WAYS):
+            left_out.add(self._farthest_lift(parts, current).id)
+            current = self.get_aerialways(start, end, without=frozenset(left_out), **kwargs)
+            if not current:
+                break
+            current_fit = fit(current)
+            if (
+                current_fit <= first_fit - BETTER_FIT_METERS
+                and (best_fit is None or current_fit < best_fit)
+                and (ridden_down or all(uphill for _, uphill in current))
+                and self._had_time_for(activity_streams, first, last, current)
+            ):
+                best, best_fit = current, current_fit
+        return best
+
+    def _farthest_lift(self, parts: List[List[Point]], rides: List[Tuple[Aerialway, bool]]) -> Aerialway:
+        """The one of these lifts whose line, at five places along it, is farthest from the recorded parts."""
+        srid = utm_srid(parts[0][0])
+        tracks = [_project(LineString(samples) if len(samples) > 1 else MultiPoint(samples), srid) for samples in parts]
+
+        def away(lift: Aerialway) -> float:
+            line = _project(LineString([point.coords for point in self._line_of(lift)]), srid)
+            places = [line.interpolate(line.length * share) for share in (0.2, 0.35, 0.5, 0.65, 0.8)]
+            return sum(min(track.distance(place) for track in tracks) for place in places) / len(places)
+
+        return max((lift for lift, _ in rides), key=away)
+
     def _match_ride_part(
         self, activity_instance: Activity, activity_streams: Dict[str, Any], first: int, last: int
     ) -> Optional[List[Tuple[Aerialway, bool]]]:
@@ -2802,7 +2902,10 @@ class ActivityParser:
         )
         if start.distance(end) * self.config.DEGREE_TO_METERS_APPROX < self.config.MIN_LIFT_DISTANCE_METERS:
             return None
-        return self.get_aerialways(
+        return self._aerialways_by_track(
+            activity_streams,
+            first,
+            last,
             start,
             end,
             start_activity=activity_instance.start_position,

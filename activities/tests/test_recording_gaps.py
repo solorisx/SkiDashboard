@@ -873,3 +873,29 @@ class VerticalLapTests(SimpleTestCase):
         lap = Lap(start_index_stream=0, end_index_stream=1)
         ActivityParser().calc_vertical_lap(lap, None, update=False)
         self.assertEqual((lap.total_ascent, lap.total_descent), (None, None))
+
+
+class SameTopTests(ClimbTestCase):
+    """A lift and a chain of two lead to the same top: the parser asks the track."""
+
+    AROUND = ((0, 2000, 1800), (0, 0, 1000), (0, 0, 1000), (300, 1000, 1400), (0, 2000, 1800), (0, 0, 1000))
+
+    def setUp(self):
+        super().setUp()
+        self.lift("Direct", bottom=(0, 0), top=(0, 2000))
+        self.lift("Chair One", bottom=(0, 0), top=(300, 1000))
+        self.lift("Chair Two", bottom=(300, 1000), top=(0, 2000))
+
+    def rides(self, *parts):
+        # Time enough for two chairs
+        return [[ride[0] for ride in rides] for rides in self.lift_rides(interrupted(*parts, per_leg=150))]
+
+    def test_a_way_without_a_gap(self):
+        laps = self.rides(self.AROUND)
+
+        self.assertEqual(laps[1], ["Chair One", "Chair Two"])
+
+    def test_a_way_behind_a_gap(self):
+        laps = self.rides(self.AROUND[:3], self.AROUND[2:])
+
+        self.assertEqual(laps[1], ["Chair One", "Chair Two"])
