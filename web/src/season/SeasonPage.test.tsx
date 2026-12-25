@@ -5,23 +5,31 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/season";
-import { noRecap, type Recap, recap, recapArea } from "./fixtures";
+import { allSeasons, noRecap, type Recap, recap, recapArea } from "./fixtures";
 import { SeasonPage } from "./SeasonPage";
 
 const me = { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2026-2027", flags: {} };
 const SEASONS = ["2026-2027", "2025-2026", "2024-2025"];
 
+const completeness = (ridden: number, total: number) => ({ ridden, total });
+const totals = { lifts: completeness(136, 400), pistes: completeness(281, 900), passes: [] };
+const areaRows = [{ id: 1, name: "Fictive Peak", country: null, lifts: completeness(19, 22), pistes: completeness(48, 61), last_visit: null, on_pass: false }];
+
 type Answer = (season: string) => Response | Promise<Response>;
 let client = createQueryClient();
 
-function show(address = "/season", answer: Answer = (season) => Response.json({ ...recap, season })) {
+const either: Answer = (season) => Response.json(season ? { ...recap, season } : allSeasons);
+
+function show(address = "/season", answer: Answer = either, ridden: () => Response = () => Response.json(totals)) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", async (request: Request) => {
     const url = new URL(request.url);
     if (url.pathname === "/api/v1/me") return Response.json(me);
     if (url.pathname === "/api/v1/seasons") return Response.json({ seasons: SEASONS });
+    if (url.pathname === "/api/v1/areas/totals") return ridden();
+    if (url.pathname === "/api/v1/areas") return Response.json(areaRows);
     asked.push(url.pathname + url.search);
-    return answer(url.searchParams.get("season")!);
+    return answer(url.searchParams.get("season") ?? "");
   });
   client = createQueryClient();
   const router = createMemoryRouter([{ path: "/season", element: <SeasonPage /> }], { initialEntries: [address] });
@@ -37,7 +45,8 @@ const answering = (change: Partial<Recap>): Answer => () => Response.json({ ...r
 const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
 const select = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("season.period") });
 const main = () => screen.getByRole("main").textContent;
-const rows = () => [...document.querySelectorAll("section li")];
+const rows = () => [...document.querySelectorAll('section[aria-labelledby="recap-areas"] li')];
+const records = () => [...document.querySelectorAll('section[aria-labelledby="recap-best"] li')];
 
 afterEach(cleanup);
 
@@ -51,7 +60,7 @@ test("a past season: title, dates, what was new, days and areas, the figures las
   expect(screen.getByText("45 ski days in 6 areas, 2 of them for the first time")).toBeDefined();
   const figures = screen.getByRole("list", { name: "The season in figures" });
   expect([...figures.children].map((item) => item.textContent)).toEqual(["592 lift rides", "219\u202f060 m down", "1\u202f711 km skied"]);
-  expect(main()!.indexOf("lift rides")).toBeGreaterThan(main()!.indexOf("Probehorn"));
+  expect(main()!.lastIndexOf("lift rides")).toBeGreaterThan(main()!.indexOf("Probehorn"));
 });
 
 test("an area leads to its page in the season, one without a page leads nowhere", async () => {
@@ -77,7 +86,7 @@ test.each([
   [2, [recapArea(1, "A", 2, { first_time: true }), recapArea(2, "B", 1, { first_time: true })], "2 ski days in 2 areas, all of them for the first time"],
   [3, [], "3 ski days"],
 ])("%i days: %#", async (days, areas, sentence) => {
-  show("/season", answering({ days, areas }));
+  show("/season", answering({ days, areas, best: [] }));
   expect(await screen.findByText(sentence)).toBeDefined();
   // No area, no section for them
   expect(screen.queryByRole("heading", { level: 2 }) === null).toBe(!areas.length);
@@ -103,10 +112,10 @@ test.each(["/season", "/season?season=this", "/season?season=2026-2027", "/seaso
   },
 );
 
-test("the select has no all time, and keeps the choice in the address", async () => {
+test("the select keeps the choice in the address", async () => {
   const { router, asked } = show("/season", (season) => Response.json(season === "2024-2025" ? noRecap(season) : recap));
-  await vi.waitFor(() => expect(select().options).toHaveLength(3));
-  expect([...select().options].map((option) => option.textContent)).toEqual(["This season", "2025/26", "2024/25"]);
+  await vi.waitFor(() => expect(select().options).toHaveLength(4));
+  expect([...select().options].map((option) => option.textContent)).toEqual(["All time", "This season", "2025/26", "2024/25"]);
   fireEvent.change(select(), { target: { value: "2024-2025" } });
   expect(await screen.findByText("No ski day in this season.")).toBeDefined();
   expect(router.state.location.search).toBe("?season=2024-2025");
@@ -147,4 +156,107 @@ test("what reads the days again reads the season again", async () => {
   days = 46;
   await act(() => client.invalidateQueries({ queryKey: ["days"] }));
   expect(await screen.findByText(/^46 ski days/)).toBeDefined();
+});
+
+test("the best days of a season, each leading to its day", async () => {
+  show("/season?season=2025-2026");
+  expect(await screen.findByRole("heading", { name: "Best days" })).toBeDefined();
+  expect(records().map((item) => item.textContent)).toEqual([
+    "24Most lift rides14 Feb",
+    "19Most different pistes15 Feb",
+    "22Most new lifts and pistes14 Feb",
+    "8\u202f260 mMost metres down17 Feb",
+  ]);
+  expect(records().map((item) => item.querySelector("a")?.getAttribute("href"))).toEqual(["/days/41", "/days/42", "/days/41", "/days/43"]);
+  // Before the areas
+  expect(main()!.indexOf("Best days")).toBeLessThan(main()!.indexOf("Areas"));
+});
+
+test.each([[[]], [undefined]])("without records, also in an answer stored before, there is no section: %#", async (best) => {
+  show("/season", answering({ best } as Partial<Recap>));
+  await screen.findByText("Fictive Peak");
+  expect(screen.queryByRole("heading", { name: "Best days" })).toBeNull();
+});
+
+test("all time: the address asks for it and the select says it", async () => {
+  const { asked, router } = show("/season?season=2025-2026");
+  await screen.findByText("Fictive Peak");
+  fireEvent.change(select(), { target: { value: "" } });
+  expect(await screen.findByText("281 pistes and 136 lifts ridden")).toBeDefined();
+  expect(router.state.location.search).toBe("?season=all");
+  expect(asked.at(-1)).toBe("/api/v1/recap");
+  expect(select().value).toBe("");
+  expect(heading()).toBe("All seasons");
+});
+
+test("all time: ridden as Areas says it, days and seasons and areas, records with their year, the figures last", async () => {
+  show("/season?season=all");
+  expect((await screen.findByText("281 pistes and 136 lifts ridden")).tagName).toBe("MARK");
+  expect(main()).toContain("Since 2019/20");
+  expect(screen.getByText("187 ski days in 8 seasons and 6 areas")).toBeDefined();
+  expect(records()[0]!.textContent).toBe("27Most lift rides2 Mar 2024");
+  const figures = screen.getByRole("list", { name: "All seasons in figures" });
+  expect(figures.firstElementChild?.textContent).toBe("2\u202f431 lift rides");
+  expect(main()!.lastIndexOf("lift rides")).toBeGreaterThan(main()!.indexOf("Most ridden"));
+});
+
+test("all time: a row per season with the days of each month, leading to the season", async () => {
+  show("/season?season=all");
+  const table = await screen.findByRole("table");
+  const cells = [...table.querySelectorAll("tr")].map((line) => [...line.children].map((cell) => cell.textContent));
+  expect(cells[0]).toEqual(["Season", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "Days"]);
+  expect(cells[1]).toEqual(["Season26/273 days", "0", "3", "0", "0", "0", "0", "3"]);
+  expect(cells[2]).toEqual(["Season25/2645 days", "4", "9", "8", "11", "8", "5", "45"]);
+  expect(cells).toHaveLength(9);
+  expect(screen.getByRole("link", { name: /^Season\s*25\/26$/ }).getAttribute("href")).toBe("/season?season=2025-2026");
+  expect(screen.getByRole("table", { name: "Ski days by month" })).toBe(table);
+  // Six months fit: no region to scroll
+  expect(screen.queryByRole("region", { name: "Ski days by month" })).toBeNull();
+});
+
+test("all time: months in the order of a season, and more than seven scroll inside the card", async () => {
+  const months = ["2025-09-01", "2025-10-01", "2025-11-01", "2025-12-01", "2026-01-01", "2026-02-01", "2026-03-01", "2026-07-01"];
+  const season = { season: "2025-2026", days: 8, months: months.map((month) => ({ month, days: 1 })) };
+  const earlier = { season: "2024-2025", days: 1, months: [{ month: "2025-05-01", days: 1 }] };
+  show("/season?season=all", () => Response.json({ ...allSeasons, seasons: [season, earlier] }));
+  const table = await screen.findByRole("table");
+  expect([...table.querySelectorAll("thead th")].map((cell) => cell.textContent)).toEqual(["Season", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "May", "Jul", "Days"]);
+  expect(screen.getByRole("region", { name: "Ski days by month" }).tabIndex).toBe(0);
+});
+
+test("all time: the five areas with most days with their lines, then all areas and the most ridden", async () => {
+  show("/season?season=all");
+  await vi.waitFor(() => expect(rows()[0]!.textContent).toBe("Fictive Peak19 of 22 lifts · 48 of 61 pistes82 days"));
+  expect(rows().map((item) => item.querySelector("a")?.getAttribute("href"))).toEqual(["/areas/1", "/areas/2", "/areas/3", "/areas/4", "/areas/5", "/areas", "/areas/most-ridden"]);
+  expect(rows()[5]!.textContent).toBe("Your ski areas");
+  expect(rows()[6]!.textContent).toBe("Most ridden lifts and pistes");
+  expect(screen.getByText("Most days")).toBeDefined();
+});
+
+test.each([
+  [0, 1, "1 lift ridden"],
+  [1, 0, "1 piste ridden"],
+  [0, 0, null],
+])("all time: %i pistes and %i lifts ridden", async (pistes, lifts, line) => {
+  show("/season?season=all", either, () => Response.json({ ...totals, pistes: completeness(pistes, 9), lifts: completeness(lifts, 9) }));
+  await screen.findByRole("table");
+  expect(document.querySelector("mark")?.textContent ?? null).toBe(line);
+});
+
+test("all time without the totals is shown without the line", async () => {
+  show("/season?season=all", either, () => Response.json({}, { status: 400 }));
+  await screen.findByRole("table");
+  expect(document.querySelector("mark")).toBeNull();
+});
+
+test("all time without a ski day says so", async () => {
+  show("/season?season=all", () => Response.json({ ...allSeasons, days: 0, seasons: [], areas: [], best: [] }));
+  expect(await screen.findByText("No ski day yet.")).toBeDefined();
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+test("all time outside the plan says so", async () => {
+  show("/season?season=all", () => Response.json({ error: { code: "plan_limit", message: "", fields: [] } }, { status: 403 }));
+  expect(await screen.findByText(t("area.planLimit"))).toBeDefined();
+  expect(screen.queryByRole("button", { name: t("app.retry") })).toBeNull();
 });

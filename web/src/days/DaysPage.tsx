@@ -62,7 +62,7 @@ type DayListQuery = ReturnType<typeof useDayList>;
 
 /** A season's heading; with `linked`, it leads to the season's page. */
 function SeasonHeading({ season, linked }: { season: string; linked: boolean }) {
-  const title = t("days.season", { season: season.replace("-", "/") });
+  const title = t("days.season", { season: season.replace(/-\d\d/, "/") }); // "2024/25", as on the season's page
   if (!linked) return <h2 className="pt-3 pb-2 font-semibold text-text-secondary">{title}</h2>;
   return (
     <h2 className="pt-1 font-semibold text-text-secondary">
