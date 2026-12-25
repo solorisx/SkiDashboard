@@ -47,7 +47,7 @@ def move_days():
 def _log_memberships():
     """Name the memberships of a network in whose area's place another outline counts, which the network lacks."""
     members = set(SkiAreaNetworkMember.objects.values_list("ski_area_network_id", "member_id"))
-    polygons = polygon_of({area_id for _network_id, area_id in members})
+    polygons = polygon_of({area_id for _network_id, area_id in members}, on_map=True)
     missing = sorted(
         (network_id, area_id, polygons[area_id])
         for network_id, area_id in members
@@ -67,7 +67,7 @@ def _move_days():
     on_areas = Activity.objects.filter(sources, ski_area__isnull=False)
     # The earliest day first, so that a badge for a threshold is placed once
     days = list(on_areas.order_by("start_time", "pk").values_list("pk", "user_id", "ski_area_id"))
-    polygons = polygon_of({area_id for _pk, _user_id, area_id in days})
+    polygons = polygon_of({area_id for _pk, _user_id, area_id in days}, on_map=True)
     days = [day for day in days if day[2] in polygons]
     if not days:
         return

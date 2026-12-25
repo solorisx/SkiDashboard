@@ -386,6 +386,17 @@ class GoneOutlineDayTests(MovesMixin, TestCase):
 
         self.assertEqual(self.area_of(activity), self.new.pk)
 
+    def test_days_do_not_move_to_a_gone_outline(self):
+        seen(self.new, LONG_AGO)
+        self.far(400, IMPORT)
+        self.far(401, IMPORT)
+        self.far(402, IMPORT)
+        activity = self.skied(0)
+
+        self.move()
+
+        self.assertEqual(self.area_of(activity), self.old.pk)
+
     def test_memberships_that_lack_the_outline_are_named(self):
         network = SkiAreaNetwork.objects.create(name="Some")
         for area in (self.old, self.gone):
