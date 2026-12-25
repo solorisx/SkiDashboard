@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import { allTotalsQuery } from "../api/areas";
 import { type Badges, badgesQuery } from "../api/badges";
 import { Failed, Heading, link, Page } from "../app/ui";
-import { areaName, badgeName, KNOWN } from "../days/Medals";
+import { areaName, badgeName, isPlaces, KNOWN, placeName } from "../days/Medals";
 import { formatDate } from "../format";
 import { Medal } from "../lines/Medal";
 import { t, tn } from "../messages/badges";
@@ -16,11 +16,15 @@ type Next = Badges["next"][number];
 type Badge = Earned | Next;
 type Place = NonNullable<Badge["area"]>;
 
+const LICENCE = "https://opendatacommons.org/licenses/odbl/";
+
 /** So many of those within reach show before "Show all". */
 const FIRST = 4;
 
 const countries = new Intl.DisplayNames(["en"], { type: "region" });
-const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? countries.of(code) : null);
+/** As the cards of countries name them. */
+const countryName = (code: string | null) =>
+  code && /^[A-Z]{2}$/.test(code) ? placeName({ code, name_en: countries.of(code)!, name: "", name_de: "", name_fr: "" }) : null;
 
 /** A family the app has no words for yet is left out. */
 const isKnown = ({ family }: Badge) => KNOWN.has(family);
@@ -28,17 +32,20 @@ const isKnown = ({ family }: Badge) => KNOWN.has(family);
 const isNetwork = ({ family }: Badge) => family === "network_visited" || family === "network_half";
 
 /** Put together here and not taken from `name`, which names the area too. */
-const nameOf = ({ family, step }: Badge) => badgeName(family, step);
+const nameOf = (badge: Badge) => (isPlaces(badge) && !badge.place ? badge.name : badgeName(badge));
+
+/** The country of a region, which its code begins with; a country needs none. */
+const countryOf = ({ family, place }: Badge) => (family === "region" ? (countryName(place?.code.slice(0, 2) ?? null) ?? null) : null);
 
 /** What a family counts. A first visit counts nothing. */
 const unitOf = (family: Exclude<Badge["family"], "visit">) =>
-  family === "network_visited" || family === "network_half" ? "areas" : family;
+  family === "lifts" || family === "pistes" || family === "blue" || family === "red" || family === "black" ? family : "areas";
 
 /** The area's page, where one can be opened: an area the app doesn't cover has a name and no page. */
 const areaPage = (area: Place | null) => (area?.has_page ? `/areas/${area.id}` : null);
 const passList = (name: string) => `/areas?${new URLSearchParams({ pass: name })}`;
 
-/** Where what is missing for the badge is shown. */
+/** Where what is missing for the badge is shown: nowhere for a country or region, which has no area and no page. */
 function missing(badge: Badge) {
   if (badge.family === "visit") return null;
   if (isNetwork(badge)) return badge.network && passList(badge.network.name);
@@ -72,7 +79,11 @@ function NearRow({ badge }: { badge: Next }) {
   // `next` has no first visits
   const unit = unitOf(badge.family as Exclude<Next["family"], "visit">);
   const name = nameOf(badge);
-  const where = isNetwork(badge) ? (badge.network?.name ?? "") : areaName(badge.area?.name ?? "");
+  const where = isPlaces(badge)
+    ? countryOf(badge)
+    : isNetwork(badge)
+      ? (badge.network?.name ?? "")
+      : areaName(badge.area?.name ?? "");
   const to = missing(badge);
   const said = tn(`badges.said.${unit}`, badge.needed, { left: badge.to_go });
   return (
@@ -82,7 +93,7 @@ function NearRow({ badge }: { badge: Next }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block leading-tight font-semibold hyphens-auto">{name}</span>
-        <span className="block text-sm">{where}</span>
+        {where && <span className="block text-sm">{where}</span>}
         {/* One item: the level, and the two figures in one sentence */}
         <span className="sr-only">{t("badges.heard", { level: t(`rarity.${badge.rarity}`), left: said })}</span>
         <span aria-hidden="true" className="flex flex-wrap justify-between gap-x-3 text-sm tabular-nums">
@@ -97,16 +108,15 @@ function NearRow({ badge }: { badge: Next }) {
 }
 
 /** The closest ones; "Show all" opens the rest in place and hands the focus to the first of them. */
-function Near({ badges }: { badges: Next[] }) {
-  // In the address, so that Back from an area returns to the same list
-  const [params, setParams] = useSearchParams();
-  const all = params.has("all");
+function Near({ badges, all, showAll }: { badges: Next[]; all: boolean; showAll: () => void }) {
   const list = useRef<HTMLUListElement>(null);
   const opened = useRef(false);
   useEffect(() => {
     if (!all || !opened.current) return;
     opened.current = false;
-    list.current?.children[FIRST]?.querySelector("a")?.focus({ preventScroll: true });
+    // A row that leads nowhere takes the focus itself
+    const row = list.current?.children[FIRST] as HTMLElement | undefined;
+    (row?.querySelector("a") ?? row)?.focus({ preventScroll: true });
   }, [all]);
   const shown = all ? badges : badges.slice(0, FIRST);
   return (
@@ -117,8 +127,9 @@ function Near({ badges }: { badges: Next[] }) {
       <ul ref={list} className={`@container divide-y divide-border ${card}`}>
         {shown.map((badge) => (
           <li
-            key={`${badge.family}-${badge.area?.id}-${badge.network?.id}`}
-            className="first:rounded-t-xl last:rounded-b-xl"
+            key={`${badge.family}-${badge.area?.id}-${badge.network?.id}-${badge.place?.code}`}
+            tabIndex={missing(badge) ? undefined : -1}
+            className={`first:rounded-t-xl last:rounded-b-xl ${focus}`}
           >
             <NearRow badge={badge} />
           </li>
@@ -130,7 +141,7 @@ function Near({ badges }: { badges: Next[] }) {
           className={`${link} mt-1`}
           onClick={() => {
             opened.current = true;
-            setParams({ all: "1" }, { replace: true, preventScrollReset: true });
+            showAll();
           }}
         >
           {t("badges.showAll", { count: badges.length })}
@@ -143,7 +154,7 @@ function Near({ badges }: { badges: Next[] }) {
 function EarnedRow({ badge }: { badge: Earned }) {
   const to = badge.new_since && badge.family !== "visit" ? missing(badge) : null;
   // Of an area and network that are both gone only the stored name says where
-  const name = (isNetwork(badge) ? badge.network : badge.area) ? nameOf(badge) : badge.name;
+  const name = (isPlaces(badge) ? badge.place : isNetwork(badge) ? badge.network : badge.area) ? nameOf(badge) : badge.name;
   return (
     <Target to={to} className="flex items-center gap-x-4 rounded-[inherit] px-4 py-3 @max-[14rem]:flex-col @max-[14rem]:gap-y-2 @max-[14rem]:text-center">
       <Medal family={badge.family} rarity={badge.rarity} />
@@ -154,7 +165,7 @@ function EarnedRow({ badge }: { badge: Earned }) {
         </span>
         {badge.new_since > 0 && badge.family !== "visit" && !isNetwork(badge) && (
           <span className="mt-1.5 self-start rounded-md border border-border-strong px-2 py-0.5 text-sm font-semibold @max-[14rem]:self-center">
-            {tn(`badges.since.${badge.family as "lifts" | "pistes" | "blue" | "red" | "black"}`, badge.new_since)}
+            {tn(`badges.since.${unitOf(badge.family)}`, badge.new_since)}
           </span>
         )}
       </span>
@@ -165,32 +176,43 @@ function EarnedRow({ badge }: { badge: Earned }) {
 
 type Card = { key: string; title: string; country: string | null; to: string | null; badges: Earned[] };
 
+/** The card a badge belongs on, or null where what it is for is gone. */
+function cardOf(badge: Earned, passes: Set<string>): Omit<Card, "badges"> | null {
+  if (isPlaces(badge)) {
+    const { place } = badge;
+    return place ? { key: `place-${place.code}`, title: placeName(place), country: countryOf(badge), to: null } : null;
+  }
+  if (isNetwork(badge)) {
+    const { network } = badge;
+    if (!network) return null;
+    const to = passes.has(network.name) ? passList(network.name) : null;
+    return { key: `network-${network.id}`, title: network.name, country: null, to };
+  }
+  const { area } = badge;
+  if (!area) return null;
+  const country = countryName(area.country) ?? null;
+  return { key: `area-${area.id}`, title: areaName(area.name), country, to: areaPage(area) };
+}
+
 /**
- * A card per area in the order of `earned`, which is newest first; then the networks; last what has neither.
- * `passes`: those the areas can be narrowed to. A network's card leads nowhere without one.
+ * A card per area in the order of `earned`, which is newest first; then the networks, then countries and regions; last
+ * what has none of them. `passes`: those the areas can be narrowed to. A network's card leads nowhere without one.
  */
 function cardsOf(earned: Earned[], passes: Set<string>): Card[] {
-  const areas = new Map<string, Card>();
-  const networks = new Map<string, Card>();
+  const cards = new Map<string, Card>();
   const unlisted: Card = { key: "unlisted", title: t("badges.unlisted"), country: null, to: null, badges: [] };
   for (const badge of earned) {
-    const place = isNetwork(badge) ? badge.network : badge.area;
-    if (!place) {
+    const own = cardOf(badge, passes);
+    if (!own) {
       unlisted.badges.push(badge);
       continue;
     }
-    const cards = isNetwork(badge) ? networks : areas;
-    const key = `${isNetwork(badge) ? "network" : "area"}-${place.id}`;
-    let found = cards.get(key);
-    if (!found) {
-      const to = isNetwork(badge) ? (passes.has(place.name) ? passList(place.name) : null) : areaPage(badge.area);
-      const country = isNetwork(badge) ? null : (countryName(badge.area!.country) ?? null);
-      const title = isNetwork(badge) ? place.name : areaName(place.name);
-      cards.set(key, (found = { key, title, country, to, badges: [] }));
-    }
+    let found = cards.get(own.key);
+    if (!found) cards.set(own.key, (found = { ...own, badges: [] }));
     found.badges.push(badge);
   }
-  return [...areas.values(), ...networks.values(), ...(unlisted.badges.length ? [unlisted] : [])];
+  const rank = ({ key }: Card) => (key.startsWith("area-") ? 0 : key.startsWith("network-") ? 1 : 2);
+  return [...[...cards.values()].toSorted((a, b) => rank(a) - rank(b)), ...(unlisted.badges.length ? [unlisted] : [])];
 }
 
 function AreaCard({ title, country, to, badges }: Card) {
@@ -255,7 +277,11 @@ function Lists({ badges }: { badges: Badges }) {
   const known = badges.next.filter(isKnown);
   // One not begun is not in progress; where that would leave the page blank, it stays
   const begun = known.filter((badge) => badge.done > 0);
-  const next = begun.length || earned.length ? begun : known;
+  // Then no more than show at once: "Show all" speaks of those in progress
+  const next = begun.length || earned.length ? begun : known.slice(0, FIRST);
+  // In the address, so that Back from an area returns to the same list
+  const [params, setParams] = useSearchParams();
+  const all = params.has("all");
   const totals = useQuery({ ...allTotalsQuery, enabled: earned.some((badge) => isNetwork(badge) && badge.network) });
   // As Areas picks them: a pass without a covered area can't be chosen there
   const passes = new Set(totals.data?.passes.filter((pass) => pass.area_ids.length > 0).map((pass) => pass.name));
@@ -272,7 +298,9 @@ function Lists({ badges }: { badges: Badges }) {
   }
   return (
     <>
-      {next.length > 0 && <Near badges={next} />}
+      {next.length > 0 && (
+        <Near badges={next} all={all} showAll={() => setParams({ all: "1" }, { replace: true, preventScrollReset: true })} />
+      )}
       {earned.length > 0 && (
         <section aria-labelledby="earned">
           <h2 id="earned" className={sectionTitle}>
@@ -284,6 +312,15 @@ function Lists({ badges }: { badges: Badges }) {
             ))}
           </div>
         </section>
+      )}
+      {(earned.some(isPlaces) || (all ? next : next.slice(0, FIRST)).some(isPlaces)) && (
+        <p className="pt-6 text-xs text-text-muted">
+          {t("badges.credit")}
+          <br />
+          <a className={link} href={LICENCE}>
+            {t("badges.licence")}
+          </a>
+        </p>
       )}
     </>
   );

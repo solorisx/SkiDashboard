@@ -30,6 +30,12 @@ export const { t, tn } = translator({
   "badges.name.black": "Every black piste",
   "badges.name.network_visited": "Every area visited",
   "badges.name.network_half": "Every area half ridden",
+  // Of a country or region
+  "badges.name.places.25": "A quarter of the ski areas of {place}",
+  "badges.name.places.50": "Half of the ski areas of {place}",
+  "badges.name.places.100": "Every ski area of {place}",
+  // A place as it reads in a sentence
+  "badges.the": "the {place}",
   "badges.togo.lifts.one": "{count} lift to go",
   "badges.togo.lifts.other": "{count} lifts to go",
   "badges.togo.pistes.one": "{count} piste to go",
@@ -65,4 +71,8 @@ export const { t, tn } = translator({
   "badges.since.red.other": "{count} new red pistes since",
   "badges.since.black.one": "{count} new black piste since",
   "badges.since.black.other": "{count} new black pistes since",
+  "badges.since.areas.one": "{count} new area since",
+  "badges.since.areas.other": "{count} new areas since",
+  "badges.credit": "Countries and regions: © OpenStreetMap contributors, simplified",
+  "badges.licence": "Licence (ODbL)",
 });

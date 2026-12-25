@@ -73,6 +73,8 @@ type Next = Badges["next"][number];
 
 export const badgeArea = (id: number, name: string, country: string | null = "CH", has_page = true) => ({ id, name, country, has_page });
 
+export const badgePlace = (code: string, name_en: string) => ({ code, name: name_en, name_en, name_de: name_en, name_fr: name_en });
+
 export const earnedBadge = (family: Earned["family"], change: Partial<Earned> = {}): Earned => ({
   family,
   step: family === "lifts" || family === "pistes" ? 100 : null,
@@ -83,6 +85,7 @@ export const earnedBadge = (family: Earned["family"], change: Partial<Earned> = 
   date: "2025-03-09",
   area: badgeArea(3, "Fictive Peak"),
   network: null,
+  place: null,
   new_since: 0,
   ...change,
 });
@@ -94,6 +97,7 @@ export const nextBadge = (family: Next["family"], done: number, needed: number, 
   name: `Stored name of ${family}`,
   area: badgeArea(3, "Fictive Peak"),
   network: null,
+  place: null,
   done,
   needed,
   to_go: needed - done,
