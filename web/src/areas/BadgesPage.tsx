@@ -2,9 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 
+import { allTotalsQuery } from "../api/areas";
 import { type Badges, badgesQuery } from "../api/badges";
 import { Failed, Heading, link, Page } from "../app/ui";
-import { badgeName, KNOWN } from "../days/Medals";
+import { areaName, badgeName, KNOWN } from "../days/Medals";
 import { formatDate } from "../format";
 import { Medal } from "../lines/Medal";
 import { t, tn } from "../messages/badges";
@@ -71,9 +72,9 @@ function NearRow({ badge }: { badge: Next }) {
   // `next` has no first visits
   const unit = unitOf(badge.family as Exclude<Next["family"], "visit">);
   const name = nameOf(badge);
-  const where = (isNetwork(badge) ? badge.network?.name : badge.area?.name) ?? "";
+  const where = isNetwork(badge) ? (badge.network?.name ?? "") : areaName(badge.area?.name ?? "");
   const to = missing(badge);
-  const said = tn(`badges.said.${unit}`, badge.to_go, { needed: badge.needed });
+  const said = tn(`badges.said.${unit}`, badge.needed, { left: badge.to_go });
   return (
     <Target to={to} className="flex items-center gap-x-4 rounded-[inherit] px-4 py-3 @max-[16rem]:gap-x-2 @max-[16rem]:px-2">
       <span className="flex @max-[14rem]:hidden">
@@ -164,8 +165,11 @@ function EarnedRow({ badge }: { badge: Earned }) {
 
 type Card = { key: string; title: string; country: string | null; to: string | null; badges: Earned[] };
 
-/** A card per area in the order of `earned`, which is newest first; then the networks; last what has neither. */
-function cardsOf(earned: Earned[]): Card[] {
+/**
+ * A card per area in the order of `earned`, which is newest first; then the networks; last what has neither.
+ * `passes`: those the areas can be narrowed to. A network's card leads nowhere without one.
+ */
+function cardsOf(earned: Earned[], passes: Set<string>): Card[] {
   const areas = new Map<string, Card>();
   const networks = new Map<string, Card>();
   const unlisted: Card = { key: "unlisted", title: t("badges.unlisted"), country: null, to: null, badges: [] };
@@ -179,9 +183,10 @@ function cardsOf(earned: Earned[]): Card[] {
     const key = `${isNetwork(badge) ? "network" : "area"}-${place.id}`;
     let found = cards.get(key);
     if (!found) {
-      const to = isNetwork(badge) ? passList(place.name) : areaPage(badge.area);
+      const to = isNetwork(badge) ? (passes.has(place.name) ? passList(place.name) : null) : areaPage(badge.area);
       const country = isNetwork(badge) ? null : (countryName(badge.area!.country) ?? null);
-      cards.set(key, (found = { key, title: place.name, country, to, badges: [] }));
+      const title = isNetwork(badge) ? place.name : areaName(place.name);
+      cards.set(key, (found = { key, title, country, to, badges: [] }));
     }
     found.badges.push(badge);
   }
@@ -247,7 +252,13 @@ function Waiting() {
 
 function Lists({ badges }: { badges: Badges }) {
   const earned = badges.earned.filter(isKnown);
-  const next = badges.next.filter(isKnown);
+  const known = badges.next.filter(isKnown);
+  // One not begun is not in progress; where that would leave the page blank, it stays
+  const begun = known.filter((badge) => badge.done > 0);
+  const next = begun.length || earned.length ? begun : known;
+  const totals = useQuery({ ...allTotalsQuery, enabled: earned.some((badge) => isNetwork(badge) && badge.network) });
+  // As Areas picks them: a pass without a covered area can't be chosen there
+  const passes = new Set(totals.data?.passes.filter((pass) => pass.area_ids.length > 0).map((pass) => pass.name));
   // Both empty: no ski day yet. Judged by the answer, not by what of it is shown
   if (!badges.earned.length && !badges.next.length) {
     return (
@@ -268,7 +279,7 @@ function Lists({ badges }: { badges: Badges }) {
             {t("badges.earned")} <span className="font-normal text-text-muted tabular-nums">{earned.length}</span>
           </h2>
           <div className="space-y-4">
-            {cardsOf(earned).map(({ key, ...found }) => (
+            {cardsOf(earned, passes).map(({ key, ...found }) => (
               <AreaCard key={key} {...found} />
             ))}
           </div>

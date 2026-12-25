@@ -18,6 +18,9 @@ export function badgeName(family: Family, step: number | null) {
     : t(`badges.name.${family}`);
 }
 
+/** The importer names a nameless area after its number: "Unnamed area 123". */
+export const areaName = (name: string) => (/^Unnamed area -?\d+$/.test(name) ? t("badges.unnamed") : name);
+
 /** The end of a stored name of lifts or pistes: "Fictive Peak: 50% of the lifts", "Fictive Peak: all pistes". */
 const STEP = /: (?:all|(25|50|75)% of the) (?:lifts|pistes)$/;
 
@@ -39,7 +42,7 @@ function Row({ badge }: { badge: Badge }) {
         <span className="leading-tight font-semibold hyphens-auto">{short ?? badge.name}</span>
         {/* The sentence would say name and area again. An answer kept from before the field existed has none */}
         {short ? (
-          <span className="pt-0.5 text-sm hyphens-auto">{badge.area!.name}</span>
+          <span className="pt-0.5 text-sm hyphens-auto">{areaName(badge.area!.name)}</span>
         ) : (
           badge.description && <span className="pt-0.5 text-sm">{badge.description}</span>
         )}

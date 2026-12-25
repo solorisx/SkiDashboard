@@ -67,3 +67,8 @@ test.each([undefined, null, "something_new", "constructor"])("family %s: the mou
   expect(sign(item)).toBeUndefined();
   expect(item.querySelector("svg path.fill-on-new")).not.toBeNull();
 });
+
+test("an area without a name is not called by its number", () => {
+  const item = row(badge("lifts", "Unnamed area 123456: all lifts", { area: { id: 8, name: "Unnamed area 123456" } }));
+  expect(lines(item)).toEqual(["Every lift", "Unnamed area", "Gold"]);
+});
