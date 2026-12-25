@@ -123,8 +123,9 @@ def weekly_osm_import_task():
 
 @shared_task(time_limit=OSM_IMPORT_FOLLOWUPS_TIME_LIMIT)
 def osm_import_followups_task():
-    """After an import: fill in piste geometry and aerialway stations, move rides on redrawn lifts, then queue the
-    segment update."""
+    """After an import: fill in piste geometry and aerialway stations, move rides on redrawn lifts and days of areas
+    without a boundary, then queue the segment update."""
+    from activities.area_moves import move_days
     from activities.redrawn_lifts import move_rides
 
     update_piste_geometry_task()
@@ -133,6 +134,10 @@ def osm_import_followups_task():
         move_rides()
     except Exception:
         logger.exception("Could not move the rides on redrawn lifts")
+    try:
+        move_days()
+    except Exception:
+        logger.exception("Could not move the days of areas without a boundary")
 
     lock_key = segment_update_lock_key(None)
     if not cache.add(lock_key, 1, timeout=SEGMENT_UPDATE_LOCK_SECONDS):
