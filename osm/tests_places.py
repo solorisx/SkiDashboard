@@ -645,6 +645,7 @@ class CountedTests(PlacesTestCase):
     def test_what_is_no_collection(self):
         # Copies of one outline don't exclude each other
         inner, copy = self.with_lifts(3, 100, 0, 1100, 1000), self.area(100, 0, 1100, 1000)
+        third = self.area(100, 0, 1100, 1000)
         # Around one area only
         single = self.with_lifts(3, 4000, 0, 5000, 1000)
         around_one = self.area(3900, -100, 5100, 1100)
@@ -655,7 +656,7 @@ class CountedTests(PlacesTestCase):
         enough, few = self.with_lifts(3, 10000, 0, 11000, 1000), self.with_lifts(2, 11500, 0, 12000, 1000)
         around_few = self.area(9900, -200, 12100, 1200)
         self.run_places()
-        self.assertEqual(self.counted(inner, copy, single, around_one, first, second, partial), [True] * 7)
+        self.assertEqual(self.counted(inner, copy, third, single, around_one, first, second, partial), [True] * 8)
         self.assertEqual(self.counted(enough, few, around_few), [True, False, True])
 
     def test_counted_since(self):
