@@ -67,8 +67,8 @@ def parse_osm_file_task(osm_file_path, parse_options, only_if_changed=False):
         imported = _import_osm_file(osm_file_path, parse_options, only_if_changed)
     finally:
         cache.delete(OSM_IMPORT_LOCK_KEY)
-    # Only nodes and ways change what the follow-ups work on
-    if imported and (parse_options[0] or parse_options[1]):
+    # Nodes, ways and areas change what the follow-ups work on; relations alone don't
+    if imported and (parse_options[0] or parse_options[1] or parse_options[3]):
         osm_import_followups_task.delay()
 
 
@@ -124,9 +124,21 @@ def weekly_osm_import_task():
 
 @shared_task(time_limit=OSM_IMPORT_FOLLOWUPS_TIME_LIMIT)
 def osm_import_followups_task():
-    """After an import: fill in piste geometry and aerialway stations, then queue the segment update."""
+    """After an import: fill in piste geometry and aerialway stations, move rides on redrawn lifts and days of areas
+    without a boundary, then queue the segment update."""
+    from activities.area_moves import move_days
+    from activities.redrawn_lifts import move_rides
+
     update_piste_geometry_task()
     create_aerialway_stations_task()
+    try:
+        move_rides()
+    except Exception:
+        logger.exception("Could not move the rides on redrawn lifts")
+    try:
+        move_days()
+    except Exception:
+        logger.exception("Could not move the days of areas without a boundary")
 
     lock_key = segment_update_lock_key(None)
     if not cache.add(lock_key, 1, timeout=SEGMENT_UPDATE_LOCK_SECONDS):

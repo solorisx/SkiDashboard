@@ -12,7 +12,7 @@ from activities.utils import completeness_cache
 from core import profile_settings
 from core.forms import UserProfileForm, timezone_names
 from core.models import UserProfile
-from osm.models import LiftFilterConfig
+from osm.models import Aerialway, LiftFilterConfig, Way
 
 URL = "/api/v1/settings"
 DETECTED = "/api/v1/settings/detected-time-zone"
@@ -27,9 +27,9 @@ class SettingsSetup:
         allowed = override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS={self.user.pk})
         allowed.enable()
         self.addCleanup(allowed.disable)
-        offered = patch.object(LiftFilterConfig, "get_popular_lift_types", return_value=OFFERED)
-        offered.start()
-        self.addCleanup(offered.stop)
+        self.offered = patch.object(LiftFilterConfig, "get_popular_lift_types", return_value=OFFERED)
+        self.offered.start()
+        self.addCleanup(self.offered.stop)
         self.cluster = self.patched("core.profile_settings.recluster_user_trips")
         self.costs = self.patched("cost.tasks.recompute_activity_costs.delay")
         self.badges = self.patched("activities.tasks.reassign_badges_task.delay")
@@ -225,6 +225,44 @@ class Change(SettingsSetup, TestCase):
         self.assertIn("opt_in_newsletter", update)
         self.assertNotIn("opt_in_summary_email", update)
         self.assertNotIn("season_start_month", update)
+
+
+class Masts(SettingsSetup, TestCase):
+    """A mast is mapped as a lift by mistake, often enough to be offered as a type."""
+
+    def setUp(self):
+        super().setUp()
+        self.offered.stop()  # the real list of offered types, from the stored lifts
+        ways = Way.objects.bulk_create(Way(osm_id=number) for number in range(1, 101))
+        Aerialway.objects.bulk_create(
+            Aerialway(way=way, aerialway="pylon" if way.osm_id <= 50 else "chair_lift") for way in ways
+        )
+        self.set_stored(excluded_lift_types=["pylon"])
+
+    def test_a_mast_is_not_offered(self):
+        self.assertEqual(self.client.get(URL).json()["lift_types"], ["chair_lift"])
+
+    def test_a_profile_that_leaves_masts_out_saves_and_keeps_that(self):
+        with patch("activities.tasks.reassign_badges_task.delay"):
+            with patch("activities.tasks.recalculate_completeness_task.delay"):
+                response = self.change({"excluded_lift_types": ["chair_lift"]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.stored().excluded_lift_types, ["chair_lift", "pylon"])
+
+    def test_the_old_form_saves_that_profile(self):
+        data = {"username": "skier", "timezone": "UTC", "season_start_month": 7, "season_start_day": 1}
+
+        form = UserProfileForm({**data, "excluded_lift_types": ["chair_lift"]}, instance=self.stored())
+
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.assertEqual(self.stored().excluded_lift_types, ["chair_lift"])
+
+    def test_masts_cannot_be_newly_left_out(self):
+        self.set_stored(excluded_lift_types=[])
+
+        self.assert_refused({"excluded_lift_types": ["pylon"]}, "excluded_lift_types", "unknown_lift_type")
 
 
 class Refresh(SettingsSetup, TestCase):
