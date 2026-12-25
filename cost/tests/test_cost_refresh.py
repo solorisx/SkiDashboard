@@ -340,12 +340,11 @@ class CountryLookupTests(CountryLookupTestCase):
         self.country = None
         first, second = self.day(day=20), self.day(day=21)
 
-        with self.assertLogs("core", level="WARNING") as logs:
+        with self.assertNoLogs("core", level="WARNING"):
             self.price(first)
             self.price(second)
 
         self.assertEqual(self.lookup.call_count, 1)
-        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
         self.assertIsNone(self.stored_country())
         self.assertEqual(self.amounts(first), (CHF75, CHF75))
         self.recompute.assert_not_called()
@@ -363,16 +362,15 @@ class CountryLookupTests(CountryLookupTestCase):
         for answer in ("Switzerland", "C", "4x", ""):
             with self.subTest(answer=answer):
                 self.country = answer
-                with self.assertLogs("core", level="WARNING"):
+                with self.assertLogs("core", level="INFO"):
                     fill_area_country(self.area.pk)  # raises nothing
                 self.assertIsNone(self.stored_country())
 
         cache.clear()
         self.lookup.reset_mock()
         self.country = "Switzerland"
-        with self.assertLogs("core", level="WARNING"):
-            self.price(activity)
-            self.price(activity)
+        self.price(activity)
+        self.price(activity)
 
         self.assertEqual(self.lookup.call_count, 1)
         self.assertEqual(self.amounts(activity), (CHF75, CHF75))
@@ -384,15 +382,46 @@ class CountryLookupTests(CountryLookupTestCase):
         activity = self.day()
 
         with mock.patch("osm.osm_interface.requests.post", side_effect=requests.Timeout) as post:
-            with self.assertLogs("core", level="WARNING"):
+            with self.assertLogs("core", level="WARNING") as logs:
                 self.price(activity)
 
+        self.assertEqual(len(logs.records), 1)
         self.assertEqual(post.call_count, 1)
         self.assertEqual(post.call_args.kwargs["timeout"], OVERPASS_CLIENT_TIMEOUT)
         self.recompute.assert_not_called()
         self.assertEqual(self.amounts(activity), (CHF75, CHF75))
-        self.assertLessEqual(fill_area_country.soft_time_limit, 90)
-        self.assertLessEqual(fill_area_country.time_limit, 120)
+        self.assertLessEqual(fill_area_country.time_limit, 420)
+
+    def test_a_fan_out_that_stops_halfway_is_retried_for_everyone(self):
+        skiers = [self.user] + [self.make_user(f"skier{i}") for i in range(3)]
+        days = [self.day(user=skier, cost=CHF75) for skier in skiers]
+        queued = []
+
+        def queue(user_id):
+            queued.append(user_id)
+            if len(queued) == 2:
+                raise OSError("broker away")
+            recompute_activity_costs(user_id)
+
+        self.recompute.side_effect = queue
+
+        fill_area_country.apply(args=[self.area.pk])
+
+        self.assertEqual(self.lookup.call_count, 1)
+        self.assertEqual(len(queued), 2 + 4)
+        self.assertEqual({self.amounts(day) for day in days}, {(EUR60, EUR60)})
+
+    def test_the_retries_end(self):
+        self.day(cost=CHF75)
+        self.recompute.side_effect = OSError("broker away")
+
+        result = fill_area_country.apply(args=[self.area.pk])
+
+        self.assertTrue(result.failed())
+        self.assertEqual(self.recompute.call_count, 1 + fill_area_country.max_retries)
+        self.assertEqual(self.lookup.call_count, 1)
+        # The main process leaves a task it has not finished with the broker
+        self.assertTrue(fill_area_country.acks_late)
 
     def test_a_country_arriving_before_the_commit_is_used(self):
         activity = self.day()

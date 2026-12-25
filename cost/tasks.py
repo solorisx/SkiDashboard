@@ -9,16 +9,27 @@ from .models import user_season_passes
 
 logger = logging.getLogger("core")
 
-# A lookup takes up to about 70 s when the services are silent; this ends one that trickles on
-COUNTRY_SOFT_TIME_LIMIT = 90
-COUNTRY_TIME_LIMIT = 120
+# A lookup takes up to about 70 s when the services are silent. Then comes a publish per person, and a worker keeps
+# trying one for more than a minute while the broker is away. The hard limit leaves room for queuing the retry
+COUNTRY_SOFT_TIME_LIMIT = 300
+COUNTRY_TIME_LIMIT = 420
+COUNTRY_MAX_RETRIES = 5  # after 1, 2, 4, 8 and 16 minutes
 
 
-@shared_task(ignore_result=True, soft_time_limit=COUNTRY_SOFT_TIME_LIMIT, time_limit=COUNTRY_TIME_LIMIT)
-def fill_area_country(area_id):
+# acks_late: a worker stopped halfway leaves the task with the broker, which hands it out again
+@shared_task(
+    bind=True,
+    ignore_result=True,
+    acks_late=True,
+    max_retries=COUNTRY_MAX_RETRIES,
+    soft_time_limit=COUNTRY_SOFT_TIME_LIMIT,
+    time_limit=COUNTRY_TIME_LIMIT,
+)
+def fill_area_country(self, area_id):
     """Look up a ski area's country and bring the costs of its days in line.
 
-    Asks an outside service, so it runs on its own, outside any transaction.
+    Asks an outside service, so it runs on its own, outside any transaction. Running it again is safe: a stored
+    country is not looked up again, and everyone is queued again.
     """
     areas = SkiArea.objects.filter(pk=area_id)
     area = areas.select_related("way").defer("geom", "tags").first()
@@ -28,11 +39,16 @@ def fill_area_country(area_id):
         area.set_country()
     # Read again: found now, or set by hand meanwhile
     if not areas.values_list("country", flat=True).first():
-        logger.warning(f"No country found for ski area {area_id}, its fallback price stays")
+        # Not a warning: the lookup has warned already if the service failed
+        logger.info(f"No country found for ski area {area_id}, its fallback price stays")
         return
     users = Activity.objects.filter(ski_area_id=area_id).order_by("user_id").values_list("user_id", flat=True)
-    for user_id in users.distinct():
-        recompute_activity_costs.delay(user_id)
+    try:
+        for user_id in users.distinct():
+            recompute_activity_costs.delay(user_id)
+    except Exception as exc:
+        # The country is stored by now, so no later analysis follows up for the others: only this task does
+        raise self.retry(exc=exc, countdown=60 * 2**self.request.retries)
 
 
 @shared_task
