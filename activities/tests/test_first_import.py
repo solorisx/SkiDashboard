@@ -1,4 +1,5 @@
 import re
+import time
 from datetime import timedelta
 from html import unescape
 from types import SimpleNamespace
@@ -40,12 +41,12 @@ class FirstImportTests(TestCase):
         self.request.user = self.user
         self.request.session = {}
 
-    def login(self, provider="strava"):
-        account = SimpleNamespace(pk=1, provider=provider, user=self.user)
+    def login(self, provider="strava", link=1):
+        account = SimpleNamespace(pk=link, provider=provider, user=self.user)
         return SimpleNamespace(account=account, user=self.user)
 
-    def send(self, signal=social_account_added, provider="strava"):
-        kwargs = {"request": self.request, "sociallogin": self.login(provider)}
+    def send(self, signal=social_account_added, provider="strava", link=1):
+        kwargs = {"request": self.request, "sociallogin": self.login(provider, link)}
         if signal is user_signed_up:
             kwargs["user"] = self.user
         with self.captureOnCommitCallbacks(execute=True):
@@ -116,6 +117,68 @@ class FirstImportTests(TestCase):
         delay.assert_not_called()
         self.assertNotIn("s3cret", "\n".join(logs.output))
 
+    def assert_refused(self, delay, link):
+        """A new link whose import the daily limit holds back."""
+        queued = delay.call_count
+        with self.assertLogs("activities.first_import", "WARNING") as logs:
+            self.send(link=link)
+        self.assertEqual(delay.call_count, queued)
+        status = sync_status.get(self.user.id)
+        self.assertEqual((status["state"], status["reason"]), ("failed", None))
+        self.assertEqual(
+            logs.output,
+            ["WARNING:activities.first_import:A first Strava import was not queued: the daily limit is reached"],
+        )
+
+    def test_five_imports_a_day_and_not_a_sixth(self):
+        with mock.patch(DELAY) as delay:
+            for link in range(1, 6):
+                self.send(link=link)
+                self.assertEqual((delay.call_count, self.state()), (link, "queued"))
+            self.assert_refused(delay, 6)
+
+    def test_the_limit_is_per_user(self):
+        other = User.objects.create_user(username="other", email="o@example.com", password="x")
+        with mock.patch(DELAY) as delay:
+            for link in range(1, 6):
+                self.send(link=link)
+            self.assert_refused(delay, 6)
+            self.user = self.request.user = other
+            self.send(link=7)
+        self.assertEqual(delay.call_args, mock.call(other.id, all=True, update=False))
+        self.assertEqual(self.state(), "queued")
+
+    def test_the_limit_ends_after_a_day(self):
+        # Early in a window, and ahead of now, so that the cache keeps what is written
+        start = (int(time.time()) // 86400 + 2) * 86400 + 100
+        with mock.patch(DELAY) as delay, mock.patch("core.ratelimit.time") as clock:
+            clock.time.return_value = start
+            for link in range(1, 6):
+                self.send(link=link)
+            clock.time.return_value = start + 3600
+            self.assert_refused(delay, 6)
+            clock.time.return_value = start + 86400
+            self.send(link=7)
+        self.assertEqual((delay.call_count, self.state()), (6, "queued"))
+
+    def test_a_broker_error_does_not_count_towards_the_limit(self):
+        with mock.patch(DELAY, side_effect=ConnectionError), self.assertLogs("activities.first_import", "ERROR"):
+            for _ in range(6):
+                self.send()
+        with mock.patch(DELAY) as delay:
+            for link in range(1, 6):
+                self.send(link=link)
+            self.assertEqual(delay.call_count, 5)
+            self.assert_refused(delay, 6)
+
+    def test_a_duplicate_signal_does_not_count_towards_the_limit(self):
+        with mock.patch(DELAY) as delay:
+            for link in range(1, 6):
+                self.send(user_signed_up, link=link)
+                self.send(link=link)
+            self.assertEqual(delay.call_count, 5)
+            self.assert_refused(delay, 6)
+
     def test_sync_now_is_throttled_right_after(self):
         with mock.patch(DELAY):
             self.send()
@@ -183,6 +246,15 @@ class ConnectAgainTests(FakedStrava, TestCase):
         self.deauthorized()
         self.assertEqual(self.connect(), "queued")
         self.assert_full_imports(2)
+
+    def test_connecting_over_and_over_stops_at_five(self):
+        self.client.force_login(self.user)
+        for _ in range(5):
+            self.assertEqual(self.connect(), "queued")
+            self.disconnect()
+        with self.assertLogs("activities.first_import", "WARNING"):
+            self.assertEqual(self.connect(), "failed")
+        self.assert_full_imports(5)
 
     def test_signing_in_with_a_linked_account_queues_nothing(self):
         self.client.force_login(self.user)
