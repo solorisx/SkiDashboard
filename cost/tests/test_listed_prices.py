@@ -148,9 +148,11 @@ class Entering(AdminTestCase):
         self.assertEqual(self.submit("passoffer", data).status_code, 302)
         offer = PassOffer.objects.get()
         self.assertEqual(self.submit("passoffer", data, offer, price_0="520").status_code, 302)
-        response = self.submit(
-            "passoffer", data, offer, valid_from="2026-07-01", valid_until="2027-06-30", _saveasnew="1"
-        )
+        copy = {"valid_from": "2026-07-01", "valid_until": "2027-06-30", "_saveasnew": "1"}
+        response = self.submit("passoffer", data, offer, **copy)
+        self.assertContains(response, "already has this pre-sale day")
+        self.assertEqual(PassOffer.objects.count(), 1)
+        response = self.submit("passoffer", data, offer, presale_until="2026-10-31", **copy)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(
             list(PassOffer.objects.order_by("valid_from").values_list("price", "valid_from")),
@@ -166,6 +168,66 @@ class Entering(AdminTestCase):
         response = self.client.get(listed, {"season": "2026"})
         self.assertEqual([o.valid_from for o in response.context["cl"].result_list], [date(2026, 7, 1)])
         self.assertEqual(self.client.get(listed, {"season": "x"}).status_code, 200)
+
+    def test_the_season_of_an_offer_that_starts_before_july(self):
+        june = PassOffer.objects.create(
+            skiarea=self.area, price=500, valid_from=date(2025, 6, 1), valid_until=date(2026, 5, 31)
+        )
+        listed = reverse("admin:cost_passoffer_changelist")
+        response = self.client.get(listed)
+        self.assertContains(response, "2025/26")
+        self.assertNotContains(response, "2024/25")
+        found = self.client.get(listed, {"season": "2025"}).context["cl"].result_list
+        self.assertEqual(list(found), [june])
+        self.assertEqual(list(self.client.get(listed, {"season": "2024"}).context["cl"].result_list), [])
+        for value in ("\u00b2", "9" * 5000, "0", ""):
+            with self.subTest(season=value[:5]):
+                self.assertEqual(self.client.get(listed, {"season": value}).status_code, 200)
+
+    def test_a_pre_sale_day_belongs_to_one_offer_of_a_target(self):
+        network = SkiAreaNetwork.objects.create(name="Fictive Card")
+        early = {"price": 500, "presale_price": 450, "presale_until": date(2025, 10, 15)}
+        first = PassOffer.objects.create(skiarea=self.area, valid_from=FIRST, valid_until=LAST, **early)
+        later = {"valid_from": date(2026, 11, 1), "valid_until": date(2027, 4, 30), **early}
+        with self.assertRaises(ValidationError) as raised:
+            PassOffer(skiarea=self.area, **later).full_clean()
+        self.assertEqual(list(raised.exception.message_dict), ["presale_until"])
+        PassOffer(skiarea_network=network, **later).full_clean()
+        first.full_clean()
+
+    def test_a_new_offer_starts_with_the_dates_of_the_last_one(self):
+        add = reverse("admin:cost_passoffer_add")
+
+        def dates(**params):
+            form = self.client.get(add, params).context["adminform"].form
+            return form["valid_from"].value(), form["valid_until"].value()
+
+        self.assertEqual(dates(), (None, None))
+        network = SkiAreaNetwork.objects.create(name="Fictive Card")
+        PassOffer.objects.create(
+            skiarea=self.area, price=1, valid_from=date(2026, 11, 1), valid_until=date(2027, 4, 30)
+        )
+        PassOffer.objects.create(
+            skiarea_network=network, price=1, valid_from=date(2026, 10, 1), valid_until=date(2027, 5, 31)
+        )
+        self.assertEqual(dates(), (date(2026, 10, 1), date(2027, 5, 31)))
+        self.assertEqual(dates(valid_from="2028-01-01"), ("2028-01-01", date(2027, 5, 31)))
+        self.assertIsNone(self.client.get(add).context["adminform"].form["presale_until"].value())
+
+    def test_the_forms_say_what_to_fill_in(self):
+        add = reverse("admin:cost_passoffer_add")
+        response = self.client.get(add)
+        self.assertContains(response, "Ski area network:")
+        self.assertContains(response, "Fill in this or the network, not both.")
+        self.assertContains(response, "Fill in this or the ski area, not both.")
+        for model, field in (
+            ("passoffer", "valid_from"),
+            ("ticketprice", "valid_until"),
+            ("comparisonrate", "valid_from"),
+        ):
+            with self.subTest(model=model):
+                response = self.submit(model, {field: "1.11.26x"})
+                self.assertContains(response, "for example 2026-11-01")
 
     def test_a_range_is_entered_changed_and_copied(self):
         data = {
