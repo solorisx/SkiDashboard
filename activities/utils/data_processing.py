@@ -1,6 +1,15 @@
 import numpy as np
 
 
+def load_analysis_libraries():
+    """Load what analysing a day needs: the first step of every task that may analyse one.
+
+    A soft time limit that strikes during the import of scipy.signal can leave it half loaded, and every
+    later analysis in that process fails. At the start of a task the limit is still far off.
+    """
+    import scipy.signal  # noqa: F401
+
+
 def get_turning_points(data, prominence):
     """Find the peaks and valleys of ``data``, alternating, as (index, "peak" or "valley") tuples.
 
