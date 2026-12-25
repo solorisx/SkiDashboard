@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.db import transaction
 
 from core.models import UserProfile
-from core.ratelimit import hit
+from core.ratelimit import RateLimitResult, hit, refund
 
 from . import sync_status
 from .tasks import sync_user_activities_task
@@ -15,34 +15,47 @@ logger = logging.getLogger(__name__)
 
 # Allauth can send both signals for one signup. "zz-" keys are culled last (see core/ratelimit.py)
 DEDUP_TIMEOUT = 600
+# First imports per user. Each new link asks for one, and links can be made over and over
+IMPORT_LIMITS = [(5, 86400)]
 
 
-def queue_first_import(user):
-    """Queue the full import for ``user``. Never raises: this runs inside the OAuth and signup requests."""
-    dedup_key = f"zz-first-import:{user.id}"
+def queue_first_import(user, account_pk):
+    """Queue the full import for ``user``. Never raises: this runs inside the OAuth and signup requests.
+
+    ``account_pk`` names the link: a new link gets the import, however soon after the last one.
+    """
+    dedup_key = f"zz-first-import:{user.id}:{account_pk}"
+    allowance = RateLimitResult(True)
     try:
         if not cache.add(dedup_key, 1, DEDUP_TIMEOUT):
             return
         UserProfile.objects.get_or_create(user=user)
+        allowance = hit("first_import", user, limits=IMPORT_LIMITS)
+        if not allowance.allowed:
+            logger.warning("A first Strava import was not queued: the daily limit is reached")
+            # Without a reason the card reads "Sync failed" and offers "Sync now", which brings the recent days
+            sync_status.start(user.id, sync_status.FAILED)
+            return
         # Uses up the allowance, so that "Sync now" right after does not list the same history again
         hit("strava_sync", user)
         sync_status.start(user.id, sync_status.QUEUED)
-        transaction.on_commit(lambda: _queue(user.id, dedup_key))
+        transaction.on_commit(lambda: _queue(user.id, dedup_key, allowance))
     except Exception as exc:
-        _fail(user.id, dedup_key, exc)
+        _fail(user.id, dedup_key, allowance, exc)
 
 
-def _queue(user_id, dedup_key):
+def _queue(user_id, dedup_key, allowance):
     try:
         sync_user_activities_task.delay(user_id, all=True, update=False)
     except Exception as exc:
-        _fail(user_id, dedup_key, exc)
+        _fail(user_id, dedup_key, allowance, exc)
 
 
-def _fail(user_id, dedup_key, exc):
+def _fail(user_id, dedup_key, allowance, exc):
     """Record the failure and allow another attempt. Only the exception type is logged."""
     logger.error(f"Could not queue the first Strava import for user {user_id}: {type(exc).__name__}")
     sync_status.fail(user_id, sync_status.STRAVA_ERROR)
+    refund(allowance)  # nothing was queued
     try:
         cache.delete(dedup_key)
     except Exception:
