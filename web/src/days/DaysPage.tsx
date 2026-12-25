@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 
 import { type DayRow, daysQuery, seasonQuery } from "../api/days";
 import { meQuery } from "../api/me";
-import { action, Failed, Heading, Loading, Page } from "../app/ui";
+import { action, Failed, Heading, Loading, Page, secondary } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
 import { InstallCard } from "../install/prompt";
@@ -200,9 +200,15 @@ export function DaysPage() {
   return (
     <Page>
       <Deleted className="pb-2" />
-      <Heading title={t("days.title")} className="pb-3 text-2xl font-bold">
-        {t("days.title")}
-      </Heading>
+      {/* The button goes below the title where there is no room beside it */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-3">
+        <Heading title={t("days.title")} className="text-2xl font-bold">
+          {t("days.title")}
+        </Heading>
+        <Link to="/import" className={secondary}>
+          {t("days.add")}
+        </Link>
+      </div>
       {readAgain && <ReadAgain />}
       <SeasonCard query={season} />
       <InstallCard />

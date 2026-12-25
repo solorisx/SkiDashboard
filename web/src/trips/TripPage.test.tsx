@@ -74,7 +74,8 @@ afterEach(() => {
 });
 
 const heading = () => screen.findByRole("heading", { level: 1 });
-const page = () => clean(document.querySelector("main")!.textContent);
+/** Without the link one level up. */
+const page = () => clean(document.querySelector("main")!.textContent).slice(trips("trips.title").length);
 const figures = () => clean(screen.getByRole("region", { name: t("stat.title") }).textContent);
 const open = async () => fireEvent.click(await screen.findByRole("button", { name: trips("trip.rename") }));
 const field = () => screen.getByLabelText(trips("trip.name")) as HTMLInputElement;
@@ -90,7 +91,7 @@ test("areas and dates, name, what was new, the figures and the days; two recordi
   expect(document.querySelector("mark")?.textContent).toBe("2 new pistes, 1 new lift");
   // 3 390 and 2 880 on the 14th are more than the 5 000 of the 15th
   expect(figures()).toBe("11 270metres downSki days2Lift rides12Most, on 14 Feb6 270 m");
-  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/days/9", "/days/8", "/days/7"]);
+  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/trips", "/days/9", "/days/8", "/days/7"]);
 });
 
 test("nothing new: no mark; a day still being analysed says so and is no best day", async () => {
@@ -227,7 +228,7 @@ const gone = () => Response.json({ error: { code: "not_found", message: "no", fi
 test("a trip that is gone: says so and leads to the list", async () => {
   show(gone);
   expect((await heading()).textContent).toBe(trips("trip.notFound"));
-  expect(screen.getByRole("link", { name: trips("trip.back") }).getAttribute("href")).toBe("/trips");
+  expect(screen.getByRole("link", { name: trips("trips.title") }).getAttribute("href")).toBe("/trips");
 });
 
 test("gone while renaming: the page says so, also over what it showed", async () => {

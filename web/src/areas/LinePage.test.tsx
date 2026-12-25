@@ -123,7 +123,9 @@ test("a ridden lift: sign, name, type, area, first day, rides and days, and the 
   await title("Chair 10");
   expect(await sentence()).toBe("First ridden 10 Jan 2025 · 23 rides on 14 days");
   expect(screen.getByText("chairlift")).toBeDefined();
+  // One link to the area, the one a level up
   expect(screen.getByRole("link", { name: "Fictive Peak" }).getAttribute("href")).toBe("/areas/3");
+  expect(document.querySelector("main a")).toBe(screen.getByRole("link", { name: "Fictive Peak" }));
   expect(dayLinks()).toHaveLength(14);
   // The days keep their device
   expect(screen.getAllByText("Suunto")).toHaveLength(14);
@@ -388,4 +390,22 @@ test("a past season without a ride offers the area, not what is left", async () 
   show("/areas/3/lifts/4?season=2024-2025", { days: total([]) });
   await sentence();
   expect(screen.getByRole("link", { name: t("area.see") }).getAttribute("href")).toBe("/areas/3?season=2024-2025");
+});
+
+test("the link up leads to the area in the season of the address, by name once the map is there", async () => {
+  show("/areas/3/lifts/1?season=2024-2025");
+  await title("Chair 10");
+  expect(screen.getByRole("link", { name: "Fictive Peak" }).getAttribute("href")).toBe("/areas/3?season=2024-2025");
+});
+
+test("while loading, the link up is there without the area's name", async () => {
+  show("/areas/3/lifts/1", { map: () => new Promise<Response>(() => {}) });
+  await settle();
+  expect(document.querySelector("main a")?.getAttribute("href")).toBe("/areas/3");
+  expect(document.querySelector("main a")?.textContent).toBe(t("area.title"));
+});
+
+test("an area that is gone: up to the areas, not to the area", async () => {
+  show("/areas/3/lifts/1", { map: () => error(404, "not_found") });
+  expect((await screen.findByRole("link", { name: t("areas.title") })).getAttribute("href")).toBe("/areas");
 });

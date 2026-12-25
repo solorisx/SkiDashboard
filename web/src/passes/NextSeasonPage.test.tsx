@@ -63,6 +63,7 @@ test("the same days: the sentence, the address without numbers, and the way back
   show(planned);
   await shown("With the same 27 days, Fictive Card would be cheapest: CHF 1 109 to 1 166");
   expect(asked).toEqual(["?basis="]);
+  expect(screen.getByRole("link", { name: "Your passes" }).getAttribute("href")).toBe("/passes");
   expect(text("[data-top]")).toContain("Starting from 27 ski days of this season so far");
   expect(text("main")).toContain("What 2026/27 would cost with each pass");
   expect(text("[data-rows]")).toContain("CHF 899 until 30 Nov 2025, then CHF 999");

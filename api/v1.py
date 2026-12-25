@@ -4,6 +4,7 @@ from django.urls import path
 
 from . import (
     areas,
+    badges,
     client_errors,
     comparison,
     days,
@@ -27,6 +28,7 @@ api = V1Api()
 api.add_router("", me.router)
 api.add_router("", maps.router)
 api.add_router("", areas.router)
+api.add_router("", badges.router)
 api.add_router("", most_ridden.router)
 api.add_router("", days.router)
 api.add_router("", season.router)

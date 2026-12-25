@@ -12,6 +12,7 @@ import { Nav } from "./Nav";
 import { NewVersion } from "./NewVersion";
 import { followedTheme, useTheme } from "./theme";
 import { action, Heading, link, Loading, message } from "./ui";
+import { remember } from "./up";
 import { navigation, rememberTheme } from "./worker";
 
 const hide = () => void (document.documentElement.style.visibility = "hidden");
@@ -47,7 +48,10 @@ export function App() {
   }, [theme, client]);
   const season = me.data?.current_season;
   useEffect(() => void (season && import("../offline/ahead").then((ahead) => ahead.start(season)).catch(() => {})), [season]);
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
+  // For the link one level up: what the history holds. Each entry, also one with the same path
+  useLayoutEffect(() => remember(location.pathname), [location]);
 
   // Somebody else has signed in, and the screens still have what they loaded before: gone before the next paint
   const id = me.data?.id;
@@ -106,6 +110,9 @@ export function App() {
       </main>
     );
   }
+  // Neither the server nor the device has an answer (offline/store.ts): as after an update whose build has nothing yet
+  const code = me.error instanceof ApiError && me.error.status === 0 ? me.error.code : "";
+  const text = code === "offline" ? t("app.offline") : t(code ? "app.unreachable" : "app.error");
   // With the navigation: without a signal the app has started and says so, it isn't a dead page
   return (
     <Frame>
@@ -114,8 +121,8 @@ export function App() {
         <div className="pb-3 min-[992px]:hidden">
           <Mark alt="" />
         </div>
-        <Heading title={t("app.error")} className={message}>
-          {t("app.error")}
+        <Heading title={text} className={message}>
+          {text}
         </Heading>
         <button type="button" className={action} onClick={() => void me.refetch()}>
           {t("app.retry")}

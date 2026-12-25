@@ -58,7 +58,6 @@ export const { t, tn } = translator({
   "pass.recordingOf": "Recording {number} of {date}",
   "pass.otherDays": "Counted for another pass",
   "pass.anotherPass": "Another pass",
-  "pass.all": "All your passes",
   "pass.nothingListed": "There is no ski day to list.",
   "pass.nothingListedYet": "Ski days will be listed here.",
   "price.edit": ", change the day ticket of {date}",

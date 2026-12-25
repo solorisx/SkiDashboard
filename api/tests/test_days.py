@@ -521,6 +521,31 @@ class BadgeTexts(DaysTestCase):
 
         self.assertEqual(list(self.texts(activity)), ["AREA:1:LIFTS:25"])
 
+    def test_the_family_and_area_of_a_badge(self):
+        activity = self.ride(on(2026, 1, 10), "gondola_and_chair")
+        ActivityBadge.objects.filter(activity=activity).delete()
+        near = make_covered_area("Neighbour")
+        self.badge(activity, "NETWORK:1:HALF", rarity="legendary", name="pass")
+        self.badge(activity, f"AREA:{near.osm_id}:LIFTS:75", rarity="gold", name="next door")
+        self.badge(activity, f"AREA:{near.osm_id}:BLACK", rarity="silver", name="black")
+        self.badge(activity, "AREA:1:PISTES:50", name="gone area")
+        self.badge(activity, "FIRST_SKI_AREA", name="visit")
+
+        found = {badge["name"]: (badge["family"], badge["area"]) for badge in self.day(activity)["badges"]}
+
+        next_door = {"id": near.pk, "name": "Neighbour"}
+        self.assertEqual(
+            found,
+            {
+                "pass": ("network_half", None),
+                "next door": ("lifts", next_door),
+                "black": ("black", next_door),
+                "gone area": ("pistes", None),
+                "visit": ("visit", self.day(activity)["area"]),
+            },
+        )
+        self.assertIsNotNone(self.day(activity)["area"])
+
     def test_rarest_first_and_no_query_per_badge(self):
         activity = make_activity(self.user)
         self.badge(activity, "AREA:1:LIFTS:25")

@@ -448,9 +448,18 @@ def with_bulk_upload(owner, shared):
     return {}
 
 
+def on_badge(owner, shared):
+    activity = make_activity(owner)
+    key = f"AREA:{activity.pk}:LIFTS:100"
+    badge = Badge.objects.create(natural_key=key, name=key, rarity="gold")
+    ActivityBadge.objects.create(activity=activity, badge=badge)
+    return {}
+
+
 # Every operation of the real API needs a case here
 CASES = {
     ("GET", "/api/v1/me"): Case(),
+    ("GET", "/api/v1/badges"): Case(make=on_badge),
     ("GET", "/api/v1/areas/{area_id}/map"): Case(
         make=on_area, shared_setup=covered_area_setup, shared=frozenset({"path.area_id"})
     ),
@@ -477,6 +486,7 @@ CASES = {
     ),
     ("GET", "/api/v1/season"): Case(make=two_seasons),
     ("GET", "/api/v1/recap"): Case(make=on_new_area, plain={"query.season": "2025-2026"}),
+    ("GET", "/api/v1/recap/cost"): Case(make=on_new_area, plain={"query.season": "2025-2026"}),
     ("GET", "/api/v1/seasons"): Case(make=a_new_season),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
     ("GET", "/api/v1/trips"): Case(make=with_trip),

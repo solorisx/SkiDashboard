@@ -486,7 +486,7 @@ class ShareImageTests(ViewBase):
     SEASON = "2025-2026"
     GENERATORS = {
         "activity_image": "activities.utils.image_generator.generate_activity_share_image_bytes",
-        "season_image": "activities.utils.image_generator.generate_season_share_image_bytes",
+        "season_image": "activities.utils.season_image.season_image_bytes",
     }
     ERROR_BODY = b"Error generating share image. Please try again later."
 
@@ -535,7 +535,7 @@ class ShareImageTests(ViewBase):
 
     def test_denied_season_request_runs_no_aggregate(self):
         self.use_up_allowance()
-        with mock.patch("activities.views.insights.get_user_activities_base_query") as base_query:
+        with mock.patch("api.recap.recap") as base_query:
             self.assert_denied(self.season_image())
         base_query.assert_not_called()
         self.mocks["season_image"].assert_not_called()

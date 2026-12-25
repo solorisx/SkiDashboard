@@ -4,15 +4,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { searched } from "../api/areas";
 import { networksQuery } from "../api/passes";
 import { searchQuery } from "../areas/AreaSearch";
-import { Failed, link, Loading } from "../app/ui";
+import { Failed, link, Loading, secondary } from "../app/ui";
 import { formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
 
 // What the form of a pass and its search share. The fields look like those of the ticket price
 export const field =
   "min-h-11 w-full min-w-0 rounded-lg border border-border-strong bg-bg-card px-3 text-base text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
-export const secondary =
-  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
 export const box = "rounded-xl border border-border bg-bg-card";
 // Styles, not classes, for what only the forms need: classes load with the app
 export const DANGER = "var(--sl-danger-text)";
