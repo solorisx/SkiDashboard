@@ -124,7 +124,9 @@ def coverage(request):
     """Public list of the covered ski areas, grouped by country."""
 
     def country_name(area):
-        return str(countries.name(area["country"]) or "") if area["country"] else ""
+        code = area["country"]
+        # Kosovo has no ISO code, so ``django_countries`` has no name for it
+        return ("Kosovo" if code == "XK" else str(countries.name(code) or "")) if code else ""
 
     # Areas without a country go last, under "Other"
     ordered = sorted(_covered_areas(), key=lambda area: (not country_name(area), country_name(area)))

@@ -18,7 +18,7 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
-from django.db import connection
+from django.db import OperationalError, connection, connections
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -590,6 +590,18 @@ class PlaceTests(PlacesTestCase):
         self.assertEqual(self.place(area), (None, "CH"))
 
 
+class LockTests(PlacesTestCase):
+    def test_a_run_waits_for_the_one_before(self):
+        other = connections.create_connection("default")
+        self.addCleanup(other.close)
+        with other.cursor() as cursor:  # another run, until its connection closes
+            cursor.execute("SELECT pg_advisory_lock(%s, 0)", [places.LOCK_NAMESPACE])
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout = '200ms'")
+        with self.assertRaisesMessage(OperationalError, "lock timeout"):
+            places.update_places()
+
+
 def make_way_of(area, at):
     """A way of an area without an outline, starting ``at``."""
     way, _ = make_way([at, (at[0], at[1] + 50)])
@@ -805,6 +817,12 @@ class AdminPlaceTests(PlacesTestCase):
             response = self.client.post(url, {**data, **changes})
         self.assertEqual(response.status_code, 302, getattr(response, "context", None) and response.context["errors"])
         area.refresh_from_db()
+
+    def test_kosovo_has_its_name_on_the_public_list(self):
+        cache.clear()
+        self.area(10, 10, 20, 20, name="Brezovica", country="XK")
+        response = self.client.get(reverse("coverage"))
+        self.assertEqual([name for name, _ in response.context["countries"]], ["Kosovo"])
 
     def test_an_area_in_kosovo_can_be_saved(self):
         area = self.area(country="XK")
