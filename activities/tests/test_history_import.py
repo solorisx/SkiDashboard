@@ -754,6 +754,265 @@ class FirstListingTests(HistoryBase):
         self.assertNotIn("secret-text", "".join(logs.output))
 
 
+class PutFirstTests(HistoryBase):
+    def marked(self, user):
+        return cache.get(history_import.first_key(user.id)) is not None
+
+    def list_all(self, user):
+        while self.state(user) is None or self.state(user)["before"] is not None:
+            self.step()
+
+    def next_day(self):
+        self.now += timedelta(days=1)
+        self.run_chain()
+
+    def test_all_days_of_a_first_person_come_before_the_others_newest_first_and_none_twice(self):
+        a = self.add_user("a", days_ago=[100, 200])
+        b = self.add_user("b", days_ago=[100, 200, 200, 300, 400, 500, 600], first_id=11)
+        history_import.put_first(b.id)
+        with mock.patch.object(history_import, "PAGE_SIZE", 3):  # the pages overlap
+            self.run_chain()
+        ids = self.ids()
+        self.assertEqual(sorted(ids[:7]), list(range(11, 18)))
+        self.assertEqual([self.history[b.id][i] for i in ids[:7]], sorted(self.history[b.id].values(), reverse=True))
+        self.assertEqual(ids[7:], [1, 2])
+        self.assertTrue(self.state(a)["done"] and self.state(b)["done"])
+
+    def test_everything_is_listed_before_the_first_import(self):
+        a = self.add_user("a", days_ago=[100, 150, 200, 250, 300])
+        history_import.put_first(a.id)
+        with mock.patch.object(history_import, "PAGE_SIZE", 3):
+            while self.state(a) is None or self.state(a)["before"] is not None:
+                row = history_import.overview([a.id])[a.id]
+                self.assertTrue(self.state(a) is None or row["at_least"])
+                self.step()
+        self.assertEqual(self.imports, [])
+        self.assertEqual(self.state(a)["ids"], [1, 2, 3, 4, 5])
+        row = history_import.overview([a.id])[a.id]
+        self.assertEqual((row["left"], row["at_least"], row["listed"]), (5, False, True))
+
+    def test_put_first_part_way_through_the_walk_appends_the_older_pages(self):
+        a = self.add_user("a", days_ago=[100, 150, 200, 250, 300, 350])
+        with mock.patch.object(history_import, "PAGE_SIZE", 3):
+            self.steps_until_imports(1)
+            history_import.put_first(a.id)
+            while self.state(a)["before"] is not None:
+                self.step()
+            self.assertEqual(self.imports, [(a.id, 1)])
+            self.assertEqual(self.state(a)["ids"], [2, 3, 4, 5, 6])
+            while self.queue:
+                self.step()
+        self.assertEqual(self.ids(), [1, 2, 3, 4, 5, 6])
+
+    @override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=2)
+    def test_the_days_are_not_counted_and_the_others_still_get_at_most_the_allowance(self):
+        a = self.add_user("a", days_ago=[100, 200, 300])
+        b = self.add_user("b", days_ago=[100, 200, 300, 400], first_id=11)
+        history_import.put_first(b.id)
+        self.run_chain()
+        self.assertEqual(self.ids(), [11, 12, 13, 14, 1, 2])
+        self.assertEqual(self.day()["count"], 2)
+        self.assertIsNone(cache.get(history_import.LEASE_KEY))
+        self.next_day()
+        self.assertEqual(self.ids(a), [1, 2, 3])
+
+    @override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=1)
+    def test_put_first_after_the_allowance_was_used_up_starts_at_once(self):
+        a = self.add_user("a", days_ago=[100, 200])
+        b = self.add_user("b", days_ago=[100, 200], first_id=11)
+        self.run_chain()
+        self.assertEqual((self.ids(), self.queue), ([1], []))
+
+        self.assertTrue(history_import.put_first(b.id))
+        self.assertEqual(len(self.queue), 1)
+        while self.queue:
+            self.step()
+        self.assertEqual(self.ids(), [1, 11, 12])
+        self.assertEqual(self.day()["count"], 1)
+        self.assertEqual(self.state(a)["ids"], [2])
+
+    def test_two_first_people_take_turns(self):
+        self.add_user("a", days_ago=[100])
+        b = self.add_user("b", days_ago=[100, 200], first_id=11)
+        c = self.add_user("c", days_ago=[100, 200], first_id=21)
+        history_import.put_first(b.id)
+        history_import.put_first(c.id)
+        self.run_chain()
+        self.assertEqual(self.ids(), [11, 21, 12, 22, 1])
+
+    def test_high_usage_and_a_429_wait_and_the_count_stays(self):
+        a = self.add_user("a", days_ago=[100])
+        cache.set(history_import.GLOBAL_KEY, {"day": "2026-03-10", "count": 7, "last_user": 0})
+        history_import.put_first(a.id)
+        with mock.patch("activities.reprocess_campaign.usage_high", return_value=True):
+            self.step()
+        self.assertEqual((self.listings, [c for _, c in self.queue]), ([], [900]))
+        self.list_all(a)
+        self.import_errors[1] = [fault(429)]
+        self.step()
+        self.assertEqual([c for _, c in self.queue], [900])
+        self.assertEqual((self.state(a)["ids"], self.state(a)["tries"], self.day()["count"]), ([1], 0, 7))
+        self.assertTrue(self.marked(a))
+
+    @override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=1)
+    def test_a_429_after_the_allowance_was_used_up_waits_and_goes_on(self):
+        a = self.add_user("a", days_ago=[100])
+        cache.set(history_import.GLOBAL_KEY, {"day": "2026-03-10", "count": 1, "last_user": 0})
+        history_import.put_first(a.id)
+        self.list_all(a)
+        self.import_errors[1] = [fault(429)]
+        self.step()
+        self.assertEqual([c for _, c in self.queue], [900])
+        cache.delete(strava_quota.USAGE_CACHE_KEY)
+        self.step()
+        self.assertEqual((self.ids(), self.day()["count"]), ([1], 1))
+
+    def test_the_mark_is_read_once_per_import(self):
+        a = self.add_user("a", days_ago=[100, 200])
+        history_import.put_first(a.id)
+        self.list_all(a)
+
+        def fail_after_back_in_turn(user, pk):
+            history_import.back_in_turn(a.id)
+            raise fault(429)
+
+        cache.set(history_import.GLOBAL_KEY, {"day": "2026-03-10", "count": 7, "last_user": 0})
+        self.patch("activities.tasks.load_activity", fail_after_back_in_turn)
+        self.step()
+        self.assertEqual(self.day()["count"], 7)
+
+    def test_the_mark_is_gone_when_all_days_are_in(self):
+        a = self.add_user("a", days_ago=[100])
+        history_import.put_first(a.id)
+        self.run_chain()
+        self.assertFalse(self.marked(a))
+        self.assertTrue(self.state(a)["done"])
+
+    def test_the_mark_stays_while_a_late_day_waits(self):
+        a = self.add_user("a", days_ago=[100])
+        history_import.put_first(a.id)
+        self.import_errors[1] = [DatabaseError("x"), DatabaseError("x")]
+        self.list_all(a)
+        with self.assertLogs("activities.tasks", "WARNING"):
+            self.step()
+            self.step()
+        self.assertEqual((self.state(a)["ids"], self.state(a)["retrying"]), ([1], True))
+        self.assertTrue(self.marked(a))
+        while self.queue:
+            self.step()
+        self.assertEqual(self.ids(), [1])
+        self.assertFalse(self.marked(a))
+
+    def test_put_first_is_refused_for_someone_whose_days_are_all_in(self):
+        a = self.add_user("a")
+        self.run_chain()
+        self.assertFalse(history_import.put_first(a.id))
+        self.assertFalse(self.marked(a))
+        self.assertEqual(self.queue, [])
+
+    def test_a_walk_that_ends_while_the_mark_is_being_set_leaves_none(self):
+        a = self.add_user("a", days_ago=[100])
+        self.steps_until_imports(1)
+        real = cache.set
+
+        def set_then_finish(key, *args, **kwargs):
+            real(key, *args, **kwargs)
+            if key == history_import.first_key(a.id):
+                while self.queue:
+                    self.step()
+
+        with mock.patch.object(history_import.cache, "set", set_then_finish):
+            history_import.put_first(a.id)
+        self.assertTrue(self.state(a)["done"])
+        self.assertFalse(self.marked(a))
+
+    def test_a_first_person_with_a_broken_link_is_left_alone_until_midnight(self):
+        a = self.add_user("a", days_ago=[100])
+        self.add_user("b", days_ago=[100], first_id=11)
+        self.tokens[a.id] = self.list_errors[a.id] = ValueError("No Strava token found")
+        history_import.put_first(a.id)
+        self.run_chain()
+        self.assertEqual(self.ids(), [11])
+        self.assertTrue(self.marked(a))
+        del self.tokens[a.id], self.list_errors[a.id]
+        self.next_day()
+        self.assertEqual(self.ids(a), [1])
+
+    @override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=1)
+    def test_a_broken_link_ends_the_chain_once_the_allowance_is_used_up(self):
+        a = self.add_user("a", days_ago=[100])
+        self.add_user("b", days_ago=[100], first_id=11)
+        cache.set(history_import.GLOBAL_KEY, {"day": "2026-03-10", "count": 1, "last_user": 0})
+        self.list_errors[a.id] = ValueError("No Strava token found")
+        history_import.put_first(a.id)
+        self.run_chain()
+        self.assertEqual((self.imports, len(self.listings), self.queue), ([], 1, []))
+
+    def test_a_disconnected_person_blocks_nobody(self):
+        a = self.add_user("a", days_ago=[100])
+        self.add_user("b", days_ago=[100], first_id=11)
+        history_import.put_first(a.id)
+        SocialAccount.objects.filter(user=a).delete()
+        while self.queue:
+            self.step()
+        self.assertEqual(self.ids(), [11])
+
+    def test_back_in_turn_during_the_walk_loses_and_doubles_no_day(self):
+        a = self.add_user("a", days_ago=[100, 150, 200, 250, 300])
+        self.add_user("b", days_ago=[100, 200], first_id=11)
+        history_import.put_first(a.id)
+        with mock.patch.object(history_import, "PAGE_SIZE", 3):
+            for _ in range(2):
+                self.step()
+            history_import.back_in_turn(a.id)
+            while self.queue:
+                self.step()
+        self.assertEqual(sorted(self.ids()), [1, 2, 3, 4, 5, 11, 12])
+        self.assertEqual(self.day()["count"], 7)
+
+    def test_a_full_import_keeps_the_mark_and_loses_no_day(self):
+        a = self.add_user("a", days_ago=[100, 200, 300])
+        history_import.put_first(a.id)
+        while len(self.imports) < 1:
+            self.step()
+        history_import.reset(a.id, NOW)
+        self.assertTrue(self.marked(a))
+        while self.queue:
+            self.step()
+        self.assertEqual(sorted(self.ids()), [1, 2, 3])
+
+    def test_a_lost_cache_puts_the_person_back_in_turn_and_loses_no_day(self):
+        a = self.add_user("a", days_ago=[100, 200, 300])
+        history_import.put_first(a.id)
+        while len(self.imports) < 1:
+            self.step()
+        cache.clear()
+        self.queue.clear()
+        self.assertFalse(history_import.overview([a.id])[a.id]["first"])
+        self.run_chain()
+        self.assertEqual(sorted(self.ids()), [1, 2, 3])
+
+    def test_a_deleted_account_leaves_no_mark(self):
+        a = self.add_user("a", days_ago=[100])
+        history_import.put_first(a.id)
+        pk = a.pk
+        a.delete()
+        clean_up_deleted_user(pk)
+        self.assertIsNone(cache.get(history_import.first_key(pk)))
+        while self.queue:
+            self.step()
+        self.assertEqual(self.imports, [])
+
+    @override_settings(HISTORY_IMPORT_DAILY_ALLOWANCE=1)
+    def test_a_first_person_is_running_when_the_allowance_is_used_up(self):
+        a = self.add_user("a", days_ago=[100])
+        b = self.add_user("b", days_ago=[100], first_id=11)
+        cache.set(history_import.GLOBAL_KEY, {"day": "2026-03-10", "count": 1, "last_user": 0})
+        history_import.put_first(a.id)
+        self.assertEqual(history_import.status(a.id), {"state": "running"})
+        self.assertEqual(history_import.status(b.id)["state"], "waiting")
+
+
 class StatusTests(HistoryBase):
     def history_of(self, user):
         self.client.force_login(user)

@@ -1,5 +1,6 @@
 """Refreshing a Strava token: one caller at a time, over real database connections and threads."""
 
+import json
 import logging
 import os
 import socket
@@ -13,11 +14,12 @@ import requests
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from stravalib.exc import Fault
 
 from activities import strava_interface
+from core import error_reports
 
 User = get_user_model()
 
@@ -236,6 +238,102 @@ class TokenRefreshTests(TransactionTestCase):
 
         self.assertEqual(self.row(), ("old", "refresh-0"))
         self.assert_row_is_free()
+
+
+class RefusedRefreshTests(TransactionTestCase):
+    """How loud a refused refresh is, read by the real stravalib."""
+
+    PROBE = "probe-answer"
+
+    def setUp(self):
+        self.user = User.objects.create_user("a", "a@example.com")
+        app = SocialApp.objects.create(provider="strava", name="Strava", client_id="1", secret="probe-secret")
+        account = SocialAccount.objects.create(user=self.user, provider="strava", uid="1")
+        SocialToken.objects.create(
+            app=app, account=account, token="old", token_secret="probe-refresh", expires_at=timezone.now()
+        )
+
+    def refused(self, status, body=None, error=None):
+        """Refresh against this answer; return the one log record and the exception."""
+        reply = requests.Response()
+        reply.status_code = status
+        reply._content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        with (
+            mock.patch("requests.Session.request", return_value=reply, side_effect=error),
+            self.assertLogs("activities.strava_interface", "DEBUG") as logs,
+        ):
+            try:
+                strava_interface.get_access_token(self.user)
+            except Exception as exc:
+                raised = exc
+            else:
+                self.fail("the refresh did not raise")
+        (record,) = logs.records
+        return record, raised
+
+    def errors(self, resource, code="invalid"):
+        return [{"resource": resource, "field": self.PROBE, "code": code}]
+
+    def test_a_refused_app_is_an_error(self):
+        for status in (400, 401, 403):
+            for errors in (self.errors("Application"), self.errors("Application")[0]):
+                with self.subTest(status=status, errors=errors):
+                    record, raised = self.refused(status, {"message": self.PROBE, "errors": errors})
+                    self.assertEqual(record.levelname, "ERROR")
+                    self.assertIsInstance(raised, Fault)
+                    # The record has no exception of its own: the mail takes the one being handled when it is logged
+                    self.assertIsNone(record.exc_info)
+                    written = logging.Formatter().format(record)
+                    for probe in (self.PROBE, "probe-secret", "probe-refresh", "a@example.com"):
+                        self.assertNotIn(probe, written)
+
+    @override_settings(ERROR_REPORT_EMAIL="reports@example.test")
+    def test_a_refused_app_is_reported_once(self):
+        reply = requests.Response()
+        reply.status_code = 401
+        reply._content = json.dumps({"message": self.PROBE, "errors": self.errors("Application")}).encode()
+        error_reports.reset()
+        self.addCleanup(error_reports.reset)
+        # No assertLogs here: it would take the handler that mails out of the way
+        with mock.patch("requests.Session.request", return_value=reply):
+            with mock.patch.object(error_reports, "_publish") as publish:
+                for _ in range(2):
+                    with self.assertRaises(Fault):
+                        strava_interface.get_access_token(self.user)
+        publish.assert_called_once()
+        report = publish.call_args.args[0]
+        self.assertTrue(report["exception"].startswith("stravalib.exc."), report["exception"])
+        self.assertIn("refresh_strava_token", [frame["function"] for frame in report["frames"]])
+        for probe in (self.PROBE, "probe-secret", "probe-refresh", "a@example.com"):
+            self.assertNotIn(probe, json.dumps(report))
+
+    def test_everything_else_is_a_warning(self):
+        limit = {"message": "Rate Limit Exceeded", "errors": self.errors("Application", "exceeded")}
+        application = {"errors": self.errors("Application")}
+        cases = {
+            "the token": (400, {"errors": self.errors("RefreshToken")}, Fault),
+            "rate limit": (429, limit, Fault),
+            "server error": (503, application, Fault),
+            "not JSON": (400, b"<html>Application</html>", Fault),
+            "a list": (400, ["Application"], Fault),
+            "errors are text": (400, {"errors": "Application"}, Fault),
+            "no errors": (401, {"message": "Application"}, Fault),
+        }
+        for name, (status, body, expected) in cases.items():
+            with self.subTest(name):
+                record, raised = self.refused(status, body)
+                self.assertEqual(record.levelname, "WARNING")
+                self.assertIsInstance(raised, expected)
+
+    def test_a_timeout_is_a_warning(self):
+        record, raised = self.refused(200, {}, error=requests.Timeout())
+        self.assertEqual(record.levelname, "WARNING")
+        self.assertIsInstance(raised, requests.Timeout)
+
+    def test_a_fault_without_a_response_is_a_warning(self):
+        record, raised = self.refused(200, {"access_token": "", "refresh_token": "r", "expires_at": 2000000000})
+        self.assertEqual(record.levelname, "WARNING")
+        self.assertIsInstance(raised, Fault)
 
 
 class UnusableResponseTests(TransactionTestCase):

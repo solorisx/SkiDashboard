@@ -16,6 +16,17 @@ logger.info("LOADING core.strava_adapter module")
 logger.info("=" * 80)
 
 
+def _refuses_application(exception):
+    """
+    True if the answer that allauth quotes in its error says that Strava refuses our app. There is no status, so a
+    rate limit answer, which names the application too, is told apart by its code. The text is never logged.
+    """
+    if not isinstance(exception, OAuth2Error):
+        return False
+    text = str(exception)
+    return '"Application"' in text and "exceeded" not in text.lower()
+
+
 class CustomStravaProvider(StravaProvider):
     """Custom Strava provider with dynamic scopes."""
 
@@ -108,8 +119,11 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
 
         Types and codes only: the exception text can quote Strava's response.
         """
+        level = logging.INFO if error == AuthError.CANCELLED else logging.WARNING
+        if _refuses_application(exception):
+            level = logging.ERROR  # nobody can sign in with Strava: mailed
         logger.log(
-            logging.INFO if error == AuthError.CANCELLED else logging.WARNING,
+            level,
             f"Strava authentication error: provider={provider.id}, error={error}, exception={type(exception).__name__}",
         )
         state = (extra_context or {}).get("state") or {}

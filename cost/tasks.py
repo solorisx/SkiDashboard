@@ -54,7 +54,7 @@ def fill_area_country(self, area_id):
 @shared_task
 def recompute_activity_costs(user_id):
     """Bring the stored cost and value of the user's activities in line with their season passes."""
-    # Imported here: cost.prices reads the world map at import time, which app start-up doesn't need
+    # Imported here: app start-up doesn't need the costing code
     from .costing import compute_activity_cost, queue_country_follow_up
 
     user = User.objects.filter(pk=user_id).first()
