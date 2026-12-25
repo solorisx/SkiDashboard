@@ -34,7 +34,7 @@ const unitOf = (family: Exclude<Badge["family"], "visit">) =>
   family === "network_visited" || family === "network_half" ? "areas" : family;
 
 /** The area's page, where one can be opened: an area the app doesn't cover has a name and no page. */
-const areaPage = (area: Place | null) => (area?.id ? `/areas/${area.id}` : null);
+const areaPage = (area: Place | null) => (area?.has_page ? `/areas/${area.id}` : null);
 const passList = (name: string) => `/areas?${new URLSearchParams({ pass: name })}`;
 
 /** Where what is missing for the badge is shown. */
@@ -120,7 +120,7 @@ function Near({ badges }: { badges: Next[] }) {
       <ul ref={list} className={`@container divide-y divide-border ${card}`}>
         {shown.map((badge) => (
           <li
-            key={`${badge.family}-${badge.area?.id ?? badge.area?.name}-${badge.network?.id}`}
+            key={`${badge.family}-${badge.area?.id}-${badge.network?.id}`}
             className="first:rounded-t-xl last:rounded-b-xl"
           >
             <NearRow badge={badge} />
@@ -180,7 +180,7 @@ function cardsOf(earned: Earned[]): Card[] {
       continue;
     }
     const cards = isNetwork(badge) ? networks : areas;
-    const key = `${isNetwork(badge) ? "network" : "area"}-${place.id ?? place.name}`;
+    const key = `${isNetwork(badge) ? "network" : "area"}-${place.id}`;
     let found = cards.get(key);
     if (!found) {
       const to = isNetwork(badge) ? passList(place.name) : areaPage(badge.area);

@@ -1,5 +1,5 @@
 import { focusManager, onlineManager, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -402,6 +402,17 @@ test("badges are the items of one list, in the order of the answer", async () =>
   await heading();
   const items = screen.getByRole("region", { name: t("day.badges") }).querySelectorAll("li");
   expect([...items].map((item) => item.textContent)).toEqual(badges.map((b) => `${b.name}${t(`rarity.${b.rarity}`)}`));
+});
+
+test("under the badges of a day, the way to all of them; without a badge, none", async () => {
+  show(day({ badges: [{ name: "Fictive Badge", rarity: "gold", description: "" }] }));
+  await heading();
+  const region = screen.getByRole("region", { name: t("day.badges") });
+  expect(within(region).getByRole("link", { name: "All badges" }).getAttribute("href")).toBe("/areas/badges");
+  cleanup();
+  show(day({ badges: [] }));
+  await heading();
+  expect(screen.queryByRole("link", { name: "All badges" })).toBeNull();
 });
 
 test("the heading takes the focus and the document is named after the day", async () => {

@@ -1,3 +1,4 @@
+import type { Badges } from "../api/badges";
 import type { AreaMap, Ridden } from "../api/areas";
 
 type Lift = [id: number, name: string | null, type: string];
@@ -66,3 +67,35 @@ export const ridden = (
     excluded_lift_types: excluded,
   };
 };
+
+type Earned = Badges["earned"][number];
+type Next = Badges["next"][number];
+
+export const badgeArea = (id: number, name: string, country: string | null = "CH", has_page = true) => ({ id, name, country, has_page });
+
+export const earnedBadge = (family: Earned["family"], change: Partial<Earned> = {}): Earned => ({
+  family,
+  step: family === "lifts" || family === "pistes" ? 100 : null,
+  rarity: "gold",
+  name: `Stored name of ${family}`,
+  description: "",
+  day_id: 1,
+  date: "2025-03-09",
+  area: badgeArea(3, "Fictive Peak"),
+  network: null,
+  new_since: 0,
+  ...change,
+});
+
+export const nextBadge = (family: Next["family"], done: number, needed: number, change: Partial<Next> = {}): Next => ({
+  family,
+  step: family === "lifts" || family === "pistes" ? 100 : null,
+  rarity: "gold",
+  name: `Stored name of ${family}`,
+  area: badgeArea(3, "Fictive Peak"),
+  network: null,
+  done,
+  needed,
+  to_go: needed - done,
+  ...change,
+});

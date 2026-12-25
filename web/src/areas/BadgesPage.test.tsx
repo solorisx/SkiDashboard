@@ -1,0 +1,209 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, expect, test, vi } from "vitest";
+
+import type { Badges } from "../api/badges";
+import { createQueryClient } from "../app/queryClient";
+import { t } from "../messages/badges";
+import { BadgesPage } from "./BadgesPage";
+import { badgeArea, earnedBadge, nextBadge } from "./fixtures";
+
+const error = (status: number, code = "") => Response.json({ error: { code, message: "", fields: [] } }, { status });
+const example = { id: 7, name: "Example Pass" };
+const onPass = { area: null, network: example };
+
+function show(answer: () => Response | Promise<Response>, path = "/areas/badges") {
+  vi.stubGlobal("fetch", async () => answer());
+  const router = createMemoryRouter([{ path: "/areas/badges", element: <BadgesPage /> }], { initialEntries: [path] });
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+const found = (earned: Badges["earned"] = [], next: Badges["next"] = []) => () => Response.json({ earned, next });
+/** So many within reach, each of its own area. */
+const near = (count: number) =>
+  Array.from({ length: count }, (_, i) => nextBadge("lifts", 7, 9, { area: badgeArea(i + 1, `Area ${i + 1}`) }));
+const section = async (name: RegExp) => screen.findByRole("region", { name });
+const rows = (region: HTMLElement) => within(region).queryAllByRole("listitem");
+
+afterEach(cleanup);
+
+test("within reach: name, place, what is left and how far, each row one link to what is missing", async () => {
+  show(
+    found(
+      [],
+      [
+        nextBadge("red", 23, 24),
+        nextBadge("pistes", 98, 102, { step: 50, rarity: "silver" }),
+        nextBadge("network_visited", 15, 20, { ...onPass, rarity: "platinum" }),
+      ],
+    ),
+  );
+  const listed = rows(await section(/Nearly there/));
+  expect(listed.map((row) => row.textContent)).toEqual([
+    "Every red pisteFictive Peak1 red piste to go23 of 24",
+    "Half of the pistesFictive Peak4 pistes to go98 of 102",
+    "Every area visitedExample Pass5 areas to go15 of 20",
+  ]);
+  const links = listed.map((row) => within(row).getByRole("link"));
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/areas/3?show=left&kind=red",
+    "/areas/3?show=left&kind=pistes",
+    "/areas?pass=Example+Pass",
+  ]);
+  expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+    "Every red piste, Fictive Peak, Gold, 1 of 24 red piste to go",
+    "Half of the pistes, Fictive Peak, Silver, 4 of 102 pistes to go",
+    "Every area visited, Example Pass, Platinum, 5 of 20 areas to go",
+  ]);
+  for (const row of listed) expect(row.querySelector("[data-ring]")?.getAttribute("aria-hidden")).toBe("true");
+  expect(screen.queryByRole("region", { name: /Earned/ })).toBeNull();
+});
+
+test.each([
+  ["lifts", "1 lift to go", "2 lifts to go"],
+  ["pistes", "1 piste to go", "2 pistes to go"],
+  ["blue", "1 blue piste to go", "2 blue pistes to go"],
+  ["red", "1 red piste to go", "2 red pistes to go"],
+  ["black", "1 black piste to go", "2 black pistes to go"],
+  ["network_visited", "1 area to go", "2 areas to go"],
+  ["network_half", "1 area to go", "2 areas to go"],
+] as const)("%s: one and several to go", async (family, one, several) => {
+  const change = family.startsWith("network") ? onPass : {};
+  show(found([], [nextBadge(family, 8, 9, change), nextBadge(family, 7, 9, { ...change, area: badgeArea(4, "Other") })]));
+  const [first, second] = rows(await section(/Nearly there/));
+  expect(first!.textContent).toContain(one);
+  expect(second!.textContent).toContain(several);
+});
+
+test("the ring is never closed", async () => {
+  show(found([], [nextBadge("pistes", 101, 102), nextBadge("lifts", 0, 9), nextBadge("red", 1, 2)]));
+  const drawn = rows(await section(/Nearly there/)).map((row) => row.querySelectorAll("circle")[1]?.getAttribute("stroke-dasharray"));
+  expect(drawn).toEqual(["93 100", undefined, "50 100"]);
+});
+
+test.each([1, 4])("%i in progress: all of them, and no button", async (count) => {
+  show(found([], near(count)));
+  expect(rows(await section(/Nearly there/))).toHaveLength(count);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("14 in progress: the first 4, then all in place, the focus on the first of the new ones", async () => {
+  const router = show(found([], near(14)));
+  const region = await section(/Nearly there/);
+  expect(rows(region)).toHaveLength(4);
+  const button = screen.getByRole("button", { name: t("badges.showAll", { count: 14 }) });
+  button.focus();
+  fireEvent.click(button);
+  await vi.waitFor(() => expect(rows(region)).toHaveLength(14));
+  expect(document.activeElement).toBe(within(rows(region)[4]!).getByRole("link"));
+  expect(router.state.location.search).toBe("?all=1");
+  expect(router.state.historyAction).toBe("REPLACE");
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("an address with all open leaves the focus on the heading", async () => {
+  show(found([], near(6)), "/areas/badges?all=1");
+  expect(rows(await section(/Nearly there/))).toHaveLength(6);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+});
+
+test("nothing in progress: that part is left out", async () => {
+  show(found([earnedBadge("lifts")]));
+  await section(/Earned 1/);
+  expect(screen.queryByRole("region", { name: /Nearly there/ })).toBeNull();
+});
+
+test("earned: a card per area with the newest first, then the networks; names from family and step", async () => {
+  show(
+    found([
+      earnedBadge("network_half", { ...onPass, rarity: "legendary" }),
+      earnedBadge("lifts", { rarity: "platinum", new_since: 2 }),
+      earnedBadge("pistes", { step: 25, rarity: "bronze", area: badgeArea(4, "Musterberg", "AT"), date: "2025-02-16" }),
+      earnedBadge("black", { new_since: 1 }),
+      earnedBadge("visit", { rarity: "bronze", new_since: 0, area: badgeArea(5, "No Country", null) }),
+    ]),
+  );
+  const region = await section(/Earned 5/);
+  const cards = within(region).getAllByRole("heading", { level: 3 });
+  expect(cards.map((card) => card.textContent)).toEqual(["Fictive PeakSwitzerland", "MusterbergAustria", "No Country", "Example Pass"]);
+  expect(cards.map((card) => within(card).getByRole("link").getAttribute("href"))).toEqual([
+    "/areas/3",
+    "/areas/4",
+    "/areas/5",
+    "/areas?pass=Example+Pass",
+  ]);
+  expect(rows(region).map((row) => row.textContent)).toEqual([
+    "Every liftPlatinum · 9 Mar 20252 new lifts since",
+    "Every black pisteGold · 9 Mar 20251 new black piste since",
+    "A quarter of the pistesBronze · 16 Feb 2025",
+    "First visitBronze · 9 Mar 2025",
+    "Every area half riddenLegendary · 9 Mar 2025",
+  ]);
+  // Only those with something new lead anywhere
+  expect(rows(region).map((row) => within(row).queryByRole("link")?.getAttribute("href") ?? null)).toEqual([
+    "/areas/3?show=left&kind=lifts",
+    "/areas/3?show=left&kind=black",
+    null,
+    null,
+    null,
+  ]);
+});
+
+test("an area without a page is named and not linked", async () => {
+  const bare = badgeArea(9, "Bare Hill", "CH", false);
+  show(found([earnedBadge("lifts", { area: bare, new_since: 1 })], [nextBadge("pistes", 1, 2, { area: bare })]));
+  const earned = await section(/Earned 1/);
+  expect(within(earned).getByRole("heading", { level: 3 }).textContent).toBe("Bare HillSwitzerland");
+  expect(rows(await section(/Nearly there/))[0]!.textContent).toContain("Bare Hill");
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("an area or a network that is gone: the stored name, in a card of its own without a link", async () => {
+  show(found([earnedBadge("lifts", { area: null, name: "Old Hill: all lifts" }), earnedBadge("network_half", { area: null })]));
+  const region = await section(/Earned 2/);
+  expect(within(region).getByRole("heading", { level: 3 }).textContent).toBe(t("badges.unlisted"));
+  expect(rows(region).map((row) => row.textContent)).toEqual([
+    "Old Hill: all liftsGold · 9 Mar 2025",
+    "Stored name of network_halfGold · 9 Mar 2025",
+  ]);
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("60 badges and a name of 60 characters", async () => {
+  const name = "Panoramaabfahrt Unterer Gletscherweg zur Mittelstation Fern";
+  show(found(Array.from({ length: 60 }, (_, i) => earnedBadge("visit", { day_id: i, area: badgeArea(i + 1, name) }))));
+  expect(rows(await section(/Earned 60/))).toHaveLength(60);
+});
+
+test("loading: room for the list, said to a screen reader", async () => {
+  show(() => new Promise<Response>(() => {}));
+  expect((await screen.findByRole("status")).textContent).toBe("Loading…");
+  expect(document.querySelectorAll("[data-waiting] li")).toHaveLength(4);
+});
+
+test("no ski day: the sentence of Areas and the way to import", async () => {
+  show(found());
+  expect((await screen.findByRole("link", { name: "Import a ski day" })).getAttribute("href")).toBe("/import");
+  expect(screen.queryByRole("region")).toBeNull();
+});
+
+test("a limited plan: said, without a retry", async () => {
+  show(() => error(403, "plan_limit"));
+  expect(await screen.findByText(t("badges.planLimit"))).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("a failure: the message and a retry that works", async () => {
+  let fail = true;
+  show(() => (fail ? error(400) : found([earnedBadge("lifts")])()));
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  fail = false;
+  fireEvent.click(retry);
+  expect(await section(/Earned 1/)).toBeTruthy();
+});

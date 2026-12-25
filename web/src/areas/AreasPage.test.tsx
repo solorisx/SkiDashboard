@@ -763,6 +763,8 @@ test.each([
   show(list(area(1, "Able")), path, 0, () => Response.json(totalsOf({ lifts: figures(1, 4) })));
   const entry = await screen.findByRole("link", { name: t("most.entry") });
   expect(entry.getAttribute("href")).toBe(to);
+  // Beside it, all time whatever the period
+  expect(screen.getByRole("link", { name: "Badges" }).getAttribute("href")).toBe("/areas/badges");
 });
 
 // Any season: the rows name it by their number of ridden lifts
