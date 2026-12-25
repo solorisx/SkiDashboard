@@ -77,6 +77,17 @@ def _strava_has_no_answer(exc):
     return isinstance(exc, ObjectNotFound) or (isinstance(exc, Fault) and (status or 0) >= 500)
 
 
+def _names_application(response):
+    """Whether any error of a response names the app. ``_named_resource`` gives the token precedence."""
+    try:
+        errors = response.json()["errors"]
+        if isinstance(errors, dict):
+            errors = [errors]
+        return any(isinstance(error, dict) and error.get("resource") == "Application" for error in errors)
+    except Exception:
+        return False
+
+
 def _listing_is_refused(exc, user_id):
     """Whether a listing failed for nothing the owner can fix: this user's link is dead, or Strava is away.
 
@@ -86,8 +97,10 @@ def _listing_is_refused(exc, user_id):
         return not SocialToken.objects.filter(account__user_id=user_id).exists()
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None)
+    if status in (400, 401) and _names_application(response):
+        return False
     if status == 401:
-        return _named_resource(response) != "Application"
+        return True
     if status == 400:
         return _named_resource(response) == "RefreshToken"
     return not isinstance(exc, ObjectNotFound) and _strava_has_no_answer(exc)

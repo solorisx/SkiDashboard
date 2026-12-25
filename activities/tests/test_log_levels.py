@@ -148,9 +148,9 @@ class QueuedImportTests(LevelsTestCase):
         self.assertEqual(self.levels(records, "Failed to sync Strava activity"), ["WARNING"])
 
 
-def refusal(status, cls=Fault, resource=None):
+def refusal(status, cls=Fault, *resources):
     error = fault(status, cls)
-    error.response.json.return_value = {"errors": [{"resource": resource}] if resource else []}
+    error.response.json.return_value = {"errors": [{"resource": resource} for resource in resources]}
     return error
 
 
@@ -207,7 +207,7 @@ class ListingLevelsTests(LevelsTestCase):
         self.link()
         self.assert_warning(refusal(401, AccessUnauthorized), "reconnect")
         self.assert_warning(refusal(401, AccessUnauthorized, "Athlete"), "reconnect")
-        self.assert_warning(refusal(400, resource="RefreshToken"), "reconnect")
+        self.assert_warning(refusal(400, Fault, "RefreshToken"), "reconnect")
 
     def test_strava_being_away_is_one_warning(self):
         self.link()
@@ -217,8 +217,9 @@ class ListingLevelsTests(LevelsTestCase):
 
     def test_a_refused_app_secret_is_an_error(self):
         self.link()
-        self.assert_error(refusal(401, AccessUnauthorized, "Application"), "reconnect")
-        self.assert_error(refusal(400, resource="Application"), "reconnect")
+        for named in (["Application"], ["Application", "RefreshToken"], ["RefreshToken", "Application"]):
+            self.assert_error(refusal(401, AccessUnauthorized, *named), "reconnect")
+            self.assert_error(refusal(400, Fault, *named), "reconnect")
 
     def test_everything_else_is_an_error(self):
         self.link()
