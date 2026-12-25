@@ -703,6 +703,8 @@ def confirm_lifts_and_pistes(handler):
         # What is still undated was not in this file: the first import that saw it is the last we know of
         for model in (Aerialway, Piste):
             model.objects.filter(way__isnull=False, verified_on__isnull=True).update(verified_on=F("created_on"))
+        # Commits with the dates: what is kept of the lines, and the cutoff, must never be read beside other dates
+        topology.bump()
     logger.info(f"Confirmed the {len(lift_ids)} lifts and {len(piste_ids)} pistes of the file")
     return True
 

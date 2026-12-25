@@ -898,7 +898,7 @@ class AdminPlaceTests(PlacesTestCase):
 
     def test_kosovo_has_its_name_on_the_public_list(self):
         cache.clear()
-        self.area(10, 10, 20, 20, name="Brezovica", country="XK")
+        self.with_lifts(1, 10, 10, 200, 200, name="Brezovica", country="XK")  # the list leaves out empty areas
         response = self.client.get(reverse("coverage"))
         self.assertEqual([name for name, _ in response.context["countries"]], ["Kosovo"])
 

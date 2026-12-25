@@ -6,7 +6,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth.models import User
-from django.contrib.gis.geos import MultiPolygon, Point, Polygon
+from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
@@ -16,8 +16,10 @@ from django.utils import timezone
 
 from activities.models import Activity
 from core.tests_heading_order import heading_levels
-from osm.area_map import covered
-from osm.models import Aerialway, Node, SkiArea, Station
+from osm import topology
+from osm.area_map import covered, covered_with_lines, without_lines
+from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way
+from osm.tasks import warm_up_maps_task
 
 # The database cache would add its own queries to the counts
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "coverage-tests"}}
@@ -41,6 +43,13 @@ def make_lift(osm_id, lon, lat, kind="chair_lift"):
         node = Node.objects.create(osm_id=osm_id * 10 + n, geom=Point(lon + offset, lat + offset, srid=4326))
         lift.station_nodes.add(Station.objects.create(node=node))
     return lift
+
+
+def make_piste(osm_id, lon, lat, **fields):
+    """A piste inside the square that starts at lon, lat."""
+    line = LineString((lon + 0.02, lat + 0.02), (lon + 0.04, lat + 0.04), srid=4326)
+    way = Way.objects.create(osm_id=osm_id)
+    return Piste.objects.create(way=way, geom=line, **{"piste_type": "downhill", **fields})
 
 
 def make_activity(user, **kwargs):
@@ -160,6 +169,9 @@ class CoveragePageTests(CoverageTestCase):
         make_area(7, "Arlberg", country="AT", geom=square(10.0, 47.0))
         make_area(8, "Nowhere", country=None, geom=square(11.0, 47.0))
         make_area(9, "Zermatt", geom=square(7.7, 45.9))
+        for osm_id, lon, lat in ((201, 10.0, 47.0), (202, 11.0, 47.0), (203, 7.7, 45.9)):
+            make_piste(osm_id, lon, lat)
+        make_area(10, "Nothing Here", geom=square(12.0, 47.0))
         response = self.get()
         groups = [
             (country, [(area["name"], area["lift_count"]) for area in areas])
@@ -176,6 +188,7 @@ class CoveragePageTests(CoverageTestCase):
         html = response.content.decode()
         self.assertNotIn("No Geometry", html)
         self.assertNotIn("Unnamed", html)
+        self.assertNotIn("Nothing Here", html)
         self.assertEqual(heading_levels(html.split("<main>")[1].split("</main>")[0]), [1, 2, 2, 2])
 
     def test_excluded_lift_types_are_not_counted(self):
@@ -190,13 +203,16 @@ class CoveragePageTests(CoverageTestCase):
         self.assertEqual([(area["name"], area["lift_count"]) for area in areas], [("Overlap", 2), ("Verbier", 2)])
 
     def test_query_count_does_not_grow_with_areas(self):
-        # Two, and the read of which lifts are gone from the map
-        with self.assertNumQueries(3):
+        # Two; which areas have nothing to ride, and which lifts are gone, are already known
+        without_lines()
+        with self.assertNumQueries(2):
             self.get()
         cache.clear()
         for n in range(20, 25):
             make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
-        with self.assertNumQueries(3):
+            make_piste(200 + n, n / 2, 46.0)
+        without_lines()
+        with self.assertNumQueries(2):
             self.get()
         with self.assertNumQueries(0):
             self.get()
@@ -218,13 +234,14 @@ class LandingNumberTests(CoverageTestCase):
     def add_areas(self, number):
         for n in range(10, 10 + number):  # besides the one in the fixtures
             make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
+            make_piste(200 + n, n / 2, 46.0)
 
     def test_area_count_is_floored_to_ten(self):
         self.add_areas(23)
         self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 20+")
 
     def test_area_count_is_grouped_in_thousands(self):
-        with mock.patch("core.views.covered") as areas:
+        with mock.patch("core.views.covered_with_lines") as areas:
             areas.return_value.count.return_value = 4149
             self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 4,140+")
 
@@ -240,13 +257,17 @@ class LandingNumberTests(CoverageTestCase):
         self.add_areas(12)
         make_area(40, "Unnamed area", geom=square(20.0, 46.0))
         make_area(41, "No boundary", geom=None)
+        make_area(42, "Nothing to ride", geom=square(21.0, 46.0))
         listed = self.client.get(reverse("coverage")).context["countries"]
-        with mock.patch("core.views.covered", wraps=covered) as counted:
-            self.get()
+        total = sum(len(areas) for _, areas in listed)
+        self.assertEqual(total, 13)
+        with mock.patch("core.views.covered_with_lines", wraps=covered_with_lines) as counted:
+            self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 10+")
         counted.assert_called_once_with()
-        self.assertEqual(covered().count(), sum(len(areas) for _, areas in listed))
+        self.assertEqual(covered_with_lines().count(), total)
 
     def test_landing_counts_areas_without_counting_lifts(self):
+        without_lines()
         with CaptureQueriesContext(connection) as queries:
             self.get()
         self.assertEqual(len(queries), 1)
@@ -257,3 +278,62 @@ class LandingNumberTests(CoverageTestCase):
         self.get()
         with self.assertNumQueries(0):
             self.get()
+
+
+class NothingToRideTests(CoverageTestCase):
+    """Areas without a lift and without a piste are not covered; the fixtures' "Verbier" has two lifts."""
+
+    def names(self):
+        return sorted(covered_with_lines().values_list("name", flat=True))
+
+    def add(self, n, name):
+        return make_area(n, name, geom=square(n, 46.0))
+
+    def test_a_lift_or_a_piste_is_enough(self):
+        self.add(20, "Empty")
+        self.add(21, "Piste only")
+        make_piste(301, 21, 46.0, piste_type="connection")
+        self.add(22, "Magic carpet only")
+        make_lift(302, 22, 46.0, "magic_carpet")
+        self.assertEqual(self.names(), ["Magic carpet only", "Piste only", "Verbier"])
+
+    def test_lines_that_no_map_shows_do_not_count(self):
+        self.add(23, "Goods lift only")
+        make_lift(303, 23, 46.0, "goods")
+        self.add(24, "Freeride only")
+        make_piste(304, 24, 46.0, piste_difficulty="freeride")
+        self.assertEqual(self.names(), ["Verbier"])
+
+    def test_gone_lines_do_not_count(self):
+        now = timezone.now()
+        Aerialway.objects.update(verified_on=now)
+        self.add(25, "All gone")
+        lift = make_lift(305, 25, 46.0)
+        Aerialway.objects.filter(pk=lift.pk).update(verified_on=now - timedelta(days=30))
+        make_piste(306, 25, 46.0, verified_on=now - timedelta(days=30))
+        self.assertEqual(self.names(), ["Verbier"])
+
+    def test_a_first_lift_shows_with_the_next_map_version(self):
+        self.add(26, "New")
+        self.assertEqual(self.names(), ["Verbier"])
+        make_lift(307, 26, 46.0)
+        self.assertEqual(self.names(), ["Verbier"])  # kept for this version of the map
+        topology.bump()  # as every import that changes the map does
+        self.assertEqual(self.names(), ["New", "Verbier"])
+
+    def test_the_kept_set_is_not_worked_out_again(self):
+        first = without_lines()
+        with self.assertNumQueries(0):
+            self.assertEqual(without_lines(), first)
+
+    def test_the_warm_up_keeps_the_set_for_the_new_map(self):
+        self.add(28, "Empty")
+        topology.bump_map()
+        warm_up_maps_task()
+        with self.assertNumQueries(0):
+            without_lines()
+
+    def test_an_empty_area_keeps_its_page_in_the_app(self):
+        area = self.add(27, "Empty")
+        self.assertIn(area, covered())
+        self.assertNotIn(area, covered_with_lines())
