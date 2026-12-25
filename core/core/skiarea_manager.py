@@ -15,73 +15,72 @@ def init_networks(request):
         logger.warning("Unauthorized attempt to initialize ski area networks.")
         return
 
-    topcard, created = SkiAreaNetwork.objects.get_or_create(name="Topcard", season_pass_price=1300)
+    # Looked up by name only. A network that exists is left alone: its members and price are kept up in the admin
+    topcard, created = SkiAreaNetwork.objects.get_or_create(name="Topcard", defaults={"season_pass_price": 1300})
     if not created:
-        logger.warning("Topcard network already exists, resetting members.")
-        topcard.members.all().delete()
+        logger.warning("Topcard network already exists, left alone.")
+    else:
+        # TODO: use json to load ski areas
 
-    # TODO: use json to load ski areas
+        topcard_areas = ["Laax", "Arosa Lenzerheide", "Davos Klosters", "Parsenn", "Jakobshorn", "Rinerhorn", "Madrisa"]
+        topcard_addon = ["Titlis", "Adelboden-Lenk", "Jungfrau Ski Region", "Aletsch Arena"]
 
-    topcard_areas = ["Laax", "Arosa Lenzerheide", "Davos Klosters", "Parsenn", "Jakobshorn", "Rinerhorn", "Madrisa"]
-    topcard_addon = ["Titlis", "Adelboden-Lenk", "Jungfrau Ski Region", "Aletsch Arena"]
-
-    for area in topcard_areas:
-        try:
-            skiareas = SkiArea.objects.filter(name__icontains=area)
-            for skiarea in skiareas:
-                member, _ = SkiAreaNetworkMember.objects.get_or_create(
-                    member=skiarea,
-                    ski_area_network=topcard,
-                    defaults={
-                        "valid_during": "winter",
-                        "valid_from": datetime(2024, 11, 1),
-                        "max_days": 365,
-                    },
-                )
-                logger.info(f"Added {area} to Topcard network.")
-        except SkiArea.DoesNotExist:
-            logger.warning(f"Could not find ski area {area}")
-
-    for area in topcard_addon:
-        try:
-            skiareas = SkiArea.objects.filter(name__icontains=area)
-            for skiarea in skiareas:
-                member, _ = SkiAreaNetworkMember.objects.get_or_create(
-                    ski_area_network=topcard,
-                    member=skiarea,
-                    defaults={
-                        "valid_during": "winter",
-                        "valid_from": datetime(2025, 11, 1),
-                        "max_days": 4,
-                    },
-                )
-                logger.info(f"Added {area} to Topcard network add-on. ({skiarea.name})")
-        except SkiArea.DoesNotExist:
-            logger.warning(f"Could not find ski area {area}")
-
-    tsc, created = SkiAreaNetwork.objects.get_or_create(name="Tirol Snowcard", season_pass_price=1000)
-    if not created:
-        logger.warning("Tirol Snowcard network already exists, resetting members.")
-        tsc.members.all().delete()
-
-    # load tsc.json
-    with open("osm/tsc.json", "r") as file:
-        tsc_areas = json.load(file)
-        for area in tsc_areas.get("elements"):
+        for area in topcard_areas:
             try:
-                skiareas = SkiArea.objects.filter(osm_id=area.get("id"))
+                skiareas = SkiArea.objects.filter(name__icontains=area)
                 for skiarea in skiareas:
                     member, _ = SkiAreaNetworkMember.objects.get_or_create(
-                        ski_area_network=tsc,
                         member=skiarea,
+                        ski_area_network=topcard,
                         defaults={
                             "valid_during": "winter",
                             "valid_from": datetime(2024, 11, 1),
                             "max_days": 365,
                         },
                     )
-                    logger.info(f"Added {area} to Tirol Snowcard network.")
+                    logger.info(f"Added {area} to Topcard network.")
             except SkiArea.DoesNotExist:
                 logger.warning(f"Could not find ski area {area}")
+
+        for area in topcard_addon:
+            try:
+                skiareas = SkiArea.objects.filter(name__icontains=area)
+                for skiarea in skiareas:
+                    member, _ = SkiAreaNetworkMember.objects.get_or_create(
+                        ski_area_network=topcard,
+                        member=skiarea,
+                        defaults={
+                            "valid_during": "winter",
+                            "valid_from": datetime(2025, 11, 1),
+                            "max_days": 4,
+                        },
+                    )
+                    logger.info(f"Added {area} to Topcard network add-on. ({skiarea.name})")
+            except SkiArea.DoesNotExist:
+                logger.warning(f"Could not find ski area {area}")
+
+    tsc, created = SkiAreaNetwork.objects.get_or_create(name="Tirol Snowcard", defaults={"season_pass_price": 1000})
+    if not created:
+        logger.warning("Tirol Snowcard network already exists, left alone.")
+    else:
+        # load tsc.json
+        with open("osm/tsc.json", "r") as file:
+            tsc_areas = json.load(file)
+            for area in tsc_areas.get("elements"):
+                try:
+                    skiareas = SkiArea.objects.filter(osm_id=area.get("id"))
+                    for skiarea in skiareas:
+                        member, _ = SkiAreaNetworkMember.objects.get_or_create(
+                            ski_area_network=tsc,
+                            member=skiarea,
+                            defaults={
+                                "valid_during": "winter",
+                                "valid_from": datetime(2024, 11, 1),
+                                "max_days": 365,
+                            },
+                        )
+                        logger.info(f"Added {area} to Tirol Snowcard network.")
+                except SkiArea.DoesNotExist:
+                    logger.warning(f"Could not find ski area {area}")
 
     logger.info("Ski area networks initialized.")

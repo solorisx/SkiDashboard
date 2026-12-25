@@ -304,11 +304,10 @@ class Agreement(PassDays):
         ]
         return passes, activities
 
-    def limit(self, season_pass, area_id):
+    def limit(self, season_pass, area_id, day):
         if season_pass.skiarea_network is None:
             return None
-        member = season_pass.skiarea_network.members.get(member_id=area_id)
-        return member.max_days or None
+        return season_pass.member_on(area_id, day).max_days or None
 
     def test_random_worlds(self):
         chance = random.Random(363)
@@ -371,7 +370,7 @@ class Agreement(PassDays):
                         for d in pages[season_pass.pk]["days"]
                         if d["date"] < day["date"] and area["id"] in [a["id"] for a in d["areas"]]
                     ]
-                    limit = self.limit(season_pass, area["id"])
+                    limit = self.limit(season_pass, area["id"], on)
                     self.assertIsNotNone(limit, (day["date"], area["name"]))
                     self.assertGreaterEqual(len(before), limit)
 
