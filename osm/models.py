@@ -30,6 +30,7 @@ class LiftFilterConfig:
         "disused",  # disused lift (not existing)
         "abandoned",  # abandoned lift (not existing)
         "no",  # data error
+        "pylon",  # data error: a mast, not a lift
         "wire_cable",  # wire cable (not a ski lift)
         #'unknown',          # unknown type
         "razed",  # razed lift (not existing)
