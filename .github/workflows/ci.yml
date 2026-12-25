@@ -279,6 +279,16 @@ jobs:
       - run: pip install -r requirements.txt tblib==3.2.2
       - name: Django system checks
         run: python manage.py check
+      - name: Deployment checks, as on the cloud
+        # Opens no connection; the addresses lead nowhere. The secret key is made here: the one of this job is too weak
+        env:
+          RAILWAY_PROJECT_ID: ci
+          DATABASE_URL: postgresql://ci:ci@db.invalid:5432/ci
+          CELERY_BROKER_URL: redis://redis.invalid:6379/0
+          ALLOWED_HOSTS: ci.invalid
+        run: |
+          DJANGO_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(50))') \
+            python manage.py check --deploy --tag security --fail-level WARNING
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
       - name: Run tests
