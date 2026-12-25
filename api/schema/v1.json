@@ -291,6 +291,7 @@
               "/",
               "/days/:id",
               "/days/:id/fix",
+              "/season",
               "/areas",
               "/areas/most-ridden",
               "/areas/:id",
@@ -2823,6 +2824,119 @@
           "listed"
         ],
         "title": "PisteRideOut",
+        "type": "object"
+      },
+      "RecapArea": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "first_time": {
+            "title": "First Time",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "new": {
+            "$ref": "#/components/schemas/NewCounts"
+          },
+          "page": {
+            "title": "Page",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "page",
+          "days",
+          "new",
+          "first_time"
+        ],
+        "title": "RecapArea",
+        "type": "object"
+      },
+      "RecapOut": {
+        "properties": {
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/RecapArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "days_without_area": {
+            "title": "Days Without Area",
+            "type": "integer"
+          },
+          "descent": {
+            "title": "Descent",
+            "type": "number"
+          },
+          "distance": {
+            "title": "Distance",
+            "type": "number"
+          },
+          "first": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last"
+          },
+          "lift_rides": {
+            "title": "Lift Rides",
+            "type": "integer"
+          },
+          "new": {
+            "$ref": "#/components/schemas/NewCounts"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          }
+        },
+        "required": [
+          "season",
+          "first",
+          "last",
+          "days",
+          "new",
+          "areas",
+          "days_without_area",
+          "lift_rides",
+          "descent",
+          "distance"
+        ],
+        "title": "RecapOut",
         "type": "object"
       },
       "RestoreOut": {
@@ -8635,6 +8749,112 @@
           }
         ],
         "summary": "Put Pass"
+      }
+    },
+    "/api/v1/recap": {
+      "get": {
+        "description": "What was new in a season, its areas with the most days first, and its figures.\n\n``new``: lifts and pistes ridden for the first time ever, as on the days; ``first_time``: no earlier day there.\n404 for a malformed or missing season, 403 ``plan_limit`` for one outside the plan.",
+        "operationId": "get_recap",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecapOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfSessionAuth": []
+          }
+        ],
+        "summary": "Get Recap"
       }
     },
     "/api/v1/season": {

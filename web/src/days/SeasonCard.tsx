@@ -1,7 +1,8 @@
 import type { UseQueryResult } from "@tanstack/react-query";
+import { Link } from "react-router";
 
 import type { Season } from "../api/days";
-import { action } from "../app/ui";
+import { action, link } from "../app/ui";
 import { formatDayMonth, formatNumber } from "../format";
 import { t, tn } from "../messages";
 import { SeasonLine } from "./SeasonLine";
@@ -55,7 +56,7 @@ const card = "mb-1 rounded-xl border border-border bg-bg-card p-4";
 export function SeasonCard({ query }: { query: UseQueryResult<Season> }) {
   const season = query.data;
   // The room of the card, so that the list doesn't jump
-  if (query.isPending) return <div data-season="loading" className={`${card} h-72 sm:h-62`} aria-hidden="true" />;
+  if (query.isPending) return <div data-season="loading" className={`${card} h-80 sm:h-70`} aria-hidden="true" />;
   if (!season) {
     return (
       <div role="alert" className={card}>
@@ -77,6 +78,11 @@ export function SeasonCard({ query }: { query: UseQueryResult<Season> }) {
       </p>
       <SeasonLine season={season} />
       {season.now.days > 0 && <Figures season={season} />}
+      {season.now.days > 0 && (
+        <Link to="/season" className={`${link} -mb-3 font-semibold`}>
+          {t("season.inFull")}
+        </Link>
+      )}
     </section>
   );
 }

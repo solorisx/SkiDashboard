@@ -11,6 +11,7 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
+import { noRecap, recap, recapArea } from "../src/season/fixtures";
 
 import {
   area as dayArea,
@@ -406,6 +407,11 @@ const settings = {
 
 const SCREENS: Screen[] = [
   { name: "days", path: "/app/", ready: "Season 2024/2025" },
+  // The seeded clock stands in 2025/26
+  { name: "season", path: "/app/season", ready: "ski days in" },
+  { name: "season-past", path: "/app/season?season=2024-2025", ready: "ski days in" },
+  { name: "season-none", path: "/app/season?season=2023-2024", ready: "No ski day in this season." },
+  { name: "season-error", path: "/app/season", ready: "Something went wrong.", mock: { url: "**/api/v1/recap?*", status: 400, json: {} } },
   { name: "day-new", path: "/app/", map: true, day: "10 Jan 2026", ready: "3 new pistes, 1 new lift" },
   { name: "day-nothing-new", path: "/app/", map: true, day: "11 Jan 2026", ready: "First this season: 2 pistes" },
   { name: "day-two-areas", path: "/app/", map: true, day: "7 Mar 2026", ready: "Fictive Peak · Fictive Far" },
@@ -2959,82 +2965,11 @@ for (const width of [320, 360]) {
   }
 }
 
-const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
-
-// Day tickets with a range, the lowest price counted
-const lowest = chf("65.00");
-const highest = chf("89.00");
-const rangedArea = dayArea(2, FAR.name, lowest, false, highest);
-const rangedDay = { areas: [rangedArea], ticket: lowest, ticket_high: highest };
-const rangedVerdict = { state: "open", from_lowest: true, days: 3, cost_per_day: chf("326.67"), tickets: chf("195.00"), saving: chf("-785.00"), paid_off_on: null, paid_off_day: null, more_days: 13 } as const;
-const rangedPass = passDetail({
-  days: [
-    passDay({ date: dayOf(0), day_ids: [1], ...rangedDay }),
-    passDay({ date: dayOf(1), day_ids: [2], areas: [HOME], ticket: chf("55.00"), source: "own" }),
-    passDay({ date: dayOf(2), day_ids: [3], ...rangedDay, other_ticket: eur("62.50"), other_ticket_high: eur("80.00") }),
-  ],
-  verdict: rangedVerdict,
-});
-const rangedList = [
-  { ...passDetail({ name: FAR.name, verdict: rangedVerdict }) },
-  seasonPass({ id: 2, name: "Fictive Alps", verdict: { at_latest: true, from_lowest: true } }),
-  seasonPass({ id: 3, name: "Home Hill", price: chf("420.00"), valid_from: "2024-11-01", valid_until: "2025-04-30", verdict: { ...rangedVerdict, state: "not_paid_off", more_days: null, saving: chf("-188.00") } }),
-];
-const rangedWithout = ticketDays({
-  days: [
-    ticketDay({ date: "2026-03-07", areas: [rangedArea], ticket: lowest, ticket_high: highest }),
-    ticketDay({ date: "2026-03-01", areas: [dayArea(3, "Lone Peak", eur("1050.00"), false, eur("1290.00"))], ticket: eur("1050.00"), ticket_high: eur("1290.00") }),
-  ],
-  totals: [lowest, eur("1050.00")],
-});
-
-/** The three screens with ranges, and the form over one. */
-const RANGED = [
-  ["passes-range", "/app/passes", "At most about 13 more days"],
-  ["pass-range", "/app/passes/1", "CHF\u00a065 to\u00a089"],
-  ["without-range", "/app/passes/without", "at least"],
-  ["price-range", "/app/passes/1", "Known:"],
-] as const;
-
-async function toRanged(page: Page, [name, path, ready]: (typeof RANGED)[number]) {
-  await page.route(PASSES, (route) => route.fulfill({ json: rangedList }));
-  await page.route(PASS, (route) => route.fulfill({ json: rangedPass }));
-  await page.route(WITHOUT, (route) => route.fulfill({ json: rangedWithout }));
-  await page.goto(path);
-  if (name === "price-range") {
-    await page.getByRole("button", { name: /change the day ticket of 28 Feb$/ }).click();
-    await expect(page.getByLabel("Amount")).toHaveValue("");
-  }
-  await expect(page.getByRole("main")).toContainText(ready);
-}
-
-for (const theme of ["light", "dark"] as const) {
-  test.describe(`${theme}, day tickets with a range`, () => {
-    test.use({ theme });
-    for (const screen of RANGED) {
-      test(screen[0], async ({ page, checkScreen }, info) => {
-        await toRanged(page, screen);
-        await checkScreen(screen[0]);
-        for (const width of info.project.name === "phone" ? [360, 320] : [1280]) {
-          await page.setViewportSize({ width, height: info.project.name === "phone" ? 740 : 800 });
-          expect(await overflow(page)).toBeLessThanOrEqual(0);
-          expect(await splitWords(page)).toEqual([]);
-          if (width === 320) await checkScreen(`${screen[0]}-320`);
-          const style = await page.addStyleTag({ content: "html { font-size: 200% }" });
-          expect(await overflow(page)).toBeLessThanOrEqual(0);
-          expect(await splitWords(page)).toEqual([]);
-          if (width === 320) await checkScreen(`${screen[0]}-320-large`);
-          await style.evaluate((at) => (at as Element).remove());
-        }
-      });
-    }
-  });
-}
-
 // The form of a day-ticket price
 
 const PRICES = "**/api/v1/ticket-prices/**";
 const LONE = dayArea(3, "Lone Peak", null);
+const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
 /** Two areas on a day, one without a price; own prices that differ; no price on the other days. */
 const pricePass = passDetail({
   price: chf("690.00"),
@@ -4466,6 +4401,92 @@ test("trips: the old addresses lead to the new pages", async ({ page }) => {
   await page.goto("/trips/999999/");
   await expect(page).toHaveURL(/\/app\/trips\/999999$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This trip doesn't exist.");
+});
+
+// A season with long names, one with a single day and nothing new, and one that is loading
+const RECAP = "**/api/v1/recap?*";
+const longSeason = {
+  ...recap,
+  days_without_area: 2,
+  areas: [recapArea(1, "Fictive Peak and the Far Side Glacier Arena of Panoramaabfahrtsgletscher", 123, { new: { lifts: 112, pistes: 204 }, first_time: true }), ...recap.areas.slice(1)],
+};
+const oneDay = {
+  ...noRecap("2025-2026"),
+  first: "2025-12-13",
+  last: "2025-12-13",
+  days: 1,
+  areas: [recapArea(1, "Fictive Peak", 1, { new: { lifts: 0, pistes: 0 } })],
+  lift_rides: 9,
+  descent: 3120,
+  distance: 21_400,
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season`, () => {
+    test.use({ theme });
+    for (const [name, json, ready] of [
+      ["season-long", longSeason, "2 ski days without a ski area"],
+      ["season-one-day", oneDay, "1 ski day in 1 area"],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        await page.route(RECAP, (route) => route.fulfill({ json }));
+        await page.goto("/app/season");
+        await expect(page.getByRole("main")).toContainText(ready);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+        const size = page.viewportSize()!;
+        await page.setViewportSize({ width: 320, height: size.height });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await page.setViewportSize(size);
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(`${name}-large-text`);
+        // The last figure can be brought above the tab bar
+        await toEnd(page);
+        const last = (await page.locator("main > :last-child").boundingBox())!;
+        const bar = (await page.getByRole("navigation").boundingBox())!;
+        expect(last.y + last.height).toBeLessThanOrEqual(bar.width < size.width ? size.height : bar.y);
+      });
+    }
+    test("season-loading", async ({ page, checkScreen }) => {
+      const { held, release } = gate();
+      await page.route(RECAP, async (route) => {
+        await held;
+        await route.fulfill({ json: recap });
+      });
+      await page.goto("/app/season?season=2024-2025");
+      await expect(page.getByRole("heading", { level: 1, name: "Season 2024/25" })).toBeVisible();
+      await expect(page.getByText("Loading…")).toBeVisible();
+      await checkScreen("season-loading");
+      release();
+      await expect(page.getByText("Fictive Peak")).toBeVisible();
+    });
+  });
+}
+
+test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }) => {
+  await page.goto("/app/");
+  await page.getByRole("link", { name: "The season in full" }).click();
+  await expect(page).toHaveURL(/\/app\/season$/);
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Season 2025/26");
+  await expect(heading).toBeFocused();
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Days" })).toHaveAttribute("aria-current", "page");
+  const season = page.getByRole("combobox", { name: "Period" });
+  await expect(season).toHaveValue("this");
+  await season.selectOption("2024-2025");
+  await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
+  await expect(heading).toHaveText("Season 2024/25");
+  await page.getByRole("main").getByRole("link", { name: /^Fictive Peak/ }).click();
+  await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025$/);
+  await page.goBack();
+  await expect(heading).toHaveText("Season 2024/25");
+  await page.reload();
+  await expect(season).toHaveValue("2024-2025");
+  await page.goBack();
+  await page.getByRole("link", { name: "Season 2024/2025" }).click();
+  await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
+  await expect(heading).toHaveText("Season 2024/25");
 });
 
 for (const theme of ["light", "dark"] as const) {

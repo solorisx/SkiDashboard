@@ -12,7 +12,7 @@ from activities.activity_parser import process_track
 from activities.ingest.files import gunzip_capped, parse_activity_file
 from activities.ingest.track import Track
 from activities.models import Activity, ActivitySource, UploadedFile
-from activities.sources import lock_user_imports
+from activities.sources import ImportsRunning, try_lock_user_imports
 
 logger = logging.getLogger(__name__)
 
@@ -55,13 +55,14 @@ def reprocess_from_upload(activity_id: int, force: bool = False, *, notify_admin
     """Rebuild an activity from the stored file of its canonical ``file`` source.
 
     Errors from parsing or processing propagate, so the transaction is rolled back as a whole.
+    Never waits for the user's import lock: raises ``ImportsRunning`` while it is taken.
     """
     with transaction.atomic():
         # One analysis per user: the badges of one day write rows that point at the user's other days.
         # The order of an import: the user's lock, then the day
         user_id = Activity.objects.filter(pk=activity_id).values_list("user_id", flat=True).first()
-        if user_id is not None:
-            lock_user_imports(user_id)
+        if user_id is not None and not try_lock_user_imports(user_id):
+            raise ImportsRunning
         activity = Activity.objects.select_for_update().filter(pk=activity_id).first()
         if activity is None:
             logger.warning("Reprocess: activity %s not found", activity_id)
