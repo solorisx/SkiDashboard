@@ -34,6 +34,7 @@ class LiftFilterConfig:
         "disused",  # disused lift (not existing)
         "abandoned",  # abandoned lift (not existing)
         "no",  # data error
+        "pylon",  # data error: a mast, not a lift
         "wire_cable",  # wire cable (not a ski lift)
         #'unknown',          # unknown type
         "razed",  # razed lift (not existing)
@@ -231,6 +232,7 @@ class Aerialway(models.Model):
     bottom_station = models.ForeignKey(Station, null=True, on_delete=models.CASCADE, related_name="bottom_aerialways")
     top_station = models.ForeignKey(Station, null=True, on_delete=models.CASCADE, related_name="top_aerialways")
     name = models.CharField(max_length=255, blank=True, null=True)
+    # On the map since: an import renews it for a lift that comes back after another took its place (``osm.history``)
     created_on = models.DateTimeField(auto_now_add=True)
     modified_on = models.DateTimeField(auto_now=True)
     verified_on = models.DateTimeField(null=True, blank=True)
