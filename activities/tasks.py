@@ -4,11 +4,12 @@ from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
 from .ingest import bulk
-from .ingest.uploads import import_upload, requeue_lost
+from .ingest.uploads import import_upload, note_waiting, requeue_lost
 from .models import Activity, ActivitySource, StravaSyncSettings
 from .reprocess import reprocess_from_upload
 from .sport_types import is_imported_type
 from .sources import (
+    ImportsRunning,
     delete_strava_import,
     find_strava_import,
     find_strava_imports,
@@ -19,6 +20,7 @@ from .sources import (
 )
 import functools
 import logging
+import random
 import requests
 import time
 from datetime import timedelta, datetime
@@ -52,6 +54,8 @@ def iter_strava_users():
 
 UPLOAD_SOFT_TIME_LIMIT = 180  # seconds
 UPLOAD_TIME_LIMIT = 240  # the gap leaves time to roll back and mark the upload failed
+# A file day whose user's import lock is taken is queued again, however often: the lock ends with its transaction
+IMPORTS_RUNNING_WAIT_SECONDS = (20, 40)
 HISTORY_SOFT_TIME_LIMIT = 600  # one history step: a listing or an import, however slow Strava is
 HISTORY_TIME_LIMIT = 660
 
@@ -890,10 +894,14 @@ def send_activity_summary_email_task(activity_id):
     ActivityParser().send_activity_summary_email(activity)
 
 
-@shared_task(soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
-def import_uploaded_file_task(upload_id):
+@shared_task(bind=True, max_retries=None, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
+def import_uploaded_file_task(self, upload_id):
     load_analysis_libraries()
-    import_upload(upload_id)
+    try:
+        import_upload(upload_id)
+    except ImportsRunning:
+        note_waiting(upload_id)
+        raise self.retry(countdown=random.randint(*IMPORTS_RUNNING_WAIT_SECONDS))
 
 
 @shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
@@ -902,11 +910,19 @@ def import_bulk_file_task(token, after_user=0):
     bulk.step(token, after_user)
 
 
-@shared_task(ignore_result=True, soft_time_limit=UPLOAD_SOFT_TIME_LIMIT, time_limit=UPLOAD_TIME_LIMIT)
-def reprocess_uploaded_activity_task(activity_id, force=False, *, notify_admin=True):
+@shared_task(
+    bind=True,
+    ignore_result=True,
+    max_retries=None,
+    soft_time_limit=UPLOAD_SOFT_TIME_LIMIT,
+    time_limit=UPLOAD_TIME_LIMIT,
+)
+def reprocess_uploaded_activity_task(self, activity_id, force=False, *, notify_admin=True):
     load_analysis_libraries()
     try:
         reprocess_from_upload(activity_id, force, notify_admin=notify_admin)
+    except ImportsRunning:
+        raise self.retry(countdown=random.randint(*IMPORTS_RUNNING_WAIT_SECONDS))
     except SoftTimeLimitExceeded:
         logger.warning("Reprocess of activity %s took too long", activity_id)
     except Exception:

@@ -494,6 +494,18 @@ class ListTests(ImportsMixin, TestCase):
         # Reading changes nothing
         self.assertEqual(UploadedFile.objects.get(pk=rows["lost"].pk).status, Status.PENDING)
 
+    def test_an_old_file_that_waits_for_its_turn_is_still_pending(self):
+        waiting = make_file(self.user, age=timedelta(minutes=181))
+        lost = make_file(self.user, age=timedelta(minutes=181))
+        uploads.note_waiting(waiting.pk)
+
+        found = self.listed()
+
+        self.assertEqual(
+            {row["id"]: row["state"] for row in found["files"]}, {waiting.pk: "pending", lost.pk: "failed"}
+        )
+        self.assertEqual((found["pending"], found["failed"]), (1, 1))
+
     def test_nothing_sent(self):
         self.assertEqual(
             self.listed(),

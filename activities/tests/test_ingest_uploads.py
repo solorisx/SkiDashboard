@@ -3,12 +3,14 @@ import hashlib
 import random
 import time
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -18,7 +20,7 @@ from django.urls import reverse
 from activities.ingest import files, fit, uploads
 from activities.ingest.uploads import import_upload, store_upload
 from activities.models import Activity, ActivitySource, LiftRide, UploadedFile
-from activities.sources import ensure_source, find_overlapping_activity
+from activities.sources import USER_IMPORT_LOCK_NAMESPACE, ensure_source, find_overlapping_activity
 from activities.tasks import import_uploaded_file_task, reprocess_uploaded_activity_task
 
 from . import fit_builder as fb
@@ -77,6 +79,42 @@ def fake_process_track(user, track):
     activity = make_activity(user, start=track.start_time)
     ensure_source(activity, track.provider, track.external_id, canonical=True)
     return activity
+
+
+@contextmanager
+def imports_locked(user_id):
+    """The user's import lock, held by another connection. A test that waits for it fails instead of hanging."""
+    other = connection.copy()
+    try:
+        with other.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", [USER_IMPORT_LOCK_NAMESPACE, user_id])
+            assert cursor.fetchone()[0], "the lock is taken already"
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '3s'")
+        yield
+    finally:
+        other.close()
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = 0")
+
+
+def run_as_worker(task, *args, **kwargs):
+    """One run of a bound task as a worker does it, after many tries already.
+
+    Returns what ``retry`` queued, as ``(args, kwargs, countdown)``, or None if the task ended.
+    """
+    task.push_request(args=list(args), kwargs=kwargs, called_directly=False, id="test", retries=1000)
+    try:
+        with patch.object(task, "apply_async") as queued:
+            try:
+                task.run(*args, **kwargs)
+            except Retry:
+                (again_args, again_kwargs), options = queued.call_args
+                return tuple(again_args), again_kwargs, options["countdown"]
+        queued.assert_not_called()
+        return None
+    finally:
+        task.pop_request()
 
 
 class UploadTestCase(TestCase):
@@ -410,8 +448,9 @@ class ImportUploadTests(UploadTestCase):
             import_upload(upload.pk)
 
         sql = [query["sql"] for query in queries]
-        self.assertTrue(any("activities_uploadedfile" in q and "FOR UPDATE" in q for q in sql))
-        lock = next(i for i, q in enumerate(sql) if "pg_advisory_xact_lock" in q)
+        row = next(i for i, q in enumerate(sql) if "activities_uploadedfile" in q and "FOR UPDATE" in q)
+        # The try under the row lock, not the one before the parsing
+        lock = next(i for i, q in enumerate(sql) if i > row and "pg_try_advisory_xact_lock" in q)
         overlap = next(i for i, q in enumerate(sql) if 'FROM "activities_activity"' in q)
         self.assertLess(lock, overlap)
         upload.refresh_from_db()
@@ -785,6 +824,76 @@ class LockErrorTests(UploadTestCase):
             import_upload(upload.pk)
 
         self.assertEqual(UploadedFile.objects.get(pk=upload.pk).status, UploadedFile.Status.FAILED)
+
+
+class WaitingUploadTests(UploadTestCase):
+    """A file whose user's import lock is taken is queued again."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.patch_process_track()
+
+    def assert_queued_again(self, again, upload):
+        args, kwargs, countdown = again
+        self.assertEqual((args, kwargs), ((upload.pk,), {}))
+        self.assertTrue(20 <= countdown <= 40, countdown)
+        row = UploadedFile.objects.get(pk=upload.pk)
+        self.assertEqual((row.status, row.error, row.processed_on), ("pending", "", None))
+        self.assertEqual(bytes(row.data), bytes(upload.data))
+        self.assertEqual(uploads.waiting_ids([upload.pk]), {upload.pk})
+
+    def test_it_is_queued_again_unparsed_and_imported_once_the_lock_is_free(self):
+        upload = self.store().upload
+
+        with imports_locked(self.user.pk), patch.object(uploads, "parse_activity_file") as parse:
+            started = time.monotonic()
+            again = run_as_worker(import_uploaded_file_task, upload.pk)
+            self.assertLess(time.monotonic() - started, 1)
+
+        parse.assert_not_called()
+        self.assert_queued_again(again, upload)
+        self.assertIsNone(import_uploaded_file_task.max_retries)
+
+        self.assertIsNone(run_as_worker(import_uploaded_file_task, upload.pk))
+        self.assertEqual(UploadedFile.objects.get().status, "done")
+        self.assertEqual(Activity.objects.count(), 1)
+
+    def test_a_file_or_account_deleted_meanwhile_ends_quietly(self):
+        for delete in (lambda: UploadedFile.objects.all().delete(), lambda: self.user.delete()):
+            upload = self.store().upload
+            with imports_locked(self.user.pk):
+                self.assertIsNotNone(run_as_worker(import_uploaded_file_task, upload.pk))
+                delete()
+                with self.assertNoLogs("activities", "WARNING"):
+                    self.assertIsNone(run_as_worker(import_uploaded_file_task, upload.pk))
+            self.assertFalse(Activity.objects.exists())
+
+
+class LockTakenDuringParsingTests(TransactionTestCase):
+    def test_the_file_stays_pending_with_its_data(self):
+        cache.clear()
+        user = User.objects.create_user("a", "a@example.com")
+        with patch.object(import_uploaded_file_task, "delay"):
+            upload = store_upload(user, "day.gpx", make_gpx()).upload
+        real = uploads.parse_activity_file
+        lock = imports_locked(user.pk)
+
+        def parse(raw):
+            lock.__enter__()  # free: the try before the parsing has ended with its transaction
+            self.addCleanup(lock.__exit__, None, None, None)
+            return real(raw)
+
+        with patch.object(uploads, "parse_activity_file", side_effect=parse) as parsed:
+            with self.assertNoLogs("activities", "WARNING"):
+                again = run_as_worker(import_uploaded_file_task, upload.pk)
+
+        parsed.assert_called_once()
+        self.assertEqual(again[0], (upload.pk,))
+        row = UploadedFile.objects.get()
+        self.assertEqual((row.status, row.error), ("pending", ""))
+        self.assertTrue(bytes(row.data))
+        self.assertFalse(Activity.objects.exists())
 
 
 class CommitDeadlockTests(TransactionTestCase):
