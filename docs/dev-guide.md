@@ -814,6 +814,14 @@ node web/scripts/audit.mjs
 gitleaks dir . --redact && gitleaks git --redact --log-opts="--all" .
 ```
 
+**What is pinned, and who moves it on** (Dependabot opens the PRs, the owner merges them):
+
+- **Actions:** by commit, with the version as a comment. Dependabot, monthly. A new action is pinned the same way
+- **Base images** in the `Dockerfile`: tag and digest of the multi-platform index (`docker buildx imagetools inspect <tag>`, the first `Digest:`). Dependabot, monthly. Security fixes of the images arrive only with these PRs, so don't leave them lying. After the first monthly run, check that a PR with a new digest came; if none did, renew the digests by hand
+- **A new Python or Node version** is a decision of its own: `.github/dependabot.yml` ignores those for the images
+- **CI's database image** (`postgis/postgis:16-3.4`) keeps its tag: Dependabot doesn't update service images in a workflow, so a digest would go stale unseen
+- **Python packages:** exact versions, no hashes for now. `requirements.txt` lists only the direct packages, while `pip install --require-hashes` needs every indirect one too: a generated lock file, another tool and another way to build. So indirect packages and `pip` itself are fetched in their newest matching version at each build; `pip-audit` reports known holes in the packages
+
 The 3 checks are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
 
 ## Resources
