@@ -526,6 +526,8 @@ python3 manage.py test --keepdb           # Preserve OSM data between runs (reco
 python3 manage.py test --parallel         # Parallel execution
 ```
 
+`manage.py test` refuses connections to other hosts (`core/network_guard.py`; not UDP `sendto`, `gethostbyname` or child processes), so patch the call.
+
 ### API v1 schema
 
 The schema of `/api/v1/` is committed as `api/schema/v1.json`, and a test fails when it differs from the code.

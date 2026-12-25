@@ -205,7 +205,7 @@ class AssignCostLocalDateTests(LocalDateTestCase):
     @mock.patch("cost.costing.get_daypass_price", return_value=Money(70, "CHF"))
     def test_price_and_season_pass_use_the_local_date(self, get_price, passes):
         # Stored times come back from the database in UTC, as when an activity is reprocessed
-        skiarea = SimpleNamespace(name="Test area")
+        skiarea = SimpleNamespace(name="Test area", country="CH")
         activity = mock.MagicMock(user=self.user, ski_area=skiarea, timezone="Asia/Tokyo")
         activity.start_time = tokyo(10).astimezone(ZoneInfo("UTC"))
         season_pass = mock.Mock()

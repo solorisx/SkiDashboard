@@ -1,7 +1,9 @@
 import re
 import time
 from datetime import timedelta
+from functools import partial
 from html import unescape
+from itertools import count
 from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -15,14 +17,16 @@ from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from stravalib.exc import Fault, ObjectNotFound
 
-from activities import first_import, strava_link, sync_status
+from activities import first_import, strava_link, strava_quota, sync_status
 from activities.models import StravaSyncSettings
 from activities.tasks import (
     drain_strava_sync_task,
     handle_strava_deauthorization_task,
     parse_strava_activities_task,
     run_scheduled_strava_sync,
+    sync_strava_activity_task,
 )
 from activities.tests.test_strava_link import ANOTHER, ATHLETE, READ, FakedStrava
 from core.models import UserProfile
@@ -30,6 +34,10 @@ from core.ratelimit import hit
 
 DELAY = "activities.first_import.sync_user_activities_task.delay"
 SECRET_TEXT = "amqp://user:s3cret@broker"
+
+
+def ski(strava_id):
+    return SimpleNamespace(id=strava_id, type="AlpineSki")
 
 
 class FirstImportTests(TestCase):
@@ -120,6 +128,7 @@ class FirstImportTests(TestCase):
     def assert_refused(self, delay, link):
         """A new link whose import the daily limit holds back."""
         queued = delay.call_count
+        sync_status.start(self.user.id, sync_status.IDLE)  # nothing is running
         with self.assertLogs("activities.first_import", "WARNING") as logs:
             self.send(link=link)
         self.assertEqual(delay.call_count, queued)
@@ -256,6 +265,22 @@ class ConnectAgainTests(FakedStrava, TestCase):
             self.assertEqual(self.connect(), "failed")
         self.assert_full_imports(5)
 
+    def test_a_refused_connect_leaves_a_running_import_its_progress(self):
+        self.client.force_login(self.user)
+        for _ in range(5):
+            self.connect()
+            self.disconnect()
+        for state in sync_status.ACTIVE_STATES:
+            with self.subTest(state):
+                sync_status.start(self.user.id, state)
+                before = sync_status.get(self.user.id)
+                with self.assertLogs("activities.first_import", "WARNING"):
+                    self.assertEqual(self.connect(), state)
+                self.assertEqual(sync_status.get(self.user.id), before)
+                with mock.patch("requests.Session.request", return_value=self.reply({})):
+                    strava_link.disconnect(self.user)
+        self.assert_full_imports(5)
+
     def test_signing_in_with_a_linked_account_queues_nothing(self):
         self.client.force_login(self.user)
         self.connect()
@@ -342,7 +367,7 @@ class ScheduledSweepDuringImportTests(TestCase):
 
     def test_without_a_running_import_the_sweep_reports_its_progress(self):
         drain = self.sweep([SimpleNamespace(id=1, type="AlpineSki")])
-        drain.assert_called_once_with(self.user.id, [1], False)
+        drain.assert_called_once_with(self.user.id, [1], False, track=sync_status.get(self.user.id)["run"])
         self.assertEqual(sync_status.get(self.user.id)["state"], "importing")
 
     def test_a_deferred_sweep_leaves_no_waiting_state_behind(self):
@@ -351,3 +376,233 @@ class ScheduledSweepDuringImportTests(TestCase):
                 parse_strava_activities_task.apply(args=(self.user.id,), kwargs={"scheduled": True})
         self.assertTrue(retry.call_args.kwargs["kwargs"]["scheduled"])
         self.assertEqual(sync_status.get(self.user.id)["state"], "idle")
+
+
+class OneFullImportTests(TestCase):
+    """Import chains run side by side. The queue is a list, run in order; every request to Strava is faked."""
+
+    def setUp(self):
+        cache.clear()
+        strava_quota.flush_pending()
+        cache.clear()
+        self.user = User.objects.create_user(username="skier", email="s@example.com", password="x")
+        UserProfile.objects.get_or_create(user=self.user)
+        SocialAccount.objects.create(user=self.user, provider="strava", uid="123")
+        self.queue = []
+        self.stored = set()
+        self.fetched = []  # one per Strava call for a day
+        self.days = list(range(1, 41))  # what Strava lists
+        self.gone = set()  # ids the linked account can't read
+        clock = self.patch("activities.tasks.time", create=True)
+        clock.time.side_effect = count(1000).__next__
+        self.patch("activities.tasks.load_activities", side_effect=lambda user, after: [ski(i) for i in self.days])
+        self.patch("activities.tasks.load_activity", side_effect=self.load)
+        self.patch("activities.tasks.load_activity_streams", return_value={})
+        self.patch("activities.tasks.sync_strava_activity", side_effect=lambda u, pk, **kw: self.stored.add(pk))
+        self.patch("activities.tasks.find_strava_import", side_effect=lambda u, pk: pk if pk in self.stored else None)
+        self.patch(
+            "activities.tasks.find_strava_imports",
+            side_effect=lambda u, ids: {str(pk): False for pk in ids if pk in self.stored},
+        )
+        for task, name in ((drain_strava_sync_task, "drain"), (sync_strava_activity_task, "day")):
+            self.patch_object(task, "delay", side_effect=partial(self.put, task, name))
+        self.patch_object(
+            drain_strava_sync_task,
+            "apply_async",
+            side_effect=lambda args, countdown, kwargs=None: self.put(
+                drain_strava_sync_task, "drain", *args, **(kwargs or {})
+            ),
+        )
+
+    def patch(self, target, **kwargs):
+        patcher = mock.patch(target, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def patch_object(self, target, name, **kwargs):
+        patcher = mock.patch.object(target, name, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def put(self, task, name, *args, **kwargs):
+        self.queue.append((name, task, args, kwargs))
+
+    def load(self, user, activity_id):
+        self.fetched.append(activity_id)
+        if activity_id in self.gone:
+            raise ObjectNotFound("gone", response=SimpleNamespace(status_code=404))
+        return ski(activity_id)
+
+    def listing(self, all=True, **kwargs):
+        parse_strava_activities_task(self.user.id, all=all, **kwargs)
+
+    def step(self, check=lambda: None):
+        name, task, args, kwargs = self.queue.pop(0)
+        task.apply(args=args, kwargs=kwargs).get()  # as a worker runs it
+        check()
+        return name, args, kwargs
+
+    def run_queue(self, check=lambda: None):
+        ran = []
+        while self.queue:
+            ran.append(self.step(check))
+        return ran
+
+    def status(self):
+        entry = sync_status.get(self.user.id)
+        return entry["state"], entry["total"], entry["ok"], entry["failed"]
+
+    def done_only_when_all_are_in(self):
+        if sync_status.get(self.user.id)["state"] == "done":
+            self.assertEqual(sorted(self.stored), self.days)
+
+    def test_the_second_full_import_wins(self):
+        self.listing()
+        for _ in range(20):
+            self.step()
+        first = self.queue[-1][3].get("track")  # the number the chain carries
+        with self.assertNoLogs("activities.tasks", "WARNING"):
+            self.listing()
+        total = 40 - len(self.stored)
+        ran = self.run_queue(self.done_only_when_all_are_in)
+
+        self.assertEqual(self.status(), ("done", total, total, 0))
+        self.assertEqual(sorted(self.fetched), self.days)
+        # A day the first one had queued already may still run; it queues no other
+        self.assertLessEqual(sum(name == "day" and kwargs.get("track") == first for name, _, kwargs in ran), 1)
+
+    def test_two_imports_started_together_fetch_each_day_once(self):
+        self.listing()
+        self.listing()
+        self.run_queue(self.done_only_when_all_are_in)
+
+        self.assertEqual(self.status(), ("done", 40, 40, 0))
+        self.assertEqual(sorted(self.fetched), self.days)
+
+    def test_a_listing_overtaken_while_it_lists_queues_nothing(self):
+        seen = []
+
+        def overtaken(user, after):
+            if not seen:
+                seen.append(None)
+                self.listing()
+                seen.append((sync_status.get(self.user.id), list(self.queue)))
+            return [ski(i) for i in self.days]
+
+        synced = UserProfile.objects.filter(user=self.user).values_list("last_strava_sync", flat=True)
+        with mock.patch("activities.tasks.load_activities", side_effect=overtaken):
+            with self.assertLogs("activities.tasks", "INFO"):
+                self.listing()
+
+        entry, queue = seen[1]
+        self.assertEqual(sync_status.get(self.user.id), entry)
+        self.assertEqual(self.queue, queue)
+        self.assertEqual(len(queue), 1)
+        self.assertIsNotNone(synced.get())
+
+    def test_a_full_listing_that_fails_leaves_the_running_import_alone(self):
+        class Killed(BaseException):
+            """Nothing handles it, as when the worker is killed."""
+
+        for error, card in (
+            (ConnectionError("timed out"), ("failed", "strava_error")),
+            (Fault("500", response=SimpleNamespace(status_code=500)), ("failed", "strava_error")),
+            (Killed(), ("listing", None)),  # reads as idle once stale
+        ):
+            with self.subTest(error=type(error).__name__):
+                cache.clear()
+                self.queue.clear()
+                self.stored.clear()
+                self.fetched.clear()
+                self.listing()
+                while len(self.stored) < 10:
+                    self.step()
+
+                def part_way(user, after):
+                    def days():
+                        yield from (ski(i) for i in self.days[:10])
+                        for _ in range(4):
+                            self.step()  # the first import runs on while the second lists
+                        raise error
+
+                    return days()
+
+                with mock.patch("activities.tasks.load_activities", side_effect=part_way):
+                    with self.assertRaises(type(error)):
+                        self.listing()
+                self.run_queue()
+
+                self.assertEqual(sorted(self.fetched), self.days)
+                self.assertEqual(sorted(self.stored), self.days)
+                entry = sync_status.get(self.user.id)
+                self.assertEqual((entry["state"], entry["reason"]), card)
+
+    def test_a_listing_whose_imports_cannot_be_queued_stops_nothing(self):
+        self.listing()
+        with mock.patch.object(drain_strava_sync_task, "delay", side_effect=ConnectionError):
+            with self.assertRaises(ConnectionError):
+                self.listing()
+        self.run_queue()
+
+        self.assertEqual(sorted(self.stored), self.days)
+
+    def test_a_full_listing_with_nothing_to_queue_stops_the_older_import(self):
+        self.listing()
+        self.step()
+        self.days = []
+        self.listing()
+        self.run_queue()
+
+        self.assertEqual(self.fetched, [1])
+
+    def test_days_of_another_strava_account_do_not_count_as_failed(self):
+        self.listing()
+        self.step()  # a day of the old account is queued
+        self.gone = set(self.days)
+        sync_status.start(self.user.id, sync_status.QUEUED)  # connected again
+        self.days = [101, 102, 103]
+        self.listing()
+        self.run_queue()
+
+        self.assertEqual(self.status(), ("done", 3, 3, 0))
+        self.assertEqual(self.fetched, [1, 101, 102, 103])
+
+    def test_sync_now_does_not_stop_a_full_import(self):
+        self.listing()
+        for _ in range(10):
+            self.step()
+        sync_status.start(self.user.id, sync_status.QUEUED)
+        with mock.patch("activities.tasks.load_activities", return_value=[ski(40)]):
+            self.listing(all=False)
+        self.run_queue()
+
+        self.assertEqual(sorted(self.stored), self.days)
+        self.assertEqual(sorted(set(self.fetched)), self.days)
+        self.assertEqual(self.status(), ("done", 1, 1, 0))
+
+    def test_a_scheduled_sweep_neither_stops_nor_takes_over(self):
+        self.listing()
+        before = sync_status.get(self.user.id)
+        with mock.patch("activities.tasks.load_activities", return_value=[ski(40)]):
+            self.listing(all=False, scheduled=True)
+        self.assertEqual(sync_status.get(self.user.id), before)
+        self.run_queue()
+
+        self.assertEqual(self.status(), ("done", 40, 40, 0))
+
+    def test_the_import_goes_on_without_its_entry(self):
+        self.listing()
+        for _ in range(10):
+            self.step()
+        cache.delete(sync_status.key(self.user.id))
+        self.run_queue()
+
+        self.assertEqual(sorted(self.fetched), self.days)
+        self.assertEqual(sorted(self.stored), self.days)
+
+    def test_a_chain_from_before_the_numbers_is_finished_and_counted(self):
+        sync_status.listed(self.user.id, 3, {})
+        drain_strava_sync_task(self.user.id, [1, 2, 3])
+        self.run_queue()
+
+        self.assertEqual(self.status(), ("done", 3, 3, 0))
