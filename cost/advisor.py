@@ -4,24 +4,27 @@ No database access: the caller hands in everything. Amounts are ``Decimal``; a m
 
 ``prices`` is {pass pk: (low, high, currency)}, ``days`` is {date: area ids}, ``ticket_of(area_id, day)`` returns
 (low, high, currency) or None, and ``rates`` is {currency: CHF per unit}. Totals are in ``currency``.
+
+Who covers an area on a day comes from the pass (``covers_day``, ``member_on``). Which of the limited days are
+spent where is chosen here for the lowest total (``_split``); ``assign`` in ``cost.verdict`` takes them by date,
+as on the pages about a user's own passes.
 """
 
-from copy import copy
+from collections import defaultdict
 from decimal import ROUND_HALF_EVEN, Decimal
-from functools import cache
 from itertools import combinations
 from typing import NamedTuple
 
 from activities.utils.seasons import season_start_datetime
 from cost.models import SeasonPass
-from cost.verdict import CENT, assign
+from cost.verdict import CENT
 
 
 class Row(NamedTuple):
     passes: tuple  # pass pks, ascending; empty for day tickets only
     low: Decimal
     high: Decimal
-    counted: dict  # {pass pk: number of days counted for it}
+    counted: dict  # {pass pk: number of days it is used on; a day can be on two passes}
     ticket_days: int  # days that need a ticket
     unpriced: tuple  # those of them without a price, by date; not part of low and high
 
@@ -70,7 +73,9 @@ def total(passes, prices, days, ticket_of, rates, currency):
     factors = _factors(rates, currency)
     if any(prices[season_pass.pk][2] not in factors for season_pass in passes):
         return None
-    return _row(passes, prices, _visits(days), _tickets(days, ticket_of, factors), factors, factors[currency])
+    visits = _visits(days)
+    covers = [_cover(season_pass, visits) for season_pass in sorted(passes, key=_precedence)]
+    return _row(covers, prices, visits, _tickets(visits, ticket_of, factors), factors, factors[currency])
 
 
 def compare(offers, prices, days, ticket_of, rates, currency):
@@ -78,17 +83,21 @@ def compare(offers, prices, days, ticket_of, rates, currency):
     factors = _factors(rates, currency)
     offers = sorted(offers, key=lambda offer: offer.pk)
     usable = [offer for offer in offers if prices[offer.pk][2] in factors]
-    usable = [_remembering(offer) for offer in usable]
-    fixed = (prices, _visits(days), _tickets(days, ticket_of, factors), factors, factors[currency])
+    visits = _visits(days)
+    covers = {offer.pk: _cover(offer, visits) for offer in usable}  # asked once, used for every pair
+    fixed = (prices, visits, _tickets(visits, ticket_of, factors), factors, factors[currency])
 
-    singles = {offer.pk: _row((offer,), *fixed) for offer in usable}
-    rows = [_row((), *fixed), *singles.values()]
+    singles = {offer.pk: _row([covers[offer.pk]], *fixed) for offer in usable}
+    rows = [_row([], *fixed), *singles.values()]
     for first, second in combinations(usable, 2):
         if (first.skiarea_id, first.skiarea_network_id) == (second.skiarea_id, second.skiarea_network_id):
             continue
-        pair, halves = _row((first, second), *fixed), (singles[first.pk], singles[second.pk])
-        cheaper = all(_cost(pair) < _cost(half) for half in halves)
-        if cheaper or all(len(pair.unpriced) < len(half.unpriced) for half in halves):
+        ordered = sorted((first, second), key=_precedence)
+        pair = _row([covers[offer.pk] for offer in ordered], *fixed)
+        halves = (singles[first.pk], singles[second.pk])
+        # Dropped if one half is no dearer at the low and at the high end: with ranges the sum isn't enough
+        beaten = any(half.low <= pair.low and half.high <= pair.high for half in halves)
+        if not beaten or all(len(pair.unpriced) < len(half.unpriced) for half in halves):
             rows.append(pair)
     rows.sort(key=lambda row: (_cost(row), len(row.passes), row.passes))
 
@@ -100,12 +109,23 @@ def compare(offers, prices, days, ticket_of, rates, currency):
     return Comparison(rows, "close" if close else "cheapest", close, left_out)
 
 
-def _remembering(season_pass):
-    """A copy that looks up each area and day once: ``assign`` asks again for every pair, through all members."""
-    known = copy(season_pass)
-    known.covers_day = cache(known.covers_day)
-    known.member_on = cache(known.member_on)
-    return known
+def _precedence(season_pass):
+    """The order in which passes are tried, that of ``assign``: a single area first, then start and pk."""
+    return season_pass.skiarea_id is None, season_pass.valid_from, season_pass.pk
+
+
+class Cover(NamedTuple):
+    pk: int
+    limits: dict  # {(day, area id): the limit of days at that area then, 0 for none}, only for covered visits
+
+
+def _cover(season_pass, visits):
+    limits = {}
+    for day, area_id in visits:
+        if season_pass.covers_day(area_id, day):
+            limit = 0 if season_pass.skiarea_id is not None else season_pass.member_on(area_id, day).max_days
+            limits[day, area_id] = limit if 0 < limit < 365 else 0
+    return Cover(season_pass.pk, limits)
 
 
 def _factors(rates, currency):
@@ -116,13 +136,13 @@ def _factors(rates, currency):
 
 
 def _visits(days):
-    return [(day, area_id) for day, area_ids in days.items() for area_id in area_ids]
+    return [(day, area_id) for day, area_ids in sorted(days.items()) for area_id in sorted(area_ids)]
 
 
-def _tickets(days, ticket_of, factors):
+def _tickets(visits, ticket_of, factors):
     """{(day, area id): (low, high) in CHF} for the tickets that have a price and a rate."""
     found = {}
-    for day, area_id in _visits(days):
+    for day, area_id in visits:
         ticket = ticket_of(area_id, day)
         if ticket is not None and ticket[2] in factors:
             low, high, code = ticket
@@ -130,30 +150,180 @@ def _tickets(days, ticket_of, factors):
     return found
 
 
-def _row(passes, prices, visits, tickets, factors, unit):
+def _day_cost(day, area_ids, tickets):
+    """(1 if unpriced else 0, low, high) of the one ticket for these areas of a day; nothing for no area."""
+    known = [tickets[day, area_id] for area_id in area_ids if (day, area_id) in tickets]
+    if known:
+        # Each end on its own: the area with the higher low need not have the higher high
+        return 0, max(low for low, _ in known), max(high for _, high in known)
+    return int(bool(area_ids)), Decimal(0), Decimal(0)
+
+
+def _split(covers, visits, tickets):
+    """({pass pk: days it is used on}, {day: areas that need a ticket}), as cheap as found.
+
+    An area covered without a limit is free. For the others, days are taken in the order of what they save, and a
+    limited day is spent only where it lowers that day's ticket. A day already placed moves to the other pass if
+    that makes room. With one area a day this finds the lowest total: that way while a pass's limit at the area
+    stays the same all season, by ``_by_date`` where it changes. With several areas on a day it can end a little
+    dear, so several orders are tried and the cheapest is kept. It never spends more days than a limit allows.
+    """
+    used = {cover.pk: set() for cover in covers}
+    needed, options = {}, {}  # {day: areas not free}, {(day, area id): [(pk, limit)]}
+    for day, area_id in visits:
+        holders = [(cover.pk, cover.limits[day, area_id]) for cover in covers if (day, area_id) in cover.limits]
+        unlimited = next((pk for pk, limit in holders if not limit), None)
+        if unlimited is not None:
+            used[unlimited].add(day)
+            continue
+        needed.setdefault(day, []).append(area_id)
+        if holders:
+            options[day, area_id] = holders
+
+    limits = defaultdict(set)  # {(pass pk, area id): the different limits it has there}
+    for (_, area_id), holders in options.items():
+        for pk, limit in holders:
+            limits[pk, area_id].add(limit)
+    changing = {area_id for (_, area_id), found in limits.items() if len(found) > 1}
+    for area_id in sorted(changing):
+        dates = sorted(day for day, other in options if other == area_id)
+        if any(len(needed[day]) > 1 for day in dates):
+            continue
+        values = {day: _day_cost(day, [area_id], tickets) for day in dates}
+        for day, pk in _by_date(dates, {day: options.pop((day, area_id)) for day in dates}, values):
+            used[pk].add(day)
+            del needed[day]
+
+    savings = {}  # {day: (unpriced days, amount) saved if all that can be covered is, areas that takes}
+    for day, area_ids in needed.items():
+        can = [area_id for area_id in area_ids if (day, area_id) in options]
+        if can:
+            before = _day_cost(day, area_ids, tickets)
+            after = _day_cost(day, [area_id for area_id in area_ids if area_id not in can], tickets)
+            savings[day] = ((before[0] - after[0], before[1] + before[2] - after[1] - after[2]), len(can))
+
+    orders = [sorted(savings, key=lambda day: (-savings[day][0][0], -savings[day][0][1], day))]
+    if any(areas > 1 for _, areas in savings.values()):
+        # What a day saves for each limited day it takes
+        orders.append(sorted(savings, key=lambda d: (-savings[d][0][0], -savings[d][0][1] / savings[d][1], d)))
+    if any(area_id in changing for _, area_id in options):
+        orders.append(sorted(savings))  # by date
+
+    best = None
+    for order in orders:
+        taken = _take(order, needed, options, tickets, changing)
+        uncovered = {
+            day: rest
+            for day, area_ids in needed.items()
+            if (
+                rest := [
+                    a for a in area_ids if all(day not in taken.get((pk, a), ()) for pk, _ in options.get((day, a), ()))
+                ]
+            )
+        }
+        costs = [_day_cost(day, area_ids, tickets) for day, area_ids in uncovered.items()]
+        score = (sum(cost[0] for cost in costs), sum(cost[1] + cost[2] for cost in costs))
+        if best is None or score < best[0]:
+            best = score, taken, uncovered
+    _, taken, uncovered = best
+    for (pk, _), days in taken.items():
+        used[pk] |= days.keys()
+    return used, uncovered
+
+
+def _by_date(dates, options, values):
+    """[(day, pass pk)]: the limited days of one area that save the most, where a limit changes within the season.
+
+    Goes through the days by date and keeps, for every number of days used of each pass, the best way there.
+    """
+    best = {(): ((0, Decimal(0)), [])}  # {((pass pk, days used), ...): ((unpriced days, amount) saved, choices)}
+    for day in dates:
+        unpriced, low, high = values[day]
+        found = dict(best)  # not using the day
+        for state, ((days, amount), chosen) in best.items():
+            used = dict(state)
+            for pk, limit in options[day]:
+                if used.get(pk, 0) >= limit:
+                    continue
+                key = tuple(sorted({**used, pk: used.get(pk, 0) + 1}.items()))
+                value = (days + unpriced, amount + low + high)
+                if key not in found or value > found[key][0]:
+                    found[key] = value, [*chosen, (day, pk)]
+        best = found
+    return max(best.values(), key=lambda found: found[0])[1]
+
+
+def _take(order, needed, options, tickets, changing):
+    """{(pass pk, area id): {day: limit}}: the limited days spent, going through the days in ``order``."""
+    taken = defaultdict(dict)
+
+    def fits(pk, area_id, day, limit):
+        if area_id not in changing:
+            return len(taken[pk, area_id]) < limit
+        # Counted by date, as the limit is: the n-th day used there needs a limit of at least n on that day
+        dated = sorted({**taken[pk, area_id], day: limit}.items())
+        return all(number <= at_most for number, (_, at_most) in enumerate(dated, 1))
+
+    def place(day, area_id, seen):
+        for pk, limit in options[day, area_id]:
+            if pk in seen:
+                continue
+            seen.add(pk)
+            days = taken[pk, area_id]
+            if fits(pk, area_id, day, limit):
+                days[day] = limit
+                return True
+            for other, other_limit in list(days.items()):
+                if all(holder in seen for holder, _ in options[other, area_id]):
+                    continue  # no other pass could take it over
+                del days[other]
+                if fits(pk, area_id, day, limit) and place(other, area_id, seen):
+                    days[day] = limit
+                    return True
+                days[other] = other_limit
+        return False
+
+    for day in order:
+        area_ids = needed[day]
+        can = [area_id for area_id in area_ids if (day, area_id) in options]
+        choices = []
+        for count in range(len(can) + 1):
+            for covered in combinations(can, count):
+                unpriced, low, high = _day_cost(day, [a for a in area_ids if a not in covered], tickets)
+                choices.append((unpriced, low + high, count, covered))
+        # The cheapest first, then the fewest limited days; taking none always works
+        for *_, covered in sorted(choices):
+            before = {key: dict(days) for key, days in taken.items()} if len(covered) > 1 else None
+            if all(place(day, area_id, set()) for area_id in covered):
+                break
+            if before is not None:  # one area alone changes nothing when it fails
+                taken.clear()
+                taken.update(before)
+    return taken
+
+
+def _row(covers, prices, visits, tickets, factors, unit):
     """``unit`` is the CHF value of one unit of the result's currency; rounded here, once."""
-    assigned = assign(passes, visits)
+    used, uncovered = _split(covers, visits, tickets)
     low = high = Decimal(0)
-    for season_pass in passes:
-        price_low, price_high, code = prices[season_pass.pk]
+    for cover in covers:
+        price_low, price_high, code = prices[cover.pk]
         low += price_low * factors[code]
         high += price_high * factors[code]
     unpriced = []
-    for day, area_ids in sorted(assigned.uncovered.items()):
-        known = [tickets[day, area_id] for area_id in area_ids if (day, area_id) in tickets]
-        if not known:
+    for day, area_ids in sorted(uncovered.items()):
+        missing, ticket_low, ticket_high = _day_cost(day, area_ids, tickets)
+        if missing:
             unpriced.append(day)
-            continue
-        ticket_low, ticket_high = max(known)
         low += ticket_low
         high += ticket_high
-    pks = tuple(sorted(season_pass.pk for season_pass in passes))
+    pks = tuple(sorted(used))
     return Row(
         pks,
         (low / unit).quantize(CENT, ROUND_HALF_EVEN),
         (high / unit).quantize(CENT, ROUND_HALF_EVEN),
-        {pk: len(assigned.counted.get(pk, ())) for pk in pks},
-        len(assigned.uncovered),
+        {pk: len(used[pk]) for pk in pks},
+        len(uncovered),
         tuple(unpriced),
     )
 

@@ -122,9 +122,9 @@ class Rules(SimpleTestCase):
         days = visits([A, B, C])
         ticket_of = tickets(a=money("99"), b=money("40", "80"), c=money("40", "60"))
         row = total([offer(1, area=A)], {1: money("0")}, days, ticket_of, {}, "CHF")
-        self.assertEqual((row.ticket_days, str(row.low), str(row.high)), (1, "40.00", "80.00"))  # B, by its high
+        self.assertEqual((row.ticket_days, str(row.low), str(row.high)), (1, "40.00", "80.00"))
         row = total([], {}, days, ticket_of, {}, "CHF")
-        self.assertEqual((str(row.low), str(row.high)), ("99.00", "99.00"))  # by the low first
+        self.assertEqual((str(row.low), str(row.high)), ("99.00", "99.00"))
 
     def test_one_area_of_a_day_without_a_price(self):
         row = total([], {}, visits([A, X]), tickets(a=money("50")), {}, "CHF")
@@ -206,6 +206,81 @@ class Rules(SimpleTestCase):
         own = [SeasonPass(pk=7, skiarea_id=A, valid_from=FIRST, valid_until=LAST, price=Money("321", "CHF"))]
         row = total(own, {7: money("321")}, visits([A], [B]), tickets(b=money("50")), {}, "CHF")
         self.assertEqual((row.passes, str(row.low), row.counted), ((7,), "371.00", {7: 1}))
+
+
+class Split(SimpleTestCase):
+    """Limited days go where they make the total lowest, not to the first days that come."""
+
+    def amounts(self, offers, prices, days, ticket_of):
+        row = total(offers, prices, days, ticket_of, {}, "CHF")
+        return str(row.low), str(row.high), row.ticket_days, row.counted
+
+    def test_the_dearest_days_are_taken(self):
+        ticket_of = lambda area, on: money("50" if on <= day(3) else "110")  # noqa: E731
+        offers, prices = [offer(1, members=[member(A, max_days=3)])], {1: money("300")}
+        found = self.amounts(offers, prices, visits(*[[A]] * 6), ticket_of)
+        self.assertEqual(found, ("450.00", "450.00", 3, {1: 3}))
+        self.assertEqual(run(offers, prices, visits(*[[A]] * 6), ticket_of).rows[0].passes, (1,))
+
+    def test_no_limited_day_where_the_ticket_stays(self):
+        # The network's one day at B must not count while the pass for A leaves no ticket to save
+        offers = [offer(1, area=A), offer(2, members=[member(B, max_days=1)])]
+        found = self.amounts(offers, {1: money("100"), 2: money("50")}, visits(*[[A, B]] * 6), tickets(
+            a=money("60"), b=money("60")))  # fmt: skip
+        self.assertEqual(found, ("450.00", "450.00", 5, {1: 6, 2: 1}))
+
+    def test_one_limited_day_alone_does_not_lower_a_two_area_day(self):
+        offers = [offer(1, members=[member(A, max_days=1), member(B, max_days=1)])]
+        days = visits([A, B], [A], [B])
+        found = self.amounts(offers, {1: money("0")}, days, tickets(a=money("60"), b=money("60")))
+        self.assertEqual(found, ("60.00", "60.00", 1, {1: 2}))  # both days with one area, not the two-area one
+
+    def test_a_day_moves_to_the_other_pass_to_make_room(self):
+        # Pass 2 covers A only on the first day: pass 1 has to leave that one to it
+        offers = [offer(1, members=[member(A, max_days=1)]),
+                  offer(2, members=[member(A, max_days=1, valid_to=day(1))])]  # fmt: skip
+        ticket_of = lambda area, on: money("90" if on == day(1) else "80")  # noqa: E731
+        found = self.amounts(offers, {1: money("0"), 2: money("0")}, visits([A], [A]), ticket_of)
+        self.assertEqual(found, ("0.00", "0.00", 0, {1: 1, 2: 1}))
+
+    def test_a_limit_that_grows_is_counted_by_date(self):
+        # One day at most until day 3, then three: the dear late days don't open up more early ones
+        rows = [member(A, max_days=1, valid_to=day(3)), member(A, max_days=3, valid_from=day(4))]
+        ticket_of = lambda area, on: money("60" if on <= day(3) else "100")  # noqa: E731
+        found = self.amounts([offer(1, members=rows)], {1: money("0")}, visits(*[[A]] * 6), ticket_of)
+        self.assertEqual(found, ("180.00", "180.00", 3, {1: 3}))
+
+    def test_a_limit_that_shrinks(self):
+        # Neither the dearest day first (day 5, which leaves no other) nor the first days (with the cheap day 1)
+        rows = [member(A, max_days=3, valid_to=day(4)), member(A, max_days=1, valid_from=day(5))]
+        prices = {day(1): "10", day(5): "150"}
+        found = self.amounts([offer(1, members=rows)], {1: money("0")}, visits(*[[A]] * 5),
+                             lambda area, on: money(prices.get(on, "100")))  # fmt: skip
+        self.assertEqual(found, ("160.00", "160.00", 2, {1: 3}))
+
+    def test_no_limited_day_on_one_area_of_a_day_whose_other_keeps_the_ticket(self):
+        # Day 2 takes A's day. On day 1, B alone would leave A's ticket: B's day is for day 3
+        offers = [offer(1, members=[member(A, max_days=1), member(B, max_days=1)])]
+        ticket_of = lambda area, on: money({day(2): "200", day(3): "30"}.get(on, "60"))  # noqa: E731
+        found = self.amounts(offers, {1: money("0")}, visits([A, B], [A], [B]), ticket_of)
+        self.assertEqual(found, ("60.00", "60.00", 1, {1: 2}))
+
+    def test_a_day_without_a_price_comes_first(self):
+        offers = [offer(1, members=[member(A, max_days=1), member(X, max_days=1)])]
+        row = total(offers, {1: money("0")}, visits([A, X], [A]), tickets(a=money("500")), {}, "CHF")
+        self.assertEqual((str(row.low), row.unpriced), ("500.00", ()))
+
+    def test_both_ends_of_a_two_area_day(self):
+        found = self.amounts([], {}, visits([A, B]), tickets(a=money("50", "60"), b=money("40", "120")))
+        self.assertEqual(found[:2], ("50.00", "120.00"))
+
+    def test_a_pair_is_kept_when_a_half_is_dearer_at_one_end(self):
+        offers = [offer(1, area=A), offer(2, area=B)]
+        found = run(offers, {1: money("100"), 2: money("75")}, visits([A], [B]), tickets(
+            a=money("200"), b=money("50", "90")))  # fmt: skip
+        self.assertEqual([(r.passes, str(r.low), str(r.high)) for r in found.rows[:2]],
+                         [((1,), "150.00", "190.00"), ((1, 2), "175.00", "175.00")])  # fmt: skip
+        self.assertEqual(found.verdict, "close")
 
 
 class Offers(SimpleTestCase):
