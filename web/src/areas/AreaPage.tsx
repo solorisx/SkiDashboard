@@ -273,12 +273,12 @@ function List({
             ))}
           </div>
         )}
-        <label className="flex flex-1 items-center justify-end gap-2 text-sm text-text-muted">
+        <label className="flex flex-1 items-center justify-end gap-2 text-sm text-text-muted side:min-w-0 side:basis-40 side:flex-wrap">
           <span className="max-sm:sr-only">{t("area.show")}</span>
           <select
             value={picked}
             onChange={(event) => change("kind", event.target.value)}
-            className="min-h-11 w-full min-w-[min(9rem,100%)] rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link sm:w-48"
+            className="min-h-11 w-full min-w-[min(9rem,100%)] rounded-lg border border-border-strong bg-bg-card px-2 font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link sm:w-48 side:max-w-full"
           >
             <option value="">{t("area.kind.all")}</option>
             {kinds.includes("lifts") && <option value="lifts">{t("area.kind.lifts")}</option>}
