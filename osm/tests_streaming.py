@@ -109,12 +109,13 @@ class StreamingImportTests(TestCase):
     def test_only_the_areas_pass_uses_a_location_index_which_is_removed(self):
         _, _, applied = self.run_import(1000)
 
-        self.assertEqual(len(applied), 4)
-        for kwargs in applied[:3]:
+        # Five: the labels of piste relations are read ahead of the ways
+        self.assertEqual(len(applied), 5)
+        for kwargs in applied[:4]:
             self.assertFalse(kwargs.get("locations"))
             self.assertNotIn("idx", kwargs)
-        self.assertTrue(applied[3]["locations"])
-        index_type, path = applied[3]["idx"].split(",", 1)
+        self.assertTrue(applied[4]["locations"])
+        index_type, path = applied[4]["idx"].split(",", 1)
         self.assertEqual(index_type, "sparse_file_array")
         self.assertFalse(os.path.exists(os.path.dirname(path)))
 

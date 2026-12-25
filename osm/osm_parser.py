@@ -44,6 +44,38 @@ PISTE_OUT_OF_USE_STATUS = {"abandoned", "disused", "proposed", "planned"}
 MIN_SHARE = 0.8
 
 
+class RelationLabels:
+    """The names and numbers that piste relations give their ways, for those that have neither."""
+
+    def __init__(self):
+        self.ways = {}  # way OSM id -> (name, ref, grades of its relations); None if their labels differ
+        self.relations = 0
+        self.labelled = set()
+
+    def add(self, way_ids, name, ref, grade):
+        self.relations += 1
+        new = (name, ref, (grade,))
+        for way_id in way_ids:
+            stored = self.ways.setdefault(way_id, new)
+            if stored is None or stored is new:
+                continue
+            if _plain_label(*stored[:2]) != _plain_label(name, ref):
+                self.ways[way_id] = None
+            elif grade not in stored[2]:
+                self.ways[way_id] = (*stored[:2], stored[2] + (grade,))
+
+    def apply(self, way_id, defaults):
+        """Put the relation's name and number into ``defaults`` of a downhill piste that has neither."""
+        label = self.ways.get(way_id)
+        if label is None or defaults["piste_type"] != "downhill" or defaults["name"] or defaults["ref"]:
+            return
+        name, ref, grades = label
+        if defaults["piste_difficulty"] and defaults["piste_difficulty"] not in grades:
+            return
+        defaults.update(name=name, ref=ref)
+        self.labelled.add(way_id)
+
+
 class OSMHandler(osmium.SimpleHandler):
     """Collects the items of one pass over the file and writes them in batches.
 
@@ -64,6 +96,7 @@ class OSMHandler(osmium.SimpleHandler):
         # OSM ids of the lifts and pistes in the file, confirmed when all ways are written
         self.lift_ids = array("q")
         self.piste_ids = array("q")
+        self.relation_labels = RelationLabels()
 
     def add(self, item):
         batch = getattr(self, self.kind)
@@ -88,6 +121,21 @@ class NodeHandler(OSMHandler):
 
     def process(self):
         process_nodes(self)
+
+
+class RelationLabelHandler(OSMHandler):
+    """Reads the labels of piste relations ahead of the ways; writes nothing."""
+
+    def __init__(self):
+        super().__init__((False, False, False, False))
+
+    def relation(self, r):
+        if not _labels_its_ways(r.tags):
+            return
+        label = _piste_defaults(dict(r.tags))
+        if label["name"] or label["ref"]:
+            way_ids = [member.ref for member in r.members if member.type == "w"]
+            self.relation_labels.add(way_ids, label["name"], label["ref"], label["piste_difficulty"])
 
 
 class WayHandler(OSMHandler):
@@ -357,6 +405,27 @@ def _piste_type(value):
     return value
 
 
+def _labels_its_ways(tags):
+    """Whether a relation with these tags is one downhill piste, whose label its ways may take.
+
+    Not a tour or a hiking route: those run over many pistes.
+    """
+    if tags.get("type") == "multipolygon" or tags.get("site") == "piste":
+        return False
+    route = tags.get("route")
+    if route not in ("piste", "ski") and (route is not None or tags.get("type") != "route"):
+        return False
+    value = tags.get("piste:type")
+    if _piste_type(value) != "downhill" or {part.strip().lower() for part in value.split(";")} & {"skitour", "hike"}:
+        return False
+    return bool(tags.get("piste:difficulty", "").strip())
+
+
+def _plain_label(name, ref):
+    """A label as it is compared: without case and spaces."""
+    return tuple("".join((value or "").split()).casefold() for value in (name, ref))
+
+
 def _piste_defaults(tags):
     # The piste: tags are used exactly where the piste differs from the road or path it is drawn on
     name_keys = ("piste:name",) if tags.get("highway") in STREET_HIGHWAYS else ("piste:name", "name")
@@ -492,7 +561,7 @@ def _keep_stored_labels(rows):
             defaults["piste_difficulty"] = difficulty
 
 
-def _write_pistes(piste_ways, ways_dict, nodes_dict):
+def _write_pistes(piste_ways, ways_dict, nodes_dict, relation_labels):
     """Write the pistes of a batch, with the line of those that have none yet."""
     rows = []
     for way in piste_ways:
@@ -501,7 +570,10 @@ def _write_pistes(piste_ways, ways_dict, nodes_dict):
             logger.warning(f"Piste {way['osm_id']} has the same start and end node, probably a polygon - not supported")
             continue
         tags = way.get("tags", {})
-        rows.append((way["osm_id"], tags, _piste_defaults(tags)))
+        defaults = _piste_defaults(tags)
+        # Before the stored labels: the order is the way's own, the relation's, the stored one
+        relation_labels.apply(way["osm_id"], defaults)
+        rows.append((way["osm_id"], tags, defaults))
     if not rows:
         return
     _keep_stored_labels([(ways_dict[osm_id].pk, tags, defaults) for osm_id, tags, defaults in rows])
@@ -549,11 +621,11 @@ def _lifts_and_pistes(ways):
     return lift_ways, piste_ways
 
 
-def _write_lifts_and_pistes(ways, ways_dict, nodes_dict, verification_time):
+def _write_lifts_and_pistes(ways, ways_dict, nodes_dict, verification_time, relation_labels):
     lift_ways, piste_ways = _lifts_and_pistes(ways)
     with transaction.atomic():
         _write_lifts(lift_ways, ways_dict, nodes_dict, verification_time)
-        _write_pistes(piste_ways, ways_dict, nodes_dict)
+        _write_pistes(piste_ways, ways_dict, nodes_dict, relation_labels)
 
 
 def process_ways(handler):
@@ -628,14 +700,14 @@ def process_ways(handler):
             raise e
 
         try:
-            _write_lifts_and_pistes(chunk, ways_dict, nodes_dict, verification_time)
+            _write_lifts_and_pistes(chunk, ways_dict, nodes_dict, verification_time, handler.relation_labels)
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
             logger.warning(f"Writing the lifts and pistes of chunk {i} way by way after {type(e).__name__}")
             for way in chunk:
                 try:
-                    _write_lifts_and_pistes([way], ways_dict, nodes_dict, verification_time)
+                    _write_lifts_and_pistes([way], ways_dict, nodes_dict, verification_time, handler.relation_labels)
                 except SoftTimeLimitExceeded:
                     raise
                 except Exception as e:
@@ -870,12 +942,23 @@ def delete_orphan_nodes_batch(batch_size=1000, dry_run=False):
         return total_deleted
 
 
+def _read_relation_labels(file_path):
+    """The labels of the file's piste relations, and the seconds that took."""
+    started = time.time()
+    reader = RelationLabelHandler()
+    reader.apply_file(file_path)
+    return reader.relation_labels, time.time() - started
+
+
 def _run_pass(handler_class, file_path, progress, refused=None, **apply_options):
     """Read the file once for one kind of item; return how many were handed on."""
     kind = handler_class.kind
-    started = time.time()
     handler = handler_class(tuple(kind == name for name in ("nodes", "ways", "relations", "areas")))
     handler.progress = progress
+    if kind == "ways":
+        # Relations come after the ways in the file, so their labels are read ahead in a pass of their own
+        handler.relation_labels, label_seconds = _read_relation_labels(file_path)
+    started = time.time()
     handler.apply_file(file_path, **apply_options)
     handler.flush()
     if kind == "ways":
@@ -883,6 +966,11 @@ def _run_pass(handler_class, file_path, progress, refused=None, **apply_options)
             refused()
         # Only now are all ways written; earlier, nodes of later ways would still look like orphans
         delete_orphan_nodes_batch()
+        labels = handler.relation_labels
+        logger.info(
+            f"Read {labels.relations} piste relations with a label in {label_seconds:.1f} seconds, "
+            f"{len(labels.labelled)} ways labelled by them"
+        )
     peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KiB on Linux
     logger.info(
         f"Processed {handler.processed_count} {kind} in {time.time() - started:.1f} seconds, peak RSS {peak_mib:.0f} MiB"
