@@ -1,6 +1,6 @@
 # tasks.py
 from celery import shared_task
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from .activity_parser import sync_strava_activity
 from .ingest import bulk
@@ -12,6 +12,7 @@ from .sources import (
     delete_strava_import,
     find_strava_import,
     find_strava_imports,
+    ignore_again_unless_imported,
     ignored_external_ids,
     is_ignored,
     lock_user_imports,
@@ -28,6 +29,7 @@ from allauth.socialaccount.models import SocialAccount, SocialToken
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
 from core.account_deletion import _named_resource
+from core.cache_lock import add_if_free
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from . import corrected_days, history_import, reprocess_campaign, ride_edits, strava_quota, sync_status
@@ -171,7 +173,7 @@ def run_scheduled_strava_sync(manual=False):
 
     # Take the lock before reading settings: otherwise two invocations could both see the sweep as due
     # and, if the first released the lock before the second acquired it, queue every user twice
-    if not cache.add(SCHEDULED_SYNC_LOCK_KEY, True, timeout=300):
+    if not add_if_free(SCHEDULED_SYNC_LOCK_KEY, True, timeout=300):
         return "Scheduled sync already running."
     try:
         now = timezone.now()
@@ -215,15 +217,18 @@ def run_scheduled_strava_sync(manual=False):
 
 @shared_task(bind=True, max_retries=None, rate_limit="10/m")
 def sync_strava_activity_task(
-    self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0, quiet=False
+    self, user_id, activity_id, update=False, track=False, force=False, _deferrals=0, quiet=False, restored=None
 ):
     """Import one activity. ``track`` counts it in the user's sync state (only for imports queued by a listing): the
     number of that listing, or ``True`` from a message without one (see ``sync_status``).
 
     ``force`` lets an update replace manual corrections; only the user's own reprocess sets it.
     ``quiet`` (history imports) sends no summary email and writes nothing to Strava.
+    ``restored`` (a deleted day brought back) is when it had been deleted: no summary email, and if the task ends
+    without the day, it is deleted again as of then. Not if Strava no longer has it: its file must stay importable.
     """
     load_analysis_libraries()
+    gone = False
 
     def skipped(user):
         if is_ignored(user, ActivitySource.Provider.STRAVA, activity_id):
@@ -280,12 +285,16 @@ def sync_strava_activity_task(
                 logger.info(f"Strava activity {activity_id} was removed during the update of user {user_id}.")
                 return
             silence = {"write_back": False, "notify": False} if quiet else {}
+            if restored:
+                silence["notify"] = False
             sync_strava_activity(user, activity_id, update=update, force=force, prefetched=(detail, streams), **silence)
 
     def body():
+        nonlocal gone
         try:
             imported = import_activity(User.objects.get(id=user_id))
         except Exception as e:
+            gone = isinstance(e, ObjectNotFound)
             # A queued import ends here while Strava is away or the day is gone: the next sync finds it again. A
             # direct caller needs the exception to tell the cases apart
             if not self.request.called_directly and _strava_has_no_answer(e):
@@ -320,6 +329,8 @@ def sync_strava_activity_task(
         kwargs["force"] = True
     if quiet:
         kwargs["quiet"] = True
+    if restored:
+        kwargs["restored"] = restored
     on_defer = None
     if track:
         kwargs["track"] = track
@@ -327,7 +338,18 @@ def sync_strava_activity_task(
     label = f"Strava import of activity {activity_id}"
     if _user_is_gone(user_id, label):
         return
-    return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
+    deferred = False
+    try:
+        return _run_with_usage_backstop(self, _deferrals, kwargs, body, label, on_defer)
+    except Retry:
+        deferred = True
+        raise
+    finally:
+        if restored and not deferred and not gone:
+            try:
+                ignore_again_unless_imported(user_id, activity_id, restored)
+            except Exception as e:  # the task's own error wins
+                logger.error(f"Failed to put back a restored day of user {user_id}: {type(e).__name__}")
 
 
 @shared_task(ignore_result=True)

@@ -2,14 +2,16 @@ import gzip
 import hashlib
 import random
 import time
+import zlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import Point
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -281,6 +283,73 @@ class StoreUploadTests(UploadTestCase):
         self.assertEqual(UploadedFile.objects.filter(status="pending").count(), 3)
 
 
+def in_members(data, count=2):
+    """``data`` as a gzip file of ``count`` members."""
+    size = len(data) // count + 1
+    return b"".join(gzip.compress(data[start : start + size]) for start in range(0, len(data), size))
+
+
+class GzipMemberTests(UploadTestCase):
+    def assert_refused(self, data):
+        result = self.store(data, filename="day.gpx.gz")
+        self.assertEqual((result.status, result.message), ("rejected", uploads.MSG_BAD_GZIP))
+        self.assertEqual(UploadedFile.objects.count(), 0)
+
+    def test_two_members_are_read_as_one_file(self):
+        data = make_gpx()
+        upload = self.store(in_members(data), filename="day.gpx.gz").upload
+
+        self.assertEqual(gzip.decompress(bytes(upload.data)), data)
+        self.assertEqual((upload.size_bytes, upload.sha256), (len(data), hashlib.sha256(data).hexdigest()))
+        for sent in (data, gzip.compress(data)):
+            result = self.store(sent)
+            self.assertEqual((result.status, result.upload), ("duplicate", upload))
+
+    def test_every_upload_way_reads_both_members(self):
+        overrides = override_settings(
+            BULK_IMPORT_ENABLED=True, NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({self.user.pk})
+        )
+        overrides.enable()
+        self.addCleanup(overrides.disable)
+        self.client.force_login(self.user)
+        urls = (reverse("activity_upload"), reverse("upload_file"), "/api/v1/imports/files")
+        for days, url in enumerate(urls):
+            with self.subTest(url):
+                data = make_gpx(start=START + timedelta(days=days))
+                response = self.client.post(url, {"file": SimpleUploadedFile("day.gpx", in_members(data))})
+
+                self.assertIn(response.status_code, (200, 302))
+                upload = UploadedFile.objects.get(sha256=hashlib.sha256(data).hexdigest())
+                self.assertEqual(gzip.decompress(bytes(upload.data)), data)
+        self.assertEqual(UploadedFile.objects.count(), 3)
+
+    def test_members_over_the_limit_together(self):
+        half = gzip.compress(b"0" * (files.MAX_FILE_BYTES // 2 + 1))
+        self.assert_refused(half + half)
+
+    def test_damaged_second_member_and_other_bytes(self):
+        data = make_gpx()
+        first, second = gzip.compress(data[:500]), gzip.compress(data[500:])
+        cases = (
+            ("cut off", first + second[:-4]),
+            ("cut off in the header", first + second[:5]),
+            ("damaged", first + second[:-8] + bytes(8)),
+            ("other bytes", first + second + b"other bytes"),
+        )
+        for name, sent in cases:
+            with self.subTest(name):
+                self.assert_refused(sent)
+
+    def test_many_empty_members_are_answered_quickly(self):
+        empty = gzip.compress(b"")
+        sent = empty * (uploads.MAX_GZIP_BYTES // len(empty))
+        started = time.process_time()
+        result = self.store(sent, filename="day.gpx.gz")
+
+        self.assertLess(time.process_time() - started, 5)
+        self.assertEqual((result.status, result.upload.size_bytes), ("queued", 0))  # an empty file, as before
+
+
 class ImportUploadTests(UploadTestCase):
     def assert_failed(self, upload, error):
         upload.refresh_from_db()
@@ -419,6 +488,18 @@ class ImportUploadTests(UploadTestCase):
             self.assertEqual(files.gunzip_capped(gzip.compress(b"x" * 100)), b"x" * 100)
             self.assertIsNone(files.gunzip_capped(gzip.compress(b"x" * 102)))
             self.assertIsNone(files.gunzip_capped(gzip.compress(b"x" * 100)[:-4]))
+
+    def test_gunzip_capped_reads_all_members(self):
+        two = gzip.compress(b"x" * 60) + gzip.compress(b"y" * 40)
+        with patch.object(files, "MAX_FILE_BYTES", 100):
+            self.assertEqual(files.gunzip_capped(two), b"x" * 60 + b"y" * 40)
+            self.assertEqual(files.gunzip_capped(two + bytes(512)), b"x" * 60 + b"y" * 40)
+            self.assertIsNone(files.gunzip_capped(two + gzip.compress(b"z")))
+            self.assertIsNone(files.gunzip_capped(two[:-4]))
+            self.assertIsNone(files.gunzip_capped(b""))
+            for damaged in (two + b"other bytes", two[:-8] + bytes(8), b"not gzip"):
+                with self.subTest(damaged=damaged[-12:]), self.assertRaises(zlib.error):
+                    files.gunzip_capped(damaged)
 
     def test_upload_tasks_have_time_limits(self):
         for task in (import_uploaded_file_task, reprocess_uploaded_activity_task):

@@ -239,6 +239,27 @@ def ignored_external_ids(user, provider: str) -> set[str]:
     return set(IgnoredSource.objects.filter(user=user, provider=provider).values_list("external_id", flat=True))
 
 
+@transaction.atomic
+def ignore_again_unless_imported(user_id: int, strava_id, ignored_on) -> None:
+    """Put a restored Strava id back among the deleted ones, with its old date, unless the user holds it by now.
+
+    Takes the user's import lock, so no import of the id can run beside it. Call with no lock held.
+    """
+    lock_user_imports(user_id)
+    if find_strava_import(user_id, strava_id) is None:
+        IgnoredSource.objects.bulk_create(
+            [
+                IgnoredSource(
+                    user_id=user_id,
+                    provider=ActivitySource.Provider.STRAVA,
+                    external_id=str(strava_id),
+                    ignored_on=ignored_on,
+                )
+            ],
+            ignore_conflicts=True,
+        )
+
+
 class ImportsRunning(Exception):
     """The user's import lock is taken."""
 

@@ -704,6 +704,16 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Static files served via WhiteNoise (no separate static server needed)
 - Railway production services deploy the `production` branch (see Git Workflow)
 
+### Rolling back
+
+- **Before** rolling back to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` and leave it on for a while (see `NEW_CLIENT_WORKER` above).
+- The database stays migrated; the older code runs on it.
+- A version that does not know a table pointing at days or users (`activities` 0027, 0029, 0030, 0032) can fail with an `IntegrityError` when one is deleted. The day or account stays. Delete again after promoting.
+- A failed account deletion has already signed the person out and may have disconnected Strava. They asked for it, so it must be repeated.
+- Days imported by a version from before `activities` 0027 have no source row. After promoting again, once the older worker has stopped, run `python3 manage.py backfill_activity_sources --dry-run`, then `python3 manage.py backfill_activity_sources`. A second dry run reports 0.
+- If the backfill stops with `IntegrityError` on `activitysource_unique_external`, the older version imported as a new day a Strava activity that another day already holds. The error names `(user_id, provider, external_id)`. A person should look at both days, as changes made to the new one are lost with it. Then, in `python3 manage.py shell`, run `Activity.objects.get(user_id=<user_id>, strava_id=<external_id>, sources=None).delete()` and the backfill again (it names one such day at a time). Don't delete it in the app: that also records the Strava id as deleted by the user.
+- Days imported meanwhile can hold `root='AlpineSki'` as their type. This is harmless. A new query that filters on `type` needs the type update of migration 0035 again (see `activities/sport_types.py`).
+
 ## Support
 
 ### A user without access to their mailbox
