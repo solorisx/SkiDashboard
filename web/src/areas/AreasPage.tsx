@@ -91,8 +91,8 @@ function Row({ area, unvisited, search }: { area: Area; unvisited: string; searc
         ) : (
           <span className="block pt-2 text-sm text-text-muted">{t("areas.nothingMapped")}</span>
         )}
-        {/* A stored answer can be older than the share */}
-        {area.pistes.share != null ? (
+        {/* Not at 0, which says nothing in a row. A stored answer can be older than the share */}
+        {area.pistes.share ? (
           <span className="flex flex-wrap justify-between gap-x-3 pt-2 text-xs text-text-muted">
             <span className="text-text-secondary tabular-nums">{t("areas.length", { share: area.pistes.share })}</span>
             {visit && <span>{visit}</span>}

@@ -2157,7 +2157,11 @@ test.describe("navigation", () => {
 
   test("from the totals to the most ridden, and on to a lift's own page with the same figures", async ({ page }) => {
     await page.goto("/app/areas");
-    await page.getByRole("link", { name: "Most ridden lifts and pistes" }).click();
+    const entry = page.getByRole("link", { name: "Most ridden lifts and pistes" });
+    await expect(entry).toBeVisible();
+    // Also on a phone, where it shares its line with the share of the piste length
+    expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await entry.click();
     await expect(page.getByRole("heading", { level: 1, name: "Most ridden" })).toBeFocused();
     await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
     const first = page.getByRole("main").getByRole("listitem").first();
