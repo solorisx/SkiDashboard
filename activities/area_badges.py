@@ -15,7 +15,9 @@ allowed it also stays if reached without what came later: by the areas of the da
 stored by then, each with its lines as stored then.
 """
 
+import re
 from datetime import timedelta
+from typing import NamedTuple
 
 from django.core.cache import cache
 from django.db import connection, transaction
@@ -24,7 +26,7 @@ from django.utils import timezone
 
 from api.base import Scope
 from osm import area_map, history, piste_groups, topology
-from osm.models import Aerialway, LiftFilterConfig, Piste, SkiAreaNetworkMember, ValidDuring
+from osm.models import Aerialway, LiftFilterConfig, Piste, SkiArea, SkiAreaNetworkMember, ValidDuring
 
 from . import days
 from .badges import COMPLETENESS_TIERS, get_or_create_badge_by_natural_key
@@ -164,6 +166,32 @@ def _key(area, family, step):
     return f"{PREFIX}{area['osm_id']}:{family}" + (f":{step}" if step else "")
 
 
+_KEY = re.compile(
+    rf"{PREFIX}(?P<area>-?\d+):(?:(?P<lines>LIFTS|PISTES):(?P<step>25|50|75|100)|(?P<colour>BLUE|RED|BLACK))"
+    rf"|{NETWORK_PREFIX}(?P<network>\d+):(?P<kind>VISITED|HALF)"
+)
+
+
+class Key(NamedTuple):
+    family: str  # visit, lifts, pistes, blue, red, black, network_visited or network_half
+    step: int | None = None  # of lifts and pistes
+    area: int | None = None  # the osm_id of the ski area; None also for a first visit
+    network: int | None = None
+
+
+def parse_key(key):
+    """The ``Key`` of a shown badge's natural key, or None."""
+    if key == "FIRST_SKI_AREA":
+        return Key("visit")
+    found = _KEY.fullmatch(key)
+    if not found:
+        return None
+    if found["network"]:
+        return Key(f"network_{found['kind'].lower()}", network=int(found["network"]))
+    family = (found["lines"] or found["colour"]).lower()
+    return Key(family, int(found["step"]) if found["step"] else None, int(found["area"]))
+
+
 def _badge(key, config):
     """The shared row of the badge. Who writes such rows holds one lock for all of them until the commit.
 
@@ -250,10 +278,29 @@ class _Area:
 
     def today(self):
         """{family: (ridden {line: (start, activity id)}, total)}."""
+        lifts, pistes = self._lines_today()
+        return self._families(lifts, self.rides.lifts, pistes, self.ways, self.ridden_pistes)
+
+    def _lines_today(self):
+        """(the lifts, the pistes) on today's map."""
         area = self.area
         lifts = {pk for pk, (kind, _, gone) in area["lifts"].items() if not gone and kind not in self.rides.excluded}
         pistes = {self.ways.get(way, way) for way in area["own"] if not area["ways"][way][2]}
-        return self._families(lifts, self.rides.lifts, pistes, self.ways, self.ridden_pistes)
+        return lifts, pistes
+
+    def new_since(self, family, time):
+        """How many lines of the family on today's map were first stored after ``time`` and aren't ridden."""
+        lifts, pistes = self._lines_today()
+        if family == "LIFTS":
+            return sum(1 for pk in lifts if pk not in self.rides.lifts and self.area["lifts"][pk][1] > time)
+        first = {}  # piste: when the first of its ways in the area was stored
+        for way in self.area["own"]:
+            key, created = self.ways.get(way, way), self.area["ways"][way][1]
+            first[key] = min(created, first.get(key, created))
+        if family != "PISTES":
+            colours = self._colours(self.ways, self.area["colours"])
+            pistes = {key for key in pistes if colours.get(key) == family.lower()}
+        return sum(1 for key in pistes if key not in self.ridden_pistes and first[key] > time)
 
     def as_stored(self, time):
         """``today`` without what was stored after ``time``. Gone lines count if ridden."""
@@ -294,13 +341,17 @@ class _Area:
         grouped = {way: then.get(way, joined.get(key, way)) if key in split else key for way, key in ways.items()}
         return grouped, {grouped[way]: colours[key] for way, key in ways.items() if key in colours}
 
-    def _families(self, lifts, ridden_lifts, pistes, ways, ridden_pistes, colours=None):
-        colours = dict(self.area["colours"] if colours is None else colours)
+    def _colours(self, ways, colours):
+        colours = dict(colours)
         # A piste that gone ways joined has the colour of any of its living ways
         for way, key in ways.items():
             living = self.area["ways"].get(way)
             if living and living[0] in self.area["colours"]:
                 colours.setdefault(key, self.area["colours"][living[0]])
+        return colours
+
+    def _families(self, lifts, ridden_lifts, pistes, ways, ridden_pistes, colours=None):
+        colours = self._colours(ways, self.area["colours"] if colours is None else colours)
         lines = {"LIFTS": (lifts, ridden_lifts), "PISTES": (pistes, ridden_pistes)}
         for colour in COLOURS:
             lines[colour.upper()] = ({key for key in pistes if colours.get(key) == colour}, ridden_pistes)
@@ -314,13 +365,17 @@ def _steps(family):
     return STEPS if family in ("LIFTS", "PISTES") else (None,)
 
 
-def _networks(area_ids):
-    """{network id: (name, {area id: [its periods]})} of the networks with one of the areas, in one query.
+def _touched(area_ids):
+    """The networks with one of the areas, as a subquery."""
+    return SkiAreaNetworkMember.objects.filter(member_id__in=list(area_ids)).values("ski_area_network_id")
+
+
+def _networks(network_ids):
+    """{network id: (name, {area id: [its periods]})}, in one query.
 
     A period is (first day, last day, season, stored on).
     """
-    touched = SkiAreaNetworkMember.objects.filter(member_id__in=list(area_ids)).values("ski_area_network_id")
-    rows = SkiAreaNetworkMember.objects.filter(ski_area_network_id__in=touched).values_list(
+    rows = SkiAreaNetworkMember.objects.filter(ski_area_network_id__in=network_ids).values_list(
         "ski_area_network_id",
         "ski_area_network__name",
         "member_id",
@@ -359,6 +414,24 @@ def _first_visits(rides, ids):
         .values_list("ski_area_id", "start_time", "pk")
     )
     return {area: (start, activity) for area, start, activity in days_there}
+
+
+def _visits(rides, lines, ids):
+    """``_first_visits``, also counting a ride on a lift or piste of the area as a visit."""
+    visits = _first_visits(rides, ids)
+    for area in ids:
+        found, ridden = lines[area].area, lines[area].ways
+        firsts = [rides.lifts[lift] for lift in found["lifts"] if lift in rides.lifts]
+        firsts += [rides.ridden_pistes[p] for p in {ridden.get(w, w) for w in found["own"]} if p in rides.ridden_pistes]
+        if firsts:
+            visits[area] = min([*firsts, *([visits[area]] if area in visits else [])])
+    return visits
+
+
+def _needed(periods, day, now):
+    """{area id: its families} of the areas a network award needs on ``day``. ``now`` is that of all areas read."""
+    # Others can't be ridden
+    return {area: now[area] for area in _members(periods, day) & set(now) if now[area]["LIFTS"][1]}
 
 
 def _network_day(kind, families, visits):
@@ -425,14 +498,7 @@ def _judge_networks(rides, areas, lines, held, networks, since):
     ids = {area for _, periods in networks.values() for area in periods} & set(lines)
     if not ids:
         return
-    visits = _first_visits(rides, ids)
-    for area in ids:
-        found, ridden = lines[area].area, lines[area].ways
-        firsts = [rides.lifts[lift] for lift in found["lifts"] if lift in rides.lifts]
-        firsts += [rides.ridden_pistes[p] for p in {ridden.get(w, w) for w in found["own"]} if p in rides.ridden_pistes]
-        if firsts:
-            visits[area] = min([*firsts, *([visits[area]] if area in visits else [])])
-
+    visits = _visits(rides, lines, ids)
     now = {area: lines[area].today() for area in ids}
     stored = {}  # (area, award time): its families as stored then
 
@@ -442,8 +508,7 @@ def _judge_networks(rides, areas, lines, held, networks, since):
         return stored[area, made]
 
     for network, (name, periods) in networks.items():
-        # Others can't be ridden
-        needed = {area: now[area] for area in _members(periods, today) & ids if now[area]["LIFTS"][1]}
+        needed = _needed(periods, today, now)
         removing = any(areas.get(area) for area in periods)
 
         def rode(activity_id):
@@ -525,7 +590,7 @@ def _lock(user):
 
 def _read(areas):
     """(``_areas``, ``_networks``) to judge ``areas``. Outside a transaction: it would hold the written cache rows."""
-    networks = _networks(areas)
+    networks = _networks(_touched(areas))
     members = {area for _, periods in networks.values() for area in periods}
     return _areas(list({*areas, *members})), networks
 
@@ -598,3 +663,72 @@ def backfill(user):
     # The first visit is bronze now; an award would bring the shared row up to date only with the next one
     if Scope(user).mine(ActivityBadge).filter(badge__natural_key="FIRST_SKI_AREA").exists():
         get_or_create_badge_by_natural_key("FIRST_SKI_AREA")
+
+
+class Open(NamedTuple):
+    """A badge not yet reached."""
+
+    family: str
+    step: int | None
+    area: int | None  # id of the ski area
+    network: int | None
+    name: str
+    rarity: str
+    done: int
+    needed: int
+
+
+def progress(user, made, network_ids):
+    """(the ``Open`` badges, {natural key: lines new since the award} of the 100 % and colour badges). Awards nothing.
+
+    ``made`` is {natural key: when awarded} of the user's badges. Open are, per family and area visited, the lowest
+    step above those held that isn't reached, and the badges of ``network_ids`` that aren't held or reached.
+    """
+    keys = {key: parsed for key, parsed in ((key, parse_key(key)) for key in made) if parsed}
+    held = {}  # (family, osm_id): the highest step held
+    for parsed in keys.values():
+        if parsed.area is not None:
+            which = parsed.family, parsed.area
+            held[which] = max(parsed.step or 100, held.get(which, 0))
+    awarded = SkiArea.objects.filter(osm_id__in={osm_id for _, osm_id in held}).values_list("pk", flat=True)
+    seen = visited(user)
+    networks = _networks(list(network_ids)) if network_ids else {}
+    members = {area for _, periods in networks.values() for area in periods}
+    found = _areas(list({*seen, *awarded, *members}))
+    rides = _Rides(user, found)
+    lines = {pk: _Area(pk, area, rides) for pk, area in found.items()}
+    now = {pk: area.today() for pk, area in lines.items()}
+
+    open_ = []
+    for pk in seen & set(found):
+        area = found[pk]
+        for family, (ridden, total) in now[pk].items():
+            above = held.get((family.lower(), area["osm_id"]), 0)
+            for step in _steps(family):
+                if (step or 100) > above and _exists(total, step) and _need(total, step) > len(ridden):
+                    config = _config(area, family, step, total)
+                    needed = _need(total, step)
+                    fields = (family.lower(), step, pk, None, config["name"], config["rarity"])
+                    open_.append(Open(*fields, len(ridden), needed))
+                    break
+
+    ids = members & set(found)
+    visits = _visits(rides, lines, ids) if ids else {}
+    for network, (name, periods) in networks.items():
+        needed = _needed(periods, timezone.localdate(), now)
+        if len(needed) < NETWORK_MINIMUM:
+            continue
+        for kind in ("VISITED", "HALF"):
+            done = sum(_network_day(kind, {area: needed[area]}, visits) is not None for area in needed)
+            if f"{NETWORK_PREFIX}{network}:{kind}" not in made and done < len(needed):
+                config = _network_config(name, kind)
+                fields = (f"network_{kind.lower()}", None, None, network, config["name"], config["rarity"])
+                open_.append(Open(*fields, done, len(needed)))
+
+    of_osm = {area["osm_id"]: pk for pk, area in found.items()}
+    new = {
+        key: lines[of_osm[parsed.area]].new_since(parsed.family.upper(), made[key])
+        for key, parsed in keys.items()
+        if parsed.area in of_osm and (parsed.step or 100) == 100
+    }
+    return open_, new

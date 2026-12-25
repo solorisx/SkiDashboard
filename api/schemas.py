@@ -1,6 +1,7 @@
 """Types and paging shared by the endpoints."""
 
 from decimal import Decimal
+from typing import Literal
 
 from django.conf import settings
 from djmoney.money import Money
@@ -12,6 +13,9 @@ from pydantic_core import PydanticCustomError
 
 Instant = AwareDatetime  # a point in time; a naive datetime is rejected
 Metres = float
+Rarity = Literal["bronze", "silver", "gold", "platinum", "legendary"]
+# ``activities.area_badges.parse_key``
+BadgeFamily = Literal["visit", "lifts", "pistes", "blue", "red", "black", "network_visited", "network_half"]
 
 PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100

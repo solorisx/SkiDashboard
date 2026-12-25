@@ -1,0 +1,162 @@
+"""The badges the user has earned, and how far the next ones are.
+
+Nothing is awarded here. What counts and how is ``activities.area_badges``, the module that awards.
+"""
+
+import datetime
+from typing import Literal
+
+from ninja import Schema
+
+from activities import area_badges
+from activities.badges import shown
+from activities.models import Activity, ActivityBadge
+from activities.utils.seasons import local_dates
+from osm import area_map as area_maps
+from osm.models import SkiAreaNetwork
+
+from .areas import _pass_areas, _period
+from .base import ScopedRouter
+from .days import BadgeOut
+from .schemas import BadgeFamily, Rarity
+
+router = ScopedRouter()
+
+
+class BadgeArea(Schema):
+    id: int
+    name: str
+    country: str | None
+
+
+class NamedNetwork(Schema):
+    id: int
+    name: str
+
+
+class EarnedBadge(Schema):
+    family: BadgeFamily
+    step: Literal[25, 50, 75, 100] | None  # of lifts and pistes
+    rarity: Rarity
+    name: str
+    description: str
+    day_id: int
+    date: datetime.date
+    area: BadgeArea | None  # null also if the area is gone
+    network: NamedNetwork | None
+    new_since: int  # of a 100 % or colour badge: lines first stored after the award and not ridden
+
+
+class NextBadge(Schema):
+    family: BadgeFamily
+    step: Literal[25, 50, 75, 100] | None
+    rarity: Rarity
+    name: str
+    area: BadgeArea | None
+    network: NamedNetwork | None
+    done: int
+    needed: int  # for this step, not the total
+    to_go: int
+
+
+class BadgesOut(Schema):
+    earned: list[EarnedBadge]
+    next: list[NextBadge]
+
+
+def _highest(rows):
+    """[(row, ``area_badges.Key``, area)] of the highest step per family and area, newest day first.
+
+    ``area`` is the osm_id in the key; of a first visit the id of the day's area, of which the earliest counts.
+    ``rows`` are by start of the day.
+    """
+    found = {}
+    for row in rows:
+        key = area_badges.parse_key(row.badge.natural_key)
+        if key is None:
+            continue
+        if key.family == "visit":
+            area = row.activity.ski_area_id
+            found.setdefault((key.family, area or -row.pk, None), (row, key, area))
+            continue
+        which = key.family, key.area, key.network
+        if which not in found or (key.step or 0) > (found[which][1].step or 0):
+            found[which] = (row, key, key.area)
+    newest = sorted(found.values(), key=lambda entry: entry[0].badge.name)
+    newest.sort(key=lambda entry: (entry[0].activity.start_time, entry[0].activity_id), reverse=True)
+    return newest
+
+
+def _areas(request, ids, osm_ids):
+    """({id: area}, {osm_id: area}) of those the app covers, as the answer has them."""
+    by_id, by_osm = {}, {}
+    if ids or osm_ids:
+        covered = area_maps.covered().filter(pk__in=ids) | area_maps.covered().filter(osm_id__in=osm_ids)
+        for row in covered.values("id", "osm_id", "name", "country"):
+            country = row["country"].upper() if row["country"] else None
+            by_id[row["id"]] = by_osm[row["osm_id"]] = {"id": row["id"], "name": row["name"], "country": country}
+    return by_id, by_osm
+
+
+@router.get("/badges", response=BadgesOut)
+def badges(request):
+    """All time, so not for a limited plan.
+
+    ``earned``: the highest step per family and area or network, newest day first. ``next``: per family and area
+    visited, and per network on a pass, the next badge; fewest ``to_go`` first, then the larger share, then by name.
+    """
+    _period(request, "")
+    if not request.scope.mine(Activity).exists():
+        return {"earned": [], "next": []}
+    rows = list(
+        request.scope.mine(ActivityBadge)
+        .filter(shown())
+        .select_related("badge", "activity")
+        .order_by("activity__start_time", "activity_id", "pk")
+    )
+    made = {row.badge.natural_key: row.created_on for row in rows}
+    on_pass = {network for network, _ in _pass_areas(request, None) if network is not None}
+    open_, new = area_badges.progress(request.user, made, on_pass)
+
+    earned = _highest(rows)
+    by_id, by_osm = _areas(
+        request,
+        {area for _, key, area in earned if key.family == "visit" and area} | {o.area for o in open_ if o.area},
+        {area for _, key, area in earned if key.family != "visit" and area is not None},
+    )
+    wanted = {key.network for _, key, _ in earned if key.network} | {o.network for o in open_ if o.network}
+    networks = {
+        pk: {"id": pk, "name": name}
+        for pk, name in request.scope.shared(SkiAreaNetwork).filter(pk__in=wanted).values_list("pk", "name")
+    }
+    dates = local_dates({row.activity_id for row, _, _ in earned})
+
+    open_.sort(
+        key=lambda o: (o.needed - o.done, -o.done / o.needed, o.name.casefold(), o.family, o.area or 0, o.network or 0)
+    )
+    return {
+        "earned": [
+            {
+                "family": key.family,
+                "step": key.step,
+                "rarity": row.badge.rarity,
+                "name": row.badge.name,
+                "description": BadgeOut.resolve_description(row.badge),
+                "day_id": row.activity_id,
+                "date": dates[row.activity_id],
+                "area": (by_id if key.family == "visit" else by_osm).get(area),
+                "network": networks.get(key.network),
+                "new_since": new.get(row.badge.natural_key, 0),
+            }
+            for row, key, area in earned
+        ],
+        "next": [
+            {
+                **o._asdict(),
+                "area": by_id.get(o.area),
+                "network": networks.get(o.network),
+                "to_go": o.needed - o.done,
+            }
+            for o in open_
+        ],
+    }
