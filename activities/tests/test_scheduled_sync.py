@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
+from activities import sync_status
 from activities.models import StravaSyncSettings
 from activities.tasks import (
     SCHEDULED_SYNC_LOCK_KEY,
@@ -174,6 +175,6 @@ class ParseStravaActivitiesReconcileTests(TestCase):
             parse_strava_activities_task(self.user.id)
 
         self.assertEqual(load.call_args.kwargs["after"], self.last_sync - SYNC_RECONCILE_OVERLAP)
-        drain.assert_called_once_with(self.user.id, [222], False)
+        drain.assert_called_once_with(self.user.id, [222], False, track=sync_status.get(self.user.id)["run"])
         self.profile.refresh_from_db()
         self.assertGreater(self.profile.last_strava_sync, self.last_sync)

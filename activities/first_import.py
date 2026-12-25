@@ -33,8 +33,10 @@ def queue_first_import(user, account_pk):
         allowance = hit("first_import", user, limits=IMPORT_LIMITS)
         if not allowance.allowed:
             logger.warning("A first Strava import was not queued: the daily limit is reached")
-            # Without a reason the card reads "Sync failed" and offers "Sync now", which brings the recent days
-            sync_status.start(user.id, sync_status.FAILED)
+            # A running import keeps its progress. Without one the card reads "Sync failed" (no reason) and offers
+            # "Sync now", which brings the recent days
+            if sync_status.get(user.id)["state"] not in sync_status.ACTIVE_STATES:
+                sync_status.start(user.id, sync_status.FAILED)
             return
         # Uses up the allowance, so that "Sync now" right after does not list the same history again
         hit("strava_sync", user)
