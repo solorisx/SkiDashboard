@@ -30,6 +30,15 @@ export function formatDayMonth(value: string | Date, timeZone: string): string {
   return `${day} ${month}`;
 }
 
+/** "9 Mar 2025", "18–20 Dec 2026", "28 Feb – 2 Mar 2026", "28 Dec 2024 – 1 Jan 2025". Plain dates. */
+export function formatDateRange(start: string, end: string): string {
+  const last = formatDate(end, "UTC");
+  if (start === end) return last;
+  if (start.slice(0, 7) === end.slice(0, 7)) return `${parts(start, "UTC").day}–${last}`;
+  const first = start.slice(0, 4) === end.slice(0, 4) ? formatDayMonth(start, "UTC") : formatDate(start, "UTC");
+  return `${first} – ${last}`;
+}
+
 /** "09:30" */
 export function formatTime(value: string | Date, timeZone: string): string {
   const { hour, minute } = parts(value, timeZone);

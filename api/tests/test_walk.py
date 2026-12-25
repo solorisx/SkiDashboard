@@ -1,5 +1,6 @@
 """The cross-user walk: run over the real API, and checked against endpoints that leak on purpose."""
 
+import itertools
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,7 +16,17 @@ from django.utils import timezone
 from ninja import Schema, Status
 from ninja.pagination import PageNumberPagination, paginate
 
-from activities.models import Activity, IgnoredSource, ActivityBadge, Badge, Lap, LiftRide, PisteRide, UploadedFile
+from activities.models import (
+    Activity,
+    IgnoredSource,
+    ActivityBadge,
+    Badge,
+    Lap,
+    LiftRide,
+    PisteRide,
+    Trip,
+    UploadedFile,
+)
 from api.base import shared_data
 from api.testing import Case, cross_user_problems
 from api.v1 import api as v1
@@ -23,7 +34,7 @@ from core.models import UserProfile
 from cost.models import TicketPrice
 from osm.models import Aerialway, LiftFilterConfig, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
-from .support import NOON, Num, build, make_activity, make_area, make_lap
+from .support import NOON, Num, build, make_activity, make_area, make_lap, trip_dates
 from .test_areas import make_covered_area, make_lift, make_pass, make_piste, ride
 
 
@@ -99,6 +110,15 @@ def on_new_area(owner, shared):
     return {}
 
 
+def on_new_favourite(owner, shared):
+    """A lift ridden more often than any before, so that it shows among the ten most ridden."""
+    area = make_covered_area()
+    lift = make_lift(area)
+    for _ in range(Aerialway.objects.count()):
+        ride(owner, area, [lift])
+    return {}
+
+
 def search_setup():
     """A search lists every covered area by name, so A's data must go to one that exists beforehand."""
     ridden_area_setup()
@@ -148,11 +168,32 @@ def own_day(owner, shared):
     return {"path.day_id": ridden_day(owner, area, [make_lift(area), make_piste(area)]).pk}
 
 
+def own_trip(owner, shared):
+    trip = Trip.objects.create(user=owner, name="T", auto_name="T", **trip_dates())
+    make_activity(owner, trip=trip)
+    return {"path.trip_id": trip.pk}
+
+
+def with_trip(owner, shared):
+    own_trip(owner, shared)
+    return {}
+
+
 def two_seasons(owner, shared):
     """A day in the season that holds today and one in the season before."""
     for start in (timezone.now(), timezone.now() - timedelta(days=365)):
         # A descent, so that a second run adds to the figures
         make_activity(owner, start_time=start, timestamp=start, total_descent=1000)
+    return {}
+
+
+_YEARS_BACK = itertools.count(10)
+
+
+def a_new_season(owner, shared):
+    """A day in a season neither user has a day in yet: the labels carry no id, so only a new one shows."""
+    start = timezone.now() - timedelta(days=365 * next(_YEARS_BACK))
+    make_activity(owner, start_time=start, timestamp=start)
     return {}
 
 
@@ -376,6 +417,7 @@ CASES = {
     ("GET", "/api/v1/ticket-days"): ticket_days_case(),
     ("GET", "/api/v1/areas"): areas_case(make=on_new_area),
     ("GET", "/api/v1/areas/totals"): Case(make=on_new_area, plain={"query.season": ""}),
+    ("GET", "/api/v1/areas/most-ridden"): Case(make=on_new_favourite, plain={"query.season": ""}),
     ("GET", "/api/v1/areas/next"): Case(make=on_new_area, plain={"query.date": "2026-01-10", "query.season": ""}),
     ("GET", "/api/v1/areas/{area_id}/ridden"): Case(
         make=on_covered_area,
@@ -384,7 +426,13 @@ CASES = {
         plain={"query.season": ""},
     ),
     ("GET", "/api/v1/season"): Case(make=two_seasons),
+    ("GET", "/api/v1/seasons"): Case(make=a_new_season),
     ("GET", "/api/v1/days"): days_case("query.area_id"),
+    ("GET", "/api/v1/trips"): Case(make=with_trip),
+    ("GET", "/api/v1/trips/{trip_id}"): Case(make=own_trip, owned=frozenset({"path.trip_id"})),
+    ("PATCH", "/api/v1/trips/{trip_id}"): Case(
+        make=own_trip, owned=frozenset({"path.trip_id"}), plain={"body.name": "Walk"}
+    ),
     ("GET", "/api/v1/days/{day_id}"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/map"): Case(make=own_day, owned=frozenset({"path.day_id"})),
     ("GET", "/api/v1/days/{day_id}/rides"): ride_case("path.day_id"),
@@ -560,6 +608,13 @@ class RealApiWalk(TestCase):
             cases = {**CASES, ("GET", "/api/v1/areas/next"): case}
             with self.subTest(day):
                 self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
+
+    def test_most_ridden_with_a_season(self):
+        a = User.objects.create_user("a", first_name="Ann")
+        b = User.objects.create_user("b")
+        case = Case(make=on_new_favourite, plain={"query.season": "2025-2026"})
+        cases = {**CASES, ("GET", "/api/v1/areas/most-ridden"): case}
+        self.assertEqual(cross_user_problems(v1, cases, a, b, SHARED_OPERATIONS, NO_USER_DATA), [])
 
     def test_area_totals_with_a_season(self):
         a = User.objects.create_user("a", first_name="Ann")

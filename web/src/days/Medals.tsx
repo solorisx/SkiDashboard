@@ -16,7 +16,7 @@ function Medal({ rarity }: { rarity: Badge["rarity"] }) {
   // Dark on the four light metals, white on the purple
   const [mark, snow] = rarity === "legendary" ? ["fill-on-primary", "fill-rarity-legendary"] : ["fill-on-new", "fill-on-primary"];
   return (
-    <svg aria-hidden="true" viewBox="0 0 72 94" className="h-24">
+    <svg aria-hidden="true" viewBox="0 0 72 94" className="h-14 shrink-0">
       <path d="M12 0h20l9 32-14 8ZM60 0H40l-9 32 14 8Z" className="fill-sign-red" />
       <path d="M20 0h4l11 34-3.5 2ZM52 0h-4L37 34l3.5 2Z" className="fill-on-primary" />
       <circle cx="36" cy="61" r="31" className={`${DISC[rarity]} stroke-text-faint`} strokeWidth="1.5" />
@@ -33,12 +33,19 @@ export function Medals({ badges }: { badges: Badge[] }) {
       <h2 id="badges" className="pt-8 pb-3 text-xl font-bold">
         {t("day.badges")}
       </h2>
-      <ul className="grid grid-cols-3 gap-x-3 gap-y-5 @max-[14rem]:grid-cols-1">
+      <ul className="rounded-xl border border-border bg-bg-card">
         {badges.map((badge, index) => (
-          <li key={index} className="flex flex-col items-center text-center">
+          <li
+            key={index}
+            className="flex items-center gap-x-4 border-b border-border px-[min(1rem,4vw)] py-3 last:border-0 @max-[14rem]:flex-col @max-[14rem]:gap-y-2 @max-[14rem]:text-center"
+          >
             <Medal rarity={badge.rarity} />
-            <span className="pt-2 text-sm leading-tight font-semibold">{badge.name}</span>
-            <span className="pt-0.5 text-xs text-text-muted">{t(`rarity.${badge.rarity}`)}</span>
+            <span className="flex min-w-0 flex-col">
+              <span className="leading-tight font-semibold">{badge.name}</span>
+              {/* An answer kept from before the field existed has none */}
+              {badge.description && <span className="pt-0.5 text-sm">{badge.description}</span>}
+              <span className="pt-0.5 text-xs text-text-muted">{t(`rarity.${badge.rarity}`)}</span>
+            </span>
           </li>
         ))}
       </ul>

@@ -62,6 +62,7 @@ function show(answers: Answers = {}, path: string | { pathname: string; search?:
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname, searchParams } = new URL(request.url);
     if (pathname === "/api/v1/me") return Response.json(me);
+    if (pathname === "/api/v1/seasons") return Response.json({ seasons: ["2024-2025", "2023-2024", "2019-2020"] });
     const what = pathname.endsWith("/map") ? "map" : (searchParams.get("season") ?? "all");
     asked.push(what);
     return what === "map" ? map() : what === "all" ? all() : season();
@@ -88,6 +89,9 @@ const listed = () => texts("main section:has(> h3)");
 const pressed = () => screen.queryAllByRole("button", { pressed: true }).map((button) => button.textContent);
 const select = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("area.show") });
 const filter = (value: string) => fireEvent.change(select(), { target: { value } });
+const seasonSelect = () => screen.getByRole<HTMLSelectElement>("combobox", { name: t("season.period") });
+/** A choice in the select: "" is all time, "this" the running season. */
+const choose = (value: string) => fireEvent.change(seasonSelect(), { target: { value } });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const loaded = () => screen.findByRole("heading", { level: 1, name: "Fictive Peak" });
 
@@ -117,7 +121,8 @@ test("the colours of the grades are those of the place", async () => {
 test("lists what is left, lifts by type and pistes by grade, by name inside, unnamed ones at the end", async () => {
   show();
   await loaded();
-  expect(pressed()).toEqual([t("areas.allTime"), "Left 7"]);
+  expect(seasonSelect().value).toBe("");
+  expect(pressed()).toEqual(["Left 7"]);
   expect(screen.getByRole("button", { name: "Ridden 4" })).toBeDefined();
   expect(listed()).toEqual([
     "Chairlifts 2Chair 2and 1 without a name",
@@ -232,7 +237,7 @@ test.each([
 
 test.each([
   ["", t("area.noneRidden")],
-  ["&season=this", t("area.noneRiddenSeason")],
+  ["&season=this", t("area.noneRiddenSeason", { when: "this season" })],
 ])("without a filter an empty list speaks of the area (%o)", async (season, text) => {
   show({ all: json(ridden()), season: json(ridden()) }, `/areas/3?show=ridden${season}`);
   expect(await screen.findByText(text)).toBeDefined();
@@ -271,7 +276,7 @@ test("an area with nothing mapped says so", async () => {
   show({ map: json(areaMap([], [])), all: json(ridden()) });
   await loaded();
   expect(screen.getByText(t("areas.nothingMapped"))).toBeDefined();
-  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("combobox", { name: t("area.show") })).toBeNull();
 });
 
 test("each choice replaces the address and keeps the others", async () => {
@@ -281,11 +286,11 @@ test("each choice replaces the address and keeps the others", async () => {
   await vi.waitFor(() => expect(router.state.location.search).toBe("?show=ridden"));
   filter("chair_lift");
   await vi.waitFor(() => expect(router.state.location.search).toBe("?show=ridden&kind=chair_lift"));
-  press(t("areas.thisSeason"));
+  choose("this");
   await vi.waitFor(() => expect(router.state.location.search).toBe("?show=ridden&kind=chair_lift&season=this"));
   expect(router.state.historyAction).toBe("REPLACE");
   await vi.waitFor(() => expect(rows()).toEqual(["Chair 10"]));
-  press(t("areas.allTime"));
+  choose("");
   press(/^Left/);
   await vi.waitFor(() => expect(router.state.location.search).toBe("?kind=chair_lift"));
   expect(asked.toSorted()).toEqual(["2025-2026", "all", "map"]);
@@ -296,7 +301,7 @@ test("choices made before the address has followed are all kept", async () => {
   await loaded();
   // In one go: nothing is drawn between them
   await act(async () => {
-    screen.getByRole("button", { name: t("areas.thisSeason") }).click();
+    choose("this");
     screen.getByRole("button", { name: /^Ridden/ }).click();
     filter("lifts");
   });
@@ -409,11 +414,11 @@ test("a failed refetch keeps what is there", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test.each(["/areas/3", "/areas/3?season=this"])("a plan without all time gets this season on %s, and no switch", async (path) => {
+test.each(["/areas/3", "/areas/3?season=this", "/areas/3?season=2024-2025"])("a plan without all time gets this season on %s, and no select", async (path) => {
   show({ all: planLimit }, path);
   await loaded();
   await vi.waitFor(() => expect(titles()[0]).toBe("1 of 5 lifts ridden this season"));
-  expect(screen.queryByRole("button", { name: t("areas.thisSeason") })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: t("season.period") })).toBeNull();
   expect(screen.getByRole("heading", { level: 1 }).nextElementSibling?.textContent).toBe(t("area.planLimit"));
   press("Ridden 1");
   await vi.waitFor(() => expect(rows()).toEqual(["Chair 10"]));
@@ -455,7 +460,7 @@ test("a retry of this season shows no figures of all time", async () => {
   let tries = 0;
   show({ season: () => (++tries === 1 ? error(400) : never()) });
   await loaded();
-  press(t("areas.thisSeason"));
+  choose("this");
   await screen.findByRole("alert");
   expect(titles()).toEqual([]);
   press(t("app.retry"));
@@ -468,9 +473,9 @@ test("after a switch the old figures stay, in their own words, until the new one
   const season = held();
   show({ season: () => season.promise });
   await loaded();
-  press(t("areas.thisSeason"));
+  choose("this");
   await settle();
-  expect(pressed()).toContain(t("areas.thisSeason"));
+  expect(seasonSelect().value).toBe("this");
   expect(titles()[0]).toBe("2 of 5 lifts ridden");
   filter("lifts");
   await settle();
@@ -491,15 +496,15 @@ test("each choice is announced once, and nothing outdated", async () => {
   // Without act, which would draw both changes of a choice at once; a browser draws them one by one
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
   observer.observe(status, { childList: true, characterData: true, subtree: true });
-  const next = async (choose: () => void, text: string) => {
-    choose();
+  const next = async (make: () => void, text: string) => {
+    make();
     await vi.waitFor(() => expect(status.textContent).toBe(text));
   };
-  await next(click(t("areas.thisSeason")), "10 left to ride this season");
-  await next(click(t("areas.allTime")), "7 left to ride, all time");
+  await next(() => choose("this"), "10 left to ride this season");
+  await next(() => choose(""), "7 left to ride, all time");
   await next(click(/^Ridden/), "4 ridden, all time");
   await next(() => filter("lifts"), "2 ridden, all time");
-  await next(click(t("areas.thisSeason")), "1 ridden this season");
+  await next(() => choose("this"), "1 ridden this season");
   observer.disconnect();
   vi.unstubAllGlobals();
   expect(said.filter(Boolean)).toEqual([
@@ -529,14 +534,14 @@ test("the map gets every line, with those of the filter told apart, and the chos
   await screen.findByRole("heading", { level: 1 });
   await settle();
   expect(matching()).toHaveLength(given().data!.lines.length);
-  expect(given().thisSeason).toBe(false);
+  expect(given().period).toBe("");
   await act(() => router.navigate("/areas/3?kind=gondola&show=ridden"));
   // Left or ridden is a choice of the list only
   expect(matching()).toEqual(["lift-4"]);
   await act(() => router.navigate("/areas/3?season=this&kind=lifts"));
   await settle();
   expect(matching()).toEqual(["lift-1", "lift-2", "lift-3", "lift-4", "lift-5"]);
-  expect(given().thisSeason).toBe(true);
+  expect(given().period).toBe("this");
 });
 
 test("a legend stands under the map, and without a map one sentence stands there instead", async () => {
@@ -573,7 +578,7 @@ test("a season that fails after the map was drawn keeps the map, and the page sa
   await screen.findByRole("heading", { level: 1 });
   await settle();
   expect(given().queries).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: t("areas.thisSeason") }));
+  choose("this");
   await screen.findByRole("alert");
   // The map gets no new data and no failed request: it stays as it was
   expect(given().queries).toHaveLength(1);
@@ -614,4 +619,84 @@ test("an area that isn't covered has no block", async () => {
   show({ map: () => error(404) });
   await screen.findByRole("heading", { name: t("area.title") });
   expect(osmLinks()).toEqual([]);
+});
+
+test("says the share of the piste length under the count of pistes", async () => {
+  show({ all: json({ ...ALL, piste_share: 58 }) });
+  await loaded();
+  const heading = screen.getByRole("heading", { name: "2 of 6 pistes ridden" });
+  expect(heading.nextElementSibling?.textContent).toBe("58 % of the piste length");
+});
+
+test.each([null, undefined])("a share of %s says nothing about the length", async (piste_share) => {
+  show({ all: json({ lifts: ALL.lifts, pistes: ALL.pistes, excluded_lift_types: [], ...(piste_share === null && { piste_share }) }) });
+  await loaded();
+  expect(document.body.textContent).not.toContain("piste length");
+});
+
+const PAST = "/areas/3?season=2024-2025";
+const legend = () => screen.queryByText(t("map.notRidden"));
+/** All the page says, without the choices of the selects */
+const said = () => {
+  const main = document.querySelector("main")!.cloneNode(true) as HTMLElement;
+  main.querySelectorAll("select").forEach((element) => element.remove());
+  return main.textContent!;
+};
+
+test("a season that is over opens on what was ridden, and speaks of it", async () => {
+  const { asked, router } = show({}, PAST);
+  await loaded();
+  await vi.waitFor(() => expect(titles()[0]).toBe("1 of 5 lifts ridden in 2024/25"));
+  expect(asked.toSorted()).toEqual(["2024-2025", "all", "map"]);
+  expect(seasonSelect().value).toBe("2024-2025");
+  expect(pressed()).toEqual(["Ridden 1"]);
+  expect(listed()).toEqual(["Chairlifts 1Chair 10First in 2024/25 on 10 Jan 2026"]);
+  expect(legend()).not.toBeNull();
+  expect(screen.queryByText(t("map.left"))).toBeNull();
+  expect(given().period).toBe("2024-2025");
+  expect(said()).not.toContain("this season");
+
+  press(/^Left/);
+  await vi.waitFor(() => expect(router.state.location.search).toBe("?season=2024-2025&show=left"));
+  expect(pressed()).toEqual(["Left 10"]);
+  await vi.waitFor(() => expect(announced()).toBe("10 not ridden in 2024/25"));
+  press(/^Ridden/);
+  await vi.waitFor(() => expect(router.state.location.search).toBe("?season=2024-2025"));
+});
+
+test("what is left can be chosen in a past season and is there after a reload", async () => {
+  show({}, `${PAST}&show=left`);
+  await loaded();
+  await vi.waitFor(() => expect(pressed()).toEqual(["Left 10"]));
+});
+
+test("all time and this season still open on what is left", async () => {
+  show({}, "/areas/3?season=this");
+  await loaded();
+  await vi.waitFor(() => expect(pressed()).toEqual(["Left 10"]));
+  expect(legend()).toBeNull();
+});
+
+test.each([
+  ["", "Nothing ridden here in 2024/25."],
+  ["&kind=gondola", "Nothing ridden under “Gondolas” in 2024/25."],
+])("a season without a day there says so%s", async (query, text) => {
+  show({ season: json(ridden()) }, PAST + query);
+  expect(await screen.findByText(text)).toBeDefined();
+});
+
+test.each([
+  ["lifts", "Everything under “Lifts” was ridden in 2024/25."],
+  ["gondola", "Everything under “Gondolas” was ridden in 2024/25."],
+])("nothing was left in a past season under %s", async (kind, text) => {
+  const lifts = ridden({ 1: "2025-01-10", 2: "2025-01-10", 3: "2025-01-10", 4: "2025-01-10", 5: "2025-01-10" });
+  show({ season: json(lifts) }, `${PAST}&kind=${kind}&show=left`);
+  expect(await screen.findByText(text)).toBeDefined();
+});
+
+test.each(["2024-2025", "this"])("the rows of %s lead to the lines' pages of the same season", async (season) => {
+  show({}, `/areas/3?season=${season}&show=ridden`);
+  await loaded();
+  await vi.waitFor(() => expect(groups()).toEqual(["Chairlifts 1"]));
+  expect(document.querySelector("li[data-row] a")?.getAttribute("href")).toBe(`/areas/3/lifts/1?season=${season}`);
 });
