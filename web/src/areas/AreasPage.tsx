@@ -312,9 +312,9 @@ export function AreasPage() {
             ) : (
               <div className="pt-4">
                 <p>{t(shownSeason ? "areas.emptySeason" : "areas.empty")}</p>
-                <a className={link} href="/activities/">
+                <Link className={link} to="/import">
                   {t("days.import")}
-                </a>
+                </Link>
               </div>
             )
           ) : chosen.isError && !chosen.data ? (

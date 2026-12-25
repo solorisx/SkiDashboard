@@ -31,7 +31,7 @@ ADR-0003 kept Bootstrap and server-rendered templates, with no build step, to av
 1. **Scope.** The client replaces the logged-in screens.
    - **Stays in Django:** public, legal, error and sign-in pages, OAuth, webhooks, emails, staff pages and the admin.
    - **Dropped at cut-over (#277), not ported:** the insights and statistics pages, including speed and heart rate.
-2. **Delivery.** The client is served at `/app/` only when the setting `NEW_CLIENT_ENABLED` is on (default off) and the user is on an allow-list setting; others get a 404. With the flag on, anonymous users go to sign-in. The old app stays the default until cut-over, so `main` stays promotable (ADR-0005). Its screens get fixes only; the live page (#47) is built on the client after cut-over.
+2. **Delivery.** The client is served at `/app/` only when the setting `NEW_CLIENT_ENABLED` is on (default off) and the user is on an allow-list setting; others are led to the old page of the same thing. Anonymous users go to sign-in. For the listed users the old pages lead to the client, so the same setting switches over and back (solorisx/slopelog-planning#425). The old app stays the default until cut-over, so `main` stays promotable (ADR-0005). Its screens get fixes only; the live page (#47) is built on the client after cut-over.
 3. **API.** `/api/v1/`, same origin, session cookie plus CSRF. No access tokens in the browser; live ingest keeps its device tokens (ADR-0002).
    - One shared base scopes every query, and every id in a request body, to the signed-in user. No endpoint registers without it, and each has a cross-user test. Shared map data is the one declared exception.
    - The generated schema is committed; the client's types are generated from it.
