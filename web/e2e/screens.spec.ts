@@ -5300,6 +5300,23 @@ test("badges: Show all opens the rest where one is, and Back returns to the open
   await expect(near.getByRole("listitem")).toHaveCount(15);
 });
 
+// A country or region has no page, so its row has no link
+test("badges: Show all keeps the focus in place also where the first new row leads nowhere", async ({ page }) => {
+  const next = [...badgesPage.next];
+  const [region] = next.splice(1, 1);
+  next.splice(4, 0, region!);
+  await mockBadges(page, { ...badgesPage, next });
+  await page.goto("/app/areas/badges");
+  const near = page.getByRole("region", { name: "Nearly there" });
+  await page.getByRole("button", { name: "Show all 15 in progress" }).click();
+  const fifth = near.getByRole("listitem").nth(4);
+  await expect(fifth).toContainText("Grisons");
+  await expect(fifth).toBeFocused();
+  // Tab goes on to the next row, not past the rest
+  await page.keyboard.press("Tab");
+  await expect(near.getByRole("listitem").nth(5).getByRole("link")).toBeFocused();
+});
+
 test("badges: from the totals of the areas, and from there the page is one item a row", async ({ page }) => {
   await page.goto("/app/areas");
   await page.getByRole("link", { name: "Badges", exact: true }).click();

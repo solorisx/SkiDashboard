@@ -374,3 +374,44 @@ test("nothing begun and nothing earned: no more than show at once, and nothing c
   expect(rows(await section(/Nearly there/))).toHaveLength(4);
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+test.each([
+  ["a country", nextBadge("country", 1, 9, { area: null, step: 25, place: badgePlace("GB", "United Kingdom") })],
+  ["an area without a page", nextBadge("lifts", 1, 9, { area: badgeArea(9, "Bare Hill", "CH", false) })],
+])("Show all where the fifth row is %s and leads nowhere: the focus is on the row", async (_, fifth) => {
+  show(found([], [...near(4), fifth]));
+  const region = await section(/Nearly there/);
+  fireEvent.click(screen.getByRole("button", { name: t("badges.showAll", { count: 5 }) }));
+  await vi.waitFor(() => expect(document.activeElement).toBe(rows(region)[4]));
+});
+
+test("two countries within reach are two rows, each its own", async () => {
+  const errors = vi.spyOn(console, "error");
+  const two = ["AE", "GB"].map((code) => nextBadge("country", 1, 9, { area: null, step: 25, place: badgePlace(code, "Somewhere") }));
+  show(found([], two));
+  const listed = rows(await section(/Nearly there/));
+  expect(listed[0]!.textContent).toContain("A quarter of the ski areas of the Somewhere");
+  expect(errors).not.toHaveBeenCalled();
+});
+
+test("the Czech Republic is called the same on an area's card and on its own, and a region in the plural has its article", async () => {
+  show(
+    found([
+      earnedBadge("lifts", { area: badgeArea(4, "Klinovec", "CZ") }),
+      earnedBadge("country", { area: null, step: 50, place: badgePlace("CZ", "Czechia") }),
+      earnedBadge("region", { area: null, step: 50, place: badgePlace("FR-88", "Vosges") }),
+    ]),
+  );
+  const region = await section(/Earned 3/);
+  expect([...region.querySelectorAll("h3")].map((card) => card.textContent)).toEqual([
+    "KlinovecCzech Republic",
+    "Czech Republic",
+    "VosgesFrance",
+  ]);
+  expect(rows(region)[2]!.textContent).toContain("Half of the ski areas of the Vosges");
+});
+
+test("a place without names that is within reach: the stored name", async () => {
+  show(found([], [nextBadge("region", 1, 2, { area: null, step: 50, name: "XX-1: half of the areas" })]));
+  expect(rows(await section(/Nearly there/))[0]!.textContent).toContain("XX-1: half of the areas");
+});
