@@ -28,6 +28,7 @@ from allauth.socialaccount.models import SocialAccount, SocialToken
 from stravalib.exc import AccessUnauthorized, Fault, ObjectNotFound
 
 from core.account_deletion import _named_resource
+from core.cache_lock import add_if_free
 from core.logging_filters import describe_database_error, without_database_message
 from core.models import UserProfile
 from . import corrected_days, history_import, reprocess_campaign, ride_edits, strava_quota, sync_status
@@ -170,7 +171,7 @@ def run_scheduled_strava_sync(manual=False):
 
     # Take the lock before reading settings: otherwise two invocations could both see the sweep as due
     # and, if the first released the lock before the second acquired it, queue every user twice
-    if not cache.add(SCHEDULED_SYNC_LOCK_KEY, True, timeout=300):
+    if not add_if_free(SCHEDULED_SYNC_LOCK_KEY, True, timeout=300):
         return "Scheduled sync already running."
     try:
         now = timezone.now()
