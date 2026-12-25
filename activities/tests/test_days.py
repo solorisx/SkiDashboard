@@ -16,6 +16,7 @@ from api.tests.support import make_activity, make_lap
 from core.models import UserProfile
 from osm import area_map
 from osm.models import Aerialway, Node, Piste, Way, WayNode
+from osm.piste_groups import PARTS_SQL
 
 _ids = count(7_000_000_001)
 
@@ -544,7 +545,7 @@ class WholePisteJit(TransactionTestCase):
         during = []
 
         def watch(execute, sql, params, many, context):
-            if sql == days.PARTS_SQL:
+            if sql == PARTS_SQL:
                 during.append(jit())
             return execute(sql, params, many, context)
 

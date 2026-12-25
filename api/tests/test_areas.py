@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from activities.models import Lap, LiftRide, PisteRide
 from core.models import UserProfile
 from cost.models import SeasonPass
-from osm import history
+from osm import history, piste_groups, topology
 from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Station, Way, WayNode
 
 from .support import NOON, make_activity, make_lap
@@ -867,7 +867,17 @@ class Next(AreasTestCase):
         self.next(season=f"{start}-{start + 1}")
 
 
+def piste_groups_queued():
+    """As if the grouping of pistes was queued already, so that every request of a test makes the same queries."""
+    topology.map_version()  # made once
+    cache.add(piste_groups.LOCK_KEY, 1)
+
+
 class QueryCounts(AreasTestCase):
+    def setUp(self):
+        super().setUp()
+        piste_groups_queued()
+
     def queries(self, url, **params):
         with CaptureQueriesContext(connection) as captured:
             self.get(url, **params)

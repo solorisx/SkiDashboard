@@ -23,7 +23,7 @@ from activities.ingest.track import Track, TrackPoint
 from activities.models import Activity, ActivityBadge, Lap, LiftRide, PisteRide, RideCorrection
 from activities.utils import completeness_cache
 from core.models import UserProfile
-from osm import topology
+from osm import piste_groups, topology
 from osm.nearby import gone_parts
 from osm.models import Aerialway, Node, Piste, Station, Way, WayNode
 
@@ -693,6 +693,7 @@ class NearbyPistes(PisteTestCase):
     def test_400_pistes(self):
         for i in range(400):
             self.way(f"Run {i}", (0.00001 * i, 0), (0.00001 * i, 0.002))
+        piste_groups.build()
         with CaptureQueriesContext(connection) as queries:
             self.assertEqual(len(self.near()), 400)
         self.assertLess(len(queries), 30)

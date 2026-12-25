@@ -182,8 +182,10 @@ class Totals(GoneTestCase):
             import_without(self.gone_lift, self.gone_piste)
             self.assertIsNotNone(history.cutoff())
             for url in urls:
-                # The area page reads the gone ways that the user rode, then the names of those and of its own
-                self.assertEqual(self.count_queries(url), before[url] + 2 * url.endswith("/ridden"), url)
+                # With a cutoff the grouping also asks which of its ways are gone (a query and three statements around
+                # it), and the area page reads the gone ways that the user rode, then the names of those and of its own
+                extra = 2 * url.endswith("/ridden") + 4 * (not url.endswith("/map"))
+                self.assertEqual(self.count_queries(url), before[url] + extra, url)
 
     def count_queries(self, url):
         cache.clear()

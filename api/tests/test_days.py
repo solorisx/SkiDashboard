@@ -23,7 +23,7 @@ from osm import history
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way, WayNode
 
 from .support import make_activity, make_area, make_lap
-from .test_areas import make_covered_area, make_lift, make_piste, ride
+from .test_areas import make_covered_area, make_lift, make_piste, ride, piste_groups_queued
 
 
 class DaysTestCase(TestCase):
@@ -485,6 +485,10 @@ class Figures(DaysTestCase):
 
 
 class Queries(DaysTestCase):
+    def setUp(self):
+        super().setUp()
+        piste_groups_queued()
+
     def test_a_day_is_the_same_for_one_and_ten_days_in_the_season(self):
         activity = self.ride(on(2026, 1, 20), "gondola_and_chair")
         one = self.queries(f"/days/{activity.pk}")
@@ -525,6 +529,7 @@ class LineDays(DaysTestCase):
         self.area = make_covered_area("Lines")
         self.other = User.objects.create_user("other")
         self.days = 0
+        piste_groups_queued()
 
     def day_on(self, *lines, start=None, user=None, **fields):
         """A day with one ride per line, on a date of its own unless ``start`` says otherwise."""

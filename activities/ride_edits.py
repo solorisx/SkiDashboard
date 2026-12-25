@@ -120,9 +120,13 @@ def nearby_pistes(activity, lap):
                 "pk", flat=True
             )
         )
-    whole = _whole_pistes(ids, cutoff)
+    # Gone ways the user has ridden join parts here as on the day and in ``_check_one_piste``, but are not offered
+    whole = _whole_pistes(ids | _ridden_gone(activity.user_id, cutoff), cutoff)
     keys = {whole.get(piste.pk, piste.pk) for piste in near}
     parts = {part for part, key in whole.items() if key in keys} | {piste.pk for piste in near}
+    if cutoff:
+        lost = Piste.objects.filter(pk__in=list(parts - ids), verified_on__lt=cutoff)
+        parts -= set(lost.values_list("pk", flat=True))
     # The grade is that of the whole piste as on the area's page, also of parts that don't count
     graded = defaultdict(list)
     ways = Piste.objects.filter(pk__in=list(parts), piste_type__in=("downhill", "connection"))

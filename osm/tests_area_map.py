@@ -18,7 +18,7 @@ from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from activities.days import PARTS_SQL, _whole_pistes
+from activities.days import _whole_pistes
 from activities.models import ActivityPisteSegment
 from activities.tests.regression.resort import build_resort, lonlat
 from api.tests.support import make_activity
@@ -26,6 +26,7 @@ from osm import area_map, osm_segments, topology
 from osm.models import Aerialway, Node, Piste, PisteSegment, SkiArea, Station, Way, WayNode
 from osm.osm_parser import parse_osm_file
 from osm.osm_segments import update_piste_segments
+from osm.piste_groups import PARTS_SQL
 from osm.tasks import update_piste_geometry_task, update_piste_segments_task
 
 PEAK_LIFTS = {"Alpha Gondola", "Bravo East", "Bravo West", "Charlie T-Bar", "Delta Platter"}

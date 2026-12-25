@@ -8,13 +8,13 @@ from collections import defaultdict
 from typing import NamedTuple
 
 from django.contrib.gis.geos import LineString
-from django.db import connection, transaction
 from django.db.models import Q
 
 from activities.models import Activity, LiftRide, PisteRide, RideCorrection
 from activities.utils.seasons import get_season_bounds, local_date
 from osm import area_map, history
 from osm.models import LiftFilterConfig, Piste, WayNode
+from osm.piste_groups import whole_pistes as _whole_pistes
 
 MIN_COUNTED_PISTE_M = 100  # as in osm.area_map.PISTE_MEMBERS_SQL
 NEAR_LIFT_M = 75
@@ -22,101 +22,6 @@ SHORT_UNLABELLED_M = 250  # a shorter piece without a name and number is short
 SHORT_CONNECTION_M = 100  # so is a shorter connection, with them or without
 GAP_M = 500  # a longer step between two points is a gap in the recording, not a way
 METRES_PER_DEGREE = 111_200
-
-# The walk over the parts of the given pistes, by the rules at area_map.SAME_PISTE_M, TOUCH_M and NUMBER_PATTERN:
-# (a, b, state, by number) says that b is reached from a, and whether only a number joins them, which
-# area_map.join_pistes decides. The state tells whether b has a label and how the walk goes on from it:
-#   open    labelled: to the parts by label and by number, and to unlabelled ways that touch it ("inner")
-#   given   unlabelled and one of the given ways: to its group (given) and the labelled ways that touch it (open)
-#   inner   unlabelled: to its group (inner) and the labelled ways that touch it ("closed")
-#   closed  labelled: no further. It only decides whether the group is part of one piste
-# The degree boxes only narrow the search through the spatial index; geography measures. LATERAL with OFFSET 0 keeps
-# the planner on the indexes: it would otherwise join all pistes by name. The inner one of the neighbours does the cheap
-# filters first, so that text is compared for few rows. With a cutoff, a way that is gone from OSM is a neighbour by
-# label only if it is one of the given pistes, and no way joins it by touching, as on the area's map.
-_LIVING = "({0}.verified_on < %(cutoff)s::timestamptz) IS NOT TRUE"
-PARTS_SQL = f"""
-    WITH RECURSIVE link(a, b, state, by_number) AS (
-        SELECT id, id, CASE WHEN COALESCE(name_key, ref_key) IS NULL THEN 'given' ELSE 'open' END, false
-        FROM (SELECT id, {area_map.piste_keys_sql("osm_piste")} FROM osm_piste WHERE id = ANY(%(ids)s)) given
-      UNION
-        SELECT part.id, near.id, CASE
-                WHEN near.bare THEN CASE link.state WHEN 'open' THEN 'inner' ELSE link.state END
-                WHEN link.state = 'inner' THEN 'closed'
-                ELSE 'open'
-            END, near.by_number
-        -- Each way once per step: it is reached from many others
-        FROM (SELECT DISTINCT b, state FROM link WHERE state <> 'closed') link
-        CROSS JOIN LATERAL (
-            SELECT id, geom, ref, {area_map.piste_keys_sql("piste")},
-                {area_map.MAP_PISTES} AND {_LIVING.format("piste")} AS touches
-            FROM osm_piste piste
-            WHERE id = link.b AND piste_type IN ('downhill', 'connection') OFFSET 0
-        ) part
-        CROSS JOIN LATERAL (
-            SELECT other.id, false AS bare, false AS by_number FROM (
-                SELECT id, geom, {area_map.piste_keys_sql("candidate")} FROM osm_piste candidate
-                WHERE COALESCE(part.name_key, part.ref_key) IS NOT NULL
-                    AND candidate.geom && ST_Expand(
-                        part.geom,
-                        %(metres)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(part.geom)))), 0.1)),
-                        %(metres)s / 100000.0
-                    )
-                    AND candidate.piste_type IN ('downhill', 'connection')
-                    AND {area_map.grade_sql("candidate")} = part.grade
-                    AND ({_LIVING.format("candidate")} OR candidate.id = ANY(%(ids)s))
-                OFFSET 0
-            ) other
-            WHERE (
-                    COALESCE(other.name_key, other.ref_key) = COALESCE(part.name_key, part.ref_key)
-                    OR (other.ref_key = part.ref_key AND (other.name_key IS NULL) <> (part.name_key IS NULL))
-                )
-                AND ST_DWithin(
-                    part.geom::geography,
-                    other.geom::geography,
-                    CASE WHEN COALESCE(other.name_key, other.ref_key) = COALESCE(part.name_key, part.ref_key)
-                        THEN %(metres)s ELSE %(ref_metres)s END
-                )
-          UNION ALL
-            SELECT other.id, COALESCE(other.name_key, other.ref_key) IS NULL,
-                COALESCE({area_map.same_number_sql("part", "other")}, false)
-            FROM (
-                SELECT id, geom, ref, {area_map.piste_keys_sql("piste")}
-                FROM osm_piste piste
-                WHERE part.touches AND piste.id <> part.id
-                    AND piste.geom && ST_Expand(
-                        part.geom,
-                        %(touch)s / (100000 * GREATEST(cos(radians(ST_Y(ST_StartPoint(part.geom)))), 0.1)),
-                        %(touch)s / 100000.0
-                    )
-                    AND {area_map.MAP_PISTES}
-                    AND (
-                        {area_map.grade_sql("piste")} = part.grade
-                        OR {area_map.key_sql("piste.name")} = part.name_key
-                    )
-                    AND {_LIVING.format("piste")}
-                OFFSET 0
-            ) other
-            -- Two with a label are compared only if their number or their name can join them
-            WHERE (
-                    other.grade = part.grade AND (
-                        COALESCE(other.name_key, other.ref_key) IS NULL
-                        OR COALESCE(part.name_key, part.ref_key) IS NULL
-                        OR {area_map.same_number_sql("part", "other")}
-                    )
-                    OR {area_map.same_name_sql("part", "other")}
-                )
-                -- Degrees of longitude shortened to those of latitude: as good over 5 m, and far cheaper than geography
-                AND ST_DWithin(
-                    ST_Scale(part.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1),
-                    ST_Scale(other.geom, cos(radians(ST_Y(ST_StartPoint(part.geom)))), 1),
-                    %(touch)s / 111200.0
-                )
-            OFFSET 0
-        ) near
-    )
-    SELECT a, b, state, by_number, {area_map.key_sql("way.ref")} FROM link JOIN osm_piste way ON way.id = link.b
-"""
 
 
 def cutoff_of(scope):
@@ -142,43 +47,6 @@ def _counted(ride):
         and ride["piste__piste_difficulty"] != "freeride"
         and ride["piste__piste_grooming"] != "backcountry"
     )
-
-
-def _whole_pistes(piste_ids, cutoff=None):
-    """{part id: piste key} for the given pistes and all other OSM parts of them, in one query.
-
-    Parts are chained: one within reach of two others joins them into one piste. The key is the lowest part id.
-    Ways without a name and number follow ``area_map.TOUCH_M``, so give those too.
-    With ``cutoff``, a gone way is a part only if it is one of ``piste_ids``, so give it those the user has ridden.
-    """
-    if not piste_ids:
-        return {}
-    params = {"ids": list(piste_ids), "metres": area_map.SAME_PISTE_M, "ref_metres": area_map.SAME_REF_M}
-    params["touch"], params["cutoff"] = area_map.TOUCH_M, cutoff
-    with transaction.atomic(), connection.cursor() as cursor:
-        # The estimated cost grows with the table, so Postgres would compile the query, which takes longer than it
-        cursor.execute("SET LOCAL jit = off")
-        cursor.execute(PARTS_SQL, params)
-        rows = cursor.fetchall()
-    unlabelled = {b for _, b, state, *_ in rows if state in ("given", "inner")}
-    label_links = {(b, b) for _, b, *_ in rows if b not in unlabelled}
-    numbers = {b: number for _, b, *_, number in rows}
-    touching, same_number = set(), set()
-    for a, b, _, by_number, _ in rows:
-        if by_number:
-            same_number.add((a, b))
-        elif a == b:
-            continue
-        elif a in unlabelled:
-            touching.add((a, b))
-        elif b in unlabelled:
-            touching.add((b, a))
-        else:
-            label_links.add((a, b) if a < b else (b, a))
-    pistes = area_map.join_pistes(label_links, unlabelled, touching, same_number, numbers)
-    # A way that is only there to decide is no part of the result: its piste's other parts were not looked for
-    reached = {b for _, b, state, *_ in rows if state != "closed"}
-    return {way: piste for way, piste in pistes.items() if way in reached}
 
 
 def _text(value):
@@ -271,19 +139,9 @@ def _day_piste_rides(mine, activity_ids, cutoff):
             "piste__piste_type", "piste__piste_grooming", "piste__length", "piste__verified_on",
         )  # fmt: skip
     )
-    if not cutoff:
-        return rows, {ride["piste_id"] for ride in rows}
     ids = set(activity_ids)
     found = [ride for ride in rows if ride["lap__activity_id"] in ids]
-    keys = set().union(*(_label_keys(ride) for ride in found))
-    ways = {ride["piste_id"] for ride in found}
-    # And only the gone ones that can be a part of one of these pistes, so that the search stays small
-    ways |= {
-        ride["piste_id"]
-        for ride in rows
-        if ride["piste__verified_on"] and ride["piste__verified_on"] < cutoff and _label_keys(ride) & keys
-    }
-    return found, ways
+    return found, {ride["piste_id"] for ride in rows}
 
 
 def _label(name, ref):
