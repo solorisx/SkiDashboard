@@ -4,8 +4,11 @@
 
 @source "./**/*.tsx";
 @source not "./**/*.test.tsx";
+@source "./map/panes.ts";
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* The Day and area pages from 1100 px (map/panes.ts) */
+@custom-variant side (@media (width >= 1100px));
 
 @layer base {
   html {
@@ -39,8 +42,40 @@
   outline-offset: -2px;
 }
 /* The sheet of the Day and area pages covers the foot of its map: by 20 px, more with larger text */
-.hero .maplibregl-ctrl-bottom-right {
-  bottom: 1.25rem;
+@media (width < 1100px) {
+  .hero .maplibregl-ctrl-bottom-right {
+    bottom: 1.25rem;
+  }
+}
+/* Beside the text the map is as high as the window (map/panes.ts) */
+@media (width >= 1100px) {
+  /* A page with a map: the map, and the text in a column beside it. Not in a layer, so these win over the classes */
+  main:has(.hero) {
+    display: grid;
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, min(34rem, 46%));
+  }
+  /* The link one level up stays with the map, in its corner */
+  main:has(.hero) > a {
+    position: sticky;
+    grid-area: 1 / 1;
+    place-self: start;
+    margin: 8px;
+  }
+  /* The link below the page stands under the text, in its column: after the page it would push the map up */
+  div:has(> main .hero) + p {
+    position: relative;
+    margin: -3.25rem 0 0 auto;
+    width: min(34rem, 46%);
+  }
+  /* The card for a new version stays beside the map, however large the text */
+  div:has(> main .hero) ~ [aria-live] {
+    max-width: min(34rem, 46%);
+  }
+  /* The line without a signal is above the page: the foot of the map stays in the window */
+  div:not(:first-child):has(> main .hero) {
+    --sl-above: 2.25rem;
+  }
 }
 html.dark .maplibregl-map :is(.maplibregl-ctrl-group, .maplibregl-ctrl-attrib) {
   background: var(--sl-bg-card);
