@@ -2,7 +2,7 @@
 
 import threading
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -16,11 +16,11 @@ from django.utils import timezone
 from activities import area_backfill, area_badges, badges, reprocess_campaign, ride_edits, tasks
 from activities.badges import assign_badges, reassign_all_badges, refresh_badges, schedule_badge_refresh
 from activities.models import Activity, ActivityBadge, Badge, LiftRide
-from api.tests.test_areas import at, make_covered_area, make_lift, make_piste, name_apart, ride
+from api.tests.test_areas import at, make_covered_area, make_lift, make_pass, make_piste, name_apart, ride
 from api.tests.test_gone import import_without, run
 from core.models import UserProfile
 from osm import piste_groups, topology
-from osm.models import Piste, SkiArea
+from osm.models import Piste, SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 QUERIES_OF_A_DAY = 12  # the most that the area badges of one day in one area may add
 
@@ -563,6 +563,266 @@ class Backfill(AreaBadgesTestCase):
         self.assertEqual(self.queued.call_count, 2)
 
 
+def join(network, area, valid_from=None, valid_to=None, season="all", stored=None):
+    """A period of the area in the network, as stored long before every award."""
+    row = SkiAreaNetworkMember.objects.create(
+        ski_area_network=network, member=area, valid_from=valid_from, valid_to=valid_to, valid_during=season
+    )
+    SkiAreaNetworkMember.objects.filter(pk=row.pk).update(created_on=stored or at(2020, 1, 1))
+    return row
+
+
+class NetworkTestCase(AreaBadgesTestCase):
+    def setUp(self):
+        super().setUp()
+        self.network = SkiAreaNetwork.objects.create(name="Pass")
+        self.areas = [self.area, make_covered_area("B"), make_covered_area("C")]
+        for area in self.areas:
+            join(self.network, area)
+        # Two lifts each, so that one ride is half
+        self.of = {area.pk: self.lifts(2, area) for area in self.areas}
+
+    def visit(self, number, when, rides=1):
+        area = self.areas[number]
+        return self.day(when, self.of[area.pk][:rides], area)
+
+    def visit_all(self, rides=1):
+        return [self.visit(number, at(2026, 1, 1 + number), rides) for number in range(3)]
+
+    def judge_all(self, removing=False):
+        self.judge(*self.areas, removing=removing)
+
+    def network_held(self):
+        """{"VISITED": the day that holds it} of the network."""
+        prefix = f"NETWORK:{self.network.pk}:"
+        rows = ActivityBadge.objects.filter(activity__user=self.user, badge__natural_key__startswith=prefix)
+        found = {key.removeprefix(prefix): day for key, day in rows.values_list("badge__natural_key", "activity_id")}
+        self.assertEqual(len(found), rows.count(), "one award per user and badge")
+        return found
+
+    def unride(self, day):
+        """Correct the day's rides away and leave it in no area."""
+        LiftRide.objects.filter(lap__activity=day).delete()
+        Activity.objects.filter(pk=day.pk).update(ski_area=None)
+
+
+class Networks(NetworkTestCase):
+    def test_the_third_area_gives_it_on_that_day(self):
+        self.visit(0, at(2026, 1, 1))
+        self.visit(1, at(2026, 1, 2))
+        self.judge_all()
+        self.assertEqual(self.network_held(), {})
+
+        third = self.visit(2, at(2026, 1, 3))
+        self.visit(0, at(2026, 1, 4))
+        self.judge(self.areas[2])  # one area of the network is enough
+        self.assertEqual(self.network_held(), {"VISITED": third.pk, "HALF": third.pk})
+        rows = Badge.objects.filter(natural_key__startswith="NETWORK:").order_by("sort_key")
+        self.assertEqual(
+            list(rows.values_list("name", "rarity")),
+            [("Pass: every area", "platinum"), ("Pass: every area half ridden", "legendary")],
+        )
+        row = ActivityBadge.objects.get(badge__natural_key=f"NETWORK:{self.network.pk}:VISITED")
+        self.assertEqual(row.achieved_on, third.start_time)
+
+    def test_a_lift_ridden_from_next_door_is_a_visit_and_so_is_a_day_without_rides(self):
+        self.visit(0, at(2026, 1, 1))
+        self.visit(1, at(2026, 1, 2), rides=0)
+        neighbour = self.day(at(2026, 1, 3), self.of[self.areas[2].pk][:1], self.areas[0])
+        self.judge(self.areas[2])
+        self.assertEqual(self.network_held(), {"VISITED": neighbour.pk})  # nothing of B is ridden
+
+    def test_half_of_lifts_and_pistes_together_in_every_area(self):
+        def pistes(area, number):
+            found = [make_piste(area) for _ in range(number)]
+            name_apart(*found)
+            on_the_map(*found)
+            return found
+
+        two = pistes(self.areas[2], 2)  # 2 lifts and 2 pistes
+        self.visit(0, at(2026, 1, 1))
+        self.visit(1, at(2026, 1, 2))
+        self.visit(2, at(2026, 1, 3))
+        self.judge_all()
+        self.assertEqual(set(self.network_held()), {"VISITED"})  # 1 of 4
+
+        half = self.day(at(2026, 1, 4), two[:1], self.areas[2])
+        pistes(self.areas[1], 3)  # 2 lifts and 3 pistes there: 1 of 5
+        self.judge_all()
+        self.assertEqual(set(self.network_held()), {"VISITED"})
+        self.day(at(2026, 1, 5), self.of[self.areas[1].pk], self.areas[1])  # 2 of 5
+        self.judge_all()
+        self.assertEqual(set(self.network_held()), {"VISITED"})
+        third = Piste.objects.filter(geom__intersects=self.areas[1].geom).first()
+        last = self.day(at(2026, 1, 6), [third], self.areas[1])  # 3 of 5
+        self.judge_all()
+        self.assertEqual(self.network_held()["HALF"], last.pk)
+        self.assertNotEqual(half.pk, last.pk)
+
+    def test_members_that_do_not_count(self):
+        extra = [make_covered_area(name) for name in ("Uncovered", "No lift", "Summer", "Left", "Later")]
+        for area in extra[2:]:
+            self.lifts(1, area)
+        self.lifts(1, extra[0])
+        SkiArea.objects.filter(pk=extra[0].pk).update(name="Unnamed area")
+        topology.bump()
+        join(self.network, extra[0])
+        join(self.network, extra[1])
+        join(self.network, extra[2], season="summer")
+        join(self.network, extra[3], valid_to=date(2025, 12, 31))
+        join(self.network, extra[4], valid_from=date(2999, 1, 1))
+        self.visit_all()
+        self.judge_all()
+        self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
+
+    def test_fewer_than_three_areas_that_count_give_nothing(self):
+        SkiAreaNetworkMember.objects.filter(member=self.areas[2]).update(valid_during="summer")
+        self.visit_all()
+        self.judge_all()
+        self.assertEqual(self.network_held(), {})
+
+    def test_a_member_that_left_can_complete_it_on_the_day_of_the_last_area(self):
+        self.visit(0, at(2026, 1, 1))
+        fourth = make_covered_area("D")
+        self.lifts(1, fourth)
+        join(self.network, fourth)
+        self.visit(1, at(2026, 1, 2))
+        last = self.visit(2, at(2026, 1, 3))
+        self.judge_all()
+        self.assertEqual(self.network_held(), {})
+        SkiAreaNetworkMember.objects.filter(member=fourth).update(valid_to=date(2026, 2, 1))
+        self.judge(self.areas[0])
+        self.assertEqual(self.network_held()["VISITED"], last.pk)
+
+    def test_an_area_that_returned_is_not_new_if_it_was_visited(self):
+        SkiAreaNetworkMember.objects.filter(member=self.areas[2]).update(valid_to=date(2024, 1, 1))
+        join(self.network, self.areas[2], valid_from=date(2026, 1, 1), stored=timezone.now())
+        old = self.visit(2, at(2023, 1, 1))  # before it left
+        self.visit(0, at(2026, 1, 1))
+        last = self.visit(1, at(2026, 1, 2))
+        self.judge_all()
+        self.assertEqual(self.network_held()["VISITED"], last.pk)
+        self.assertNotEqual(old.pk, last.pk)
+
+    def test_no_pass_and_a_deleted_pass_change_nothing(self):
+        season_pass = make_pass(self.user, skiarea_network=self.network)
+        self.visit_all()
+        self.judge_all()
+        before = self.network_held()
+        season_pass.delete()
+        self.judge_all(removing=True)
+        self.assertEqual(self.network_held(), before)
+        self.assertEqual(set(before), {"VISITED", "HALF"})
+
+    def test_correcting_away_the_only_day_in_an_area_removes_it(self):
+        days = self.visit_all()
+        self.judge_all()
+        self.unride(days[0])
+        self.judge(self.area, removing=False)
+        self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})  # a new day removes nothing
+        self.judge(self.area, removing=True)
+        self.assertEqual(self.network_held(), {})
+
+    def test_a_later_day_takes_over_from_a_holder_without_rides(self):
+        days = self.visit_all()
+        later = self.visit(2, at(2026, 1, 9))
+        self.judge_all()
+        self.unride(days[2])
+        self.judge_all(removing=True)
+        self.assertEqual(self.network_held(), {"VISITED": later.pk, "HALF": later.pk})
+
+    def test_a_new_member_after_the_award_takes_nothing_away(self):
+        self.visit_all()
+        other = self.visit(0, at(2026, 1, 9))
+        self.judge_all()
+        before = self.network_held()
+
+        fourth = make_covered_area("D")
+        self.lifts(1, fourth)
+        join(self.network, fourth, stored=timezone.now())
+        self.judge_all(removing=True)
+        self.assertEqual(self.network_held(), before)
+        self.unride(other)  # a correction in another area
+        self.judge(self.area, removing=True)
+        self.assertEqual(self.network_held(), before)
+
+    def test_an_area_back_after_the_award_takes_nothing_away(self):
+        fourth = make_covered_area("D")
+        self.lifts(1, fourth)
+        join(self.network, fourth, valid_to=date(2025, 1, 1))
+        self.visit_all()
+        self.judge_all()
+        before = self.network_held()
+        join(self.network, fourth, valid_from=timezone.localdate(), stored=timezone.now())
+        self.judge_all(removing=True)
+        self.assertEqual(self.network_held(), before)
+
+    def test_rows_made_anew_by_an_upload_take_nothing_away(self):
+        days = self.visit_all()
+        self.judge_all()
+        before = self.network_held()
+        fourth = make_covered_area("D")
+        self.lifts(1, fourth)
+        SkiAreaNetworkMember.objects.filter(ski_area_network=self.network).delete()
+        for area in [*self.areas, fourth]:
+            join(self.network, area, stored=timezone.now())
+        self.judge_all(removing=True)
+        self.unride(days[0])
+        self.judge_all(removing=True)
+        self.assertEqual(self.network_held(), before)
+
+    def test_what_came_later_in_a_member_takes_nothing_away(self):
+        """A new lift in an area, a new area with its first lift, and a correction elsewhere."""
+        fourth = make_covered_area("D")
+        join(self.network, fourth)  # a member without lifts
+        self.visit_all()
+        other = self.visit(0, at(2026, 1, 9))
+        self.judge_all()
+        before = self.network_held()
+        make_lift(fourth)
+        for _ in range(3):
+            make_lift(self.areas[1])
+        topology.bump()
+        self.unride(other)
+        self.judge_all(removing=True)
+        self.assertEqual(self.network_held(), before)
+
+    def test_a_deleted_network_keeps_its_badges(self):
+        self.visit_all()
+        self.judge_all()
+        before = self.network_held()
+        network = self.network.pk
+        self.network.delete()
+        self.network.pk = network
+        self.judge_all(removing=True)
+        self.assertEqual(self.network_held(), before)
+
+    def test_an_incomplete_network_costs_at_most_two_queries_more(self):
+        self.visit(0, at(2026, 1, 1))
+        self.visit(1, at(2026, 1, 2))
+        change = ["2026-01-02T12:00:00+00:00", "UTC", [-2 * self.areas[1].pk]]
+
+        def queries():
+            refresh_badges(self.user.pk, [change])
+            with CaptureQueriesContext(connection) as context:
+                refresh_badges(self.user.pk, [change])
+            return len(context.captured_queries)
+
+        with_networks = queries()
+        with patch.object(area_badges, "_networks", return_value={}):
+            without = queries()
+        self.assertLessEqual(with_networks - without, 2)
+
+    def test_the_backfill_awards_once(self):
+        self.visit_all()
+        area_badges.backfill(self.user)
+        rows = ActivityBadge.objects.order_by("pk")
+        before = list(rows.values_list("pk", "activity_id", "created_on"))
+        self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
+        area_badges.backfill(self.user)
+        self.assertEqual(list(rows.values_list("pk", "activity_id", "created_on")), before)
+
+
 class TwoUsersAtOnce(TransactionTestCase):
     """Two users whose days reach the same new badges in the opposite order."""
 
@@ -642,3 +902,42 @@ class AtOnce(TransactionTestCase):
 
         self.assertEqual(errors, [])
         self.assertEqual(ActivityBadge.objects.count(), 1)
+
+
+class NetworkAtOnce(TransactionTestCase):
+    def test_two_tasks_make_one_award(self):
+        cache.clear()
+        user = User.objects.create_user("u")
+        UserProfile.objects.create(user=user)
+        network = SkiAreaNetwork.objects.create(name="Pass")
+        areas = [make_covered_area(name) for name in "ABC"]
+        for number, area in enumerate(areas):
+            join(network, area)
+            ride(user, area, [make_lift(area)], at(2026, 1, 1 + number))
+        topology.bump()
+        area_badges._areas([area.pk for area in areas])
+        errors = []
+        real = badges.get_or_create_badge_by_natural_key
+
+        def slow(*args, **kwargs):
+            time.sleep(0.2)
+            return real(*args, **kwargs)
+
+        def task():
+            try:
+                area_badges.refresh(User.objects.get(pk=user.pk), {areas[0].pk: False})
+            except Exception as error:
+                errors.append(error)
+            finally:
+                connection.close()
+
+        with patch.object(area_badges, "get_or_create_badge_by_natural_key", slow):
+            threads = [threading.Thread(target=task) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+
+        self.assertEqual(errors, [])
+        keys = ActivityBadge.objects.filter(badge__natural_key__startswith="NETWORK:")
+        self.assertEqual(keys.count(), 2)

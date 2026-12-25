@@ -5,24 +5,34 @@ away. Where removing is allowed (a correction, a deletion, a re-read, changed li
 reached on today's map, or without the lines stored after the award.
 
 The lines of an area are read once per map version and kept: finding its lifts reads the nodes of the whole map.
+
+Pass networks have two badges of their own: every area visited, and every area at least half ridden. An area of a
+network is one with a period (``SkiAreaNetworkMember``, not one for summer only) that holds the day of judging, that
+the app covers and that has a lift for this user; a network needs three of them for an award. So the areas needed are
+those of the day the award is made: one that has left isn't needed any more, and one that returned isn't new if it was
+ever visited, in the network or before. The award hangs on the day of the last of these areas. Where removing is
+allowed it also stays if reached without what came later: by the areas of the day it was made, going by the periods
+stored by then, each with its lines as stored then.
 """
 
 from datetime import timedelta
 
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.db.models import Exists, F, OuterRef
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from api.base import Scope
 from osm import area_map, history, piste_groups, topology
-from osm.models import Aerialway, LiftFilterConfig, Piste
+from osm.models import Aerialway, LiftFilterConfig, Piste, SkiAreaNetworkMember, ValidDuring
 
 from . import days
 from .badges import COMPLETENESS_TIERS, get_or_create_badge_by_natural_key
 from .models import Activity, ActivityBadge, Badge, LiftRide, PisteRide
 
 PREFIX = "AREA:"
+NETWORK_PREFIX = "NETWORK:"
+NETWORK_MINIMUM = 3  # fewer areas than this have no badge of the network
 # An old badge is taken over once: that changes its modified_on, which before was set with created_on
 UNTOUCHED = timedelta(seconds=1)
 FORMAT = 1  # raise when the kept lines of an area change their shape
@@ -304,10 +314,164 @@ def _steps(family):
     return STEPS if family in ("LIFTS", "PISTES") else (None,)
 
 
-def _judge(user, areas, found, since=None):
-    """Award, move and remove the badges of the areas, {area id: whether removing is allowed}. Holds the user's lock.
+def _networks(area_ids):
+    """{network id: (name, {area id: [its periods]})} of the networks with one of the areas, in one query.
 
-    ``found`` is ``_areas`` of them.
+    A period is (first day, last day, season, stored on).
+    """
+    touched = SkiAreaNetworkMember.objects.filter(member_id__in=list(area_ids)).values("ski_area_network_id")
+    rows = SkiAreaNetworkMember.objects.filter(ski_area_network_id__in=touched).values_list(
+        "ski_area_network_id",
+        "ski_area_network__name",
+        "member_id",
+        "valid_from",
+        "valid_to",
+        "valid_during",
+        "created_on",
+    )
+    found = {}
+    for network, name, area, *period in rows:
+        found.setdefault(network, (name, {}))[1].setdefault(area, []).append(period)
+    # Passes for one or two areas need no lines
+    return {pk: network for pk, network in found.items() if len(network[1]) >= NETWORK_MINIMUM}
+
+
+def _members(periods, day, made=None):
+    """Ids of the areas in the network on ``day``; with ``made``, by the periods stored until then."""
+    return {
+        area
+        for area, rows in periods.items()
+        if any(
+            season != ValidDuring.summer and (start is None or start <= day) and (end is None or day <= end)
+            for start, end, season, stored in rows
+            if made is None or stored <= made
+        )
+    }
+
+
+def _first_visits(rides, ids):
+    """{area id: (start, activity id)} of the first day in the area, or with a ride on a lift or piste of it."""
+    days_there = (
+        rides.scope.mine(Activity)
+        .filter(ski_area_id__in=list(ids))
+        .order_by("ski_area_id", "start_time", "pk")
+        .distinct("ski_area_id")
+        .values_list("ski_area_id", "start_time", "pk")
+    )
+    return {area: (start, activity) for area, start, activity in days_there}
+
+
+def _network_day(kind, families, visits):
+    """(start, activity id) of the day that completed the network, or None.
+
+    ``families`` is {area id: its families} of the areas needed, ``visits`` {area id: its first visit}.
+    """
+    reached = []
+    for area, found in families.items():
+        if kind == "VISITED":
+            day = visits.get(area)
+        else:
+            (lifts, lift_total), (pistes, piste_total) = found["LIFTS"], found["PISTES"]
+            day = _crossing({**{("lift", k): v for k, v in lifts.items()}, **pistes}, lift_total + piste_total, 50)
+        if day is None:
+            return None
+        reached.append(day)
+    return max(reached, default=None)
+
+
+def _network_config(name, kind):
+    if kind == "VISITED":
+        title, rarity, icon = "every area", "platinum", "fa-solid fa-map-location-dot"
+        description, order = f"You visited every ski area of {name}!", 1
+    else:
+        title, rarity, icon = "every area half ridden", "legendary", "fa-solid fa-crown"
+        description, order = f"You rode half of every ski area of {name}!", 2
+    return {
+        "name": f"{name[: 98 - len(title)]}: {title}",
+        "description": description,
+        "icon": icon,
+        "rarity": rarity,
+        "sort_key": f"600_network_{order}",
+    }
+
+
+def _settle(held, key, day, config, *, removing, since, then, rode):
+    """Award, move or remove one badge. ``held`` is {key: (row id, (start, activity id), made on)}.
+
+    ``day`` is the day that reaches it today, or None, and ``config`` the badge's fields if it is to be awarded.
+    ``then`` gives the day without what came after a time, ``rode`` whether a day still counts.
+    """
+    if key not in held:
+        if day and config:
+            ActivityBadge.objects.create(activity_id=day[1], badge=_badge(key, config), achieved_on=day[0])
+        return
+    pk, holder, created = held[key]
+    if day is None or day > holder:
+        # Without the later lines it can only be earlier than the holder if an older day changed
+        if not removing and since is not None and since >= holder[0]:
+            return
+        day = min(filter(None, (day, then(created, holder))), default=None)
+    if day is None:
+        if removing:
+            ActivityBadge.objects.filter(pk=pk).delete()
+    # A later day takes it over only from a holder that has lost its rides
+    elif day < holder or (day > holder and removing and not rode(holder[1])):
+        ActivityBadge.objects.filter(pk=pk).update(activity_id=day[1], achieved_on=day[0], modified_on=timezone.now())
+
+
+def _judge_networks(rides, areas, lines, held, networks, since):
+    """The badges of the networks. ``lines`` is {area id: ``_Area``} of all their areas that the app covers."""
+    today = timezone.localdate()
+    ids = {area for _, periods in networks.values() for area in periods} & set(lines)
+    if not ids:
+        return
+    visits = _first_visits(rides, ids)
+    for area in ids:
+        found, ridden = lines[area].area, lines[area].ways
+        firsts = [rides.lifts[lift] for lift in found["lifts"] if lift in rides.lifts]
+        firsts += [rides.ridden_pistes[p] for p in {ridden.get(w, w) for w in found["own"]} if p in rides.ridden_pistes]
+        if firsts:
+            visits[area] = min([*firsts, *([visits[area]] if area in visits else [])])
+
+    now = {area: lines[area].today() for area in ids}
+    stored = {}  # (area, award time): its families as stored then
+
+    def as_stored(area, made):
+        if (area, made) not in stored:
+            stored[area, made] = lines[area].as_stored(made)
+        return stored[area, made]
+
+    for network, (name, periods) in networks.items():
+        # Others can't be ridden
+        needed = {area: now[area] for area in _members(periods, today) & ids if now[area]["LIFTS"][1]}
+        removing = any(areas.get(area) for area in periods)
+
+        def rode(activity_id):
+            there = rides.scope.mine(Activity).filter(pk=activity_id, ski_area_id__in=list(periods))
+            return there.exists() or any(
+                lines[area].rode(activity_id, family) for area in ids & set(periods) for family in ("LIFTS", "PISTES")
+            )
+
+        for kind in ("VISITED", "HALF"):
+
+            def then(created, holder):
+                was = _members(periods, timezone.localdate(created), created) & ids
+                was = {area: as_stored(area, created) for area in was}
+                was = {area: found for area, found in was.items() if found["LIFTS"][1]}
+                # None left to ask for, as after an upload that made every row anew: it stays where it is
+                return _network_day(kind, was, visits) if was else holder
+
+            day = _network_day(kind, needed, visits) if len(needed) >= NETWORK_MINIMUM else None
+            key = f"{NETWORK_PREFIX}{network}:{kind}"
+            config = _network_config(name, kind)
+            _settle(held, key, day, config, removing=removing, since=since, then=then, rode=rode)
+
+
+def _judge(user, areas, found, networks, since=None):
+    """Award, move and remove the badges of the areas, {area id: whether removing is allowed}, and of their networks.
+    Holds the user's lock.
+
+    ``found`` is ``_areas`` of the areas and of those of ``networks``, which is ``_networks`` of the areas.
 
     ``since``: no day that started before this time has changed; None if any may have.
     """
@@ -317,41 +481,40 @@ def _judge(user, areas, found, since=None):
     held = {}
     rows = (
         rides.scope.mine(ActivityBadge)
-        .filter(badge__natural_key__startswith=PREFIX)
+        .filter(Q(badge__natural_key__startswith=PREFIX) | Q(badge__natural_key__startswith=NETWORK_PREFIX))
         .order_by("activity__start_time", "activity_id")
         .values_list("badge__natural_key", "pk", "activity__start_time", "activity_id", "created_on")
     )
     for key, pk, start, activity, created in rows:
         held.setdefault(key, (pk, (start, activity), created))
 
-    for area_id, area in found.items():
-        lines = _Area(area_id, area, rides)
-        stored = {}  # award time: the families as stored then
-        for family, (ridden, total) in lines.today().items():
-            for step in _steps(family):
-                key = _key(area, family, step)
-                day = _crossing(ridden, total, step)
-                if key not in held:
-                    if day and _exists(total, step):
-                        badge = _badge(key, _config(area, family, step, total))
-                        ActivityBadge.objects.create(activity_id=day[1], badge=badge, achieved_on=day[0])
-                    continue
-                pk, holder, created = held[key]
-                if day is None or day > holder:
-                    # Without the later lines it can only be earlier than the holder if an older day changed
-                    if not areas[area_id] and since is not None and since >= holder[0]:
-                        continue
-                    if created not in stored:
-                        stored[created] = lines.as_stored(created)
-                    day = min(filter(None, (day, _crossing(*stored[created][family], step))), default=None)
-                if day is None:
-                    if areas[area_id]:
-                        ActivityBadge.objects.filter(pk=pk).delete()
-                # A later day takes it over only from a holder that has lost its rides
-                elif day < holder or (day > holder and areas[area_id] and not lines.rode(holder[1], family)):
-                    ActivityBadge.objects.filter(pk=pk).update(
-                        activity_id=day[1], achieved_on=day[0], modified_on=timezone.now()
-                    )
+    lines = {area_id: _Area(area_id, area, rides) for area_id, area in found.items()}
+    for area_id in found:
+        if area_id in areas:
+            _judge_area(held, lines[area_id], areas[area_id], since)
+    _judge_networks(rides, areas, lines, held, networks, since)
+
+
+def _judge_area(held, lines, removing, since):
+    stored = {}  # award time: the families as stored then
+    for family, (ridden, total) in lines.today().items():
+        for step in _steps(family):
+
+            def then(created, holder):
+                if created not in stored:
+                    stored[created] = lines.as_stored(created)
+                return _crossing(*stored[created][family], step)
+
+            _settle(
+                held,
+                _key(lines.area, family, step),
+                _crossing(ridden, total, step),
+                _config(lines.area, family, step, total) if _exists(total, step) else None,
+                removing=removing,
+                since=since,
+                then=then,
+                rode=lambda activity_id: lines.rode(activity_id, family),
+            )
 
 
 def _lock(user):
@@ -360,18 +523,25 @@ def _lock(user):
         cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [LOCK_NAMESPACE, user.pk])
 
 
+def _read(areas):
+    """(``_areas``, ``_networks``) to judge ``areas``. Outside a transaction: it would hold the written cache rows."""
+    networks = _networks(areas)
+    members = {area for _, periods in networks.values() for area in periods}
+    return _areas(list({*areas, *members})), networks
+
+
 def refresh(user, areas, since=None):
-    """Bring the badges of ``areas``, {area id: whether removing is allowed}, up to date. Rerunnable.
+    """Bring the badges of ``areas``, {area id: whether removing is allowed}, and of their networks up to date.
+    Rerunnable.
 
     ``since`` as in ``_judge``.
     """
     if not areas:
         return
-    # Outside the transaction, which would hold the written cache rows until its end
-    found = _areas(list(areas))
+    found, networks = _read(areas)
     with transaction.atomic():
         _lock(user)
-        _judge(user, areas, found, since)
+        _judge(user, areas, found, networks, since)
 
 
 def visited(user):
@@ -420,11 +590,11 @@ def _take_over(user):
 def backfill(user):
     """The user's badges for the days that were there before these badges. Rerunnable."""
     areas = dict.fromkeys(visited(user), False)
-    found = _areas(list(areas))
+    found, networks = _read(areas)
     with transaction.atomic():
         _lock(user)
         _take_over(user)
-        _judge(user, areas, found)
+        _judge(user, areas, found, networks)
     # The first visit is bronze now; an award would bring the shared row up to date only with the next one
     if Scope(user).mine(ActivityBadge).filter(badge__natural_key="FIRST_SKI_AREA").exists():
         get_or_create_badge_by_natural_key("FIRST_SKI_AREA")
