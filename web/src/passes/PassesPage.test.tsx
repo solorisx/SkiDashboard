@@ -294,3 +294,44 @@ test.each([
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(to));
   expect(router.state.location.state).toEqual({ fromTab: true });
 });
+
+// Day tickets with a range: the lowest price counts
+
+const ranged = ticketDay({ ticket_high: chf("89.00") });
+
+test("open with a range: at most so many days, and the tickets are at least that much", async () => {
+  const verdict = { state: "open", from_lowest: true, days: 4, tickets: chf("232.00"), saving: chf("-188.00"), paid_off_on: null, paid_off_day: null, more_days: 4 } as const;
+  await shown(seasonPass({ price: chf("420.00"), valid_until: "2027-04-30", verdict }));
+  expect(large()).toBe("At most about 4 more days to pay off");
+  expect(card()).toContain("Day tickets at least CHF 232");
+});
+
+test("paid off with a range: at the latest, and at least that much saved", async () => {
+  await shown(seasonPass({ verdict: { at_latest: true, from_lowest: true } }));
+  expect(large()).toBe("Paid off by 14 Feb at the latest");
+  expect(card()).toContain("at least CHF 226 saved");
+});
+
+test("a range only after the day it paid off leaves the day as it is", async () => {
+  await shown(seasonPass({ verdict: { from_lowest: true } }));
+  expect(large()).toBe("Paid off on 14 Feb, day 15");
+  expect(card()).toContain("at least CHF 226 saved");
+});
+
+test("not paid off with a range: up to so much more than day tickets", async () => {
+  const verdict = { state: "not_paid_off", from_lowest: true, saving: chf("-188.00"), paid_off_on: null, paid_off_day: null } as const;
+  await shown(seasonPass({ verdict }));
+  expect(rows()[0]).toContain("Up to CHF 188 more than day tickets");
+});
+
+test("unpriced with a range: the words are those of a missing price", async () => {
+  const verdict = { state: "unpriced", from_lowest: true, days: 2, unpriced_days: 1, break_even_ticket: chf("115.00"), saving: null, paid_off_on: null, paid_off_day: null } as const;
+  await shown(seasonPass({ valid_until: "2027-04-30", verdict }));
+  expect(card()).toContain("Pays off if the missing ticket costs CHF 115 or more");
+});
+
+test("days without a pass with a range: at least, though no price is missing", async () => {
+  without = () => Response.json(ticketDays({ days: [ranged], totals: [chf("65.00")] }));
+  await shown(seasonPass());
+  await vi.waitFor(() => expect(main()).toContain("Without a pass this season: 1 day, at least CHF 65"));
+});

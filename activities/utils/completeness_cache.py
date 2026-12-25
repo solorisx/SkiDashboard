@@ -11,7 +11,7 @@ from django.core.cache.backends.db import DatabaseCache
 from django.db import connections, router
 
 # Raise on any change to completeness logic, so results cached by the previous code are not served.
-FORMAT = 5
+FORMAT = 6
 
 TIMEOUT = 7 * 24 * 60 * 60
 

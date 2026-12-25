@@ -7,17 +7,19 @@ import { Failed, Heading, Loading, Page } from "../app/ui";
 import { SeasonSwitch } from "../areas/SeasonSwitch";
 import { formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
-import { card, missingText, money, Note, totalsText } from "./PassesPage";
+import { atLeastTotals, card, missingText, money, Note, totalsText } from "./PassesPage";
 import { list, TicketRow } from "./PassPage";
 import { useTicketEditor } from "./PriceForm";
 
 /** The day tickets in large figures, one line per currency. */
-function Sum({ days, totals, unpriced_days }: TicketDays) {
+function Sum(found: TicketDays) {
+  const { days, totals, unpriced_days } = found;
+  const atLeast = atLeastTotals(found);
   return (
     <section data-card className={card}>
       {totals.map((total) => (
         <p key={total.currency} data-total className="text-[length:max(1rem,min(1.5rem,8vw))] leading-tight font-extrabold tracking-tight tabular-nums">
-          {unpriced_days ? t("passes.atLeast", { amount: money(total) }) : money(total)}
+          {atLeast ? t("passes.atLeast", { amount: money(total) }) : money(total)}
         </p>
       ))}
       <p className="pt-1 text-sm text-text-secondary">
@@ -33,10 +35,11 @@ function Sum({ days, totals, unpriced_days }: TicketDays) {
 }
 
 /** The new totals in one sentence, as said after a price. */
-function totalText({ totals, unpriced_days }: TicketDays) {
+function totalText(found: TicketDays) {
+  const { totals, unpriced_days } = found;
   const amount = totalsText(totals);
   return [
-    totals.length ? t(unpriced_days ? "price.atLeast" : "passes.inTickets", { amount }) : "",
+    totals.length ? t(atLeastTotals(found) ? "price.atLeast" : "passes.inTickets", { amount }) : "",
     unpriced_days ? missingText(unpriced_days) : "",
   ]
     .filter(Boolean)

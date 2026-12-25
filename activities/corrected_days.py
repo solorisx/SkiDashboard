@@ -17,6 +17,7 @@ from osm.geodesy import utm_srid
 
 from .activity_parser import PISTE_COMPARE_STEP_METERS, ActivityParser, _even_points, _is_downhill, _track_box
 from .models import Activity, LiftRide, PisteRide, RideCorrection
+from .redrawn_lifts import move_to
 from .ride_edits import Gone, _correction, lap_end
 
 logger = logging.getLogger(__name__)
@@ -112,8 +113,4 @@ def _match_run(parser, lap, line):
 def _move_lift_rides(activity, touched, box):
     """Move rides on a lift that was redrawn to the new one: by its id it would count as never ridden."""
     rides = list(LiftRide.objects.filter(lap__activity=activity).exclude(lap__lap_index__in=touched))
-    moves = history.replacements({ride.aerialway_id for ride in rides}, box)
-    for ride in rides:
-        if ride.aerialway_id in moves:
-            ride.aerialway_id = moves[ride.aerialway_id]
-            ride.save(update_fields=["aerialway"])
+    move_to(rides, history.replacements({ride.aerialway_id for ride in rides}, box))

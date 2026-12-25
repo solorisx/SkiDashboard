@@ -276,3 +276,98 @@ class Tickets(TestCase):
         self.price(55, user=self.user, currency="EUR")
         price_of = ticket_prices(self.user, [self.a.pk])
         self.assertIsNone(day_ticket([self.a.pk], TODAY, price_of, chf(0).currency).ticket)
+
+
+class Ranges(SimpleTestCase):
+    """A day in ``ranged`` counts its lowest price."""
+
+    def judge(self, price, tickets, ranged, today=TODAY):
+        dated = [(day(n), chf(t) if isinstance(t, str) else t) for n, t in enumerate(tickets, 1)]
+        return verdict(chf(price), dated, FIRST, LAST, today, {day(n) for n in ranged})
+
+    def test_each_state_keeps_its_amounts(self):
+        cases = (
+            ("180", ["60"] * 4, TODAY, "paid_off"),
+            ("420", ["58"] * 4, TODAY, "open"),
+            ("420", ["58"] * 4, date(2026, 5, 1), "not_paid_off"),
+            ("690", [None, "58"], TODAY, "unpriced"),
+        )
+        for price, tickets, today, state in cases:
+            with self.subTest(state):
+                exact = self.judge(price, tickets, [], today)
+                found = self.judge(price, tickets, [2], today)
+                self.assertEqual((exact.state, exact.from_lowest, found.from_lowest), (state, False, True))
+                changed = {"from_lowest": True, "at_latest": found.paid_off_on is not None}
+                self.assertEqual(vars(found), {**vars(exact), **changed})
+
+    def test_up_to_the_day_it_paid_off_it_is_at_the_latest(self):
+        for ranged in (1, 3):
+            found = self.judge("180", ["60"] * 4, [ranged])
+            self.assertEqual((found.paid_off_day, found.at_latest, found.from_lowest), (3, True, True))
+
+    def test_after_the_day_it_paid_off_it_is_not(self):
+        found = self.judge("180", ["60"] * 4, [4])
+        self.assertEqual((found.paid_off_day, found.at_latest, found.from_lowest), (3, False, True))
+
+    def test_a_ticket_that_is_not_counted_has_no_say(self):
+        for ticket in (None, Money(60, "EUR")):
+            found = self.judge("180", ["60", ticket], [2])
+            self.assertEqual(found.from_lowest, False)
+
+
+class RangedTickets(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("a@example.com")
+        self.a, self.b = (SkiArea.objects.create(osm_id=next(_ids), name=n) for n in "AB")
+
+    def ticket(self, skiarea, price, high=None, user=None, currency="CHF"):
+        return TicketPrice.objects.create(
+            skiarea=skiarea,
+            price=Money(Decimal(price), currency),
+            price_high=high,
+            user=user,
+            valid_from=FIRST,
+            valid_until=LAST,
+        )
+
+    def found(self, currency="CHF"):
+        price_of = ticket_prices(self.user, [self.a.pk, self.b.pk])
+        return day_ticket({self.a.pk, self.b.pk}, TODAY, price_of, currency)
+
+    def test_the_dearest_area_is_chosen_by_its_lowest_price(self):
+        self.ticket(self.a, 65, 89)
+        self.ticket(self.b, 70)
+        self.assertEqual((self.found().ticket, self.found().ticket_high), (chf("70"), chf("89")))
+
+    def test_an_own_price_beside_a_range(self):
+        self.ticket(self.a, 70, user=self.user)
+        self.ticket(self.b, 65, 89)
+        found = self.found()
+        self.assertEqual((found.source, found.ticket, found.ticket_high), ("own", chf("70"), chf("89")))
+
+    def test_a_range_that_ends_below_the_ticket(self):
+        self.ticket(self.a, 90)
+        self.ticket(self.b, 65, 89)
+        self.assertEqual((self.found().ticket, self.found().ticket_high), (chf("90"), None))
+
+    def test_at_the_same_lowest_price_the_higher_range(self):
+        self.ticket(self.a, 65)
+        self.ticket(self.b, 65, 89)
+        self.assertEqual((self.found().ticket, self.found().ticket_high), (chf("65"), chf("89")))
+
+    def test_the_users_own_price_is_exact_and_without_it_the_range_is_back(self):
+        self.ticket(self.a, 65, 89)
+        own = self.ticket(self.a, 65, user=self.user)
+        self.assertEqual((self.found().source, self.found().ticket_high), ("own", None))
+        own.delete()
+        self.assertEqual((self.found().source, self.found().ticket_high), ("listed", chf("89")))
+
+    def test_both_ends_the_same_is_one_price(self):
+        self.ticket(self.a, 65, 65)
+        self.assertIsNone(self.found().ticket_high)
+
+    def test_a_range_in_another_currency(self):
+        self.ticket(self.a, 60, 80, currency="EUR")
+        found = self.found()
+        self.assertEqual((found.ticket, found.ticket_high), (None, None))
+        self.assertEqual((found.other_ticket, found.other_ticket_high), (Money(60, "EUR"), Money(80, "EUR")))
