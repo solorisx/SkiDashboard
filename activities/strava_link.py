@@ -1,7 +1,8 @@
 """A user's Strava link: what there is to say about it, and starting a sync.
 
 Nothing returned names the athlete or holds an id or a token. Strava is called only at a sign-in, to see whether the
-token held so far still works (``keeps_old_token``, also at a refused connect), and to revoke at a disconnect (``disconnect``).
+token held so far still works (``keeps_old_token``, also at a refused connect),
+and to revoke at a disconnect (``disconnect``).
 
 What Strava granted is read from the address it sends the browser back to (``note_granted``); ``opt_in_strava_write``
 is only switched on by that, never by asking for it.
@@ -31,7 +32,8 @@ REAUTH = "strava_reauth_needed"
 ASK_WRITE = "strava_reauth_write_scope"
 # What was asked of Strava, or is needed, and was not granted: a list of "read" and "write"
 MISSING = "strava_missing"
-# (connect, read) of the refresh at a sign-in or a refused connect: with Strava's two answers before it, gunicorn's 30 s must not run out
+# (connect, read) of the refresh at a sign-in or a refused connect:
+# with Strava's two answers before it, gunicorn's 30 s must not run out
 SIGN_IN_REFRESH_TIMEOUT = (3, 5)
 # PostgreSQL's "lock_not_available"
 LOCKED = "55P03"

@@ -26,6 +26,7 @@ from django.utils.html import escape
 
 from activities import strava_link, sync_status, write_access
 from activities.models import Activity
+from core import error_reports
 from core.models import UserProfile
 from core.tests_account_deletion import StravaStub
 from core.ratelimit import hit
@@ -175,7 +176,7 @@ class FakedStrava:
         if isinstance(refresh, int):
             fresh = {"access_token": "fresh-access", "refresh_token": "fresh-refresh", "expires_at": 2_000_000_000}
             replies.append(self.reply(fresh if refresh == 200 else {"message": "Bad Request"}, refresh))
-        elif refresh:
+        elif refresh is not None:
             replies.append(refresh)
         query = {"code": "x", "state": state, **({} if scope is None else {"scope": scope})}
         with mock.patch("requests.Session.request", side_effect=replies) as strava:
@@ -532,7 +533,9 @@ class AnotherAthleteTests(FakedStrava, TestCase):
     def test_after_disconnecting_the_other_athlete_can_be_connected(self):
         self.link(self.user)
         self.day()
-        SocialAccount.objects.all().delete()
+        EmailAddress.objects.create(user=self.user, email=self.user.email, verified=True)
+        with mock.patch("activities.strava_link.disconnect_strava", return_value=True):
+            strava_link.disconnect(self.user)
         self.assert_asked(self.press_connect())
         self.confirm()
         self.from_strava(self.set_out())
@@ -958,6 +961,33 @@ class RefusedConnectTests(FakedStrava, TestCase):
                 self.assertEqual(self.held(self.holder), "access-value")
                 self.assertFalse(self.writes(self.holder))
                 self.assertTrue(write_access.is_lost(self.holder.pk))
+
+    def refused_connect_with_a_failing_refresh(self, refresh):
+        """Every record of the Strava calls, formatted as a handler would: with what it has of traceback and stack."""
+        with self.assertLogs("activities", "INFO") as logs:
+            self.back(READ, refresh=refresh)
+        return "\n".join(logging.Formatter().format(record) for record in logs.records)
+
+    def test_no_answer_of_strava_in_a_log_when_the_refresh_fails(self):
+        self.token(self.holder)
+        written = self.refused_connect_with_a_failing_refresh(400)
+        self.assertIn(f"Failed to refresh Strava token for user {self.holder.pk}: Fault", written)
+        for answer in ("Bad Request", "Client Error"):
+            self.assertNotIn(answer, written)
+
+    @override_settings(ERROR_REPORT_EMAIL="reports@example.test")
+    def test_a_refused_app_is_still_reported_by_mail(self):
+        self.token(self.holder)
+        refused = self.reply({"message": "Refused", "errors": [{"resource": "Application"}]}, 401)
+        error_reports.reset()
+        self.addCleanup(error_reports.reset)
+        with mock.patch.object(error_reports, "_publish") as publish:
+            # Not assertLogs: it would take the handler that mails out of the way
+            self.back(READ, refresh=refused)
+        publish.assert_called_once()
+        report = publish.call_args.args[0]
+        self.assertTrue(report["exception"].startswith("stravalib.exc."), report["exception"])
+        self.assertIn("refresh_strava_token", [frame["function"] for frame in report["frames"]])
 
     def test_without_an_old_token(self):
         self.assertEqual(self.back(READ), 2)

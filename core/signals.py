@@ -97,7 +97,8 @@ def _refuse_second_link(request, came_from):
 @receiver(pre_social_login)
 def ask_before_another_athlete(sender, request, sociallogin, **kwargs):
     """Back from Strava with an athlete to be connected. One linked to nobody: ask first, nothing is stored before,
-    and refuse it if the user has a link already, as there is only ever one. One linked to another account: allauth refuses, and the client's import card says why.
+    and refuse it if the user has a link already, as there is only ever one.
+    One linked to another account: allauth refuses, and the client's import card says why.
     """
     if sociallogin.account.provider != "strava" or sociallogin.state.get("process") != "connect":
         return
