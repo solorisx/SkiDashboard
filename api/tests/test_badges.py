@@ -231,6 +231,15 @@ class Earned(BadgesApiTestCase):
         self.day(at(2026, 2, 1), [lift, piste])
         self.assertEqual(new(), {"lifts": 0, "pistes": 1, "black": 0})
 
+    def test_a_line_stored_before_the_award_is_not_new_when_its_ride_is_gone(self):
+        lifts = self.of[self.area.pk]
+        pistes = self.pistes(3, "advanced")
+        self.day(at(2026, 1, 1), [*lifts, *pistes])
+        self.judge()
+        LiftRide.objects.filter(aerialway=lifts[0]).delete()
+        PisteRide.objects.filter(piste=pistes[0]).delete()
+        self.assertEqual({row["new_since"] for row in self.earned().values()}, {0})
+
     def test_only_a_whole_or_colour_badge_says_what_is_new(self):
         self.day(at(2026, 1, 1), self.of[self.area.pk][:1])
         self.judge()
@@ -293,6 +302,15 @@ class Networks(BadgesApiTestCase):
         self.assertEqual(self.networks("next"), {"network_half": (2, 3)})
         self.judge_all()
         self.assertEqual(self.networks("earned"), {"network_visited": third.pk})
+
+    def test_a_network_with_two_areas_to_ride_gives_nothing_next(self):
+        make_pass(self.user, skiarea_network=self.network)
+        LiftRide.objects.all().delete()
+        for lift in self.of[self.areas[2].pk]:
+            lift.delete()
+        topology.bump()
+        self.visit(0, at(2026, 1, 1))
+        self.assertEqual(self.networks("next"), {})
 
     def test_a_pass_that_is_over_and_a_network_of_two_give_nothing_next(self):
         make_pass(self.user, date(2020, 1, 1), date(2020, 4, 1), skiarea_network=self.network)
