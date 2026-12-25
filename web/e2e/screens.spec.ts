@@ -4206,11 +4206,12 @@ for (const width of [320, 360]) {
   });
 }
 
-test("trips: without a signal a page seen before shows, and a new name is not saved", async ({ page, context }) => {
+test("trips: without a signal a new name is not saved, and the field keeps it", async ({ page }) => {
   await mockTrips(page);
+  // The save finds no network
+  await page.route("**/api/v1/trips/1", (route) => (route.request().method() === "GET" ? route.fulfill({ json: tripPage }) : route.abort("internetdisconnected")));
   await page.goto("/app/trips/1");
   await page.getByRole("button", { name: "Rename the trip" }).click();
-  await context.setOffline(true);
   await page.getByLabel("Name of the trip").fill("Cousins");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toHaveText("The name wasn't saved. Check your connection and try again.");

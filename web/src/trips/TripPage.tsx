@@ -180,9 +180,10 @@ function Name({ trip }: { trip: Trip }) {
   const title = tripName(trip);
   return (
     <>
-      <div className="flex items-start gap-2">
+      {/* With large text the pencil goes below, so that the name keeps the width */}
+      <div className="flex flex-wrap items-start gap-x-2">
         {/* The page keeps its heading while the field is open */}
-        <Heading title={title} className={editing ? "sr-only" : "min-w-0 pt-2 text-[1.75rem] leading-snug font-extrabold tracking-tight"}>
+        <Heading title={title} className={editing ? "sr-only" : "max-w-[calc(100%-3.25rem)] min-w-[min(12rem,100%)] pt-2 text-[1.75rem] leading-snug font-extrabold tracking-tight"}>
           {title}
         </Heading>
         {!editing && (
