@@ -103,17 +103,22 @@ def is_newer(row, gone):
 
 def took_place(lift, gone):
     """
-    Whether a lift took the place of a gone one of the same ends: it is newer, or one of the two came back while the
-    other was there.
+    Whether a lift took the place of a gone one of the same ends: it is newer, or, if both are of one type, one of the
+    two came back while the other was there.
 
     A lift that came back has a later ``created_on`` than its way, which keeps the date it was first stored. Its way
     says whether it is newer, so that it never counts as newer than a twin of its first import.
+
+    Accepted: where a way was stored before it became a lift, or with three or more lifts in one place, rides can
+    stay on a gone lift or join a twin's, as the stored dates don't tell these apart.
     """
     first = lift.way_created_on
     if not _came_back(lift):
         if is_newer(lift, gone):
             return True
-    elif first > gone.verified_on + SPREAD or first + SPREAD < gone.created_on < lift.created_on:
+    elif first > gone.verified_on + SPREAD:
+        return True
+    elif lift.aerialway == gone.aerialway and first + SPREAD < gone.created_on < lift.created_on - SPREAD:
         return True
     # The gone one had come back beside this one, which was drawn after it: rides of that time are on the gone one
     return (
@@ -121,7 +126,7 @@ def took_place(lift, gone):
         and _came_back(gone)
         and first is not None
         and gone.way_created_on + SPREAD < first
-        and lift.created_on < gone.created_on
+        and lift.created_on + SPREAD < gone.created_on
     )
 
 
@@ -176,7 +181,7 @@ def absent_lifts(day, box, limit=None):
         for new in _with_an_end_near(old, nearby):
             if not took_place(new, old) or not _same_ends(old, new):
                 continue
-            stored = new.created_on.astimezone(timezone.utc).date()
+            stored = (new.way_created_on if _came_back(new) else new.created_on).astimezone(timezone.utc).date()
             if new.aerialway == old.aerialway or day >= stored:
                 absent.add(old.id)
             else:

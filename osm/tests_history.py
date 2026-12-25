@@ -347,6 +347,9 @@ class CameBackTests(HistoryTestCase):
             "of another type, there when it came back": (lift(2, 2, kind="t-bar"), back, False),
             "a twin, there when the gone one came back": (lift(1 + seconds, 3), back, False),
             "there when a lift came back that had not": (lift(2, 2), stayed, False),
+            "came back while one of another type was there": (lift(0, 2, kind="t-bar"), stayed, False),
+            "came back in the import that first held the other one": (lift(0, 1 + seconds), stayed, False),
+            "stored in the import that brought the gone one back": (lift(5 - seconds, 5 - seconds), back, False),
             "drawn after the gone one came back": (lift(6, 6), back, False),
         }
         for name, (row, gone_one, expected) in cases.items():

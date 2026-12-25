@@ -419,6 +419,32 @@ class ComingBackTests(RedrawnMixin, TestCase):
 
         self.assertNotIn(self.lift(A).pk, absent)
 
+    def test_a_lift_drawn_in_the_import_that_brings_the_other_back_keeps_its_rides(self):
+        for left in (A, B):
+            with self.subTest(left=left):
+                self.start()
+                self.week()
+                self.week(A, B)
+                self.ridden(self.lift(B), SECOND)
+
+                self.week(left)
+
+                self.on(A, B)
+                self.clear()
+
+    def assert_not_absent(self, presents, weeks_ago):
+        for present in presents:
+            self.week(*present)
+        day = (datetime.now(timezone.utc) - weeks_ago * WEEK).date()
+
+        self.assertNotIn(self.lift(A).pk, history.absent_lifts(day, (-180, -90, 180, 90)))
+
+    def test_a_lift_that_came_back_is_not_absent_for_one_drawn_beside_it_of_another_type(self):
+        self.assert_not_absent([(A,), (A, TBAR), (B, TBAR), (A, TBAR), (A,)], 6)
+
+    def test_a_lift_that_came_back_is_not_absent_for_one_it_had_replaced(self):
+        self.assert_not_absent([(TBAR,), (A,), (B,), (A,)], 4)
+
     def test_rides_from_the_time_both_were_there_move_to_the_one_left(self):
         self.start()
         self.week(B)
