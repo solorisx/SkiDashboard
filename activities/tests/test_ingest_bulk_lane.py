@@ -12,7 +12,7 @@ from activities.ingest.uploads import BulkDetails, store_upload
 from activities.models import Activity, UploadedFile
 from activities.tasks import import_bulk_file_task, scheduled_strava_sync
 
-from .test_ingest_uploads import START, UploadTestCase, fake_process_track, make_gpx
+from .test_ingest_uploads import START, UploadTestCase, database_error, fake_process_track, make_gpx
 from .test_strava_attach import CACHES
 
 User = get_user_model()
@@ -286,3 +286,24 @@ class BulkRecoveryTests(BulkLaneTestCase):
         self.assertEqual((upload.status, cache.get(bulk.LEASE_KEY)), ("pending", None))
         with self.assertLogs("activities.tasks", "ERROR"):
             scheduled_strava_sync()
+
+
+class BulkLockErrorTests(BulkLaneTestCase):
+    def test_a_deadlock_counts_as_a_try_and_fails_the_file_after_the_last(self):
+        upload = self.add()
+        self.patch_process_track(side_effect=lambda user, track, **quiet: database_error("40P01"))
+
+        for attempt in range(bulk.MAX_TRIES):
+            bulk.kick()
+            with self.assertLogs("activities.ingest.bulk", "ERROR"):
+                self.run_one()
+            row = UploadedFile.objects.get(pk=upload.pk)
+            self.assertEqual(row.status, UploadedFile.Status.PENDING, attempt)
+            self.assertTrue(bytes(row.data))
+
+        bulk.kick()
+        with self.assertLogs("activities.ingest.bulk", "ERROR"):
+            self.run_one()
+
+        row = UploadedFile.objects.get(pk=upload.pk)
+        self.assertEqual((row.status, row.error, bytes(row.data)), (UploadedFile.Status.FAILED, uploads.MSG_STALE, b""))

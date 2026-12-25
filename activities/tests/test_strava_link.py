@@ -16,6 +16,7 @@ from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from allauth.socialaccount.signals import pre_social_login, social_account_added, social_account_updated
 from django.contrib.auth.models import AnonymousUser, User
 from django.contrib.gis.geos import Point
+from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.db import connection, connections
 from django.template.loader import render_to_string
@@ -138,9 +139,9 @@ class FakedStrava:
         session["strava_reauth_write_scope"] = True
         session.save()
 
-    def start(self, process="connect"):
+    def start(self, process="connect", came_from="/app/settings/strava"):
         """To Strava: the scopes asked for, and the state to come back with. The redirect is never followed."""
-        response = self.client.get(reverse("strava_login"), {"process": process, "next": "/app/settings/strava"})
+        response = self.client.get(reverse("strava_login"), {"process": process, "next": came_from})
         asked = parse_qs(urlsplit(response["Location"]).query)
         return asked["scope"][0].split(","), asked["state"][0]
 
@@ -157,13 +158,13 @@ class FakedStrava:
     def held(self, user=None):
         return SocialToken.objects.get(account__user=user or self.user).token
 
-    def back(self, scope, process="connect", athlete=ATHLETE, refresh=None):
+    def back(self, scope, process="connect", athlete=ATHLETE, refresh=None, came_from="/app/settings/strava"):
         """Out to Strava and back, granting ``scope`` (None: the address carries none).
 
         ``refresh`` answers the request after the profile's: a status, or an exception. Returns how many requests
         Strava got.
         """
-        state = self.start(process)[1]
+        state = self.start(process, came_from)[1]
         replies = []
         for payload in (
             {"access_token": "access-value", "refresh_token": "refresh-value", "expires_in": 3600},
@@ -179,6 +180,7 @@ class FakedStrava:
         with mock.patch("requests.Session.request", side_effect=replies) as strava:
             response = self.client.get(reverse("strava_callback"), query)
         self.assertEqual(response.status_code, 302)
+        self.address = response["Location"]
         self.timeouts = [call.kwargs.get("timeout") for call in strava.call_args_list]
         return strava.call_count
 
@@ -654,6 +656,131 @@ class AnotherAthleteTests(FakedStrava, TestCase):
         self.assertTrue(records)
         for secret in (str(ANOTHER), "access-value", "refresh-value"):
             self.assertNotIn(secret, "\n".join(records) + response["Location"])
+
+
+OTHER_ACCOUNT = "/app/import?strava=other"
+CANCELLED_CONNECT = "/app/import?strava=cancelled"
+PAGES_WITH_A_BUTTON = ("/app/import", "/app/settings/strava")
+
+
+@override_settings(NEW_CLIENT_ENABLED=True, NEW_CLIENT_USER_IDS=frozenset({"all"}))
+class ConnectFailedTests(FakedStrava, TestCase):
+    """Connecting that fails is told on the client's import card, through a fixed address."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def someone_elses(self):
+        other = self.make_user("other")
+        self.link(other)
+        self.token(other)
+        return other
+
+    def keep_old_app(self):
+        self.client.cookies["slopelog-old-app"] = "1"
+
+    def cancel(self, came_from="/app/import", process="connect", error="access_denied", state=None):
+        away = self.start(process, came_from)[1]
+        return self.client.get(reverse("strava_callback"), {"error": error, "state": away if state is None else state})
+
+    def test_an_account_of_someone_else(self):
+        other = self.someone_elses()
+        for came_from in PAGES_WITH_A_BUTTON:
+            with self.subTest(came_from=came_from):
+                self.back(READ, came_from=came_from)
+                self.assertEqual(self.address, OTHER_ACCOUNT)
+                # As allauth leaves it: the link stays where it was, the new token goes with it
+                self.assertEqual(list(SocialAccount.objects.values_list("user", flat=True)), [other.pk])
+                self.assertEqual(self.held(other), "access-value")
+
+    def test_an_account_of_someone_else_from_elsewhere(self):
+        self.someone_elses()
+        for came_from in ("/activities/", "/app/days", "/app/import?x=1"):
+            with self.subTest(came_from=came_from):
+                self.back(READ, came_from=came_from)
+                self.assertEqual(self.address, came_from)
+
+    def test_the_own_account_again(self):
+        self.link(self.user)
+        for came_from in PAGES_WITH_A_BUTTON:
+            with self.subTest(came_from=came_from):
+                self.back(READ, came_from=came_from)
+                self.assertEqual(self.address, came_from)
+
+    def test_signing_in_as_someone_else_is_not_told(self):
+        other = self.someone_elses()
+        # Confirmed, so that the sign-in goes on where it was headed
+        EmailAddress.objects.create(user=other, email=other.email, verified=True, primary=True)
+        self.back(READ, process="login", came_from="/app/import")
+        self.assertEqual(self.address, "/app/import")
+
+    def test_cancelled_from_the_import_screen(self):
+        response = self.cancel()
+        self.assertEqual((response.status_code, response["Location"]), (302, CANCELLED_CONNECT))
+
+    def test_cancelled_from_elsewhere(self):
+        for came_from, process in (
+            ("/app/settings/strava", "connect"),
+            (reverse("strava-connection"), "connect"),
+            ("/app/import?x=1", "connect"),
+            ("https://elsewhere.invalid/app/import", "connect"),
+            ("/app/import", "login"),
+        ):
+            with self.subTest(came_from=came_from, process=process):
+                self.assertRedirects(self.cancel(came_from, process), reverse("socialaccount_login_cancelled"))
+
+    def test_without_the_new_client(self):
+        self.someone_elses()
+        for settings_, cookie in (
+            ({"NEW_CLIENT_ENABLED": False}, False),
+            ({"NEW_CLIENT_USER_IDS": frozenset()}, False),
+            ({}, True),
+        ):
+            with self.subTest(settings=settings_, cookie=cookie), override_settings(**settings_):
+                if cookie:
+                    self.keep_old_app()
+                for came_from in PAGES_WITH_A_BUTTON:
+                    self.back(READ, came_from=came_from)
+                    self.assertEqual(self.address, came_from)
+                self.assertRedirects(self.cancel(), reverse("socialaccount_login_cancelled"))
+
+    def test_other_errors_and_states(self):
+        for more in ({"error": "server_error"}, {"state": "unknown-state"}, {"state": ""}):
+            with self.subTest(**more):
+                self.assertContains(self.cancel(**more), "Sign-in failed", status_code=401)
+        self.start(came_from="/app/import")
+        response = self.client.get(reverse("strava_callback"), {"error": "access_denied"})
+        self.assertContains(response, "Sign-in failed", status_code=401)
+
+    def test_a_cancel_still_ends_the_wish_to_write(self):
+        state = self.start(came_from="/app/import")[1]
+        self.ask_to_write()
+        response = self.client.get(reverse("strava_callback"), {"error": "access_denied", "state": state})
+        self.assertEqual(response["Location"], CANCELLED_CONNECT)
+        self.assertIsNone(self.client.session.get("strava_reauth_write_scope"))
+
+    def test_nothing_of_the_other_account_in_the_address_or_a_log(self):
+        other = self.someone_elses()
+        records = []
+        handler = logging.Handler(logging.DEBUG)
+        handler.emit = lambda record: records.append(record.getMessage())
+        loggers = [logging.getLogger(name) for name in ("", "activities", "core", "allauth", "django")]
+        levels = [logger.level for logger in loggers]
+        for logger in loggers:
+            logger.addHandler(handler)
+            logger.setLevel(logging.DEBUG)
+        try:
+            self.back(READ, came_from="/app/import")
+        finally:
+            for logger, level in zip(loggers, levels):
+                logger.removeHandler(handler)
+                logger.setLevel(level)
+        self.assertEqual(self.address, OTHER_ACCOUNT)
+        self.assertTrue(records)
+        said = [str(message) for message in get_messages(self.client.get("/accounts/email/").wsgi_request)]
+        for secret in (str(ATHLETE), other.email, "access-value", "refresh-value"):
+            self.assertNotIn(secret, "\n".join(records + said))
 
 
 class TokenBeingRefreshedTests(TransactionTestCase):

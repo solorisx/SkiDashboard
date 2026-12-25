@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation, useNavigationType } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { navigation } from "../api/client";
@@ -45,12 +45,23 @@ const hide = async (hidden: boolean) => {
   await pass();
 };
 
-async function show(change: Partial<Strava> = {}) {
+/** Where the card's router is, and how it got there. */
+function Where() {
+  const { search } = useLocation();
+  return <i data-at={useNavigationType()}>{search}</i>;
+}
+const at = () => {
+  const found = document.querySelector("[data-at]")!;
+  return { search: found.textContent, type: found.getAttribute("data-at") };
+};
+
+async function show(change: Partial<Strava> = {}, address = "/import") {
   answer = strava(change);
   client.setQueryData(["me"], me);
   const view = render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[address]}>
+        <Where />
         <StravaCard />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -353,4 +364,50 @@ test("says nothing about writing, which the import doesn't need", async () => {
   await show({ missing: ["write"] });
   expect(text()).not.toContain("Strava didn't allow");
   expect(connect()).toBeNull();
+});
+
+const OTHER = "This Strava account is connected to another Slopelog account. Sign in with that one, or write to us.";
+const CANCELLED = "Connecting was cancelled at Strava. Nothing was changed.";
+
+test.each([
+  ["other", OTHER],
+  ["cancelled", CANCELLED],
+])("?strava=%s is told under the title, with and without a link, and taken out of the address", async (why, words) => {
+  for (const connected of [true, false]) {
+    const view = await show({ connected }, `/import?shared=0&strava=${why}`);
+    expect(screen.getByRole("alert").textContent).toBe(words);
+    expect(card()!.querySelector("h2 + p")).toBe(screen.getByRole("alert"));
+    expect(at()).toEqual({ search: "?shared=0", type: "REPLACE" });
+    view.unmount();
+    client.clear();
+  }
+});
+
+test("another account: the words lead to feedback", async () => {
+  await show({}, "/import?strava=other");
+  expect(screen.getByRole("link", { name: "write to us" }).getAttribute("href")).toBe("/feedback");
+});
+
+test("read while the card still loads, and said when it is there", async () => {
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((done) => (release = done));
+  vi.stubGlobal("fetch", async (request: Request) => {
+    if (!request.url.endsWith("/me")) await held;
+    return server(request);
+  });
+  await show({}, "/import?strava=cancelled");
+  expect(card()).toBeNull();
+  expect(at().search).toBe("");
+  release!();
+  await pass();
+  expect(text()).toContain(CANCELLED);
+  // It stays while the page is shown
+  await pass(60_000);
+  expect(text()).toContain(CANCELLED);
+});
+
+test.each(["", "?strava=", "?strava=else", "?strava=constructor"])("%s says nothing", async (search) => {
+  await show({}, `/import${search}`);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(at().search).toBe("");
 });

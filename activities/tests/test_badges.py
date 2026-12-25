@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from unittest import mock
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
@@ -15,8 +16,14 @@ from django.utils import timezone
 
 from activities import badges, tasks
 from activities.activity_parser import ActivityParser
-from activities.badges import BADGE_CONFIGS, assign_badges, reassign_all_badges
-from activities.models import Activity, ActivityBadge
+from activities.badges import (
+    BADGE_CONFIGS,
+    assign_badges,
+    get_or_create_badge_by_natural_key,
+    get_streak_badge_config,
+    reassign_all_badges,
+)
+from activities.models import Activity, ActivityBadge, Badge
 from activities.tests.helpers import make_activity, make_lift_ride
 from activities.utils import completeness
 from core.models import UserProfile
@@ -719,3 +726,51 @@ class ProfileChangeTests(BadgeTestCase):
                 delay.assert_not_called()
 
         delay.assert_called_once_with(self.user.id)
+
+
+class BadgeRowTests(TestCase):
+    """All users share the badge rows, so an analysis writes one only when it is missing or out of date."""
+
+    KEY = "LIFTS_5_DAY"
+
+    def setUp(self):
+        Badge.objects.filter(natural_key=self.KEY).delete()
+        self.badge, created = get_or_create_badge_by_natural_key(self.KEY)
+        self.assertTrue(created)
+
+    def test_an_up_to_date_badge_is_only_read(self):
+        keys = [self.KEY, "STREAK_GENERAL_3D"]
+        streak = get_streak_badge_config(3)[1]
+        get_or_create_badge_by_natural_key(keys[1], **streak)
+        before = list(Badge.objects.values().order_by("pk"))
+
+        with CaptureQueriesContext(connection) as captured:
+            self.assertFalse(get_or_create_badge_by_natural_key(keys[0])[1])
+            self.assertFalse(get_or_create_badge_by_natural_key(keys[1], **streak)[1])
+
+        statements = [query["sql"] for query in captured.captured_queries]
+        self.assertEqual(len(statements), 2, statements)
+        for sql in statements:
+            self.assertTrue(sql.startswith("SELECT"), sql)
+            self.assertNotIn("FOR UPDATE", sql)
+        self.assertEqual(list(Badge.objects.values().order_by("pk")), before)
+
+    def test_changed_texts_arrive(self):
+        changed = {**BADGE_CONFIGS[self.KEY], "name": "Five", "rarity": "gold"}
+        with patch.dict(BADGE_CONFIGS, {self.KEY: changed}):
+            badge, created = get_or_create_badge_by_natural_key(self.KEY)
+
+        self.assertFalse(created)
+        stored = Badge.objects.get(natural_key=self.KEY)
+        self.assertEqual((stored.pk, stored.name, stored.rarity), (self.badge.pk, "Five", "gold"))
+        self.assertEqual((badge.name, badge.rarity), ("Five", "gold"))
+        self.assertGreater(stored.modified_on, self.badge.modified_on)
+        self.assertEqual(stored.created_on, self.badge.created_on)
+
+    def test_changed_texts_of_a_streak_badge_arrive(self):
+        key, config = get_streak_badge_config(3)
+        get_or_create_badge_by_natural_key(key, **config)
+
+        get_or_create_badge_by_natural_key(key, **{**config, "description": "New"})
+
+        self.assertEqual(Badge.objects.get(natural_key=key).description, "New")

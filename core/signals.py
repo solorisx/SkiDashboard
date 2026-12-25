@@ -6,8 +6,9 @@ from allauth.socialaccount.signals import pre_social_login
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
 from django.conf import settings
-from .confirm_first import before_connecting
+from .confirm_first import CLIENT_CONNECT_PAGES, before_connecting
 from .models import UserProfile
+from .moved import uses_new
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +76,20 @@ Number of Users now: {User.objects.count()}
 
 @receiver(pre_social_login)
 def ask_before_another_athlete(sender, request, sociallogin, **kwargs):
-    """Back from Strava with an athlete linked to nobody, to be connected: ask first. Nothing is stored before."""
+    """Back from Strava with an athlete to be connected. One linked to nobody: ask first, nothing is stored before.
+    One linked to another account: allauth refuses, and the client's import card says why."""
     if sociallogin.account.provider != "strava" or sociallogin.state.get("process") != "connect":
         return
+    if not request.user.is_authenticated:
+        return
     # "Existing": linked already, to this user or to another one
-    if request.user.is_authenticated and not sociallogin.is_existing:
+    if not sociallogin.is_existing:
         answer = before_connecting(request, sociallogin.state.get("next"))
         if answer:
             raise ImmediateHttpResponse(answer)
+    # "!=", not "is not": request.user is a lazy wrapper
+    elif (
+        sociallogin.user != request.user and sociallogin.state.get("next") in CLIENT_CONNECT_PAGES and uses_new(request)
+    ):
+        # A fixed address: allauth goes on there after refusing
+        sociallogin.state["next"] = "/app/import?strava=other"
