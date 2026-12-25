@@ -100,8 +100,15 @@ class SamePlaceTests(TestCase):
         polygon = around(3)
         self.assertIsNone(self.found(area))
 
-        for lift, kind in zip(lifts[3:5], ("magic_carpet", "goods")):
+        for lift, kind in zip(lifts[3:5], ("zip_line", "goods")):
             Aerialway.objects.filter(pk=lift.pk).update(aerialway=kind)
+
+        self.assertEqual(self.found(area), polygon.pk)
+
+    def test_types_that_only_users_leave_out_count(self):
+        area, lifts = make_relation(6)
+        polygon = around(3)
+        Aerialway.objects.filter(pk__in=[lift.pk for lift in lifts[:3]]).update(aerialway="magic_carpet")
 
         self.assertEqual(self.found(area), polygon.pk)
 

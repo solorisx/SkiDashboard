@@ -3,8 +3,8 @@
 OSM often has both: a relation with the lifts as members and no boundary, and a polygon around them. They are stored
 as two areas, and the polygon is the one that counts: it has the map and the totals.
 
-The same place: at least MIN_LIFTS and at least half of the area's living lifts (no excluded types) have a station in
-a named polygon. Of several polygons, the one with most of them, then the smaller one, then the lower id.
+The same place: at least MIN_LIFTS and at least half of the area's living lifts have a station in a named polygon.
+Lifts of the types that are always excluded don't count; as in the parser, user preferences don't apply. Of several polygons, the one with most of them, then the smaller one, then the lower id.
 
 It only leads from an area without a boundary to one with a boundary, so nothing can be led back.
 """
@@ -62,7 +62,7 @@ def polygon_of(area_ids):
     sql = _SQL.format(**{key: model._meta.db_table for key, model in tables.items()})
     params = {
         "areas": list(area_ids),
-        "excluded": sorted(LiftFilterConfig.get_excluded_lift_types()),
+        "excluded": sorted(LiftFilterConfig.GLOBAL_EXCLUDED_LIFT_TYPES),
         "gone": history.cutoff(),
         "min_lifts": MIN_LIFTS,
     }
