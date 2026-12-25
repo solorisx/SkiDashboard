@@ -632,6 +632,15 @@ class Networks(NetworkTestCase):
         self.judge(self.areas[2])
         self.assertEqual(self.network_held(), {"VISITED": neighbour.pk})  # nothing of B is ridden
 
+    def test_a_piste_ridden_from_next_door_is_a_visit(self):
+        piste = make_piste(self.areas[2])
+        on_the_map(piste)
+        self.visit(0, at(2026, 1, 1))
+        self.visit(1, at(2026, 1, 2))
+        neighbour = self.day(at(2026, 1, 3), [piste], self.areas[0])
+        self.judge(self.areas[2])
+        self.assertEqual(self.network_held(), {"VISITED": neighbour.pk})
+
     def test_half_of_lifts_and_pistes_together_in_every_area(self):
         def pistes(area, number):
             found = [make_piste(area) for _ in range(number)]
@@ -812,6 +821,86 @@ class Networks(NetworkTestCase):
         with patch.object(area_badges, "_networks", return_value={}):
             without = queries()
         self.assertLessEqual(with_networks - without, 2)
+
+    def award_with_an_area_outside(self, **period):
+        """A fourth area with a lift and no visit, the badges, and a second day in the first area to correct."""
+        fourth = make_covered_area("D")
+        self.lifts(1, fourth)
+        join(self.network, fourth, **period)
+        return fourth
+
+    def award(self):
+        self.visit_all()
+        other = self.visit(0, at(2026, 1, 9))
+        self.judge_all()
+        self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
+        return other
+
+    def assert_kept_after_a_correction(self, other):
+        before = self.network_held()
+        self.unride(other)
+        self.judge(self.area, removing=True)
+        self.assertEqual(self.network_held(), before)
+
+    def test_an_area_covered_after_the_award_takes_nothing_away(self):
+        fourth = self.award_with_an_area_outside()
+        SkiArea.objects.filter(pk=fourth.pk).update(name="")
+        topology.bump()
+        other = self.award()
+        SkiArea.objects.filter(pk=fourth.pk).update(name="D")
+        topology.bump()
+        self.assert_kept_after_a_correction(other)
+
+    def test_an_area_covered_after_the_award_survives_a_reassignment(self):
+        fourth = self.award_with_an_area_outside()
+        SkiArea.objects.filter(pk=fourth.pk).update(name="")
+        topology.bump()
+        self.award()
+        before = self.network_held()
+        SkiArea.objects.filter(pk=fourth.pk).update(name="D")
+        topology.bump()
+        reassign_all_badges(self.user)
+        self.assertEqual(self.network_held(), before)
+
+    def test_an_end_date_cleared_after_the_award_takes_nothing_away(self):
+        fourth = self.award_with_an_area_outside(valid_to=date(2025, 1, 1))
+        other = self.award()
+        SkiAreaNetworkMember.objects.filter(member=fourth).update(valid_to=None)
+        self.assert_kept_after_a_correction(other)
+
+    def test_a_summer_period_made_all_year_takes_nothing_away(self):
+        fourth = self.award_with_an_area_outside(season="summer")
+        other = self.award()
+        SkiAreaNetworkMember.objects.filter(member=fourth).update(valid_during="all")
+        self.assert_kept_after_a_correction(other)
+
+    def test_a_period_ended_after_the_award_takes_nothing_away(self):
+        for end in (timezone.localdate(), date(2025, 5, 1)):  # the second leaves two areas
+            with self.subTest(end=end):
+                Activity.objects.all().delete()
+                SkiAreaNetworkMember.objects.filter(member=self.areas[2]).update(valid_to=None)
+                other = self.award()
+                SkiAreaNetworkMember.objects.filter(member=self.areas[2]).update(valid_to=end)
+                self.unride(other)
+                self.judge(self.area, removing=True)
+                # Kept, though it can be on the day of the last of the areas that are left
+                self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
+
+    def test_the_lines_of_the_other_areas_are_read_only_once_all_are_visited(self):
+        self.visit(0, at(2026, 1, 1))
+        self.visit(1, at(2026, 1, 2))
+
+        def read(area):
+            topology.bump_map()
+            with patch.object(area_badges, "_build", wraps=area_badges._build) as build:
+                self.judge(area)
+            return {pk for call in build.call_args_list for pk in call.args[0]}
+
+        self.assertEqual(read(self.areas[1]), {self.areas[1].pk})
+        self.assertEqual(self.network_held(), {})
+        self.visit(2, at(2026, 1, 3))
+        self.assertEqual(read(self.areas[2]), {area.pk for area in self.areas})
+        self.assertEqual(set(self.network_held()), {"VISITED", "HALF"})
 
     def test_the_badges_are_shown(self):
         self.visit_all()

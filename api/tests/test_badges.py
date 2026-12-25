@@ -2,12 +2,14 @@
 
 from datetime import date
 from itertools import count
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from activities import area_badges
 from activities.models import ActivityBadge, Badge, Lap, LiftRide, PisteRide
@@ -325,6 +327,26 @@ class Networks(BadgesApiTestCase):
         topology.bump()
         self.visit(0, at(2026, 1, 1))
         self.assertEqual(self.networks("next"), {})
+
+    def test_an_earned_badge_stays_when_the_network_grows(self):
+        make_pass(self.user, skiarea_network=self.network)
+        self.visit_all()
+        self.judge_all()
+        before = self.networks("earned")
+        later = make_covered_area("D")
+        self.lifts(2, later)
+        join(self.network, later, stored=timezone.now())
+        self.assertEqual(self.networks("earned"), before)
+        self.assertEqual(set(before), {"network_visited", "network_half"})
+        self.assertEqual(self.networks("next"), {})
+
+    def test_lines_are_read_only_of_the_visited_areas_of_a_network(self):
+        make_pass(self.user, skiarea_network=self.network)
+        self.visit(0, at(2026, 1, 1))
+        with patch.object(area_badges, "_build", wraps=area_badges._build) as build:
+            self.assertEqual(self.networks("next"), {"network_visited": (1, 3), "network_half": (1, 3)})
+        read = {pk for call in build.call_args_list for pk in call.args[0]}
+        self.assertEqual(read, {self.areas[0].pk})
 
     def test_a_pass_that_is_over_and_a_network_of_two_give_nothing_next(self):
         make_pass(self.user, date(2020, 1, 1), date(2020, 4, 1), skiarea_network=self.network)

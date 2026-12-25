@@ -13,6 +13,7 @@ from .models import (
     Aerialway,
     Node,
     Piste,
+    Region,
     SkiArea,
     SkiAreaNetwork,
     SkiAreaNetworkMember,
@@ -72,6 +73,16 @@ admin.site.register(Piste, MapAdmin)
 class SkiAreaAdmin(MapAdmin):
     search_fields = ["name"]  # also lets other forms find an area by typing instead of loading them all
     ordering = ["name", "pk"]  # the search answers in pages
+    # Staff correct country and region and tick "place fixed"; the import fills the rest.
+    # way and ways as inputs would each list every way of the map. ways and tags would be required to save, and areas
+    # without an outline have neither
+    readonly_fields = ["way", "ways", "tags", "lift_count", "counted_since"]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "region":
+            # Without the outlines: hundreds of large rows
+            kwargs["queryset"] = Region.objects.defer("geom").order_by("code")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 class PeriodFormSet(BaseInlineFormSet):
