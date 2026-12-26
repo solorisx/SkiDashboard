@@ -42,6 +42,8 @@ Rejected by the owner: it duplicates rides once the parser is fixed, and matchin
 
 One exception (owner, 2026-12-24, solorisx/slopelog-planning#479): the one-time reprocess matches the pistes of corrected days again. It reads the log only to leave alone every run on which a person changed a piste.
 
+A second exception (owner, 2026-12-26, solorisx/slopelog-planning#617): when a later recording joins a day, the parser looks up the day's last ride and skips lifts that a person added after the recording's end. It reads the log only for that and re-applies nothing.
+
 **Where it is written.** At each place that sets `manually_modified` from a user edit, in one transaction with the ride change and the flag. A failed edit records nothing.
 
 **Analysis.** By default, a staff-only CSV download with ids only (no user name or email). A dashboard can follow later if it is needed.
