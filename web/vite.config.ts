@@ -1,20 +1,56 @@
+import { fileURLToPath } from "node:url";
+
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 import { dropUnusedMapStyles } from "./vite.maplibre-css";
 
 const django = process.env.DJANGO_ORIGIN ?? "http://localhost:8000";
+// Set by scripts/build.mjs, which makes one build per language
+const language = process.env.CLIENT_LANGUAGE ?? "en";
+const english = language === "en";
+
+/** What a build in another language has of its own: the texts, `LANGUAGE`, and a page with `<html lang>` and a name. */
+function inLanguage(own: string): Plugin {
+  const messages = fileURLToPath(new URL("src/messages/", import.meta.url));
+  return {
+    name: "slopelog-language",
+    enforce: "pre",
+    async resolveId(source, importer, options) {
+      if (!/(^|\/)en\/\w+$/.test(source)) return null;
+      const found = await this.resolve(source, importer, { ...options, skipSelf: true });
+      // A file that the language lacks fails the build
+      return found?.id.startsWith(`${messages}en/`) ? found.id.replace(`${messages}en/`, `${messages}${language}/`) : null;
+    },
+    transform(code, id) {
+      if (id !== `${messages}language.ts`) return null;
+      const changed = code.replace('LANGUAGE: Language = "en"', `LANGUAGE: Language = "${own}"`);
+      if (changed === code) this.error("LANGUAGE not found");
+      return { code: changed, map: null };
+    },
+    transformIndexHtml: (html) => html.replace('<html lang="en">', `<html lang="${own}">`),
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        bundle["index.html"]!.fileName = `${own}.html`;
+      },
+    },
+  };
+}
 
 export default defineConfig(({ command }) => ({
   // The dev server is the shell at /app/; a build is served by WhiteNoise from static/app/.
   base: command === "build" ? "/static/app/" : "/app/",
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...(english ? [] : [inLanguage(language)])],
   // Inline, so that no PostCSS config or package.json key is looked up
   css: { postcss: { plugins: [dropUnusedMapStyles] } },
   build: {
     outDir: "../static/app",
-    emptyOutDir: true,
+    // The English build comes first and starts from nothing
+    emptyOutDir: english,
+    assetsDir: english ? "assets" : `assets/${language}`,
     rolldownOptions: {
       output: {
         codeSplitting: {

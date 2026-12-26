@@ -6,7 +6,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY api/schema/v1.json /src/api/schema/v1.json
 COPY static/css/design-tokens.css /src/static/css/design-tokens.css
 COPY web/ ./
-RUN node scripts/generate.mjs && node_modules/.bin/vite build --config vite.config.ts
+RUN node scripts/generate.mjs && node scripts/build.mjs
 
 # Pinned to Debian trixie for GDAL 3.10 (bookworm ships 3.6, too old for Django's GIS fixes)
 FROM python:3.11-slim-trixie@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
