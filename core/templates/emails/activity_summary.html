@@ -10,8 +10,8 @@
 
         <p style="margin: 0 0 24px; padding-bottom: 16px; border-bottom: 2px solid #f1f5f9; font-size: 22px; font-weight: bold; color: #0f172a;">Slopelog</p>
 
-        <h1 style="margin: 0 0 {% if date_line %}8px{% else %}24px{% endif %}; font-size: 26px; line-height: 1.25; color: #0f172a;">{{ headline }}</h1>{% if date_line %}
-        <p style="margin: 0 0 24px; font-size: 14px; color: #334155;">{{ date_line }}</p>{% endif %}
+        <h1 style="margin: 0 0 {% if date_line or device %}8px{% else %}24px{% endif %}; font-size: 26px; line-height: 1.25; color: #0f172a;">{{ headline }}</h1>{% if date_line or device %}
+        <p style="margin: 0 0 24px; font-size: 14px; color: #334155;">{{ date_line }}{% if date_line and device %} · {% endif %}{{ device }}</p>{% endif %}
 {% if names %}
         <div style="background-color: #f1f5f9; border-radius: 12px; padding: 20px; margin: 0 0 24px;">
             <h2 style="margin: 0 0 8px; font-size: 18px; line-height: 1.3; color: #0f172a;">New to you</h2>
