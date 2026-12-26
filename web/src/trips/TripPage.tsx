@@ -250,8 +250,8 @@ function TripView({ id }: { id: number }) {
   if (!query.data) {
     return (
       <Page wide>
-        <Heading title={t("trip.one")} className="text-2xl font-bold">
-          {t("trip.one")}
+        <Heading title={t("trip.heading")} className="text-2xl font-bold">
+          {t("trip.heading")}
         </Heading>
         <Failed error={query.error} retry={() => void query.refetch()} texts={{}} />
       </Page>

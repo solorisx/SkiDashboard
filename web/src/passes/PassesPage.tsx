@@ -275,7 +275,7 @@ function Compare({ season: label }: { season: string }) {
       {found?.compare_season && (
         <WayIn to={`/passes/compare?season=${found.compare_season}`} title={t("compare.title")} data-compare />
       )}
-      {found?.next_season && <WayIn to="/passes/next" title={t("next.title")} data-next />}
+      {found?.next_season && <WayIn to="/passes/next" title={t("plan.title")} data-next />}
     </>
   );
 }
