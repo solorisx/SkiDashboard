@@ -4,14 +4,17 @@ It holds no name of the day or the user, and no time of day. The track is only t
 Its words are in the active language.
 """
 
+import html
 import io
 import math
 import re
 from itertools import pairwise
 
+from django.utils.html import strip_tags
 from django.utils.translation import gettext, ngettext
 from PIL import Image, ImageDraw
 
+from core.map_tiles import get_map_tile_config
 from core.templatetags.sl_format import num, sl_date
 
 from .counts import count_text, count_texts
@@ -45,6 +48,11 @@ COLOR_RIDDEN_BEFORE = "#0f766e"  # a lift ridden before, but not on this day
 COLOR_SIGN = "#ffffff"
 COLOR_TRACK = "#94a3b8"
 COLOR_FAINT_TRACK = "#475569"
+# The track on the base map: light, with a dark edge, so that it is no road
+COLOR_MAP_TRACK = "#e2e8f0"
+MAP_TRACK_WIDTH = 3
+MAP_TRACK_ALONE_WIDTH = 8  # without a lift or piste
+MAP_TRACK_EDGE = 2  # on each side
 SIGNS = {"green": "#15803d", "blue": "#1d4ed8", "red": "#cc1a1a", "black": "#0b1220", "other": "#475569"}
 
 # As in web/src/lines/signs.tsx: OSM stores a grade, and where it is tells the colour
@@ -223,6 +231,16 @@ class _Map:
         self.canvas = Image.new("RGB", [side * MAP_SHARP for side in self.size], hex_to_rgb(COLOR_BG))
         self.draw = ImageDraw.Draw(self.canvas)
 
+    def underlay(self, background):
+        """Put the base map under the lines. Returns whether there is one."""
+        across = self.size[0] / 2 / self.scale / self.stretch
+        up = self.size[1] / 2 / self.scale
+        lon, lat = self.middle
+        image = background((lon - across, lat + up, lon + across, lat - up), self.size)
+        if image:
+            self.canvas.paste(image.resize(self.canvas.size, Image.Resampling.LANCZOS))
+        return image is not None
+
     def _near(self, lon):
         """The longitude on the side of 180° on which the first point is."""
         return self.lon + (lon - self.lon + 180) % 360 - 180
@@ -271,13 +289,16 @@ def _along(line, share):
     return line[-1]
 
 
-def _map(picture, day, lines, box, colours):
-    """The lines of the day. Without a lift or piste the track is all there is to see."""
+def _map(picture, day, lines, box, colours, background=None):
+    """The lines of the day. Without a lift or piste the track is all there is to see.
+
+    Returns whether the base map is behind them.
+    """
     lifts, pistes = ([line for line in lines[kind] if len(line["coordinates"]) > 1] for kind in ("lifts", "pistes"))
     track = [part for part in lines["track"] if len(part) > 1]
     ridden = [line["coordinates"] for line in (*lifts, *pistes)]
     if not (ridden or track):
-        return
+        return False
     new_lifts = {lift["lift_id"]: lift for run in day["runs"] for lift in run["lifts"] if lift["is_new_ever"]}
     new_pistes = {}
     for piste in (piste for run in day["runs"] for piste in run["pistes"] if piste["is_new_ever"]):
@@ -290,8 +311,15 @@ def _map(picture, day, lines, box, colours):
     ]
 
     drawn = _Map(box, ridden or track)
-    for part in track:
-        drawn.line(part, *((2.5, COLOR_FAINT_TRACK) if ridden else (8, COLOR_TRACK)))
+    on_map = background is not None and drawn.underlay(background)
+    if on_map:
+        width = MAP_TRACK_WIDTH if ridden else MAP_TRACK_ALONE_WIDTH
+        looks = [(width + 2 * MAP_TRACK_EDGE, COLOR_BG), (width, COLOR_MAP_TRACK)]
+    else:
+        looks = [(2.5, COLOR_FAINT_TRACK) if ridden else (8, COLOR_TRACK)]
+    for look in looks:  # all edges first, so that none is across a line
+        for part in track:
+            drawn.line(part, *look)
     for _, coordinates in new:
         drawn.line(coordinates, 30, COLOR_NEW)
     for width, color in ((13, COLOR_BG), (5, COLOR_SECONDARY)):
@@ -303,6 +331,7 @@ def _map(picture, day, lines, box, colours):
         drawn.line(piste["coordinates"], 8, SIGNS[colours.get(piste["difficulty"], "other")])
     drawn.paste(picture.image)
     _map_signs(picture, drawn, new, colours)
+    return on_map
 
 
 def _map_signs(picture, drawn, new, colours):
@@ -435,14 +464,29 @@ def _lists(picture, columns, y, colours):
             middle += ROW_HEIGHT
 
 
-def day_image(day, lines):
-    """The picture as a PIL image. ``day`` and ``lines`` are ``day_figures`` and ``day_lines`` of ``api.days``."""
+def _map_credit():
+    """The credit of the base map as plain text. The lines are OpenStreetMap's, whoever draws the map."""
+    credit = one_line(html.unescape(strip_tags(get_map_tile_config()["attribution"])))
+    if "openstreetmap" in credit.lower():
+        return credit
+    return " · ".join(filter(None, (gettext("Map data © OpenStreetMap"), credit)))
+
+
+def day_image(day, lines, background=None):
+    """The picture as a PIL image. ``day`` and ``lines`` are ``day_figures`` and ``day_lines`` of ``api.days``.
+
+    ``background`` returns the base map for (west, north, east, south) and a size, or None.
+    """
     picture = Picture()
     top = _headline(picture, day, _head(picture, day))
-    picture.text(RIGHT, 1840, "slopelog.com", get_font(36, bold=True), anchor="rm")
+    address = "slopelog.com", get_font(36, bold=True)
+    picture.text(RIGHT, 1840, *address, anchor="rm")
     if not day["processed"]:
         return picture.image  # its figures and lines are not final
-    picture.text(LEFT, 1840, gettext("Map data © OpenStreetMap"), get_font(26), COLOR_MUTED)
+    credit = _map_credit()
+    font = font_for(credit, get_font(26))
+    if picture.width(credit, font) > WIDTH - picture.width(*address) - 40:
+        background = None  # a map needs its whole credit
     colours = _colours(day["time_zone"])
     # From the foot up: the map gets what is left
     y = 1770
@@ -457,13 +501,15 @@ def day_image(day, lines):
         y -= 34
     y -= 232
     _figures(picture, day, y)
-    _map(picture, day, lines, (0, top + 8, IMAGE_WIDTH, y - 16), colours)
+    if not _map(picture, day, lines, (0, top + 8, IMAGE_WIDTH, y - 16), colours, background):
+        credit, font = gettext("Map data © OpenStreetMap"), get_font(26)
+    picture.text(LEFT, 1840, credit, font, COLOR_MUTED)
     return picture.image
 
 
-def day_image_bytes(day, lines):
+def day_image_bytes(day, lines, background=None):
     """The picture as a PNG in a BytesIO."""
     buffer = io.BytesIO()
-    day_image(day, lines).save(buffer, format="PNG", optimize=True)
+    day_image(day, lines, background).save(buffer, format="PNG", optimize=True)
     buffer.seek(0)
     return buffer

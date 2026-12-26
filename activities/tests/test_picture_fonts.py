@@ -147,7 +147,8 @@ class DayPictureFontTests(CjkFontNeeded, SkiDaysBase):
         now = timezone.now()
         activity = ride(self.user, ski_area, [lift, piste], now, processed_on=now, name="Morning")
         url = reverse("generate_share_image", args=[activity.pk])
-        response, texts = drawn(lambda: self.client.get(url))
+        with mock.patch("activities.utils.map_background.map_background", return_value=None):
+            response, texts = drawn(lambda: self.client.get(url))
         self.assertEqual(response.status_code, 200)
         return texts
 
