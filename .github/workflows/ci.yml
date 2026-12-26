@@ -107,7 +107,8 @@ jobs:
       - name: The fonts of the shared pictures are in
         run: >-
           docker run --rm slopelog sh -c 'cd /usr/share/fonts/truetype &&
-          test -s wqy/wqy-microhei.ttc && test -s dejavu/DejaVuSans.ttf && test -s dejavu/DejaVuSans-Bold.ttf'
+          test -s wqy/wqy-microhei.ttc && test -s dejavu/DejaVuSans.ttf && test -s dejavu/DejaVuSans-Bold.ttf &&
+          cd ../opentype/inter && test -s Inter-Regular.otf && test -s Inter-Bold.otf'
 
   # The browser tests, split over jobs that run at the same time; `screens` puts them together
   screens-shard:
@@ -338,7 +339,8 @@ jobs:
         # The fonts are those of the Dockerfile: the tests of the shared pictures fail without them
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          gdal-bin libgdal-dev libgeos-dev libproj-dev fonts-dejavu-core fonts-wqy-microhei
+          gdal-bin libgdal-dev libgeos-dev libproj-dev fonts-inter fonts-dejavu-core
+          fonts-wqy-microhei
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"

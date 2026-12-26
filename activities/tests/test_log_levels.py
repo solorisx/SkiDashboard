@@ -22,7 +22,7 @@ from activities.activity_parser import ActivityParser
 from activities.ingest import bulk
 from activities.tasks import drain_strava_sync_task, parse_strava_activities_task, sync_strava_activity_task
 from activities.tests.helpers import make_activity
-from activities.utils import completeness, image_generator
+from activities.utils import completeness, day_image
 from core import signals
 from core.models import UserProfile
 from core.core import skiarea_manager
@@ -384,17 +384,10 @@ class OtherLineTests(LevelsTestCase):
             skiarea_manager.init_networks(request)
         self.assertEqual(self.levels(records, "Unauthorized attempt"), ["WARNING"])
 
-    def test_map_picture(self):
-        with mock.patch.object(image_generator.plt, "subplots", side_effect=RuntimeError(PRIVATE)):
-            activity = mock.Mock(id=3, geom=image_generator.LineString((7, 46), (7.1, 46.1)))
-            with every_record() as records:
-                image_generator.generate_activity_map(activity)
-        self.assertEqual(self.levels(records, "activity 3: RuntimeError"), ["WARNING"])
-
     def test_a_share_picture_that_fails_is_one_error_of_the_view(self):
         activity = make_activity(self.user, timezone.now(), 1)
         self.client.force_login(self.user)
-        with mock.patch.object(image_generator, "create_shareable_image", side_effect=RuntimeError(PRIVATE)):
+        with mock.patch.object(day_image, "_head", side_effect=RuntimeError(PRIVATE)):
             with every_record() as records:
                 response = self.client.get(reverse("generate_share_image", args=(activity.id,)))
         self.assertEqual(response.status_code, 500)

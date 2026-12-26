@@ -86,6 +86,16 @@ class ClientWorkerTests(TestCase):
             names.append(value(self.body(), "CACHE"))
         self.assertEqual(len(set(names)), 4)
 
+    def test_the_stored_page_names_its_commit_and_a_new_commit_names_another_cache(self):
+        self.index.write_text("<head></head>")
+        names = []
+        for commit in ("d0d24d30a1", "0badc0dea1"):
+            with mock.patch.dict(os.environ, {"RAILWAY_GIT_COMMIT_SHA": commit}):
+                body = self.body()
+            self.assertIn(f'<meta name="app-commit" content="{commit[:8]}" />', value(body, "SHELL"))
+            names.append(value(body, "CACHE"))
+        self.assertNotEqual(*names)
+
     def test_same_for_everyone_and_reads_no_user(self):
         listed = User.objects.create_user("listed", password="pw-not-a-secret")
         unlisted = User.objects.create_user("unlisted", password="pw-not-a-secret")
