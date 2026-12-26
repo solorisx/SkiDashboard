@@ -6,24 +6,10 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { csrfToken, navigation, session } from "../api/client";
 import { navigation as page } from "../app/worker";
-import { translator } from "../messages";
-import { en } from "../messages/en";
+import { t, tn } from "../messages/signOut";
 import { MARK, marked, wipe } from "./wipe";
 
-// Loaded with these screens and not with the app
-export const { t, tn } = translator({
-  ...en,
-  "signOut.question":
-    "Slopelog can't be reached. Sign out on this device? What is stored here is deleted, also files that weren't sent yet, in every tab.",
-  "signOut.unsent.one": "{count} file wasn't sent. It will be lost.",
-  "signOut.unsent.other": "{count} files weren't sent. They will be lost.",
-  "signOut.stay": "Stay signed in",
-  "signOut.impossible": "You need a signal to sign out.",
-  "signedOut.title": "You're signed out on this device",
-  "signedOut.text":
-    "What Slopelog kept here is deleted. The ski days in your account are safe. Your session ends when Slopelog is next opened here with a signal.",
-  "signedOut.noAnswer": "Slopelog can't be reached.",
-} as const);
+export { t, tn };
 
 /** Whether the server answers within 3 seconds. What it says doesn't matter, unless it is the proxy that speaks. */
 export const isReachable = () =>

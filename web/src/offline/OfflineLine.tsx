@@ -4,19 +4,8 @@ import { useLocation } from "react-router";
 
 import { meQuery } from "../api/me";
 import { formatDate, formatTime } from "../format";
-import { translator } from "../messages";
-import { en } from "../messages/en";
+import { t } from "../messages/offline";
 import { useOffline } from "./state";
-
-// Loaded with the line and not with the app
-const { t } = translator({
-  ...en,
-  "offline.offline": "Offline",
-  "offline.server": "Can't reach Slopelog",
-  "offline.from": "data from {time}",
-  "offline.fromDay": "data from {day}, {time}",
-  "offline.only": "Showing {age}",
-} as const);
 
 const deviceZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
 

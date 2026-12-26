@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Comparison } from "../api/passes";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/passes";
-import catalogue from "../messages/passes.ts?raw";
+import catalogue from "../messages/en/passes.ts?raw";
 import { ComparePage } from "./ComparePage";
 import { chf, compared, comparison, comparisonRow, ticketDays } from "./fixtures";
 import { PassesPage } from "./PassesPage";

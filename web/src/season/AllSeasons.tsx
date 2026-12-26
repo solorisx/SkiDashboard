@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import { allAreasQuery, allTotalsQuery } from "../api/areas";
 import { Loading } from "../app/ui";
 import { short } from "../areas/period";
-import { formatDayMonth, formatNumber } from "../format";
+import { formatNumber, formatShortMonth } from "../format";
 import type { components } from "../generated/api";
 import { t, tn } from "../messages/season";
 import { BestDays } from "./BestDays";
@@ -63,7 +63,7 @@ export function AreaRow({ name, days, to, children }: AreaRowProps) {
 const place = (season: string, month: string) => (Number(month.slice(0, 4)) - Number(season.slice(0, 4))) * 12 + Number(month.slice(5, 7)) - 1;
 
 /** "Nov" */
-const monthName = (at: number) => formatDayMonth(`2001-${String((((at % 12) + 12) % 12) + 1).padStart(2, "0")}-01`, "UTC").slice(2);
+const monthName = (at: number) => formatShortMonth(`2001-${String((((at % 12) + 12) % 12) + 1).padStart(2, "0")}-01`);
 
 /** Days per month and season, newest first; a season leads to its page. */
 function Seasons({ seasons }: { seasons: Season[] }) {

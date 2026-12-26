@@ -104,7 +104,7 @@ function useReturned() {
           {before}
           {/* Inside the sentence: the padding makes the target tall enough without opening up the lines */}
           <Link to="/feedback" state={{ from: pathname }} className="py-3.5 whitespace-nowrap text-link underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link">
-            {t("strava.write")}
+            {t("strava.writeUs")}
           </Link>
           {after}
         </>

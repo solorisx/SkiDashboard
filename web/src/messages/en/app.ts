@@ -1,5 +1,5 @@
 /** Every text the user sees. `{name}` is replaced; a pair `x.one` / `x.other` is chosen by `count`. */
-export const en = {
+export const app = {
   "app.name": "Slopelog",
   "app.title": "{page} – Slopelog",
   "app.loading": "Loading…",

@@ -7,13 +7,13 @@ import { type Money, passesQuery, type SeasonPass, type TicketDays, ticketDaysQu
 import { TICKET } from "../app/Nav";
 import { Lead } from "../app/look";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
-import { formatDate, formatNumber } from "../format";
+import { formatAmount, formatDate, formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
 import { inOrder, passLead } from "./lead";
 
 function figure({ amount }: Money) {
   const value = amount.replace(/^-/, "");
-  return formatNumber(value, /\.0*$|^\d+$/.test(value) ? 0 : 2);
+  return formatAmount(value, /\.0*$|^\d+$/.test(value) ? 0 : 2);
 }
 
 /** "CHF 1 206", "CHF 54.44". The text of the API, never calculated with; a minus sign is left to the sentence. */
@@ -275,7 +275,7 @@ function Compare({ season: label }: { season: string }) {
       {found?.compare_season && (
         <WayIn to={`/passes/compare?season=${found.compare_season}`} title={t("compare.title")} data-compare />
       )}
-      {found?.next_season && <WayIn to="/passes/next" title={t("next.title")} data-next />}
+      {found?.next_season && <WayIn to="/passes/next" title={t("plan.title")} data-next />}
     </>
   );
 }

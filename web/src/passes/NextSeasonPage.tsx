@@ -32,7 +32,7 @@ function useRested(value: string) {
 const wantedOf = (params: URLSearchParams) =>
   new Map(params.getAll("days").map((entry) => entry.split(":").map(Number) as [number, number]));
 
-const count = (key: "next.fromThis" | "next.fromLast" | "next.same" | "next.with" | "next.counted", n: number) =>
+const count = (key: "plan.fromThis" | "plan.fromLast" | "plan.same" | "plan.with" | "plan.counted", n: number) =>
   tn(key, n, { count: formatNumber(n) });
 
 /** The top line: what it says, and before that with how many days. */
@@ -40,22 +40,22 @@ function headline(found: NextComparison): { days?: string; says: string } {
   if (found.verdict === "incomplete") {
     return { says: tn("compare.noPrice", found.missing.length, { count: formatNumber(found.missing.length) }) };
   }
-  if (found.verdict === "no_days") return { says: t("next.noDaysSet") };
+  if (found.verdict === "no_days") return { says: t("plan.noDaysSet") };
   const same = found.areas.every((area) => area.wanted === area.days);
-  const days = count(same ? "next.same" : "next.with", found.days);
+  const days = count(same ? "plan.same" : "plan.with", found.days);
   const [first, second] = found.named;
   if (found.verdict === "close") {
-    return { days, says: t("next.close", { first: inSentence(found, first!), second: inSentence(found, second!) }) };
+    return { days, says: t("plan.close", { first: inSentence(found, first!), second: inSentence(found, second!) }) };
   }
   const what = inSentence(found, first!);
-  if (first === null) return { days, says: t("next.yours", { what }) };
-  return { days, says: t("next.cheapest", { what, amount: total(found.rows[first!]!) }) };
+  if (first === null) return { days, says: t("plan.yours", { what }) };
+  return { days, says: t("plan.cheapest", { what, amount: total(found.rows[first!]!) }) };
 }
 
 /** The top line as one sentence. */
 function sentence(found: NextComparison) {
   const { days, says } = headline(found);
-  return days ? t("next.said", { days, says }) : says;
+  return days ? t("plan.said", { days, says }) : says;
 }
 
 function Top({ found, current, pending }: { found: NextComparison; current: string; pending: boolean }) {
@@ -64,16 +64,16 @@ function Top({ found, current, pending }: { found: NextComparison; current: stri
   return (
     <section data-card data-top className={card}>
       <p className="flex flex-wrap justify-between gap-x-3 text-sm text-text-muted">
-        <span>{count(found.basis === current ? "next.fromThis" : "next.fromLast", found.basis_days)}</span>
-        {pending && <span>{t("next.updating")}</span>}
+        <span>{count(found.basis === current ? "plan.fromThis" : "plan.fromLast", found.basis_days)}</span>
+        {pending && <span>{t("plan.updating")}</span>}
       </p>
       <h2 className={large}>
         {/* Small and on its own line: with long names the sentence is high enough */}
-        {days && <span className="block text-sm font-semibold tracking-normal">{t("next.lead", { days })}</span>}
+        {days && <span className="block text-sm font-semibold tracking-normal">{t("plan.lead", { days })}</span>}
         {says}
       </h2>
       {found.verdict === "incomplete" && <p className="pt-1 text-sm text-text-secondary">{tn("compare.noWinner", found.missing.length)}</p>}
-      {earlier.length > 0 && <p className="pt-1 text-sm text-text-secondary">{t("next.earlier", { names: [...new Set(earlier)].join(", ") })}</p>}
+      {earlier.length > 0 && <p className="pt-1 text-sm text-text-secondary">{t("plan.earlier", { names: [...new Set(earlier)].join(", ") })}</p>}
       {found.left_out.length > 0 && (
         <p className="pt-1 text-sm font-semibold">{t("compare.leftOut", { names: found.left_out.join(", ") })}</p>
       )}
@@ -117,7 +117,7 @@ function Days({ areas, basis, current, wanted, stale, change }: DaysProps) {
   const unchanged = wanted.size === 0;
   return (
     <>
-      <h2 className={heading}>{t("next.days")}</h2>
+      <h2 className={heading}>{t("plan.days")}</h2>
       <div data-days className={box}>
         <ul>
           {areas.map((area) => {
@@ -128,16 +128,16 @@ function Days({ areas, basis, current, wanted, stale, change }: DaysProps) {
                 <p className="min-w-0 flex-1 basis-40">
                   <span className="block leading-tight font-bold">{area.name}</span>
                   <span className="block text-sm text-text-muted">
-                    {tn("next.before", area.days, { count: formatNumber(area.days), season: t(basis === current ? "next.thisSeason" : "next.lastSeason") })}
+                    {tn("plan.before", area.days, { count: formatNumber(area.days), season: t(basis === current ? "plan.thisSeason" : "plan.lastSeason") })}
                   </span>
                 </p>
                 <div className="ml-auto flex items-center gap-1">
-                  <Step name={t("next.fewer", { area: area.name })} off={stale || days <= 0} onClick={() => set(area, Math.min(days - 1, AREA_DAYS))} />
+                  <Step name={t("plan.fewer", { area: area.name })} off={stale || days <= 0} onClick={() => set(area, Math.min(days - 1, AREA_DAYS))} />
                   <span className="min-w-[3ch] text-center text-lg font-bold tabular-nums">
                     <span aria-hidden="true">{formatNumber(days)}</span>
-                    <span className="sr-only">{tn("next.daysIn", days, { count: formatNumber(days), area: area.name })}</span>
+                    <span className="sr-only">{tn("plan.daysIn", days, { count: formatNumber(days), area: area.name })}</span>
                   </span>
-                  <Step plus name={t("next.more", { area: area.name })} off={stale || days >= AREA_DAYS || more > ALL_DAYS} onClick={() => set(area, days + 1)} />
+                  <Step plus name={t("plan.more", { area: area.name })} off={stale || days >= AREA_DAYS || more > ALL_DAYS} onClick={() => set(area, days + 1)} />
                 </div>
               </li>
             );
@@ -150,7 +150,7 @@ function Days({ areas, basis, current, wanted, stale, change }: DaysProps) {
             className={`${link} aria-disabled:text-text-muted aria-disabled:no-underline`}
             onClick={() => !unchanged && change(new Map())}
           >
-            {t(basis === current ? "next.asThis" : "next.asLast")}
+            {t(basis === current ? "plan.asThis" : "plan.asLast")}
           </button>
         </div>
       </div>
@@ -163,12 +163,12 @@ function Options({ found }: { found: NextComparison }) {
     if (!found.named.includes(at)) return undefined;
     return t(found.verdict === "close" ? "compare.badgeClose" : "compare.badge");
   };
-  const options = found.verdict === "incomplete" ? "compare.unordered" : found.verdict === "no_days" ? "next.prices" : "compare.options";
+  const options = found.verdict === "incomplete" ? "compare.unordered" : found.verdict === "no_days" ? "plan.prices" : "compare.options";
   return (
     <>
       {(found.mine || found.mine_left_out) && (
         <>
-          <h2 className={heading}>{tn("next.mine", found.mine?.passes.length ?? 1, { season: label(found.season) })}</h2>
+          <h2 className={heading}>{tn("plan.mine", found.mine?.passes.length ?? 1, { season: label(found.season) })}</h2>
           <div data-mine className={box}>
             {found.mine ? (
               <Row
@@ -225,13 +225,13 @@ export function NextSeasonPage() {
 
   return (
     <Page>
-      <Heading title={t("next.title")} className="text-2xl leading-tight font-bold">
-        {t("next.title")}
+      <Heading title={t("plan.title")} className="text-2xl leading-tight font-bold">
+        {t("plan.title")}
       </Heading>
-      {found && <p className="pb-3 text-sm text-text-muted">{t("next.intro", { season: label(found.season) })}</p>}
+      {found && <p className="pb-3 text-sm text-text-muted">{t("plan.intro", { season: label(found.season) })}</p>}
       {seasons.length > 1 && (
         <label className="flex flex-wrap items-center gap-x-3">
-          <span className="text-sm font-semibold">{t("next.basis")}</span>
+          <span className="text-sm font-semibold">{t("plan.basis")}</span>
           <select
             value={basis}
             // The numbers are of one season's areas
@@ -240,7 +240,7 @@ export function NextSeasonPage() {
           >
             {seasons.map((each) => (
               <option key={each} value={each}>
-                {t(each === current ? "next.thisSeason" : "next.lastSeason")}
+                {t(each === current ? "plan.thisSeason" : "plan.lastSeason")}
               </option>
             ))}
           </select>
@@ -256,7 +256,7 @@ export function NextSeasonPage() {
           />
           {wanted.size > 0 && !found && (
             <button type="button" className={link} onClick={() => go({ basis: params.get("basis") ?? "" })}>
-              {t(basis && basis !== current ? "next.asLast" : "next.asThis")}
+              {t(basis && basis !== current ? "plan.asLast" : "plan.asThis")}
             </button>
           )}
         </>
@@ -297,7 +297,7 @@ export function NextSeasonPage() {
                 <Options found={found} />
                 <Counted
                   found={found}
-                  days={count("next.counted", found.days)}
+                  days={count("plan.counted", found.days)}
                   earlier={new Set(found.tickets.filter((area) => area.from_last_season).map((area) => area.id))}
                 />
               </>

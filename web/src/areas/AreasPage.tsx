@@ -7,7 +7,7 @@ import { reloadOnceAnswered } from "../api/client";
 import { meQuery } from "../api/me";
 import { Lead } from "../app/look";
 import { columns, Failed, Heading, link, Loading, Page } from "../app/ui";
-import { formatDate } from "../format";
+import { formatCountry, formatDate } from "../format";
 import { t, tn } from "../messages";
 import { areaLead } from "./lead";
 import { MovedNote } from "./MovedNote";
@@ -62,8 +62,7 @@ const ORDERS = {
 type Order = keyof typeof ORDERS;
 const isOrder = (value: string | null): value is Order => value !== null && Object.hasOwn(ORDERS, value);
 
-const countries = new Intl.DisplayNames(["en"], { type: "region" });
-const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? countries.of(code) : null);
+const countryName = (code: string | null) => (code && /^[A-Z]{2}$/.test(code) ? formatCountry(code) : null);
 
 function Row({ area, unvisited, search }: { area: Area; unvisited: string; search: string }) {
   const country = countryName(area.country);

@@ -9,7 +9,7 @@ import { canFollow, chooseTheme, notSaved, onSent } from "../app/sendTheme";
 import { followedTheme, type Theme, useTheme } from "../app/theme";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { LIFT_GROUPS } from "../areas/pistes";
-import { formatDateTime } from "../format";
+import { formatDateTime, formatMonthName } from "../format";
 import { LiftSign } from "../lines/signs";
 import { t } from "../messages/settings";
 import { StravaRow } from "./StravaPage";
@@ -203,8 +203,7 @@ function ZoneOptions({ zones }: { zones: string[] }) {
   }, [zones]);
 }
 
-const monthName = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
-const MONTHS = Array.from({ length: 12 }, (_, i) => monthName.format(Date.UTC(2001, i, 1)));
+const MONTHS = Array.from({ length: 12 }, (_, i) => formatMonthName(i));
 
 function Dates({ settings }: { settings: Settings }) {
   const [draft, setDraft] = useState<{ month?: number; day?: number; zone?: string }>({});
