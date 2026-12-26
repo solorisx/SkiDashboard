@@ -64,6 +64,37 @@ const SAME: Record<(typeof TRANSLATED)[number], string[]> = {
   ],
   fr: [
     // By file, in the order of the file
+    "app.name",
+    "app.title",
+    "badges.title",
+    "most.pistes",
+    "inTotal.pistes.one",
+    "inTotal.pistes.other",
+    "difficulty.freeride",
+    "count.pistes.one",
+    "count.pistes.other",
+    "stat.kilometres",
+    "day.pisteNumber",
+    "area.kind.pistes",
+    "group.freeride",
+    "rarity.bronze",
+    "strava.title",
+    "badges.licence",
+    "feedback.page",
+    "fix.metres",
+    "fix.kilometres",
+    "help.garmin",
+    "help.apple",
+    "help.polar",
+    "help.suunto",
+    "help.coros",
+    "help.strava",
+    "bulk.ski",
+    "bulk.snowboard",
+    "recap.metres",
+    "recap.pistes.one",
+    "recap.pistes.other",
+    "trip.metres",
   ],
 };
 
@@ -93,6 +124,11 @@ describe.each(TRANSLATED.filter((language) => Object.keys(textsOf(language)).len
     const now = fromEnglish.map(([key, text]) => [key, createHash("sha256").update(text).digest("hex").slice(0, 8)]);
     await expect(`${JSON.stringify(Object.fromEntries(now), null, 2)}\n`).toMatchFileSnapshot(`${language}/source.json`);
   });
+});
+
+test("French has a narrow space that doesn't break before ; : ! ? % and inside « », and a round apostrophe", () => {
+  const wrong = Object.entries(textsOf("fr")).filter(([, text]) => /[^\u202f][;:!?%»]|«(?!\u202f)|'/.test(text));
+  expect(wrong).toEqual([]);
 });
 
 const english = { hello: "Hello {name}", "day.one": "{count} day", "day.other": "{count} days" };
