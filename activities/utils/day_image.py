@@ -67,6 +67,7 @@ LIFT_SIGNS = {
 }
 
 SHARP = 3  # signs are drawn this much larger, then reduced: Pillow's own lines have rough edges
+SMALLEST_NUMBER = 0.3  # of the disc; one that needs to be smaller is not readable, and the ski track stands in
 MAP_SHARP = 2
 MOST_BOXES = 60  # of more lifts there is one bar
 ROWS = 4
@@ -87,6 +88,16 @@ def _stroke(draw, points, width, color):
         draw.ellipse((x - r, y - r, x + r, y + r), fill=color)
 
 
+def _number_font(draw, number, big, room):
+    """The bold font for a number in a disc ``big`` wide, so that its corners stay in ``room``; None if too small."""
+    font = font_for(number, get_font(round(big * (0.5 if len(number) < 3 else 0.36)), bold=True))
+    left, top, right, bottom = draw.textbbox((0, 0), number, font=font, anchor="mm")
+    needed = math.hypot(right - left, bottom - top)
+    if needed > room:
+        font = font.font_variant(size=int(font.size * room / needed))
+    return font if font.size >= big * SMALLEST_NUMBER else None
+
+
 def _sign(size, ring, fill, *, drawing, number="", square=False):
     """A disc or a rounded square with a ring around it, and a number or a drawing of ``LINES`` inside."""
     big = size * SHARP
@@ -96,8 +107,8 @@ def _sign(size, ring, fill, *, drawing, number="", square=False):
     box = (0, 0, big - 1, big - 1)
     radius = big * (0.26 if square else 0.5)
     draw.rounded_rectangle(box, radius=radius, fill=hex_to_rgb(fill), outline=hex_to_rgb(ring), width=edge)
-    if number:
-        font = font_for(number, get_font(round(big * (0.5 if len(number) < 3 else 0.36)), bold=True))
+    font = _number_font(draw, number, big, big - 2 * edge) if number else None
+    if font:
         draw.text((big / 2, big / 2), number, font=font, fill=hex_to_rgb(COLOR_SIGN), anchor="mm")
     else:
         scale = big * 0.62 / 24
@@ -127,7 +138,7 @@ def _head(picture, day):
         font = font_for(area, get_font(64, bold=True))
         picture.text(LEFT, y, cut_to_width(picture.draw, area, font, WIDTH), font)
         y += 66
-    font = get_font(36)
+    font = font_for(line, get_font(36))
     picture.text(LEFT, y, cut_to_width(picture.draw, line, font, WIDTH), font, COLOR_MUTED)
     return y + 48
 
@@ -296,15 +307,20 @@ def _map(picture, day, lines, box, colours):
 
 
 def _map_signs(picture, drawn, new, colours):
-    """A sign on each new line, where the signs before it leave the most room. A piste of several ways has one."""
+    """A sign on each new line, where the signs before it leave the most room; none where they leave too little.
+
+    A piste of several ways has one.
+    """
     size = 50
     signed, taken = [], []
     for ride, coordinates in new:
         if any(ride is other for other in signed):
             continue
-        signed.append(ride)
         spots = [drawn.at(_along(coordinates, share)) for share in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8)]
         spot = max(spots, key=lambda at: min([70, *(math.dist(at, other) for other in taken)]))
+        if any(math.dist(spot, other) < size for other in taken):
+            continue
+        signed.append(ride)
         taken.append(spot)
         sign = _ride_sign(ride, size, True, colours)
         corner = round(drawn.left + spot[0] - size / 2), round(drawn.top + spot[1] - size / 2)
@@ -322,10 +338,10 @@ def _figures(picture, day, y):
     draw = picture.draw
     descent = num(day["descent"] or 0)
     rest = [
-        ("Distance", _km(day["distance"])),
+        ("Distance skied", _km(day["distance"])),
         ("Longest run", _km(day["longest_run"])),
         ("Lift rides", num(day["lift_rides"]) if day["lift_rides"] else ""),
-        ("Ski day this season", num(day["season_day"])),
+        ("Day of the season", num(day["season_day"])),
     ]
     rest = [row for row in rest if row[1]]
     draw.line((LEFT, y, RIGHT, y), fill=hex_to_rgb(COLOR_BORDER), width=2)

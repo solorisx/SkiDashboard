@@ -143,7 +143,7 @@ class DrawingTests(SimpleTestCase):
                 area={"id": 1, "name": name},
                 device=name,
                 descent=123_456.0,
-                distance=9_999_900.0,
+                distance=999_900.0,
                 longest_run=99_900.0,
                 lift_rides=1_234,
                 season_day=365,
@@ -182,7 +182,7 @@ class DrawingTests(SimpleTestCase):
                 " ridden so far",
                 "7\u202f075",
                 "metres down",
-                *("Distance", "45.5 km", "Longest run", "6.2 km", "Lift rides", "3", "Ski day this season", "4"),
+                *("Distance skied", "45.5 km", "Longest run", "6.2 km", "Lift rides", "3", "Day of the season", "4"),
             ],
         )
 
@@ -208,14 +208,14 @@ class DrawingTests(SimpleTestCase):
 
         self.assertEqual(
             texts,
-            ["Slopelog", "10 Jan 2026", "slopelog.com", "Map data © OpenStreetMap", "Ski day this season", "4"],
+            ["Slopelog", "10 Jan 2026", "slopelog.com", "Map data © OpenStreetMap", "Day of the season", "4"],
         )
 
     def test_zero_is_left_out_as_on_the_page(self):
         _, texts = self.render(make_day(descent=0.4, distance=49.0, longest_run=50.0))
 
         self.assertNotIn("metres down", texts)
-        self.assertNotIn("Distance", texts)
+        self.assertNotIn("Distance skied", texts)
         self.assertIn("0.1 km", texts)
 
     def test_a_day_not_analysed_yet_has_no_figures(self):
@@ -338,6 +338,63 @@ class DrawingTests(SimpleTestCase):
         _, _, numbers = drawn(lambda: self.map_ink(lines, rides))
 
         self.assertEqual(numbers, ["7"])
+
+    def test_signs_without_a_free_spot_are_left_out(self):
+        lifts, ways, rides = [], [], []
+        for i in range(60):
+            x, y = 9.8 + (i % 10) * 0.004, 46.8 + (i // 10) * 0.004
+            lifts.append(line(i, (x, y), (x + 0.004, y + 0.003)))
+            ways.append(line(i, (x + 0.004, y + 0.003), (x + 0.001, y)))
+            rides.append(run(lift(i, new=True), piste(i, ref=str(i), new=True)))
+        spots = []
+        real = Image.Image.paste
+
+        def record(image, pasted, at, *args):
+            if pasted.size == (50, 50):
+                spots.append(at)
+            return real(image, pasted, at, *args)
+
+        with mock.patch.object(Image.Image, "paste", record):
+            self.map_ink(make_lines(lifts, ways), rides)
+
+        self.assertTrue(20 < len(spots) < 120, len(spots))
+        # Corners are rounded to a pixel
+        self.assertGreater(min(math.dist(a, b) for a, b in itertools.combinations(spots, 2)), 48)
+
+    def test_a_piste_whose_first_way_has_no_room_has_its_sign_on_another(self):
+        ways = [line(1, (9.8, 46.8), (9.80001, 46.80001)), line(2, (9.8, 46.8), (9.83, 46.82))]
+        lifts = [line(1, (9.8, 46.8), (9.80001, 46.80001))]
+        rides = [run(lift(1, new=True), piste(1, 2, ref="7", new=True))]
+
+        self.assertEqual(drawn(lambda: self.map_ink(make_lines(lifts, ways), rides))[2], ["7"])
+
+    def test_a_number_stays_inside_its_disc(self):
+        for ref, shown in (
+            ("5a", True),
+            ("123", True),
+            ("甲乙", True),
+            ("甲乙丙", False),
+            ("WWW", False),
+            ("MM", True),
+        ):
+            for size in (46, 50):
+                boxes = []
+                real = ImageDraw.ImageDraw.text
+
+                def record(draw, xy, text, *args, **kwargs):
+                    boxes.append(draw.textbbox(xy, text, font=kwargs["font"], anchor=kwargs["anchor"]))
+                    return real(draw, xy, text, *args, **kwargs)
+
+                with self.subTest(ref=ref, size=size), mock.patch.object(ImageDraw.ImageDraw, "text", record):
+                    sign = day_image._ride_sign(piste(1, ref=ref), size, False, day_image.EUROPE)
+                    self.assertEqual(len(boxes), int(shown))
+                    for left, top, right, bottom in boxes:
+                        middle, room = size * day_image.SHARP / 2, (size / 2 - 3) * day_image.SHARP
+                        corners = itertools.product((left, right), (top, bottom))
+                        self.assertLess(max(math.dist((middle, middle), corner) for corner in corners), room)
+                    if not shown:
+                        track = day_image._ride_sign(piste(1), size, False, day_image.EUROPE)
+                        self.assertEqual(sign.tobytes(), track.tobytes())
 
     def test_a_long_number_is_not_in_the_sign(self):
         for ref, numbers in (
@@ -502,6 +559,14 @@ class SameAsTheAppTests(SimpleTestCase):
                     self.assertLess(max(off_line(point, line_) for point in ours), 0.1)
                     self.assertLess(max(off_line(point, ours) for point in line_), 0.2)
 
+    def test_labels_of_the_figures(self):
+        texts = (settings.BASE_DIR / "web" / "src" / "messages" / "en" / "app.ts").read_text()
+        labels = dict(re.findall(r'"stat\.(\w+)": "([^"]+)"', texts))
+        _, found, _ = drawn(lambda: day_image._figures(image_basics.Picture(), make_day(run(lift(1))), 0))
+
+        for key in ("descent", "distance", "longestRun", "liftRides", "seasonDay"):
+            self.assertIn(labels[key], words(found))
+
     def test_colours(self):
         for ours, token in (
             (image_basics.COLOR_BG, "bg-page"),
@@ -539,10 +604,10 @@ class ViewTests(DaysTestCase):
             self.assertEqual(f"{count} new {word}{'s' if count != 1 else ''}" in texts, count > 0)
         self.assertIn(page["area"]["name"], texts)
         self.assertIn(f"{page['descent']:,.0f}".replace(",", "\u202f"), texts)
-        self.assertEqual(texts[texts.index("Distance") + 1], f"{page['distance'] / 1000:.1f} km")
+        self.assertEqual(texts[texts.index("Distance skied") + 1], f"{page['distance'] / 1000:.1f} km")
         self.assertEqual(texts[texts.index("Longest run") + 1], f"{page['longest_run'] / 1000:.1f} km")
         self.assertEqual(texts[texts.index("Lift rides") + 1], str(page["lift_rides"]))
-        self.assertEqual(texts[texts.index("Ski day this season") + 1], str(page["season_day"]))
+        self.assertEqual(texts[texts.index("Day of the season") + 1], str(page["season_day"]))
         lifts = page["area_lifts"]
         self.assertIn(f"{lifts['ridden']} of {lifts['total']} lifts", texts)
         names = {ride["name"] for run in page["runs"] for ride in (*run["lifts"], *run["pistes"])}

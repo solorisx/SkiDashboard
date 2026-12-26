@@ -150,6 +150,13 @@ class DayPictureFontTests(CjkFontNeeded, SkiDaysBase):
             self.assertEqual(texts[text][0], image_basics.CJK_FONT, text)
         self.assertEqual(texts["Lift rides"][0], image_basics.INTER[0])
 
+    def test_the_device(self):
+        with mock.patch("api.days.shown_device", return_value="ゆき watch"):
+            texts = self.render("Alp", "Lift", "Piste")
+
+        [line] = [text for text in texts if text.endswith("ゆき watch")]
+        self.assertEqual(texts[line][0], image_basics.CJK_FONT)
+
     def test_long_names_stay_on_the_picture_and_in_their_column(self):
         for name in (LONG, "Höhenweg " * 12):
             with self.subTest(name=name):
