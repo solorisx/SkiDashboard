@@ -18,6 +18,8 @@ function First({ line, period }: { line: Line; period: Period }) {
   const distance = distanceOf(line);
   // The space is for a screen reader, which would else run the figure into the words
   const said = distance ? `${line.count} ${words}` : ` ${words}`;
+  // A distance is one long word: it shrinks with the card, so that "1 234.5 km" fits
+  const size = distance ? "text-[min(2.5rem,13cqi)]" : "text-[2.5rem] @max-[14rem]:text-3xl";
   return (
     <Target line={line} period={period} className="block rounded-t-xl px-4 py-4">
       <span className="flex items-center gap-3 @max-[14rem]:flex-wrap">
@@ -36,7 +38,7 @@ function First({ line, period }: { line: Line; period: Period }) {
         )}
       </span>
       <span className="flex flex-wrap items-baseline gap-x-2 pt-3">
-        <span className="text-[2.5rem] leading-none font-extrabold whitespace-nowrap tabular-nums @max-[14rem]:text-3xl">{distance ?? line.count}</span>
+        <span className={`${size} leading-none font-extrabold whitespace-nowrap tabular-nums`}>{distance ?? line.count}</span>
         {distance && <Pause />}
         <span className="text-sm font-semibold">{said}</span>
       </span>
