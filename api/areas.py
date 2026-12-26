@@ -430,20 +430,24 @@ def _listed(request, period, passes, visits):
     on_pass = _on_a_pass(passes)
     lifts = _latest_rides(request, LiftRide, "aerialway_id", period)
     ways = _latest_rides(request, PisteRide, "piste_id", period)
-    listed = visits.keys() | on_pass
     cutoff = days.cutoff_of(request.scope)
-    members = area_maps.members(listed, cutoff)
-    # Only an area with a ridden line outside the listed ones can be new to the list
+    covered = area_maps.covered().values("id", "name", "country")
+    # Only the covered ones are listed, so only their lines say that an area need not be: a day can be assigned to an
+    # outline the app doesn't cover, around the same lines
+    found = list(covered.filter(pk__in=[*visits.keys() | on_pass]))
+    ids = {area["id"] for area in found}
+    members = area_maps.members(ids, cutoff)
+    # Only an area with a ridden line outside these can be new to the list
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     outside_lifts = lifts.keys() - set().union(*members.lifts.values())
     outside_ways = ways.keys() - set().union(*members.pistes.values())
-    candidates = area_maps.areas_of(outside_lifts, outside_ways, cutoff, excluded) - listed
-    covered = area_maps.covered().filter(pk__in=[*listed | candidates])
-    found = list(covered.values("id", "name", "country"))
-    ids = {area["id"] for area in found}
-    if more_ids := ids - listed:
-        more = area_maps.members(more_ids, cutoff)
-        members = area_maps.Members({**members.lifts, **more.lifts}, {**members.pistes, **more.pistes})
+    if candidates := area_maps.areas_of(outside_lifts, outside_ways, cutoff, excluded) - ids:
+        more = list(covered.filter(pk__in=candidates))
+        found += more
+        more_ids = {area["id"] for area in more}
+        ids |= more_ids
+        read = area_maps.members(more_ids, cutoff)
+        members = area_maps.Members({**members.lifts, **read.lifts}, {**members.pistes, **read.pistes})
     lines = _area_lines(request, sorted(ids), period, set(lifts), members)
     ridden_pistes = {lines.piste_of.get(way, way) for way in lines.ridden_pistes}
 

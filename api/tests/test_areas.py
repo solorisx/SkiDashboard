@@ -344,6 +344,24 @@ class CrossedAreas(AreasTestCase):
         self.assertEqual(self.names(), ["Here"])
         self.assertEqual(len(self.ridden(next_to)["pistes"]), 1)
 
+    def test_a_day_of_an_outline_the_app_does_not_cover_explains_no_line(self):
+        outline = SkiArea.objects.create(osm_id=next(_ids), name="Unnamed ski area", geom=self.there.geom)
+        ride(self.user, outline, [self.over], at(2026, 1, 5))
+        self.assertEqual(self.rows(), {"There": (1, "2026-01-05")})
+
+    def test_a_piste_brings_in_an_area_only_over_half_and_the_latest_line_dates_it(self):
+        x, y = _corner(self.there)
+        short, long = make_piste(self.there), make_piste(self.there)
+        for way, start, end in ((short, 0.02, 0.022), (long, 0.022, 0.027)):
+            geom = LineString((x + start, y + 0.05), (x + end, y + 0.05), srid=4326)
+            Piste.objects.filter(pk=way.pk).update(name="Long Run", geom=geom, length=abs(end - start) * 77_000)
+        ride(self.user, self.here, [self.own, short], at(2026, 1, 5))
+        self.assertEqual(self.names(), ["Here"])
+        ride(self.user, self.here, [long], at(2026, 1, 3))
+        self.assertEqual(self.names(), ["Here", "There"])
+        # Two lines there on different days
+        self.assertEqual(self.rows()["There"], (0, "2026-01-05"))
+
     def test_each_season_by_its_own_rides(self):
         ride(self.user, self.here, [self.over], at(2025, 1, 5))
         ride(self.user, self.here, [self.own], at(2026, 1, 5))
