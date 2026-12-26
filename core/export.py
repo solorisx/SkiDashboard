@@ -1,6 +1,9 @@
 """Builds the "Download my data" ZIP.
 
-Only the fields listed here are exported: add a field on purpose, never by serialising a whole model. Every query is
+``entries`` yields its files one after the other, so that never more than one chunk of days is in memory.
+
+Only the fields listed here are exported: add a field on purpose, never by serialising a whole model. The one exception
+is the Strava profile, which is exported as stored, without what ``_without_secrets`` leaves out. Every query is
 filtered by the owner, and the number of queries does not grow with the number of activities inside one chunk.
 """
 
@@ -11,6 +14,7 @@ from datetime import timezone as dt_timezone
 from time import monotonic
 from xml.sax.saxutils import escape
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 from django.db.models import Prefetch
 
@@ -32,7 +36,7 @@ from cost.models import SeasonPass, TicketPrice
 
 from .models import UserProfile
 
-FORMAT = 1
+FORMAT = 2
 # Builds stop after this long. Gunicorn's 30 s worker timeout covers building and sending, so the size cap below
 # limits the send time: a worker killed mid-send leaves a truncated ZIP and no refund.
 EXPORT_SECONDS = 20
@@ -42,13 +46,24 @@ CHUNK_SIZE = 100
 README = """Your Slopelog data
 ==================
 
-slopelog.json  Your account, profile, activities (with laps and lift and piste rides), trips, season passes,
-               ticket prices, ignored imports and a list of your uploaded files.
-tracks/        One GPX 1.1 file per activity with a GPS track, named after the activity id in slopelog.json,
-               with the recording device where it is known. The tracks hold positions only, without point times.
+slopelog.json  Your account with all email addresses, settings, Strava profile, trips, season passes, ticket prices,
+               ignored imports and a list of your uploaded files.
+days/          One JSON file per ski day with laps and lift and piste rides, named after its id.
+tracks/        One GPX 1.1 file per day with a GPS track, named after the same id, with the recording device where
+               it is known. The tracks hold positions only.
+
+Not in this download:
+- The original files you uploaded.
+- Some recording details, such as the time and height of each point of a track and the heart rate of each lap.
+  Days from Strava: Slopelog doesn't store the time and height of each point. Strava's own account export has them.
+  Days from a file: both are in the file you uploaded.
+- Your password and the keys of the Strava connection.
 
 Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
 """
+
+# A key of the Strava profile that contains one of these is left out, whatever the case
+SECRET_WORDS = ("token", "secret", "password", "authorization")
 
 # Everything XML 1.0 does not allow, even escaped
 XML_INVALID = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
@@ -203,8 +218,44 @@ def _validity(obj):
     return {"valid_from": _day(obj.valid_from), "valid_until": _day(obj.valid_until), "price": _money(obj.price)}
 
 
-def _other_sections(user):
-    strava = SocialAccount.objects.filter(user=user, provider="strava").first()
+def _without_secrets(value):
+    """``value``, any JSON, without the keys that contain one of SECRET_WORDS, at every depth."""
+    if isinstance(value, dict):
+        return {
+            key: _without_secrets(inner)
+            for key, inner in value.items()
+            if not any(word in key.lower() for word in SECRET_WORDS)
+        }
+    if isinstance(value, list):
+        return [_without_secrets(inner) for inner in value]
+    return value
+
+
+def _account(user):
+    return {
+        "username": user.username,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "email": user.email,
+        "email_addresses": [
+            {"address": address.email, "confirmed": address.verified, "primary": address.primary}
+            for address in EmailAddress.objects.filter(user=user).order_by("pk")
+        ],
+        "date_joined": _time(user.date_joined),
+    }
+
+
+def _strava(user):
+    account = SocialAccount.objects.filter(user=user, provider="strava").first()
+    return {
+        "connected": account is not None,
+        "athlete_id": account.uid if account else None,
+        "profile": _without_secrets(account.extra_data) if account else {},
+    }
+
+
+def _general(user):
+    """Everything but the days."""
     passes = (
         SeasonPass.objects.filter(user=user)
         .select_related("skiarea", "skiarea_network")
@@ -226,9 +277,10 @@ def _other_sections(user):
         .order_by("created_on", "pk")
     )
     return {
-        "account": {"email": user.email, "date_joined": _time(user.date_joined)},
+        "format": FORMAT,
+        "account": _account(user),
         "profile": _profile(user),
-        "strava": {"connected": strava is not None, "athlete_id": strava.uid if strava else None},
+        "strava": _strava(user),
         "trips": [
             {"id": t.pk, "name": t.name, "start_date": _day(t.start_date), "end_date": _day(t.end_date)}
             for t in Trip.objects.filter(user=user).order_by("start_date", "pk")
@@ -259,6 +311,20 @@ def _other_sections(user):
     }
 
 
+def _json(data):
+    return json.dumps(data, ensure_ascii=False, indent=1)
+
+
+def entries(user):
+    """Yield the files of the user's download as (name, text). A day's files follow each other."""
+    yield "README.txt", README
+    yield "slopelog.json", _json(_general(user))
+    for activity in _activities(user).iterator(chunk_size=CHUNK_SIZE):
+        yield f"days/{activity.pk}.json", _json(_activity(activity))
+        if activity.geom:
+            yield f"tracks/{activity.pk}.gpx", _gpx(activity)
+
+
 def build_export(user, fileobj, deadline):
     """Write the user's ZIP to ``fileobj``. ``deadline`` is a ``time.monotonic()`` value.
 
@@ -270,15 +336,8 @@ def build_export(user, fileobj, deadline):
             raise ExportTooLarge
 
     with zipfile.ZipFile(fileobj, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("README.txt", README)
-        activities = []
-        for activity in _activities(user).iterator(chunk_size=CHUNK_SIZE):
+        for name, text in entries(user):
             check()
-            activities.append(_activity(activity))
-            if activity.geom:
-                archive.writestr(f"tracks/{activity.pk}.gpx", _gpx(activity))
-        data = {"format": FORMAT, "activities": activities, **_other_sections(user)}
-        check()
-        archive.writestr("slopelog.json", json.dumps(data, ensure_ascii=False, indent=1))
+            archive.writestr(name, text)
     # Again after the last entry and the central directory are written
     check()
