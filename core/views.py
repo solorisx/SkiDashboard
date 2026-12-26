@@ -12,7 +12,7 @@ from django.core.cache import cache
 from django.db import OperationalError, connection
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
-from osm import history
+from osm import history, topology
 from osm.area_map import covered_with_lines
 from osm.models import LiftFilterConfig
 
@@ -74,7 +74,7 @@ def web_manifest(request):
     return response
 
 
-COVERED_AREAS_CACHE_KEY = "covered_ski_areas"
+COVERED_AREAS_CACHE_KEY = "zz-covered-ski-areas"  # "zz-": culled last
 
 # One spatial join over all stations, grouped by area. A subquery per area takes too long on the full data.
 # MATERIALIZED, so that only station nodes are ever tested against the areas, not all OSM nodes.
@@ -97,29 +97,31 @@ LIFTS_PER_AREA_SQL = """
 
 
 def _covered_areas():
-    """The ski areas of the public list and their lift counts, cached for an hour.
+    """The ski areas of the public list and their lift counts, kept per map version, as ``without_lines``.
 
     Named areas with at least one lift of the count. One with only pistes, or only lifts of the types left out by
     default, stays in the app, but is not in the list.
     """
-    areas = cache.get(COVERED_AREAS_CACHE_KEY)
-    if areas is None:
-        with connection.cursor() as cursor:
-            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types()), history.cutoff()])
-            lift_counts = dict(cursor.fetchall())
-        areas = [
-            {**area, "lift_count": lift_counts[area["id"]]}
-            for area in covered_with_lines().order_by("name").values("id", "name", "country")
-            if area["id"] in lift_counts
-        ]
-        cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
+    version = topology.map_version()  # before the reads: a map that changes meanwhile has another one
+    entry = cache.get(COVERED_AREAS_CACHE_KEY)
+    if entry and entry[0] == version:
+        return entry[1]
+    with connection.cursor() as cursor:
+        cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types()), history.cutoff()])
+        lift_counts = dict(cursor.fetchall())
+    areas = [
+        {**area, "lift_count": lift_counts[area["id"]]}
+        for area in covered_with_lines().order_by("name").values("id", "name", "country")
+        if area["id"] in lift_counts
+    ]
+    cache.set(COVERED_AREAS_CACHE_KEY, (version, areas), None)
     return areas
 
 
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
-    # The number of the list, from its cache: the two always agree, and the lifts are counted once an hour
+    # The number of the list, from its cache: the two always agree, and the lifts are counted once per map version
     count = len(_covered_areas())
     # Below ten there is no number worth naming
     return render(request, "landing.html", {"area_count": f"{count // 10 * 10:,}+" if count >= 10 else ""})
