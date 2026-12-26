@@ -25,6 +25,7 @@ export type Trouble =
   | "not-zip"
   | "too-many-ski-files"
   | "read-failed"
+  | "not-loaded"
   | "unreadable";
 /** These are solved by choosing the unpacked folder. */
 export const NEEDS_FOLDER: ReadonlySet<Trouble> = new Set(["extract", "unpack-export", "csv-misplaced"]);
@@ -63,6 +64,8 @@ const empty: State = {
 };
 let state = empty;
 let entries: Entry[] = [];
+/** A choice that was not read because a part of the app did not load: for "Try again". */
+let kept: { files: File[]; folder: boolean; owner: number } | null = null;
 let queue: { stop: () => void; replaceFiles: (files: Plan["ski"]) => boolean } | null = null;
 /** Goes up with every choice, and when everything is forgotten: what was on its way then changes nothing. */
 let generation = 0;
@@ -91,6 +94,14 @@ export function reset() {
   queue?.stop();
   queue = null;
   entries = [];
+  kept = null;
+  set(empty);
+}
+
+/** For another choice that doesn't come through `pick`. */
+export function dropKept() {
+  if (!kept) return;
+  kept = null;
   set(empty);
 }
 
@@ -209,16 +220,17 @@ function nothingFound(preview: Preview, emptyZip: boolean): Trouble | null {
 export const typesDecide = ({ plan, types }: Preview) =>
   !plan.ski.length && types.length > 0 && !plan.noFile && !Object.keys(plan.unsupported).length;
 
-const reader = () =>
-  import("./archive.js").catch((error: unknown) => {
-    void reloadOnceAnswered();
-    throw error;
-  });
+/** The reader and the queue, both before anything is read: sending can't fail for this later. */
+const reader = () => Promise.all([import("./archive.js"), import("./queue.js")]);
 
-/** Reads what was chosen. While the files are being sent, it only gives the queue the same files anew. */
-export async function pick(files: File[], folder: boolean, owner: number) {
+/**
+ * Reads what was chosen. While the files are being sent, it only gives the queue the same files anew. `again`: "Try
+ * again" after a part didn't load.
+ */
+export async function pick(files: File[], folder: boolean, owner: number, again = false) {
   if (state.owner !== null && state.owner !== owner) reset();
   const run = ++picks;
+  kept = null;
   const resuming = state.phase === "running";
   const chosen: State["chosen"] = folder
     ? { name: files[0]!.webkitRelativePath.split("/")[0]!, folder: true }
@@ -231,8 +243,19 @@ export async function pick(files: File[], folder: boolean, owner: number) {
     set({ ...empty, owner, chosen, phase: "reading" });
   }
   const fail = (trouble: Trouble) => set(resuming ? { trouble } : { trouble, phase: "idle" });
+  let parts: Awaited<ReturnType<typeof reader>>;
   try {
-    const { openFiles, openZip, plan } = await reader();
+    parts = await reader();
+  } catch {
+    if (run !== picks) return;
+    kept = { files, folder, owner };
+    fail("not-loaded");
+    // The browser may keep a failed import: after a second failure only a reload helps
+    if (again) void reloadOnceAnswered();
+    return;
+  }
+  try {
+    const [{ openFiles, openZip, plan }] = parts;
     const zip = isZip(files, folder);
     if (zip && files.length > 1) return run === picks ? fail("one-zip") : undefined;
     const found = zip ? await openZip(files[0]!) : await openFiles(files);
@@ -264,6 +287,10 @@ export async function pick(files: File[], folder: boolean, owner: number) {
   }
 }
 
+export function tryAgain() {
+  if (kept) void pick(kept.files, kept.folder, kept.owner, true);
+}
+
 /** Counts a type name of the export as `sportType`, or with "" not at all. */
 export async function chooseType(label: string, sportType: string) {
   const before = state.preview!;
@@ -275,7 +302,7 @@ export async function chooseType(label: string, sportType: string) {
   // Until the new plan is there, the old one must not be started
   set({ preview });
   try {
-    const { plan } = await reader();
+    const [{ plan }] = await reader();
     const result = await plan(entries, { labels: preview.labels });
     if (run === picks) set({ preview: { ...preview, plan: result, replanning: false }, trouble: null });
   } catch (error) {

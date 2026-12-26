@@ -5183,6 +5183,22 @@ for (const theme of ["light", "dark"] as const) {
       await checkImport(page, checkScreen, "import-export-preview", info.project.name === "phone");
     });
 
+    test("import-export-not-loaded", async ({ page, checkScreen }, info) => {
+      await mockExport(page);
+      await page.goto("/app/import");
+      await expect(page.getByText("GPX, FIT or a Strava export (ZIP)")).toBeVisible();
+      const reader = "**/static/app/assets/archive-*.js";
+      await page.route(reader, (route) => route.abort("internetdisconnected"));
+      await pickExport(page, 3);
+      await expect(page.getByText("The import couldn't be loaded. Your files are fine.")).toBeVisible();
+      await expect(page.getByText("cannot be read")).toHaveCount(0);
+      await checkImport(page, checkScreen, "import-export-not-loaded", info.project.name === "phone");
+      await page.unroute(reader);
+      await page.getByRole("button", { name: "Try again" }).click();
+      // A browser that keeps the failed import reloads instead, and the files are chosen again
+      await expect(page.getByRole("heading", { name: "3 ski days found" })).toBeVisible();
+    });
+
     test("import-shared-and-export", async ({ page, checkScreen }, info) => {
       await mockExport(page);
       await page.goto("/app/import");

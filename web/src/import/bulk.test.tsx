@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { navigation, session } from "../api/client";
 import type { ImportRow } from "../api/imports";
 import { createQueryClient } from "../app/queryClient";
-import { reset as dropBulk, translator } from "./bulk";
+import { reset as dropBulk, translator, tryAgain } from "./bulk";
 import { forgetVisit } from "./firstRun";
 import { importRow, imports, sent, strava as noStrava } from "./fixtures";
 import { ImportPage } from "./ImportPage";
@@ -33,6 +33,9 @@ let listHeld: Promise<void> | undefined;
 let client = createQueryClient();
 let online = true;
 let hidden = false;
+/** No request gets an answer. */
+let silent = false;
+let listFails = false;
 
 const error = (status: number, code: string, headers: Record<string, string> = {}) =>
   Response.json({ error: { code, message: code, fields: [] } }, { status, headers });
@@ -43,6 +46,8 @@ async function server(input: Request | string, options?: RequestInit) {
   const request = input instanceof Request ? input : new Request(new URL(input, window.location.origin), options);
   const { pathname } = new URL(request.url);
   requests.push(`${request.method} ${pathname}`);
+  if (silent) throw new TypeError("Failed to fetch");
+  if (listFails && pathname === "/api/v1/imports") throw new TypeError("Failed to fetch");
   if (pathname === "/api/v1/me") return user ? Response.json({ ...me, id: user }) : error(401, "not_authenticated");
   if (pathname === "/api/v1/strava") return Response.json(noStrava({ connected: false, can_connect: false }));
   if (pathname === "/api/v1/days") return Response.json({ items: [{}], count: 1 });
@@ -95,6 +100,8 @@ beforeEach(() => {
   answer = accept;
   online = true;
   hidden = false;
+  silent = false;
+  listFails = false;
   document.cookie = "csrftoken=first";
   client = createQueryClient();
   vi.stubGlobal("fetch", server);
@@ -107,6 +114,8 @@ afterEach(() => {
   client.clear();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.doUnmock("./archive.js");
+  vi.doUnmock("./queue.js");
 });
 
 const pass = (ms = 300) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -496,4 +505,92 @@ test("only files that can't work are left: they aren't offered again", async () 
   await see("Sending finished.");
   expect(text()).toContain("Not sent: 1.");
   expect(screen.queryByRole("button", { name: "Send the rest" })).toBeNull();
+});
+
+const NOT_LOADED = "The import couldn't be loaded. Your files are fine.";
+
+/** The import of this part of the app fails, until `vi.doUnmock`. */
+const unloadable = (part: string) =>
+  vi.doMock(part, () => {
+    throw new TypeError("Failed to fetch dynamically imported module");
+  });
+
+const reloads = () => vi.spyOn(navigation, "assign").mockImplementation(() => {});
+
+test.each(["./archive.js", "./queue.js"])("%s does not load: the files are not blamed, and no reload", async (part) => {
+  const reload = reloads();
+  unloadable(part);
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  await pass(5_000);
+  expect(text()).not.toContain("cannot be read");
+  expect(screen.queryByRole("button", { name: "Start import" })).toBeNull();
+  expect(reload).not.toHaveBeenCalled();
+});
+
+test("Try again reads the same files, without choosing", async () => {
+  const reload = reloads();
+  unloadable("./queue.js");
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  vi.doUnmock("./queue.js");
+  click("Try again");
+  await see("40 ski days found");
+  expect(text()).toContain("Chosen: export.zip");
+  expect(text()).not.toContain(NOT_LOADED);
+  expect(reload).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["the server answers: reload", false, 1],
+  ["no answer: the text stays", true, 0],
+])("it fails again and %s", async (_, noAnswer, count) => {
+  const reload = reloads();
+  unloadable("./archive.js");
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  silent = noAnswer;
+  requests = [];
+  click("Try again");
+  await until(() => expect(requests).toContain("GET /api/v1/me"));
+  await pass(5_000);
+  expect(reload).toHaveBeenCalledTimes(count);
+  expect(text()).toContain(NOT_LOADED);
+  expect(button("Try again")).toBeDefined();
+});
+
+test.each([
+  ["another choice", () => pick(new NodeFile(["<gpx/>"], "one.gpx"))],
+  ["somebody else", () => act(() => void client.setQueryData(["me"], { ...me, id: 2 }))],
+  ["the end of the session", () => act(() => session.ended())],
+])("%s drops the files kept for Try again", async (_, leave) => {
+  reloads();
+  unloadable("./archive.js");
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  vi.doUnmock("./archive.js");
+  leave();
+  await pass();
+  expect(text()).not.toContain(NOT_LOADED);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  // Nothing is left that a later retry could read
+  act(() => tryAgain());
+  await pass();
+  expect(screen.queryByRole("button", { name: "Start import" })).toBeNull();
+});
+
+test("the list can't be asked for: an export is not told to be unpacked, plain files go one by one", async () => {
+  listFails = true;
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  expect(text()).not.toContain("Unpack it first.");
+  expect(posted).toHaveLength(0);
+  pick(...loose(21));
+  await until(() => expect(posted.length).toBeGreaterThan(0));
+  expect(text()).not.toContain(NOT_LOADED);
 });

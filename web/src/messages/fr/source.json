@@ -777,6 +777,7 @@
   "bulk.trouble.not-zip": "43a4c51f",
   "bulk.trouble.too-many-ski-files": "3b4a83c6",
   "bulk.trouble.read-failed": "2c7206b7",
+  "bulk.trouble.not-loaded": "2e113d80",
   "bulk.trouble.unreadable": "ffa0681c",
   "bulk.none": "30f8e50b",
   "bulk.noneChoose": "03d09456",

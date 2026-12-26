@@ -9,7 +9,7 @@ import { stravaQuery } from "../api/strava";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { deviceZone, formatDate, formatNumber, formatTime } from "../format";
 import { PROBLEMS, t, tn } from "../messages/import";
-import { pick, reset as dropBulk, useBulk } from "./bulk";
+import { dropKept, pick, reset as dropBulk, useBulk } from "./bulk";
 import { ExportCard, ExportHelp, FolderButton } from "./ExportCard";
 import { FileRows, type Row, Sign } from "./FileRows";
 import { chosen, end, useFirstDay } from "./firstRun";
@@ -306,6 +306,7 @@ export function ImportPage() {
   /** `settled`: the files were shared by another app, and this tells that one is done with (shared.ts). */
   const choose = (files: File[], folder = false, settled?: (file: File) => void) => {
     setNotice("");
+    dropKept();
     // Shared together with other files, a ZIP is refused like any file and the others are sent
     const zip = files.some((file) => /\.zip$/i.test(file.name)) && (!settled || files.length === 1);
     const many = folder || files.length > MAX_FILES || zip;
@@ -319,7 +320,11 @@ export function ImportPage() {
     if (bulkOn && (running || many)) return whole();
     // Whether an export can be taken is said with the list, which may still be on its way
     if (!data && many) {
-      return void queryClient.ensureQueryData(importsQuery).then(({ bulk: on }) => (on ? whole() : oneByOne()), oneByOne);
+      return void queryClient.ensureQueryData(importsQuery).then(
+        ({ bulk: on }) => (on ? whole() : oneByOne()),
+        // One by one, an export would only be told to be unpacked
+        () => (zip || folder ? setNotice(t("bulk.trouble.not-loaded")) : oneByOne()),
+      );
     }
     if (!running) oneByOne();
   };
