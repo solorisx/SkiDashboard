@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: a089b7184fe509e53205102b22f3b4e1dd2fa630ad5fac25195ff282462f77e1 #}
+{# English text: b2172c23f692284fb65a4c9a8c479a4779eb94d8db2c75d239345d27c8da219c #}
 
 {% block title %}Slopelog — Datenschutz{% endblock %}
 
@@ -46,7 +46,7 @@
         <li>Das Trennen löscht die Verbindung zu Strava und die Tokens. Importierte Aktivitäten bleiben.</li>
         <li>Das Löschen einer Aktivität löscht die dafür hochgeladene Datei. Die Strava-Nummer der Aktivität wird behalten, um einen neuen Import zu verhindern.</li>
         <li>Das Löschen deines Kontos löscht alles, was unter «Was gespeichert wird» steht. Serverprotokolle, allfällige Backups, Feedback, das du gesendet hast, und die Meldung deiner Registrierung an den Betreiber (Benutzer- und Profilnummer, Datum und Art der Registrierung) bleiben.</li>
-        <li>Konten ohne bestätigte E-Mail-Adresse, ohne Verbindung zu Strava und ohne Aktivitäten werden nach {{ retention_days }} Tagen gelöscht.{% if premium_enabled %} Das gilt nicht für Konten mit einer Mitgliedschaft.{% endif %}</li>
+        <li>Konten ohne bestätigte E-Mail-Adresse, ohne Verbindung zu Strava und ohne Aktivitäten werden nach {{ retention_days }} Tagen gelöscht. Das gilt nicht für Konten mit einer Mitgliedschaft.</li>
     </ul>
     <p>Das Recht an deinem Ort (zum Beispiel EU, Kalifornien) kann dir weitere Rechte geben. Anfragen an <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> werden innert 30 Tagen beantwortet.</p>
 </article>

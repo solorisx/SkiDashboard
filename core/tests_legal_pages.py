@@ -117,7 +117,7 @@ class SameInAllTests(TestCase):
     def test_the_terms_lead_to_the_privacy_page_in_their_language(self):
         for language in KNOWN:
             address = "/privacy/" if language == "en" else f"/{language}/privacy/"
-            self.assertIn(f'<a href="{address}">', self.article("terms", language))
+            self.assertEqual(self.article("terms", language).count(f'<a href="{address}">'), 2)
 
     def test_the_named_heading_is_there(self):
         for language, quoted in (("en", '"(What[^"]*)"'), ("de", "«(.*?)»"), ("fr", "« (.*?) »")):

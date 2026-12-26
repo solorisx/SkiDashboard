@@ -280,7 +280,7 @@ class PrivacyPageTests(TestCase):
             self.assertIn(self.said(SIGN_UP), self.text())
 
     def test_payment_follows_the_premium_switch(self):
-        for sentence in ("Buy Me a Coffee", self.said(PAYMENT_NUMBER), self.said(NOT_MEMBERS)):
+        for sentence in ("Buy Me a Coffee", self.said(PAYMENT_NUMBER)):
             self.assertNotIn(sentence, self.text())
             with override_settings(PREMIUM_ENABLED=True):
                 self.assertIn(sentence, self.text())
@@ -289,7 +289,7 @@ class PrivacyPageTests(TestCase):
 
     @override_settings(UNVERIFIED_USER_RETENTION_DAYS=12)
     def test_retention_days(self):
-        self.assertIn(self.said(RETENTION), self.text())
+        self.assertIn(f"{self.said(RETENTION)} {self.said(NOT_MEMBERS)}", self.text())
 
     @override_settings(**SWITCHES_ON)
     def test_short_and_impersonal(self):
