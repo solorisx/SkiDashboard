@@ -19,7 +19,7 @@ from django.views.decorators.http import require_POST
 from dal import autocomplete
 
 from core.text import is_storable
-from . import import_status
+from . import import_status, network_files
 from .forms import (
     OSMSyncForm,
     OSMFileSyncForm,
@@ -169,6 +169,9 @@ def assign_skiarea_network(request):
         if form.is_valid():
             skiarea = form.cleaned_data["skiarea"]
             skiarea_network = form.cleaned_data["skiarea_network"]
+            if refused := network_files.refusal(skiarea_network.name):
+                messages.error(request, refused)
+                return redirect("sync_osm")
             period = {
                 "ski_area_network": skiarea_network,
                 "member": skiarea,
@@ -368,6 +371,9 @@ class SkiAreaNetworkUploadView(View):
         try:
             data = json_file.read().decode("utf-8")
             result = self.process_data(data)
+            if result and result.get("refused"):
+                messages.error(request, result["refused"])
+                return redirect("skiarea_network_upload")
             if result and (result["created"] > 0 or result["updated"] > 0):
                 messages.success(
                     request,
@@ -413,6 +419,11 @@ class SkiAreaNetworkUploadView(View):
             networks = json.loads(data).get("networks", [])
             if not networks:
                 return {"created": created_networks, "error": "No networks found in JSON data."}
+            # Before anything is written: a network that is kept in a file refuses the whole upload
+            for net in networks:
+                found = SkiAreaNetwork.objects.filter(id=net["id"]).first() if net.get("id") else None
+                if refused := network_files.refusal(found.name if found else net.get("name")):
+                    return {"created": 0, "updated": 0, "refused": refused}
             for net in networks:
 
                 with transaction.atomic():

@@ -1,6 +1,7 @@
 from datetime import datetime
 import json
 import logging
+from osm import network_files
 from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember
 
 logger = logging.getLogger("core")
@@ -15,7 +16,18 @@ def init_networks(request):
         logger.warning("Unauthorized attempt to initialize ski area networks.")
         return
 
-    # Looked up by name only. A network that exists is left alone: its members and price are kept up in the admin
+    # Looked up by name only. A network that exists is left alone: its members and price are kept up in the admin.
+    # One that is kept in a file is not touched at all
+    for name, add in (("Topcard", _add_topcard), ("Tirol Snowcard", _add_tirol_snowcard)):
+        if refused := network_files.refusal(name):
+            logger.warning(refused)
+        else:
+            add()
+
+    logger.info("Ski area networks initialized.")
+
+
+def _add_topcard():
     topcard, created = SkiAreaNetwork.objects.get_or_create(name="Topcard", defaults={"season_pass_price": 1300})
     if not created:
         logger.warning("Topcard network already exists, left alone.")
@@ -59,6 +71,8 @@ def init_networks(request):
             except SkiArea.DoesNotExist:
                 logger.warning(f"Could not find ski area {area}")
 
+
+def _add_tirol_snowcard():
     tsc, created = SkiAreaNetwork.objects.get_or_create(name="Tirol Snowcard", defaults={"season_pass_price": 1000})
     if not created:
         logger.warning("Tirol Snowcard network already exists, left alone.")
@@ -82,5 +96,3 @@ def init_networks(request):
                         logger.info(f"Added {area} to Tirol Snowcard network.")
                 except SkiArea.DoesNotExist:
                     logger.warning(f"Could not find ski area {area}")
-
-    logger.info("Ski area networks initialized.")
