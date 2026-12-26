@@ -50,14 +50,14 @@ Decided in [ADR-0005](adr/0005-main-integration-and-fast-forward-production-bran
 
 | Branch | Who writes | How | Requires | Deploys to |
 |---|---|---|---|---|
-| `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
+| `production` | The workflow "Release", after the owner's approval; the owner by Git as fallback | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
 | `main` (default) | Orchestrator (tier 0/1, pinned to the approved SHA) or owner (tier 2, owned paths); rules in `.claude/agents/orchestrator.md` | Squash merge of a PR | The 3 CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
 | `claude/...`, `dependabot/...` | Their author | Push | n/a | n/a |
 
 - `production` is always an ancestor of `main`.
-- A release is the owner fast-forwarding `production` to the SHA named in a release issue in the planning repo.
+- A release has a number ([ADR-0018](adr/0018-release-workflow-with-owner-approval.md)). The orchestrator opens the release issue in the planning repo and starts the workflow "Release" with number, SHA and text. The owner approves; then `production`, the version tag and the GitHub release follow by themselves.
 - **Parser changes:** before a promotion that changes parser output (`activities/activity_parser.py` or its helpers), the owner runs `baseline check --aggregate` ([dev guide](dev-guide.md#baseline-of-checked-days-baseline)) on the old and the new commit, and the release issue states both results. Agents never see the baseline file or the ids of changed days.
-- Agents act as `solorisx-agent` and can't update `production`.
+- Agents act as `solorisx-agent`. They may start and cancel a release run, never approve one, and can't update `production` themselves.
 
 ## Roles
 

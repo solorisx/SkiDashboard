@@ -63,3 +63,7 @@ A release is prepared at 10 merged pull requests or a schema change, weekly at t
 
 - Can an agent's cloud session push a tag? To be tried before the build. If not, the orchestrator starts "Release" with commit, number and text, and that workflow sets the tag; the rest stays.
 - The first release shows whether Railway goes on when a release run on the same commit ends, whether it reacts to a push by this identity, and what the GitHub app shows before the approval.
+
+## Note, 2026-12-26
+
+Instead of "Flow" 1 and 2: the orchestrator starts "Release" with number, commit and text. That sets the tag after the approval, in one push with `production`. No tag starts anything, and an unapproved number stays free.

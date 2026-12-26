@@ -1,0 +1,106 @@
+# Moves `production` to a tested commit of `main` and gives it a version number, after the owner's approval (ADR-0018).
+# The steps are in .github/scripts/release.py. The code of the released commit never runs here.
+name: Release
+run-name: Release ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, such as 1.2.0
+        required: true
+        type: string
+      sha:
+        description: Commit on main, the full SHA
+        required: true
+        type: string
+      text:
+        description: What is new, for people. Public
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read # the runs on the commit
+  checks: read
+
+# One release at a time. A newer run cancels one that waits for the approval
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+# The inputs reach the script by these only, never as part of a command
+env:
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_SHA: ${{ inputs.sha }}
+  RELEASE_TEXT: ${{ inputs.text }}
+
+jobs:
+  # Ends green also if the answer is no: the hosting skips a commit with a failed run
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.check.outputs.mode }} # release, publish or no
+      base: ${{ steps.check.outputs.base }}
+      title: ${{ steps.check.outputs.title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0 # all branches and tags
+          persist-credentials: false
+      - name: Check
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py check
+
+  # Waits for the owner. Its name is what the approval request shows
+  release:
+    name: ${{ needs.check.outputs.title || 'Release' }}
+    needs: check
+    if: needs.check.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      # The approval can come days later
+      - name: Check again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: ${{ needs.check.outputs.base }}
+        run: python3 .github/scripts/release.py recheck
+      - name: Move production and set the tag
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: ssh-agent python3 .github/scripts/release.py push
+
+  # Can fail without harm: the release is live by then, and the same run again adds what is missing
+  publish:
+    name: GitHub release
+    needs: [check, release]
+    if: >-
+      ${{ !cancelled() && (needs.release.result == 'success' || needs.check.outputs.mode == 'publish') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish
+        continue-on-error: true # for the job's own check, which would be red otherwise
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py publish
