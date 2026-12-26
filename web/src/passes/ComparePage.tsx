@@ -14,11 +14,11 @@ type ComparedPass = ComparisonRow["passes"][number];
 
 export const label = (season: string) => `${season.slice(0, 4)}/${season.slice(7)}`;
 
+const range = ({ low, high }: ComparisonRow) => priceText(low, low.amount === high.amount ? null : high);
+
 /** The total of a row; a lower bound while ticket days lack a price. */
-export function total({ low, high, unpriced_days }: ComparisonRow) {
-  if (unpriced_days) return t("passes.atLeast", { amount: money(low) });
-  return priceText(low, low.amount === high.amount ? null : high);
-}
+export const total = (row: ComparisonRow) =>
+  row.unpriced_days ? t("passes.atLeast", { amount: money(row.low) }) : range(row);
 
 /** "Fictive Card + Home Hill", or day tickets only. */
 export const title = ({ passes }: ComparisonRow) => passes.map((pass) => pass.name).join(" + ") || t("compare.ticketsOnlyTitle");
@@ -30,6 +30,26 @@ export function inSentence(found: Comparison, at: number | null) {
   return row.passes.length ? title(row) : t("compare.ticketsOnly");
 }
 
+/** Whole keys, so that a missing one doesn't compile: [the total, a lower bound]. */
+const CHEAPEST = {
+  compare: {
+    passes: ["compare.cheapest", "compare.cheapest.atLeast"],
+    tickets: ["compare.cheapestTickets", "compare.cheapestTickets.atLeast"],
+  },
+  plan: {
+    passes: ["plan.cheapest", "plan.cheapest.atLeast"],
+    tickets: ["plan.cheapestTickets", "plan.cheapestTickets.atLeast"],
+  },
+} as const;
+
+/** The row that was, or would be, cheapest: a whole sentence for passes by name and for day tickets only. */
+export function cheapest(ahead: keyof typeof CHEAPEST, row: ComparisonRow) {
+  const bound = row.unpriced_days > 0 ? 1 : 0;
+  const amount = bound ? money(row.low) : range(row);
+  if (!row.passes.length) return t(CHEAPEST[ahead].tickets[bound], { amount });
+  return tn(CHEAPEST[ahead].passes[bound], row.passes.length, { what: title(row), amount });
+}
+
 function headline(found: Comparison) {
   const [first, second] = found.named;
   if (found.verdict === "incomplete") {
@@ -39,7 +59,7 @@ function headline(found: Comparison) {
     return t("compare.close", { first: inSentence(found, first!), second: inSentence(found, second!) });
   }
   if (first === null) return t(found.running ? "compare.yoursSoFar" : "compare.yours");
-  return t("compare.cheapest", { what: inSentence(found, first!), amount: total(found.rows[first!]!) });
+  return cheapest("compare", found.rows[first!]!);
 }
 
 export const large = "text-[length:max(1rem,min(1.5rem,8vw))] leading-tight font-extrabold tracking-tight text-balance";
@@ -90,13 +110,13 @@ export function Missing({ found, season, editor }: { found: Comparison; season: 
               </p>
               <button
                 type="button"
+                aria-label={t("compare.enterFor", { area: area.name })}
                 id={buttonId(key)}
                 aria-expanded={editor.open === key}
                 className={link}
                 onClick={() => editor.show(key)}
               >
                 {t("compare.enter")}
-                <span className="sr-only">{t("compare.enterFor", { area: area.name })}</span>
               </button>
             </div>
             {area.currency && (
@@ -244,8 +264,18 @@ function passesOf(found: Comparison) {
   return [...listed];
 }
 
-/** ": CHF 80, your price", after a name. */
-const after = (parts: string[]) => t("compare.terms", { terms: parts.filter(Boolean).join(", ") });
+/** "Home Hill: CHF 80, your price", the name set apart. */
+function Listed({ name, parts }: { name: string; parts: string[] }) {
+  // Split at the name, which is not filled in, to keep it where the language puts it
+  const [before, behind] = t("compare.listed", { terms: parts.filter(Boolean).join(", ") }).split("{name}");
+  return (
+    <>
+      {before}
+      <span className="font-semibold text-text-primary">{name}</span>
+      {behind}
+    </>
+  );
+}
 
 type CountedProps = {
   found: Comparison;
@@ -272,28 +302,32 @@ export function Counted({ found, days, earlier }: CountedProps) {
         <Part title={t("compare.passes")}>
           {passesOf(found).map(([key, pass]) => (
             <li key={key} className={line}>
-              <span className="font-semibold text-text-primary">{pass.name}</span>
-              {after([
-                money(pass.price),
-                pass.own ? t("pass.yourPrice") : "",
-                pass.presale_until
-                  ? t("compare.presaleTerms", { date: fullDate(pass.presale_until), later: money(pass.later_price!) })
-                  : "",
-                t("compare.valid", { from: fullDate(pass.valid_from), until: fullDate(pass.valid_until) }),
-              ])}
+              <Listed
+                name={pass.name}
+                parts={[
+                  money(pass.price),
+                  pass.own ? t("pass.yourPrice") : "",
+                  pass.presale_until
+                    ? t("compare.presaleTerms", { date: fullDate(pass.presale_until), later: money(pass.later_price!) })
+                    : "",
+                  t("compare.valid", { from: fullDate(pass.valid_from), until: fullDate(pass.valid_until) }),
+                ]}
+              />
             </li>
           ))}
         </Part>
         <Part title={t("compare.tickets")}>
           {found.tickets.map((area) => (
             <li key={`${area.id} ${area.currency}`} className={line}>
-              <span className="font-semibold text-text-primary">{area.name}</span>
-              {after([
-                priceText(area.low, area.low.amount === area.high.amount ? null : area.high),
-                area.own ? t("pass.yourPrice") : "",
-                earlier?.has(area.id) ? t("plan.thisSeasons") : "",
-                tn("passes.days", area.days, { count: formatNumber(area.days) }),
-              ])}
+              <Listed
+                name={area.name}
+                parts={[
+                  priceText(area.low, area.low.amount === area.high.amount ? null : area.high),
+                  area.own ? t("pass.yourPrice") : "",
+                  earlier?.has(area.id) ? t("plan.thisSeasons") : "",
+                  tn("passes.days", area.days, { count: formatNumber(area.days) }),
+                ]}
+              />
             </li>
           ))}
           {found.missing.length > 0 && (

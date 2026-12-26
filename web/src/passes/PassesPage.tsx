@@ -27,8 +27,6 @@ export const priceText = (lowest: Money, highest: Money | null) =>
 export const isZero = ({ amount }: Money) => /^-?0*(\.0*)?$/.test(amount);
 
 /** With tickets missing or counted at the lowest price of a range, a sum of them is only a lower bound. */
-const sum = (value: Money, atLeast: boolean) => (atLeast ? t("passes.atLeast", { amount: money(value) }) : money(value));
-
 export const lowerBound = ({ unpriced_days, from_lowest }: SeasonPass["verdict"]) => unpriced_days > 0 || from_lowest;
 
 export const fullDate = (date: string) => formatDate(date, "UTC");
@@ -110,7 +108,7 @@ export function figures({ verdict }: SeasonPass) {
   // Without prices the large line says it already
   if (state !== "unpriced") parts.push(t("passes.perDay", { amount: money(cost_per_day!) }));
   if (state === "paid_off" && saving && !isZero(saving)) {
-    parts.push(t("passes.saved", { amount: sum(saving, lowerBound(verdict)) }));
+    parts.push(t(lowerBound(verdict) ? "passes.saved.atLeast" : "passes.saved", { amount: money(saving) }));
   }
   return parts.join(" · ");
 }
@@ -129,7 +127,7 @@ export function Bar({ price, tickets, atLeast }: { price: Money; tickets: Money;
         <span data-mark className="absolute -inset-y-1 w-1 -translate-x-full rounded-full bg-text-primary ring-2 ring-bg-card" style={{ left: width(price) }} />
       </div>
       <p className="flex flex-wrap justify-between gap-x-3 pt-2 text-xs text-text-muted">
-        <span>{t("passes.tickets", { amount: sum(tickets, atLeast) })}</span>
+        <span>{t(atLeast ? "passes.tickets.atLeast" : "passes.tickets", { amount: money(tickets) })}</span>
         <span>{t("passes.price", { amount: money(price) })}</span>
       </p>
     </div>
@@ -207,7 +205,11 @@ function Card({ pass }: { pass: SeasonPass }) {
 }
 
 /** "CHF 268 and EUR 60"; currencies are never added up. */
-export const totalsText = (totals: Money[]) => totals.map((total) => money(total)).join(t("passes.and"));
+export function totalsText(totals: Money[]) {
+  const amounts = totals.map((total) => money(total));
+  const last = amounts.pop() ?? "";
+  return amounts.length ? t("list.and", { first: amounts.join(t("list.separator")), second: last }) : last;
+}
 
 export const missingText = (count: number) => tn("passes.missing", count, { count: formatNumber(count) });
 
