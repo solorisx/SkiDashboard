@@ -892,6 +892,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(language).toHaveValue("en");
       await checkScreen("settings-languages");
       await language.selectOption("Deutsch");
+      await page.getByRole("region", { name: "Language" }).getByRole("button", { name: "Save" }).click();
       await expect(page.getByText("Not saved. This wasn't accepted.")).toBeVisible();
       await expect(language).toHaveValue("en");
       await checkScreen("settings-language-refused");
@@ -940,7 +941,7 @@ for (const width of [320, 360]) {
     await mockSettings(page, 200, severalLanguages);
     await page.goto("/app/settings");
     await page.getByLabel("Month").selectOption("October");
-    await page.getByRole("button", { name: "Save" }).first().click();
+    await page.getByRole("region", { name: "Seasons and dates" }).getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Saved.")).toBeVisible();
     for (const size of ["100%", "200%"]) {
       await page.addStyleTag({ content: `html { font-size: ${size} }` });
@@ -1128,7 +1129,7 @@ test("settings are stored by the server", async ({ page }, info) => {
   const day = page.getByRole("combobox", { name: "Day" });
   for (const value of ["2", "1"]) {
     await day.selectOption(value);
-    await page.getByRole("button", { name: "Save" }).press("Enter");
+    await page.getByRole("region", { name: "Seasons and dates" }).getByRole("button", { name: "Save" }).press("Enter");
     await expect(page.getByText("Saved.")).toBeVisible();
     await page.reload();
     await expect(day).toHaveValue(value);
@@ -1215,10 +1216,22 @@ test.describe("an account of its own", () => {
     // Found by its options: its name is in the page's language
     const language = page.locator('main select:has(option[value="de"])');
     await page.evaluate(() => Object.assign(window, { loadedBefore: true }));
-    await language.selectOption("de");
+    const sent: unknown[] = [];
+    page.on("request", (request) => request.method() === "PATCH" && sent.push(request.postDataJSON()));
+    // By keyboard: the arrow keys change the closed select and save nothing
+    await language.press("ArrowDown");
+    await language.press("ArrowDown");
+    await expect(language).toHaveValue("fr");
+    await language.press("ArrowUp");
+    await expect(language).toHaveValue("de");
+    expect(sent).toEqual([]);
+    expect(await page.evaluate(() => "loadedBefore" in window)).toBe(true);
+    // Its card, found without a word of any language
+    await page.locator("main form:has(select option[value=de]) button[type=submit]").press("Enter");
     await page.waitForFunction(() => !("loadedBefore" in window));
     await expect(page).toHaveURL(/\/app\/settings$/);
     await expect(language).toHaveValue("de");
+    expect(sent).toEqual([{ language: "de" }]);
     await inEnglish();
   });
 });
