@@ -148,7 +148,7 @@ NOT_MEMBERS = (
     "Cela ne s’applique pas aux comptes avec une adhésion.",
 )
 WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
-WORDS = (595, 665, 780)
+WORDS = (620, 680, 800)
 
 
 class _Page(HTMLParser):
