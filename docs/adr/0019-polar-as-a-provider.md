@@ -8,72 +8,68 @@
 
 ## Context
 
-Polar users can bring ski days only through Strava or as files. Polar's [API v4](https://www.polar.com/polar-api-v4/) is free, open to any Polar user who registers a client, and read by the owner's package [`arcticlink`](https://pypi.org/project/arcticlink/) (needs Python 3.12; Slopelog runs 3.11).
+Polar users can bring ski days only through Strava or as files. Polar's [API v4](https://www.polar.com/polar-api-v4/) is free and read by the owner's package [`arcticlink`](https://pypi.org/project/arcticlink/) (needs Python 3.12).
 
 - v4 sends no events. A list covers 90 days per request; routes come one day per request.
-- An access token lives one hour, and each refresh replaces the refresh token too.
+- An access token lives one hour; each refresh replaces the refresh token too.
 - Limits for all users together: 3,000 requests in 15 minutes, 100,000 a day.
-- [Polar's agreement](https://www.polar.com/en/legal/polar-api-agreement) sets no time limit for storing. It asks for consent, for Polar to be named as the source, for tokens to be deleted when a user leaves, and for all Polar data to be deleted if the agreement ends.
+- [Polar's agreement](https://www.polar.com/en/legal/polar-api-agreement) sets no time limit for storing, but duties (below).
 
 ## Options
 
-**API**
-- **A: v4 with `arcticlink`.** Whole history; we have to ask for new days.
-- **B: v3.** Reports new sessions by webhook and gives FIT files, but only what was uploaded after connecting and in the last 30 days. We would write the client ourselves.
-
-**Connecting**
-- **C: a provider in allauth,** like Strava. Polar would also become a way to sign in.
-- **D: own views and table.** Can only connect.
-
-**Processing a day again**
-- **E: fetch it again,** as for Strava. Ends with the connection.
-- **F: keep the track,** as for files. At most about 0.3 MB a day.
-
-**Looking for new days**
-- **G: on a schedule only.** A day can be hours late.
-- **H: also on opening the app, and by a button.**
+- **API: A, v4 with `arcticlink`:** whole history, we ask for new days. **B, v3:** webhook and FIT files, but only the last 30 days and nothing from before connecting.
+- **Connecting: C, allauth,** like Strava: also becomes a way to sign in. **D, own views and table:** only connects.
+- **Processing again: E, fetch again:** ends with the connection. **F, keep the track:** at most about 0.3 MB a day.
+- **Tokens: G, as Strava's today:** readable in the database. **H, encrypted:** one more package and a key to look after.
 
 ## Decision
 
-**A, D, F and H** (proposed).
+**A, D, F and G.** The owner agreed on 2026-12-26 to the looks, the history, F and that days stay.
 
-**Connection.** `PolarConnection`, one per user: the token, when connected and last looked, how far back the history is imported, whether to connect again, and recent sessions that gave no track. We ask only for `training_sessions:read`, so not for name or address. Tokens are encrypted, and one process at a time refreshes them (details: planning #39).
+**Connection.** `PolarConnection`, one per user: tokens, when connected and last looked, how far back the history is imported, whether to connect again, recent sessions without a track. We ask only for `training_sessions:read`. One process at a time refreshes.
 
-**Looking.** Every 3 hours; on opening the app if the last look is over 30 minutes old; by a button with a limit. A look lists the last 30 days in one request, as watches are often synced late. 1,000 users take about a tenth of the daily limit. If Polar says "too many", all looks pause.
+**Tokens** are not encrypted, on purpose: a refresh token is no use without the client secret, which is not in the database, an access token ends within the hour, and the tracks lie beside them unencrypted. They stay out of admin, logs and download.
 
-**Finding ski days.** The list names sport, start and duration. Only downhill skiing and snowboarding count, as for Strava, by a short fixed table of Polar's sport ids. The route is fetched only if a session is new, not deleted here and not covered by another recording; without a usable route, three times at most.
+**Looking.** Every 3 hours, on opening the app if the last look is over 30 minutes old, and by a button with a limit. A look lists the last 30 days, as watches are often synced late. 1,000 users take about a tenth of the daily limit. If Polar says "too many", all looks pause.
 
-**History.** After connecting, ten years are listed (about 41 requests) and each ski day is fetched once, one user at a time. The free-tier limit applies when premium is on.
+**Finding ski days.** Only downhill skiing and snowboarding, by a fixed table of sport ids. A route is fetched only if a session is new, not deleted here and not covered by another recording; three times at most.
 
-**From session to day.** One session is one `Track` with the session's id: its ski exercises in order of time, without other sports. Polar's local times become UTC with the offset it sends. The limits for files apply. Average and maximum heart rate come from the list; more is not fetched. `ActivitySource.provider` gets the value `polar`.
+**History.** Ten years are listed once (about 41 requests), each ski day fetched once, one user at a time. The free-tier limit applies when premium is on.
 
-**`StoredTrack`**, one to one with the source: time, position and height per point, compressed, in our own format. Polar's answer is not kept, as it can hold weight or birthday. Reprocessing reads this table, also after disconnecting.
+**From session to day.** One session is one `Track`: its ski exercises in order of time, in UTC by the offset Polar sends. The limits for files apply. `ActivitySource.provider` gets the value `polar`.
 
-**The same day from Strava or a file.** As in ADR-0001 §3: the first recording stays, the later one is attached. An attached Polar copy stores no track.
+**`StoredTrack`**, one to one with the source: time, position and height per point, average and maximum heart rate, device name and sport. Reprocessing reads it, also after disconnecting.
 
-**Deleted days.** Deleting a day here records its Polar id (ADR-0009). Restoring needs the date, so `IgnoredSource` gets an optional `day`. Polar doesn't report sessions deleted there: the day stays until it is deleted here.
+**The same day from Strava or a file:** the first recording stays, the later one is attached (ADR-0001 §3). An attached Polar copy stores no track.
 
-**Disconnecting** deletes the connection; days stay, as for Strava. v4 documents no way to withdraw access, so the screen links to Polar's account page. Deleting the account deletes everything.
+**Deleted days.** `IgnoredSource` gets optional `start` and `end`. Every delete here fills them, also for days from files, which so far left no row; such a row doesn't stop a new upload. Polar sessions that overlap a deleted day are skipped. Rows from before have no times: such a day can return once. Sessions deleted at Polar are not reported, so the day stays.
 
-**What users see.** A Polar card in Settings and on the import page. Days name the Polar device, or "Polar". The privacy page says what is read and kept. The data download includes the connection's dates and the stored tracks.
+**Disconnecting** deletes the connection; days stay. The agreement (3.3) also demands that the token is **revoked**; v4 documents no way. Polar is asked before others can connect.
 
-**Switch.** Without client id, secret and token key, Polar appears nowhere and no request is sent.
+**Privacy.** The list returns all sports, with heart rate and notes. The Polar card and the privacy page say that it is read and only ski days are kept.
 
-**Shared:** `Track`, `process_track`, sources and now `StoredTrack`. **Polar's own:** connection, looking, sport ids. No common layer before a second provider needs it.
+**Naming Polar** (3.1.5, 7.4). Polar is credited wherever its data or anything derived shows: days, totals, pictures, mails, download. No logo, and no name in advertising without written consent.
+
+**If the agreement ends** (8.3, 8.4: at once), a command deletes connections, tracks and all days from Polar. A day with a Strava or file copy attached is rebuilt from that copy, without its corrections; if that fails, it goes too. Totals and badges are recalculated. Backups with Polar data are replaced by a new one and deleted.
+
+**Switch.** Without client id and secret, Polar appears nowhere and no request is sent.
+
+**Polar's own:** connection, looking, sport ids. No common layer before a second provider needs it.
 
 ## Consequences
 
-- **Schema:** one additive, reversible migration: two tables, one nullable column, one provider value.
+- **Schema:** one additive, reversible migration: two tables, two nullable columns, one provider value.
 - **Previous version:** Polar days stay visible but can't be processed again; one deleted there can return.
-- **First:** Python 3.12, on its own. **New packages:** `arcticlink`, `httpx`, one for encryption.
-- **If the agreement ends,** all days from Polar have to go.
-- **Harder:** every place that asks "Strava or file?" needs a third answer.
-- **Other providers, for information:** [Garmin](https://developer.garmin.com/gc-developer-program/overview/) needs an application; starter access has no history. [Suunto](https://apizone.suunto.com/) reviews companies and organisations, no personal use, and gives FIT files. [COROS](https://support.coros.com/hc/en-us/articles/17085887816340): the page could not be read.
+- **First:** Python 3.12. **New packages:** `arcticlink`, `httpx`.
+- **Others, for information:** [Garmin](https://developer.garmin.com/gc-developer-program/overview/) needs an application; starter access has no history. [Suunto](https://apizone.suunto.com/) reviews organisations, no personal use. [COROS](https://support.coros.com/hc/en-us/articles/17085887816340): page not readable.
 
 ## Open questions
 
-To check with a real account before others get it:
+For the owner:
 
-- Are a route's heights good enough to detect lifts? If not, the height samples come with the same request.
-- Is a missing time offset always zero?
-- Which ids do the two sports have, and does the list always name the sport?
+1. Accept Polar's agreement in your own name, with the duty to delete? *Yes.*
+2. No launch for others before Polar has answered on revoking? *Yes.*
+3. A day deleted **on Strava** can return from Polar, where it still exists. *Accept.*
+4. Tokens readable like Strava's, not encrypted as first proposed? *Yes.*
+
+With a real account: are a route's heights good enough for lifts, is a missing offset always zero, which ids do the two sports have?
