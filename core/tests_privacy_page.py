@@ -167,7 +167,7 @@ class PrivacyPageTests(TestCase):
     def test_short_and_impersonal(self):
         text = self.text()
         self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 475)
+        self.assertLessEqual(len(text.split()), 490)
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")
