@@ -17,6 +17,7 @@ from django.utils.crypto import get_random_string
 
 from core.confirm_first import question
 from core.models import UserProfile
+from core.ratelimit import hit
 from core.tests_account_pages import Page
 from core.tests_strava_signin import _response
 
@@ -283,6 +284,63 @@ class ConfirmFirstTests(TestCase):
         self.sign_in(password=False, address="")
         self.assert_refused(self.email(action_add="", email=OTHER))
         self.assertEqual(self.addresses(), [])
+
+    # ── The download ──
+
+    def download(self):
+        """POST, with the build and the limit watched. Returns the response and whether each was called."""
+        with (
+            mock.patch("core.views.build_export") as build,
+            mock.patch("core.views.hit", wraps=hit) as count,
+        ):
+            response = self.client.post(reverse("data_export"))
+            if response.streaming:
+                b"".join(response.streaming_content)
+        return response, build.called, count.called
+
+    def assert_nothing_done(self, built, counted):
+        self.assertEqual((built, counted), (False, False))
+
+    def test_download_after_the_password(self, _sent):
+        self.sign_in()
+        page = reverse("data_export")
+        self.assertEqual(self.client.get(page).status_code, 200)
+        response, *done = self.download()
+        self.assert_asked(response, "account_reauthenticate", page)
+        self.assert_nothing_done(*done)
+        self.confirm_by_password(page)
+        back = self.client.get(page)
+        self.assertEqual((back.status_code, back["Content-Type"]), (200, "text/html; charset=utf-8"))
+        response, *done = self.download()
+        self.assertEqual((response.status_code, response["Content-Type"]), (200, "application/zip"))
+        self.assertEqual(done, [True, True])
+        with self.later(310):
+            response, *done = self.download()
+        self.assert_asked(response, "account_reauthenticate", page)
+        self.assert_nothing_done(*done)
+
+    def test_download_after_the_code(self, sent):
+        self.sign_in(password=False)
+        page = reverse("data_export")
+        response, *done = self.download()
+        self.assert_asked(response, "account_request_reauthentication_code", page)
+        self.assert_nothing_done(*done)
+        self.confirm(sent, page)
+        response, *done = self.download()
+        self.assertEqual((response.status_code, done), (200, [True, True]))
+
+    def test_download_with_nothing_to_ask_for(self, sent):
+        self.sign_in(password=False, verified=False)
+        response, *done = self.download()
+        self.assert_refused(response)
+        self.assertContains(response, "Nothing was changed or downloaded.", status_code=403)
+        self.assert_nothing_done(*done)
+        sent.assert_not_called()
+
+    def test_download_signed_out(self, _sent):
+        response, *done = self.download()
+        self.assertEqual(urlsplit(response["Location"]).path, reverse("account_login"))
+        self.assert_nothing_done(*done)
 
     def test_a_view_may_let_go_on_who_cannot_be_asked(self, _sent):
         user = self.sign_in(password=False, verified=False)
