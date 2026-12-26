@@ -8,7 +8,7 @@ SlopeLog is a Django GIS web application that tracks ski activities, analyzes GP
 - Django 5.2.6 with GeoDjango
 - PostgreSQL 16 with PostGIS 3.4
 - Celery 5.5.1 + Redis 7 for async tasks
-- Python 3.11
+- Python 3.12
 - Docker & Docker Compose
 
 **Setup, project structure, models, URLs, configuration, Celery, deployment, logging, performance, CI details, troubleshooting and the Strava webhook rollout: [`docs/dev-guide.md`](docs/dev-guide.md).** Always use `python3`, never `python`; activate `venv` before running `manage.py` outside Docker.

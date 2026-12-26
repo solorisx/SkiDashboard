@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
@@ -95,7 +95,6 @@ jobs:
   # Not a required check. Proves before a promotion that the whole image builds; too slow for every PR.
   image:
     name: Docker image
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,6 +108,21 @@ jobs:
           docker run --rm slopelog sh -c 'cd /usr/share/fonts/truetype &&
           test -s wqy/wqy-microhei.ttc && test -s dejavu/DejaVuSans.ttf && test -s dejavu/DejaVuSans-Bold.ttf &&
           cd ../opentype/inter && test -s Inter-Regular.otf && test -s Inter-Bold.otf'
+      # Once, for the change of the Python version; the next commit takes it out. Dummy values, as in the job `test`
+      - name: Django system checks in the image
+        env:
+          DJANGO_SECRET_KEY: ci-only-not-secret
+          DATABASE_USER: django
+          DATABASE_PASSWORD: password
+          DATABASE_HOST: 127.0.0.1
+          DATABASE_PORT: "5432"
+          DATABASE_NAME: skidashboard
+          CSRF_TRUSTED_ORIGINS: http://localhost
+          LOG_LEVEL: WARNING
+        run: >-
+          docker run --rm -e DJANGO_SECRET_KEY -e DATABASE_USER -e DATABASE_PASSWORD -e DATABASE_HOST
+          -e DATABASE_PORT -e DATABASE_NAME -e CSRF_TRUSTED_ORIGINS -e LOG_LEVEL
+          slopelog sh -c 'python --version && echo "GDAL $(gdal-config --version)" && python manage.py check'
 
   # The browser tests, split over jobs that run at the same time; `screens` puts them together
   screens-shard:
@@ -151,7 +165,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.txt
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -343,7 +357,7 @@ jobs:
           fonts-wqy-microhei
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.txt
       # tblib carries the traceback of a failed test out of its worker process
