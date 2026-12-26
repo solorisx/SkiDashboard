@@ -53,7 +53,14 @@ const textsOf = (language: string): Catalogue =>
  */
 const SAME: Record<(typeof TRANSLATED)[number], string[]> = {
   de: [
-    // By file, in the order of the file
+    // Names
+    "app.name", "app.title", "strava.title",
+    "help.garmin", "help.apple", "help.polar", "help.suunto", "help.coros", "help.strava",
+    // Units
+    "fix.metres", "fix.kilometres", "recap.metres", "stat.kilometres", "trip.metres",
+    // Words that are the same in German
+    "areas.order.name", "bulk.ski", "bulk.snowboard", "day.pisteNumber", "feedback.browser", "group.freeride",
+    "offline.offline", "rarity.bronze", "rarity.gold", "settings.mails",
   ],
   fr: [
     // By file, in the order of the file
