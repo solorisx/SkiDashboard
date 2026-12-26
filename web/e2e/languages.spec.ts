@@ -4,6 +4,9 @@
 // Screens without a test of their own:
 // - e-mail address, password, data download, account deletion, sign-in: pages of the server, not of the client
 // - the offline page, "Loading…" and the error states: one line of text in a layout that the screens here have
+// - the empty and error states of the screens, the offline line, the question before signing out without a signal, the
+//   install hint and the new-version prompt: a few lines of text inside a screen; screens.spec.ts and pwa.spec.ts check
+//   their layout in English
 import type { APIRequestContext, Page, PlaywrightWorkerArgs } from "@playwright/test";
 
 import { STATE } from "../scripts/e2e-fixture";
@@ -63,6 +66,7 @@ const answered = "main :is(section, ul, ol, table, form, [role=status]) >> visib
 
 const SCREENS: Screen[] = [
   { name: "days", path: () => "/app/", shows: 'main a[href^="/app/days/"]' },
+  { name: "welcome", path: () => "/app/", shows: "main h1", mock: { "days?*": { items: [], count: 0 } } },
   { name: "day", path: (ids) => `/app/days/${ids.day}`, shows: "main [data-ready]", words: "main section dl dt" },
   { name: "fix", path: (ids) => `/app/days/${ids.fix}/fix`, shows: "[data-run]" },
   {
