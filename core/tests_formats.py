@@ -125,6 +125,8 @@ class NumberFilterTests(SimpleTestCase):
         self.assertEqual(format_money(Money("1234.5", "CHF")), f"CHF 1{NNBSP}234.50")
         self.assertEqual(format_money({"amount": 1500.0, "currency": "CHF"}), f"CHF 1{NNBSP}500.00")
         self.assertEqual(format_money(None), "")
+        with translation.override("fr"):
+            self.assertEqual(format_money(Money("1234.5", "CHF")), f"CHF 1{NNBSP}234.50")
 
 
 class NumberInALanguageTests(SimpleTestCase):

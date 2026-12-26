@@ -136,6 +136,26 @@ class DrawingTests(SimpleTestCase):
                 self.assertLessEqual({*all_seven, season_image.GARMIN_SENTENCE}, set(found))
                 self.assertLessEqual(set(single), set(texts(one, cost=per_day("1206.00"))))
 
+    def test_none_is_singular_in_french_only(self):
+        nothing = figures([], pistes=0, lifts=0, days=0)
+        for language, text in (("en", "0 ski days"), ("de", "0 Skitage"), ("fr", "0 journée de ski")):
+            with self.subTest(language), translation.override(language):
+                self.assertIn(text, [text for text, _ in self.render(nothing)[1]])
+
+    def test_the_yellow_lines_are_of_one_size(self):
+        sizes = []
+        real = ImageDraw.ImageDraw.text
+
+        def record(draw, xy, text, *args, **kwargs):
+            if "nouvelle" in text:
+                sizes.append(kwargs["font"].size)
+            return real(draw, xy, text, *args, **kwargs)
+
+        with translation.override("fr"), mock.patch.object(ImageDraw.ImageDraw, "text", record):
+            season_image.season_image(SEASON, figures([]), so_far=False, from_garmin=False)
+        self.assertEqual(len(sizes), 2)
+        self.assertEqual(len(set(sizes)), 1)
+
     def test_only_names_are_cut(self):
         areas = [area(LONG, days=1234, lifts=999, pistes=999) for _ in range(12)]
         for language in KNOWN:

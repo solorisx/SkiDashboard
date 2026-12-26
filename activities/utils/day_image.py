@@ -356,7 +356,7 @@ def _figures(picture, day, y):
         left += 44
     # One size for all rows: that of the row that needs the smallest
     sizes = [
-        fitted_font(draw, label, 33, RIGHT - left - picture.width(value, get_font(33, bold=True)) - 8, False).size
+        fitted_font(draw, label, 33, RIGHT - left - picture.width(value, get_font(33, bold=True)) - 20, False).size
         for label, value in rest
     ]
     for index, (label, value) in enumerate(rest):

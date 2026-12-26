@@ -263,6 +263,16 @@ class DrawingTests(SimpleTestCase):
         self.assertNotIn("Distance à ski", texts)
         self.assertIn("0,1 km", texts)
 
+    def test_the_labels_keep_their_distance_from_the_figures(self):
+        day = make_day(run(lift(1)), descent=123_456.0, distance=999_900.0, longest_run=99_900.0, lift_rides=1_234)
+        for language in KNOWN:
+            for inter in (image_basics.INTER, ("/nonexistent/a.otf", "/nonexistent/b.otf")):
+                with translation.override(language), mock.patch.object(image_basics, "INTER", inter):
+                    _, texts, _ = drawn(lambda: day_image._figures(image_basics.Picture(), day, 0))
+                for (label, before), (_, after) in zip(texts[2::2], texts[3::2]):
+                    with self.subTest(label, language=language, inter=inter[0]):
+                        self.assertGreaterEqual(after[0] - before[2], 18)  # 20, but for how a letter sits
+
     def test_long_words_get_a_smaller_font_and_are_whole(self):
         day = make_day(run(lift(1)), descent=123_456.0, distance=999_900.0, lift_rides=1_234)
         for language in KNOWN:

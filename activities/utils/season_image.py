@@ -60,8 +60,9 @@ def _headline(picture, recap):
     areas = len(recap["areas"])
     rest = count_text("in areas", areas) if areas else ""
     y = 331
+    size = min((fitted_font(picture.draw, line, 104, WIDTH - 52).size for line in lines), default=104)
+    font = get_font(size, bold=True)
     for line in lines:
-        font = fitted_font(picture.draw, line, 104, WIDTH - 52)
         box = (LEFT, y, LEFT + picture.width(line, font) + 52, y + 136)
         picture.draw.rectangle(box, fill=hex_to_rgb(COLOR_NEW))
         picture.text(LEFT + 26, y + 68, line, font, COLOR_ON_NEW)
