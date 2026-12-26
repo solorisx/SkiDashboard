@@ -157,6 +157,14 @@ class SendTests(ImportsMixin, TestCase):
         self.assertEqual(response["result"], "queued")
         self.assertNotEqual(response["id"], theirs.pk)
 
+    def test_no_storage_limit(self):
+        make_file(self.user, compressed_bytes=300 * 1024 * 1024)  # no such data is stored
+
+        response = self.send()
+
+        self.assertEqual(response.json()["result"], "queued")
+        self.assertEqual(UploadedFile.objects.count(), 2)
+
     def test_names_with_paths_and_control_characters_are_cleaned(self):
         response = self.send(name="../../et\x07c/da\u202ey.gpx")
 

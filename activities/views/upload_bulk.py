@@ -14,7 +14,7 @@ from django.http import Http404, JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
 from activities.ingest import bulk
-from activities.ingest.uploads import MSG_STORAGE_FULL, QUEUED, BulkDetails, store_upload
+from activities.ingest.uploads import QUEUED, BulkDetails, store_upload
 from core.ratelimit import hit, refund, wait_text
 
 logger = logging.getLogger(__name__)
@@ -110,10 +110,7 @@ def upload_file(request):
     if result.status != QUEUED:
         refund(limit)
 
-    body = {"status": result.status, "message": result.message}
-    if result.message == MSG_STORAGE_FULL:
-        body["stop"] = True
-    return JsonResponse(body)
+    return JsonResponse({"status": result.status, "message": result.message})
 
 
 @_import_view

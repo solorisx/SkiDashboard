@@ -26,9 +26,7 @@ from .errors import ApiError, ErrorOut
 router = ScopedRouter()
 logger = logging.getLogger(__name__)
 
-Reason = Literal[
-    "wrong_format", "no_track", "no_elevation", "too_large", "storage_full", "known", "deleted", "busy", "failed"
-]
+Reason = Literal["wrong_format", "no_track", "no_elevation", "too_large", "known", "deleted", "busy", "failed"]
 # The stored or returned message never leaves the server, only its code. A message without an entry is "failed"
 MESSAGES = {
     "wrong_format": (
@@ -49,7 +47,6 @@ MESSAGES = {
     ),
     "no_elevation": (files.MSG_NO_ELEVATION,),
     "too_large": (files.MSG_TOO_LARGE, files.MSG_TOO_MANY_POINTS, files.MSG_TOO_LONG, fit.MSG_TOO_MANY_MESSAGES),
-    "storage_full": (uploads.MSG_STORAGE_FULL,),
     "known": (uploads.MSG_DUPLICATE, uploads.MSG_ALREADY_IMPORTED),
     "deleted": (uploads.MSG_DELETED,),
     "busy": (uploads.MSG_BUSY,),
