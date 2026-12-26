@@ -1379,9 +1379,9 @@ for (const theme of ["light", "dark"] as const) {
       const name = `${LONG} mit Verlängerung`;
       const piste = { piste_ids: [5], ride_ids: [21], name, ref: null, difficulty: "intermediate", is_new_ever: false, is_new_season: false, listed: true };
       const ride = { ride_id: 11, lift_id: 1, name, type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
-      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [piste] };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", started_at: "2026-03-20T08:14:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [piste] };
       await mockDay(page, fiveNew());
-      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run], laps: [] } }));
       await page.goto("/app/days/1/fix");
       const card = page.locator("[data-run]");
       await expect(card).toBeVisible();
@@ -1995,11 +1995,11 @@ for (const theme of ["light", "dark"] as const) {
 
     test("fix: a long list of lifts scrolls under its search field", async ({ page, checkScreen }, info) => {
       const ride = { ride_id: 11, lift_id: 1, name: "Fictive Chair", type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
-      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [] };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", started_at: "2026-03-20T08:14:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [] };
       const types = ["chair_lift", "gondola", "t-bar", "drag_lift"];
       const many = Array.from({ length: 120 }, (_, i) => ({ id: i + 1, name: i === 2 ? `${LONG} mit Verlängerung` : `Fictive Lift ${i + 1}`, type: types[i % 4], metres: 40 + i * 70, counts: i !== 4 }));
       await mockDay(page, fiveNew());
-      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run], laps: [] } }));
       // Answered when the test says so
       let answer: (value: unknown) => void;
       const answered = new Promise((resolve) => (answer = resolve));
@@ -2068,6 +2068,241 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+/** A day with one run, lifts and pistes with long names. What is posted is there afterwards. */
+async function mockLaps(page: Page) {
+  const name = `${LONG} mit Verlängerung`;
+  const ride = { ride_id: 11, lift_id: 1, name: "Fictive Chair", type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+  const run = { id: 100, from: "2026-03-20T08:00:00Z", started_at: "2026-03-20T08:14:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [] };
+  const near = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: i === 0 ? name : `Fictive Lift ${i + 1}`, type: "gondola", metres: 40 + i * 70, counts: true }));
+  const slopes = Array.from({ length: 30 }, (_, i) => ({ piste_ids: [i + 1], name: i === 1 ? name : `Fictive Run ${i + 1}`, ref: String(i + 1), difficulty: GRADES[i % 6], metres: 20 + i * 40 }));
+  const state = { revision: "1-0", runs: [run], laps: [] as object[] };
+  const sent: { method: string; body: unknown }[] = [];
+  await mockDay(page, fiveNew());
+  await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: state }));
+  await page.route("**/api/v1/days/1/runs/100/lifts", (route) => route.fulfill({ json: near }));
+  await page.route("**/api/v1/days/1/lifts/*/pistes", (route) => route.fulfill({ json: slopes }));
+  await page.route("**/api/v1/days/1/laps**", async (route) => {
+    const { time, lifts: ids, pistes: chosen } = route.request().postDataJSON();
+    sent.push({ method: route.request().method(), body: { time, lifts: ids, pistes: chosen } });
+    const at = `2026-03-20T${String(Number(time.slice(0, 2)) - 1).padStart(2, "0")}${time.slice(2)}:00Z`;
+    const ridden = chosen.map(({ piste_ids }: { piste_ids: number[] }) => ({ ...slopes[piste_ids[0]! - 1], ride_ids: piste_ids, is_new_ever: false, is_new_season: false, listed: true }));
+    state.laps.push({ at: Date.parse(at) / 1000, lifts: ids.map((id: number, i: number) => ({ ...ride, ride_id: 60 + i, lift_id: id, name: near[id - 1]!.name, type: "gondola", at, corrected: true })), pistes: ridden });
+    state.revision = `1-${state.laps.length}`;
+    await route.fulfill({ status: 201, json: state });
+  });
+  await page.goto("/app/days/1/fix");
+  await expect(page.locator("[data-run]")).toBeVisible();
+  return { name, sent };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a missed lap`, () => {
+    test.use({ theme });
+    test("fix: a missed lap, from the button to its card, at three widths and with large text", async ({ page, checkScreen }, info) => {
+      test.setTimeout(90_000);
+      const { name, sent } = await mockLaps(page);
+      const form = page.locator("form");
+      const size = page.viewportSize()!;
+      /** Nothing cut, covered or too small, at the size of the project, at 320 px, and there with text of twice the size. */
+      const laidOut = async (screen: string) => {
+        const large = async (on: boolean) => page.evaluate((to) => void (document.documentElement.style.fontSize = to), on ? "200%" : "");
+        for (const [width, isLarge] of [[size.width, false], [320, false], [320, true]] as const) {
+          await page.setViewportSize({ width, height: size.height });
+          await large(isLarge);
+          expect(await overflow(page), `${screen} at ${width}`).toBeLessThanOrEqual(0);
+          const controls = page.locator("main form button, main [data-lap] button, #fix-add-lap, #fix-undo, main form label, main form input:not([type=checkbox])");
+          expect(await controls.evaluateAll((all) => all.filter((node) => node.getBoundingClientRect().height < 43.5 || node.scrollWidth > node.clientWidth + 1).map((node) => node.outerHTML.slice(0, 90)))).toEqual([]);
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/lap-${screen}-${width}${isLarge ? "-200" : ""}-${theme}.png`, fullPage: true });
+        }
+        await large(false);
+        await page.setViewportSize(size);
+        await allInView(page, () => checkScreen(`fix-lap-${screen}`));
+      };
+
+      await laidOut("button");
+      await page.getByRole("button", { name: "Add a lap the recording missed" }).click();
+      await expect(form.getByRole("group")).toHaveCount(1);
+      await expect(form).toContainText("Free: before 09:05, after 10:00. It only sets the order.");
+      await laidOut("empty");
+      const time = page.getByLabel("Time");
+      await time.fill("09:20");
+      await expect(form).toContainText("That time isn't free. The nearest free times are 09:13 and 10:01.");
+      await laidOut("time-taken");
+      await time.fill("08:40");
+      await expect(form.getByRole("group", { name: "Which lift?" })).toBeVisible();
+      await page.waitForTimeout(500);
+      await form.getByRole("button", { name }).click();
+      await expect(form.getByRole("button", { name: `Change lift 1: ${name}` })).toBeFocused();
+      await form.getByRole("button", { name: "Then another lift" }).click();
+      await laidOut("second-lift");
+      await form.getByRole("button", { name: /^Fictive Lift 3/ }).click();
+      const slopes = form.getByRole("group", { name: "Which pistes after it?" });
+      await slopes.getByRole("checkbox", { name }).check();
+      await slopes.getByRole("checkbox", { name: /Fictive Run 1/ }).first().check();
+      await expect(form.locator("[data-ticked]")).toHaveText("2 pistes ticked");
+      await laidOut("filled");
+
+      // Refused: everything stays
+      await page.route("**/api/v1/days/1/laps", (route) => route.fulfill({ status: 422, json: { error: { code: "no_room", message: "", fields: [] } } }), { times: 1 });
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toContainText("That time is taken by another ride, lap or recording.");
+      await expect(time).toBeFocused();
+      await laidOut("error");
+      await time.fill("08:41");
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(page.locator("[data-outcome]")).toHaveText("Lap added: 08:41.");
+      expect(sent).toEqual([{ method: "POST", body: { time: "08:41", lifts: [1, 3], pistes: [{ piste_ids: [2] }, { piste_ids: [1] }] } }]);
+      await expect(page.locator("[data-lap]")).toContainText("Added by you");
+      await expect(page.getByRole("button", { name: "Change this lap, 08:41" })).toBeFocused();
+      // The bar is above the tab bar
+      if (info.project.name === "phone") {
+        const bar = (await page.locator("[data-bar]").boundingBox())!;
+        expect(bar.y + bar.height).toBeLessThanOrEqual((await page.getByRole("navigation").boundingBox())!.y);
+      }
+      await laidOut("card");
+    });
+  });
+}
+
+test("fix: a missed lap by the keyboard alone", async ({ page }) => {
+  const { sent } = await mockLaps(page);
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  const button = page.getByRole("button", { name: "Add a lap the recording missed" });
+  await button.focus();
+  await press("Enter");
+  const form = page.getByRole("form", { name: "Add a lap the recording missed" });
+  await expect(form.locator("p").first()).toBeFocused();
+  await press("Escape");
+  await expect(button).toBeFocused();
+  await press("Enter");
+  await expect(form.locator("p").first()).toBeFocused();
+  // Cancel, then the time: on Tab the step after it opens
+  await press("Tab");
+  await expect(form.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await press("Tab");
+  // The A is for a browser that asks for AM or PM; others ignore it
+  await page.keyboard.type("0840a");
+  const which = form.getByRole("group", { name: "Which lift?" });
+  await expect(which.getByRole("button").first()).toBeVisible();
+  const search = which.getByRole("searchbox");
+  for (let i = 0; i < 4 && !(await search.evaluate((node) => node === document.activeElement)); i += 1) await press("Tab");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("lift 3");
+  await expect(form.locator("[data-found]")).toHaveText("1 lift found");
+  await press("Enter");
+  await expect(which.getByRole("button")).toHaveCount(1);
+  await press("Tab", "Enter");
+  await expect(form.getByRole("button", { name: "Change lift 1: Fictive Lift 3" })).toBeFocused();
+  await press("Tab");
+  await expect(form.getByRole("button", { name: "Take out lift 1: Fictive Lift 3" })).toBeFocused();
+  await press("Tab");
+  await expect(form.getByRole("button", { name: "Then another lift" })).toBeFocused();
+  const slopes = form.getByRole("group", { name: "Which pistes after it?" });
+  await expect(slopes.getByRole("checkbox").first()).toBeVisible();
+  await press("Tab");
+  await expect(slopes.getByRole("searchbox")).toBeFocused();
+  await press("Enter");
+  expect(sent).toEqual([]);
+  await press("Tab", "Space");
+  await expect(form.locator("[data-ticked]")).toHaveText("1 piste ticked");
+  await form.getByRole("button", { name: "Save" }).focus();
+  await press("Enter");
+  await expect(page.getByRole("button", { name: "Change this lap, 08:40" })).toBeFocused();
+  expect(sent).toHaveLength(1);
+  await expect(page.locator("[data-outcome]")).toHaveText("Lap added: 08:40.");
+});
+
+// Writes too, on a day of its own: a lap from before the recording, there after a reload, and changed, removed and undone
+test("fix: a missed lap added, changed and removed on the server, each undone, and the day follows", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone", "one writer");
+  await openFix(page, "14 Feb 2026");
+  const outcome = page.locator("[data-outcome]");
+  const card = page.locator("[data-lap]");
+  const form = page.locator("form");
+  // A tap right after an answer, on the same spot, counts as part of the one before
+  const pause = () => page.waitForTimeout(500);
+  const undo = async () => {
+    await pause();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(outcome).toHaveText("Undone.");
+  };
+  /** What the API says of the day: its lift rides, and what is new. */
+  const totals = () => page.evaluate(async () => {
+    const id = /days\/(\d+)/.exec(location.pathname)![1];
+    const day = await (await fetch(`/api/v1/days/${id}`)).json();
+    return { rides: day.lift_rides, runs: day.runs.length, descent: day.descent, distance: day.distance };
+  });
+  const runs = await page.locator("[data-run]").count();
+  const before = await totals();
+
+  const add = async (ticks: number) => {
+    await pause();
+    await page.locator("#fix-add-lap").click();
+    await page.getByLabel("Time").fill("05:30");
+    await pause();
+    // A lift with stations, so that there are pistes around its top
+    await form.getByRole("button", { name: /^Alpha Gondola/ }).click();
+    const boxes = form.getByRole("checkbox");
+    await expect(boxes.first()).toBeVisible();
+    for (let i = 0; i < ticks; i += 1) await boxes.nth(i).check();
+    await pause();
+    await form.getByRole("button", { name: "Save" }).click();
+  };
+  await add(2);
+  await expect(outcome).toHaveText("Lap added: 05:30.");
+  await expect(card).toHaveCount(1);
+  expect(await totals()).toEqual({ ...before, rides: before.rides + 1, runs: before.runs + 1 });
+  // Removed and put back, changed and put back
+  const shown = await card.innerText();
+  await pause();
+  await card.getByRole("button", { name: /^Remove/ }).click();
+  await expect(outcome).toHaveText("Lap removed: 05:30.");
+  await expect(card).toHaveCount(0);
+  expect(await totals()).toEqual(before);
+  await undo();
+  expect(await card.innerText()).toBe(shown);
+  await pause();
+  await card.getByRole("button", { name: /^Change/ }).click();
+  await expect(form.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await form.getByRole("checkbox").first().uncheck();
+  await page.getByLabel("Time").fill("05:45");
+  await pause();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(outcome).toHaveText("Lap changed: 05:45.");
+  await undo();
+  expect(await card.innerText()).toBe(shown);
+
+  await page.reload();
+  await expect(card).toHaveCount(1);
+  expect(await card.innerText()).toBe(shown);
+  await pause();
+  await card.getByRole("button", { name: /^Change/ }).click();
+  await expect(form.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  // To one without pistes: its lift stands with a run, and one tap brings the lap back
+  for (const at of [1, 0]) await form.getByRole("checkbox").nth(at).uncheck();
+  await pause();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(outcome).toContainText("Lifts saved: 05:30.");
+  await expect(card).toHaveCount(0);
+  expect(await totals()).toMatchObject({ rides: before.rides + 1 });
+  await undo();
+  expect(await card.innerText()).toBe(shown);
+
+  await pause();
+  await card.getByRole("button", { name: /^Remove/ }).click();
+  await expect(card).toHaveCount(0);
+  await add(1);
+  await expect(outcome).toHaveText("Lap added: 05:30.");
+  await undo();
+  await expect(card).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("[data-run]")).toHaveCount(runs);
+  await expect(card).toHaveCount(0);
+  expect(await totals()).toEqual(before);
+});
 
 // Writes to the seeded account: once, not in both sizes at a time, on a day that no other test opens
 test("fix: a lift added and undone on the server, also after a reload", async ({ page }, info) => {
