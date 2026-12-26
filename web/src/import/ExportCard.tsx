@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { action, link } from "../app/ui";
 import { deviceZone, formatNumber, formatTime } from "../format";
 import { PROBLEMS, t, tn } from "../messages/import";
-import { chooseType, NEEDS_FOLDER, type Preview, start, stop, typesDecide, useBulk } from "./bulk";
+import { chooseType, NEEDS_FOLDER, type Preview, start, stop, tryAgain, typesDecide, useBulk } from "./bulk";
 import { end } from "./firstRun";
 import type { Failure, Snapshot } from "./queue.js";
 
@@ -263,6 +263,19 @@ export function ExportCard({ busy, choose }: { busy: boolean; choose: Choose }) 
         <div role="alert" className="pt-3 font-semibold text-warning-text">
           <p>{t(`bulk.trouble.${trouble}`)}</p>
           {NEEDS_FOLDER.has(trouble) && <FolderButton off={false} choose={(files) => choose(files, true)} />}
+          {trouble === "not-loaded" && (
+            <button
+              type="button"
+              className={`${outlined} mt-2`}
+              onClick={() => {
+                // The button goes away while the files are read
+                document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
+                tryAgain();
+              }}
+            >
+              {t("app.retry")}
+            </button>
+          )}
         </div>
       )}
       {phase === "preview" && preview && <PreviewCard preview={preview} busy={busy} />}

@@ -113,6 +113,7 @@ afterEach(() => {
   cleanup();
   reset();
   dropBulk();
+  vi.doUnmock("./archive.js");
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -284,6 +285,22 @@ test("a shared export goes the way of a chosen one: it is read, and nothing is s
   expect(posted).toEqual([]);
   expect(held.size).toBe(0);
   expect(card()).toBeNull();
+});
+
+test("a shared export stays on the device until the import has loaded", async () => {
+  bulk = true;
+  share("export.zip", stravaZip());
+  vi.doMock("./archive.js", () => {
+    throw new TypeError("Failed to fetch dynamically imported module");
+  });
+  await opened();
+  await tap(t("shared.import"));
+  await until(() => expect(document.body.textContent).toContain(t("bulk.trouble.not-loaded")));
+  expect(held.size).toBe(1);
+  vi.doUnmock("./archive.js");
+  await tap(t("app.retry"));
+  await until(() => expect(document.body.textContent).toContain(tn("bulk.found", 40, { count: "40" })));
+  await until(() => expect(held.size).toBe(0));
 });
 
 test("a ZIP shared together with a file is refused, and the file is sent", async () => {

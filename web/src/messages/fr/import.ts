@@ -161,6 +161,8 @@ export const imports: Texts<typeof english> = {
   "bulk.trouble.not-zip": "Ce n’est pas un fichier ZIP.",
   "bulk.trouble.too-many-ski-files": "Il y a trop de journées de ski à importer en une fois.",
   "bulk.trouble.read-failed": "Le navigateur n’a pas pu lire le fichier. Choisissez-le à nouveau.",
+  "bulk.trouble.not-loaded":
+    "L’importation n’a pas pu être chargée. Vos fichiers sont en bon état. Réessayez quand vous aurez du réseau.",
   "bulk.trouble.unreadable": "Ces fichiers ne peuvent pas être lus.",
   "bulk.none": "Aucune journée de ski trouvée.",
   "bulk.noneChoose": "Aucune journée de ski trouvée. Choisissez ci-dessous quels types sont des journées de ski.",

@@ -146,6 +146,8 @@ export const imports = {
   "bulk.trouble.not-zip": "This is not a ZIP file.",
   "bulk.trouble.too-many-ski-files": "There are too many ski days to import at once.",
   "bulk.trouble.read-failed": "The browser could not read the file. Choose it again.",
+  "bulk.trouble.not-loaded":
+    "The import couldn't be loaded. Your files are fine. Try again when you have a signal.",
   "bulk.trouble.unreadable": "These files cannot be read.",
   "bulk.none": "No ski days found.",
   "bulk.noneChoose": "No ski days found. Choose below which types are ski days.",
