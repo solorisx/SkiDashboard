@@ -255,8 +255,10 @@ function apiReads(page: Page) {
     const status = (await request.response())?.status() ?? 0;
     done(request, status < 400 ? undefined : String(status));
   });
+  const waiting = () => (Date.now() - last < 200 ? ["just now"] : [...open].map(pathOf));
   const settled = async () => {
-    await expect.poll(() => (Date.now() - last < 200 ? ["just now"] : [...open].map(pathOf)), { message: "still asking the API" }).toEqual([]);
+    // Often: the default waits longer between two looks, in every test
+    await expect.poll(waiting, { message: "still asking the API", intervals: [50] }).toEqual([]);
     expect(failed, "questions to the API that failed").toEqual([]);
   };
   return settled;
