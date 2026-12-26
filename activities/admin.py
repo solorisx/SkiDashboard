@@ -1,7 +1,8 @@
 from django.contrib import admin
 from django.contrib import messages
+from core.admin_delete import CountedDeletion
 from .models import Activity, ActivityBadge, Badge
-from .models import StravaSyncSettings
+from .models import StravaSyncSettings, UploadedFile
 
 MAX_STRAVA_DESCRIPTION_BATCH = 50
 STRAVA_DESCRIPTION_STAGGER_SECONDS = 30
@@ -57,7 +58,8 @@ class SkiAreaWithActivitiesFilter(admin.SimpleListFilter):
 
 
 @admin.register(Activity)
-class ActivityAdmin(admin.ModelAdmin):
+class ActivityAdmin(CountedDeletion, admin.ModelAdmin):
+    counted = (("Uploaded files", UploadedFile, "source__activity"),)
     list_display = ["id", "name", "user", "start_time", "ski_area", "num_lift_rides", "strava_id"]
     list_filter = [SkiAreaWithActivitiesFilter, "start_time", "user"]
     search_fields = ["name", "user__username", "strava_id"]
