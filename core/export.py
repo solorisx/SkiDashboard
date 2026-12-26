@@ -54,7 +54,7 @@ tracks/        One GPX 1.1 file per day with a GPS track, named after the same i
 
 Not in this download:
 - The original files you uploaded.
-- Some recording details, such as the time and height of each point of a track and the heart rate of each lap.
+- Some recording details, such as the time and height of each point of a track.
   Days from Strava: Slopelog doesn't store the time and height of each point. Strava's own account export has them.
   Days from a file: both are in the file you uploaded.
 - Your password and the keys of the Strava connection.
@@ -115,6 +115,9 @@ def _lap(lap):
         **_summary(lap),
         "min_altitude": lap.min_altitude,
         "max_altitude": lap.max_altitude,
+        "avg_heart_rate": lap.avg_heart_rate,
+        "max_heart_rate": lap.max_heart_rate,
+        "total_calories": lap.total_calories,
         "lift_rides": [{**_ride(ride, ride.aerialway), "uphill": ride.uphill} for ride in lap.liftride_set.all()],
         "piste_rides": [_ride(ride, ride.piste) for ride in lap.pisteride_set.all()],
     }
@@ -134,11 +137,21 @@ def _activity(activity):
         "max_heart_rate": activity.max_heart_rate,
         "total_calories": activity.total_calories,
         "device_name": activity.device_name,
+        "sport_profile_name": activity.sport_profile_name,
+        "manually_modified": activity.manually_modified,
         "ski_area": _named(activity.ski_area),
         "trip_id": activity.trip_id,
         "cost": _money(activity.cost),
         "value": _money(activity.value),
-        "sources": [{"provider": s.provider, "external_id": s.external_id} for s in activity.sources.all()],
+        "sources": [
+            {
+                "provider": s.provider,
+                "external_id": s.external_id,
+                "imported_on": _time(s.imported_on),
+                "last_synced_on": _time(s.last_synced_on),
+            }
+            for s in activity.sources.all()
+        ],
         "badges": [
             {"natural_key": b.badge.natural_key, "name": b.badge.name, "achieved_on": _time(b.achieved_on)}
             for b in activity.badges.all()
@@ -211,6 +224,10 @@ def _profile(user):
         "is_premium": profile.is_premium,
         "premium_plan": profile.premium_plan,
         "premium_expires_at": _time(profile.premium_expires_at),
+        "premium_granted_at": _time(profile.premium_granted_at),
+        "premium_payment_source": profile.premium_payment_source,
+        "last_strava_sync": _time(profile.last_strava_sync),
+        "beta_tester": profile.beta_tester,
     }
 
 
@@ -242,6 +259,7 @@ def _account(user):
             for address in EmailAddress.objects.filter(user=user).order_by("pk")
         ],
         "date_joined": _time(user.date_joined),
+        "last_login": _time(user.last_login),
     }
 
 
@@ -250,6 +268,8 @@ def _strava(user):
     return {
         "connected": account is not None,
         "athlete_id": account.uid if account else None,
+        "date_joined": _time(account.date_joined) if account else None,
+        "last_login": _time(account.last_login) if account else None,
         "profile": _without_secrets(account.extra_data) if account else {},
     }
 
@@ -298,6 +318,7 @@ def _general(user):
                 "original_name": u.original_name,
                 "size_bytes": u.size_bytes,
                 "status": u.status,
+                "error": u.error,
                 "created_on": _time(u.created_on),
                 "processed_on": _time(u.processed_on),
                 "activity_id": u.source.activity_id if u.source else None,
