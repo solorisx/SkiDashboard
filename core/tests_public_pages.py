@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import get_resolver, reverse
 from django.utils import translation
+from django_countries import countries
 
 from core.languages import KNOWN
 from core.models import UserProfile
@@ -108,6 +109,7 @@ class PublicPagesTestCase(TestCase):
             "unknown area": f"?in={a}:1&in=999999:3",
             "refused": f"?in={a}:101",
             "refused price": f"?in={a}:1:5-USD",
+            "refused price of an area": f"?in={a}:1:1000-CHF",
             "nothing chosen": "?area=&days=",
         }
 
@@ -255,6 +257,14 @@ class SearchEngineTests(PublicPagesTestCase):
                         ],
                     )
                     self.assertEqual(list(self.client.cookies), [])
+
+    def test_the_switch_keeps_any_input(self):
+        """Browsers send the query encoded, but a link by hand need not be: its bytes go on as they came."""
+        query = b'area=1&days=\xc3\xa9"<%C3%A9 +'
+        response = self.client.get("/season-pass-calculator/", QUERY_STRING=query.decode("latin-1"))
+        self.assertEqual(response.context["request"].GET["days"], 'é"<é  ')
+        (switch,) = SWITCH.findall(response.content.decode())
+        self.assertIn('href="/de/season-pass-calculator/?area=1&amp;days=%C3%A9%22%3C%C3%A9%20+"', switch)
 
     def test_no_switch_elsewhere_or_with_one_language(self):
         for name in ("account_login", "privacy_policy"):
@@ -464,6 +474,11 @@ class NameTests(SimpleTestCase):
         self.assertEqual(sorted(names, key=by_name), ordered)
         # The order doesn't depend on the one before
         self.assertEqual(sorted(["Évian", "Evian"], key=by_name), sorted(["Evian", "Évian"], key=by_name))
+
+    def test_no_german_country_with_sharp_s(self):
+        with translation.override("de"):
+            self.assertEqual(country_name("BY"), "Belarus")
+            self.assertEqual([code for code in countries.countries if "ß" in country_name(code)], [])
 
     def test_country_names(self):
         for language, name in (("en", "Austria"), ("de", "Österreich"), ("fr", "Autriche")):

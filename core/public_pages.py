@@ -50,4 +50,6 @@ def country_name(code):
         return name
     if code == "MK":
         return _("North Macedonia")  # not in German there, and in French the name of before 2019
+    if code == "BY" and get_language()[:2] == "de":
+        return "Belarus"
     return _countries_in(get_language()[:2]).gettext(name).replace("'", "’")

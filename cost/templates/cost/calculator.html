@@ -28,7 +28,7 @@
 <div class="parts">
 <div class="ask">
     <form class="box" method="get" action="{% public_url 'season_pass_calculator' %}">
-        {% if refused %}<p class="errors" role="alert">{{ refused }}</p>{% endif %}
+        {% if refused %}<p class="errors" id="refused" role="alert">{{ refused }}</p>{% endif %}
         <div class="entry head" aria-hidden="true"><span>{% trans "Ski area" %}</span><span>{% trans "Days" %}</span></div>
         {% for row in rows %}
         <div class="entry">
@@ -41,7 +41,7 @@
         {% if row.own %}
         <p class="own">
             {% comment %}A number field drops the comma while one types: "6,50" would become 650{% endcomment %}<label for="own-{{ row.area }}">{% blocktrans with area=row.own.area currency=row.own.code %}Your day-ticket price at {{ area }} in {{ currency }}{% endblocktrans %}</label>
-            <input id="own-{{ row.area }}" type="text" name="own-{{ row.area }}-{{ row.own.code }}" inputmode="decimal" value="{{ row.own.value }}">
+            <input id="own-{{ row.area }}" type="text" name="own-{{ row.area }}-{{ row.own.code }}" inputmode="decimal" value="{{ row.own.value }}"{% if price_refused and row.own.wrong %} aria-invalid="true" aria-describedby="refused"{% endif %}>
         </p>
         {% endif %}
         {% endfor %}

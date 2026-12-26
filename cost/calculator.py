@@ -34,6 +34,7 @@ ZONE = ZoneInfo("Europe/Zurich")  # where a pre-sale ends; the server's own time
 NUMBER = re.compile(r"[0-9]{1,18}")
 
 OWN_MOST = Decimal("999.99")  # the highest day-ticket price a visitor can enter
+TYPED_MOST = 20  # the longest text that comes back in the field of a refused price
 PRICE = re.compile(r"[0-9]{1,18}(\.[0-9]{1,2})?|\.[0-9]{1,2}")
 OWN_FIELD = re.compile(r"own-([0-9]{1,18})-(CHF|EUR)")  # the form's field of a visitor's price
 TYPED_FIELD = re.compile(r"own-([0-9]{1,18})-(.*)", re.DOTALL)  # also one that is refused
@@ -43,6 +44,10 @@ EURO = frozenset("AD AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MC ME MT NL
 
 class Refused(Exception):
     """Inputs the page does not take; the message says why."""
+
+
+class RefusedPrice(Refused):
+    """A typed price that isn't one."""
 
 
 def today():
@@ -56,6 +61,15 @@ def _number(text):
 def _typed(price):
     """A price as somebody typed it: "67,50" is "67.50"."""
     return price.strip().replace(",", ".")
+
+
+def price_hint(names):
+    """The refusal of the prices of these areas: which, and how to write one. Without a name, only how."""
+    most = {"most": OWN_MOST}
+    if not names:
+        return _("Enter a day-ticket price from 0 to %(most)s, in CHF or EUR.") % most
+    text = _("%(areas)s: enter a day-ticket price from 0 to %(most)s, for example 67.50.")
+    return text % {**most, "areas": ", ".join(names)}
 
 
 def _own_price(text):
@@ -86,7 +100,7 @@ def _wanted(entries):
             continue
         price = _own_price(text)
         if price is None:
-            raise Refused(_("Enter a day-ticket price from 0 to %(most)s, in CHF or EUR.") % {"most": OWN_MOST})
+            raise RefusedPrice(price_hint(()))
         if own.setdefault(area_id, price) != price:
             raise Refused(_("Enter one day-ticket price for each ski area."))
     if not wanted:
@@ -130,7 +144,7 @@ def from_form(query):
     for area, text in fields:
         price = _own_price(text)
         if area is None or price is None:
-            raise Refused(_("Enter a day-ticket price from 0 to %(most)s, in CHF or EUR.") % {"most": OWN_MOST})
+            raise RefusedPrice(price_hint(()))
         if own.setdefault(int(area), price) != price:
             raise Refused(_("Enter one day-ticket price for each ski area."))
     return wanted, {area_id: price for area_id, price in own.items() if area_id in wanted}
@@ -149,23 +163,27 @@ def from_address(query):
 def as_typed(query):
     """Refused inputs, so that they can be put right in the form.
 
-    Returns (area id, days text, own price) per row, and {area id: currency or None} of the areas that had a price,
-    whether or not it can be taken; only one that can is given back.
+    Returns (area id, days text, own price) per row, {area id: currency or None} of the areas that had a price,
+    whether or not it can be taken, and {area id: text} of the prices that can't, as they were typed.
     """
-    prices, asked = {}, {}
+    prices, asked, wrong = {}, {}, {}
 
-    def note(area_id, amount, code):
+    def note(area_id, text, code):
+        amount = _typed(text)
         asked.setdefault(area_id, None)
         price = _own_price(f"{amount}-{code}")
         if price:
             prices.setdefault(area_id, price)
+        elif amount and code in ("CHF", "EUR"):
+            # Nobody types a longer price: that isn't given back
+            wrong.setdefault(area_id, text.strip() if len(text) <= TYPED_MOST else "")
         if code in ("CHF", "EUR") and asked[area_id] is None:
             asked[area_id] = code
 
     for name in query:
         if field := TYPED_FIELD.fullmatch(name):
             for value in query.getlist(name):
-                note(int(field[1]), _typed(value), field[2])
+                note(int(field[1]), value, field[2])
     typed = list(zip(query.getlist("area"), query.getlist("days")))
     for entry in query.getlist("in"):
         area, _sep, rest = entry.partition(":")
@@ -179,7 +197,7 @@ def as_typed(query):
         (_number(area), days if _number(days) is not None else "", prices.get(_number(area)))
         for area, days in typed[:AREAS]
     ]
-    return rows, asked
+    return rows, asked, wrong
 
 
 def _plain(amount):
@@ -196,19 +214,19 @@ def address(wanted, own):
     return "&".join(f"in={entry}" for entry in sorted(entries))
 
 
-def form_rows(entries, areas, fields):
+def form_rows(entries, areas, fields, wrong):
     """The rows of the form: those filled in, and one empty one while there is room.
 
     ``entries`` are (area id, days, own price); ``fields`` is {area id: currency} of the areas that get a price field.
-    An area entered twice has its field at the first row only.
+    ``wrong`` are the prices that were refused, as typed. An area entered twice has its field at the first row only.
     """
     rows, asked = [], set()
     for area, days, price in entries[:AREAS]:
         own = None
         if area in areas and area in fields and area not in asked:
             asked.add(area)
-            value = _plain(price[0]) if price else ""
-            own = {"area": areas[area], "code": fields[area], "value": value}
+            value = wrong.get(area, _plain(price[0]) if price else "")
+            own = {"area": areas[area], "code": fields[area], "value": value, "wrong": area in wrong}
         rows.append({"area": area, "days": days, "own": own})
     return rows + [{"area": None, "days": "", "own": None}] * (len(rows) < AREAS)
 

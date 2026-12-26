@@ -1222,6 +1222,10 @@ msgstr "Entrez de 1 à %(days)s jours pour chaque domaine skiable."
 msgid "Enter a day-ticket price from 0 to %(most)s, in CHF or EUR."
 msgstr "Entrez un prix de carte journalière de 0 à %(most)s, en CHF ou en EUR."
 
+#, python-format
+msgid "%(areas)s: enter a day-ticket price from 0 to %(most)s, for example 67.50."
+msgstr "%(areas)s : entrez un prix de carte journalière de 0 à %(most)s, par exemple 67.50."
+
 msgid "Enter one day-ticket price for each ski area."
 msgstr "Entrez un seul prix de carte journalière par domaine skiable."
 

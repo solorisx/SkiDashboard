@@ -52,8 +52,8 @@ def language_switch(context):
     current = getattr(request, "public_language", "en")
     if len(live()) < 2 or not request.resolver_match:
         return {}
-    # What was entered in the calculator stands in the address and stays
-    query = "?" + quote(request.META["QUERY_STRING"], safe="=&:%+") if context.get("inputs") else ""
+    # What was entered in the calculator stands in the address and stays. WSGI gives its bytes as latin-1
+    query = "?" + quote(request.META["QUERY_STRING"].encode("latin-1"), safe="=&:%+") if context.get("inputs") else ""
     languages = [
         {
             "code": language,
