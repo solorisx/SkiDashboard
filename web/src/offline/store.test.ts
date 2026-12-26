@@ -27,7 +27,7 @@ class FakeCache {
   }
 }
 let all: Map<string, FakeCache>;
-/** The entry files that a worker has stored. */
+/** The entry files that a worker has stored, below the asset folder. */
 let programs: Set<string>;
 let onPut: () => void | Promise<void>;
 let server: (request: Request) => Promise<Response>;
@@ -63,7 +63,7 @@ beforeEach(async () => {
   vi.stubGlobal("caches", {
     open: async (name: string) => all.get(name) ?? all.set(name, new FakeCache()).get(name)!,
     match: async (url: string, { cacheName }: { cacheName?: string }) =>
-      cacheName ? all.get(cacheName)?.match(url) : programs.has(new URL(url).pathname.split("/").at(-1)!) || undefined,
+      cacheName ? all.get(cacheName)?.match(url) : programs.has(url.replace(at("/static/app/assets/"), "")) || undefined,
     keys: async () => [...all.keys()],
     delete: async (name: string) => all.delete(name),
   });
@@ -560,13 +560,13 @@ test("each build has answers of its own", async () => {
   const script = document.createElement("script");
   script.type = "module";
   const names: string[] = [];
-  for (const build of ["index-one.js", "index-two.js"]) {
+  for (const build of ["index-one.js", "index-two.js", "de/index-one.js"]) {
     script.setAttribute("src", `/static/app/assets/${build}`);
     vi.spyOn(document, "querySelector").mockReturnValue(script);
     vi.resetModules();
     names.push((await import("./wipe")).cacheOf("1"));
   }
-  expect(names).toEqual(["slopelog-data-1-index-one.js", "slopelog-data-1-index-two.js"]);
+  expect(names).toEqual(["slopelog-data-1-index-one.js", "slopelog-data-1-index-two.js", "slopelog-data-1-de/index-one.js"]);
 });
 
 test("the start of the app deletes what is too old by itself", async () => {
@@ -643,6 +643,29 @@ test("while an update isn't complete, the answers of the build that can still st
   programs.clear();
   await sweep();
   expect([...all.keys()]).toEqual([cacheOf("1")]);
+});
+
+test("after a change of the language: the days of the other build are read, and stay while it can start", async () => {
+  for (const [build, own] of [["index-old.js", "de/index-new.js"], ["de/index-old.js", "index-new.js"]] as const) {
+    all.clear();
+    readable(build, [DAYS]);
+    // A file of the same name in the other folder is another program
+    programs = new Set([build]);
+    readable(own.replace("new", "gone"), []);
+    const script = document.createElement("script");
+    script.type = "module";
+    script.setAttribute("src", `/static/app/assets/${own}`);
+    vi.spyOn(document, "querySelector").mockReturnValue(script);
+    vi.resetModules();
+    const fresh = await import("./store");
+    await settle();
+    await fresh.sweep();
+    expect(await (await fresh.stored(at(DAYS)))!.json()).toEqual([build]);
+    expect([...all.keys()].toSorted()).toEqual([`slopelog-data-1-${build}`, `slopelog-data-1-${own}`].toSorted());
+    programs = new Set([own, build.replace(/^de\/|^/, build.startsWith("de/") ? "" : "de/")]);
+    await fresh.dropOlder();
+    expect([...all.keys()]).toEqual([`slopelog-data-1-${own}`]);
+  }
 });
 
 test("over several updates that don't complete, only what can start stays", async () => {
