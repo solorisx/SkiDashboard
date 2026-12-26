@@ -12,6 +12,7 @@ from django.shortcuts import redirect
 from django.utils.translation import gettext as _
 from activities.strava_link import connected
 from .confirm_first import CLIENT_CONNECT_PAGES, before_connecting
+from .languages import browser_language
 from .models import UserProfile
 from .moved import uses_new
 
@@ -22,9 +23,10 @@ logger = logging.getLogger(__name__)
 def create_user_profile(request, user, **kwargs):
     """
     This signal is triggered when a new user signs up via allauth.
-    It automatically creates a UserProfile instance.
+    It automatically creates a UserProfile instance, in the browser's language also if that one isn't live yet.
+    A profile that is there keeps what it has. Connected first, as "core" is the first app.
     """
-    UserProfile.objects.get_or_create(user=user)
+    UserProfile.objects.get_or_create(user=user, defaults={"language": browser_language(request)})
 
 
 @receiver(user_signed_up)
