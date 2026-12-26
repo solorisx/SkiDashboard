@@ -28,6 +28,7 @@ from core.management.commands.compile_texts import LOCALE
 from core.middleware import TRANSLATED
 from core.models import UserProfile
 from core.ratelimit import RateLimitResult, wait_text
+from core.tests_account_deletion import confirmed
 from core.tests_languages import live_languages
 
 LANGUAGES = [language for language in KNOWN if language != "en"]
@@ -130,6 +131,7 @@ SHARED = {
     "Connect with Strava": "strava.thenEmail",
     "Forgot your password?": "strava.orForgot",
 }
+SCRIPT_TEXTS = ("You signed out here, but Slopelog didn't answer.", "Try again")
 FIELD = re.compile(r"%\(\w+\)[sd]|%[sd]|<[^>]+>|(?:https?|mailto):\S+?(?=\")")
 
 
@@ -341,7 +343,7 @@ class ScriptTextTests(SimpleTestCase):
 
     def test_the_other_languages(self):
         for language in LANGUAGES:
-            for english in ("You signed out here, but Slopelog didn't answer.", "Try again"):
+            for english in SCRIPT_TEXTS:
                 text = catalog(language)[english].string
                 with self.subTest(text):
                     self.assertNotRegex(text, "[<>&'\"\\\\\n\u2028\u2029]")
@@ -361,3 +363,21 @@ class OldPagesTests(TestCase):
                 self.assertContains(response, '<html lang="en"')
                 for german in ("Datenschutz", "Abmelden", "Nochmals", "abgemeldet"):
                     self.assertNotContains(response, german)
+
+    def test_a_part_that_is_not_there(self):
+        """The 404 page has the frame of the old app: no word of it may be in another language."""
+        user = User.objects.create_user("anna", "anna@example.com", "pw")
+        self.client.force_login(user)
+        confirmed(self.client, 0)
+        pages = []
+        for language in ("en", "de"):
+            UserProfile.objects.update_or_create(user=user, defaults={"language": language, "profile_confirmed": True})
+            with live_languages("de"):
+                response = self.client.get(reverse("data_export_part", args=[1]))
+            self.assertEqual(response.status_code, 404)
+            page = re.sub(r"[A-Za-z0-9]{64}", "TOKEN", response.content.decode())
+            # Only the script's two sentences, shown when signing out failed, are the person's
+            for english in SCRIPT_TEXTS:
+                page = page.replace(catalog("de")[english].string, english.replace("'", "\\'"))
+            pages.append(page)
+        self.assertEqual(*pages)

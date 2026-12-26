@@ -2,6 +2,7 @@
 # Tone: du, ss, «» without spaces. Words as in web/src/messages/de/
 msgid ""
 msgstr ""
+"POT-Creation-Date: 2026-12-26 00:00+0000\n"
 "Language: de\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "MIME-Version: 1.0\n"

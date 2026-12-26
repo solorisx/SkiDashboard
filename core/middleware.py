@@ -2,6 +2,7 @@ from django.conf import settings
 from django.http import HttpResponse
 from django.utils import translation
 from django.utils.cache import patch_vary_headers
+from django.utils.functional import Promise
 import logging
 
 from core.languages import browser_language, language_of, live
@@ -96,6 +97,7 @@ class ProfileConfirmationMiddleware:
             if language := getattr(request, "page_language", None):
                 response["Content-Language"] = language
                 patch_vary_headers(response, ("Accept-Language",))
+                self._write_out_messages(request)
             return response
         finally:
             # The active language belongs to the thread, which answers the next request too
@@ -104,6 +106,13 @@ class ProfileConfirmationMiddleware:
                     translation.activate(before)
                 else:
                     translation.deactivate()
+
+    @staticmethod
+    def _write_out_messages(request):
+        """allauth leaves some messages as lazy texts, which are stored only after the language has been restored."""
+        for message in getattr(getattr(request, "_messages", None), "_queued_messages", ()):
+            if isinstance(message.message, Promise):
+                message.message = str(message.message)
 
     def process_view(self, request, view_func, view_args, view_kwargs):
         if request.resolver_match.view_name not in TRANSLATED:
