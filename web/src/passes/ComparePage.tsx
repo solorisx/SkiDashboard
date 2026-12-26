@@ -14,11 +14,11 @@ type ComparedPass = ComparisonRow["passes"][number];
 
 export const label = (season: string) => `${season.slice(0, 4)}/${season.slice(7)}`;
 
+const range = ({ low, high }: ComparisonRow) => priceText(low, low.amount === high.amount ? null : high);
+
 /** The total of a row; a lower bound while ticket days lack a price. */
-export function total({ low, high, unpriced_days }: ComparisonRow) {
-  if (unpriced_days) return t("passes.atLeast", { amount: money(low) });
-  return priceText(low, low.amount === high.amount ? null : high);
-}
+export const total = (row: ComparisonRow) =>
+  row.unpriced_days ? t("passes.atLeast", { amount: money(row.low) }) : range(row);
 
 /** "Fictive Card + Home Hill", or day tickets only. */
 export const title = ({ passes }: ComparisonRow) => passes.map((pass) => pass.name).join(" + ") || t("compare.ticketsOnlyTitle");
@@ -30,6 +30,14 @@ export function inSentence(found: Comparison, at: number | null) {
   return row.passes.length ? title(row) : t("compare.ticketsOnly");
 }
 
+/** The row that was, or would be, cheapest: a whole sentence for passes by name and for day tickets only. */
+export function cheapest(ahead: "compare" | "plan", row: ComparisonRow) {
+  const atLeast = row.unpriced_days > 0;
+  const amount = atLeast ? money(row.low) : range(row);
+  if (!row.passes.length) return t(`${ahead}.cheapestTickets${atLeast ? ".atLeast" : ""}`, { amount });
+  return tn(`${ahead}.cheapest${atLeast ? ".atLeast" : ""}`, row.passes.length, { what: title(row), amount });
+}
+
 function headline(found: Comparison) {
   const [first, second] = found.named;
   if (found.verdict === "incomplete") {
@@ -39,7 +47,7 @@ function headline(found: Comparison) {
     return t("compare.close", { first: inSentence(found, first!), second: inSentence(found, second!) });
   }
   if (first === null) return t(found.running ? "compare.yoursSoFar" : "compare.yours");
-  return t("compare.cheapest", { what: inSentence(found, first!), amount: total(found.rows[first!]!) });
+  return cheapest("compare", found.rows[first!]!);
 }
 
 export const large = "text-[length:max(1rem,min(1.5rem,8vw))] leading-tight font-extrabold tracking-tight text-balance";

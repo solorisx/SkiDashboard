@@ -7,7 +7,7 @@ import { type NextComparison, nextSeasonQuery } from "../api/passes";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatNumber } from "../format";
 import { t, tn } from "../messages/passes";
-import { box, Counted, heading, inSentence, label, large, Missing, Row, Saved, title, total } from "./ComparePage";
+import { box, cheapest, Counted, heading, inSentence, label, large, Missing, Row, Saved, title } from "./ComparePage";
 import { card, Note } from "./PassesPage";
 import { useTicketEditor } from "./PriceForm";
 
@@ -47,15 +47,14 @@ function headline(found: NextComparison): { days?: string; says: string } {
   if (found.verdict === "close") {
     return { days, says: t("plan.close", { first: inSentence(found, first!), second: inSentence(found, second!) }) };
   }
-  const what = inSentence(found, first!);
-  if (first === null) return { days, says: t("plan.yours", { what }) };
-  return { days, says: t("plan.cheapest", { what, amount: total(found.rows[first!]!) }) };
+  if (first === null) return { days, says: tn("plan.yours", found.mine!.passes.length) };
+  return { days, says: cheapest("plan", found.rows[first!]!) };
 }
 
 /** The top line as one sentence. */
 function sentence(found: NextComparison) {
   const { days, says } = headline(found);
-  return days ? t("plan.said", { days, says }) : says;
+  return days ? `${days} ${says}` : says;
 }
 
 function Top({ found, current, pending }: { found: NextComparison; current: string; pending: boolean }) {
@@ -69,7 +68,7 @@ function Top({ found, current, pending }: { found: NextComparison; current: stri
       </p>
       <h2 className={large}>
         {/* Small and on its own line: with long names the sentence is high enough */}
-        {days && <span className="block text-sm font-semibold tracking-normal">{t("plan.lead", { days })}</span>}
+        {days && <span className="block text-sm font-semibold tracking-normal">{`${days} `}</span>}
         {says}
       </h2>
       {found.verdict === "incomplete" && <p className="pt-1 text-sm text-text-secondary">{tn("compare.noWinner", found.missing.length)}</p>}
