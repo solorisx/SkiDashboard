@@ -53,9 +53,9 @@ def season_pass_calculator(request):
         if known:
             result = calculator.compare(listed, known, own, today)
     if refused:
-        entries = calculator.as_typed(query)
-        # A price that was typed stays in its field
-        fields = {area: price[1] for area, _days, price in entries if price}
+        entries, asked = calculator.as_typed(query)
+        # A price field that was there stays, also when what it held is refused
+        fields = {area: code or listed.currencies[area] for area, code in asked.items() if area in listed.areas}
     else:
         entries = [(area, days, own.get(area)) for area, days in wanted.items()]
         entries.sort(key=lambda entry: listed.areas[entry[0]])

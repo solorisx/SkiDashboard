@@ -81,6 +81,7 @@
             <li>
                 {% if row.cheapest %}<p class="pill">{% trans "Cheapest" %}</p>{% endif %}
                 <h3><span>{{ row.name }}</span> <span>{{ row.cost }}</span></h3>
+                {% if row.covers %}
                 {% if row.bar %}
                 <svg class="bar" width="100%" height="16" aria-hidden="true" focusable="false">
                     <rect class="track" y="3" width="100%" height="10"/>
@@ -88,6 +89,7 @@
                     <rect class="saved" y="3" width="{{ row.bar.low }}%" height="10"/>
                     <line class="price" x1="{{ row.bar.price }}%" x2="{{ row.bar.price }}%" y1="0" y2="16"/>
                 </svg>
+                {% endif %}
                 <p class="small">{{ row.covers }}. {{ row.saves }}.{% if row.after %} {{ row.after }}.{% endif %}</p>
                 {% for name, price in row.prices %}<p class="small">{% if name %}{{ name }}: {% endif %}{{ price }}</p>{% endfor %}
                 {% for note in row.notes %}<p class="small">{{ note }}</p>{% endfor %}
@@ -109,8 +111,9 @@
                 <span>
                     {% if ticket.price %}{{ ticket.price }}{% if ticket.season %} <small>{% blocktrans with season=ticket.season %}price of {{ season }}{% endblocktrans %}</small>{% endif %}{% endif %}
                     {% if ticket.own %}{{ ticket.own }} <small>{% trans "your price" %}</small>{% endif %}
-                    {% if not ticket.price and not ticket.own %}{% trans "No price" %}{% endif %}
-                    {% if ticket.no_rate %}<small>{% blocktrans with currency=ticket.no_rate %}Your price isn't counted: there is no exchange rate for {{ currency }}.{% endblocktrans %}</small>{% endif %}
+                    {% if not ticket.price and not ticket.own and not ticket.uncounted %}{% trans "No price" %}{% endif %}
+                    {% if ticket.uncounted %}<small class="note">{% blocktrans with price=ticket.uncounted.price currency=ticket.uncounted.code %}{{ price }} listed, not counted: there is no exchange rate for {{ currency }}.{% endblocktrans %}</small>{% endif %}
+                    {% if ticket.no_rate %}<small class="note">{% blocktrans with currency=ticket.no_rate %}Your price isn't counted: there is no exchange rate for {{ currency }}.{% endblocktrans %}</small>{% endif %}
                 </span>
             </li>
             {% endfor %}

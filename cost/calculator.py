@@ -35,6 +35,7 @@ NUMBER = re.compile(r"[0-9]{1,18}")
 OWN_MOST = Decimal("999.99")  # the highest day-ticket price a visitor can enter
 PRICE = re.compile(r"[0-9]{1,18}(\.[0-9]{1,2})?|\.[0-9]{1,2}")
 OWN_FIELD = re.compile(r"own-([0-9]{1,18})-(CHF|EUR)")  # the form's field of a visitor's price
+TYPED_FIELD = re.compile(r"own-([0-9]{1,18})-(.*)", re.DOTALL)  # also one that is refused
 # Countries that pay in euro, for the currency of that field
 EURO = frozenset("AD AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MC ME MT NL PT SI SK SM VA XK".split())
 
@@ -140,14 +141,39 @@ def from_address(query):
 
 
 def as_typed(query):
-    """Refused inputs as (area id, days text, own price), so that they can be put right in the form."""
-    own = {_number(area): _own_price(text) for area, text in _own_fields(query) if area is not None}
-    typed = [(area, days, own.get(_number(area))) for area, days in zip(query.getlist("area"), query.getlist("days"))]
+    """Refused inputs, so that they can be put right in the form.
+
+    Returns (area id, days text, own price) per row, and {area id: currency or None} of the areas that had a price,
+    whether or not it can be taken; only one that can is given back.
+    """
+    prices, asked = {}, {}
+
+    def note(area_id, amount, code):
+        asked.setdefault(area_id, None)
+        price = _own_price(f"{amount}-{code}")
+        if price:
+            prices.setdefault(area_id, price)
+        if code in ("CHF", "EUR") and asked[area_id] is None:
+            asked[area_id] = code
+
+    for name in query:
+        if field := TYPED_FIELD.fullmatch(name):
+            for value in query.getlist(name):
+                note(int(field[1]), value.strip(), field[2])
+    typed = list(zip(query.getlist("area"), query.getlist("days")))
     for entry in query.getlist("in"):
         area, _sep, rest = entry.partition(":")
-        days, _sep, price = rest.partition(":")
-        typed.append((area, days, _own_price(price)))
-    return [(_number(area), days if _number(days) is not None else "", price) for area, days, price in typed[:AREAS]]
+        days, sep, price = rest.partition(":")
+        typed.append((area, days))
+        if sep and _number(area) is not None:
+            amount, _sep, code = price.partition("-")
+            note(_number(area), amount, code)
+    asked.update({area_id: price[1] for area_id, price in prices.items()})
+    rows = [
+        (_number(area), days if _number(days) is not None else "", prices.get(_number(area)))
+        for area, days in typed[:AREAS]
+    ]
+    return rows, asked
 
 
 def _plain(amount):
@@ -168,11 +194,13 @@ def form_rows(entries, areas, fields):
     """The rows of the form: those filled in, and one empty one while there is room.
 
     ``entries`` are (area id, days, own price); ``fields`` is {area id: currency} of the areas that get a price field.
+    An area entered twice has its field at the first row only.
     """
-    rows = []
+    rows, asked = [], set()
     for area, days, price in entries[:AREAS]:
         own = None
-        if area in areas and area in fields:
+        if area in areas and area in fields and area not in asked:
+            asked.add(area)
             value = _plain(price[0]) if price else ""
             own = {"area": areas[area], "code": fields[area], "value": value}
         rows.append({"area": area, "days": days, "own": own})
@@ -342,7 +370,15 @@ def compare(listed, wanted, own, on):
         found = [(day, price_of(area_id, day)) for day in dates]
         found = [(day, row) for day, row in found if usable(row)]
         ticket = {"name": listed.areas[area_id], "days": _days(wanted[area_id])}
-        ticket.update(price=None, season=None, own=None, no_rate=None)
+        ticket.update(price=None, season=None, own=None, no_rate=None, uncounted=None)
+        # Listed, but in a currency without a rate: shown, as it is not part of any amount
+        rows = [row for row in (listed_price(area_id, day) for day in dates) if row and not usable(row)]
+        if rows:
+            code = str(rows[0].price.currency)
+            rows = [row for row in rows if str(row.price.currency) == code]
+            low = min(row.price.amount for row in rows)
+            high = max((highest_price(row) or row.price).amount for row in rows)
+            ticket["uncounted"] = {"price": money(code, low, high), "code": code}
         if len(found) < len(dates):
             missing.append((area_id, listed.areas[area_id]))
         if any(isinstance(row, OwnPrice) for _day, row in found):
@@ -382,6 +418,9 @@ def compare(listed, wanted, own, on):
     factors = {"CHF": Decimal(1), **values}
 
     def cost(row):
+        if row.unpriced and not row.low:
+            # Nothing is known to add up
+            return _("Day-ticket price missing")
         if row.unpriced:
             return _("at least %(amount)s") % {"amount": money(currency, row.low)}
         return money(currency, row.low, row.high)
@@ -411,24 +450,28 @@ def compare(listed, wanted, own, on):
     scale = max((max(price, high) for price, _n, _low, high, _u, _a in found.values()), default=0) or 1
     rows = []
     for row in shown:
-        item = {"name": title(row), "cost": cost(row), "bar": None, "notes": []}
+        item = {"name": title(row), "cost": cost(row), "bar": None, "covers": None, "notes": []}
         item["cheapest"] = result.verdict == "cheapest" and row is result.rows[0]
         if row.passes:
             price, covered, low, high, unpriced, after = found[row.passes]
-            item["bar"] = {
-                "low": _percent(low, scale),
-                "high": _percent(high, scale),
-                "price": _percent(price, scale),
-            }
+            # An empty bar would read as nothing saved where that isn't known
+            unknown = unpriced and not high
+            if not unknown:
+                item["bar"] = {
+                    "low": _percent(low, scale),
+                    "high": _percent(high, scale),
+                    "price": _percent(price, scale),
+                }
             item["covers"] = ngettext(
                 "Covers %(covered)s of your %(days)s day", "Covers %(covered)s of your %(days)s days", len(days)
             ) % {"covered": covered, "days": len(days)}
             saved = money(currency, low, high)
-            item["saves"] = (
-                _("Saves day tickets for at least %(amount)s") % {"amount": money(currency, low)}
-                if unpriced
-                else _("Saves day tickets for %(amount)s") % {"amount": saved}
-            )
+            if unknown:
+                item["saves"] = _("What it saves isn't known, as a day-ticket price is missing")
+            elif unpriced:
+                item["saves"] = _("Saves day tickets for at least %(amount)s") % {"amount": money(currency, low)}
+            else:
+                item["saves"] = _("Saves day tickets for %(amount)s") % {"amount": saved}
             item["after"] = after
             item["prices"] = [
                 (listed.names[pk] if len(row.passes) > 1 else None, _price_text(offers[pk], on, prices[pk][2]))
@@ -444,6 +487,8 @@ def compare(listed, wanted, own, on):
     if len(result.left_out) == len(listed.offers):
         verdict = "none"
     head = {"state": verdict, "days": _days(len(days)), "tickets": cost(no_pass), "enter": None}
+    if no_pass.unpriced and not no_pass.low:
+        head["tickets"] = None
     # Said once: not again below where the verdict names day tickets itself
     named = [result.rows[0], *result.close[:1]] if verdict in ("cheapest", "close") else []
     if no_pass in named:
@@ -470,7 +515,7 @@ def compare(listed, wanted, own, on):
             "areas": ", ".join(name for _area_id, name in missing)
         }
         # The first field that is still to be filled in
-        head["enter"] = next((area_id for area_id, _name_ in missing if area_id in fields), None)
+        head["enter"] = next((area_id for area_id, _name_ in missing if area_id in fields and area_id not in own), None)
     else:
         head["title"] = _("No listed pass can be compared")
         head["cost"] = None

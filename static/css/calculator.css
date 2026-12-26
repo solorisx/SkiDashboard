@@ -62,6 +62,7 @@
 .results h3 { margin: 0; font-size: 1rem; }
 .results h3 > *, .tickets li > * { min-width: 0; }
 .tickets li { padding-block: 0.5rem; }
+.tickets .note { display: block; }
 
 .pill {
     display: inline-block;

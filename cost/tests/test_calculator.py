@@ -590,6 +590,70 @@ class OwnPriceTests(CalculatorTestCase):
         response = self.get(f"area={a}&days=101&own-{a}-CHF=1000", status=400)
         self.assertNotContains(response, 'value="1000"', status_code=400)
 
+    def test_without_any_ticket_price_it_is_said_and_no_saving_of_0(self):
+        TicketPrice.objects.all().delete()
+        response = self.get(self.days())
+        result = response.context["result"]
+        self.assertNotRegex(response.content.decode(), "CHF\xa00(?![0-9])")
+        self.assertIsNone(result["head"]["tickets"])
+        rows = self.rows(result)
+        self.assertEqual(rows["Day tickets only"]["cost"], "Day-ticket price missing")
+        self.assertEqual(rows["Marmot Alp"]["cost"], "at least CHF\xa0600")
+        self.assertIsNone(rows["Two Peaks Card"]["bar"])
+        self.assertEqual(rows["Two Peaks Card"]["covers"], "Covers 12 of your 12 days")
+        self.assertContains(response, "What it saves isn&#x27;t known, as a day-ticket price is missing.")
+
+    def test_the_link_leads_to_a_field_that_is_still_empty(self):
+        ComparisonRate.objects.all().delete()
+        SkiArea.objects.filter(pk=self.larch.pk).update(country="AT")
+        response = self.get(self.days("60-EUR"))
+        self.assertIsNone(response.context["result"]["head"]["enter"])
+        self.assertNotContains(response, 'class="enter"')
+        TicketPrice.objects.all().delete()
+        query = f"in={self.marmot.pk}:2&in={self.larch.pk}:10:60-EUR"
+        self.assertEqual(self.get(query).context["result"]["head"]["enter"], self.marmot.pk)
+
+    def test_a_listed_price_without_a_rate_is_shown_as_not_counted(self):
+        make_ticket(self.larch, 50, 65, price_currency="EUR")
+        for price, counted in (("85-CHF", "CHF\xa085"), ("", None)):
+            cache.clear()
+            response = self.get(self.days(price))
+            ticket = next(t for t in response.context["result"]["tickets"] if t["name"] == "Larch Ridge")
+            self.assertEqual(ticket["own"], counted)
+            self.assertEqual(ticket["uncounted"], {"price": "EUR\xa050 to 65", "code": "EUR"})
+            self.assertContains(response, "EUR\xa050 to 65 listed, not counted: there is no exchange rate for EUR.")
+
+    def test_a_refused_form_keeps_empty_and_invalid_price_fields(self):
+        a = self.larch.pk
+        for query in (
+            f"area={a}&days=101&own-{a}-CHF=",
+            f"area={a}&days=1&own-{a}-CHF=1000",
+            f"area={a}&days=1&own-{a}-CHF=abc",
+            f"area={a}&days=1&own-{a}-USD=5",
+            f"in={a}:1:1000-CHF",
+            f"in={a}:1:",
+        ):
+            with self.subTest(query):
+                cache.clear()
+                response = self.get(query, status=400)
+                own = response.context["rows"][0]["own"]
+                self.assertEqual((own["code"], own["value"]), ("CHF", ""))
+        # The currency of the field stays
+        response = self.get(f"area={a}&days=101&own-{a}-EUR=", status=400)
+        self.assertContains(response, f'name="own-{a}-EUR"', status_code=400)
+
+    def test_an_area_entered_twice_has_one_price_field(self):
+        a = self.larch.pk
+        for query in (
+            f"area={a}&days=101&area={a}&days=1&own-{a}-CHF=85",
+            f"in={a}:101:85-CHF&in={a}:1:85-CHF",
+            f"in={a}:1:5-CHF&in={a}:1:6-CHF",
+        ):
+            with self.subTest(query):
+                cache.clear()
+                response = self.get(query, status=400)
+                self.assertContains(response, f'id="own-{a}"', count=1, status_code=400)
+
     def test_nothing_is_written_to_the_price_tables(self):
         def prices():
             return [list(model.objects.order_by("pk").values()) for model in (TicketPrice, PassOffer, ComparisonRate)]
