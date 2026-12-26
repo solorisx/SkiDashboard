@@ -7,7 +7,7 @@ import type { SeasonPass } from "../api/passes";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/passes";
 import { chf, seasonPass, ticketDay, ticketDays } from "./fixtures";
-import { PassesPage } from "./PassesPage";
+import { money, PassesPage } from "./PassesPage";
 
 let without: () => Response;
 const asked: string[] = [];
@@ -31,6 +31,11 @@ function show(answer: () => Response | Promise<Response>, timeZone = "Europe/Zur
     </QueryClientProvider>,
   );
 }
+
+test("money keeps the point in every language", () => {
+  const price = { currency: "CHF", amount: "1234.50" };
+  expect((["en", "de", "fr"] as const).map((language) => money(price, language))).toEqual(Array(3).fill("CHF\u00a01\u202f234.50"));
+});
 
 const main = () => document.querySelector("main")!.textContent!.replace(/[\u00a0\u202f]/g, " ");
 

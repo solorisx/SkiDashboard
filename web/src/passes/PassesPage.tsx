@@ -8,16 +8,17 @@ import { TICKET } from "../app/Nav";
 import { Lead } from "../app/look";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatAmount, formatDate, formatNumber } from "../format";
+import { LANGUAGE } from "../messages/language";
 import { t, tn } from "../messages/passes";
 import { inOrder, passLead } from "./lead";
 
-function figure({ amount }: Money) {
+function figure({ amount }: Money, language = LANGUAGE) {
   const value = amount.replace(/^-/, "");
-  return formatAmount(value, /\.0*$|^\d+$/.test(value) ? 0 : 2);
+  return formatAmount(value, /\.0*$|^\d+$/.test(value) ? 0 : 2, language);
 }
 
 /** "CHF 1 206", "CHF 54.44". The text of the API, never calculated with; a minus sign is left to the sentence. */
-export const money = (value: Money) => `${value.currency}\u00a0${figure(value)}`;
+export const money = (value: Money, language = LANGUAGE) => `${value.currency}\u00a0${figure(value, language)}`;
 
 /** A day ticket: "CHF 65 to 89" where the highest price is told too. */
 export const priceText = (lowest: Money, highest: Money | null) =>
@@ -206,7 +207,7 @@ function Card({ pass }: { pass: SeasonPass }) {
 }
 
 /** "CHF 268 and EUR 60"; currencies are never added up. */
-export const totalsText = (totals: Money[]) => totals.map(money).join(t("passes.and"));
+export const totalsText = (totals: Money[]) => totals.map((total) => money(total)).join(t("passes.and"));
 
 export const missingText = (count: number) => tn("passes.missing", count, { count: formatNumber(count) });
 

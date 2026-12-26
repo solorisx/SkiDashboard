@@ -89,8 +89,14 @@ test("seconds for the API, the same everywhere", () => {
   expect(formatTimeWithSeconds("2026-01-09T23:30:05Z", "Asia/Tokyo")).toBe("08:30:05");
 });
 
-// Time zone lookups take no arguments
-const FIXED = /Intl\.(?:DateTimeFormat|NumberFormat|DisplayNames)\(\s*[^\s)]|\.toLocale(?:Date|Time)?String\(/;
+// Matched over the whole file, as a call can run over lines. Without arguments only the device's time zone is asked
+// for: a formatter made so would follow the device's language.
+const FIXED = /Intl\.(?:DateTimeFormat|NumberFormat|DisplayNames)\s*\((?!\s*\)\s*\.resolvedOptions\b)|\.toLocale(?:Date|Time)?String\(/g;
+
+/** The line each match starts on. */
+function formedIn(text: string) {
+  return [...text.matchAll(FIXED)].map(({ index }) => text.slice(text.lastIndexOf("\n", index) + 1).split("\n", 1)[0]!.trim());
+}
 
 test("no date, number or country is put into words anywhere else", () => {
   const sources = import.meta.glob<string>(["./**/*.{ts,tsx}", "!./**/*.test.{ts,tsx}", "!./generated/**", "!./format.ts"], {
@@ -99,11 +105,26 @@ test("no date, number or country is put into words anywhere else", () => {
     eager: true,
   });
   expect(Object.keys(sources).length).toBeGreaterThan(100);
-  const found = Object.entries(sources).flatMap(([file, text]) =>
-    text.split("\n").flatMap((line) => (FIXED.test(line) ? [`${file}: ${line.trim()}`] : [])),
-  );
+  const found = Object.entries(sources).flatMap(([file, text]) => formedIn(text).map((line) => `${file}: ${line}`));
   // A date for computing with, not for reading
   expect(found).toEqual([expect.stringMatching(/^\.\/passes\/PassesPage\.tsx: .*Intl\.DateTimeFormat\("en-CA"/)]);
+});
+
+test.each([
+  'new Intl.NumberFormat("de")',
+  'new Intl.NumberFormat(\n  "de",\n)',
+  "new Intl.NumberFormat().format(3)",
+  "new Intl.DateTimeFormat().format(day)",
+  "Intl.DateTimeFormat(undefined, { timeZone })",
+  'new Intl.DisplayNames(["de"], { type: "region" })',
+  "day.toLocaleDateString()",
+])("the source test finds %s", (source) => {
+  expect(formedIn(source)).toHaveLength(1);
+});
+
+test("the source test leaves the device's time zone lookup alone", () => {
+  expect(formedIn("Intl.DateTimeFormat().resolvedOptions().timeZone")).toEqual([]);
+  expect(formedIn("new Intl.DateTimeFormat()\n  .resolvedOptions().timeZone")).toEqual([]);
 });
 
 test("a place is named in the language asked for, Czechia in English as before", () => {
