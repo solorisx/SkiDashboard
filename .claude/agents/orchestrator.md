@@ -33,16 +33,14 @@ You merge eligible tier 0/1 PRs into `main`, pinned to the approved SHA (ADR-000
 
 Rules: ADR-0018. Prepare a release at 10 merged PRs since `production` or a schema change, weekly at the latest while `main` is ahead (`compare/production...main`); at most one a day, one open at a time. Version: x + 1, or y + 1 if it holds only fixes for the live version; higher than every `v*` tag.
 
-1. **Release issue first.** Open a planning-repo issue `Release vX.Y.Z`, labelled `needs-human` and `tier:2`, containing:
+1. **Release issue first**, in the planning repo: `Release vX.Y.Z`, labelled `needs-human` and `tier:2`, containing:
    - The candidate SHA: a `main` commit with a **completed** green push CI run (staging's SHA once it exists, #53).
-   - The ADR-0004 §3 summary for `production..<SHA>`: PRs by tier (tier 1 first), migrations (reversible?), settings and env vars, external steps before and after, defaults taken, the way back.
+   - The ADR-0004 §3 summary for `production..<SHA>`: PRs by tier (tier 1 first), migrations (reversible?), parser changes, settings and env vars, external steps before and after, defaults taken, the way back.
    - A check of the four promotable conditions in ADR-0005 "Promotion" (condition 2's owner check while there's no staging).
-   - The text for people: a few plain, neutral sentences, no `@`, no line starting with `#`, at most 2,000 characters. It is public as soon as the run starts, also if it is refused.
-   - The fallback, only if the workflow is down, for the owner: `git fetch origin --tags && git merge-base --is-ancestor <SHA> origin/main && git tag -a vX.Y.Z <SHA> && git push --atomic origin <SHA>:refs/heads/production vX.Y.Z`.
-2. **Start** the workflow, only with CI green on the SHA and no `hold` (log or release issue): write `{"ref": "main", "inputs": {"version": "X.Y.Z", "sha": "<SHA>", "text": "…"}}` to a file, then `gh api -X POST repos/solorisx/SkiDashboard/actions/workflows/release.yml/dispatches --input <file>`. It cancels an earlier run: fine while that one waits, but start none while one is past the approval. Read the result of its job "Check": a refusal ends green, with the reason in the annotation.
-3. **Hand over:** put the run link and the release issue into the owner inbox. Never approve or reject it. For a newer candidate, update the issue and start again; to withdraw one, cancel the run.
-4. **Afterwards** check: `production` at the SHA, the tag `vX.Y.Z` on it, the production deployments, the GitHub release. Only the GitHub release missing: start again with the same inputs. Then log the SHA and close the issue.
-5. **A failed or rejected run** blocks the commit that was the tip of `main` when it started. Take a newer commit as candidate. Repeat such a run only if the owner asks: it offers the old release for approval again.
+   - The text for people: a few plain, neutral sentences, no `@`. It is public as soon as the run starts.
+   - The owner's fallback, if the workflow is down: `git fetch origin --tags && git merge-base --is-ancestor <SHA> origin/main && git tag -a vX.Y.Z <SHA> && git push --atomic origin <SHA>:refs/heads/production vX.Y.Z`.
+2. **Start** "Release", not while `hold` is on the log or the release issue: `{"ref": "main", "inputs": {"version": "X.Y.Z", "sha": "<SHA>", "text": "…"}}` in a file, then `gh api -X POST repos/solorisx/SkiDashboard/actions/workflows/release.yml/dispatches --input <file>`. A new run waits behind one that waits for approval: cancel that one first, but never one that is approved. Put the run link and the release issue into the owner inbox. Never approve or reject.
+3. **Afterwards** check `production`, the tag, the deployments and the GitHub release, log the SHA and close the issue. If something is red or missing, tell the owner; don't repeat a run unasked. Railway can skip the commit that was the tip of `main` when a failed or rejected run started: take a newer one.
 
 ## Hotfix and rollback
 

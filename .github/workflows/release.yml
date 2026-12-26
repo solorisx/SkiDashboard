@@ -1,5 +1,4 @@
-# Moves `production` to a tested commit of `main` and gives it a version number, after the owner's approval (ADR-0018).
-# The steps are in .github/scripts/release.py. The code of the released commit never runs here.
+# After the owner's approval, moves `production` to a tested commit of `main` and tags it with its version (ADR-0018)
 name: Release
 run-name: Release ${{ inputs.version }}
 
@@ -9,98 +8,84 @@ on:
       version:
         description: Version, such as 1.2.0
         required: true
-        type: string
       sha:
         description: Commit on main, the full SHA
         required: true
-        type: string
       text:
         description: What is new, for people. Public
         required: true
-        type: string
 
-permissions:
-  contents: read
-  actions: read # the runs on the commit
-  checks: read
+permissions: {}
 
-# One release at a time. A newer run cancels one that waits for the approval
 concurrency:
   group: release
-  cancel-in-progress: true
+  cancel-in-progress: false # never stop a release that is being pushed
 
-# The inputs reach the script by these only, never as part of a command
-env:
-  RELEASE_VERSION: ${{ inputs.version }}
-  RELEASE_SHA: ${{ inputs.sha }}
-  RELEASE_TEXT: ${{ inputs.text }}
+env: # the inputs reach the shell as variables only
+  VERSION: ${{ inputs.version }}
+  SHA: ${{ inputs.sha }}
+  TEXT: ${{ inputs.text }}
 
 jobs:
-  # Ends green also if the answer is no: the hosting skips a commit with a failed run
-  check:
-    name: Check
+  validate:
+    name: Validate
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the CI run of the commit
     outputs:
-      mode: ${{ steps.check.outputs.mode }} # release, publish or no
-      base: ${{ steps.check.outputs.base }}
-      title: ${{ steps.check.outputs.title }}
+      commit: ${{ steps.short.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/heads/main
-          fetch-depth: 0 # all branches and tags
-          persist-credentials: false
-      - name: Check
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/release.py check
-
-  # Waits for the owner. Its name is what the approval request shows
-  release:
-    name: ${{ needs.check.outputs.title || 'Release' }}
-    needs: check
-    if: needs.check.outputs.mode == 'release'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/main
+          ref: ${{ github.sha }} # the workflow's own commit, not the one to be released
           fetch-depth: 0
           persist-credentials: false
-      # The approval can come days later
-      - name: Check again
+      - run: .github/scripts/release-check.sh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BASE: ${{ needs.check.outputs.base }}
-        run: python3 .github/scripts/release.py recheck
-      - name: Move production and set the tag
+      - id: short
+        run: echo "commit=${SHA::7}" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Release ${{ inputs.version }} (${{ needs.validate.outputs.commit }})
+    needs: validate
+    environment: release # waits for the owner's approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the GitHub release
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .github/scripts/release-check.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Push production and the tag
         env:
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
-        run: ssh-agent python3 .github/scripts/release.py push
-
-  # Can fail without harm: the release is live by then, and the same run again adds what is missing
-  publish:
-    name: GitHub release
-    needs: [check, release]
-    if: >-
-      ${{ !cancelled() && (needs.release.result == 'success' || needs.check.outputs.mode == 'publish') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    continue-on-error: true
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/main
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Publish
-        continue-on-error: true # for the job's own check, which would be red otherwise
+        run: |
+          [ -n "$RELEASE_KEY" ] || { echo "::error title=Release::The secret RELEASE_KEY is not set."; exit 1; }
+          eval "$(ssh-agent -s)" > /dev/null
+          trap 'kill "$SSH_AGENT_PID"' EXIT
+          printf '%s\n' "$RELEASE_KEY" | ssh-add -q -
+          # From "GitHub's SSH key fingerprints" in GitHub's documentation
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf '%s\n' "$TEXT" | git tag -a "v$VERSION" "$SHA" --cleanup=whitespace -F -
+          # Both or neither, never forced. What GitHub answers is shown only after an error: this log is public
+          git push --atomic "git@github.com:$GITHUB_REPOSITORY.git" "$SHA:refs/heads/production" "refs/tags/v$VERSION" \
+            2> "$RUNNER_TEMP/push" || { cat "$RUNNER_TEMP/push"; echo "::error title=Release::The push failed. If the connection broke, look where production is."; exit 1; }
+      - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/release.py publish
+        run: |
+          printf '%s\n' "$TEXT" | gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "v$VERSION" --notes-file - ||
+            { echo "::error title=Release::v$VERSION is live. Only its GitHub release is missing: create it by hand from the tag."; exit 1; }

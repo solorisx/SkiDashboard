@@ -66,4 +66,4 @@ A release is prepared at 10 merged pull requests or a schema change, weekly at t
 
 ## Note, 2026-12-26
 
-Instead of "Flow" 1 and 2: the orchestrator starts "Release" with number, commit and text. That sets the tag after the approval, in one push with `production`. No tag starts anything, and an unapproved number stays free.
+Simpler, at the owner's wish: the orchestrator starts "Release" with number, commit and text, and the push after the approval sets the tag. No tag starts it. A refusal or an error ends red and nothing repairs itself; a newer run waits. If Railway then skips a commit: look, or take a newer one.

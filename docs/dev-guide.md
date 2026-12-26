@@ -795,11 +795,9 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 
 ### Releases
 
-`.github/workflows/release.yml` (ADR-0018) is started on `main` with a version, a full commit SHA and a text for people. It checks them, waits for the owner's approval, checks again, moves `production` and sets the tag `v<version>` in one push, and publishes the GitHub release. The steps are in `.github/scripts/release.py`, their tests in `core/tests_release_script.py`.
+`.github/workflows/release.yml` (ADR-0018) is started on `main` with a version, a full commit SHA and a text for people. `.github/scripts/release-check.sh` checks them, before the owner's approval and again after it. Then one push moves `production` and sets the tag `v<version>`, and the GitHub release is published. Tests: `core/tests_release_workflow.py`.
 
-- A run that can't release ends green and says why in its summary: Railway skips a commit with a failed run
-- If only the GitHub release is missing, the same inputs again add it, without an approval
-- The names of the required checks are in the script (`REQUIRED_CHECKS`), and so are the files that count as the parser (`PARSER_FILES`): keep both up to date
+If a step fails, the run stops with an error and nothing is repaired by itself. If only the GitHub release is missing, create it by hand from the tag.
 
 ### Rolling back
 
