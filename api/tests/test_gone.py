@@ -95,7 +95,7 @@ class Totals(GoneTestCase):
         (entry,) = day["runs"]
         self.assertEqual([lift["lift_id"] for lift in entry["lifts"]], [self.gone_lift.pk, self.lifts[1].pk])
         self.assertEqual({p for item in entry["pistes"] for p in item["piste_ids"]}, {p.pk for p in self.pistes[:2]})
-        self.assertEqual(day["area_lifts"], {"ridden": 1, "total": 9, "new": 1})
+        self.assertEqual(day["area_lifts"], {"ridden": 1, "total": 9, "new": 1, "today": 1})
         lines = self.get(f"/api/v1/days/{self.activity.pk}/map")
         self.assertEqual({line["id"] for line in lines["lifts"]}, {self.gone_lift.pk, self.lifts[1].pk})
         self.assertEqual({line["id"] for line in lines["pistes"]}, {piste.pk for piste in self.pistes[:2]})
