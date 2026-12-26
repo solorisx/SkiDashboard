@@ -1,0 +1,53 @@
+{% extends "base/public.html" %}
+{# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
+{# English text: b2172c23f692284fb65a4c9a8c479a4779eb94d8db2c75d239345d27c8da219c #}
+
+{% block title %}Slopelog — Protection des données{% endblock %}
+
+{% block page_class %} legal{% endblock %}
+
+{% block main %}
+<article id="privacy-text" class="card">
+    <h1>Protection des données</h1>
+    <p id="translation">Ceci est une traduction. Si elle diffère du <a href="{% url 'privacy_policy' %}" hreflang="en">texte anglais</a>, c’est le texte anglais qui fait foi.</p>
+    <p class="help">Dernière modification : 26 décembre 2026</p>
+
+    <p>Slopelog est un service de suivi des journées de ski exploité depuis la Suisse et hébergé chez <a href="https://railway.com/">Railway</a>.</p>
+
+    <h2>Ce qui est enregistré</h2>
+    <ul>
+        <li>Compte : nom, adresse e-mail, empreinte (hash) du mot de passe, réglages et statut de l’adhésion.</li>
+        <li>Strava, s’il est connecté : profil, jetons d’accès et activités de ski alpin et de snowboard avec tracé GPS, heures, fréquence cardiaque, calories et appareil.</li>
+        <li>Fichiers importés : le fichier d’origine, jusqu’à ce que vous supprimiez l’activité ou votre compte. Si une importation échoue, seules les informations sur le fichier et l’erreur sont conservées.{% if bulk_import %} D’un export Strava, seuls sont envoyés les fichiers comptés comme journées de ski ou de snowboard, avec leur nom, leur type et leur numéro Strava. Les activités privées sont comprises. Sans la liste d’activités de l’export, tous les fichiers GPX et FIT choisis sont envoyés.{% endif %}</li>
+        <li>Remontées, pistes, séjours, badges, vos corrections, abonnements de saison et prix de cartes journalières.</li>
+    </ul>
+    <p>Ces données montrent vos journées de ski, aident à améliorer la détection des remontées et servent à compter combien de personnes utilisent Slopelog. Elles ne sont pas vendues. Pas de publicité ni d’outils d’analyse.</p>
+
+    <h2>Strava</h2>
+    <p>Slopelog lit votre liste d’activités et n’importe que le ski alpin et le snowboard. Les activités que personne d’autre que vous ne peut voir ne sont demandées que si vous activez cette option. Les tracés comprennent alors aussi le début et la fin que vous masquez sur Strava, même après la désactivation, jusqu’à ce que vous connectiez Strava à nouveau. Les tracés déjà présents ici les gardent. Si, sur Strava, vous supprimez une activité importée ou la rendez privée, elle est aussi supprimée ici. Quand les activités privées sont activées, et après leur désactivation jusqu’à ce que vous connectiez Strava à nouveau, celles qui sont rendues privées restent. Les journées importées depuis votre propre fichier restent. Quand l’accès en écriture est activé, Slopelog peut ajouter vos remontées à une description sur Strava.</p>
+
+    <h2>Autres services</h2>
+    <p>Un service d’e-mail reçoit votre adresse, les messages qui vous sont envoyés et les commentaires que vous envoyez.{% if error_reports %} Il envoie aussi à l’exploitant des rapports d’erreur : type, emplacement dans le code, page ou tâche.{% endif %}</p>
+    <p>Les pages chargent des fichiers depuis Google Fonts, jsDelivr, cdnjs, unpkg, jQuery et Font Awesome. Les cartes chargent des tuiles depuis {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. Ces services reçoivent votre adresse IP, l’identifiant de votre navigateur (user agent) et parfois l’adresse de ce site, mais aucune donnée de compte. Les demandes de tuiles révèlent la région que vous regardez.</p>
+    {% if turnstile_on %}
+    <p>L’inscription utilise Cloudflare Turnstile, qui reçoit votre adresse IP et des informations sur votre navigateur.</p>
+    {% endif %}
+    {% if premium_enabled %}
+    <p>Buy Me a Coffee envoie à Slopelog votre adresse e-mail et des informations sur le paiement. Seules l’adhésion, ses dates et la source du paiement sont enregistrées ; les journaux du serveur conservent aussi le numéro du paiement.</p>
+    {% endif %}
+
+    <h2>Cookies et journaux</h2>
+    <p>Les cookies maintiennent votre session ouverte, protègent les formulaires et transmettent des avis. Votre navigateur enregistre vos choix d’affichage et votre numéro de compte. Votre navigateur peut garder des copies de vos journées de ski et de vos domaines pour une utilisation hors ligne. Se déconnecter de Slopelog supprime ces copies. Les journaux du serveur sur les actions et les erreurs peuvent permettre d’identifier des comptes. Railway traite chaque requête, y compris les adresses IP.</p>
+
+    <h2>Vos données</h2>
+    <p>Vous pouvez <a href="{% url 'data_export' %}">télécharger vos données</a>, avec les originaux de vos fichiers importés (sans certains détails de l’enregistrement, fichiers importés de plus de {{ upload_limit }} Mo sur demande), les corriger, <a href="{% url 'strava-connection' %}">déconnecter Strava</a> et <a href="{% url 'account_delete' %}">supprimer votre compte</a>.</p>
+    <ul>
+        <li>Un téléchargement préparé est gardé pendant 24 heures, puis supprimé. Jusque-là, il contient ce que vous aviez au moment de le préparer, même si vous supprimez une journée. Les sauvegardes faites pendant ce temps peuvent le contenir.</li>
+        <li>Déconnecter Strava supprime le lien avec Strava et les jetons. Les activités importées restent.</li>
+        <li>Supprimer une activité supprime le fichier importé pour elle. Le numéro Strava de l’activité est conservé pour empêcher une nouvelle importation.</li>
+        <li>Supprimer votre compte supprime tout ce qui figure sous « Ce qui est enregistré ». Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre inscription à l’exploitant (numéros de compte et de profil, date et mode d’inscription) restent.</li>
+        <li>Les comptes sans adresse e-mail confirmée, sans lien avec Strava et sans activités sont supprimés après {{ retention_days }} jours. Cela ne s’applique pas aux comptes avec une adhésion.</li>
+    </ul>
+    <p>Le droit local (par exemple UE, Californie) peut vous donner davantage de droits. Les demandes envoyées à <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> reçoivent une réponse dans les 30 jours.</p>
+</article>
+{% endblock %}

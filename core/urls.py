@@ -38,6 +38,8 @@ public_pages = [
     path("coverage/", views.coverage, name="coverage"),
     path("coverage/passes/", views.coverage_passes, name="coverage_passes"),
     path("season-pass-calculator/", season_pass_calculator, name="season_pass_calculator"),
+    path("privacy/", views.privacy_policy, name="privacy_policy"),
+    path("terms/", views.terms_of_service, name="terms_of_service"),
 ]
 
 urlpatterns = [
@@ -99,8 +101,6 @@ urlpatterns = [
     path("accounts/strava/unlink/", views.strava_unlink_view, name="strava-unlink"),
     path("cost/", include("cost.urls")),
     path("osm/", include("osm.urls")),
-    path("privacy/", views.privacy_policy, name="privacy_policy"),
-    path("terms/", views.terms_of_service, name="terms_of_service"),
     path("email/unsubscribe/<str:token>/", views.summary_email_unsubscribe, name="summary_email_unsubscribe"),
     path("premium/", views.premium_info, name="premium_info"),
     path("webhooks/buymeacoffee/", views.buymeacoffee_webhook, name="buymeacoffee_webhook"),

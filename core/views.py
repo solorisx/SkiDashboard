@@ -453,6 +453,12 @@ def data_export_files(request, first, last):
     return _send_part(request, f"files-{first}-{last}", find)
 
 
+def _legal_template(request, name):
+    """A legal text is one whole template per language, not in the catalogues."""
+    language = getattr(request, "public_language", "en")
+    return f"base/{name}.html" if language == "en" else f"base/{name}_{language}.html"
+
+
 def privacy_policy(request):
     from core.signup_forms import turnstile_enabled  # importing allauth.account.forms at startup can be circular
 
@@ -470,11 +476,11 @@ def privacy_policy(request):
         "upload_limit": MAX_UPLOAD_MB,
         "retention_days": settings.UNVERIFIED_USER_RETENTION_DAYS,
     }
-    return render(request, "base/privacy.html", context)
+    return render(request, _legal_template(request, "privacy"), context)
 
 
 def terms_of_service(request):
-    return render(request, "base/terms.html")
+    return render(request, _legal_template(request, "terms"))
 
 
 @csrf_exempt  # RFC 8058 one-click POSTs carry no token. The POST may only ever switch this one opt-in off.

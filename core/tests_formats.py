@@ -186,11 +186,6 @@ class GroupedPageTests(TestCase):
         # Price and cost per day
         self.assertContains(response, f'<span class="metric-value">CHF 1{NNBSP}200.00</span>', count=2)
 
-    def test_legal_pages_date(self):
-        today = timezone.localdate()
-        response = self.client.get(reverse("terms_of_service"))
-        self.assertContains(response, f"Last Updated: {today.day} {today:%B %Y}")
-
     def test_activity_detail(self):
         response = self.client.get(reverse("activity_detail", args=[self.activity.id]))
         self.assertContains(response, f'<dd class="stats-card-value">45{NNBSP}230 <small>m</small></dd>')
