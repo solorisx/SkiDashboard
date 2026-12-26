@@ -17,6 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import strip_tags
 
+from core.tests_layout import old_page
 from activities.models import Activity
 from activities.tasks import recalculate_completeness_task
 from core.models import UserProfile
@@ -62,7 +63,7 @@ class TemplateLinkTests(SimpleTestCase):
 
 class AnonymousNavbarTests(TestCase):
     def test_brand_and_links_are_public(self):
-        html = self.client.get(reverse("privacy_policy")).content.decode()
+        html = old_page()
         navbar = html[html.index("<nav") : html.index("</nav>")]
         links = [a["href"] for tag, a in Elements(navbar).elements if tag == "a"]
         self.assertEqual(links, ["/", reverse("account_login"), reverse("account_signup")])

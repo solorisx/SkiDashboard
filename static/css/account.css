@@ -178,3 +178,11 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; color
 .parts li { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.75rem; }
 .parts a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .parts .help { margin: 0; }
+
+/* The privacy page and the terms: long text */
+.page.legal { max-width: 44rem; }
+.legal h1 { margin-bottom: 0.25rem; }
+.legal .help { margin: 0 0 1rem; }
+.legal h2, .legal h3 { hyphens: auto; }
+.legal h3 { margin: 1rem 0 0.25rem; font-size: 1rem; }
+.legal li + li { margin-top: 0.25rem; }

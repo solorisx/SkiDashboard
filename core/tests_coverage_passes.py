@@ -12,6 +12,7 @@ from activities.utils.seasons import get_season_dates_containing, user_today
 from core.tests_account_pages import Page
 from core.tests_coverage import CoverageTestCase, make_area, make_lift, make_piste, square
 from core.tests_heading_order import heading_levels
+from core.tests_layout import old_page
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
 DAY = timedelta(days=1)
@@ -186,8 +187,8 @@ class PageTests(PassesTestCase):
         self.assertIn(reverse("coverage"), Page(passes).links())
 
     def test_front_page_and_footer_link_to_the_page(self):
-        for name in ("landing", "privacy_policy"):
-            self.assertIn(reverse("coverage_passes"), Page(self.client.get(reverse(name))).links())
+        self.assertIn(reverse("coverage_passes"), Page(self.client.get(reverse("landing"))).links())
+        self.assertIn(f'href="{reverse("coverage_passes")}"', old_page())
 
     def test_get_and_head_only(self):
         self.assertEqual(self.client.head(reverse("coverage_passes")).status_code, 200)

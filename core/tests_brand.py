@@ -15,6 +15,7 @@ from PIL import Image, ImageChops, ImageDraw
 from core.account_adapter import AsyncEmailAccountAdapter
 from core.models import UserProfile
 from core.tasks import send_premium_expiry_reminders
+from core.tests_layout import old_page
 
 ROOT = Path(settings.BASE_DIR)
 BRAND = ROOT / "static" / "brand"
@@ -101,32 +102,23 @@ class NameSpellingTests(SimpleTestCase):
 class MarkOnPagesTests(TestCase):
     ICON = '<img class="rounded-3 me-3" src="/static/pwa/icon-192.png" alt="" width="48" height="48">'
 
-    def page(self, url):
-        response = self.client.get(url)
-        self.assertEqual(response.status_code, 200)
-        return response.content.decode()
-
     def part(self, html, tag):
         return re.search(rf"<{tag}\b.*?</{tag}>", html, re.S).group(0)
 
     def test_public_header(self):
-        for url in ("/privacy/", "/terms/"):
-            with self.subTest(url=url):
-                header = self.part(self.page(url), "header")
-                self.assertEqual(
-                    re.findall(r"<img[^>]*>", header),
-                    ['<img class="me-2" src="/static/brand/mark.svg" alt="" width="48" height="48">'],
-                )
-                self.assertIn(">Slopelog</div>", header)
-                self.assertNotIn("bi-snow", header)
+        header = self.part(old_page(), "header")
+        self.assertEqual(
+            re.findall(r"<img[^>]*>", header),
+            ['<img class="me-2" src="/static/brand/mark.svg" alt="" width="48" height="48">'],
+        )
+        self.assertIn(">Slopelog</div>", header)
+        self.assertNotIn("bi-snow", header)
 
     def test_footer_signed_out_and_in(self):
         user = User.objects.create_user("footer", "footer@example.test", "pw-not-a-secret")
-        for signed_in in (False, True):
-            with self.subTest(signed_in=signed_in):
-                if signed_in:
-                    self.client.force_login(user)
-                footer = self.part(self.page("/terms/"), "footer")
+        for reader in (None, user):
+            with self.subTest(signed_in=bool(reader)):
+                footer = self.part(old_page(reader), "footer")
                 self.assertIn(self.ICON, footer)
                 self.assertNotIn("bi-snow", footer)
 
@@ -134,8 +126,7 @@ class MarkOnPagesTests(TestCase):
         return re.search(rf'<a [^>]*class="{css_class}">.*?</a>', html, re.S).group(0)
 
     def test_side_and_top_bar_signed_in(self):
-        self.client.force_login(User.objects.create_user("bars", "bars@example.test", "pw-not-a-secret"))
-        html = self.page("/terms/")
+        html = old_page(User.objects.create_user("bars", "bars@example.test", "pw-not-a-secret"))
         for css_class, classes, size in (
             ("sl-sidebar-brand", "rounded-3 flex-shrink-0", 36),
             ("mobile-topbar-brand", "rounded-1 me-1", 16),
@@ -147,12 +138,6 @@ class MarkOnPagesTests(TestCase):
                     [f'<img class="{classes}" src="/static/pwa/icon-192.png" alt="" width="{size}" height="{size}">'],
                 )
                 self.assertNotIn("bi-snow", link)
-
-    def test_terms(self):
-        html = self.page("/terms/")
-        about = html[html.index(self.ICON) :]
-        self.assertTrue(about.split(">", 1)[1].lstrip().startswith('<h2 class="fw-bold mb-0">About Slopelog</h2>'))
-        self.assertNotIn("bi-snow", html)
 
     def test_summary_mail_has_the_name_and_no_image(self):
         html = render_to_string("emails/activity_summary.html", {"headline": "A day"})

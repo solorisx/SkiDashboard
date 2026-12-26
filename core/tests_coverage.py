@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from activities.models import Activity
 from core.tests_heading_order import heading_levels
+from core.tests_layout import old_page
 from osm import topology
 from osm import area_map as area_maps
 from osm.area_map import covered, covered_with_lines, without_lines
@@ -217,7 +218,7 @@ class CoveragePageTests(CoverageTestCase):
             self.get()
 
     def test_footer_links_to_the_page(self):
-        self.assertIn('href="%s"' % reverse("coverage"), self.client.get(reverse("privacy_policy")).content.decode())
+        self.assertIn('href="%s"' % reverse("coverage"), old_page())
 
 
 class LandingNumberTests(CoverageTestCase):

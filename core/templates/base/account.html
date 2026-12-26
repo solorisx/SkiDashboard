@@ -101,8 +101,8 @@
 
     {% block footer %}
     <footer>
-        <a href="{% url 'privacy_policy' %}">{% trans "Privacy" %}</a>
-        <a href="{% url 'terms_of_service' %}">{% trans "Terms" %}</a>{% block languages %}{% endblock %}
+        <a href="{% public_url 'privacy_policy' %}">{% trans "Privacy" %}</a>
+        <a href="{% public_url 'terms_of_service' %}">{% trans "Terms" %}</a>{% block languages %}{% endblock %}
     </footer>
     {% endblock %}
 </div>

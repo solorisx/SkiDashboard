@@ -12,6 +12,7 @@ from django.urls import reverse
 import core.map_tiles as map_tiles
 from core.map_tiles import DEFAULT_ATTRIBUTION, DEFAULT_TILE_URL, get_map_tile_config
 from core.tests import make_activity
+from core.tests_layout import old_page
 from osm.models import SkiArea
 
 BASE_DIR = Path(settings.BASE_DIR)
@@ -91,8 +92,7 @@ class MapTilePageTests(TestCase):
         MAP_TILE_ATTRIBUTION="<b>a&b</b>",
     )
     def test_key_only_in_json_script_and_escaped(self):
-        response = self.client.get(reverse("terms_of_service"))
-        html = response.content.decode()
+        html = old_page()
         self.assertEqual(html.count("k-secret-test"), 1)
         start = html.index('id="map-tile-config"')
         self.assertLess(start, html.index("k-secret-test"))
