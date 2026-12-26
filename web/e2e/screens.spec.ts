@@ -750,6 +750,30 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+for (const [at, data, text] of [
+  ["areas", "**/api/v1/areas*", "You have skied in 2 areas"],
+  ["areas?season=this", "**/api/v1/areas*", "You have skied in 2 areas this season"],
+  ["passes", PASSES, "Muster Card is on its way"],
+] as const) {
+  test(`the sentence of /${at} arrives in the room kept for it`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const { held, release } = gate();
+    await page.route(data, async (route) => {
+      await held;
+      const json = at.startsWith("areas") ? [leadArea(1, "Probehorn", 4, 20), leadArea(2, "Testalp", 4, 20)] : [seasonPass({ name: "Muster Card", verdict: { state: "open", more_days: 3 } })];
+      await route.fulfill({ json });
+    });
+    await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: ticketDays() }));
+    await page.goto(`/app/${at}`);
+    await expect(page.locator("main [data-lead] + *")).toBeVisible();
+    const place = async () => (await box(page, "main [data-lead] + *")).y;
+    const before = await place();
+    release();
+    await expect(page.locator("main [data-lead]")).toContainText(text);
+    expect(await place()).toBe(before);
+  });
+}
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, passes`, () => {
     test.use({ theme });

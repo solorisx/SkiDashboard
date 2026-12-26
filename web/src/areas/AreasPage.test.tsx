@@ -452,6 +452,8 @@ test("a pass card says when all is ridden, and when nothing is mapped", async ()
   show(list(...ROWS), "/areas", 0, () => Response.json(totalsOf({ passes })));
   await rowOf("Able");
   expect(card("Done").textContent).toContain(t("areas.allRidden"));
+  // In the colour of what is ridden
+  expect(within(card("Done")).getByText(t("areas.allRidden")).classList.contains("bg-ridden")).toBe(true);
   expect(card("Empty").textContent).toContain(t("areas.nothingMapped"));
   expect(card("Empty").querySelector("[data-bar]")).toBeNull();
 });
@@ -851,6 +853,17 @@ const noteSaid = () => vi.waitFor(() => expect(note()?.textContent).toBe(noteTex
 /** Long enough for a note to have been filled. */
 const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 const heading = () => screen.getByRole("heading", { level: 1 });
+
+test("the sentence leads to what is left, and speaks of the areas of the period, not of the chosen pass", async () => {
+  const near = area(1, "Musterberg", { lifts: figures(9, 12), pistes: figures(0, 0) });
+  const passes = [pass("Other Pass", [2])];
+  const found = (season: string) => Response.json(season ? [near, area(2, "Probehorn")] : [area(2, "Probehorn"), area(3, "Testalp")]);
+  show(found, "/areas?season=this&pass=Other+Pass", 0, () => Response.json(totalsOf({ passes })));
+  const link = await screen.findByRole("link", { name: "Only 3 left to ride in Musterberg this season" });
+  expect(link.getAttribute("href")).toBe("/areas/1?season=this&show=left");
+  expect(document.querySelector("[data-lead]")!.contains(link)).toBe(true);
+  expect(names()).toEqual(["Probehorn"]);
+});
 
 test("from an old statistics address a note says where to look, and the address forgets it", async () => {
   const { router } = show(list(area(1, "Fictive Peak")), `${FROM}&season=this&sort=name&pass=Any&q=`);

@@ -44,6 +44,10 @@ test("few left: the fewest first, then the last visited; one is enough", () => {
   expect(areaLead(areas, "")?.text).toBe("Only 1 left to ride in Testalp");
 });
 
+test("5 left are still few", () => {
+  expect(areaLead([area(1, "Probehorn", 15, 20)], "")?.text).toBe("Only 5 left to ride in Probehorn");
+});
+
 test.each([
   [14, 20, "6 left are too many"],
   [2, 4, "half ridden is not nearly all"],
