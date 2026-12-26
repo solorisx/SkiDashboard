@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString
@@ -30,7 +31,7 @@ from activities.models import (
 )
 from activities.tests.helpers import make_activity, make_lift_ride
 from core.tests_account_deletion import confirmed
-from core.export import MAX_ZIP_BYTES, ExportTooLarge, build_export
+from core.export import MAX_ZIP_BYTES, SECRET_WORDS, ExportTooLarge, build_export, entries
 from core.models import UserProfile
 from cost.models import SeasonPass, TicketPrice
 from osm.models import Aerialway, Node, Piste, SkiArea, SkiAreaNetwork, Way
@@ -40,10 +41,25 @@ GPX = "{http://www.topografix.com/GPX/1/1}"
 WHEN = datetime(2026, 1, 10, 9, 30, 15, 999, tzinfo=timezone.utc)
 LOCK = "zz-lock:data_export"
 UPLOAD_BYTES = b"synthetic-upload-bytes"
+PLANTED = "synthetic-planted-value"  # stands under every key that is to be left out
 
 S = {"total_elapsed_time", "total_distance", "total_ascent", "total_descent", "avg_speed", "max_speed"}
 A = {"id", "name"}
 V = {"valid_from", "valid_until", "price"}
+
+
+def make_profile(label):
+    """What Strava answers at sign-in, with keys planted at several depths that are to be left out."""
+    return {
+        "id": 9000,
+        "firstname": label,
+        "city": f"{label} city",
+        "Access_Token": PLANTED,
+        "clubs": [
+            {"name": f"{label} club", "clientSecret": PLANTED, "more": [[{"PASSWORD_hash": PLANTED, "kept": 1}]]}
+        ],
+        "login": {"Authorization": {"kind": PLANTED}, "scope": "read"},
+    }
 
 
 def make_user(username):
@@ -114,7 +130,13 @@ def make_everything(user, world, number, label):
         compressed_bytes=1,
         source=ActivitySource.objects.create(activity=activity, user=user, provider="file", external_id=f"{label}-f"),
     )
-    account = SocialAccount.objects.create(user=user, provider="strava", uid=str(9000 + number))
+    User.objects.filter(pk=user.pk).update(first_name=f"{label} first", last_name=f"{label} last")
+    user.refresh_from_db()
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    EmailAddress.objects.create(user=user, email=f"{label}-second@example.com", verified=False, primary=False)
+    account = SocialAccount.objects.create(
+        user=user, provider="strava", uid=str(9000 + number), extra_data=make_profile(label)
+    )
     app = SocialApp.objects.get_or_create(provider="strava", name="strava", client_id="1", secret="s")[0]
     SocialToken.objects.create(app=app, account=account, token=f"{label}-token", token_secret=f"{label}-refresh")
     return activity
@@ -124,6 +146,19 @@ def export_zip(user):
     buffer = io.BytesIO()
     build_export(user, buffer, deadline=float("inf"))
     return zipfile.ZipFile(buffer)
+
+
+def walk(value):
+    """Every key and every single value of some JSON, at every depth."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield key
+            yield from walk(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from walk(inner)
+    else:
+        yield value
 
 
 class ExportContentTests(TestCase):
@@ -146,27 +181,48 @@ class ExportContentTests(TestCase):
     def data(self):
         return json.loads(export_zip(self.user).read("slopelog.json"))
 
+    def day(self):
+        return json.loads(export_zip(self.user).read(f"days/{self.activity.pk}.json"))
+
     def test_files(self):
         old = make_full_activity(self.user, self.world, 3, when=WHEN - timedelta(days=800))
         no_track = make_activity(self.user, WHEN, 4)
         archive = export_zip(self.user)
         self.assertEqual(
             sorted(archive.namelist()),
-            sorted(["README.txt", "slopelog.json", f"tracks/{self.activity.pk}.gpx", f"tracks/{old.pk}.gpx"]),
+            sorted(
+                ["README.txt", "slopelog.json", f"tracks/{self.activity.pk}.gpx", f"tracks/{old.pk}.gpx"]
+                + [f"days/{day.pk}.json" for day in (self.activity, old, no_track)]
+            ),
         )
         data = json.loads(archive.read("slopelog.json"))
-        self.assertEqual(data["format"], 1)
-        self.assertEqual({a["id"] for a in data["activities"]}, {self.activity.pk, old.pk, no_track.pk})
+        self.assertEqual(data["format"], 2)
+        for day in (self.activity, old, no_track):
+            self.assertEqual(json.loads(archive.read(f"days/{day.pk}.json"))["id"], day.pk)
+
+    def test_one_day_at_a_time(self):
+        make_full_activity(self.user, self.world, 3, when=WHEN + timedelta(days=1))
+        with patch("core.export._activity", return_value={}) as built:
+            files = entries(self.user)
+            for expected, name in [
+                (0, "README.txt"),
+                (0, "slopelog.json"),
+                (1, f"days/{self.activity.pk}.json"),
+                (1, f"tracks/{self.activity.pk}.gpx"),
+            ]:
+                self.assertEqual(next(files)[0], name)
+                self.assertEqual(built.call_count, expected)
+            self.assertEqual(len(list(files)), 2)
 
     def test_type_is_plain(self):
         for stored, exported in (("root='Snowboard'", "Snowboard"), (None, None)):
             with self.subTest(stored=stored):
                 Activity.objects.filter(pk=self.activity.pk).update(type=stored)
-                self.assertEqual(self.data()["activities"][0]["type"], exported)
+                self.assertEqual(self.day()["type"], exported)
 
     def test_keys_are_exact(self):
         data = self.data()
-        activity = data["activities"][0]
+        activity = self.day()
         lap = activity["laps"][0]
         expected = [
             (
@@ -176,7 +232,6 @@ class ExportContentTests(TestCase):
                     "account",
                     "profile",
                     "strava",
-                    "activities",
                     "trips",
                     "season_passes",
                     "ticket_prices",
@@ -184,7 +239,11 @@ class ExportContentTests(TestCase):
                     "uploads",
                 },
             ),
-            (data["account"], {"email", "date_joined"}),
+            (
+                data["account"],
+                {"username", "first_name", "last_name", "email", "email_addresses", "date_joined"},
+            ),
+            (data["account"]["email_addresses"][0], {"address", "confirmed", "primary"}),
             (
                 data["profile"],
                 {
@@ -203,7 +262,8 @@ class ExportContentTests(TestCase):
                     "premium_expires_at",
                 },
             ),
-            (data["strava"], {"connected", "athlete_id"}),
+            (data["strava"], {"connected", "athlete_id", "profile"}),
+            (data["strava"]["profile"], {"id", "firstname", "city", "clubs", "login"}),
             (
                 activity,
                 S
@@ -257,9 +317,20 @@ class ExportContentTests(TestCase):
 
     def test_values(self):
         data = self.data()
-        activity = data["activities"][0]
+        activity = self.day()
         self.assertEqual(data["account"]["email"], "owner@example.com")
-        self.assertEqual(data["strava"], {"connected": True, "athlete_id": "9001"})
+        self.assertEqual(
+            (data["account"]["username"], data["account"]["first_name"], data["account"]["last_name"]),
+            ("owner", "mine first", "mine last"),
+        )
+        self.assertEqual(
+            data["account"]["email_addresses"],
+            [
+                {"address": "owner@example.com", "confirmed": True, "primary": True},
+                {"address": "mine-second@example.com", "confirmed": False, "primary": False},
+            ],
+        )
+        self.assertEqual((data["strava"]["connected"], data["strava"]["athlete_id"]), (True, "9001"))
         self.assertEqual(activity["start_time"], "2026-01-10T09:30:15+00:00")
         self.assertEqual(activity["total_elapsed_time"], 5 * 3600)
         self.assertEqual(activity["cost"], {"amount": "12.00", "currency": "CHF"})
@@ -288,29 +359,109 @@ class ExportContentTests(TestCase):
 
         self.assertEqual(names, ["mine.gpx", "busy.gpx"])
 
+    def test_the_strava_profile_is_as_stored_without_secrets(self):
+        self.assertEqual(
+            self.data()["strava"]["profile"],
+            {
+                "id": 9000,
+                "firstname": "mine",
+                "city": "mine city",
+                "clubs": [{"name": "mine club", "more": [[{"kept": 1}]]}],
+                "login": {"scope": "read"},
+            },
+        )
+
+    def test_without_strava_name_or_further_addresses(self):
+        self.user = User.objects.create_user("plain", "", "pw-synthetic-123")
+        data = self.data()
+        joined = data["account"].pop("date_joined")
+        self.assertTrue(joined)
+        self.assertEqual(
+            data["account"],
+            {"username": "plain", "first_name": "", "last_name": "", "email": "", "email_addresses": []},
+        )
+        self.assertEqual(data["strava"], {"connected": False, "athlete_id": None, "profile": {}})
+
+    def test_another_provider_is_not_the_strava_profile(self):
+        SocialAccount.objects.filter(user=self.user).update(provider="another")
+        self.assertEqual(self.data()["strava"], {"connected": False, "athlete_id": None, "profile": {}})
+
     def test_only_own_rows(self):
         data = self.data()
         self.assertEqual(
-            [(c["kind"], c["before"], c["after"]) for c in data["activities"][0]["corrections"]],
+            [(c["kind"], c["before"], c["after"]) for c in self.day()["corrections"]],
             [
                 ("lift_delete", {"lap_index": 1}, None),
                 ("piste_add", None, {"lap_index": 1}),
                 ("piste_edit", None, {"lap_index": 1}),
             ],
         )
-        for section in ("activities", "trips", "ticket_prices", "ignored_sources", "uploads"):
+        for section in ("trips", "ticket_prices", "ignored_sources", "uploads"):
             with self.subTest(section=section):
                 self.assertEqual(len(data[section]), 1)
         self.assertEqual(len(data["season_passes"]), 2)
-        text = json.dumps(data)
-        self.assertNotIn("theirs", text)
-        self.assertNotIn("public ticket", text)
-        self.assertNotIn("stranger", text)
+        self.assertEqual(len(data["account"]["email_addresses"]), 2)
+
+    def test_two_people_with_everything(self):
+        for user, own, foreign in (
+            (self.user, "mine", ("theirs", "stranger")),
+            (self.other, "theirs", ("mine", "owner")),
+        ):
+            archive = export_zip(user)
+            days = list(user.activity_set.values_list("pk", flat=True))
+            self.assertEqual(len(days), 1)
+            self.assertEqual(
+                set(archive.namelist()),
+                {"README.txt", "slopelog.json", f"days/{days[0]}.json", f"tracks/{days[0]}.gpx"},
+            )
+            text = "".join(archive.read(name).decode() for name in archive.namelist() if name != "README.txt")
+            self.assertTrue(own in text)
+            for word in (*foreign, "public ticket"):
+                with self.subTest(user=user.username, word=word):
+                    self.assertFalse(word in text)
+
+    def test_no_key_or_value_is_a_secret(self):
+        archive = export_zip(self.user)
+        found = []
+        for name in archive.namelist():
+            if name.endswith(".json"):
+                found += walk(json.loads(archive.read(name)))
+        self.assertIn("mine city", found)
+        self.assertIn("lift_rides", found)
+        secrets = (PLANTED, "mine-token", "mine-refresh", self.user.password)
+        for number, value in enumerate(map(str, found)):
+            with self.subTest(number=number):
+                self.assertFalse(any(word in value.lower() for word in SECRET_WORDS))
+                self.assertFalse(any(secret in value for secret in secrets))
+
+    def test_the_words_of_the_filter(self):
+        self.assertEqual(set(SECRET_WORDS), {"token", "secret", "password", "authorization"})
+
+    def test_readme_page_and_privacy_page_agree(self):
+        readme = " ".join(export_zip(self.user).read("README.txt").decode().split())
+        self.client.force_login(self.user)
+        page = self.client.get(URL).content.decode()
+        privacy = self.client.get(reverse("privacy_policy")).content.decode()
+        for text in (readme, page):
+            self.assertIn("Strava profile", text)
+            self.assertIn("ome recording details, such as the time and height of each point of a track", text)
+        self.assertRegex(readme, r"Not in this download: - The original files you uploaded\.")
+        self.assertIn("Not in it: your original uploads and", page)
+        self.assertIn("(without original uploads and some recording details), correct it", privacy)
+        self.assertIn("Slopelog doesn't store the time and height of each point. Strava's own account export", readme)
+        self.assertIn("Days from a file: both are in the file you uploaded.", readme)
 
     def test_no_secrets_or_upload_bytes(self):
         archive = export_zip(self.user)
         content = b"".join(archive.read(name) for name in archive.namelist())
-        for secret in (b"mine-token", b"mine-refresh", self.user.password.encode(), UPLOAD_BYTES, b"polyline"):
+        for secret in (
+            PLANTED.encode(),
+            b"mine-token",
+            b"mine-refresh",
+            self.user.password.encode(),
+            UPLOAD_BYTES,
+            b"polyline",
+        ):
             with self.subTest(length=len(secret)):
                 self.assertFalse(secret in content)
 
@@ -365,6 +516,9 @@ class ExportContentTests(TestCase):
         for number in range(10, 14):
             make_full_activity(self.user, self.world, number)
         self.assertEqual(count(), one)
+        for number in range(3):
+            EmailAddress.objects.create(user=self.user, email=f"more-{number}@example.com")
+        self.assertEqual(count(), one)
 
     def test_deadline(self):
         with patch("core.export.monotonic", return_value=100.0), self.assertRaises(ExportTooLarge):
@@ -381,6 +535,7 @@ class ExportViewTests(TestCase):
         cache.clear()
         self.user = make_user("owner")
         self.client.force_login(self.user)
+        confirmed(self.client)
 
     def post(self):
         """POST, reading a download to the end so that its file is closed."""
@@ -484,7 +639,6 @@ class ExportViewTests(TestCase):
         self.assert_refunded_and_unlocked()
 
     def test_linked_from_profile_and_deletion_pages(self):
-        confirmed(self.client)
         for name in ("profile_management", "account_delete"):
             with self.subTest(page=name):
                 self.assertContains(self.client.get(reverse(name)), f'href="{URL}"')
@@ -501,6 +655,8 @@ class ExportTogetherTests(TransactionTestCase):
         clients = [Client(), Client()]
         clients[0].force_login(first)
         clients[1].force_login(second)
+        for client in clients:
+            confirmed(client)
         building, done = threading.Event(), threading.Event()
         responses = [None, None]
 
@@ -543,6 +699,7 @@ class ExportTogetherTests(TransactionTestCase):
         self.assertEqual(first.status_code, 200)
         self.assertContains(second, "Another export is running", status_code=429)
         self.client.force_login(other)
+        confirmed(self.client)
         with patch("core.views.build_export"):
             response = self.client.post(URL)
         self.assertEqual(response.status_code, 200)

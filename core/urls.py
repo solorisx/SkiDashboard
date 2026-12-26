@@ -24,7 +24,7 @@ from .confirm_first import changes, confirm_first, has_no_password, only_sends_t
 from .moved import closed_connections, moved, old_app, old_app_off
 from .password_reset import ConfirmedFirstResetPasswordForm
 from activities.views.api import lift_ride_api, piste_ride_api
-from cost.views import SeasonPassAPI
+from cost.views import SeasonPassAPI, season_pass_calculator
 import os
 
 handler400 = "core.error_pages.bad_request"
@@ -72,13 +72,18 @@ urlpatterns = [
         name="account_delete",
     ),
     path("accounts/profile/", moved(views.profile_management), name="profile_management"),
-    path("accounts/export/", views.data_export, name="data_export"),
+    path(
+        "accounts/export/",
+        confirm_first("data_export", asked=changes)(views.data_export),
+        name="data_export",
+    ),
     path("accounts/strava/connection/", moved(views.strava_connection_view), name="strava-connection"),
     path("accounts/strava/unlink/", views.strava_unlink_view, name="strava-unlink"),
     path("cost/", include("cost.urls")),
     path("osm/", include("osm.urls")),
     path("coverage/", views.coverage, name="coverage"),
     path("coverage/passes/", views.coverage_passes, name="coverage_passes"),
+    path("season-pass-calculator/", season_pass_calculator, name="season_pass_calculator"),
     path("privacy/", views.privacy_policy, name="privacy_policy"),
     path("terms/", views.terms_of_service, name="terms_of_service"),
     path("email/unsubscribe/<str:token>/", views.summary_email_unsubscribe, name="summary_email_unsubscribe"),

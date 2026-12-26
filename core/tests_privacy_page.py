@@ -74,6 +74,13 @@ class PrivacyPageTests(TestCase):
     def test_date_is_fixed(self):
         self.assertIn("Last changed: 26 December 2026", self.text())
 
+    def test_what_the_download_leaves_out(self):
+        self.assertIn(
+            "You can download your data (without original uploads and some recording details), correct it, "
+            "disconnect Strava and delete your account.",
+            self.text(),
+        )
+
     def test_what_happens_to_an_activity_deleted_or_made_private_on_strava(self):
         self.assertIn(
             "If you delete an imported activity on Strava or make it private there, it is deleted here too. "

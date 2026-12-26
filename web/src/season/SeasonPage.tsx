@@ -21,14 +21,14 @@ type Recap = components["schemas"]["RecapOut"];
 type Area = components["schemas"]["RecapArea"];
 
 /** "45 ski days in 6 areas, 2 of them for the first time" */
-function summary({ days, areas }: Recap): string {
+export function summary({ days, areas }: Recap): string {
   const skied = tn("recap.days", days);
   if (!areas.length) return skied;
-  const text = tn("recap.in", areas.length, { days: skied });
   const first = areas.filter((area) => area.first_time).length;
-  if (!first) return text;
-  if (first < areas.length) return t("recap.firstSome", { summary: text, count: first });
-  return t(first === 1 ? "recap.firstOnly" : "recap.firstAll", { summary: text });
+  if (!first) return tn("recap.in", areas.length, { days: skied });
+  // Some of them: then there are at least two areas
+  if (first < areas.length) return t("recap.firstSome", { days: skied, areas: areas.length, count: first });
+  return t(first === 1 ? "recap.firstOnly" : "recap.firstAll", { days: skied, count: areas.length });
 }
 
 /** An area in one season: what was new there, and whether it was the first time. */

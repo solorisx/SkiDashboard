@@ -28,6 +28,7 @@ from activities.models import Activity
 from activities.views import home_stats, season_stats
 
 from activities import strava_link
+from cost import calculator
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
@@ -127,7 +128,12 @@ def landing(request):
     # The number of the list, from its cache: the two always agree, and the lifts are counted once per map version
     count = len(_covered_areas())
     # Below ten there is no number worth naming
-    return render(request, "landing.html", {"area_count": f"{count // 10 * 10:,}+" if count >= 10 else ""})
+    context = {
+        "area_count": f"{count // 10 * 10:,}+" if count >= 10 else "",
+        # With one pass there is nothing to compare
+        "compare_passes": calculator.offered() >= 2,
+    }
+    return render(request, "landing.html", context)
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -318,7 +324,10 @@ def _export_page(request, error=None, status=200):
 @login_required
 @require_http_methods(["GET", "HEAD", "POST"])
 def data_export(request):
-    """Download all of the signed-in user's data as a ZIP, built within the request."""
+    """Download all of the signed-in user's data as a ZIP, built within the request.
+
+    ``core.urls`` asks the user to confirm before a POST.
+    """
     if request.method != "POST":
         return _export_page(request)
     # The own limit first, so that a request over it leaves the lock alone

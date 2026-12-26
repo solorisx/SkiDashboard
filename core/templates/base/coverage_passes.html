@@ -17,6 +17,7 @@
     <h1>{% trans "Season passes and their ski areas" %}</h1>
     <p>{% blocktrans %}Passes for several ski areas, in the season {{ season }}.{% endblocktrans %}
         <a href="{% url 'coverage' %}">{% trans "See all covered ski areas" %}</a></p>
+    <p><a href="{% url 'season_pass_calculator' %}">{% trans "Season pass calculator" %}</a></p>
 </div>
 
 {% for pass in passes %}

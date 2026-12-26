@@ -6,9 +6,9 @@ A day with several areas can cost as much as the highest price among them.
 """
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, ROUND_UP, Decimal
 from typing import NamedTuple
 
@@ -219,3 +219,36 @@ def pass_verdict(season_pass, days, today):
     tickets = [(day, found.ticket) for day, found in days]
     ranged = {day for day, found in days if found.ticket_high is not None}
     return verdict(season_pass.price, tickets, season_pass.valid_from, season_pass.valid_until, today, ranged)
+
+
+def main_currency(days, price_of, convertible):
+    """The currency of most ticket days among those that can be converted into; CHF if equal.
+
+    ``days`` is {date: area ids}.
+    """
+    count = Counter()
+    for day, area_ids in days.items():
+        ticket = day_ticket(area_ids, day, price_of).ticket
+        if ticket is not None and str(ticket.currency) in convertible:
+            count[str(ticket.currency)] += 1
+    return min(count, key=lambda code: (-count[code], code != "CHF", code), default="CHF")
+
+
+def next_season_price(known, first, convertible):
+    """The ``price_of`` of the season that starts on ``first``, from the ``known`` one of ``ticket_prices``.
+
+    The season's own ticket, else the one of the same weekday before it; one in a currency without a rate gives way
+    to one with.
+    """
+
+    def earlier(day):
+        while day >= first:
+            day -= timedelta(weeks=52)
+        return day
+
+    def price_of(area_id, day):
+        own, before = known(area_id, day), known(area_id, earlier(day))
+        usable = (row for row in (own, before) if row and str(row.price.currency) in convertible)
+        return next(usable, own or before)
+
+    return price_of

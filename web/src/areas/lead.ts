@@ -1,6 +1,6 @@
 import type { Area } from "../api/areas";
 import { t, tn } from "../messages/areaLead";
-import { isPast, type Period, searchOf, when } from "./period";
+import { isPast, type Period, searchOf, short } from "./period";
 import { isVisited, ridden, total } from "./Totals";
 
 /** An area this small is soon complete and says nothing. */
@@ -17,11 +17,15 @@ const complete = (area: Area) => total(area) >= LINES_FOR_ALL && left(area) === 
 export function areaLead(areas: Area[], period: Period): { text: string; to?: string } | null {
   const visited = areas.filter(isVisited).toSorted(lastFirst);
   if (!visited.length) return null;
-  const inPeriod = (text: string) => (period ? `${text} ${when(period)}` : text);
+  // A sentence per period: the period is part of it
+  const season = period && short(period);
 
   // In all time only for the visit just made: an area completed long ago would stand here for ever
   const all = (period ? visited : visited.filter((area) => area.last_visit === visited[0]!.last_visit)).find(complete);
-  if (all) return { text: inPeriod(t("lead.all", { area: all.name })) };
+  if (all) {
+    const key = isPast(period) ? "lead.all.season" : period ? "lead.all.this" : "lead.all";
+    return { text: t(key, { area: all.name, season }) };
+  }
 
   if (!isPast(period)) {
     const [near] = visited
@@ -30,8 +34,10 @@ export function areaLead(areas: Area[], period: Period): { text: string; to?: st
     if (near) {
       const search = new URLSearchParams(searchOf(period));
       search.set("show", "left");
-      return { text: inPeriod(tn("lead.left", left(near), { area: near.name })), to: `/areas/${near.id}?${search}` };
+      const key = period ? "lead.left.this" : "lead.left";
+      return { text: tn(key, left(near), { area: near.name }), to: `/areas/${near.id}?${search}` };
     }
   }
-  return { text: inPeriod(tn(isPast(period) ? "lead.areasPast" : "lead.areas", visited.length)) };
+  const key = isPast(period) ? "lead.areasPast" : period ? "lead.areas.this" : "lead.areas";
+  return { text: tn(key, visited.length, { season }) };
 }

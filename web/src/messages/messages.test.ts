@@ -51,6 +51,11 @@ test.each([
   expect(mistakes(english, texts, "de")).toEqual([found]);
 });
 
+test("only the article before a place may be empty", () => {
+  expect(mistakes({ "badges.the": "the {place}" }, { "badges.the": "" }, "de")).toEqual([]);
+  expect(mistakes({ "badges.the": "the {place}" }, { "badges.the": " " }, "de")).toEqual(["badges.the: empty"]);
+});
+
 test("the checker passes a good catalogue, and ß outside German", () => {
   expect(mistakes(english, german, "de")).toEqual([]);
   expect(mistakes(english, { hello: "ß {name}" }, "fr")).toEqual([]);
