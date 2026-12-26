@@ -632,7 +632,7 @@ test("says the share of the piste length under the count of pistes", async () =>
 });
 
 test.each([null, undefined])("a share of %s says nothing about the length", async (piste_share) => {
-  show({ all: json({ lifts: ALL.lifts, pistes: ALL.pistes, excluded_lift_types: [], ...(piste_share === null && { piste_share }) }) });
+  show({ all: json({ days: 0, lifts: ALL.lifts, pistes: ALL.pistes, excluded_lift_types: [], ...(piste_share === null && { piste_share }) }) });
   await loaded();
   expect(document.body.textContent).not.toContain("piste length");
 });
@@ -719,4 +719,41 @@ test("a failed page has the link to the areas", async () => {
   show({ map: () => error(400) });
   await screen.findByRole("alert");
   expect(firstControl()).toBe(screen.getByRole("link", { name: t("areas.title") }));
+});
+
+const daysRow = () => document.querySelector("a[data-days]");
+
+test("leads to the ski days of the area, in the period that is shown", async () => {
+  show({ all: json(ridden({ 1: "2024-12-01" }, {}, [], null, 12)), season: json(ridden({ 1: "2026-01-10" }, {}, [], null, 1)) });
+  await loaded();
+  expect(daysRow()!.textContent).toBe("12 ski days here");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days");
+  choose("this");
+  await settle();
+  expect(daysRow()!.textContent).toBe("1 ski day here this season");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days?season=this");
+  choose("2024-2025");
+  await settle();
+  expect(daysRow()!.textContent).toBe("1 ski day here in 2024/25");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days?season=2024-2025");
+});
+
+test("no row without a ski day, also with an answer from before the field", async () => {
+  const older: Partial<Ridden> = ridden();
+  delete older.days;
+  show({ all: json(older as Ridden), season: json(ridden()) });
+  await loaded();
+  expect(daysRow()).toBeNull();
+  choose("this");
+  await settle();
+  expect(daysRow()).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a limited plan's row is that of this season, without one in the address", async () => {
+  show({ all: planLimit, season: json(ridden({}, {}, [], null, 3)) });
+  await loaded();
+  await settle();
+  expect(daysRow()!.textContent).toBe("3 ski days here this season");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days");
 });

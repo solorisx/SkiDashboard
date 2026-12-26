@@ -29,6 +29,7 @@ const MAP = areaMap(
   ],
 );
 const ALL: Ridden = {
+  days: 0,
   lifts: [
     { id: 1, first_ridden: "2025-01-10", rides: 23 },
     { id: 2, first_ridden: "2025-02-01", rides: 1 },
@@ -327,7 +328,7 @@ test("the block shows without rides and when the rides fail, not while they load
   expect(osmLinks()).toHaveLength(2);
 });
 
-const earlier = { lifts: [{ id: 1, first_ridden: "2024-12-05", rides: 2 }], pistes: [], excluded_lift_types: [] };
+const earlier = { days: 1, lifts: [{ id: 1, first_ridden: "2024-12-05", rides: 2 }], pistes: [], excluded_lift_types: [] };
 
 test("opened from a season it has that season's rides and days, and leads back into it", async () => {
   const { asked } = show("/areas/3/lifts/1?season=2024-2025", { season: replies(earlier), days: total(listOf(1)) });

@@ -55,8 +55,10 @@ export const ridden = (
   pistes: Record<number, Piste> = {},
   excluded: string[] = [],
   piste_share: number | null = null,
+  days = 0,
 ): Ridden => {
   return {
+    days,
     piste_share,
     lifts: Object.entries(lifts).map(([id, first_ridden]) => ({ id: Number(id), first_ridden, rides: 1 })),
     pistes: Object.entries(pistes).map(([id, piste]) =>

@@ -18,7 +18,7 @@ import { joinLines, type Line, middle } from "./pistes";
 
 type Kind = "lift" | "piste";
 
-const NOTHING: Ridden = { lifts: [], pistes: [], excluded_lift_types: [] };
+const NOTHING: Ridden = { days: 0, lifts: [], pistes: [], excluded_lift_types: [] };
 
 /**
  * The lift or whole piste of the address, with its first day. A piste can be named by any of its ways. Lifts of a type
@@ -197,7 +197,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
           </Link>
         </p>
       )}
-      {ready && ready.count > 0 && <DayList query={days} />}
+      {ready && ready.count > 0 && <DayList query={days} area={areaId} />}
       {ready && !ready.count && (
         <Link className={`${action} mt-4 py-2`} to={areaPath}>
           {/* Nothing is left to ride in a season that is over */}

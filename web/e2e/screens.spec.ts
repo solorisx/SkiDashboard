@@ -5926,3 +5926,61 @@ test("days without a season card are one column of the usual width", async ({ pa
   await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
   await expect.poll(async () => (await page.locator("main").boundingBox())!.width).toBe(672);
 });
+
+/** An area with `days` ski days, on 60 recordings. */
+const mockAreaDays = async (page: Page, days: number) => {
+  await mockLargeArea(page);
+  await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json: { ...riddenOf(3), days } }));
+  await page.route("**/api/v1/days?*area_id=*", (route) => {
+    const from = (Number(new URL(route.request().url()).searchParams.get("page")) - 1) * 50;
+    const items = Array.from({ length: days ? Math.min(50, 60 - from) : 0 }, (_, i) => ({
+      ...deviceRows.items[0]!,
+      id: from + i + 1,
+      date: `2026-0${3 - Math.floor((from + i) / 25)}-${String(25 - ((from + i) % 25)).padStart(2, "0")}`,
+      area: { id: 1, name: largeArea.name },
+    }));
+    return route.fulfill({ json: { items, count: days ? 60 : 0 } });
+  });
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, an area's ski days`, () => {
+    test.use({ theme });
+
+    test("area-days, from the row of the area", async ({ page, checkScreen }) => {
+      await mockAreaDays(page, 58);
+      await page.goto("/app/areas/1");
+      const row = page.getByRole("link", { name: "58 ski days here" });
+      await expect(row).toBeVisible();
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await checkScreen("area-days-row");
+      await row.click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Your ski days in ${largeArea.name}`);
+      await expect(page.locator("[data-figures]")).toHaveText("58 ski days");
+      await checkScreen("area-days");
+      const older = page.getByRole("button", { name: "Show older days" });
+      await older.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("main li a")).toHaveCount(60);
+      // The keyboard goes on with the first of the days that came
+      await expect(page.locator("main li a").nth(50)).toBeFocused();
+      await page.goBack();
+      await expect(row).toBeVisible();
+      await page.goForward();
+      await page.setViewportSize({ width: 320, height: 740 });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("area-days-large-text");
+    });
+
+    test("area-days-none, in a past season", async ({ page, checkScreen }) => {
+      await mockAreaDays(page, 0);
+      await page.goto("/app/areas/1/days?season=2024-2025");
+      await expect(page.locator("[data-figures]")).toHaveText("No ski day here in 2024/25.");
+      await expect(page.getByRole("link", { name: "See all time" })).toBeVisible();
+      await checkScreen("area-days-none");
+    });
+  });
+}

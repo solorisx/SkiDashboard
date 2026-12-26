@@ -956,3 +956,22 @@ test.each([
   const below = await screen.findByText(text, { exact: false }, { timeout: 5000 });
   expect(note()!.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+const wideMain = () => document.querySelector("main")!.classList.contains("side:max-w-6xl");
+
+test("a season without areas keeps the width of all time, so the choice stays where it is", async () => {
+  show((season) => Response.json(season ? [] : ROWS), "/areas", 0, whole);
+  await rowOf("Able");
+  expect(wideMain()).toBe(true);
+  choose("this");
+  await screen.findByText(t("areas.emptySeason"));
+  expect(wideMain()).toBe(true);
+});
+
+test.each([
+  ["without any area", list(), whole],
+  ["without totals and passes, the list alone", list(...ROWS), () => Response.json(totalsOf())],
+])("%s the page is one column of the usual width", async (_name, answer, totals) => {
+  show(answer, "/areas", 0, totals);
+  await vi.waitFor(() => expect(wideMain()).toBe(false));
+});

@@ -22,6 +22,7 @@ export type Parent = {
 const PARENTS: [RegExp, string, string][] = [
   [/^\/season$/, "/", t("days.title")],
   [/^\/areas\/(most-ridden|badges|\d{1,15})$/, "/areas", t("areas.title")],
+  [/^(\/areas\/\d{1,15})\/days$/, "$1", t("area.title")],
   [/^(\/areas\/\d{1,15})\/(lifts|pistes)\/\d{1,15}$/, "$1", t("area.title")],
   [/^\/passes\/(new|without|compare|next|\d{1,15})$/, "/passes", t("passes.title")],
   [/^(\/passes\/\d{1,15})\/edit$/, "$1", t("pass.yours")],

@@ -462,6 +462,7 @@
               "/areas/badges",
               "/areas/most-ridden",
               "/areas/:id",
+              "/areas/:id/days",
               "/areas/:id/lifts/:line",
               "/areas/:id/pistes/:line",
               "/next",
@@ -3659,6 +3660,11 @@
       },
       "RiddenOut": {
         "properties": {
+          "days": {
+            "default": 0,
+            "title": "Days",
+            "type": "integer"
+          },
           "excluded_lift_types": {
             "items": {
               "type": "string"
@@ -5807,7 +5813,7 @@
     },
     "/api/v1/areas/{area_id}/ridden": {
       "get": {
-        "description": "Lifts by id. Pistes by the ``piste`` of the map document, also those of which only a part was ridden.\n\nA piste's ``share`` is the percentage of its length that was ridden, rounded down and at least 1; ``started`` is\nthe day of the first ride and ``first_ridden`` the day the share passed half, null up to half.\n``piste_share`` is the same percentage over all counted pistes of the area, null without one.",
+        "description": "Lifts by id. Pistes by the ``piste`` of the map document, also those of which only a part was ridden.\n\nA piste's ``share`` is the percentage of its length that was ridden, rounded down and at least 1; ``started`` is\nthe day of the first ride and ``first_ridden`` the day the share passed half, null up to half.\n``piste_share`` is the same percentage over all counted pistes of the area, null without one.\n\n``days``: the ski days (local dates) of the period that are assigned to the area.",
         "operationId": "area_ridden",
         "parameters": [
           {

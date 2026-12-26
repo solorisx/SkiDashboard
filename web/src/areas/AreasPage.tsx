@@ -252,7 +252,8 @@ export function AreasPage() {
 
   // Totals and passes stand beside the list, also while they load or failed. Without them the list is all there is
   const beside = room ? total(room) > 0 || passes.length > 0 : chosenTotals.isFetching || chosenTotals.isError;
-  const wide = !areas || (areas.length > 0 && beside);
+  // A season without areas keeps the width of all time, or the choice above the list would move under the mouse
+  const wide = !areas || (areas.length ? beside : Boolean(all.data?.length));
 
   // Of all areas of the period, whichever pass is chosen
   const lead = areas ? areaLead(areas, shownPeriod) : null;
@@ -338,29 +339,29 @@ export function AreasPage() {
             areas.length ? (
               <div className={wide ? columns.areas : undefined}>
                 <div>
-                    <Totals
-                      totals={room}
-                      pending={pending}
-                      passes={passes}
-                      chosen={chosenPass}
-                      period={shownPeriod}
-                      failed={totals.isError}
-                      fetching={totals.isFetching}
-                      retry={() => void totals.refetch()}
-                      choose={(name) => {
-                        setWanted(choiceKey(period, name));
-                        choose("pass", name ?? "");
-                      }}
-                    />
+                <Totals
+                  totals={room}
+                  pending={pending}
+                  passes={passes}
+                  chosen={chosenPass}
+                  period={shownPeriod}
+                  failed={totals.isError}
+                  fetching={totals.isFetching}
+                  retry={() => void totals.refetch()}
+                  choose={(name) => {
+                    setWanted(choiceKey(period, name));
+                    choose("pass", name ?? "");
+                  }}
+                />
                 </div>
                 <div>
-                    <List
-                      areas={shown}
-                      order={order}
-                      period={shownPeriod}
-                      // Under the cards of the passes the rows would look like one more of them
-                      alone={passes.length ? t(chosenPass === null ? "areas.yours" : "areas.onThisPass") : ""}
-                    />
+                <List
+                  areas={shown}
+                  order={order}
+                  period={shownPeriod}
+                  // Under the cards of the passes the rows would look like one more of them
+                  alone={passes.length ? t(chosenPass === null ? "areas.yours" : "areas.onThisPass") : ""}
+                />
                 </div>
               </div>
             ) : (
