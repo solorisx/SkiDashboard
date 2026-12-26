@@ -120,7 +120,7 @@ class ProfileConfirmationMiddleware:
         match = request.resolver_match
         if match.namespace in KNOWN:  # a public page below /de/ or /fr/ (core/urls.py): its address says the language
             language = match.namespace
-            if language not in live() and language not in offered(request.user):
+            if language not in offered(request.user):
                 raise Http404
             request.public_language = language
         elif match.view_name in TRANSLATED:

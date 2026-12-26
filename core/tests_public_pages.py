@@ -365,6 +365,9 @@ class CalculatorTests(PublicPagesTestCase):
                     self.assertEqual(response["Location"], f"{address}?in={area}:4:67.5-EUR#result")
             page = self.get(language, "season_pass_calculator", f"?in={area}:4:67.5-EUR")
             self.assertContains(page, 'value="67.5"')
+            # A number field drops the comma while one types: "6,50" would become 650
+            field = re.search(r'<input id="own-[^>]*>', page.content.decode())[0]
+            self.assertIn(f'type="{"number" if language == "en" else "text"}"', field)
             refused = self.get(language, "season_pass_calculator", f"?area={area}&days=101&own-{area}-EUR=67,50", 400)
             self.assertContains(refused, 'value="67.5"', status_code=400)
         self.get("de", "season_pass_calculator", f"?area={area}&days=4&own-{area}-EUR=1,000", 400)
@@ -378,12 +381,12 @@ class CalculatorTests(PublicPagesTestCase):
 
     def test_dates(self):
         with translation.override("de"):
-            self.assertEqual(sl_date(date(2027, 4, 30)), "30. April 2027")
+            self.assertEqual(sl_date(date(2027, 4, 30)), "30. Apr. 2027")
         with translation.override("fr"):
             self.assertEqual(sl_date(date(2027, 4, 30)), "30 avr. 2027")
-        self.assertContains(
-            self.get("de", "season_pass_calculator"), "CHF\xa0600 bis 30. April 2027, danach CHF\xa0700"
-        )
+            self.assertEqual(sl_date(date(2027, 2, 4)), "4 févr. 2027")
+            self.assertEqual(sl_date(None), "")
+        self.assertContains(self.get("de", "season_pass_calculator"), "CHF\xa0600 bis 30. Apr. 2027, danach CHF\xa0700")
 
 
 class ListTests(PublicPagesTestCase):

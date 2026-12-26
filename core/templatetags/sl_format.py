@@ -13,7 +13,9 @@ from django.utils.translation import get_language
 register = template.Library()
 
 DATE_FORMAT = "j M Y"
-DATE_FORMATS = {"de": "j. N Y", "fr": "j N Y"}  # "30. April 2027", "30 avr. 2027"
+DATE_FORMATS = {"de": "j. N Y", "fr": "j N Y"}  # "30. Apr. 2027", "30 avr. 2027"
+# Months that Django and the app (web/src/format.ts) shorten differently
+MONTHS = {("de", 4): ("April", "Apr."), ("fr", 2): ("fév.", "févr.")}
 DATETIME_FORMAT = "j M Y, H:i"
 SHORT_DATE_FORMAT = "d.m.Y"
 DAY_MONTH_FORMAT = "j M"  # start of a date range, where the end carries the year
@@ -23,7 +25,10 @@ THOUSANDS_SEPARATOR = "\u202f"  # narrow no-break space
 
 @register.filter(expects_localtime=True)
 def sl_date(value):
-    return date(value, DATE_FORMATS.get((get_language() or "")[:2], DATE_FORMAT))
+    language = (get_language() or "")[:2]
+    text = date(value, DATE_FORMATS.get(language, DATE_FORMAT))
+    month = MONTHS.get((language, value.month)) if text else None
+    return text.replace(*month) if month else text
 
 
 @register.filter(expects_localtime=True)
