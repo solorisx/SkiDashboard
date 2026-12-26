@@ -128,6 +128,17 @@ class ReleaseWorkflowTests(SimpleTestCase):
         self.assertRefused("The commit is not on main", SHA=self.side)
         self.assertRefused("The commit is not on main", SHA="0" * 40)
 
+    def test_tags_named_like_the_branches_change_nothing(self):
+        self.git("tag", "origin/main", self.side, cwd=self.remote)
+        self.git("tag", "origin/production", self.older, cwd=self.remote)
+        (self.bin / "green").write_text(self.side)
+        self.assertRefused("The commit is not on main", SHA=self.side)
+        (self.bin / "green").write_text(self.older)
+        self.assertEqual(self.run_shell(CHECK, SHA=self.older), 0, self.log)
+
+    def test_text_is_needed(self):
+        self.assertRefused("The text is empty", TEXT=" \n")
+
     def test_ci_must_be_green_for_this_commit(self):
         self.assertRefused("CI has not finished with success", SHA=self.tip)
         (self.bin / "gh").write_text("#!/bin/sh\nexit 1\n")
@@ -166,7 +177,8 @@ class ReleaseWorkflowTests(SimpleTestCase):
     def test_push_without_a_key(self):
         self.assertEqual(self.push(RELEASE_KEY=""), 1)
         self.assertIn("RELEASE_KEY is not set", self.log)
-        self.assertNotEqual(self.push(RELEASE_KEY="wrong"), 0)
+        self.assertEqual(self.push(RELEASE_KEY="wrong"), 1)
+        self.assertIn("RELEASE_KEY is not a usable key", self.log)
         self.assertEqual(self.refs(), (self.live, None))
 
     def test_publish(self):

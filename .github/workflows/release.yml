@@ -73,7 +73,7 @@ jobs:
           [ -n "$RELEASE_KEY" ] || { echo "::error title=Release::The secret RELEASE_KEY is not set."; exit 1; }
           eval "$(ssh-agent -s)" > /dev/null
           trap 'kill "$SSH_AGENT_PID"' EXIT
-          printf '%s\n' "$RELEASE_KEY" | ssh-add -q -
+          printf '%s\n' "$RELEASE_KEY" | ssh-add -q - || { echo "::error title=Release::The secret RELEASE_KEY is not a usable key."; exit 1; }
           # From "GitHub's SSH key fingerprints" in GitHub's documentation
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$RUNNER_TEMP/known_hosts"
           export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"

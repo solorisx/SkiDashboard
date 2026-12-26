@@ -66,4 +66,4 @@ A release is prepared at 10 merged pull requests or a schema change, weekly at t
 
 ## Note, 2026-12-26
 
-Simpler, at the owner's wish: the orchestrator starts "Release" with number, commit and text, and the push after the approval sets the tag. No tag starts it. A refusal or an error ends red and nothing repairs itself; a newer run waits. If Railway then skips a commit: look, or take a newer one.
+Simpler, as the owner wished: the orchestrator starts "Release"; the push after the approval sets the tag. The request shows number and commit only. A refusal or an error ends red, nothing repairs itself, a newer run waits. If Railway skips a commit: look, or take a newer one.

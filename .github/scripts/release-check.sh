@@ -8,12 +8,15 @@ stop() { echo "::error title=Release::$1"; exit 1; }
 number='(0|[1-9][0-9]*)'
 [[ $VERSION =~ ^$number\.$number\.$number$ ]] || stop "The version must look like 1.2.3."
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || stop "The commit must be a full SHA."
+[[ $TEXT =~ [^[:space:]] ]] || stop "The text is empty."
 
 git fetch --quiet --tags origin
 
-git merge-base --is-ancestor "$SHA" origin/main || stop "The commit is not on main."
-[ "$SHA" != "$(git rev-parse origin/production)" ] || stop "production is at this commit already."
-git merge-base --is-ancestor origin/production "$SHA" || stop "The commit is not ahead of production."
+# Full names of the branches: a short one could also be a tag
+main=refs/remotes/origin/main production=refs/remotes/origin/production
+git merge-base --is-ancestor "$SHA" "$main" || stop "The commit is not on main."
+[ "$SHA" != "$(git rev-parse "$production")" ] || stop "production is at this commit already."
+git merge-base --is-ancestor "$production" "$SHA" || stop "The commit is not ahead of production."
 
 last=$(git tag --list 'v[0-9]*' --sort=version:refname | tail -n 1)
 highest=$(printf '%s\n' "$last" "v$VERSION" | sort --version-sort | tail -n 1)
