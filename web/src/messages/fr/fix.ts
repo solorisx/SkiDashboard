@@ -72,7 +72,7 @@ export const fix: Texts<typeof english> = {
   "fix.notUndone": "L’annulation n’a pas fonctionné. Vérifiez le trajet.",
   "fix.refused": "Cette modification n’a pas été acceptée. Rechargez la page et réessayez.",
   "fix.noRoom": "Cette heure est déjà prise par un autre trajet, un tour ou un enregistrement. Choisissez-en une autre.",
-  "fix.lapAdd": "Ajouter un tour absent de l’enregistrement",
+  "fix.lapAdd": "Ajouter un tour manquant",
   "fix.lapAddNext": "Ajouter un autre tour",
   "fix.lapAt": "Tour à {time}",
   "fix.lapYours": "Ajouté par vous",

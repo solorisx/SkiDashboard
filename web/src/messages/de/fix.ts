@@ -72,7 +72,7 @@ export const fix: Texts<typeof english> = {
   "fix.notUndone": "Das konnte nicht rückgängig gemacht werden. Prüfe die Fahrt.",
   "fix.refused": "Das wurde nicht angenommen. Lade die Seite neu und versuch es nochmals.",
   "fix.noRoom": "Zu dieser Zeit gibt es schon eine andere Fahrt, Runde oder Aufzeichnung. Wähle eine andere Zeit.",
-  "fix.lapAdd": "Runde hinzufügen, die in der Aufzeichnung fehlt",
+  "fix.lapAdd": "Fehlende Runde hinzufügen",
   "fix.lapAddNext": "Weitere Runde hinzufügen",
   "fix.lapAt": "Runde um {time}",
   "fix.lapYours": "Von dir hinzugefügt",
