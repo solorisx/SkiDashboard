@@ -21,6 +21,7 @@ export const app: Texts<typeof english> = {
   "nav.areas": "Gebiete",
   "nav.next": "Wohin",
   "nav.passes": "Abos",
+  "nav.most": "Meistgefahren",
   "nav.more": "Mehr",
   "areas.title": "Deine Skigebiete",
   "areas.intro": "Wie viel du in jedem Gebiet schon gefahren bist.",

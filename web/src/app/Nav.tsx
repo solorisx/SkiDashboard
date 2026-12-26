@@ -16,6 +16,10 @@ const PLACES = [
   // A suitcase
   { to: "/trips", at: /^\/trips(\/\d{1,15})?\/?$/, label: t("more.trips"), stroke: "stroke-2", of: "/more", icon: <path d="M3 8h18v12H3ZM9 8V4h6v4M8 8v12M16 8v12" /> },
   { to: "/areas", at: /^\/areas(\/.*)?$/, label: t("nav.areas"), stroke: "stroke-2", icon: <path d="M3 19 9.5 7l4.5 8 2.5-4L21 19Z" /> },
+  // A medal on its ribbon
+  { to: "/areas/badges", at: /^\/areas\/badges\/?$/, label: t("badges.title"), stroke: "stroke-2", of: "/areas", icon: <path d="m8 3 4 6 4-6M6 15a6 6 0 1 0 12 0a6 6 0 1 0-12 0" /> },
+  // A podium
+  { to: "/areas/most-ridden", at: /^\/areas\/most-ridden\/?$/, label: t("nav.most"), stroke: "stroke-2", of: "/areas", icon: <path d="M3 20h18M3 20v-6h6M9 20V8h6v12M15 20v-9h6v9" /> },
   // A signpost
   { to: "/next", at: /^\/next\/?$/, label: t("nav.next"), stroke: "stroke-2", icon: <path d={SIGNPOST} /> },
   { to: "/passes", at: /^\/passes(\/(without|new|compare|next|\d{1,15}(\/edit)?))?\/?$/, label: t("nav.passes"), stroke: "stroke-2", icon: <path d={TICKET} /> },
@@ -46,7 +50,7 @@ export const focusHeading = () => document.querySelector<HTMLElement>("main h1")
 /** "/more/" shows the same screen as "/more". */
 const isShown = (pathname: string, to: string) => (pathname.replace(/\/$/, "") || "/") === to;
 
-/** A bar at the bottom of the window; a rail at its left from 992 px, which has two places more. */
+/** A bar at the bottom of the window; a rail at its left from 992 px, which has four places more. */
 export function Nav() {
   const { pathname } = useLocation();
   const rail = useSyncExternalStore(subscribe, () => query()?.matches);
@@ -74,7 +78,7 @@ export function Nav() {
               to={to}
               aria-current={at.test(pathname) && to !== moved ? "page" : undefined}
               onClick={() => isShown(pathname, to) && focusHeading()}
-              className="flex h-full flex-col items-center justify-center gap-1 text-[length:min(0.75rem,5vw)] leading-tight whitespace-nowrap text-text-secondary [&:not(:lang(en))]:px-0.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:font-bold aria-[current=page]:text-link min-[992px]:h-16"
+              className="flex h-full flex-col items-center justify-center gap-1 text-[length:min(0.75rem,5vw)] leading-tight whitespace-nowrap text-text-secondary [&:not(:lang(en))]:px-0.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link aria-[current=page]:font-bold aria-[current=page]:text-link min-[992px]:h-14"
             >
               <Icon stroke={stroke}>{icon}</Icon>
               {label}

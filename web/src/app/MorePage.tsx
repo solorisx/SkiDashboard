@@ -63,12 +63,22 @@ export function MorePage() {
         </Heading>
       </Lead>
       <ul className="rounded-xl border border-border bg-bg-card">
-        <li>
+        {/* From 992 px these two and the trips are in the rail */}
+        <li className="min-[992px]:hidden">
+          <Link className={row} to="/areas/badges">
+            {t("badges.title")}
+          </Link>
+        </li>
+        <li className="border-t border-border min-[992px]:hidden">
+          <Link className={row} to="/areas/most-ridden">
+            {t("most.title")}
+          </Link>
+        </li>
+        <li className="border-t border-border min-[992px]:border-t-0">
           <Link className={row} to="/import">
             {t("more.import")}
           </Link>
         </li>
-        {/* From 992 px the trips are in the rail */}
         <li className="border-t border-border min-[992px]:hidden">
           <Link className={row} to="/trips">
             {t("more.trips")}

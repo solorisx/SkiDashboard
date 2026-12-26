@@ -31,13 +31,15 @@ const PARENTS: [RegExp, string, string][] = [
   [/^\/settings\/[^/]+$/, "/settings", t("more.settings")],
 ];
 
+/** Those with a place of their own in the rail. */
+const IN_RAIL = new Set(["/season", "/trips", "/areas/badges", "/areas/most-ridden"]);
+
 export function parentOf(pathname: string): Parent | undefined {
   const path = bare(pathname);
   const found = PARENTS.find(([at]) => at.test(path));
   if (!found) return undefined;
   const [at, to, label] = found;
-  // These two have a place of their own in the rail
-  return { to: to === "$1" ? path.replace(at, to) : to, label, bar: path === "/season" || path === "/trips" };
+  return { to: to === "$1" ? path.replace(at, to) : to, label, bar: IN_RAIL.has(path) };
 }
 
 /** The link of the address that is shown, where it has a parent. */

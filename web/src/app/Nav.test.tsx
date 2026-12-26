@@ -77,6 +77,8 @@ test.each([
   ["/areas", ["Areas"]],
   ["/areas/", ["Areas"]],
   ["/areas/3", ["Areas"]],
+  ["/areas/badges", ["Areas"]],
+  ["/areas/most-ridden", ["Areas"]],
   ["/areasx", []],
   ["/next", ["Next"]],
   ["/settings", ["More"]],
@@ -133,13 +135,15 @@ test.each(["/more", "/more/"])("tapping More on %s moves the focus to the headin
 
 const names = () => screen.getAllByRole("link").map((link) => link.textContent);
 
-test("the rail has places for the season and the trips, after the days", () => {
+test("the rail has places for the season and the trips after the days, for badges and most ridden after the areas", () => {
   const { asked } = window992(true);
   show("/");
-  const rail = [t("nav.days"), t("nav.season"), t("more.trips"), t("nav.areas"), t("nav.next"), t("nav.passes"), t("nav.more")];
+  const rail = [t("nav.days"), t("nav.season"), t("more.trips"), t("nav.areas"), t("badges.title"), t("nav.most"), t("nav.next"), t("nav.passes"), t("nav.more")];
   expect(names()).toEqual(rail);
   expect(screen.getByRole("link", { name: t("nav.season") }).getAttribute("href")).toBe("/season");
   expect(screen.getByRole("link", { name: t("more.trips") }).getAttribute("href")).toBe("/trips");
+  expect(screen.getByRole("link", { name: t("badges.title") }).getAttribute("href")).toBe("/areas/badges");
+  expect(screen.getByRole("link", { name: t("nav.most") }).getAttribute("href")).toBe("/areas/most-ridden");
   // The same width as the style sheet's
   expect(new Set(asked)).toEqual(new Set(["(min-width: 992px)"]));
 });
@@ -157,6 +161,13 @@ test.each([
   ["/more", "More"],
   ["/settings", "More"],
   ["/import", "More"],
+  ["/areas", "Areas"],
+  ["/areas/3", "Areas"],
+  ["/areas/badges", "Badges"],
+  ["/areas/badges/", "Badges"],
+  ["/areas/most-ridden", "Most ridden"],
+  ["/areas/most-ridden/", "Most ridden"],
+  ["/areas/badgesx", "Areas"],
 ])("in the rail on %s the active place is %o", (path, expected) => {
   window992(true);
   show(path);
@@ -168,7 +179,7 @@ test("a resize moves the trips between their place and More, without a reload", 
   show("/trips/5");
   expect([names().length, current()]).toEqual([5, [t("nav.more")]]);
   resize(true);
-  expect([names().length, current()]).toEqual([7, [t("more.trips")]]);
+  expect([names().length, current()]).toEqual([9, [t("more.trips")]]);
   resize(false);
   expect([names().length, current()]).toEqual([5, [t("nav.more")]]);
 });
@@ -178,5 +189,15 @@ test("a resize moves the season between its place and Days", () => {
   show("/season?season=all");
   expect([names().length, current()]).toEqual([5, [t("nav.days")]]);
   resize(true);
-  expect([names().length, current()]).toEqual([7, [t("nav.season")]]);
+  expect([names().length, current()]).toEqual([9, [t("nav.season")]]);
+});
+
+test("a resize moves badges and most ridden between their places and Areas", () => {
+  const { resize } = window992(false);
+  show("/areas/badges");
+  expect([names().length, current()]).toEqual([5, [t("nav.areas")]]);
+  resize(true);
+  expect([names().length, current()]).toEqual([9, [t("badges.title")]]);
+  resize(false);
+  expect([names().length, current()]).toEqual([5, [t("nav.areas")]]);
 });
