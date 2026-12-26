@@ -13,7 +13,7 @@ const language = process.env.CLIENT_LANGUAGE ?? "en";
 const english = language === "en";
 
 /** What a build in another language has of its own: the texts, `LANGUAGE`, and a page with `<html lang>` and a name. */
-function inLanguage(own: string): Plugin {
+function inLanguage(): Plugin {
   const messages = fileURLToPath(new URL("src/messages/", import.meta.url));
   return {
     name: "slopelog-language",
@@ -26,15 +26,15 @@ function inLanguage(own: string): Plugin {
     },
     transform(code, id) {
       if (id !== `${messages}language.ts`) return null;
-      const changed = code.replace('LANGUAGE: Language = "en"', `LANGUAGE: Language = "${own}"`);
+      const changed = code.replace('LANGUAGE: Language = "en"', `LANGUAGE: Language = "${language}"`);
       if (changed === code) this.error("LANGUAGE not found");
       return { code: changed, map: null };
     },
-    transformIndexHtml: (html) => html.replace('<html lang="en">', `<html lang="${own}">`),
+    transformIndexHtml: (html) => html.replace('<html lang="en">', `<html lang="${language}">`),
     generateBundle: {
       order: "post",
       handler(_, bundle) {
-        bundle["index.html"]!.fileName = `${own}.html`;
+        bundle["index.html"]!.fileName = `${language}.html`;
       },
     },
   };
@@ -43,7 +43,7 @@ function inLanguage(own: string): Plugin {
 export default defineConfig(({ command }) => ({
   // The dev server is the shell at /app/; a build is served by WhiteNoise from static/app/.
   base: command === "build" ? "/static/app/" : "/app/",
-  plugins: [react(), tailwindcss(), ...(english ? [] : [inLanguage(language)])],
+  plugins: [react(), tailwindcss(), ...(english ? [] : [inLanguage()])],
   // Inline, so that no PostCSS config or package.json key is looked up
   css: { postcss: { plugins: [dropUnusedMapStyles] } },
   build: {
