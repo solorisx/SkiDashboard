@@ -64,8 +64,8 @@ const empty: State = {
 };
 let state = empty;
 let entries: Entry[] = [];
-/** A choice that was not read because a part of the app did not load: for "Try again". */
-let kept: { files: File[]; folder: boolean; owner: number } | null = null;
+/** A choice that is not read because a part of the app did not load, until it has: for "Try again". */
+let kept: { files: File[]; folder: boolean; owner: number; loaded: (() => void) | undefined } | null = null;
 let queue: { stop: () => void; replaceFiles: (files: Plan["ski"]) => boolean } | null = null;
 /** Goes up with every choice, and when everything is forgotten: what was on its way then changes nothing. */
 let generation = 0;
@@ -101,6 +101,7 @@ export function reset() {
 /** For another choice that doesn't come through `pick`. */
 export function dropKept() {
   if (!kept) return;
+  picks += 1;
   kept = null;
   set(empty);
 }
@@ -225,12 +226,12 @@ const reader = () => Promise.all([import("./archive.js"), import("./queue.js")])
 
 /**
  * Reads what was chosen. While the files are being sent, it only gives the queue the same files anew. `again`: "Try
- * again" after a part didn't load.
+ * again" after a part didn't load. `loaded` is told once the parts are there.
  */
-export async function pick(files: File[], folder: boolean, owner: number, again = false) {
+export async function pick(files: File[], folder: boolean, owner: number, loaded?: () => void, again = false) {
   if (state.owner !== null && state.owner !== owner) reset();
   const run = ++picks;
-  kept = null;
+  if (!again) kept = null;
   const resuming = state.phase === "running";
   const chosen: State["chosen"] = folder
     ? { name: files[0]!.webkitRelativePath.split("/")[0]!, folder: true }
@@ -248,12 +249,16 @@ export async function pick(files: File[], folder: boolean, owner: number, again 
     parts = await reader();
   } catch {
     if (run !== picks) return;
-    kept = { files, folder, owner };
+    kept = { files, folder, owner, loaded };
     fail("not-loaded");
     // The browser may keep a failed import: after a second failure only a reload helps
-    if (again) void reloadOnceAnswered();
+    // Not over a choice made while the server was asked
+    if (again) void reloadOnceAnswered(() => run === picks);
     return;
   }
+  if (run !== picks) return;
+  kept = null;
+  loaded?.();
   try {
     const [{ openFiles, openZip, plan }] = parts;
     const zip = isZip(files, folder);
@@ -288,7 +293,7 @@ export async function pick(files: File[], folder: boolean, owner: number, again 
 }
 
 export function tryAgain() {
-  if (kept) void pick(kept.files, kept.folder, kept.owner, true);
+  if (kept) void pick(kept.files, kept.folder, kept.owner, kept.loaded, true);
 }
 
 /** Counts a type name of the export as `sportType`, or with "" not at all. */

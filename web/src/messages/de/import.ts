@@ -157,7 +157,7 @@ export const imports: Texts<typeof english> = {
   "bulk.trouble.too-many-ski-files": "Das sind zu viele Skitage, um sie aufs Mal zu importieren.",
   "bulk.trouble.read-failed": "Der Browser konnte die Datei nicht lesen. Wähle sie nochmals.",
   "bulk.trouble.not-loaded":
-    "Der Import konnte nicht geladen werden. Deine Dateien sind in Ordnung. Versuch es noch einmal, wenn du Empfang hast.",
+    "Der Import konnte nicht geladen werden. Deine Dateien sind in Ordnung. Versuch es nochmals, wenn du Empfang hast.",
   "bulk.trouble.unreadable": "Diese Dateien können nicht gelesen werden.",
   "bulk.none": "Keine Skitage gefunden.",
   "bulk.noneChoose": "Keine Skitage gefunden. Wähle unten, welche Typen Skitage sind.",

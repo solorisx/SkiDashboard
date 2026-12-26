@@ -36,6 +36,8 @@ let hidden = false;
 /** No request gets an answer. */
 let silent = false;
 let listFails = false;
+/** Holds the answer of who is signed in. */
+let meHeld: Promise<void> | undefined;
 
 const error = (status: number, code: string, headers: Record<string, string> = {}) =>
   Response.json({ error: { code, message: code, fields: [] } }, { status, headers });
@@ -47,7 +49,11 @@ async function server(input: Request | string, options?: RequestInit) {
   const { pathname } = new URL(request.url);
   requests.push(`${request.method} ${pathname}`);
   if (silent) throw new TypeError("Failed to fetch");
-  if (listFails && pathname === "/api/v1/imports") throw new TypeError("Failed to fetch");
+  if (pathname === "/api/v1/me") await meHeld;
+  if (pathname === "/api/v1/imports") {
+    await listHeld;
+    if (listFails) throw new TypeError("Failed to fetch");
+  }
   if (pathname === "/api/v1/me") return user ? Response.json({ ...me, id: user }) : error(401, "not_authenticated");
   if (pathname === "/api/v1/strava") return Response.json(noStrava({ connected: false, can_connect: false }));
   if (pathname === "/api/v1/days") return Response.json({ items: [{}], count: 1 });
@@ -73,7 +79,6 @@ async function server(input: Request | string, options?: RequestInit) {
     return response;
   }
   if (!user) return error(401, "not_authenticated");
-  await listHeld;
   return Response.json({ ...imports(files), bulk: on });
 }
 
@@ -102,6 +107,7 @@ beforeEach(() => {
   hidden = false;
   silent = false;
   listFails = false;
+  meHeld = undefined;
   document.cookie = "csrftoken=first";
   client = createQueryClient();
   vi.stubGlobal("fetch", server);
@@ -577,10 +583,15 @@ test.each([
   await pass();
   expect(text()).not.toContain(NOT_LOADED);
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  // Nothing is left that a later retry could read
+  // Nothing is left that a later retry could read. Without the screen, whose own check would drop it then
+  cleanup();
   act(() => tryAgain());
   await pass();
-  expect(screen.queryByRole("button", { name: "Start import" })).toBeNull();
+  client = createQueryClient();
+  user = 1;
+  await show();
+  await pass();
+  expect(document.querySelector("[data-bulk]")).toBeNull();
 });
 
 test("the list can't be asked for: an export is not told to be unpacked, plain files go one by one", async () => {
@@ -592,5 +603,74 @@ test("the list can't be asked for: an export is not told to be unpacked, plain f
   expect(posted).toHaveLength(0);
   pick(...loose(21));
   await until(() => expect(posted.length).toBeGreaterThan(0));
+  expect(text()).not.toContain(NOT_LOADED);
+});
+
+test("another choice while Try again loads: the export is left, and no reload", async () => {
+  const reload = reloads();
+  unloadable("./archive.js");
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  let fail!: () => void;
+  vi.doMock("./archive.js", () => new Promise((_, reject) => (fail = () => reject(new TypeError("Failed to fetch")))));
+  click("Try again");
+  await until(() => expect(fail).toBeDefined());
+  pick(new NodeFile(["<gpx/>"], "one.gpx"));
+  await until(() => expect(posted).toHaveLength(1));
+  fail();
+  await pass(5_000);
+  expect(text()).not.toContain(NOT_LOADED);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(reload).not.toHaveBeenCalled();
+});
+
+test("an export chosen while the server is asked before a reload: no reload", async () => {
+  const reload = reloads();
+  unloadable("./archive.js");
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  let release!: () => void;
+  meHeld = new Promise<void>((resolve) => (release = resolve));
+  requests = [];
+  click("Try again");
+  await until(() => expect(requests).toContain("GET /api/v1/me"));
+  vi.doUnmock("./archive.js");
+  pick(zipFile());
+  await see("40 ski days found");
+  release();
+  await pass(5_000);
+  expect(reload).not.toHaveBeenCalled();
+});
+
+test("the notice goes when the list is asked for again", async () => {
+  listFails = true;
+  await show();
+  pick(zipFile());
+  await see(NOT_LOADED);
+  listFails = false;
+  await until(() => click("Try again"));
+  await see("Strava export");
+  expect(text()).not.toContain(NOT_LOADED);
+});
+
+test("no notice over a plain file chosen while the list was asked for", async () => {
+  let release!: () => void;
+  listHeld = new Promise<void>((resolve) => (release = resolve));
+  client.setQueryData(["me"], me);
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={createMemoryRouter([{ path: "*", element: <ImportPage /> }])} />
+    </QueryClientProvider>,
+  );
+  await pass();
+  pick(zipFile());
+  pick(new NodeFile(["<gpx/>"], "one.gpx"));
+  await until(() => expect(posted).toHaveLength(1));
+  listFails = true;
+  release();
+  await pass(30_000);
+  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeNull();
   expect(text()).not.toContain(NOT_LOADED);
 });

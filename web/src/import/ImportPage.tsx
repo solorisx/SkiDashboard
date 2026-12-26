@@ -201,6 +201,8 @@ export function ImportPage() {
   const me = useQuery(meQuery).data;
   const sending = useSending();
   const [notice, setNotice] = useState("");
+  /** Goes up with every choice. */
+  const choices = useRef(0);
   const strava = useQuery(stravaQuery);
   const bulk = useBulk();
   const data: (Imports & { asked: number }) | undefined = list.data;
@@ -307,14 +309,14 @@ export function ImportPage() {
   const choose = (files: File[], folder = false, settled?: (file: File) => void) => {
     setNotice("");
     dropKept();
+    const choice = ++choices.current;
     // Shared together with other files, a ZIP is refused like any file and the others are sent
     const zip = files.some((file) => /\.zip$/i.test(file.name)) && (!settled || files.length === 1);
     const many = folder || files.length > MAX_FILES || zip;
     const oneByOne = () => chosen(me!.id, add(files, me!.id, queryClient, settled));
     const whole = () => {
-      // The export is read from here on, not from what waits on the device
-      if (settled) files.forEach(settled);
-      void pick(files, folder, me!.id);
+      // Once the import is there, the export is read from here on, not from what waits on the device
+      void pick(files, folder, me!.id, settled && (() => files.forEach(settled)));
     };
     // While an export is sent, a choice can only be its files anew
     if (bulkOn && (running || many)) return whole();
@@ -323,7 +325,11 @@ export function ImportPage() {
       return void queryClient.ensureQueryData(importsQuery).then(
         ({ bulk: on }) => (on ? whole() : oneByOne()),
         // One by one, an export would only be told to be unpacked
-        () => (zip || folder ? setNotice(t("bulk.trouble.not-loaded")) : oneByOne()),
+        () => {
+          if (!zip && !folder) return oneByOne();
+          // Not over a newer choice
+          if (choice === choices.current) setNotice(t("bulk.trouble.not-loaded"));
+        },
       );
     }
     if (!running) oneByOne();
@@ -441,7 +447,18 @@ export function ImportPage() {
           <FileRows rows={rows} />
         </>
       )}
-      {!data && (list.isError ? <Failed error={list.error} retry={() => void list.refetch()} /> : <Loading />)}
+      {!data &&
+        (list.isError ? (
+          <Failed
+            error={list.error}
+            retry={() => {
+              setNotice("");
+              void list.refetch();
+            }}
+          />
+        ) : (
+          <Loading />
+        ))}
       <Announcer
         ready={list.data !== undefined || list.isError}
         rows={rows}

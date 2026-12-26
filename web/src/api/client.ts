@@ -133,10 +133,11 @@ api.use(auth);
 
 /**
  * For a part of the app that didn't load: a browser may keep the failure, and after a deploy the file has another name.
- * Only once the server answers, as offline a reload would leave the app for the browser's error page.
+ * Only once the server answers, as offline a reload would leave the app for the browser's error page. `wanted` is asked
+ * then: whether the reload still is.
  */
-export const reloadOnceAnswered = () =>
+export const reloadOnceAnswered = (wanted = () => true) =>
   api.GET("/api/v1/me", { fetch: live }).then(
-    () => navigation.assign(window.location.href),
+    () => (wanted() ? navigation.assign(window.location.href) : undefined),
     () => undefined,
   );
