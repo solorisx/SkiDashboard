@@ -66,6 +66,10 @@ class UserProfile(models.Model):
     opt_in_strava_write = models.BooleanField(
         default=False, help_text="Allow app to update Strava activity descriptions with the ridden lifts"
     )
+    # On only once Strava has granted it (activities.strava_link.note_granted)
+    strava_read_private = models.BooleanField(
+        default=False, db_default=False, help_text="Import activities that only the user can see on Strava"
+    )
 
     # Profile completion tracking
     profile_confirmed = models.BooleanField(
