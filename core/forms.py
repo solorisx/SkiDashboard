@@ -1,4 +1,5 @@
 from django import forms
+from django.utils.translation import gettext_lazy as _
 from .models import UserProfile
 from osm.models import LiftFilterConfig
 from allauth.socialaccount.models import SocialAccount
@@ -18,14 +19,17 @@ def timezone_names():
 
 
 class UserDeleteForm(forms.Form):
+    # The word to type is the same in every language
     confirm = forms.CharField(
-        help_text="Type DELETE to confirm.", widget=forms.TextInput(attrs={"autocomplete": "off"})
+        label=_("Confirm"),
+        help_text=_("Type DELETE to confirm."),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
 
     def clean_confirm(self):
         v = self.cleaned_data["confirm"].strip().upper()
         if v != "DELETE":
-            raise forms.ValidationError("Type DELETE to confirm.")
+            raise forms.ValidationError(_("Type DELETE to confirm."))
         return v
 
 

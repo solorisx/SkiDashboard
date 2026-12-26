@@ -1,6 +1,6 @@
 # ADR-0017: Prepare the data download in the background
 
-- **Status:** Proposed
+- **Status:** Accepted 
 - **Date:** 2026-12-26
 - **Milestone:** 2.0 · P1 Hardening
 - **Issues:** slopelog-planning #443

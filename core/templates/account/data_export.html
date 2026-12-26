@@ -34,7 +34,7 @@
       </form>
     {% endif %}
   {% elif state == "ready" %}
-    <p>{% trans "Your data is ready. Each part is a ZIP file." %} {% trans "Available until" %} <strong>{{ download.expires_on|timezone:zone|date:"j M, H:i" }}</strong>.</p>
+    <p>{% trans "Your data is ready. Each part is a ZIP file." %} {% trans "j M, H:i" as moment %}{% blocktrans with until=download.expires_on|timezone:zone|date:moment %}Available until <strong>{{ until }}</strong>.{% endblocktrans %}</p>
     <h2 id="days">{% trans "Ski days and account" %}</h2>
     <ul class="parts" aria-labelledby="days">
       {% for part in parts %}
@@ -52,7 +52,7 @@
         <p>{% trans "Deleted a day since? Download all file parts again." %}</p>
       {% endif %}
       {% if not_offered %}
-        <p>{% blocktrans %}Files above {{ upload_limit }} MB (compressed) can't be downloaded here. Write to{% endblocktrans %} <a href="mailto:{{ contact }}">{{ contact }}</a> {% trans "for:" %}</p>
+        <p>{% blocktrans %}Files above {{ upload_limit }} MB (compressed) can't be downloaded here. Write to <a href="mailto:{{ contact }}">{{ contact }}</a> for:{% endblocktrans %}</p>
         <ul>{% for name in not_offered %}<li>{{ name }}</li>{% endfor %}</ul>
       {% endif %}
     {% endif %}
@@ -68,14 +68,14 @@
       </form>
     </div>
   {% elif state %}
-    <p>{% if state == "too_large" %}{% trans "There is too much data to prepare here." %}{% else %}{% trans "Your data could not be prepared." %}{% endif %} {% trans "Try again, or write to" %} <a href="mailto:{{ contact }}">{{ contact }}</a>.</p>
+    <p>{% if state == "too_large" %}{% trans "There is too much data to prepare here." %}{% else %}{% trans "Your data could not be prepared." %}{% endif %} {% blocktrans %}Try again, or write to <a href="mailto:{{ contact }}">{{ contact }}</a>.{% endblocktrans %}</p>
     <form method="post" action="{% url 'data_export' %}">
       {% csrf_token %}
       <button class="button" type="submit">{% trans "Try again" %}</button>
     </form>
   {% else %}
     <p>{% trans "ZIP files with your account, Strava profile, ski days, trips, season passes, ticket prices, a GPX file for each GPS track and your original uploads." %}</p>
-    <p>{% trans "Not in it: some recording details, such as the time and height of each point of a track." %} {% blocktrans %}Uploads above {{ upload_limit }} MB (compressed) are not in it either: write to{% endblocktrans %} <a href="mailto:{{ contact }}">{{ contact }}</a>.</p>
+    <p>{% trans "Not in it: some recording details, such as the time and height of each point of a track." %} {% blocktrans %}Uploads above {{ upload_limit }} MB (compressed) are not in it either: write to <a href="mailto:{{ contact }}">{{ contact }}</a>.{% endblocktrans %}</p>
     <p>{% trans "First you confirm with your password or a code by email. Then we prepare your data, which can take some minutes, and keep it here for 24 hours." %}</p>
     <form method="post" action="{% url 'data_export' %}">
       {% csrf_token %}

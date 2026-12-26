@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 {% load i18n static %}
 {# Signing in, signing up and the pages around them: the look of the new client, nothing from other hosts. #}
-<html lang="en"{% if user.is_authenticated and user.userprofile.dark_mode %} class="dark"{% endif %}>
+{% get_current_language as language %}<html lang="{{ language|slice:":2" }}"{% if user.is_authenticated and user.userprofile.dark_mode %} class="dark"{% endif %}>
 <head>
     <meta charset="UTF-8">
     {% include "includes/device_owner.html" %}
@@ -66,7 +66,7 @@
                             {% if not form.non_field_errors or form.errors|length > 1 %}
                                 <ul>
                                     {% for field in form %}
-                                        {% for error in field.errors %}<li><a href="#{{ field.auto_id }}">{{ field.label }}: {{ error }}</a></li>{% endfor %}
+                                        {% for error in field.errors %}<li><a href="#{{ field.auto_id }}">{% blocktrans with label=field.label %}{{ label }}: {{ error }}{% endblocktrans %}</a></li>{% endfor %}
                                     {% endfor %}
                                 </ul>
                             {% endif %}

@@ -485,7 +485,7 @@ class CompletenessReloadTests(ViewBase):
 class ShareImageTests(ViewBase):
     SEASON = "2025-2026"
     GENERATORS = {
-        "activity_image": "activities.utils.image_generator.generate_activity_share_image_bytes",
+        "activity_image": "activities.utils.day_image.day_image_bytes",
         "season_image": "activities.utils.season_image.season_image_bytes",
     }
     ERROR_BODY = b"Error generating share image. Please try again later."
