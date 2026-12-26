@@ -70,6 +70,15 @@ type PickerTexts = {
   noNearby: string;
 };
 
+/** For a list to tick in place of one choice. */
+type Ticks<T> = {
+  /** Ticked when the list was opened: they stand first, and nothing that is ticked later moves a row. */
+  first: T[];
+  same: (a: T, b: T) => boolean;
+  ticked: T[];
+  most: number;
+};
+
 /** The frame of the list while it is read, so that nothing below it jumps far when it arrives. */
 function Frame() {
   return (
@@ -96,8 +105,10 @@ export function Picker<T>({
   texts,
   start,
   choose,
-  focus,
+  focus = false,
   gone,
+  ticks,
+  page = PAGE,
 }: {
   query: UseQueryResult<T[]>;
   keyOf: (item: T) => number;
@@ -108,12 +119,17 @@ export function Picker<T>({
   start: { lat: number; lon: number };
   choose: (item: T) => void;
   /** Whether the field takes the focus when it appears: not on opening the form, which would open a keyboard. */
-  focus: boolean;
+  focus?: boolean;
   /** The run is not there any more. */
   gone: () => void;
+  ticks?: Ticks<T>;
+  /** Rows drawn at once. */
+  page?: number;
 }) {
   const [text, setText] = useState("");
-  const [limit, setLimit] = useState(PAGE);
+  const [limit, setLimit] = useState(page);
+  // Ticked or unticked here: they stay in the list, however far down
+  const [touched, setTouched] = useState<number[]>([]);
   // The list as it was first shown: a later answer doesn't move rows under the finger. Only a query that was reset,
   // and so has no data, lets go of it
   const [kept, setKept] = useState(query.data);
@@ -123,14 +139,16 @@ export function Picker<T>({
   const next = useRef<number | null>(null);
   useEffect(() => {
     if (next.current === null) return;
-    list.current?.querySelectorAll("button")[next.current]?.focus();
+    list.current?.querySelectorAll<HTMLElement>("button, input")[next.current]?.focus();
     next.current = null;
   });
   const words = plain(text);
-  const found = words ? search(kept ?? [], words) : (kept ?? []);
-  const shown = found.slice(0, limit);
+  const others = kept ?? [];
+  const all = ticks ? [...ticks.first, ...others.filter((item) => !ticks.first.some((one) => ticks.same(one, item)))] : others;
+  const found = words ? search(all, words) : all;
+  const shown = found.filter((item, index) => index < limit || touched.includes(keyOf(item)));
   const rest = found.length - shown.length;
-  const label = kept?.length ? texts.searchAll(kept.length) : texts.label;
+  const label = kept?.length ? texts.searchAll(all.length) : texts.label;
   const missing = query.error instanceof ApiError && query.error.status === 404;
   useEffect(() => {
     if (missing) gone();
@@ -154,7 +172,7 @@ export function Picker<T>({
           value={text}
           onChange={(event) => {
             setText(event.target.value);
-            setLimit(PAGE);
+            setLimit(page);
           }}
           // Enter would save the form
           onKeyDown={(event) => {
@@ -166,29 +184,42 @@ export function Picker<T>({
       <output data-found className="sr-only">
         {words && kept ? (found.length ? texts.found(found.length) : texts.noMatch) : ""}
       </output>
-      {!kept && !query.error && <Frame />}
-      {!kept && query.error && !missing && <Failed error={query.error} texts={{}} retry={() => void query.refetch()} />}
       {shown.length > 0 && (
         <ul ref={list} data-choices className="mt-1 divide-y divide-border rounded-lg border border-border bg-bg-card">
           {shown.map((item) => (
             <li key={keyOf(item)}>
-              <button type="button" className={`${quiet} w-full scroll-mt-20 scroll-mb-28 px-3 py-2`} onClick={() => choose(item)}>
-                {renderRow(item)}
-              </button>
+              {ticks ? (
+                <Tick
+                  item={item}
+                  ticks={ticks}
+                  renderRow={renderRow}
+                  choose={() => {
+                    setTouched([...touched, keyOf(item)]);
+                    choose(item);
+                  }}
+                />
+              ) : (
+                <button type="button" className={`${quiet} w-full scroll-mt-20 scroll-mb-28 px-3 py-2`} onClick={() => choose(item)}>
+                  {renderRow(item)}
+                </button>
+              )}
             </li>
           ))}
         </ul>
       )}
+      {!kept && !query.error && <Frame />}
+      {/* The run that is gone leaves with the fresh day; a lift that is gone doesn't */}
+      {!kept && query.error && (!missing || ticks) && <Failed error={query.error} texts={{}} retry={() => void query.refetch()} />}
       {rest > 0 && (
         <button
           type="button"
           className={`${secondary} mt-2 w-full scroll-mb-28`}
           onClick={() => {
-            next.current = shown.length;
-            setLimit(limit + PAGE);
+            next.current = limit;
+            setLimit(limit + page);
           }}
         >
-          {t("fix.showMore", { count: formatNumber(Math.min(PAGE, rest)) })}
+          {t("fix.showMore", { count: formatNumber(Math.min(page, rest)) })}
         </button>
       )}
       {kept && !found.length && (
@@ -200,6 +231,24 @@ export function Picker<T>({
         </div>
       )}
     </div>
+  );
+}
+
+/** A row to tick, all of it. */
+function Tick<T>({ item, ticks: { ticked, same, most }, choose, renderRow }: { item: T; ticks: Ticks<T>; choose: () => void; renderRow: (item: T) => ReactNode }) {
+  const checked = ticked.some((one) => same(one, item));
+  return (
+    <label className={`${quiet} cursor-pointer gap-x-3 px-3 py-2 has-disabled:opacity-60`}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={!checked && ticked.length >= most}
+        onChange={choose}
+        className="size-5 shrink-0 scroll-mt-20 scroll-mb-28"
+        style={{ accentColor: "var(--sl-link)" }}
+      />
+      {renderRow(item)}
+    </label>
   );
 }
 

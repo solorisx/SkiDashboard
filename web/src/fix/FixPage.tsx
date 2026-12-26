@@ -1,19 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { type Day, dayQuery } from "../api/days";
-import { type ChangeRide, type FixRun, nearbyPistesQuery, nearbyQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
+import { type AddedLap, type ChangeRide, type FixRun, type LapBody, liftPistesKey, nearbyPistesQuery, nearbyQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
 import { dangerLink, Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
 import { Up } from "../app/up";
 import { formatDate, formatTime, formatTimeWithSeconds } from "../format";
 import { beside, gradeOf, LiftSign, liftType, PisteSign, pisteName, schemeOf } from "../lines/signs";
 import { t } from "../messages/fix";
+import { LapCard, lapId } from "./LapCard";
+import { freeTimes, type LapEntries, LapForm } from "./LapForm";
 import { type Entries, LiftForm } from "./LiftForm";
 import { liftLabel } from "./LiftPicker";
 import { type ChosenPiste, PisteForm } from "./PisteForm";
 import type { FormError } from "./RideForm";
-import { type Action, type Answer, type Failure, isThere, outcome, type PisteAction, pisteUndo, rideIds, sameWays, useFix, waysOf, written } from "./useFix";
+import { type Action, type Answer, bodyOf, type Failure, instantOf, isThere, type LapAction, lapAs, lapsOf, lapUndo, outcome, type PisteAction, pisteUndo, rideIds, sameIds, useFix, waysOf, written } from "./useFix";
 
 type Original = { liftId: number; time: string; down: boolean; at: string; uphill: boolean | null };
 type Form = {
@@ -35,12 +37,23 @@ type PisteOpen = {
   chosen: ChosenPiste | null;
   error: FormError | null;
 };
-type Open = Form | PisteOpen | null;
+type LapOpen = {
+  kind: "lap";
+  /** The lap being changed, as it was; null when one is added. */
+  lap: AddedLap | null;
+  entries: LapEntries;
+  /** Counts how often the map has changed. */
+  round: number;
+  error: FormError | null;
+};
+type Open = Form | PisteOpen | LapOpen | null;
 /** A write as it was sent, and what to do once it is done. */
 type Attempt = { key: string; action: Action; known: number[]; finish: (answer: Answer) => void };
 /** Where the last change can be taken back to, and what has the focus after that. */
-/** `ways`: what a run had before a piste write, to tell whether its Undo gave that. */
-type Back = { write: Action; focus: string; ways?: { runId: number; ids: number[] } };
+/** `ways`: what a run had before a piste write, to tell whether its Undo gave that. `rest`: the writes after `write`. */
+type Back = { write: Action; rest?: Action[]; focus: string; ways?: { runId: number; ids: number[] } };
+/** The write, for a day that is at this revision. */
+const from = (write: Action, revision: string): Action => ("body" in write ? ({ ...write, body: { ...write.body, revision } } as Action) : { ...write, revision });
 
 const FAILURES = {
   there: "fix.there",
@@ -48,6 +61,7 @@ const FAILURES = {
   dayChanged: "fix.dayChanged",
   busy: "fix.busy",
   outside: "fix.cantPutBack",
+  noRoom: "fix.noRoom",
   gone: "fix.gone",
   offline: "fix.offline",
   server: "fix.server",
@@ -61,6 +75,7 @@ const addPisteId = (runId: number) => `fix-add-piste-${runId}`;
 const changeId = (rideId: number) => `fix-change-${rideId}`;
 const pisteId = (runId: number, piste: number) => `fix-piste-${runId}-${piste}`;
 const UNDO_ID = "fix-undo";
+const ADD_LAP_ID = "fix-add-lap";
 
 /** The run that the form belongs to now; -1 when what it changes is gone. */
 function runOf(form: Form | PisteOpen, runs: FixRun[]) {
@@ -76,6 +91,15 @@ function runOf(form: Form | PisteOpen, runs: FixRun[]) {
   if (found >= 0) return found;
   return Math.max(0, runs.findLastIndex((run) => Date.parse(run.from) <= Date.parse(form.from)));
 }
+
+const hasLap = (now: Rides, lap: AddedLap) => lapsOf(now).some(({ at }) => at === lap.at);
+
+/** What the form would send, and how a try of it is told from another. */
+const lapSent = ({ lap, entries: { time, lifts, pistes } }: LapOpen, revision: string) => {
+  const body: LapBody = { time, lifts: lifts.map((lift) => lift.id), pistes: pistes.map(({ piste_ids }) => ({ piste_ids })), revision };
+  const action: LapAction = lap ? { type: "changeLap", at: lap.at, body } : { type: "addLap", body };
+  return { action, body, key: `lap ${lap?.at} ${JSON.stringify([time, body.lifts, body.pistes])}` };
+};
 
 export function FixPage({ id }: { id: number }) {
   const client = useQueryClient();
@@ -93,6 +117,7 @@ export function FixPage({ id }: { id: number }) {
   const [unanswered, setUnanswered] = useState<Attempt | null>(null);
   // From the send until its outcome is on the page
   const [running, setRunning] = useState(false);
+  const [lapSaved, setLapSaved] = useState(false);
   // What gets the focus once it is drawn: every change of it comes with a change of the page
   const focus = useRef<string | null>(null);
   const setFocus = (target: string) => {
@@ -110,7 +135,7 @@ export function FixPage({ id }: { id: number }) {
     focus.current = null;
   });
 
-  const runIndex = open && rides ? runOf(open, rides.runs) : -1;
+  const runIndex = open && open.kind !== "lap" && rides ? runOf(open, rides.runs) : -1;
 
   const nearbyGone = useCallback(() => void client.invalidateQueries({ queryKey: ridesKey(id), exact: true }), [client, id]);
   const choosePiste = useCallback(
@@ -120,6 +145,12 @@ export function FixPage({ id }: { id: number }) {
   const changeEntries = useCallback(
     (entries: Partial<Entries>) =>
       setOpen((now) => (now?.kind === "form" ? { ...now, entries: { ...now.entries, ...entries }, error: null } : now)),
+    [],
+  );
+
+  const changeLapEntries = useCallback(
+    (entries: Partial<LapEntries>) =>
+      setOpen((now) => (now?.kind === "lap" ? { ...now, entries: { ...now.entries, ...entries }, error: null } : now)),
     [],
   );
 
@@ -178,6 +209,7 @@ export function FixPage({ id }: { id: number }) {
   };
   const cancel = () => {
     if (busy || !rides || !open) return;
+    if (open.kind === "lap") return close(open.lap ? lapId(open.lap.at) : ADD_LAP_ID);
     const run = rides.runs[runOf(open, rides.runs)]!;
     if (open.kind === "piste") return close(open.item ? pisteId(run.id, open.item.piste_ids[0]!) : addPisteId(run.id));
     close(open.ride ? changeId(open.ride.id) : addId(run.id));
@@ -198,8 +230,10 @@ export function FixPage({ id }: { id: number }) {
               until: timeOf(last && Date.parse(day.ended_at) > Date.parse(run.until) ? day.ended_at : run.until),
             }),
           }
-        : // A run that is gone, for a ride still to add: the day was analysed anew, and the entries stay
-          { text: t(FAILURES[failure === "gone" ? "dayChanged" : failure]) };
+        : failure === "noRoom"
+          ? { field: "time", text: t("fix.noRoom") }
+          : // A run that is gone, for a ride still to add: the day was analysed anew, and the entries stay
+            { text: t(FAILURES[failure === "gone" ? "dayChanged" : failure]) };
     setNote(null);
     setOpen((now) => (now?.kind === "form" ? { ...now, error } : now));
   };
@@ -235,15 +269,19 @@ export function FixPage({ id }: { id: number }) {
   };
   const landed = (sent: Attempt, now: Rides) => (written(sent.action, now) ? outcome(sent.action, now, timeOf, sent.known) : null);
   // What the open form changes is gone from the fresh runs: it has nothing left to change
-  const vanished = open !== null && rides !== undefined && runIndex < 0 && !busy;
-  // An answer that got lost, and a later read that shows the write. An open form settles it with its next save
-  const shownSince = unanswered && (!open || vanished) && !running && rides ? landed(unanswered, rides) : null;
+  const openLap = open?.kind === "lap" ? open : null;
+  const isGone = openLap ? openLap.lap !== null && rides !== undefined && !hasLap(rides, openLap.lap) : runIndex < 0;
+  const vanished = open !== null && rides !== undefined && isGone && !busy;
+  // An answer that got lost, and a later read that shows the write. An open form settles it with its next save, that of a lap
+  // at once: its own time would be taken
+  const same = openLap !== null && unanswered?.key === lapSent(openLap, "").key;
+  const shownSince = unanswered && (!open || vanished || same) && !running && rides ? landed(unanswered, rides) : null;
   if (unanswered && shownSince) {
     setUnanswered(null);
     unanswered.finish(shownSince);
   } else if (vanished) {
     setOpen(null);
-    setNote({ text: t("fix.gone"), isChange: false });
+    setNote({ text: t(openLap ? "fix.lapGone" : "fix.gone"), isChange: false });
   }
 
   const save = async () => {
@@ -388,26 +426,120 @@ export function FixPage({ id }: { id: number }) {
     if (failure) say(t(FAILURES[failure]));
   };
 
+  const free = openLap && rides ? freeTimes(rides, day, openLap.lap?.at) : null;
+
+  const showLap = (lap: AddedLap | null) => {
+    if (busy || (openLap && openLap.lap?.at === lap?.at)) return;
+    const entries = lap
+      ? { time: timeOf(instantOf(lap)), lifts: lap.lifts.map(({ lift_id, name, type }) => ({ id: lift_id, name, type })), pistes: lap.pistes }
+      : { time: "", lifts: [], pistes: [] };
+    setOpen({ kind: "lap", lap, entries, round: 0, error: null });
+  };
+
+  const saveLap = async () => {
+    if (!openLap || !free || !rides || busy || !openLap.entries.lifts.length) return;
+    const { lap } = openLap;
+    const { action, body, key } = lapSent(openLap, rides.revision);
+    const wrong = free.wrong(body.time);
+    if (wrong) return setOpen({ ...openLap, error: { field: "time", text: wrong } });
+    let before: LapBody | null = null;
+    if (lap) {
+      const tried = unanswered?.action.type === "changeLap" && unanswered.action.at === lap.at ? unanswered.action.body : null;
+      const now = lapsOf(rides).find(({ at }) => at === lap.at)!;
+      // What the form opened with, where the lap shows what a try without an answer sent; else someone else changed it
+      before = bodyOf(tried && lapAs(rides, tried, timeOf) === now ? lap : now, rides.revision, timeOf);
+      if (!tried && JSON.stringify(before) === JSON.stringify(body)) return cancel();
+    }
+    const known = rideIds(rides);
+    const failure = await attempt({
+      key,
+      action,
+      known,
+      finish: (answer) => {
+        const [write, ...rest] = lapUndo(action, answer, timeOf, known, before);
+        keepUndo(write ? { write, rest, focus: lap ? lapId(lap.at) : ADD_LAP_ID } : null);
+        say(t(body.pistes.length ? (lap ? "fix.lapChanged" : "fix.lapAdded") : "fix.lapOnlyLifts", { time: body.time }), true);
+        setLapSaved(true);
+        close(write && "at" in write ? lapId(write.at) : write?.type === "remove" ? changeId(write.rideId) : ADD_LAP_ID);
+      },
+    });
+    if (!failure) return;
+    // The page closes the form of a lap that is gone, and says so
+    if (failure === "gone" && lap && !hasLap(client.getQueryData<Rides>(ridesKey(id)) ?? rides, lap)) return;
+    const mapped = failure === "notOne";
+    if (mapped) void client.resetQueries({ queryKey: liftPistesKey(id) });
+    const error: FormError =
+      failure === "noRoom"
+        ? { field: "time", text: t("fix.noRoom") }
+        : { text: t(mapped ? "fix.lapNotOne" : failure === "gone" ? "fix.dayChanged" : FAILURES[failure]) };
+    setNote(null);
+    setOpen((now) =>
+      now?.kind === "lap"
+        ? { ...now, error, ...(mapped && { round: now.round + 1, entries: { ...now.entries, pistes: [] } }) }
+        : now,
+    );
+  };
+
+  const removeLapAt = async (lap: AddedLap) => {
+    if (!rides || busy) return;
+    const time = timeOf(instantOf(lap));
+    const failure = await attempt({
+      key: `removeLap ${lap.at}`,
+      action: { type: "removeLap", at: lap.at, revision: rides.revision },
+      known: [],
+      finish: ({ revision }) => {
+        const body = bodyOf(lap, revision, timeOf);
+        // The old page can take its lifts away; the API takes no lap without one
+        keepUndo(body.lifts.length ? { write: { type: "addLap", body }, focus: lapId(lap.at) } : null);
+        say(t("fix.lapRemoved", { time }), true);
+        setFocus(body.lifts.length ? UNDO_ID : ADD_LAP_ID);
+      },
+    });
+    if (failure) say(t(failure === "gone" ? "fix.lapGone" : FAILURES[failure]));
+  };
+
   const takeBack = async () => {
-    if (!undo || !rides || busy) return;
-    const { write, focus: target, ways } = undo;
+    // The lifts of a lap without pistes go one by one. After a failure the rest is kept
+    for (let next = undo; next; ) next = await takeBackStep(next);
+  };
+  /** Answers the write that comes next, or null after the last one or a failure. */
+  const takeBackStep = async (step: Back): Promise<Back | null> => {
+    if (!rides || busy) return null;
+    const { write, focus: target, ways, rest = [] } = step;
+    let next: Back | null = null;
+    let waiting = true;
     const key = `undo ${JSON.stringify(write)}`;
     const failure = await attempt({
       key,
       action: write,
       known: unanswered?.key === key ? unanswered.known : rideIds(rides),
       finish: (answer) => {
+        const [following, ...others] = rest;
+        if (following) {
+          next = { ...step, write: from(following, answer.revision), rest: others };
+          keepUndo(next);
+          // Told by a later read
+          if (!waiting) say(t("fix.partUndone"));
+          return;
+        }
         keepUndo(null);
+        setLapSaved(false);
         // Never "Undone" over a day that shows something else
-        const wanted = outcome(write, answer, timeOf, []) && (!ways || sameWays(waysOf(answer, ways.runId), ways.ids));
+        const wanted = outcome(write, answer, timeOf, []) && (!ways || sameIds(waysOf(answer, ways.runId), ways.ids));
         say(t(wanted ? "fix.undone" : "fix.notUndone"));
         setFocus(answer.ride_id === undefined ? target : changeId(answer.ride_id));
       },
     });
-    if (!failure) return;
-    // Outside its run, there already, or no piste any more: it will not be different the next time
-    if (failure === "outside" || failure === "there" || failure === "notOne") keepUndo(null);
+    waiting = false;
+    if (!failure) return next;
+    // Outside its run, there already, no room, or no piste any more: it will not be different the next time
+    if (failure === "outside" || failure === "there" || failure === "notOne" || failure === "noRoom") keepUndo(null);
+    if (write.type.endsWith("Lap") && (failure === "notOne" || failure === "noRoom" || failure === "gone")) {
+      say(t(failure === "gone" && write.type !== "addLap" ? "fix.lapGone" : "fix.lapCantPutBack"));
+      return null;
+    }
     say(t(write.type === "addPiste" && failure === "there" ? "fix.pisteThere" : FAILURES[failure]));
+    return null;
   };
 
   const areas = [...(day.area ? [day.area] : []), ...day.other_areas].map((area) => area.name);
@@ -415,6 +547,43 @@ export function FixPage({ id }: { id: number }) {
   const date = formatDate(day.date, "UTC");
   const bar = busy && !open ? t("fix.saving") : (note?.text ?? "");
   const shown = bar !== "" || undo !== null;
+  const laps = rides ? lapsOf(rides) : [];
+  /** Those that stand before the run of this place: the first that starts later. After the last run, the rest. */
+  const lapsBefore = (index: number) =>
+    laps.filter((lap) => {
+      const later = rides!.runs.findIndex((run) => Date.parse(run.started_at) > lap.at * 1000);
+      return (later < 0 ? rides!.runs.length : later) === index;
+    });
+  const lapForm = (form: LapOpen) => (
+    <LapForm
+      key={form.lap?.at ?? "add"}
+      dayId={id}
+      title={t(form.lap ? "fix.lapEdit" : "fix.lapAdd")}
+      scheme={schemeOf(zone)}
+      free={free!}
+      round={form.round}
+      entries={form.entries}
+      change={changeLapEntries}
+      error={form.error}
+      busy={busy}
+      stray={fix.stray}
+      save={() => void saveLap()}
+      cancel={cancel}
+      gone={nearbyGone}
+    />
+  );
+  const lapCard = (lap: AddedLap) => (
+    <LapCard
+      key={lap.at}
+      lap={lap}
+      zone={zone}
+      busy={busy}
+      stray={fix.stray}
+      form={openLap?.lap?.at === lap.at ? lapForm(openLap) : null}
+      change={() => showLap(lap)}
+      remove={() => void removeLapAt(lap)}
+    />
+  );
   return (
     <main className="mx-auto max-w-2xl px-4 pt-4 pb-6 wrap-anywhere">
       <Up to={`/days/${id}`} label={t("fix.back")} />
@@ -435,57 +604,74 @@ export function FixPage({ id }: { id: number }) {
       ) : rides.runs.length === 0 ? (
         <p className="pt-2">{t("fix.noRuns")}</p>
       ) : (
-        <ol className="space-y-3 pt-2">
-          {rides.runs.map((run, index) => (
-            // By place, not by id: a day analysed anew must not take the open form away
-            <RunCard
-              key={index}
-              day={day}
-              run={run}
-              open={open}
-              busy={busy}
-              stray={fix.stray}
-              soon={(what) => soon(run, what)}
-              showAdd={() => showAdd(run)}
-              showChange={(ride) => showChange(run, ride)}
-              remove={(ride) => void remove(run, ride)}
-              showPiste={(piste) => showPiste(run, piste)}
-              removePiste={(piste) => void removePisteOf(run, piste)}
-              form={
-                open?.kind === "form" && index === runIndex ? (
-                  <LiftForm
-                    key={open.ride?.id ?? "add"}
-                    dayId={id}
+        <>
+          {openLap && !openLap.lap ? (
+            <div className="mt-2 overflow-clip rounded-xl border border-border">{lapForm(openLap)}</div>
+          ) : (
+            <button id={ADD_LAP_ID} type="button" className={`${rowButton} mt-2 gap-x-1`} aria-disabled={busy || undefined} onClick={(event) => !fix.stray(event) && showLap(null)}>
+              <span aria-hidden="true" className="before:content-['+']" />
+              {t(lapSaved || laps.length ? "fix.lapAddNext" : "fix.lapAdd")}
+            </button>
+          )}
+          <ol className="space-y-3 pt-3">
+            {rides.runs.map((run, index) => {
+              const before = lapsBefore(index);
+              return (
+                // By place, not by id: a day analysed anew must not take the open form away
+                <Fragment key={index}>
+                  {before.map(lapCard)}
+                  <RunCard
+                    after={before.at(-1)}
+                    day={day}
                     run={run}
-                    entries={open.entries}
-                    change={changeEntries}
-                    error={open.error}
+                    open={open}
                     busy={busy}
                     stray={fix.stray}
-                    save={() => void save()}
-                    cancel={cancel}
-                    gone={nearbyGone}
+                    soon={(what) => soon(run, what)}
+                    showAdd={() => showAdd(run)}
+                    showChange={(ride) => showChange(run, ride)}
+                    remove={(ride) => void remove(run, ride)}
+                    showPiste={(piste) => showPiste(run, piste)}
+                    removePiste={(piste) => void removePisteOf(run, piste)}
+                    form={
+                      open?.kind === "form" && index === runIndex ? (
+                        <LiftForm
+                          key={open.ride?.id ?? "add"}
+                          dayId={id}
+                          run={run}
+                          entries={open.entries}
+                          change={changeEntries}
+                          error={open.error}
+                          busy={busy}
+                          stray={fix.stray}
+                          save={() => void save()}
+                          cancel={cancel}
+                          gone={nearbyGone}
+                        />
+                      ) : open?.kind === "piste" && index === runIndex ? (
+                        <PisteForm
+                          key={open.item?.piste_ids[0] ?? "add"}
+                          dayId={id}
+                          run={run}
+                          scheme={schemeOf(day.time_zone)}
+                          piste={open.chosen}
+                          choose={choosePiste}
+                          error={open.error}
+                          busy={busy}
+                          stray={fix.stray}
+                          save={() => void savePiste()}
+                          cancel={cancel}
+                          gone={nearbyGone}
+                        />
+                      ) : null
+                    }
                   />
-                ) : open?.kind === "piste" && index === runIndex ? (
-                  <PisteForm
-                    key={open.item?.piste_ids[0] ?? "add"}
-                    dayId={id}
-                    run={run}
-                    scheme={schemeOf(day.time_zone)}
-                    piste={open.chosen}
-                    choose={choosePiste}
-                    error={open.error}
-                    busy={busy}
-                    stray={fix.stray}
-                    save={() => void savePiste()}
-                    cancel={cancel}
-                    gone={nearbyGone}
-                  />
-                ) : null
-              }
-            />
-          ))}
-        </ol>
+                </Fragment>
+              );
+            })}
+            {lapsBefore(rides.runs.length).map(lapCard)}
+          </ol>
+        </>
       )}
       {/* In the page, above the tab bar while there is more below; out of the way while a form is used. The output is
           there before it says anything */}
@@ -517,6 +703,7 @@ const removeButton = `${dangerLink} ${rowControl} cursor-pointer`;
 function RunCard({
   day,
   run,
+  after,
   open,
   busy,
   form,
@@ -530,6 +717,8 @@ function RunCard({
 }: {
   day: Day;
   run: FixRun;
+  /** The added lap that stands before it. */
+  after: AddedLap | undefined;
   open: Open;
   busy: boolean;
   form: ReactNode;
@@ -548,7 +737,9 @@ function RunCard({
   const timeOf = (instant: string) => formatTime(instant, day.time_zone);
   const scheme = schemeOf(day.time_zone);
   const first = run.lifts[0];
-  const when = first ? timeOf(first.at) : t("fix.span", { from: timeOf(run.from), until: timeOf(run.until) });
+  // From before the added lap: then its recorded start, as on the day's page (api/days.py)
+  const mixed = after && Date.parse(first ? first.at : run.from) < after.at * 1000;
+  const when = mixed ? timeOf(run.started_at) : first ? timeOf(first.at) : t("fix.span", { from: timeOf(run.from), until: timeOf(run.until) });
   // A ride after the run, at the end of a recording, comes after its pistes
   const later = (ride: Ride) => run.pistes.length > 0 && Date.parse(ride.at) >= Date.parse(run.until);
   const changed = open?.kind === "form" ? open.ride?.id : undefined;
