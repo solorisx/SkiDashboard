@@ -10,7 +10,7 @@ from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 
 from .badges import schedule_account_deletion, schedule_badge_refresh
-from .first_import import queue_first_import
+from .first_import import queue_first_import, queue_private_import
 from .strava_link import note_granted, note_unread_signup
 from .models import Activity, LiftRide, PisteRide
 from .utils import completeness_cache
@@ -124,6 +124,13 @@ def import_history_on_strava_connect(sender, request, sociallogin, **kwargs):
 def note_strava_permissions(sender, request, sociallogin, **kwargs):
     if sociallogin.account.provider == "strava":
         note_granted(request, sociallogin)
+
+
+# Not at "updated", where the setting goes on: allauth stores the new token only after that signal
+@receiver(pre_social_login)
+def import_private_days_once_switched_on(sender, request, sociallogin, **kwargs):
+    if sociallogin.account.provider == "strava" and getattr(sociallogin, "private_switched_on", False):
+        queue_private_import(sociallogin.user, sociallogin.account.pk)
 
 
 @receiver(pre_social_login)

@@ -21,9 +21,12 @@ export const stravaQuery = queryOptions({
   refetchOnWindowFocus: "always",
 });
 
-/** `true` only asks for it: the next connect at Strava does it. `false` switches writing off. */
-export async function setStravaWrite(mayWrite: boolean): Promise<void> {
-  await api.PATCH("/api/v1/strava", { body: { may_write: mayWrite } });
+/** What the user can switch on, and what Strava calls it in `missing`. */
+export type Permission = "may_write" | "may_read_private";
+
+/** `true` only asks for it: the next connect at Strava does it. `false` switches it off. */
+export async function setStravaPermission(permission: Permission, wanted: boolean): Promise<void> {
+  await api.PATCH("/api/v1/strava", { body: { [permission]: wanted } });
 }
 
 /** True if Strava revoked the access, false if it may not have heard of it, null if there was no link. */
