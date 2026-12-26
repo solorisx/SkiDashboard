@@ -369,9 +369,15 @@ async function choose(page: Page, language: string) {
 
 /**
  * Starts the app until the worker at `worker` has it. The browser may leave a new worker waiting, though it was told to
- * take over, for as long as the app stays open: it has it at the latest when the app is started again.
+ * take over, for as long as the app stays open: it has it at the latest when the app is started again. `files`: those
+ * the worker stores.
  */
-async function startUntil(page: Page, worker: string) {
+async function startUntil(page: Page, worker: string, files: RegExp) {
+  // With the page still open: once it is closed a waiting worker takes over unasked, and a prompt would be gone unseen
+  await expect.poll(async () => (await stored(page)).some((path) => files.test(path))).toBe(true);
+  // A moment for the page to ask the worker
+  await page.waitForTimeout(1000);
+  for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
   await expect(async () => {
     await page.goto("about:blank");
     // A moment with no page: the old worker is let go. Without it, start after start can find it still busy
@@ -397,7 +403,7 @@ test.describe("the change of language", () => {
     expect((await stored(page)).some((path) => english.test(path))).toBe(true);
 
     await choose(page, "de");
-    await startUntil(page, "/app/sw.js?lang=de");
+    await startUntil(page, "/app/sw.js?lang=de", german);
     await expect(page.locator(dayLinks)).toHaveCount(before);
     // The German worker stores its files, and the English ones go once it has taken over
     await expect.poll(async () => (await stored(page)).some((path) => german.test(path))).toBe(true);
@@ -412,7 +418,7 @@ test.describe("the change of language", () => {
 
     await choose(page, "en");
     for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
-    await startUntil(page, "/app/sw.js");
+    await startUntil(page, "/app/sw.js", english);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect.poll(async () => (await stored(page)).filter((path) => german.test(path))).toEqual([]);
     for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
