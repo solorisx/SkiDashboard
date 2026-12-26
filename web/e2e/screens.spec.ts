@@ -396,6 +396,8 @@ const someWithout = ticketDays({
 // One line covers a state the seed has
 const SETTINGS = "**/api/v1/settings";
 const settings = {
+  language: "en",
+  languages: ["en"],
   time_zone: "Europe/Zurich",
   time_zones: ["America/Argentina/Salta", "America/North_Dakota/New_Salem", "Europe/London", "Europe/Zurich", "UTC"],
   season_start: { month: 9, day: 30 },

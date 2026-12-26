@@ -361,6 +361,8 @@ test.each([
 });
 
 const settings = {
+  language: "en",
+  languages: ["en"],
   season_start: { month: 7, day: 1 },
   time_zones: ["Europe/Zurich", "UTC"],
   lift_types: [],
