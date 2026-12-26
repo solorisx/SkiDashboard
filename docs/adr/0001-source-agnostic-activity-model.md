@@ -28,7 +28,7 @@ Strava is built into the core: `Activity.strava_id` (`null=True, unique=True`, `
 - Rejected: one-to-one (blocks multi-source); a global file hash (two users may upload the same file).
 
 **2. Uploaded raw files: keep, in Postgres.**
-Bytes gzip-compressed in a separate table, one-to-one with the `file` source (source queries never load blobs), created by #109. Kept while the activity exists; deleting the activity or account cascades (copies remain in DB backups for their retention window). A per-user storage cap sits next to the upload rate limit (#109). Uploads must stay reprocessable after OSM or parser changes, and there is no copy to re-fetch.
+Bytes gzip-compressed in a separate table, one-to-one with the `file` source (source queries never load blobs), created by #109. Kept while the activity exists; deleting the activity or account cascades (copies remain in DB backups for their retention window). Uploads have a rate limit (#109). (2026-12-26: the per-user storage cap that stood here was dropped by the owner's decision.) Uploads must stay reprocessable after OSM or parser changes, and there is no copy to re-fetch.
 - Rejected: discard after parsing (uploads frozen forever); object storage (new infrastructure; revisit past ~5 GB).
 - Strava payloads are **not** stored; they are re-fetched on reprocess, as today.
 

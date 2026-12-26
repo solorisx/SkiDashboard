@@ -1,6 +1,6 @@
 {% extends "base/public.html" %}
 {# A translation of privacy.html. Who changes one changes all three: docs/dev-guide.md #}
-{# English text: b2172c23f692284fb65a4c9a8c479a4779eb94d8db2c75d239345d27c8da219c #}
+{# English text: b2eff9fb5c78891dd5b98d60565aa7bc482e5ce3b8ece10f3842f408c939c898 #}
 
 {% block title %}Slopelog — Protection des données{% endblock %}
 
@@ -28,7 +28,7 @@
 
     <h2>Autres services</h2>
     <p>Un service d’e-mail reçoit votre adresse, les messages qui vous sont envoyés et les commentaires que vous envoyez.{% if error_reports %} Il envoie aussi à l’exploitant des rapports d’erreur : type, emplacement dans le code, page ou tâche.{% endif %}</p>
-    <p>Les pages chargent des fichiers depuis Google Fonts, jsDelivr, cdnjs, unpkg, jQuery et Font Awesome. Les cartes chargent des tuiles depuis {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. Ces services reçoivent votre adresse IP, l’identifiant de votre navigateur (user agent) et parfois l’adresse de ce site, mais aucune donnée de compte. Les demandes de tuiles révèlent la région que vous regardez.</p>
+    <p>Les pages chargent des fichiers depuis Google Fonts, jsDelivr, cdnjs, unpkg, jQuery et Font Awesome. Les cartes chargent des tuiles depuis {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. Ces services reçoivent votre adresse IP, l’identifiant de votre navigateur (user agent) et parfois l’adresse de ce site, mais aucune donnée de compte. Les demandes de tuiles révèlent la région que vous regardez. Pour l’image d’une journée de ski, Slopelog charge lui-même les tuiles : le service de cartes apprend la région, mais pas votre adresse IP.</p>
     {% if turnstile_on %}
     <p>L’inscription utilise Cloudflare Turnstile, qui reçoit votre adresse IP et des informations sur votre navigateur.</p>
     {% endif %}

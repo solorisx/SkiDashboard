@@ -143,8 +143,8 @@ async function open(t, { status = EMPTY_STATUS, answers = {}, confirm = true } =
       '/file/': () => [200, { status: 'queued', message: '' }],
       '/cancel/': () => [200, { cancelled: 1 }],
     };
-    const [code, body] = (answers[url] ?? defaults[url])();
-    return { status: code, ok: code === 200, type: 'basic', headers: new Headers(), json: async () => body };
+    const [code, body, headers = {}] = (answers[url] ?? defaults[url])();
+    return { status: code, ok: code === 200, type: 'basic', headers: new Headers(headers), json: async () => body };
   };
   const Option = function Option(title, value) {
     const option = new Element(document, 'option');
@@ -246,19 +246,20 @@ test('sending posts with the CSRF token and ends with the counts', async (t) => 
   await until(() => !page.get('preview').hidden);
   await page.get('start').emit('click');
   assert.match(page.get('result-counts').textContent, /Sent: 1\. .*Failed to send: 0\. Not sent: 0\./);
+  assert.match(page.get('result-note').textContent, /You can leave this page\.$/);
   const posts = page.requests.filter((request) => request.method === 'POST');
   assert.deepEqual(posts.map((request) => request.url), ['/known/', '/file/']);
   for (const request of posts) assert.equal(request.headers['X-CSRFToken'], 'token');
 });
 
-test('full storage says what to do and offers no second try', async (t) => {
-  const full = [200, { status: 'rejected', message: 'Your upload storage is full.', stop: true }];
-  const page = await open(t, { answers: { '/file/': () => full } });
+test('the daily limit ends the import and offers no second try', async (t) => {
+  const limited = [429, { message: 'Too many files today.' }, { 'Retry-After': '40000' }];
+  const page = await open(t, { answers: { '/file/': () => limited } });
   await page.pick([file('1.gpx'), file('2.gpx')]);
   await until(() => !page.get('preview').hidden);
   await page.get('start').emit('click');
-  assert.equal(page.get('result-title').textContent, 'Your upload storage is full.');
-  assert.match(page.get('result-note').textContent, /delete days you no longer need/);
+  assert.match(page.get('result-counts').textContent, /Not sent: 2\./);
+  assert.match(page.get('result-note').textContent, /You can leave this page\.$/);
   assert.equal(page.get('again').hidden, true);
 });
 

@@ -152,6 +152,7 @@ SkiDashboard/
 │   │   ├── completeness.py     # Ski area completeness calculations
 │   │   ├── data_processing.py  # Data transformation utilities
 │   │   ├── day_image.py        # Picture of a day to share (Pillow)
+│   │   ├── map_background.py   # The base map behind the lines of day_image.py
 │   │   ├── season_image.py     # Picture of a season to share (Pillow)
 │   │   ├── image_basics.py     # What the two share: colours, fonts, text
 │   │   ├── sign_lines.py       # The signs of web/src/lines/signs.tsx as lines
@@ -291,7 +292,7 @@ SkiDashboard/
 - `web/src/import/archive.js` and `queue.js` are copies of `static/js/utils/activity-archive.js` and `upload-queue.js` (a test holds them equal; change both) until the current page is gone
 - `GET /api/v1/imports` — `bulk` (the setting), counts and `newest_day_id` over the files that wait or finished in the last 48 h, and at most 50 `files`, failed and attached first: `{id, name, state, reason, sent_at, day}`. A single file pending longer than `PENDING_STALE_MINUTES` is `failed`
 - `DELETE /api/v1/imports/<id>` — removes a file, never a day: 204, or 409 `busy` / `is_day`
-- `reason` is a code, never the stored text (`api/imports.py: MESSAGES`): `wrong_format`, `no_track`, `no_elevation`, `too_large`, `storage_full`, `known`, `deleted`, `busy`, `failed`
+- `reason` is a code, never the stored text (`api/imports.py: MESSAGES`): `wrong_format`, `no_track`, `no_elevation`, `too_large`, `known`, `deleted`, `busy`, `failed`
 - `GET /api/v1/strava` — `connected`, `can_connect` (a Strava app is set up), `first_import_days` (`FREE_TIER_MAX_SYNC_DAYS`; null with a daily allowance or active premium), `last_synced`, `sync: {state, total, ok, failed, skipped, reason, resume_at}`, `history`, `may_write`, `may_read_private` and `missing` (`read`, `write`, `private`: what Strava did not grant at this session's last sign-in or connect); never a token, Strava id or name, and no call to Strava
 - `DELETE /api/v1/strava` — removes every Strava link and token, then revokes at Strava (`activities/strava_link.py: disconnect`, shared with the current page); days stay. `{revoked}`: false if Strava may not have heard of it, null if nothing was linked. 409 `no_way_in` without a confirmed address, 503 `busy` if the rows stay locked; both change nothing. `GET` also has `has_password` and `can_sign_in` (confirmed address)
 - `PATCH /api/v1/strava` `{may_write, may_read_private}` (at least one) — 204. `true` only marks the session, so that the next connect asks Strava for writing or private activities (409 `not_connected` without a link); the setting goes on when Strava then grants it. `false` switches it off at once. What was granted is the `scope` of Strava's way back (`activities/strava_link.py: note_granted`). Without `scope` the setting stays. A signed-out sign-in that grants less than what is switched on keeps the token held so far if Strava still refreshes it (`keeps_old_token`). A cancel at Strava, or a connect started elsewhere, forgets what was asked for (`core/strava_urls.py`), and so does asking for the other permission alone
@@ -700,6 +701,9 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
+- The picture of a ski day to share (`activities/utils/map_background.py`) has the same map behind its lines, in dark blue. The web server loads at most 15 tiles for it, over https only, with `OSM_USER_AGENT` and an origin-only Referer, so a key has to work for the server too: one that is restricted by Referer does, one restricted by IP address needs the server's. The tiles are kept for 7 days in `slopelog-tiles` in the temp directory, so a new container starts without them
+  - Without all tiles within 4 s the picture has no map, and one warning ("No map in a picture") names the host and the type of the error. After a 403, a 429, a failed connection, a timeout or a broken tile the process makes no attempt for 5 minutes, so that a server that hangs doesn't hold up the site again and again. The tiles that arrived are kept, so a slow map comes with a later picture
+  - The picture shows `MAP_TILE_ATTRIBUTION` as plain text. If that is too long for its line, there is no map
 - The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
 **Languages** (`core/languages.py`):

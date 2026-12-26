@@ -14,6 +14,7 @@ from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
 from django.http import Http404, HttpResponse
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
+from functools import partial
 from itertools import groupby
 from operator import attrgetter
 import os
@@ -616,6 +617,7 @@ def generate_share_image(request, activity_id):
     from api.days import day_figures, day_lines
 
     from ..utils.day_image import day_image_bytes
+    from ..utils.map_background import map_background
 
     def answer(body, status=200, content_type="text/plain", **headers):
         headers = {"Cache-Control": "private, no-store", "X-Slopelog-User": str(request.user.pk), **headers}
@@ -633,7 +635,8 @@ def generate_share_image(request, activity_id):
     try:
         figures, lines = day_figures(scope, request.user, activity), day_lines(scope, activity)
         with translation.override(language_of(request.user)):
-            image = day_image_bytes(figures, lines)
+            background = partial(map_background, referer=request.build_absolute_uri("/"))
+            image = day_image_bytes(figures, lines, background)
         filename = f"slopelog_{local_date(activity)}.png"
     except Exception as e:
         refund(limit)

@@ -439,13 +439,12 @@ class KeptDeletedTests(BulkTestCase):
         self.assertEqual(note_ids(), [])
         self.assertFalse(Activity.objects.exists())
 
-    def test_one_note_per_id_and_it_uses_no_storage(self):
+    def test_one_note_per_id_and_it_holds_no_data(self):
         upload = self.store_bulk().upload
         second = BulkDetails(strava_id=43, title="Other", sport_type="AlpineSki")
         used = upload.compressed_bytes
 
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", used):
-            answers = [self.store_bulk(bulk=second, filename="copy.gpx").status for _ in range(2)]
+        answers = [self.store_bulk(bulk=second, filename="copy.gpx").status for _ in range(2)]
 
         self.assertEqual(answers, ["busy", "busy"])
         note = notes().get()

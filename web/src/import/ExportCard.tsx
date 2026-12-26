@@ -195,7 +195,7 @@ function failureText({ code, message }: Failure) {
 function resultNote({ reason, queued }: Snapshot) {
   const processed = queued ? t("bulk.processed") : "";
   if (reason === "sign-in" || reason === "reload") return `${t("bulk.chooseAfter")} ${processed}`;
-  return `${processed} ${t(reason === "storage-full" ? "bulk.makeRoom" : "bulk.canLeave")}`;
+  return `${processed} ${t("bulk.canLeave")}`;
 }
 
 /** Days that another try may get through: those never tried, and not a file that is too large or broken. */

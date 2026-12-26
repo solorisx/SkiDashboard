@@ -210,13 +210,14 @@ class StoreUploadTests(UploadTestCase):
         self.assertEqual(self.store(user=other).status, "queued")
         self.assertEqual(UploadedFile.objects.count(), 2)
 
-    def test_cap_exceeded(self):
-        first = self.store()
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", first.upload.compressed_bytes):
-            result = self.store(make_gpx(name="Another"))
+    def test_no_storage_limit(self):
+        first = self.store().upload
+        UploadedFile.objects.filter(pk=first.pk).update(compressed_bytes=300 * 1024 * 1024)  # no such data is stored
 
-        self.assertEqual((result.status, result.message), ("rejected", uploads.MSG_STORAGE_FULL))
-        self.assertEqual(UploadedFile.objects.count(), 1)
+        result = self.store(make_gpx(name="Another"))
+
+        self.assertEqual((result.status, result.message), ("queued", uploads.MSG_QUEUED))
+        self.assertEqual(UploadedFile.objects.count(), 2)
 
     def test_oversize(self):
         with patch.object(uploads, "MAX_FILE_BYTES", 10):
@@ -233,15 +234,6 @@ class StoreUploadTests(UploadTestCase):
         self.assertEqual(without_time(stored), without_time(gzip.compress(data, 4)))
         self.assertNotEqual(without_time(stored), without_time(gzip.compress(data, 9)))
         self.assertEqual(gzip.decompress(stored), data)
-
-    def test_cap_counts_the_stored_bytes(self):
-        data = random_ab(100_000)
-        stored = len(gzip.compress(data, uploads.COMPRESS_LEVEL))
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", stored - 1):
-            self.assertEqual(self.store(data).message, uploads.MSG_STORAGE_FULL)
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", stored):
-            upload = self.store(data).upload
-        self.assertEqual(upload.compressed_bytes, stored)
 
     def test_a_large_file_is_stored_quickly(self):
         data = random_ab(files.MAX_FILE_BYTES)
@@ -297,9 +289,7 @@ class StoreUploadTests(UploadTestCase):
     def test_stale_pending_is_failed_and_can_be_uploaded_again(self):
         stale = self.store().upload
         self.age(stale)
-        other = make_gpx(name="Another")
-        with patch.object(uploads, "USER_STORAGE_CAP_BYTES", len(gzip.compress(other, uploads.COMPRESS_LEVEL))):
-            result = self.store(other)  # fits only if the stale row no longer counts
+        result = self.store(make_gpx(name="Another"))
 
         self.assertEqual(result.status, "queued")
         stale.refresh_from_db()
