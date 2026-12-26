@@ -335,6 +335,48 @@ The kept grouping never expires: a data migration that changes pistes must call 
 - `POST /osm/admin/sync-osm-file/` — Sync from OSM file
 - `GET /osm/skiarea-autocomplete/` — Ski area autocomplete
 
+## Pass networks kept in files
+
+A network with a file `osm/networks/<slug>.toml` is changed in that file only: the admin keeps its price and offers editable and refuses changes to its name and areas, as do the upload, "assign" and `init_networks`. A network without a file is edited as before. The repository is public: facts only.
+
+```toml
+name = "Example Pass"
+former_names = []        # the network is found by these too, ignoring case, and renamed
+first_day = 2026-11-01   # what is stored for earlier days keeps its areas and days
+never_members = [123]    # OSM ids of areas that can never have been on the pass: all their rows go
+[[list]]
+from = 2026-11-01        # the first list starts on first_day; each list ends the one before, the newest has no end
+source = "https://example.org/list"
+read = 2026-12-26        # when the source was read
+note = "3 days shared by five areas"
+areas = [
+  { osm = 456, area = "Our name", entry = "Name on the list" },
+  { osm = 789, area = "Other", entry = "Partner", days = 3, from = 2026-11-01, to = 2027-04-30 },
+]
+open = [{ entry = "Not matched", why = "no outline" }]
+```
+
+Several areas for one entry share the `entry`; one area for several entries stands once, the entries joined with "; ". "Winter only" needs `from` and `to`: days are judged by dates alone.
+
+**Loading** (`osm/network_files.py`) writes only the differences. A network that is unknown here is created; an area that is unknown or without an outline is left out and logged. Until it has an outline, the stored rows of such an area stay as they are: its `days`, `from`, `to` and every later list, also one it is no longer on, are ignored (`networks check` shows these terms), so list the outline that is the same place. Two networks of a file's names skip that file. Stored costs of those with such a pass are recalculated; no badge run.
+
+**After every change of a file** add a data migration, or the tests fail (they compare the digest of all files with the newest one):
+
+```python
+from django.db import migrations
+
+from osm.network_files import load
+
+NETWORK_FILES_DIGEST = "..."  # python3 manage.py shell -c "from osm.network_files import digest; print(digest())"
+
+
+class Migration(migrations.Migration):
+    dependencies = [("osm", "<the newest one>"), ("cost", "<its newest one>")]
+    operations = [migrations.RunPython(lambda apps, schema_editor: load(apps), migrations.RunPython.noop)]
+```
+
+**Before a merge**, on a copy of the production database: `python3 manage.py networks check` (unknown areas, areas without an outline and the outline that is the same place, names that differ, rows that would change) and `python3 manage.py networks report [--user ID]` (loads, compares and rolls back; per user days per pass and without one, pass state, stored costs, areas on a pass and network badges, before and from the first day). The report holds locks: never run it on production. It prints counts only; `--names` adds names and e-mail addresses, for your own terminal. `networks load` does what the migration does.
+
 ## Common Development Tasks
 
 ### Database Migrations
@@ -652,6 +694,9 @@ python3 manage.py shell
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
 - The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
+
+**Languages** (`core/languages.py`):
+- `APP_LANGUAGES` — the languages that are live besides English, e.g. `de` or `de,fr`; other names are dropped. Unset: English only. Set it on web and worker and restart both. Staff may have every language before it is live. No page is translated yet: that is the list `TRANSLATED` in `core/middleware.py`
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on

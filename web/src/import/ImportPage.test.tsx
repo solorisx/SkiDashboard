@@ -408,14 +408,17 @@ test("offline in the middle: the rest is not tried, and goes out later", async (
 
 test("after a 429 all unsent say when, and only they are sent", async () => {
   answer = (name, number) => (number === 2 ? error(429, "rate_limited", { "Retry-After": "7500" }) : queue(name, number));
+  // The setting says Zurich; the time of a limit is the device's
+  vi.stubEnv("TZ", "America/New_York");
   show();
   pick(file("a.gpx"), file("b.gpx"), file("c.gpx"));
   await until(() => expect(states()).toEqual(["pending", "held", "held"]));
   await pass(1000);
   expect(posted).toHaveLength(2);
-  // 12:00 UTC and 2 h 5 min, in Zurich
-  expect(rows()[1]).toContain("You can send more at 15:05.");
-  expect(rows()[2]).toContain("You can send more at 15:05.");
+  // 12:00 UTC and 2 h 5 min, in New York
+  expect(rows()[1]).toContain("You can send more at 10:05.");
+  expect(rows()[2]).toContain("You can send more at 10:05.");
+  vi.unstubAllEnvs();
   expect(news()!.match(/You can send more/g)).toHaveLength(2);
   expect(leaving()).toBe(true);
   fireEvent.click(button("Send the rest"));
