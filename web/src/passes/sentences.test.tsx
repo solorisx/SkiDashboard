@@ -74,14 +74,14 @@ const eur = { amount: "60.00", currency: "EUR" };
 afterEach(cleanup);
 
 /** A screen with the answer of the comparison; returns once `ready` is on it. */
-async function show(screen: React.ReactNode, answer: Comparison | NextComparison, ready = "[data-top] h2") {
+async function show(shown: React.ReactNode, answer: Comparison | NextComparison, ready = "[data-top] h2") {
   cleanup();
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname } = new URL(request.url);
     if (pathname !== "/api/v1/me") return Response.json(answer);
     return Response.json({ id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2025-2026", flags: {} });
   });
-  const router = createMemoryRouter([{ path: "*", element: screen }], { initialEntries: ["/passes"] });
+  const router = createMemoryRouter([{ path: "*", element: shown }], { initialEntries: ["/passes"] });
   render(
     <QueryClientProvider client={createQueryClient()}>
       <RouterProvider router={router} />

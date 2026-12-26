@@ -68,7 +68,7 @@ function Top({ found, current, pending }: { found: NextComparison; current: stri
       </p>
       <h2 className={large}>
         {/* Small and on its own line: with long names the sentence is high enough */}
-        {days && <span className="block text-sm font-semibold tracking-normal">{`${days} `}</span>}
+        {days && <span className="block text-sm font-semibold tracking-normal">{days} </span>}
         {says}
       </h2>
       {found.verdict === "incomplete" && <p className="pt-1 text-sm text-text-secondary">{tn("compare.noWinner", found.missing.length)}</p>}
