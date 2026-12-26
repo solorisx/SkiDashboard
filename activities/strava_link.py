@@ -5,7 +5,7 @@ token held so far still works (``keeps_old_token``, also at a refused connect),
 and to revoke at a disconnect (``disconnect``).
 
 What Strava granted is read from the address it sends the browser back to (``note_granted``); ``opt_in_strava_write``
-is only switched on by that, never by asking for it.
+and ``strava_read_private`` are only switched on by that, never by asking for them.
 """
 
 import logging
@@ -16,22 +16,28 @@ from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.models import SocialAccount, SocialToken
 from django.conf import settings
 from django.db import OperationalError, connection, transaction
+from django.db.models import Q
 
 from core.account_deletion import LOCK_TIMEOUT, StravaLink, disconnect_strava, is_busy
 from core.models import UserProfile
 from core.ratelimit import refund
 
 from . import history_import, sync_status, write_access
+from .first_import import forget_private_import
 from .strava_interface import refresh_strava_token
 from .tasks import sync_user_activities_task
 
 logger = logging.getLogger(__name__)
 
-# Session keys. The marks are read by core.strava_adapter: the second adds writing to what is asked at Strava
+# Session keys. The marks are read by core.strava_adapter: the second and third add writing and private activities to
+# what is asked at Strava
 REAUTH = "strava_reauth_needed"
 ASK_WRITE = "strava_reauth_write_scope"
-# What was asked of Strava, or is needed, and was not granted: a list of "read" and "write"
+ASK_PRIVATE = "strava_ask_private"
+# What was asked of Strava, or is needed, and was not granted: a list of "read", "write" and "private"
 MISSING = "strava_missing"
+# Strava's permission for activities that only their user can see
+READ_ALL = "activity:read_all"
 # (connect, read) of the refresh at a sign-in or a refused connect:
 # with Strava's two answers before it, gunicorn's 30 s must not run out
 SIGN_IN_REFRESH_TIMEOUT = (3, 5)
@@ -81,7 +87,7 @@ def disconnect(user):
             accounts = list(_account(user).select_for_update().order_by("pk"))
             if not accounts:
                 return None
-            UserProfile.objects.filter(user=user).update(opt_in_strava_write=False)
+            UserProfile.objects.filter(user=user).update(opt_in_strava_write=False, strava_read_private=False)
             logger.info("Deleting Strava SocialAccount and SocialToken for user %s", user.pk)
             for account in accounts:
                 account.delete()  # takes its tokens with it
@@ -95,7 +101,7 @@ def disconnect(user):
 
 def forget_marks(request):
     """Drop what the session holds about a link that is gone."""
-    for mark in (REAUTH, ASK_WRITE, MISSING):
+    for mark in (REAUTH, ASK_WRITE, ASK_PRIVATE, MISSING):
         request.session.pop(mark, None)
 
 
@@ -129,11 +135,18 @@ def first_import_days(profile):
     return settings.FREE_TIER_MAX_SYNC_DAYS
 
 
+def _may_read(granted):
+    """Strava's permission for private activities covers all others too."""
+    return "activity:read" in granted or READ_ALL in granted
+
+
 def note_granted(request, sociallogin):
     """Act on what Strava granted at a sign-in or connect.
 
-    Without ``scope`` in the address nothing counts as granted, but the setting stays as it is: a write that Strava
-    refuses switches it off.
+    Without ``scope`` in the address nothing counts as granted, but the settings stay as they are: a write that Strava
+    refuses switches writing off.
+
+    ``private_switched_on`` is set on ``sociallogin`` if private days went on just now, for the import that follows.
     """
     if keeps_old_token(request, sociallogin):
         # Not stored: the token held so far stays, and with it what it may do
@@ -143,11 +156,13 @@ def note_granted(request, sociallogin):
     granted = request.GET.get("scope", "").split(",")
     writes = "activity:write" in granted
     asked = bool(request.session.get(ASK_WRITE))
+    asked_private = bool(request.session.get(ASK_PRIVATE))
     own = request.user.is_authenticated and request.user.pk == owner.pk
     profile = UserProfile.objects.filter(user=owner)
+    lost_private = False
     if "scope" in request.GET:
         # Writing is no use without reading: a ride is read before it is written to
-        if not (writes and "activity:read" in granted):
+        if not (writes and _may_read(granted)):
             # Said only where it was on
             if profile.filter(opt_in_strava_write=True).update(opt_in_strava_write=False):
                 write_access.lost(owner.pk)
@@ -156,14 +171,23 @@ def note_granted(request, sociallogin):
                 profile.update(opt_in_strava_write=True)
             # Granted again, whether or not this session asked: nothing is lost any more
             write_access.forget(owner.pk)
+        if READ_ALL not in granted:
+            lost_private = bool(profile.filter(strava_read_private=True).update(strava_read_private=False))
+            if lost_private:
+                forget_private_import(owner.pk, sociallogin.account.pk)
+        elif own and asked_private:
+            switched_on = profile.filter(strava_read_private=False).update(strava_read_private=True)
+            sociallogin.private_switched_on = bool(switched_on)
     # Another account's link that someone tried to connect: nothing to tell them about their own
     if not (own or request.user.is_anonymous):
         return
     missing = []
-    if "scope" in request.GET and "activity:read" not in granted:
+    if "scope" in request.GET and not _may_read(granted):
         missing.append("read")
     if asked and not writes and not profile.filter(opt_in_strava_write=True).exists():
         missing.append("write")
+    if lost_private or (asked_private and not profile.filter(strava_read_private=True).exists()):
+        missing.append("private")
     _set_missing(request, missing)
 
 
@@ -171,7 +195,7 @@ def note_unread_signup(request, sociallogin):
     """A sign-up through Strava sends neither "added" nor "updated": note here that reading was not granted."""
     if sociallogin.is_existing or not request.user.is_anonymous or "scope" not in request.GET:
         return
-    if "activity:read" not in request.GET["scope"].split(","):
+    if not _may_read(request.GET["scope"].split(",")):
         _set_missing(request, ["read"])
 
 
@@ -191,7 +215,7 @@ def keeps_old_token(request, sociallogin):
     - at a ``connect`` or ``redirect``, whatever was granted: neither is a sign-in to the account, so it should stay
       as it was.
     - at a sign-in, from whatever page: if its owner has writing on and Strava did not grant both reading and writing,
-      as the new token could then do less than the old one.
+      or has private days on and Strava did not grant those, as the new token could then do less than the old one.
 
     It stays if Strava still refreshes it, or somebody else is refreshing it right now. Anything else, also no answer,
     takes the new one. A refresh shows that the access lives, not that it may write: the setting can be on before
@@ -203,9 +227,13 @@ def keeps_old_token(request, sociallogin):
         return False
     if sociallogin.state.get("process") not in ("connect", "redirect"):
         granted = request.GET.get("scope", "").split(",")
-        if "activity:read" in granted and "activity:write" in granted:
-            return False
-        if not UserProfile.objects.filter(user=owner, opt_in_strava_write=True).exists():
+        less = Q()
+        if not (_may_read(granted) and "activity:write" in granted):
+            less |= Q(opt_in_strava_write=True)
+        if READ_ALL not in granted:
+            less |= Q(strava_read_private=True)
+        # An empty condition would match every profile
+        if not less or not UserProfile.objects.filter(less, user=owner).exists():
             return False
     try:
         with transaction.atomic():
@@ -228,10 +256,12 @@ def keeps_old_token(request, sociallogin):
 
 
 def end_write_wish(request):
-    """Forget that writing was asked for in the client: its way to Strava was cancelled, or another one starts.
+    """Forget what was asked for in the client: its way to Strava was cancelled, or another one starts,
+    also with another wish.
 
-    Not where the current app's own reconnect asked (``REAUTH``).
+    Writing stays where the current app's own reconnect asked for it (``REAUTH``); private days are never asked there.
     """
+    request.session.pop(ASK_PRIVATE, None)
     if not request.session.get(REAUTH):
         request.session.pop(ASK_WRITE, None)
 
@@ -249,9 +279,27 @@ def set_write(request, wanted):
     UserProfile.objects.filter(user=request.user).update(opt_in_strava_write=False)
     for mark in (REAUTH, ASK_WRITE):
         request.session.pop(mark, None)
-    missing = [what for what in request.session.pop(MISSING, []) if what != "write"]
-    if missing:
-        request.session[MISSING] = missing
+    _no_longer_missing(request, "write")
+
+
+def set_private(request, wanted):
+    """Ask for private activities at the next connect, or switch them off now.
+
+    As for writing: switching on only marks the session. Off, Strava's permission stays until the next connect, and
+    ``private_days`` keeps such days out.
+    """
+    if wanted:
+        request.session[ASK_PRIVATE] = True
+        return
+    UserProfile.objects.filter(user=request.user).update(strava_read_private=False)
+    request.session.pop(ASK_PRIVATE, None)
+    for account in _account(request.user):
+        forget_private_import(request.user.pk, account.pk)
+    _no_longer_missing(request, "private")
+
+
+def _no_longer_missing(request, permission):
+    _set_missing(request, [what for what in request.session.get(MISSING, []) if what != permission])
 
 
 def state(request):
@@ -260,6 +308,7 @@ def state(request):
     profile = UserProfile.objects.filter(user=user).first()
     account = _account(user).first()
     may_write = bool(profile and profile.opt_in_strava_write)
+    may_read_private = bool(profile and profile.strava_read_private)
     missing = request.session.get(MISSING, []) if account else []
     if may_write:
         # Declined in this session and granted in another: writing works
@@ -267,6 +316,8 @@ def state(request):
     # Lost without their doing: in every session, not only where Strava's answer came in
     elif account and "write" not in missing and write_access.is_lost(user.id):
         missing = [*missing, "write"]
+    if may_read_private:
+        missing = [what for what in missing if what != "private"]
     return {
         "connected": account is not None,
         "can_connect": can_connect(request),
@@ -275,6 +326,7 @@ def state(request):
         "sync": _current_sync(user.id, account),
         "history": history_import.status(user.id),
         "may_write": may_write,
+        "may_read_private": may_read_private,
         "missing": missing,
         "has_password": user.has_usable_password(),
         "can_sign_in": can_sign_in(user),

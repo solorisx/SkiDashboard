@@ -45,6 +45,7 @@ export const strava = (answer: Partial<Strava> = {}): Strava => ({
   sync: stravaSync(),
   history: null,
   may_write: false,
+  may_read_private: false,
   missing: [],
   has_password: true,
   can_sign_in: true,

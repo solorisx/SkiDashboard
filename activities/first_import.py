@@ -19,12 +19,32 @@ DEDUP_TIMEOUT = 600
 IMPORT_LIMITS = [(5, 86400)]
 
 
+def _private_key(user_id, account_pk):
+    return f"zz-first-import:{user_id}:{account_pk}:private"
+
+
+def queue_private_import(user, account_pk):
+    """Queue the full import again, now with private days. Limits and errors are as for a first import."""
+    _queue_full_import(user, _private_key(user.id, account_pk))
+
+
+def forget_private_import(user_id, account_pk):
+    """Private days went off: the import may have missed some, so it has to run again when they go on again."""
+    try:
+        cache.delete(_private_key(user_id, account_pk))
+    except Exception as exc:
+        logger.warning(f"Could not release the private import key of user {user_id}: {type(exc).__name__}")
+
+
 def queue_first_import(user, account_pk):
     """Queue the full import for ``user``. Never raises: this runs inside the OAuth and signup requests.
 
     ``account_pk`` names the link: a new link gets the import, however soon after the last one.
     """
-    dedup_key = f"zz-first-import:{user.id}:{account_pk}"
+    _queue_full_import(user, f"zz-first-import:{user.id}:{account_pk}")
+
+
+def _queue_full_import(user, dedup_key):
     allowance = RateLimitResult(True)
     try:
         if not cache.add(dedup_key, 1, DEDUP_TIMEOUT):

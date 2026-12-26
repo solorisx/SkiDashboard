@@ -65,7 +65,6 @@ export const imports: Texts<typeof english> = {
   "strava.year": "12 derniers mois",
   "strava.days": "{count} derniers jours",
   "strava.connected": "Strava est connecté",
-  "strava.connectAgain": "Reconnecter",
   "strava.queued": "En attente de démarrage",
   "strava.listing": "Consultation de Strava",
   "strava.importing": "Importation : {done} sur {total}",

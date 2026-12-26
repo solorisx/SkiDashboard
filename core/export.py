@@ -232,6 +232,7 @@ def _profile(user):
         "opt_in_newsletter": profile.opt_in_newsletter,
         "opt_in_summary_email": profile.opt_in_summary_email,
         "opt_in_strava_write": profile.opt_in_strava_write,
+        "strava_read_private": profile.strava_read_private,
         "is_premium": profile.is_premium,
         "premium_plan": profile.premium_plan,
         "premium_expires_at": _time(profile.premium_expires_at),
