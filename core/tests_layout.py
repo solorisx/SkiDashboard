@@ -6,9 +6,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from django.conf import settings
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.contrib.gis.geos import Point
 from django.template import Context, Template
+from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import resolve, reverse
 from django.utils import timezone
@@ -16,6 +17,14 @@ from django.utils import timezone
 from activities.models import Activity, Trip
 
 CSS = Path(settings.BASE_DIR) / "static" / "css" / "layouts"
+
+
+def old_page(user=None):
+    """The frame of the old app without a page in it. Signed out, no address shows it any more."""
+    request = RequestFactory().get("/")
+    request.user = user or AnonymousUser()
+    request.resolver_match = None
+    return render_to_string("base/base.html", request=request)
 
 
 class NavParser(HTMLParser):

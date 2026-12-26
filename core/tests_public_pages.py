@@ -29,7 +29,11 @@ PUBLIC = {
     "coverage": "coverage/",
     "coverage_passes": "coverage/passes/",
     "season_pass_calculator": "season-pass-calculator/",
+    "privacy_policy": "privacy/",
+    "terms_of_service": "terms/",
 }
+# Whole texts of their own in each language: core/tests_legal_pages.py
+LEGAL = ("privacy_policy", "terms_of_service")
 # What else can be read signed out, and why it isn't below /de/
 NOT_PUBLIC = {
     "account_inactive": "signing in: in the language of the browser",
@@ -43,14 +47,12 @@ NOT_PUBLIC = {
     "account_confirm_email": "signing in: in the language of the browser",
     "socialaccount_login_cancelled": "signing in: in the language of the browser",
     "admin:login": "Django's own, for staff",
-    "privacy_policy": "not translated yet",
-    "terms_of_service": "not translated yet",
 }
 ADDRESSES = re.compile(r'\s*<link rel="(?:canonical|alternate)"[^>]*>')
 SWITCH = re.compile(r'<nav class="languages".*?</nav>', re.S)
 # The same in every language: names, codes and figures
 NAMES = re.compile(
-    r"Slopelog|Strava|English|Deutsch|Français|Marmot Alp|Larch Ridge|Évolène|Zermatt|Gebiet \d+|Two Peaks Card|Kosovo|France"
+    r"Slopelog|Strava|Railway|OpenStreetMap|Maintenance|solor\.dev|contact@slopelog\.com|English|Deutsch|Français|Marmot Alp|Larch Ridge|Évolène|Zermatt|Gebiet \d+|Two Peaks Card|Kosovo|France"
     r"|Larch Ridge \+ Marmot Alp|[\W\d]*(?:CHF|EUR)?[\W\d]*"
 )
 
@@ -153,9 +155,11 @@ class EveryPageTests(PublicPagesTestCase):
 
     def test_links_stay_in_the_language(self):
         english = {f"/{path}" for path in PUBLIC.values()}
-        one_address = {
-            reverse(name) for name in ("account_login", "account_signup", "privacy_policy", "terms_of_service")
-        }
+        one_address = {reverse(name) for name in ("account_login", "account_signup")}
+        # The pages of the account, and other sites
+        of_legal = {reverse(name) for name in ("home", "data_export", "strava-connection", "account_delete")}
+        of_legal |= {"mailto:contact@slopelog.com", "https://railway.com/"}
+        of_legal.add("https://wiki.osmfoundation.org/wiki/Privacy_Policy")
         for state, name, query, status in self.pages():
             for language in KNOWN:
                 with self.subTest(state, language=language):
@@ -163,7 +167,12 @@ class EveryPageTests(PublicPagesTestCase):
                     page = SWITCH.sub("", html)
                     links = set(re.findall(r'(?:<a [^>]*href|<form [^>]*action)="([^"#?]+)', page))
                     prefix = "" if language == "en" else f"/{language}"
-                    self.assertEqual(links - one_address - {prefix + path for path in english}, set())
+                    elsewhere = one_address
+                    if name in LEGAL:  # the translations also lead to the English text, which counts
+                        elsewhere = of_legal | {reverse(name)}
+                    self.assertEqual(links - elsewhere - {prefix + path for path in english}, set())
+                    for legal in LEGAL:
+                        self.assertIn(reverse(name_of(language, legal)), links)
                     self.assertIn(f"{prefix}/", links)
 
     def test_whatever_the_browser_and_the_profile_say(self):
@@ -183,6 +192,8 @@ class EveryPageTests(PublicPagesTestCase):
         for state, name, query, status in self.pages():
             with self.subTest(state):
                 html = ADDRESSES.sub("", self.get("de", name, query, status).content.decode())
+                if name in LEGAL:
+                    html = re.sub(r"<a [^>]*>", "", html)  # a link loads nothing
                 self.assertNotRegex(html, r'(?:src|href|action)="(?:https?:)?//')
 
     def test_signed_in_the_front_page_leads_where_the_english_one_does(self):
@@ -267,8 +278,7 @@ class SearchEngineTests(PublicPagesTestCase):
         self.assertIn('href="/de/season-pass-calculator/?area=1&amp;days=%C3%A9%22%3C%C3%A9%20+"', switch)
 
     def test_no_switch_elsewhere_or_with_one_language(self):
-        for name in ("account_login", "privacy_policy"):
-            self.assertNotContains(self.client.get(reverse(name)), 'class="languages"')
+        self.assertNotContains(self.client.get(reverse("account_login")), 'class="languages"')
         with live_languages(""):
             self.assertNotContains(self.get("en", "landing"), 'class="languages"')
 
@@ -301,7 +311,7 @@ class NotThereTests(PublicPagesTestCase):
             "api/season-stats/",
             "accounts/login/",
             "home/",
-            "privacy/",
+            "premium/",
             "xx/",
         ):
             with self.subTest(path):

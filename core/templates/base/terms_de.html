@@ -1,0 +1,128 @@
+{% extends "base/public.html" %}
+{# A translation of terms.html. Who changes one changes all three: docs/dev-guide.md #}
+{# English text: dca05c592d48b6264fb53c9b0ee4a22f661b23b002f341a1d91a3d723dcb680f #}
+
+{% block title %}Slopelog — Nutzungsbedingungen{% endblock %}
+
+{% block page_class %} legal{% endblock %}
+
+{% block main %}
+<article id="terms-text" class="card">
+    <p><a href="{% url 'home' %}">Zurück</a></p>
+    <h1>Nutzungsbedingungen</h1>
+    <p id="translation">Das ist eine Übersetzung. Weicht sie vom <a href="{% url 'terms_of_service' %}" hreflang="en">englischen Text</a> ab, gilt der englische.</p>
+    <p class="help">Zuletzt aktualisiert: {% now "j. F Y" %}</p>
+
+    <h2>Wichtiger Hinweis</h2>
+    <p>Wenn du Slopelog nutzt, stimmst du diesen Bedingungen zu. Bitte lies sie sorgfältig. Wenn du nicht einverstanden bist, nutze den Dienst bitte nicht.</p>
+
+    <h2>Über Slopelog</h2>
+    <p>Slopelog ist eine Webanwendung, die dir hilft, Skiaktivitäten zu erfassen und auszuwerten, indem sie sich mit deinem Strava-Konto verbindet.</p>
+    <h3>Was du bekommst</h3>
+    <p>Erfassung von Aktivitäten, Auswertung der Leistung und detaillierte Skistatistiken</p>
+    <h3>Anbindung an Strava</h3>
+    <p>Nahtlose Verbindung, um deine Skiaktivitäten zu importieren und auszuwerten</p>
+
+    <h2>Benutzerkonten</h2>
+    <h3>Deine Pflichten</h3>
+    <ul>
+        <li>Richtige Angaben machen</li>
+        <li>Dein Passwort sicher aufbewahren</li>
+        <li>Ein Konto pro Person</li>
+        <li>Uns Sicherheitsprobleme melden</li>
+    </ul>
+    <h3>Sicherheit des Kontos</h3>
+    <ul>
+        <li>Starkes Passwort erforderlich</li>
+        <li>Unbefugten Zugriff melden</li>
+        <li>Du bist für alle Vorgänge verantwortlich</li>
+        <li>Wir achten auf verdächtige Vorgänge</li>
+    </ul>
+
+    <h2>Regeln zur zulässigen Nutzung</h2>
+    <h3>Du darfst</h3>
+    <ul>
+        <li>Deine persönlichen Skiaktivitäten erfassen</li>
+        <li>Dein eigenes Strava-Konto verbinden</li>
+        <li>Deine eigenen Daten herunterladen</li>
+        <li>Feedback und Vorschläge senden</li>
+    </ul>
+    <h3>Du darfst nicht</h3>
+    <ul>
+        <li>Auf Konten anderer Nutzer zugreifen</li>
+        <li>Den Dienst für kommerzielle Zwecke nutzen</li>
+        <li>Den Dienst hacken oder stören</li>
+        <li>Schädliche Inhalte hochladen</li>
+    </ul>
+
+    <h2>Daten und Eigentum</h2>
+    <h3>Deine Daten</h3>
+    <p>Deine Aktivitätsdaten gehören dir, und du kannst sie jederzeit löschen</p>
+    <h3>Unser Dienst</h3>
+    <p>Die Software gehört uns, und wir stellen die Plattform bereit</p>
+    <h3>Verbesserungen</h3>
+    <p>Wir können anonymisierte Daten verwenden, um den Dienst zu verbessern</p>
+
+    <h2>Verfügbarkeit des Dienstes</h2>
+    <h3>Dienst «wie besehen»</h3>
+    <p>Slopelog wird «wie besehen» ohne Gewährleistung bereitgestellt. Wir streben eine Verfügbarkeit von 100 % an, trotzdem kann es gelegentlich zu Ausfällen wegen Wartung oder technischer Probleme kommen. Wir haften nicht für Unterbrüche des Dienstes oder für Datenverlust wegen technischer Probleme.</p>
+    <h3>Wartung</h3>
+    <p>Geplante Aktualisierungen mit Ankündigung</p>
+    <h3>Aktualisierungen</h3>
+    <p>Verbesserungen der Funktionen im Lauf der Zeit</p>
+
+    <h2>Haftungsbeschränkungen</h2>
+    <h3>Wichtiger rechtlicher Hinweis</h3>
+    <p>Im grössten gesetzlich zulässigen Umfang:</p>
+    <ul>
+        <li>Wir haften nicht für indirekte Schäden oder Folgeschäden</li>
+        <li>Unsere gesamte Haftung ist auf den für den Dienst bezahlten Betrag beschränkt oder begrenzt</li>
+        <li>Wir sind nicht verantwortlich für Datenverlust durch Handlungen der Nutzer</li>
+        <li>Wir haften nicht für Dienste Dritter wie Strava</li>
+    </ul>
+    <h3>Keine Gewährleistung</h3>
+    <p>Der Dienst wird wie besehen bereitgestellt</p>
+    <h3>Kostenloser Dienst</h3>
+    <p>Schutz durch beschränkte Haftung</p>
+    <h3>Verantwortung der Nutzer</h3>
+    <p>Sichere wichtige Daten</p>
+
+    <h2>Kündigung des Kontos</h2>
+    <h3>Du kannst</h3>
+    <ul>
+        <li>Dein Konto jederzeit löschen</li>
+        <li>Den Dienst nicht mehr nutzen</li>
+        <li>Zuerst deine Daten herunterladen</li>
+    </ul>
+    <h3>Wir können</h3>
+    <ul>
+        <li>Konten kündigen, die gegen die Bedingungen verstossen</li>
+        <li>Den Dienst jederzeit ohne Ankündigung einstellen</li>
+        <li>Aus Sicherheitsgründen sperren</li>
+    </ul>
+    <p>Mit der Kündigung endet dein Recht, den Dienst zu nutzen, sofort, du hast aber 30 Tage Zeit, deine Daten herunterzuladen.</p>
+
+    <h2>Anwendbares Recht</h2>
+    <h3>Schweizer Recht</h3>
+    <p>Diese Bedingungen unterstehen Schweizer Recht</p>
+    <h3>Konsumenten in der EU</h3>
+    <p>Behalten ihre Rechte nach den örtlichen Gesetzen zum Konsumentenschutz</p>
+
+    <h2>Änderungen dieser Bedingungen</h2>
+    <h3>Wir halten dich auf dem Laufenden</h3>
+    <p>Wir können diese Bedingungen gelegentlich ändern. Wenn wir das tun:</p>
+    <ul>
+        <li>Wir informieren dich per E-Mail oder über den Dienst</li>
+        <li>Wesentliche Änderungen werden mindestens 30 Tage vorher angekündigt</li>
+        <li>Wenn du den Dienst weiter nutzt, nimmst du die neuen Bedingungen an</li>
+    </ul>
+
+    <h2>Fragen zu diesen Bedingungen?</h2>
+    <h3>Anbieter des Dienstes</h3>
+    <p><strong>solor.dev</strong></p>
+    <p>In der Schweiz ansässig</p>
+    <p><a href="mailto:contact@slopelog.com">Allgemeine Fragen</a></p>
+    <h3>Danke, dass du Slopelog nutzt!</h3>
+    <p>Wir setzen uns dafür ein, einen grossartigen Dienst zu bieten und dabei deine Rechte und deine Privatsphäre zu achten.</p>
+</article>
+{% endblock %}

@@ -418,7 +418,7 @@ class OldPagesTests(TestCase):
         user = User.objects.create_user("anna", "anna@example.com", "pw")
         UserProfile.objects.update_or_create(user=user, defaults={"language": "de", "profile_confirmed": True})
         self.client.force_login(user)
-        for name in ("home", "profile_management", "strava-connection", "privacy_policy", "terms_of_service"):
+        for name in ("home", "profile_management", "strava-connection"):
             with self.subTest(name), live_languages("de,fr"):
                 response = self.client.get(reverse(name), HTTP_ACCEPT_LANGUAGE="de")
                 self.assertEqual((response.status_code, response["Content-Language"]), (200, "en"))

@@ -1,3 +1,5 @@
+"""The privacy page: what it has to say, in each language. That the three belong together: core/tests_legal_pages.py."""
+
 import re
 from html.parser import HTMLParser
 from urllib.parse import urlparse
@@ -7,9 +9,12 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils.html import strip_tags
 
+from core.languages import KNOWN
 from core.models import UserProfile
+from core.tests_languages import live_languages
+from core.tests_layout import old_page
 
-# The name the article uses for each host the page loads files from. A new host fails until it is added to both.
+# The name the article uses for each host the old pages load files from. A new host fails until it is added to both.
 HOST_NAMES = {
     "fonts.googleapis.com": "Google Fonts",
     "fonts.gstatic.com": "Google Fonts",
@@ -23,6 +28,116 @@ OSM_POLICY = "https://wiki.osmfoundation.org/wiki/Privacy_Policy"
 DEFAULT_TILES = {"MAP_TILE_URL": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "MAP_TILE_API_KEY": ""}
 TURNSTILE = {"TURNSTILE_SITE_KEY": "site-key", "TURNSTILE_SECRET_KEY": "secret-key"}
 NO_TURNSTILE = {"TURNSTILE_SITE_KEY": "", "TURNSTILE_SECRET_KEY": ""}
+SWITCHES_OFF = {"PREMIUM_ENABLED": False, "BULK_IMPORT_ENABLED": False, "ERROR_REPORT_EMAIL": "", **NO_TURNSTILE}
+SWITCHES_ON = {
+    "PREMIUM_ENABLED": True,
+    "BULK_IMPORT_ENABLED": True,
+    "ERROR_REPORT_EMAIL": "owner@example.com",
+    **TURNSTILE,
+}
+
+# English, German, French
+DATE = (
+    "Last changed: 26 December 2026",
+    "Zuletzt geändert: 26. Dezember 2026",
+    "Dernière modification : 26 décembre 2026",
+)
+DOWNLOAD = (
+    "You can download your data, with your original uploads (without some recording details, uploads above 10 MB on "
+    "request), correct it, disconnect Strava and delete your account.",
+    "Du kannst deine Daten herunterladen, mit den Originalen deiner hochgeladenen Dateien (ohne einige Angaben der "
+    "Aufzeichnung, hochgeladene Dateien über 10 MB auf Anfrage), sie korrigieren, Strava trennen und dein Konto löschen.",
+    "Vous pouvez télécharger vos données, avec les originaux de vos fichiers importés (sans certains détails de "
+    "l’enregistrement, fichiers importés de plus de 10 Mo sur demande), les corriger, déconnecter Strava et supprimer "
+    "votre compte.",
+)
+PREPARED = (
+    "A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you prepared it, "
+    "even if you delete a day. Backups made in that time can contain it.",
+    "Ein vorbereiteter Download wird 24 Stunden behalten und dann gelöscht. Bis dahin enthält er, was du beim "
+    "Vorbereiten hattest, auch wenn du einen Tag löschst. Backups aus dieser Zeit können ihn enthalten.",
+    "Un téléchargement préparé est gardé pendant 24 heures, puis supprimé. Jusque-là, il contient ce que vous aviez au "
+    "moment de le préparer, même si vous supprimez une journée. Les sauvegardes faites pendant ce temps peuvent le "
+    "contenir.",
+)
+GONE_ON_STRAVA = (
+    "If you delete an imported activity on Strava or make it private there, it is deleted here too. With private "
+    "activities on, and until you connect again after switching them off, those made private stay. Days imported from "
+    "your own file stay.",
+    "Wenn du eine importierte Aktivität auf Strava löschst oder dort auf privat stellst, wird sie auch hier gelöscht. "
+    "Sind private Aktivitäten eingeschaltet, und nach dem Ausschalten, bis du Strava neu verbindest, bleiben jene, die "
+    "auf privat gestellt werden. Tage, die aus deiner eigenen Datei importiert wurden, bleiben.",
+    "Si, sur Strava, vous supprimez une activité importée ou la rendez privée, elle est aussi supprimée ici. Quand les "
+    "activités privées sont activées, et après leur désactivation jusqu’à ce que vous connectiez Strava à nouveau, "
+    "celles qui sont rendues privées restent. Les journées importées depuis votre propre fichier restent.",
+)
+PRIVATE = (
+    "Activities only you can see are requested only if you switch that on. Tracks then include the start and end you "
+    "hide on Strava, even after switching it off, until you connect again. Tracks already here keep them.",
+    "Aktivitäten, die nur du sehen kannst, werden nur angefordert, wenn du das einschaltest. Aufzeichnungen enthalten "
+    "dann auch Anfang und Ende, die du auf Strava verbirgst, selbst nach dem Ausschalten, bis du Strava neu "
+    "verbindest. Aufzeichnungen, die schon hier sind, behalten sie.",
+    "Les activités que personne d’autre que vous ne peut voir ne sont demandées que si vous activez cette option. Les "
+    "tracés comprennent alors aussi le début et la fin que vous masquez sur Strava, même après la désactivation, "
+    "jusqu’à ce que vous connectiez Strava à nouveau. Les tracés déjà présents ici les gardent.",
+)
+BULK = (
+    "only the file's details and the error are kept. From a Strava export, only files counted as ski or snowboard days "
+    "are sent, with their name, type and Strava number. This includes private activities. Without the export's "
+    "activity list, all chosen GPX and FIT files are sent.",
+    "werden nur die Angaben zur Datei und der Fehler behalten. Aus einem Strava-Export werden nur Dateien gesendet, "
+    "die als Ski- oder Snowboardtage zählen, mit ihrem Namen, ihrem Typ und ihrer Strava-Nummer. Private Aktivitäten "
+    "sind dabei. Ohne die Aktivitätenliste des Exports werden alle gewählten GPX- und FIT-Dateien gesendet.",
+    "seules les informations sur le fichier et l’erreur sont conservées. D’un export Strava, seuls sont envoyés les "
+    "fichiers comptés comme journées de ski ou de snowboard, avec leur nom, leur type et leur numéro Strava. Les "
+    "activités privées sont comprises. Sans la liste d’activités de l’export, tous les fichiers GPX et FIT choisis "
+    "sont envoyés.",
+)
+EXPORT = ("From a Strava export", "Aus einem Strava-Export", "D’un export Strava")
+ERROR_REPORTS = (
+    "It also sends the operator error reports: type, code location, page or job.",
+    "Er sendet dem Betreiber auch Fehlerberichte: Art, Stelle im Code, Seite oder Hintergrundaufgabe.",
+    "Il envoie aussi à l’exploitant des rapports d’erreur : type, emplacement dans le code, page ou tâche.",
+)
+MAIL_SERVICE = (
+    "receives your address, the messages sent to you and the feedback you send.",
+    "erhält deine Adresse, die Nachrichten an dich und das Feedback, das du sendest.",
+    "reçoit votre adresse, les messages qui vous sont envoyés et les commentaires que vous envoyez.",
+)
+WHAT_STAYS = (
+    "Server logs, any backups, feedback you sent and the operator's sign-up notice (account number and date) stay.",
+    "Serverprotokolle, allfällige Backups, Feedback, das du gesendet hast, und die Meldung deiner Registrierung an den "
+    "Betreiber (Benutzernummer und Datum) bleiben.",
+    "Les journaux du serveur, les éventuelles sauvegardes, les commentaires que vous avez envoyés et l’avis de votre "
+    "inscription à l’exploitant (numéro de compte et date) restent.",
+)
+BROWSER = (
+    "Your browser stores display choices and your account number. Your browser may keep copies of your ski days and "
+    "areas for offline use. Signing out deletes them.",
+    "Dein Browser speichert, was du für die Anzeige gewählt hast, und deine Benutzernummer. Dein Browser kann Kopien "
+    "deiner Skitage und Gebiete behalten, damit du sie offline nutzen kannst. Beim Abmelden werden diese Kopien "
+    "gelöscht.",
+    "Votre navigateur enregistre vos choix d’affichage et votre numéro de compte. Votre navigateur peut garder des "
+    "copies de vos journées de ski et de vos domaines pour une utilisation hors ligne. Se déconnecter de Slopelog "
+    "supprime ces copies.",
+)
+COUNTING = (
+    "This data shows your ski days, helps improve lift detection and is used to count how many people use Slopelog. It "
+    "is not sold.",
+    "Diese Daten zeigen deine Skitage, helfen, die Erkennung der Bahnen zu verbessern, und werden verwendet, um zu "
+    "zählen, wie viele Leute Slopelog nutzen. Sie werden nicht verkauft.",
+    "Ces données montrent vos journées de ski, aident à améliorer la détection des remontées et servent à compter "
+    "combien de personnes utilisent Slopelog. Elles ne sont pas vendues.",
+)
+TILES_FROM = ("tiles from", "Kacheln von", "tuiles depuis")
+SIGN_UP = (
+    "Sign-up uses Cloudflare Turnstile",
+    "Die Registrierung verwendet Cloudflare Turnstile",
+    "L’inscription utilise Cloudflare Turnstile",
+)
+RETENTION = ("are deleted after 12 days.", "werden nach 12 Tagen gelöscht.", "sont supprimés après 12 jours.")
+WE = (r"\b(we|us|our)\b", r"\b(wir|uns|unser\w*)\b", r"\b(nous|notre|nos)\b")
+WORDS = (575, 640, 750)
 
 
 class _Page(HTMLParser):
@@ -41,13 +156,21 @@ class _Page(HTMLParser):
             self.headings.append(int(tag[1]))
 
 
-@override_settings(
-    PREMIUM_ENABLED=False, BULK_IMPORT_ENABLED=False, ERROR_REPORT_EMAIL="", **DEFAULT_TILES, **NO_TURNSTILE
-)
+@override_settings(**DEFAULT_TILES, **SWITCHES_OFF)
 class PrivacyPageTests(TestCase):
+    language = "en"
+
+    def setUp(self):
+        self.enterContext(live_languages("de,fr"))
+
+    def said(self, texts):
+        """The one of ``texts`` in this language, with plain spaces as in ``text``."""
+        return " ".join(texts[KNOWN.index(self.language)].split())
+
     def get(self):
-        response = self.client.get(reverse("privacy_policy"))
-        self.assertEqual(response.status_code, 200)
+        name = "privacy_policy" if self.language == "en" else f"{self.language}:privacy_policy"
+        response = self.client.get(reverse(name))
+        self.assertContains(response, f'<html lang="{self.language}"')
         return response.content.decode()
 
     def article(self, html=None):
@@ -62,90 +185,61 @@ class PrivacyPageTests(TestCase):
         return page
 
     def test_every_external_host_is_named(self):
-        html = self.get()
-        hosts = self.parse(html).hosts
+        """The hosts of the old pages. This page itself loads nothing from any of them."""
+        hosts = self.parse(old_page()).hosts
         self.assertIn("unpkg.com", hosts)
         self.assertEqual(hosts - HOST_NAMES.keys(), set())
         text = self.text()
-        for host in hosts:
-            with self.subTest(host):
-                self.assertIn(HOST_NAMES[host], text)
+        for name in HOST_NAMES.values():
+            with self.subTest(name):
+                self.assertIn(name, text)
+        self.assertEqual(self.parse(self.get()).hosts - {"testserver"}, set())
 
     def test_date_is_fixed(self):
-        self.assertIn("Last changed: 26 December 2026", self.text())
+        self.assertIn(self.said(DATE), self.text())
 
     def test_what_the_download_leaves_out(self):
-        self.assertIn(
-            "You can download your data, with your original uploads (without some recording details, uploads above "
-            "10 MB on request), correct it, disconnect Strava and delete your account.",
-            self.text(),
-        )
+        self.assertIn(self.said(DOWNLOAD), self.text())
 
     def test_how_long_a_prepared_download_is_kept(self):
-        self.assertIn(
-            "A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you "
-            "prepared it, even if you delete a day. Backups made in that time can contain it.",
-            self.text(),
-        )
+        self.assertIn(self.said(PREPARED), self.text())
 
     def test_what_happens_to_an_activity_deleted_or_made_private_on_strava(self):
-        self.assertIn(
-            "If you delete an imported activity on Strava or make it private there, it is deleted here too. "
-            "With private activities on, and until you connect again after switching them off, those made private stay. "
-            "Days imported from your own file stay.",
-            self.text(),
-        )
+        self.assertIn(self.said(GONE_ON_STRAVA), self.text())
         self.assertNotIn("stay until you delete them", self.text())
 
     def test_private_activities_come_only_if_switched_on(self):
-        self.assertIn(
-            "Activities only you can see are requested only if you switch that on. Tracks then include the start and end "
-            "you hide on Strava, even after switching it off, until you connect again. Tracks already here keep them.",
-            self.text(),
-        )
+        self.assertIn(self.said(PRIVATE), self.text())
         self.assertNotIn("does not request access", self.text())
 
     def test_bulk_import_sentence_follows_the_setting(self):
-        sentence = (
-            "From a Strava export, only files counted as ski or snowboard days are sent, with their name, type and "
-            "Strava number. This includes private activities. "
-            "Without the export's activity list, all chosen GPX and FIT files are sent."
-        )
-        self.assertNotIn("From a Strava export", self.text())
+        self.assertNotIn(self.said(EXPORT), self.text())
         with override_settings(BULK_IMPORT_ENABLED=True):
             text = self.text()
-        self.assertIn(f"only the file's details and the error are kept. {sentence}", text)
-        self.assertIn("Last changed: 26 December 2026", text)
+        self.assertIn(self.said(BULK), text)
+        self.assertIn(self.said(DATE), text)
 
     def test_error_report_sentence_and_date_follow_the_setting(self):
-        sentence = "It also sends the operator error reports: type, code location, page or job."
+        sentence = self.said(ERROR_REPORTS)
         self.assertNotIn(sentence, self.text())
         with override_settings(ERROR_REPORT_EMAIL="owner@example.com"):
             text = self.text()
-        self.assertIn(f"the feedback you send. {sentence}", text)
-        self.assertIn("Last changed: 26 December 2026", text)
+        self.assertIn(f"{self.said(MAIL_SERVICE)} {sentence}", text)
+        self.assertIn(self.said(DATE), text)
 
     def test_feedback_is_stated(self):
         text = self.text()
-        self.assertIn("receives your address, the messages sent to you and the feedback you send.", text)
-        self.assertIn("Server logs, any backups, feedback you sent and the operator's sign-up notice", text)
+        self.assertIn(self.said(MAIL_SERVICE), text)
+        self.assertIn(self.said(WHAT_STAYS), text)
 
     def test_storage_in_the_browser_is_stated(self):
-        self.assertIn(
-            "Your browser stores display choices and your account number. Your browser may keep copies of your ski days "
-            "and areas for offline use. Signing out deletes them.",
-            self.text(),
-        )
+        self.assertIn(self.said(BROWSER), self.text())
 
     def test_usage_counting_is_stated(self):
-        self.assertIn(
-            "This data shows your ski days, helps improve lift detection and is used to count how many people use "
-            "Slopelog. It is not sold.",
-            self.text(),
-        )
+        self.assertIn(self.said(COUNTING), self.text())
 
     def test_default_tiles_are_openstreetmap(self):
-        self.assertIn(f'tiles from <a href="{OSM_POLICY}">OpenStreetMap</a>.', self.article())
+        self.assertIn(f'{self.said(TILES_FROM)} <a href="{OSM_POLICY}">OpenStreetMap</a>.', self.article())
 
     def test_other_tile_hosts_are_named_without_key_or_url(self):
         for url, key, host in [
@@ -158,7 +252,7 @@ class PrivacyPageTests(TestCase):
         ]:
             with self.subTest(url), override_settings(MAP_TILE_URL=url, MAP_TILE_API_KEY=key):
                 article = self.article()
-                self.assertIn(f"tiles from {host}.", article)
+                self.assertIn(f"{self.said(TILES_FROM)} {host}.", article)
                 self.assertNotIn(OSM_POLICY, article)
                 for secret in ("tile-key-123", "literal-key-456", "{s}", "{z}"):
                     self.assertNotIn(secret, article)
@@ -172,7 +266,7 @@ class PrivacyPageTests(TestCase):
     def test_turnstile_follows_the_settings(self):
         self.assertNotIn("Turnstile", self.text())
         with override_settings(**TURNSTILE):
-            self.assertIn("Sign-up uses Cloudflare Turnstile", self.text())
+            self.assertIn(self.said(SIGN_UP), self.text())
 
     def test_payment_follows_the_premium_switch(self):
         self.assertNotIn("Buy Me a Coffee", self.text())
@@ -182,15 +276,13 @@ class PrivacyPageTests(TestCase):
 
     @override_settings(UNVERIFIED_USER_RETENTION_DAYS=12)
     def test_retention_days(self):
-        self.assertIn("are deleted after 12 days.", self.text())
+        self.assertIn(self.said(RETENTION), self.text())
 
-    @override_settings(
-        PREMIUM_ENABLED=True, BULK_IMPORT_ENABLED=True, ERROR_REPORT_EMAIL="owner@example.com", **TURNSTILE
-    )
+    @override_settings(**SWITCHES_ON)
     def test_short_and_impersonal(self):
         text = self.text()
-        self.assertIsNone(re.search(r"\b(we|us|our)\b", text, re.I))
-        self.assertLessEqual(len(text.split()), 575)
+        self.assertIsNone(re.search(self.said(WE), text, re.I))
+        self.assertLessEqual(len(text.split()), WORDS[KNOWN.index(self.language)])
 
     def test_headings_signed_out_and_in(self):
         user = User.objects.create_user("skier", "skier@example.com", "pw")
@@ -199,9 +291,15 @@ class PrivacyPageTests(TestCase):
             with self.subTest(signed_in=signed_in):
                 if signed_in:
                     self.client.force_login(user)
-                html = self.get()
-                # The footer's hidden cookie dialog is on every page and has its own heading levels
-                levels = self.parse(html.split('id="cookieInfoModal"')[0]).headings
+                levels = self.parse(self.get()).headings
                 self.assertEqual(levels.count(1), 1)
                 for previous, level in zip(levels, levels[1:]):
                     self.assertLessEqual(level, previous + 1, levels)
+
+
+class GermanPrivacyPageTests(PrivacyPageTests):
+    language = "de"
+
+
+class FrenchPrivacyPageTests(PrivacyPageTests):
+    language = "fr"

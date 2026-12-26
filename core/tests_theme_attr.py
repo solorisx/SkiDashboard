@@ -3,16 +3,16 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.models import UserProfile
+from core.tests_layout import old_page
 
 
 class ThemeAttributeTests(TestCase):
-    def _html_tag(self, response):
-        html = response.content.decode()
+    def _html_tag(self, html):
         start = html.index("<html")
         return html[start : html.index(">", start) + 1]
 
     def test_anonymous_is_light(self):
-        tag = self._html_tag(self.client.get(reverse("terms_of_service")))
+        tag = self._html_tag(old_page())
         self.assertIn('data-bs-theme="light"', tag)
         self.assertNotIn("dark", tag)
 
@@ -25,13 +25,13 @@ class ThemeAttributeTests(TestCase):
 
     def test_dark_user_gets_dark_theme_and_legacy_class(self):
         self._login(True)
-        tag = self._html_tag(self.client.get(reverse("profile_management")))
+        tag = self._html_tag(self.client.get(reverse("profile_management")).content.decode())
         self.assertIn('data-bs-theme="dark"', tag)
         self.assertIn('class="dark"', tag)
 
     def test_light_user_gets_light_theme(self):
         self._login(False)
-        tag = self._html_tag(self.client.get(reverse("profile_management")))
+        tag = self._html_tag(self.client.get(reverse("profile_management")).content.decode())
         self.assertIn('data-bs-theme="light"', tag)
         self.assertNotIn('class="dark"', tag)
 

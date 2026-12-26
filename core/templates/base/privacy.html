@@ -1,17 +1,18 @@
-{% extends "base/base.html" %}
+{% extends "base/public.html" %}
+{# privacy_de.html and privacy_fr.html are translations of this page: who changes one changes all three (docs/dev-guide.md) #}
 
 {% block title %}Slopelog — Privacy{% endblock %}
 
-{% block content %}
-<div class="container px-3 px-md-4 py-4">
-<div class="row">
-<article id="privacy-text" class="col-lg-8 text-break">
-    <h1 class="h3 mb-2">Privacy</h1>
-    <p class="text-muted">Last changed: 26 December 2026</p>
+{% block page_class %} legal{% endblock %}
+
+{% block main %}
+<article id="privacy-text" class="card">
+    <h1>Privacy</h1>
+    <p class="help">Last changed: 26 December 2026</p>
 
     <p>Slopelog is a ski tracking service run from Switzerland, hosted on <a href="https://railway.com/">Railway</a>.</p>
 
-    <h2 class="h5 mt-4">What is stored</h2>
+    <h2>What is stored</h2>
     <ul>
         <li>Account: name, email, password hash, settings and membership status.</li>
         <li>Strava, if connected: profile, access tokens and alpine ski and snowboard activities with GPS track, times, heart rate, calories and device.</li>
@@ -20,10 +21,10 @@
     </ul>
     <p>This data shows your ski days, helps improve lift detection and is used to count how many people use Slopelog. It is not sold. No ads or analytics tools.</p>
 
-    <h2 class="h5 mt-4">Strava</h2>
+    <h2>Strava</h2>
     <p>Slopelog reads your activity list and imports only alpine skiing and snowboarding. Activities only you can see are requested only if you switch that on. Tracks then include the start and end you hide on Strava, even after switching it off, until you connect again. Tracks already here keep them. If you delete an imported activity on Strava or make it private there, it is deleted here too. With private activities on, and until you connect again after switching them off, those made private stay. Days imported from your own file stay. With write access on, Slopelog can add your lifts to a Strava description.</p>
 
-    <h2 class="h5 mt-4">Other services</h2>
+    <h2>Other services</h2>
     <p>An email service receives your address, the messages sent to you and the feedback you send.{% if error_reports %} It also sends the operator error reports: type, code location, page or job.{% endif %}</p>
     <p>Pages load files from Google Fonts, jsDelivr, cdnjs, unpkg, jQuery and Font Awesome. Maps load tiles from {% if tiles_are_osm %}<a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>{% else %}{{ tile_host }}{% endif %}. These services receive your IP address, user agent and sometimes this site's address, but no account data. Tile requests reveal the area you view.</p>
     {% if turnstile_on %}
@@ -33,10 +34,10 @@
     <p>Buy Me a Coffee sends Slopelog your email and payment details. Only the membership, its dates and the payment source are stored.</p>
     {% endif %}
 
-    <h2 class="h5 mt-4">Cookies and logs</h2>
+    <h2>Cookies and logs</h2>
     <p>Cookies keep you signed in, protect forms and carry notices. Your browser stores display choices and your account number. Your browser may keep copies of your ski days and areas for offline use. Signing out deletes them. Server logs of actions and errors can identify accounts. Railway handles every request, including IP addresses.</p>
 
-    <h2 class="h5 mt-4">Your data</h2>
+    <h2>Your data</h2>
     <p>You can <a href="{% url 'data_export' %}">download your data</a>, with your original uploads (without some recording details, uploads above {{ upload_limit }} MB on request), correct it, <a href="{% url 'strava-connection' %}">disconnect Strava</a> and <a href="{% url 'account_delete' %}">delete your account</a>.</p>
     <ul>
         <li>A prepared download is kept for 24 hours and then deleted. Until then it holds what you had when you prepared it, even if you delete a day. Backups made in that time can contain it.</li>
@@ -47,6 +48,4 @@
     </ul>
     <p>Local law (for example EU, California) may give you more rights. Requests to <a href="mailto:contact@slopelog.com">contact@slopelog.com</a> are answered within 30 days.</p>
 </article>
-</div>
-</div>
 {% endblock %}
