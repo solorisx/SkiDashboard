@@ -118,7 +118,8 @@ function Headline({
   return (
     <div className="grid *:[grid-area:1/1]">
       <div className={pending && failed ? "invisible" : ""}>
-        <h2 className="text-lg leading-snug font-bold text-balance tabular-nums">
+        {/* At most a share of the width: at twice the text size on the smallest phone, long words stay whole */}
+        <h2 className="text-[length:min(1.125rem,10vw)] leading-snug font-bold text-balance tabular-nums">
           {pending && <span className="sr-only">{t("app.loading")}</span>}
           {room(riddenSentence(totals))}
         </h2>

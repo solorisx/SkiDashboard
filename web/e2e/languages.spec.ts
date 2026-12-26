@@ -62,8 +62,8 @@ type Ids = Awaited<ReturnType<typeof askIds>>;
 // `shows`: there only once the screen has its answers
 // `mock`: answers that the seeded account doesn't have
 // `open`: what to tap first
-// `words`: short labels whose words must stay whole, at both widths
-type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string };
+// `words`: short labels whose words must stay whole, at both widths; with `large` also at twice the text size
+type Screen = { name: string; path: (ids: Ids) => string; shows: string; mock?: Record<string, unknown>; open?: (page: Page) => Promise<void>; words?: string; large?: boolean };
 
 const answered = "main :is(section, ul, ol, table, form, [role=status]) >> visible=true";
 
@@ -80,7 +80,7 @@ const SCREENS: Screen[] = [
   },
   { name: "season", path: () => "/app/season", shows: answered },
   { name: "season-all", path: () => "/app/season?season=all", shows: "main table" },
-  { name: "areas", path: () => "/app/areas", shows: "main [data-totals]" },
+  { name: "areas", path: () => "/app/areas", shows: "main [data-totals]", words: "main [data-totals] h2", large: true },
   { name: "area", path: (ids) => `/app/areas/${ids.area}`, shows: "main [data-ready]" },
   { name: "area-days", path: (ids) => `/app/areas/${ids.area}/days`, shows: 'main a[href^="/app/days/"]' },
   { name: "lift", path: (ids) => `/app/areas/${ids.area}/lifts/${ids.lift}`, shows: "main [data-figures]" },
@@ -284,7 +284,7 @@ for (const language of ["de", "fr"] as const) {
       await api.dispose();
     });
 
-    for (const { name, path, shows, mock, open, words } of SCREENS) {
+    for (const { name, path, shows, mock, open, words, large } of SCREENS) {
       test(`${language}: ${name}`, async ({ page, checkScreen }) => {
         const ids = await seeded(page);
         for (const [url, json] of Object.entries(mock ?? {})) await page.route(`**/api/v1/${url}`, (route) => route.fulfill({ json }));
@@ -313,7 +313,7 @@ for (const language of ["de", "fr"] as const) {
           expect.soft(await overflow(page), size).toBeLessThanOrEqual(0);
           expect.soft(await cut(page), size).toEqual([]);
           expect.soft(await barFaults(page, size === "100%"), size).toEqual([]);
-          if (words && size === "100%") expect.soft(await broken(page, words), size).toEqual([]);
+          if (words && (large || size === "100%")) expect.soft(await broken(page, words), size).toEqual([]);
           if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${language}-${name}-320-${size.slice(0, -1)}.png`, fullPage: true });
         }
       });
@@ -367,6 +367,26 @@ async function choose(page: Page, language: string) {
   await expect(page.locator("html")).toHaveAttribute("lang", language);
 }
 
+/**
+ * Starts the app until the worker at `worker` has it. The browser may leave a new worker waiting, though it was told to
+ * take over, for as long as the app stays open: it has it at the latest when the app is started again. `files`: those
+ * the worker stores.
+ */
+async function startUntil(page: Page, worker: string, files: RegExp) {
+  // With the page still open: once it is closed a waiting worker takes over unasked, and a prompt would be gone unseen
+  await expect.poll(async () => (await stored(page)).some((path) => files.test(path))).toBe(true);
+  // A moment for the page to ask the worker
+  await page.waitForTimeout(1000);
+  for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
+  await expect(async () => {
+    await page.goto("about:blank");
+    // A moment with no page: the old worker is let go. Without it, start after start can find it still busy
+    await page.waitForTimeout(1000);
+    await page.goto("/app/");
+    await page.waitForFunction((end) => navigator.serviceWorker.controller?.scriptURL.endsWith(end), worker, { timeout: 3000 });
+  }).toPass({ timeout: 30_000 });
+}
+
 test.describe("the change of language", () => {
   test.use({ serviceWorkers: "allow" });
 
@@ -383,7 +403,7 @@ test.describe("the change of language", () => {
     expect((await stored(page)).some((path) => english.test(path))).toBe(true);
 
     await choose(page, "de");
-    await page.goto("/app/");
+    await startUntil(page, "/app/sw.js?lang=de", german);
     await expect(page.locator(dayLinks)).toHaveCount(before);
     // The German worker stores its files, and the English ones go once it has taken over
     await expect.poll(async () => (await stored(page)).some((path) => german.test(path))).toBe(true);
@@ -398,15 +418,7 @@ test.describe("the change of language", () => {
 
     await choose(page, "en");
     for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
-    // The browser may leave the English worker waiting, though it was told to take over, for as long as the app stays
-    // open: it has it at the latest when the app is started again
-    await expect(async () => {
-      await page.goto("about:blank");
-      // A moment with no page: the old worker is let go. Without it, start after start can find it still busy
-      await page.waitForTimeout(1000);
-      await page.goto("/app/");
-      await page.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith("/app/sw.js"), undefined, { timeout: 3000 });
-    }).toPass({ timeout: 30_000 });
+    await startUntil(page, "/app/sw.js", english);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect.poll(async () => (await stored(page)).filter((path) => german.test(path))).toEqual([]);
     for (const text of [de["version.ready"], en["version.ready"]]) await expect(page.getByText(text)).toHaveCount(0);
