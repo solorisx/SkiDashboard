@@ -1,13 +1,16 @@
 """Tests for the prepared data download. All data here is synthetic, and no prepared content is printed."""
 
+import gzip
 import io
 import json
 import random
+import re
 import signal
 import threading
 import zipfile
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from unittest.mock import patch
 
 from celery import current_app
@@ -17,21 +20,25 @@ from django.contrib import admin
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError, connection, transaction
-from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
+from django.http import Http404
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 
+from activities.models import UploadedFile
 from core import export
-from core.data_download import clean_up, current_status, prepare, request_download
+from core.data_download import clean_up, current_status, prepare, request_download, upload_parts
 from core.models import DataDownload, DataDownloadPart
 from core.ratelimit import hit
 from core.tasks import clean_up_data_downloads, prepare_data_download
-from core.tests_account_deletion import WAIT, Worker, after
+from core.tests_account_deletion import WAIT, Worker, after, confirmed
 from core.tests_data_export import WHEN, export_zip, make_everything, make_full_activity, make_user, make_world
 
 DELAY = "core.tasks.prepare_data_download.delay"
 BUILD = "core.data_download.build_parts"
+PAGE = reverse("data_export")
 A_DAY = [(1, 86400)]
 MB = 1024 * 1024
 
@@ -657,3 +664,499 @@ class DatabaseTests(DownloadMixin, TestCase):
             DataDownloadPart.objects.create(download=row, number=1, data=b"", size_bytes=0)
         with self.assertRaises(IntegrityError), transaction.atomic():
             DataDownload.objects.create(user=self.user, requested_on=timezone.now())
+
+
+class PageMixin(DownloadMixin):
+    def setUp(self):
+        super().setUp()
+        self.sign_in(self.user)
+
+    def sign_in(self, user, client=None, ago=0):
+        client = client or self.client
+        client.force_login(user)
+        if ago is not None:
+            confirmed(client, ago)
+        return client
+
+    def ready(self, user=None, sizes=(3,), **kwargs):
+        now = timezone.now()
+        values = {"status": "ready", "requested_on": now, "expires_on": now + timedelta(hours=24), **kwargs}
+        download = DataDownload.objects.create(user=user or self.user, **values)
+        for number, size in enumerate(sizes, 1):
+            data = bytes([number]) * size
+            DataDownloadPart.objects.create(download=download, number=number, data=data, size_bytes=size)
+        return download
+
+    def upload(self, name="ride.gpx", size=None, user=None, data=None):
+        """An uploaded file; ``size`` is what its row says when that is more than its data."""
+        data = data if data is not None else random.Random(name).randbytes(50)
+        return UploadedFile.objects.create(
+            user=user or self.user,
+            sha256=get_random_string(64),
+            original_name=name,
+            data=data,
+            size_bytes=len(data),
+            compressed_bytes=len(data) if size is None else size,
+        )
+
+    def files(self, first, last):
+        return self.client.get(reverse("data_export_files", args=(first, last)))
+
+    def part(self, number=1, client=None):
+        return (client or self.client).get(reverse("data_export_part", args=(number,)))
+
+    def assert_given(self, response):
+        """The bytes of a part, read to the end, so that it is closed."""
+        self.assertEqual(response.status_code, 200)
+        return b"".join(response.streaming_content)
+
+    def close(self, response):
+        """What the server does when the connection breaks. The test's database connection stays open."""
+        with patch.object(connection, "close_if_unusable_or_obsolete"):
+            response.close()
+
+    def assert_asked(self, response):
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], f"{reverse('account_reauthenticate')}?next=%2Faccounts%2Fexport%2F")
+
+
+class PageTests(PageMixin, TestCase):
+    def page(self, status=200):
+        response = self.client.get(PAGE)
+        self.assertEqual(response.status_code, status)
+        return response
+
+    def assert_shows(self, response, state, buttons):
+        html = response.content.decode()
+        self.assertEqual(re.findall(r'data-state="([a-z_-]+)"', html), [state])
+        self.assertEqual(re.findall(r'<button class="button[^"]*" type="submit">([^<]+)<', html), buttons)
+        self.assertEqual("http-equiv" in html, state.startswith("waiting"))
+        self.assertEqual(html.count("csrfmiddlewaretoken"), len(buttons))
+
+    def test_nothing_yet(self):
+        response = self.page()
+        self.assert_shows(response, "none", ["Prepare my data"])
+        self.assertContains(response, "<title>Download my data - Slopelog</title>", html=True)
+
+    def test_expired(self):
+        self.ready(expires_on=timezone.now())
+        response = self.page()
+        self.assert_shows(response, "none", ["Prepare my data"])
+        self.assertNotContains(response, "/parts/")
+
+    def test_waiting(self):
+        start = timezone.now()
+        self.ready(status="waiting", expires_on=None, sizes=(), requested_on=start)
+        response = self.page()
+        self.assert_shows(response, "waiting", [])
+        self.assertContains(response, "<title>Your data is being prepared - Slopelog</title>", html=True)
+        self.assertContains(response, "Your data is being prepared. You can leave this page.")
+        self.assertContains(
+            response, f'<noscript><meta http-equiv="refresh" content="10;url={PAGE}"></noscript>', html=True
+        )
+        with at(start + timedelta(minutes=11, seconds=59)):
+            self.assert_shows(self.page(), "waiting", [])
+        with at(start + timedelta(minutes=12)):
+            self.assert_shows(self.page(), "waiting-long", ["Start again"])
+        with at(start + timedelta(hours=1)):
+            self.assert_shows(self.page(), "failed", ["Try again"])
+
+    def test_ready(self):
+        self.user.userprofile.timezone = "Pacific/Auckland"
+        self.user.userprofile.save()
+        self.ready(sizes=(2048, 1024), expires_on=datetime(2126, 12, 27, 13, 5, tzinfo=dt_timezone.utc))
+        response = self.page()
+        self.assert_shows(response, "ready", ["Prepare again", "Delete now"])
+        self.assertContains(response, "<title>Your data is ready - Slopelog</title>", html=True)
+        self.assertContains(response, "Available until <strong>28 Dec, 02:05</strong>")
+        self.assertContains(response, "Ski days and account")
+        for number, size in ((1, "2.0"), (2, "1.0")):
+            address = reverse("data_export_part", args=(number,))
+            self.assertContains(response, f'<a href="{address}">Part {number}</a>', html=True)
+            self.assertContains(response, f"{size}\xa0KB")
+        self.assertNotContains(response, "Your uploaded files")
+
+    def test_ready_without_loading_the_parts(self):
+        self.ready()
+        self.upload()
+        with CaptureQueriesContext(connection) as queries:
+            self.page()
+        found = [q["sql"] for q in queries if "datadownloadpart" in q["sql"] or "uploadedfile" in q["sql"]]
+        self.assertEqual(len(found), 3)
+        self.assertFalse([sql for sql in found if '"data"' in sql])
+
+    def test_ready_with_uploads(self):
+        self.ready()
+        first, second = self.upload(), self.upload("<b>.fit")
+        self.upload("<i>big.gpx", size=export.MAX_UPLOAD_BYTES + 1)
+        self.upload("another.gpx", user=make_user("other"))
+        self.upload("failed.gpx", data=b"")
+        response = self.page()
+        self.assertContains(response, "Your uploaded files")
+        address = reverse("data_export_files", args=(first.pk, second.pk))
+        self.assertContains(response, f'<a href="{address}">Files, part 1</a>', html=True)
+        self.assertContains(response, "2 files, ")
+        self.assertEqual(response.content.decode().count("/export/files/"), 1)
+        self.assertContains(response, "Files above 10 MB (compressed)")
+        self.assertContains(response, 'href="mailto:contact@slopelog.com"')
+        self.assertContains(response, "&lt;i&gt;big.gpx")
+        for name in ("another.gpx", "failed.gpx", "<i>"):
+            self.assertNotContains(response, name)
+
+    def test_not_prepared(self):
+        for state, text in (("failed", "could not be prepared."), ("too_large", "too much data to prepare here.")):
+            with self.subTest(state):
+                DataDownload.objects.all().delete()
+                self.ready(status=state, expires_on=None, sizes=())
+                response = self.page()
+                self.assert_shows(response, state, ["Try again"])
+                self.assertContains(response, "<title>Your data could not be prepared - Slopelog</title>", html=True)
+                self.assertContains(response, text)
+                self.assertContains(response, 'href="mailto:contact@slopelog.com"')
+
+    def test_prepare(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertRedirects(self.client.post(PAGE), PAGE)
+        self.assertEqual(self.row().status, "waiting")
+        self.delay.assert_called_once()
+        self.assertEqual(self.allowed(), 2)
+        self.client.post(PAGE)  # while one waits
+        self.assertEqual(self.allowed(), 2)
+
+    @override_settings(USER_ACTION_RATE_LIMITS={"data_export": A_DAY})
+    def test_over_the_limit(self):
+        hit("data_export", self.user)
+        response = self.client.post(PAGE)
+        self.assertContains(response, 'role="alert">You can prepare your data again in', status_code=429)
+        self.assert_shows(response, "none", ["Prepare my data"])
+        self.ready()
+        self.assert_shows(self.client.post(PAGE), "ready", ["Prepare again", "Delete now"])
+        self.assertTrue(DataDownloadPart.objects.exists())
+
+    def test_delete_now(self):
+        address = reverse("data_export_delete")
+        theirs = self.ready(make_user("other"))
+        self.assertRedirects(self.client.post(address), PAGE)
+        self.ready()
+        self.assertEqual(self.client.get(address).status_code, 405)
+        with CaptureQueriesContext(connection) as queries:
+            self.client.post(address)
+        locks = [q["sql"] for q in queries if "FOR " in q["sql"] or q["sql"].startswith("DELETE")]
+        self.assertIn('FROM "auth_user"', locks[0])
+        self.assertEqual(list(DataDownload.objects.all()), [theirs])
+        self.assertEqual(DataDownloadPart.objects.count(), 1)
+
+    def test_delete_now_leaves_one_that_is_being_prepared(self):
+        self.request()
+        self.client.post(reverse("data_export_delete"))
+        self.assertEqual(self.row().status, "waiting")
+
+    def test_the_forms_need_their_token(self):
+        self.ready()
+        client = self.sign_in(self.user, Client(enforce_csrf_checks=True))
+        for address in (PAGE, reverse("data_export_delete")):
+            self.assertEqual(client.post(address).status_code, 403)
+        self.assertEqual(self.row().status, "ready")
+
+    def test_signed_out(self):
+        self.ready()
+        self.client.logout()
+        for response in (self.client.get(PAGE), self.client.post(PAGE), self.client.post(PAGE + "delete/")):
+            self.assertEqual(response.status_code, 302)
+            self.assertIn(reverse("account_login"), response["Location"])
+        self.assertEqual(self.row().status, "ready")
+
+    def test_linked_from_profile_and_deletion_pages(self):
+        for name in ("profile_management", "account_delete"):
+            with self.subTest(page=name):
+                self.assertContains(self.client.get(reverse(name)), f'href="{PAGE}"')
+
+
+class PartTests(PageMixin, TestCase):
+    """Who gets which part, and how."""
+
+    def test_the_whole_way(self):
+        make_everything(self.user, make_world(), 1, "mine")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(PAGE)
+        prepare(*self.queued())
+        links = re.findall(r'href="(/accounts/export/[^"]+)"', self.client.get(PAGE).content.decode())
+        self.assertEqual(len(links), 2)
+        days, uploads = (zipfile.ZipFile(io.BytesIO(self.assert_given(self.client.get(link)))) for link in links)
+        self.assertEqual(days.namelist()[:2], ["README.txt", "slopelog.json"])
+        listed = json.loads(days.read("slopelog.json"))["uploads"][0]
+        self.assertEqual(uploads.namelist(), [f"uploads/{listed['id']}-mine.gpx.gz"])
+
+    def test_the_answer(self):
+        download = self.ready(sizes=(5, 7))
+        response = self.part(2)
+        self.assertEqual(self.assert_given(response), b"\x02" * 7)
+        self.assertEqual(response["Content-Type"], "application/zip")
+        self.assertEqual(response["Content-Length"], "7")
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        name = f"slopelog-{download.requested_on:%Y-%m-%d}-part-2.zip"
+        self.assertEqual(response["Content-Disposition"], f'attachment; filename="{name}"')
+        upload = self.upload()
+        response = self.files(upload.pk, upload.pk)
+        self.assert_given(response)
+        self.assertEqual((response["Cache-Control"], response["X-Content-Type-Options"]), ("no-store", "nosniff"))
+        self.assertIn(f"-files-{upload.pk}-{upload.pk}.zip", response["Content-Disposition"])
+
+    def test_not_of_another_person(self):
+        other = make_user("other")
+        self.ready(other, sizes=(3, 3))
+        theirs = self.upload(user=other)
+        self.assertEqual(self.part(1).status_code, 404)
+        self.assertEqual(self.files(theirs.pk, theirs.pk).status_code, 404)
+        self.ready()  # with one of their own it is the same
+        self.assertEqual(self.part(2).status_code, 404)
+        self.assertEqual(self.assert_given(self.part(1)), b"\x01" * 3)
+        self.assertEqual(self.files(theirs.pk, theirs.pk).status_code, 404)
+        mine = self.upload()
+        archive = zipfile.ZipFile(io.BytesIO(self.assert_given(self.files(1, 2**63 - 1))))
+        self.assertEqual(archive.namelist(), [export.upload_name(mine.pk, "ride.gpx")])
+
+    def test_guessed_numbers(self):
+        self.ready()
+        upload = self.upload()
+        for number in (0, 2, 2**31, 2**63, 10**30, "9" * 5000):
+            self.assertEqual(self.client.get(f"/accounts/export/parts/{number}/").status_code, 404)
+        for first, last in ((0, 0), (upload.pk + 1, 2**70), (upload.pk, upload.pk - 1), ("9" * 5000, 1)):
+            self.assertEqual(self.client.get(f"/accounts/export/files/{first}-{last}/").status_code, 404)
+
+    def test_only_while_ready(self):
+        upload = self.upload()
+        now = timezone.now()
+        for number, values in enumerate(
+            (
+                None,
+                {"expires_on": now},
+                {"status": "waiting", "expires_on": None},
+                {"status": "failed", "expires_on": None},
+                {"status": "too_large", "expires_on": None},
+            )
+        ):
+            with self.subTest(number=number):
+                DataDownload.objects.all().delete()
+                if values:
+                    self.ready(**values)
+                self.assertEqual(self.part().status_code, 404)
+                self.assertEqual(self.files(upload.pk, upload.pk).status_code, 404)
+
+    def test_only_a_person_who_confirmed_in_the_last_hour(self):
+        self.ready()
+        upload = self.upload()
+        for ago, given in ((None, False), (3590, True), (3610, False)):
+            with self.subTest(ago=ago):
+                self.client.logout()
+                self.sign_in(self.user, ago=ago)
+                for get in (self.part, lambda: self.files(upload.pk, upload.pk)):
+                    response = get()
+                    if given:
+                        self.assert_given(response)
+                    else:
+                        self.assert_asked(response)
+        self.assert_asked(self.part(client=self.sign_in(self.user, Client(), ago=None)))  # another device
+
+    def test_the_answer_of_another_person_does_not_count(self):
+        other = make_user("other")
+        self.ready(other)
+        self.client.force_login(other)  # in the session in which the first one confirmed
+        self.assert_asked(self.part())
+
+    def test_signed_out(self):
+        self.ready()
+        self.client.logout()
+        response = self.part()
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("account_login"), response["Location"])
+
+    def test_only_read(self):
+        self.ready()
+        self.assertEqual(self.client.post(reverse("data_export_part", args=(1,))).status_code, 405)
+        self.assertEqual(self.client.post(reverse("data_export_files", args=(1, 1))).status_code, 405)
+
+    def test_sixty_an_hour(self):
+        self.ready()
+        for _ in range(60):
+            self.assert_given(self.part())
+        with patch("core.views.io.BytesIO") as built:
+            response = self.part()
+        built.assert_not_called()
+        self.assertContains(response, "You can download more parts in about", status_code=429)
+        self.assertIsNone(cache.get(f"zz-lock:data_part:{self.user.pk}"))
+
+    def test_one_at_a_time_and_free_once_closed(self):
+        self.ready()
+        first = self.part()  # not read yet
+        second = self.part()
+        self.assertContains(second, "Another part is still being sent.", status_code=429)
+        self.assertEqual(self.allowed_parts(), 59)
+        other = make_user("other")
+        self.ready(other)
+        self.assert_given(self.part(client=self.sign_in(other, Client())))
+        self.assert_given(first)
+        self.assert_given(self.part())
+        broken = self.part()
+        next(iter(broken.streaming_content))
+        self.close(broken)
+        self.assert_given(self.part())
+
+    def allowed_parts(self):
+        left = 0
+        with transaction.atomic():
+            while hit("data_part", self.user, [(60, 3600)]).allowed:
+                left += 1
+            transaction.set_rollback(True)
+        return left
+
+    def test_free_after_sixty_seconds(self):
+        self.ready()
+        cut_off = self.part()
+        with patch("django.core.cache.backends.db.tz_now", return_value=timezone.now() + timedelta(seconds=57)):
+            self.assertEqual(self.part().status_code, 429)
+        with patch("django.core.cache.backends.db.tz_now", return_value=timezone.now() + timedelta(seconds=61)):
+            following = self.part()
+        self.assertEqual(following.status_code, 200)
+        self.close(cut_off)  # late: the lock is the other one's now
+        self.assertEqual(self.part().status_code, 429)
+        self.assert_given(following)
+
+    def test_free_after_an_error(self):
+        self.ready()
+        with patch("core.views.PartResponse", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.part()
+        with patch("core.views.get_object_or_404", side_effect=Http404):  # deleted in between
+            self.assertEqual(self.part().status_code, 404)
+        self.assert_given(self.part())
+
+
+class UploadPartsTests(PageMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.ready()
+
+    def addresses(self):
+        return re.findall(r'href="(/accounts/export/files/[^"]+)"', self.client.get(PAGE).content.decode())
+
+    def contents(self, addresses):
+        """{name in the ZIP: bytes} of every part. Fails if a name is in two."""
+        found = {}
+        for address in addresses:
+            response = self.client.get(address)
+            if response.status_code == 404:
+                continue
+            with zipfile.ZipFile(io.BytesIO(self.assert_given(response))) as archive:
+                self.assertFalse(found.keys() & set(archive.namelist()))
+                self.assertEqual({info.compress_type for info in archive.infolist()}, {zipfile.ZIP_STORED})
+                found |= {name: archive.read(name) for name in archive.namelist()}
+        return found
+
+    def stored(self):
+        return {
+            export.upload_name(upload.pk, upload.original_name): bytes(upload.data)
+            for upload in UploadedFile.objects.filter(user=self.user, compressed_bytes__gt=0)
+        }
+
+    def test_every_file_is_in_one_part_as_stored(self):
+        other = make_user("other")
+        for number in range(12):
+            self.upload(f"{number} Föhn.fit", data=gzip.compress(random.Random(number).randbytes(900)))
+            self.upload("theirs.gpx", user=other)
+        with patch("core.data_download.MAX_ZIP_BYTES", 4000):
+            addresses = self.addresses()
+            self.assertEqual(len(addresses), 4)
+            found = self.contents(addresses)
+        self.assertEqual(len(found), 12)
+        self.assertTrue(found == self.stored())
+        for data in found.values():
+            self.assertEqual(len(gzip.decompress(data)), 900)
+
+    def test_the_size_is_that_of_the_zip(self):
+        for name in ("a.gpx", "Zürich – 雪.fit", "x" * 90 + ".gpx.gz"):
+            self.upload(name)
+        (part,) = upload_parts(self.user)
+        sent = self.assert_given(self.files(part["first"], part["last"]))
+        self.assertEqual((part["size_bytes"], part["files"]), (len(sent), 3))
+
+    def test_ten_megabytes(self):
+        with patch("core.data_download._zip_bytes", side_effect=lambda pk, name, size: size):
+            half = (export.MAX_ZIP_BYTES - 22) // 2
+            pair = self.upload(size=half), self.upload(size=half)
+            self.assertEqual(len(upload_parts(self.user)), 1)
+            self.assert_given(self.files(pair[0].pk, pair[1].pk))
+            third = self.upload(size=1)
+            self.assertEqual([part["files"] for part in upload_parts(self.user)], [2, 1])
+            self.assertEqual(self.files(pair[0].pk, third.pk).status_code, 404)
+            self.assert_given(self.files(pair[1].pk, third.pk))
+
+    def test_a_large_file(self):
+        self.assertEqual((export.MAX_UPLOAD_MB, export.MAX_UPLOAD_BYTES), (10, 10 * MB))
+        small, largest = self.upload(), self.upload(size=10 * MB)
+        above, last = self.upload("above.gpx", size=10 * MB + 1), self.upload()
+        parts = [(part["first"], part["last"]) for part in upload_parts(self.user)]
+        self.assertEqual(parts, [(small.pk, small.pk), (largest.pk, largest.pk), (last.pk, last.pk)])
+        self.assert_given(self.files(largest.pk, largest.pk))
+        self.assertEqual(self.files(above.pk, above.pk).status_code, 404)
+        with patch("core.data_download.MAX_UPLOAD_BYTES", 25 * MB):  # raised: alone in a part
+            parts = [(part["first"], part["last"]) for part in upload_parts(self.user)]
+            self.assertIn((above.pk, above.pk), parts)
+            self.assert_given(self.files(above.pk, above.pk))
+            self.assertEqual(self.files(above.pk, last.pk).status_code, 404)
+
+    def test_files_come_and_go_in_between(self):
+        uploads = [self.upload(f"{number}.gpx", data=bytes([number]) * 900) for number in range(9)]
+        with patch("core.data_download.MAX_ZIP_BYTES", 3100):
+            addresses = self.addresses()
+            self.assertEqual(len(addresses), 3)
+            for gone in (0, 3, 4, 5):
+                uploads[gone].delete()
+            left = self.stored()
+            self.upload("new.gpx")
+            self.assertTrue(self.contents(addresses) == left)
+            self.assertTrue(self.contents(self.addresses()) == self.stored())
+
+    def test_nothing_is_offered_without_data(self):
+        self.upload(data=b"")
+        self.assertEqual(self.addresses(), [])
+
+
+class SendingTests(PageMixin, TransactionTestCase):
+    """Requests at once, each on a database connection of its own."""
+
+    def together(self, users):
+        """GET part 1 as each of ``users`` while the others build theirs. Returns the responses, not yet read."""
+        clients = [self.sign_in(user, Client()) for user in users]
+        ready = threading.Barrier(len(users))
+        responses = [None] * len(users)
+
+        def get(number):
+            try:
+                ready.wait(WAIT)
+                responses[number] = self.part(client=clients[number])
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=get, args=(number,)) for number in range(len(users))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(WAIT)
+        return responses
+
+    def test_two_people(self):
+        other = make_user("other")
+        self.ready()
+        self.ready(other)
+        for response in self.together([self.user, other]):
+            self.assert_given(response)
+
+    def test_one_person_several_times(self):
+        self.ready()
+        responses = self.together([self.user] * 4)
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 429, 429, 429])
+        for response in responses:
+            if response.status_code == 200:
+                self.assert_given(response)
+        self.assert_given(self.part())
