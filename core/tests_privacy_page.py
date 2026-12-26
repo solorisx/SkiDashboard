@@ -72,7 +72,15 @@ class PrivacyPageTests(TestCase):
                 self.assertIn(HOST_NAMES[host], text)
 
     def test_date_is_fixed(self):
-        self.assertIn("Last changed: 24 December 2026", self.text())
+        self.assertIn("Last changed: 26 December 2026", self.text())
+
+    def test_what_happens_to_an_activity_deleted_or_made_private_on_strava(self):
+        self.assertIn(
+            "If you delete an imported activity on Strava or make it private there, it is deleted here too. "
+            "Days imported from your own file stay.",
+            self.text(),
+        )
+        self.assertNotIn("stay until you delete them", self.text())
 
     def test_bulk_import_sentence_follows_the_setting(self):
         sentence = (
@@ -84,7 +92,7 @@ class PrivacyPageTests(TestCase):
         with override_settings(BULK_IMPORT_ENABLED=True):
             text = self.text()
         self.assertIn(f"only the file's details and the error are kept. {sentence}", text)
-        self.assertIn("Last changed: 24 December 2026", text)
+        self.assertIn("Last changed: 26 December 2026", text)
 
     def test_error_report_sentence_and_date_follow_the_setting(self):
         sentence = "It also sends the operator error reports: type, code location, page or job."
@@ -92,7 +100,7 @@ class PrivacyPageTests(TestCase):
         with override_settings(ERROR_REPORT_EMAIL="owner@example.com"):
             text = self.text()
         self.assertIn(f"the feedback you send. {sentence}", text)
-        self.assertIn("Last changed: 24 December 2026", text)
+        self.assertIn("Last changed: 26 December 2026", text)
 
     def test_feedback_is_stated(self):
         text = self.text()
