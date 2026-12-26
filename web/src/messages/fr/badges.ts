@@ -2,13 +2,13 @@ import type { badges as english } from "../en/badges";
 import type { Texts } from "../types";
 
 export const badges: Texts<typeof english> = {
-  "badges.intro": "Obtenus pour des domaines entiers, ou tous ceux d’un abonnement.",
+  "badges.intro": "Obtenus en parcourant des domaines entiers, ou tous ceux d’un abonnement.",
   "badges.all": "Tous les badges",
   "badges.near": "Presque obtenus",
   "badges.earned": "Obtenus",
   "badges.showAll": "Afficher les {count} en cours",
   "badges.planLimit": "Les badges comptent toutes vos saisons. Votre formule affiche la saison en cours.",
-  "badges.unlisted": "Plus répertoriés",
+  "badges.unlisted": "Retirés de la liste",
   "badges.unnamed": "Domaine sans nom",
   "badges.of": "{done} sur {needed}",
   "badges.when": "{level} · {date}",

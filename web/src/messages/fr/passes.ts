@@ -32,12 +32,12 @@ export const passes: Texts<typeof english> = {
   "lead.needsAtMost.other": "{pass} : encore environ {count} jours au plus pour l’amortir",
   "lead.next": "{pass} est le prochain à être amorti",
   "lead.onItsWay": "{pass} est en bonne voie d’être amorti",
-  "lead.unpriced.one": "Il manque des prix journaliers pour savoir si votre abonnement est amorti",
-  "lead.unpriced.other": "Il manque des prix journaliers pour savoir si vos abonnements sont amortis",
+  "lead.unpriced.one": "Il manque des prix de cartes journalières pour savoir si votre abonnement est amorti",
+  "lead.unpriced.other": "Il manque des prix de cartes journalières pour savoir si vos abonnements sont amortis",
   "passes.dates": "{from} – {until}",
   "passes.price": "Abonnement {amount}",
   "passes.tickets": "Cartes journalières {amount}",
-  "passes.tickets.atLeast": "Cartes journalières au moins {amount}",
+  "passes.tickets.atLeast": "Cartes journalières : au moins {amount}",
   "passes.paidOff": "Amorti le {date}, jour {day}",
   "passes.paidOffBy": "Amorti le {date} au plus tard",
   "passes.aDay": "{amount} par journée de ski",
@@ -196,7 +196,7 @@ export const passes: Texts<typeof english> = {
   "compare.enter": "Entrer la carte journalière",
   // The button's name: it begins with the words of compare.enter
   "compare.enterFor": "Entrer la carte journalière : {area}",
-  "compare.noRate": "Son prix est en {currency}, sans taux de change ici.",
+  "compare.noRate": "Son prix est en {currency}, sans taux de change connu.",
   "compare.leftOut": "Pas comparé, faute de taux de change : {names}",
   "compare.did": "Ce que vous avez fait",
   "compare.mineUnpriced":
@@ -232,7 +232,7 @@ export const passes: Texts<typeof english> = {
   "compare.rate": "{currency} 1 = CHF {chf}, du {date}",
   "compare.valid": "valable du {from} au {until}",
   "compare.without": "Sans prix : {names}",
-  "compare.left": "Pas compté : trajet, location, repas, réductions et demi-journées.",
+  "compare.left": "Pas compté : voyage, location, repas, réductions et demi-journées.",
   "plan.title": "Abonnements pour la saison prochaine",
   "plan.intro":
     "Ce que {season} coûterait avec chaque abonnement si vous skiez comme avant. Tarifs officiels pour adultes.",

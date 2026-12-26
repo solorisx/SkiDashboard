@@ -2,7 +2,7 @@ import type { season as english } from "../en/season";
 import type { Texts } from "../types";
 
 export const season: Texts<typeof english> = {
-  "recap.soFar": "Jusqu’ici, au {date}",
+  "recap.soFar": "En cours, jusqu’au {date}",
   "recap.none": "Aucune journée de ski pour cette saison.",
   "recap.days.one": "{count} journée de ski",
   "recap.days.other": "{count} journées de ski",
@@ -57,8 +57,8 @@ export const season: Texts<typeof english> = {
   "recap.total": "Jours",
   "recap.months": "Journées de ski par mois",
   "recap.mostDays": "Par nombre de jours",
-  "recap.ofLifts": "Remontées {ridden} sur {total}",
-  "recap.ofPistes": "Pistes {ridden} sur {total}",
+  "recap.ofLifts": "Remontées : {ridden} sur {total}",
+  "recap.ofPistes": "Pistes : {ridden} sur {total}",
   "recap.allFigures": "Toutes les saisons en chiffres",
   "recap.cost": "Ce que cela a coûté",
   "recap.cost.aDay": "{amount} par journée de ski",
@@ -69,15 +69,15 @@ export const season: Texts<typeof english> = {
   "recap.cost.passes.one": "Abonnement {amount}",
   "recap.cost.passes.other": "Abonnements {amount}",
   // After the passes; `ticketsOnly` where there are none
-  "recap.cost.tickets.one": "cartes journalières {amount} pour {count} jour",
+  "recap.cost.tickets.one": "carte journalière {amount} pour {count} jour",
   "recap.cost.tickets.other": "cartes journalières {amount} pour {count} jours",
-  "recap.cost.ticketsOnly.one": "Cartes journalières {amount} pour {count} jour",
+  "recap.cost.ticketsOnly.one": "Carte journalière {amount} pour {count} jour",
   "recap.cost.ticketsOnly.other": "Cartes journalières {amount} pour {count} jours",
   // The same where a ticket may have cost more
-  "recap.cost.tickets.atLeast.one": "cartes journalières au moins {amount} pour {count} jour",
-  "recap.cost.tickets.atLeast.other": "cartes journalières au moins {amount} pour {count} jours",
-  "recap.cost.ticketsOnly.atLeast.one": "Cartes journalières au moins {amount} pour {count} jour",
-  "recap.cost.ticketsOnly.atLeast.other": "Cartes journalières au moins {amount} pour {count} jours",
+  "recap.cost.tickets.atLeast.one": "carte journalière : au moins {amount} pour {count} jour",
+  "recap.cost.tickets.atLeast.other": "cartes journalières : au moins {amount} pour {count} jours",
+  "recap.cost.ticketsOnly.atLeast.one": "Carte journalière : au moins {amount} pour {count} jour",
+  "recap.cost.ticketsOnly.atLeast.other": "Cartes journalières : au moins {amount} pour {count} jours",
   "recap.cost.unpriced.one": "{count} jour sans votre prix",
   "recap.cost.unpriced.other": "{count} jours sans votre prix",
   "recap.cost.missing": "Entrez ce que vous avez payé pour voir le coût par jour.",
@@ -101,5 +101,5 @@ export const season: Texts<typeof english> = {
   "recap.picture.limit.other": "Trop d’images. Réessayez dans {count} minutes.",
   "recap.picture.alt": "Image de la saison {season}",
   "recap.picture.altSoFar": "Image de la saison {season} jusqu’ici",
-  "recap.picture.more": "et {count} autres domaines",
+  "recap.picture.more": "autres domaines : {count}",
 };
