@@ -1,6 +1,7 @@
 """The lifts and pistes the user has ridden most, over all areas.
 
-Lifts by rides, pistes by runs: a run is a lap, which counts once per whole piste however many ways or rows it has.
+Lifts by rides, pistes by the metres ridden on them. A run is a lap, which counts once per whole piste however many
+ways or rows it has; its metres are the lengths of the different counted ways it has a ride on, not the whole piste.
 A whole piste is that of the Areas and Day pages (``osm.piste_groups``), with the user's gone ways.
 """
 
@@ -39,6 +40,7 @@ class MostLift(MostLine):
 
 
 class MostPiste(MostLine):
+    metres: int
     name: str | None
     ref: str | None
     difficulty: str | None
@@ -76,6 +78,7 @@ class _Ridden:
 
     def __init__(self, key):
         self.key, self.count, self.activities = key, 0, set()
+        self.metres = 0  # pistes only
         self.by_area = defaultdict(set)  # {area the day is assigned to: activities}
 
     def day(self, activity, area):
@@ -84,7 +87,7 @@ class _Ridden:
             self.by_area[area].add(activity)
 
     def order(self):
-        return (-self.count, -len(self.activities), self.key)
+        return (-self.metres, -self.count, -len(self.activities), self.key)
 
 
 def _top(found, label):
@@ -179,17 +182,24 @@ def _labelled(piste):
 def _pistes_ridden(request, period, cutoff):
     """(the top pistes as ``_top``, each with its ``_Piste``; whether one is unnamed)."""
     rides = _rides(request, PisteRide, period).filter(days._counted_q("piste__"))
-    rows = list(rides.values_list("piste_id", "lap_id", "lap__activity_id", "lap__activity__ski_area_id").distinct())
+    # One row a way and lap
+    rows = list(
+        rides.values_list(
+            "piste_id", "lap_id", "lap__activity_id", "lap__activity__ski_area_id", "piste__length"
+        ).distinct()
+    )
     _, piste_of = _pistes(request, {way for way, *_ in rows}, cutoff)
     found, laps = {}, defaultdict(set)
-    for way, lap, activity, area in rows:
+    for way, lap, activity, area, length in rows:
         key = piste_of.get(way, way)
         ridden = found.setdefault(key, _Ridden(key))
         ridden.day(activity, area)
+        ridden.metres += length
         laps[key].add(lap)
     members = defaultdict(set)
     for key, ridden in found.items():
         ridden.count = len(laps[key])
+        ridden.metres = round(ridden.metres)  # ordered and placed by whole metres
         members[key].add(key)
     for way, key in piste_of.items():
         if key in found:
@@ -249,7 +259,7 @@ def _line(ridden, line_id, area, gone):
 
 @router.get("/areas/most-ridden", response=MostRiddenOut)
 def most_ridden(request, season: str = ""):
-    """The ten lifts and ten pistes ridden most, by count, then days, then lowest id.
+    """The ten lifts ridden most, by rides, and the ten pistes, by metres then runs; then days, then lowest id.
 
     ``area`` is the covered area of the line with most of the user's days on it; a gone line has that of most of its
     days, also if it was not in it. Lifts of types the user leaves out are not listed.
@@ -298,6 +308,7 @@ def most_ridden(request, season: str = ""):
         piste_items.append(
             {
                 **_line(ridden, way, area, not piste.living),
+                "metres": ridden.metres,
                 "name": name,
                 "ref": ref,
                 "difficulty": piste.difficulty,

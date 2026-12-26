@@ -2406,6 +2406,10 @@
             "title": "Lon",
             "type": "number"
           },
+          "metres": {
+            "title": "Metres",
+            "type": "integer"
+          },
           "name": {
             "anyOf": [
               {
@@ -2435,6 +2439,7 @@
           "gone",
           "count",
           "days",
+          "metres",
           "name",
           "ref",
           "difficulty",
@@ -5757,7 +5762,7 @@
     },
     "/api/v1/areas/most-ridden": {
       "get": {
-        "description": "The ten lifts and ten pistes ridden most, by count, then days, then lowest id.\n\n``area`` is the covered area of the line with most of the user's days on it; a gone line has that of most of its\ndays, also if it was not in it. Lifts of types the user leaves out are not listed.",
+        "description": "The ten lifts ridden most, by rides, and the ten pistes, by metres then runs; then days, then lowest id.\n\n``area`` is the covered area of the line with most of the user's days on it; a gone line has that of most of its\ndays, also if it was not in it. Lifts of types the user leaves out are not listed.",
         "operationId": "most_ridden",
         "parameters": [
           {

@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router";
 import { allMostRiddenQuery, seasonMostRiddenQuery } from "../api/areas";
 import { meQuery } from "../api/me";
 import { columns, Failed, Heading, Loading, Page } from "../app/ui";
-import { describe, isLift, type Line, pageOf, Row, Target, whereabouts } from "../lines/RiddenRow";
+import { describe, distanceOf, isLift, type Line, pageOf, Pause, placeOf, Row, Target, whereabouts } from "../lines/RiddenRow";
 import { t, tn } from "../messages";
 import { labelOf, type Period, periodOf, when } from "./period";
 import { SeasonSelect } from "./SeasonSelect";
@@ -15,8 +15,11 @@ function First({ line, period }: { line: Line; period: Period }) {
   const { name, type, large } = describe(line);
   const where = whereabouts(line);
   const words = tn(isLift(line) ? "most.ridesOn" : "most.runsOn", line.count, { onDays: tn("onDays", line.days) });
+  const distance = distanceOf(line);
   // The space is for a screen reader, which would else run the figure into the words
-  const said = ` ${words}`;
+  const said = distance ? `${line.count} ${words}` : ` ${words}`;
+  // A distance is one long word: it shrinks with the card, so that "1 234.5 km" fits
+  const size = distance ? "text-[min(2.5rem,13cqi)]" : "text-[2.5rem] @max-[14rem]:text-3xl";
   return (
     <Target line={line} period={period} className="block rounded-t-xl px-4 py-4">
       <span className="flex items-center gap-3 @max-[14rem]:flex-wrap">
@@ -35,17 +38,17 @@ function First({ line, period }: { line: Line; period: Period }) {
         )}
       </span>
       <span className="flex flex-wrap items-baseline gap-x-2 pt-3">
-        <span className="text-[2.5rem] leading-none font-extrabold whitespace-nowrap tabular-nums @max-[14rem]:text-3xl">{line.count}</span>
+        <span className={`${size} leading-none font-extrabold whitespace-nowrap tabular-nums`}>{distance ?? line.count}</span>
+        {distance && <Pause />}
         <span className="text-sm font-semibold">{said}</span>
       </span>
     </Target>
   );
 }
 
-/** The ten of one kind. Equal counts share a place. */
+/** The ten of one kind. Equal figures share a place. */
 function List({ title, lines, period, empty, unnamed }: { title: string; lines: Line[]; period: Period; empty: string; unnamed: string }) {
   const [first, ...rest] = lines;
-  const placeOf = (line: Line) => lines.findIndex((other) => other.count === line.count) + 1;
   return (
     <section>
       <h2 className="pt-6 pb-2 font-semibold text-text-secondary">{title}</h2>
@@ -56,7 +59,7 @@ function List({ title, lines, period, empty, unnamed }: { title: string; lines: 
           </li>
           {rest.map((line) => (
             <li key={line.id} className="border-t border-border last:rounded-b-xl">
-              <Row line={line} place={placeOf(line)} period={period} />
+              <Row line={line} place={placeOf(lines, line)} period={period} />
             </li>
           ))}
         </ol>

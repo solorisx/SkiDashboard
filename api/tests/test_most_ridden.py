@@ -10,7 +10,7 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
-from activities.models import LiftRide, PisteRide
+from activities.models import Lap, LiftRide, PisteRide
 from osm import history, piste_groups, topology
 from osm.models import Aerialway, Piste, SkiArea, Way
 
@@ -46,6 +46,9 @@ class MostRiddenTestCase(AreasTestCase):
     def pistes(self, **params):
         return self.most(**params)["pistes"]["items"]
 
+    def metres(self, **params):
+        return [(row["id"], row["metres"], row["count"]) for row in self.pistes(**params)]
+
     def figures(self, rows):
         return [(row["id"], row["count"], row["days"]) for row in rows]
 
@@ -54,8 +57,10 @@ class MostRiddenTestCase(AreasTestCase):
         Aerialway.objects.filter(pk=lift.pk).update(name=name)
         return lift
 
-    def piste(self, name="Run", area=None, lane=None, **fields):
-        """A way of its own, 0.0005 degrees (some 50 m) long, at ``lane`` from the area's corner; 500 m for figures."""
+    def piste(self, name="Run", area=None, lane=None, length=500, **fields):
+        """A way of its own, 0.0005 degrees (some 50 m) long, at ``lane`` from the area's corner; ``length`` for
+        figures.
+        """
         area = area or self.area
         x, y = _corner(area)
         self.days += 1
@@ -64,7 +69,7 @@ class MostRiddenTestCase(AreasTestCase):
         way = Way.objects.create(osm_id=next(_ids))
         geom = LineString((x, y), (x, y + 0.0005), srid=4326)
         piste = Piste.objects.create(way=way, geom=geom, name=name, **{"piste_type": "downhill", **fields})
-        Piste.objects.filter(pk=piste.pk).update(length=500)
+        Piste.objects.filter(pk=piste.pk).update(length=length)
         return piste
 
     def day(self, start, *runs, user=None, area=None):
@@ -109,6 +114,51 @@ class Counting(MostRiddenTestCase):
         (row,) = self.pistes()
         self.assertEqual(row["days"], self.get("/api/v1/days", piste_id=row["id"])["count"])
 
+    def test_a_long_piste_ridden_rarely_comes_before_a_short_one_ridden_often(self):
+        short, long = self.piste("Short", length=130), self.piste("Long", length=3000)
+        self.day(at(2026, 1, 3), *[[short]] * 60)
+        self.day(at(2026, 1, 4), *[[long]] * 5)
+        self.assertEqual(self.metres(), [(long.pk, 15000, 5), (short.pk, 7800, 60)])
+
+    def test_metres_are_those_of_the_different_ridden_ways_of_a_run(self):
+        first, second, third = (self.piste("Long", lane=0, length=length) for length in (300, 500, 2000))
+        activity = self.day(at(2026, 1, 3), [first, second, first])
+        self.assertEqual(self.metres()[0][1:], (800, 1))
+        # Also a second row of a way in the same lap, at another time
+        PisteRide.objects.create(lap=Lap.objects.get(activity=activity), piste=second, timestamp=at(2026, 1, 3, 13))
+        self.assertEqual(self.metres()[0][1:], (800, 1))
+        self.day(at(2026, 1, 4), [third], [first])
+        self.assertEqual(self.metres()[0][1:], (3100, 3))
+
+    def test_ways_that_do_not_count_add_no_metres(self):
+        way = self.piste("Long", lane=0, length=700)
+        others = [
+            self.piste("Long", lane=0, length=100),
+            self.piste("Long", lane=0, piste_type="connection"),
+            self.piste("Long", lane=0, piste_difficulty="freeride"),
+            self.piste("Long", lane=0, piste_grooming="backcountry"),
+        ]
+        self.day(at(2026, 1, 3), [way, *others])
+        self.assertEqual(self.metres()[0][1:], (700, 1))
+
+    def test_metres_are_whole_and_equal_ones_go_by_runs(self):
+        once = self.piste("Once", length=1000.3)
+        twice = self.piste("Twice", length=499.9)
+        self.day(at(2026, 1, 3), [once])
+        self.day(at(2026, 1, 4), [twice], [twice])
+        self.assertEqual(self.metres(), [(twice.pk, 1000, 2), (once.pk, 1000, 1)])
+
+    def test_order_by_metres_runs_days_and_id_and_an_eleventh_is_left_out(self):
+        pistes = [self.piste(f"Run {n}", length=600) for n in range(11)]
+        longer = self.piste("Longer", length=1800)  # as far in one run as three of the others
+        self.day(at(2026, 1, 1), *[[pistes[-1]]] * 3)
+        self.day(at(2026, 1, 2), [pistes[-2]], [pistes[-2]])
+        self.day(at(2026, 1, 3), [pistes[-2]])
+        self.day(at(2026, 1, 4), *[[one] for one in pistes[:-2]], [longer])
+        expected = [pistes[-2], pistes[-1], longer, *pistes[:7]]
+        self.assertEqual([row["id"] for row in self.pistes()], [one.pk for one in expected])
+        self.assertEqual([row["metres"] for row in self.pistes()], [1800] * 3 + [600] * 7)
+
     def test_order_by_count_days_and_id_and_an_eleventh_is_left_out(self):
         lifts = [self.lift() for _ in range(11)]
         pistes = [self.piste(f"Run {n}") for n in range(11)]
@@ -150,6 +200,8 @@ class Labels(MostRiddenTestCase):
         unnamed = self.piste(None)
         numbered = self.piste(None, ref="7a")
         self.day(at(2026, 1, 3), [unnamed_lift, unnamed], [unnamed_lift, unnamed], [numbered])
+        # One without a name that is further than the numbered one, in fewer runs
+        self.day(at(2026, 1, 4), [self.piste(None, length=900)])
         found = self.most()
         self.assertEqual(found["lifts"], {"items": [], "unnamed": True})
         self.assertTrue(found["pistes"]["unnamed"])
@@ -274,6 +326,7 @@ class Gone(MostRiddenTestCase):
         import_without(gone)
         (row,) = self.pistes()
         self.assertEqual((row["id"], row["gone"], row["count"], row["days"]), (living.pk, False, 3, 2))
+        self.assertEqual(row["metres"], 1500)
         self.assertEqual(row["area"]["id"], self.area.pk)
 
     def test_a_piste_wholly_gone(self):
@@ -282,6 +335,7 @@ class Gone(MostRiddenTestCase):
         import_without(first, second)
         (row,) = self.pistes()
         self.assertEqual((row["id"], row["name"], row["gone"], row["count"]), (first.pk, "Old", True, 1))
+        self.assertEqual(row["metres"], 1000)  # the stored lengths
         self.assertEqual(row["area"]["id"], self.area.pk)
 
 
@@ -295,6 +349,8 @@ class Periods(MostRiddenTestCase):
         self.assertEqual(self.figures(self.pistes()), [(piste.pk, 2, 2)])
         self.assertEqual(self.figures(self.lifts(season="2025-2026")), [(lift.pk, 2, 1)])
         self.assertEqual(self.figures(self.pistes(season="2025-2026")), [(piste.pk, 1, 1)])
+        self.assertEqual(self.metres(), [(piste.pk, 1000, 2)])
+        self.assertEqual(self.metres(season="2025-2026"), [(piste.pk, 500, 1)])
         self.get(URL, 404, season="x")
 
     @override_settings(PREMIUM_ENABLED=True)
@@ -336,9 +392,13 @@ class Random(MostRiddenTestCase):
     def test_random_rides(self):
         rng = random.Random(522)
         lifts = [self.lift(name=None if n % 7 == 0 else f"Lift {n}") for n in range(16)]
-        pistes, piste_of = [], {}
+        pistes, piste_of, lengths = [], {}, {}
         for lane in range(16):
-            ways = [self.piste(None if lane % 7 == 0 else f"Run {lane}", lane=lane * 2) for _ in range(1 + lane % 3)]
+            ways = []
+            for _ in range(1 + lane % 3):
+                length = rng.choice((130, 400, 900, 2500))
+                ways.append(self.piste(None if lane % 7 == 0 else f"Run {lane}", lane=lane * 2, length=length))
+                lengths[ways[-1].pk] = length
             pistes += ways
             piste_of.update({way.pk: ways[0].pk for way in ways})
         topology.bump_map()
@@ -359,15 +419,19 @@ class Random(MostRiddenTestCase):
             found = {}
             for user, year, day, lap, line in rides:
                 if user == self.user and isinstance(line, Aerialway) == is_lift and season in (None, year):
-                    runs, on = found.setdefault(group(line), ([], set()))
+                    runs, on, ways = found.setdefault(group(line), ([], set(), set()))
                     runs.append((day, lap))
                     on.add(day)
+                    ways.add((day, lap, line.pk))
             top, unnamed = [], False
-            counted = {key: len(runs) if is_lift else len(set(runs)) for key, (runs, _) in found.items()}
-            for key in sorted(found, key=lambda key: (-counted[key], -len(found[key][1]), key)):
+            counted = {key: len(runs) if is_lift else len(set(runs)) for key, (runs, _, _) in found.items()}
+            metres = {
+                key: 0 if is_lift else sum(lengths[way] for _, _, way in ways) for key, (_, _, ways) in found.items()
+            }
+            for key in sorted(found, key=lambda key: (-metres[key], -counted[key], -len(found[key][1]), key)):
                 if len(top) < 10:
                     if label(key):
-                        top.append((key, counted[key], len(found[key][1])))
+                        top.append((key, metres[key], counted[key], len(found[key][1])))
                     else:
                         unnamed = True
             return top, unnamed
@@ -387,7 +451,7 @@ class Random(MostRiddenTestCase):
                         rows = [
                             (piste_of.get(r["id"], r["id"]) if not is_lift else r["id"]) for r in found[kind]["items"]
                         ]
-                        figures = [(row["count"], row["days"]) for row in found[kind]["items"]]
+                        figures = [(row.get("metres", 0), row["count"], row["days"]) for row in found[kind]["items"]]
                         self.assertEqual(rows, [key for key, *_ in top])
-                        self.assertEqual(figures, [(count_, on) for _, count_, on in top])
+                        self.assertEqual(figures, [tuple(figures_) for _, *figures_ in top])
                         self.assertEqual(found[kind]["unnamed"], unnamed)

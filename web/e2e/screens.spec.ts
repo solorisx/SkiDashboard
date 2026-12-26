@@ -220,6 +220,8 @@ const longMost = {
       difficulty: ["easy", "intermediate", "advanced", "novice", null][i % 5],
       lon: 8,
       lat: 47,
+      // Four figures of kilometres, two with the same words, and a short one last
+      metres: i === 0 ? 1_234_500 : i < 3 ? 38_620 - i : i === 9 ? 130 : (12 - i) * 3_100,
     })),
     unnamed: true,
   },
@@ -3236,6 +3238,44 @@ test.describe("navigation", () => {
       await doubled("/app/areas/1", "lifts ridden");
       await page.route(MOST, (route) => route.fulfill({ json: longMost }));
       await doubled("/app/areas/most-ridden", "no longer on the map");
+    });
+  }
+
+  // The first row is large; below it a nine-letter and a long word beside four figures and two
+  const narrowNames = [["Sunnyside", 1_234_500], ["Sunnyside", 38_600], ["Panoramaabfahrt", 38_600]] as const;
+  const narrowRows = {
+    lifts: nothingRidden.lifts,
+    pistes: {
+      items: [["Fictive Run", 2_000_000] as const, ...narrowNames].map(([name, metres], i) => ({
+        ...mostLine(i), area: { id: 1, name: "Fictive Peak" }, gone: false, name, ref: null, difficulty: "easy", lon: 8, lat: 47, metres,
+      })),
+      unnamed: false,
+    },
+  };
+  for (const [width, text] of [[320, 100], [360, 100], [360, 125], [390, 125]] as const) {
+    test(`at ${width} px and ${text} % text a piste's distance leaves its name whole`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await page.route(MOST, (route) => route.fulfill({ json: narrowRows }));
+      await page.goto("/app/areas/most-ridden");
+      await expect(page.getByRole("main")).toContainText("Panoramaabfahrt");
+      await page.addStyleTag({ content: `html { font-size: ${text}% }` });
+      // Where there is room, name and distance stay on one line; the long word may then take two
+      const roomy = width === 360 && text === 100;
+      for (const [i, [name]] of narrowNames.slice(0, roomy ? 2 : 3).entries()) {
+        const row = page.getByRole("main").locator("ol > li").nth(i + 1);
+        // The letters, not the name's box: a word can be broken anywhere, or run out of it
+        const letters = await row.getByText(name, { exact: true }).evaluate((at) => {
+          const range = document.createRange();
+          range.selectNodeContents(at);
+          return [...range.getClientRects()].map(({ left, right, top, bottom }) => ({ left, right, top, bottom }));
+        });
+        const figure = (await row.getByText(/ km$/).boundingBox())!;
+        expect(letters, `${name}, row ${i + 2}`).toHaveLength(1);
+        const [word] = letters;
+        const over = word!.right > figure.x && word!.left < figure.x + figure.width && word!.bottom > figure.y && word!.top < figure.y + figure.height;
+        expect(over, `${name}, row ${i + 2}`).toBe(false);
+        if (roomy) expect(figure.y, `row ${i + 2}`).toBeLessThan(word!.bottom);
+      }
     });
   }
 

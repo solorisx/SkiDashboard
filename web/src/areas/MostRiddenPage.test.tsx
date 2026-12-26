@@ -33,6 +33,7 @@ const piste = (id: number, count: number, days = 2, change: Partial<Piste> = {})
   gone: false,
   count,
   days,
+  metres: count * 1000,
   ...change,
 });
 const most = (lifts: Lift[] = [], pistes: Piste[] = [], unnamed = { lifts: false, pistes: false }): MostRidden => ({
@@ -82,7 +83,24 @@ test("the first is large, the others have a place that equal counts share", asyn
     "2Lift 3chairlift, Fictive Peak81 rides17 days",
     "4Lift 4chairlift, Fictive Peak1 ride1 day",
   ]);
-  expect(items(pistes!)[0]!.textContent).toBe("Run 11blue piste · Fictive Peak1 run on 1 day");
+  expect(items(pistes!)[0]!.textContent).toBe("Run 11blue piste · Fictive Peak1.0 km, 1 run on 1 day");
+});
+
+const far = (id: number, metres: number, runs: number) => piste(id, runs, 3, { metres });
+
+test("pistes say how far and in how many runs, and have their places by the metres", async () => {
+  show(found(most([], [far(11, 1_234_500, 21), far(12, 38_600, 64), far(13, 12_340, 9), far(14, 12_310, 9), far(15, 12_310, 2), far(16, 130, 1)])));
+  await screen.findByRole("heading", { level: 2, name: "Pistes" });
+  const [pistes] = screen.getAllByRole("list");
+  // As the server sends them. Equal metres share a place, whatever the runs; the same "12.3 km" is not the same place
+  expect(items(pistes!).map((item) => item.textContent)).toEqual([
+    "Run 11blue piste · Fictive Peak1\u202f234.5 km, 21 runs on 3 days",
+    "2Run 12blue piste, Fictive Peak38.6 km, 64 runs",
+    "3Run 13blue piste, Fictive Peak12.3 km, 9 runs",
+    "4Run 14blue piste, Fictive Peak12.3 km, 9 runs",
+    "4Run 15blue piste, Fictive Peak12.3 km, 2 runs",
+    "6Run 16blue piste, Fictive Peak0.1 km, 1 run",
+  ]);
 });
 
 test("each leads to its own page, unless it is gone or in no area", async () => {

@@ -73,7 +73,7 @@ export const app: Texts<typeof english> = {
   "search.count.other": "{count} domaines trouvés",
   "list.and": "{first} et {second}",
   "most.title": "Les plus parcourues",
-  "most.intro": "Vos remontées et vos pistes, dans tous les domaines.",
+  "most.intro": "Vos remontées par nombre de trajets, vos pistes par distance, dans tous les domaines.",
   "badges.title": "Badges",
   "most.entry": "Remontées et pistes les plus parcourues",
   "most.entryShort": "Les plus parcourues",

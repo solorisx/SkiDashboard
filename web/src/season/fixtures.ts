@@ -166,13 +166,14 @@ export const mostRidden: MostRidden = {
   pistes: {
     items: (
       [
-        [ridden(21, "Bravo Red", 19), "intermediate"],
-        [ridden(22, "Charlie Blue", 12), "easy"],
-        [ridden(23, "Echo Black", 7), "advanced"],
-        [ridden(24, "Foxtrot", 1), "intermediate"],
+        [ridden(21, "Bravo Red", 19), "intermediate", 38_600],
+        [ridden(22, "Charlie Blue", 12), "easy", 14_200],
+        [ridden(23, "Echo Black", 12), "advanced", 9_100],
+        [ridden(24, "Foxtrot", 1), "intermediate", 900],
       ] as const
-    ).map(([line, difficulty]) => ({
+    ).map(([line, difficulty, metres]) => ({
       ...line,
+      metres,
       ref: null,
       difficulty,
       lon: 8,
