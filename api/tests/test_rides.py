@@ -360,11 +360,11 @@ class Writing(RideTestCase):
 
         make_pass(self.user, skiarea=self.area)
         half, whole = {"ridden": 1, "total": 2}, {"ridden": 2, "total": 2}
-        self.assertEqual(seen(), ({**half, "new": 1}, 1, half, [half]))
+        self.assertEqual(seen(), ({**half, "new": 1, "today": 1}, 1, half, [half]))
         with patch("activities.tasks.refresh_badges_task.delay", side_effect=tasks.refresh_badges_task):
             with self.captureOnCommitCallbacks(execute=True):
                 self.add()
-        self.assertEqual(seen()[:3], ({**whole, "new": 2}, 2, whole))
+        self.assertEqual(seen()[:3], ({**whole, "new": 2, "today": 2}, 2, whole))
         badges = set(ActivityBadge.objects.filter(activity=self.activity).values_list("badge__natural_key", flat=True))
         self.assertIn(f"AREA:{self.area.osm_id}:LIFTS:100", badges)
 
