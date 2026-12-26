@@ -119,7 +119,7 @@ function PermissionSwitch({ data, permission }: { data: Strava; permission: Perm
         <Track on={on} />
       </button>
       {isPrivate && (
-        <p id={`${id}-hint`} className="text-sm text-text-muted">
+        <p id={`${id}-hint`} className="pt-1 text-sm text-text-muted">
           {t("strava.privateHint")}
         </p>
       )}
