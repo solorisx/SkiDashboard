@@ -53,6 +53,8 @@ function SignOut() {
 }
 
 export function MorePage() {
+  // Written into the page by the server, so it is the loaded version's, also from the worker's copy
+  const commit = document.querySelector<HTMLMetaElement>('meta[name="app-commit"]')?.content;
   return (
     <Page>
       <Lead>
@@ -93,6 +95,7 @@ export function MorePage() {
           </a>
         ))}
       </p>
+      {commit && <p className="pt-2 text-center text-sm text-text-muted">{t("more.version", { commit })}</p>}
       {/* From 992 px the mark is in the rail */}
       <div className="flex items-center justify-center gap-2 pt-8 pb-2 max-sm:hidden min-[992px]:hidden">
         <Mark alt="" />

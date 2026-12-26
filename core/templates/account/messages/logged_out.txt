@@ -1,0 +1,2 @@
+{# Shown on the front page, which is English #}
+You have signed out.

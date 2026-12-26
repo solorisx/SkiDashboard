@@ -1,4 +1,4 @@
-{% load static socialaccount nav_tags %}
+{% load i18n static socialaccount nav_tags %}
 
 {% get_providers as socialaccount_providers %}
 {% for provider in socialaccount_providers %}
@@ -11,9 +11,9 @@
 
   {% if provider.id == "strava" %}
     <a class="provider" href="{{ auth_url }}">
-      <img src="{% static 'img/btn_strava_connect_with_orange.svg' %}" alt="Connect with Strava" width="237" height="48">
+      <img src="{% static 'img/btn_strava_connect_with_orange.svg' %}" alt="{% trans "Connect with Strava" %}" width="237" height="48">
     </a>
   {% else %}
-    <a class="button" href="{{ auth_url }}">Continue with {{ provider.name }}</a>
+    <a class="button" href="{{ auth_url }}">{% blocktrans with name=provider.name %}Continue with {{ name }}{% endblocktrans %}</a>
   {% endif %}
 {% endfor %}

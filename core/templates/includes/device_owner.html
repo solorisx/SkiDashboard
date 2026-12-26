@@ -1,8 +1,11 @@
-{# Deletes what the new client keeps on this device for anybody but this page's user (web/src/offline/wipe.ts). #}
+{% load i18n %}{# Deletes what the new client keeps on this device for anybody but this page's user (web/src/offline/wipe.ts). #}
 {# And ends the session of somebody who signed out here without a signal (web/src/offline/signOut.ts), before anything #}
 {# of the page is shown: the mark counts only until the next sign-in, which changes the cookie. #}
-{# An error page drawn before anybody asked who is signed in has no user: then nothing is deleted. #}
-{% if request.user %}<script>
+{# An error page drawn before anybody asked who is signed in has no user: then nothing is deleted. #}{% comment %}
+The two sentences stand in a string of the script. addslashes leaves the English as it was written by hand; a text here
+may hold no "<", no "&" and no line break (core/tests_translations.py looks).
+{% endcomment %}
+{% if request.user %}{% trans "You signed out here, but Slopelog didn't answer." as no_answer %}{% trans "Try again" as again %}<script>
         (function (user) {
             var MARK = 'slopelog-signing-out';
             function drop(storage, prefix, keep) {
@@ -27,8 +30,8 @@
                 function failed() {
                     if (over) return;
                     over = true;
-                    root.innerHTML = '<p id="text">You signed out here, but Slopelog didn\'t answer.</p>' +
-                        '<button aria-describedby="text" style="min-height: 2.75rem; padding: 0 1.5rem; font: inherit">Try again</button>';
+                    root.innerHTML = '<p id="text">{{ no_answer|addslashes }}</p>' +
+                        '<button aria-describedby="text" style="min-height: 2.75rem; padding: 0 1.5rem; font: inherit">{{ again|addslashes }}</button>';
                     document.title = 'Slopelog';
                     document.body.style.cssText = 'margin: 2rem 1rem; text-align: center; font: 1.125rem/1.5 system-ui, sans-serif';
                     root.style.colorScheme = 'light dark';

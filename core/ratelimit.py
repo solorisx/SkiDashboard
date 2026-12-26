@@ -24,6 +24,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.cache import cache
 from django.db import connection, transaction
+from django.utils.translation import ngettext
 
 logger = logging.getLogger(__name__)
 
@@ -127,5 +128,5 @@ def wait_text(result):
     minutes = max(1, math.ceil(result.retry_after / 60))
     if minutes >= 90:
         hours = math.ceil(minutes / 60)
-        return f"about {hours} hours"
-    return f"about {minutes} minute{'s' if minutes != 1 else ''}"
+        return ngettext("about %(count)s hour", "about %(count)s hours", hours) % {"count": hours}
+    return ngettext("about %(count)s minute", "about %(count)s minutes", minutes) % {"count": minutes}

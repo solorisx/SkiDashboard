@@ -94,6 +94,7 @@ cover/
 
 # Translations
 *.mo
+!/core/locale/*/LC_MESSAGES/django.mo
 
 # Django stuff:
 
