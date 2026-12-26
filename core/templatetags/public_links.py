@@ -50,8 +50,8 @@ def language_switch(context):
     current = getattr(request, "public_language", "en")
     if len(live()) < 2 or not request.resolver_match:
         return {}
-    # What was entered in the calculator stands in the address and stays
-    query = f"?{request.META['QUERY_STRING']}" if context.get("inputs") else ""
+    # A result of the calculator stands in the address and stays. What it refused isn't repeated on the page
+    query = f"?{request.META['QUERY_STRING']}" if context.get("result") else ""
     languages = [
         {
             "code": language,

@@ -240,7 +240,7 @@ class SearchEngineTests(PublicPagesTestCase):
                     links = re.findall(
                         r'<a href="([^"]*)" lang="(\w+)" hreflang="(\w+)"( aria-current="page")?>(\w+)', switch
                     )
-                    kept = query.replace("&", "&amp;")
+                    kept = query.replace("&", "&amp;") if status == 200 else ""
                     self.assertEqual(
                         links,
                         [
