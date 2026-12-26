@@ -10,7 +10,9 @@ filtered by the owner, and the number of queries does not grow with the number o
 import json
 import re
 import zipfile
+from contextlib import closing
 from datetime import timezone as dt_timezone
+from tempfile import TemporaryFile
 from time import monotonic
 from xml.sax.saxutils import escape
 
@@ -41,6 +43,8 @@ FORMAT = 2
 # limits the send time: a worker killed mid-send leaves a truncated ZIP and no refund.
 EXPORT_SECONDS = 20
 MAX_ZIP_BYTES = 10 * 1024 * 1024
+# All parts of a prepared download together
+MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 CHUNK_SIZE = 100
 
 README = """Your Slopelog data
@@ -59,6 +63,7 @@ Not in this download:
   Days from a file: both are in the file you uploaded.
 - Your password and the keys of the Strava connection.
 
+A large download has several parts. Each file is in one of them: unpack all parts into the same folder.
 Times are UTC (ISO 8601). Durations are in seconds, distances and altitudes in metres. Speeds are as recorded.
 """
 
@@ -70,7 +75,7 @@ XML_INVALID = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]
 
 
 class ExportTooLarge(Exception):
-    """The export does not fit into one request (time or size)."""
+    """The export goes beyond a limit (time or size)."""
 
 
 def _time(value):
@@ -362,3 +367,39 @@ def build_export(user, fileobj, deadline):
             archive.writestr(name, text)
     # Again after the last entry and the central directory are written
     check()
+
+
+def _most_bytes(name, data):
+    """The most that ``data`` can take up in a ZIP, with both of its headers.
+
+    Text that doesn't compress grows a little: the same bound as zlib's ``compressBound``.
+    """
+    return len(data) + (len(data) >> 12) + (len(data) >> 14) + (len(data) >> 25) + 13 + 30 + 46 + 2 * len(name)
+
+
+def build_parts(user, files):
+    """Write the user's download as ZIPs of at most MAX_ZIP_BYTES each. README and slopelog.json come first.
+
+    Appends one unnamed temporary file per part to ``files``, which the caller closes, also after an error. Raises
+    ExportTooLarge if the parts outgrow MAX_DOWNLOAD_BYTES, or a single file MAX_ZIP_BYTES.
+    """
+    remaining = entries(user)
+    entry = next(remaining, None)
+    finished = 0
+    while entry is not None:
+        part = TemporaryFile()
+        files.append(part)
+        index = 22  # the central directory, written at the end
+        with closing(zipfile.ZipFile(part, "w", compression=zipfile.ZIP_DEFLATED)) as archive:
+            while entry is not None:
+                name, data = entry[0], entry[1].encode()
+                if index > 22 and part.tell() + index + _most_bytes(name, data) > MAX_ZIP_BYTES:
+                    break
+                archive.writestr(name, data)
+                index += 46 + len(name)
+                if finished + part.tell() + index > MAX_DOWNLOAD_BYTES:
+                    raise ExportTooLarge
+                entry = next(remaining, None)
+        if part.tell() > MAX_ZIP_BYTES:
+            raise ExportTooLarge
+        finished += part.tell()

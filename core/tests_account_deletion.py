@@ -40,7 +40,8 @@ from activities.tests.test_ingest_uploads import make_gpx
 from activities.tests.test_strava_attach import StravaApiMixin
 from activities.trips import recluster_user_trips
 from activities.utils import completeness_cache
-from core import account_deletion
+from core import account_deletion, data_download
+from core.models import DataDownload, DataDownloadPart
 from core.tasks import clean_up_deleted_user
 
 WAIT = 15
@@ -362,6 +363,57 @@ class RaceTests(AccountTestMixin, TransactionTestCase):
             self.assertIn(DELETED_TEXT, [str(m) for m in response.wsgi_request._messages])
         self.assert_account_gone()
         self.clean_up.assert_called_once_with(self.user.pk)
+
+
+class DataDownloadTests(AccountTestMixin, TransactionTestCase):
+    """The account and its prepared download (core/data_download.py)."""
+
+    run_overlapping = RaceTests.run_overlapping
+    race = RaceTests.race
+
+    def setUp(self):
+        self.patch_tasks()
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.user = seed("skier", 2, 1)
+        queue = self.start_patch("core.tasks.prepare_data_download.delay")
+        data_download.request_download(self.user)
+        self.prepare = lambda: data_download.prepare(*queue.call_args.args)
+        self.deletion = self.delete_account(self.client_for(self.user))
+
+    def assert_gone(self, response):
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+        self.assertFalse(DataDownload.objects.exists() or DataDownloadPart.objects.exists())
+
+    def test_ready(self):
+        self.prepare()
+        self.assertTrue(DataDownloadPart.objects.exists())
+        self.assert_gone(self.deletion())
+
+    def test_while_it_is_built(self):
+        worker = Worker(self.prepare, after('FROM "activities_activity"'))
+        worker.thread.start()
+        try:
+            self.assertTrue(worker.paused.wait(WAIT), worker.error)
+            started = time.monotonic()
+            with self.assertNoLogs("core.data_download", "WARNING"):
+                self.assert_gone(self.deletion())  # doesn't wait for the task
+                self.assertLess(time.monotonic() - started, 4)
+                worker.release.set()
+                worker.thread.join(WAIT)
+        finally:
+            worker.release.set()
+        self.assertEqual((worker.error, worker.result), (None, True))
+        self.assertFalse(DataDownload.objects.exists() or DataDownloadPart.objects.exists())
+
+    def test_while_it_is_saved(self):
+        _, response = self.race(self.prepare, self.deletion, after('INSERT INTO "core_datadownloadpart"'))
+        self.assert_gone(response)
+
+    def test_saved_after_the_deletion_has_begun(self):
+        response, _ = self.race(self.deletion, self.prepare, after('DELETE FROM "activities_liftride"'))
+        self.assert_gone(response)
 
 
 class DeadlineTests(AccountTestMixin, TransactionTestCase):

@@ -491,6 +491,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.tasks.check_database",
         "schedule": crontab(hour=6, minute=20),
     },
+    "data-download-clean-up": {
+        "task": "core.tasks.clean_up_data_downloads",
+        "schedule": crontab(minute=50),
+    },
     # Ticks every STRAVA_SYNC_TICK_SECONDS; enable_scheduled_sync and schedule_every_minutes in
     # StravaSyncSettings decide whether a sweep actually runs, so admins can change them without restarting beat
     "strava-scheduled-sync": {
