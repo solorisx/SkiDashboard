@@ -8,7 +8,7 @@ This repository is public. Planning, reviews and security work happen in the **p
 |---|---|
 | New issues and specs, spec reviews, code-review findings | Code and PRs (short descriptions, see below) |
 | Orchestrator run log, `needs-human` requests, escalations | ADRs and docs (no exploit details) |
-| Release issues: full release summary and promotion command | One-line review verdict on the PR (`Review: approve @sha (tier N)`) |
+| Release issues: full release summary, steps and fallback command | One-line review verdict on the PR (`Review: approve @sha (tier N)`) |
 | **Anything security-related:** vulnerabilities, attack or failure scenarios for auth, webhooks, payments and permissions; live ruleset, bypass, hosting and secret settings; user data | Dependabot PRs |
 
 Rules (the short summary is in `CLAUDE.md`):
@@ -28,11 +28,11 @@ The orchestrator must be the **main session**, because it has to be able to star
 - **Claude Code app / cloud session:** first message: `Act as the orchestrator defined in .claude/agents/orchestrator.md and run the next batch for P1.` Don't say "use the orchestrator agent": that starts it as a subagent, and there it can't start the other agents.
 - **Cloud sessions can only push their own `claude/...` branch.** Specs and reviews batch fine, but implementation is one issue per session. The orchestrator reports which issue to start next.
 
-Each run it works through eligible items (at most 3 child sessions at once) until nothing is eligible, its budget is used up, or only `needs-human`/tier 2 items are left; it delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It merges tier 0/1 PRs into `main` once they're approved; you merge tier 2 and owned-path PRs and promote `production`. It never updates `production`, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
+Each run it works through eligible items (at most 3 child sessions at once) until nothing is eligible, its budget is used up, or only `needs-human`/tier 2 items are left; it delegates them to the roles below, checks the results on GitHub and reports back. Anything that needs a human decision gets the `needs-human` label and a comment with options and a recommendation, and it doesn't continue on that item. It merges tier 0/1 PRs into `main` once they're approved; you merge tier 2 and owned-path PRs and approve releases. It starts them, but never approves one, deploys or accepts ADRs; merging rules are in `.claude/agents/orchestrator.md`. It can propose new specialist agents, but only as a PR for you to review.
 
 A scheduled task starts it about every 6 h with `Act as the orchestrator defined in .claude/agents/orchestrator.md and run.` (set the task's model to Sonnet). Each run writes a `planned` log entry, completes it at the end, and claims each item before work (stale after 6 h; ADR-0008 §6).
 
-Your loop with it: answer the owner inbox (the planning issue labelled `owner-inbox`; remove `needs-human` on answered items, or comment the item and answer there), approve each milestone once with an unedited inbox comment (one line: issues and tiers), and promote one release a week. Reversible items you don't answer take their default at the next run; tier 2 never does. You're @mentioned only in the inbox, when an item is added or a run is stuck >12 h.
+Your loop with it: answer the owner inbox (the planning issue labelled `owner-inbox`; remove `needs-human` on answered items, or comment the item and answer there), approve each milestone once with an unedited inbox comment (one line: issues and tiers), and approve releases (weekly at the latest, at most one a day). Reversible items you don't answer take their default at the next run; tier 2 never does. You're @mentioned only in the inbox, when an item is added or a run is stuck >12 h.
 
 Cloud sessions need the planning repo attached with push access: ask in the first message, e.g. "attach solorisx/slopelog-planning".
 
@@ -50,14 +50,14 @@ Decided in [ADR-0005](adr/0005-main-integration-and-fast-forward-production-bran
 
 | Branch | Who writes | How | Requires | Deploys to |
 |---|---|---|---|---|
-| `production` | Owner only | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
-| `main` (default) | Orchestrator (tier 0/1, pinned to the approved SHA) or owner (tier 2, owned paths); rules in `.claude/agents/orchestrator.md` | Squash merge of a PR | The 3 CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
+| `production` | The workflow "Release", after the owner's approval; the owner by Git as fallback | Fast-forward to a SHA on `main` (no PRs, no force pushes) | The SHA is promotable (ADR-0005, "Promotion") | Every service in the Railway production environment |
+| `main` (default) | Orchestrator (tier 0/1, pinned to the approved SHA) or owner (tier 2, owned paths); rules in `.claude/agents/orchestrator.md` | Squash merge of a PR | The 5 required CI checks, ADR-0007 tier rules | Staging, once it exists (solorisx/slopelog-planning#53) |
 | `claude/...`, `dependabot/...` | Their author | Push | n/a | n/a |
 
 - `production` is always an ancestor of `main`.
-- A release is the owner fast-forwarding `production` to the SHA named in a release issue in the planning repo.
+- A release has a number ([ADR-0018](adr/0018-release-workflow-with-owner-approval.md)). The orchestrator opens the release issue in the planning repo and starts the workflow "Release" with number, SHA and text. The owner approves; then `production`, the version tag and the GitHub release follow by themselves.
 - **Parser changes:** before a promotion that changes parser output (`activities/activity_parser.py` or its helpers), the owner runs `baseline check --aggregate` ([dev guide](dev-guide.md#baseline-of-checked-days-baseline)) on the old and the new commit, and the release issue states both results. Agents never see the baseline file or the ids of changed days.
-- Agents act as `solorisx-agent` and can't update `production`.
+- Agents act as `solorisx-agent`. They may start and cancel a release run, never approve one, and can't update `production` themselves.
 
 ## Roles
 

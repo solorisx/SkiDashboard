@@ -793,6 +793,12 @@ Migrations run automatically via `start.sh` before gunicorn starts.
 - Static files served via WhiteNoise (no separate static server needed)
 - Railway production services deploy the `production` branch (see Git Workflow)
 
+### Releases
+
+`.github/workflows/release.yml` (ADR-0018) is started on `main` with a version, a full commit SHA and a text for people. `.github/scripts/release-check.sh` checks them, before the owner's approval and again after it. Then one push moves `production` and sets the tag `v<version>`, and the GitHub release is published. Tests: `core/tests_release_workflow.py`.
+
+If a step fails, the run stops with an error and nothing is repaired by itself. If only the GitHub release is missing, create it by hand from the tag.
+
 ### Rolling back
 
 - **Before** rolling back to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` and leave it on for a while (see `NEW_CLIENT_WORKER` above).
@@ -909,8 +915,8 @@ ENABLE_SILK=True  # in .env
 | Lint & format | `ruff check .` and `black --check .` (config in `pyproject.toml`) |
 | Dependency audit | `pip-audit -r requirements.txt` (direct + transitive deps) and `node web/scripts/audit.mjs`: the npm lockfile fails on any advisory in a shipped package and on high or worse in the tools. Exceptions (advisory, reason, planning issue) are listed in the script |
 | Tests | `python3 manage.py check`, the security part of `check --deploy` with cloud-like settings (see "HTTPS"), `makemigrations --check` and `python3 manage.py test --parallel 4` against a PostGIS 16-3.4 service: one process and one copy of the test database per CPU, so tests must not share anything else |
-| Secret scan (not yet required) | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
-| Client (not yet required) | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
+| Secret scan | `gitleaks git --redact` over the commits of the PR or push (config: `.gitleaks.toml`). The public log shows only the finding count and exit code. Merge commits are not diffed, so a secret added only in a merge resolution is missed (squash-merge limits this) |
+| Client | In `web/`: `npm ci --ignore-scripts`, type generation, `tsc`, oxlint, colour and text check, unit tests, build, bundle budgets, then `docker build --target client .` |
 | Screens (not yet required) | On `ubuntu-24.04`: the browser tests (see "New client"), a summary of changed screenshots and retried tests, and an artifact with the screenshots (`screens-main` from a passing push to `main` is the baseline) |
 | Docker image (pushes to `main` only, not required) | Builds the full image and checks that the client is in it and Node is not. Check it before promoting |
 
@@ -934,7 +940,7 @@ gitleaks dir . --redact && gitleaks git --redact --log-opts="--all" .
 - **CI's database image** (`postgis/postgis:16-3.4`) keeps its tag: Dependabot doesn't update service images in a workflow, so a digest would go stale unseen
 - **Python packages:** exact versions, no hashes for now. `requirements.txt` lists only the direct packages, while `pip install --require-hashes` needs every indirect one too: a generated lock file, another tool and another way to build. So indirect packages and `pip` itself are fetched in their newest matching version at each build; `pip-audit` reports known holes in the packages
 
-The 3 checks are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
+Lint & format, Dependency audit, Tests, Secret scan and Client are required on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on.
 
 ## Resources
 
