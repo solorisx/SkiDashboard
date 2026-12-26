@@ -77,6 +77,16 @@
   [data-ring] path.stroke-text-secondary {
     stroke: CanvasText;
   }
+  /* The map's buttons have pictures for signs, which the dark theme inverts. maplibre draws the zoom signs for the
+     palette, not the one of the credits: that one stays dark, on white */
+  .maplibregl-ctrl-icon,
+  .maplibregl-ctrl-attrib-button {
+    filter: none !important;
+  }
+  .maplibregl-ctrl-attrib-button {
+    forced-color-adjust: none;
+    background-color: var(--sl-on-primary) !important;
+  }
   progress {
     border: 1px solid CanvasText;
     background: Canvas;

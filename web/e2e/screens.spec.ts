@@ -6595,3 +6595,40 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 }
+
+// The signs of the map's buttons are pictures, which the dark theme inverts: with forced colours they come in the
+// palette's colour already. Measured in what is painted
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, map buttons with forced colours`, () => {
+    test.use({ theme });
+    for (const scheme of ["light", "dark"] as const) {
+      test(`their signs can be seen, ${scheme} palette`, async ({ page }, info) => {
+        await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+        await mockNext(page);
+        await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        const zoom = [page.locator(".maplibregl-ctrl-zoom-in"), page.locator(".maplibregl-ctrl-zoom-out")];
+        for (const button of zoom) await expect(button).toBeVisible();
+        await page.screenshot({ path: `e2e-results/forced/map-${theme}-${scheme}-${info.project.name}.png`, animations: "disabled" });
+        const credits = page.locator(".maplibregl-ctrl-attrib-button");
+        for (const button of [...zoom, ...((await credits.isVisible()) ? [credits] : [])]) {
+          // The middle of the button, without its border and focus ring
+          const { x, y, width, height } = (await button.boundingBox())!;
+          const side = Math.min(width, height) * 0.6;
+          const picture = await page.screenshot({ clip: { x: x + (width - side) / 2, y: y + (height - side) / 2, width: side, height: side } });
+          const share = await page.evaluate(async (png) => {
+            const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+            const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+            const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, image.width, image.height);
+            const light = Array.from({ length: data.length / 4 }, (_, i) => (data[4 * i]! + data[4 * i + 1]! + data[4 * i + 2]!) / 3);
+            // The corner is ground: the sign is what stands out from it
+            return light.filter((value) => Math.abs(value - light[0]!) > 100).length / light.length;
+          }, picture.toString("base64"));
+          expect.soft(share, (await button.getAttribute("class"))!).toBeGreaterThan(0.03);
+        }
+      });
+    }
+  });
+}
