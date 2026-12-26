@@ -1,0 +1,2 @@
+{% load i18n %}{# Signed in, it is shown on a page of the old app, which is English #}
+{% if user.is_authenticated %}Unable to confirm {{ email }} because it is already confirmed by a different account.{% else %}{% blocktrans %}Unable to confirm {{ email }} because it is already confirmed by a different account.{% endblocktrans %}{% endif %}

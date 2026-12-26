@@ -199,7 +199,7 @@ msgid "Confirm it's you"
 msgstr "Confirmez que c’est bien vous"
 
 msgid "Confirm it's you, then connect again."
-msgstr "Confirmez que c’est bien vous, puis reconnectez."
+msgstr "Confirmez que c’est bien vous, puis connectez Strava à nouveau."
 
 msgid "Enter your password to go on. Then do the step again."
 msgstr "Saisissez votre mot de passe pour continuer. Refaites ensuite l’étape."
@@ -614,9 +614,6 @@ msgstr "Vous avez confirmé %(email)s."
 msgid "Removed email address %(email)s."
 msgstr "L’adresse e-mail %(email)s a été retirée."
 
-msgid "You have signed out."
-msgstr "Vous vous êtes déconnecté."
-
 msgid "Password successfully changed."
 msgstr "Votre mot de passe a été modifié."
 
@@ -719,4 +716,3 @@ msgstr "%s To"
 #, python-format
 msgid "%s PB"
 msgstr "%s Po"
-

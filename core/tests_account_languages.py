@@ -365,6 +365,52 @@ class EveryPageTests(TestCase):
                 self.assertEqual(response["Location"], "/")
                 self.assertEqual([str(message) for message in get_messages(response.wsgi_request)], [])
 
+    def test_a_message_is_in_the_language_of_the_page_it_ends_on(self, _sent, _delay):
+        """The front page and the old app are English; the sign-in page follows the browser."""
+        confirmations = {
+            "en": "You have confirmed skier@example.com.",
+            "de": "Du hast skier@example.com bestätigt.",
+            "fr": "Vous avez confirmé skier@example.com.",
+        }
+        for self.language, confirmation in confirmations.items():
+            with self.subTest(self.language), live_languages("de,fr"):
+                self.person(sign_in=True)
+                response = self.client.post(reverse("account_logout"))
+                self.assertEqual(response["Location"], "/")
+                self.assertContains(self.client.get("/"), "You have signed out.")
+
+                for signed_in, expected in ((True, confirmations["en"]), (False, confirmation)):
+                    self.person(verified=False, sign_in=signed_in)
+                    address = EmailAddress.objects.get(email=ADDRESS)
+                    url = reverse("account_confirm_email", args=[EmailConfirmationHMAC(address).key])
+                    page = self.client.post(url, follow=True)
+                    self.assertContains(page, expected)
+                    self.assertEqual(page["Content-Language"], "en" if signed_in else self.language)
+
+    def test_a_confirmation_that_fails_while_signed_in(self, _sent, _delay):
+        self.language = "de"
+        with live_languages("de"):
+            self.person(verified=False, sign_in=True)
+            address = EmailAddress.objects.get(email=ADDRESS)
+            url = reverse("account_confirm_email", args=[EmailConfirmationHMAC(address).key])
+            EmailAddress.objects.create(user=User.objects.create_user("other"), email=ADDRESS, verified=True)
+            page = self.client.post(url, follow=True)
+        self.assertContains(page, "Unable to confirm skier@example.com because it is already confirmed")
+
+    @mock.patch("core.views.clean_up_deleted_user.delay")
+    @mock.patch("core.views.disconnect_strava", return_value=False)
+    def test_the_last_message_is_in_the_language_of_the_browser(self, *_mocks):
+        self.language = "de"
+        for header, expected in (("en", "Account successfully deleted"), ("de", "Dein Konto wurde gelöscht")):
+            with self.subTest(header), live_languages("de"):
+                self.person(sign_in=True)
+                confirmed(self.client, 0)
+                page = self.client.post(
+                    reverse("account_delete"), {"confirm": "DELETE"}, follow=True, headers={"accept-language": header}
+                )
+                self.assertContains(page, expected)
+                self.assertEqual(page["Content-Language"], header)
+
     def test_while_no_language_is_live_all_is_english(self, _sent, _delay):
         self.language = "de"
         with live_languages(""):

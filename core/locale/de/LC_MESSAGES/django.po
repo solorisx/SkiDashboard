@@ -156,7 +156,9 @@ msgid "Send link"
 msgstr "Link senden"
 
 msgid "If an account exists for that address, we sent it instructions to reset the password."
-msgstr "Falls es zu dieser Adresse ein Konto gibt, haben wir ihr eine Anleitung geschickt, um das Passwort zurückzusetzen."
+msgstr ""
+"Falls es zu dieser Adresse ein Konto gibt, haben wir eine Anleitung dorthin geschickt, um das Passwort "
+"zurückzusetzen."
 
 msgid "Nothing there? Look in your spam folder."
 msgstr "Nichts da? Schau im Spam-Ordner nach."
@@ -199,7 +201,7 @@ msgid "Confirm it's you"
 msgstr "Bestätige, dass du es bist"
 
 msgid "Confirm it's you, then connect again."
-msgstr "Bestätige, dass du es bist, und verbinde dann nochmals."
+msgstr "Bestätige, dass du es bist, und verbinde Strava dann nochmals."
 
 msgid "Enter your password to go on. Then do the step again."
 msgstr "Gib dein Passwort ein, um weiterzumachen. Mach dann den Schritt nochmals."
@@ -407,7 +409,7 @@ msgstr ""
 "href=\"mailto:%(contact)s\">%(contact)s</a>, um sie zu bekommen:"
 
 msgid "One part at a time. After an hour we ask for your password or a code by email again."
-msgstr "Immer nur ein Teil aufs Mal. Nach einer Stunde fragen wir wieder nach deinem Passwort oder einem Code per E-Mail."
+msgstr "Immer nur ein Teil auf einmal. Nach einer Stunde fragen wir wieder nach deinem Passwort oder einem Code per E-Mail."
 
 msgid "Prepare again"
 msgstr "Nochmals vorbereiten"
@@ -613,9 +615,6 @@ msgstr "Du hast %(email)s bestätigt."
 msgid "Removed email address %(email)s."
 msgstr "Die E-Mail-Adresse %(email)s ist entfernt."
 
-msgid "You have signed out."
-msgstr "Du hast dich abgemeldet."
-
 msgid "Password successfully changed."
 msgstr "Dein Passwort ist geändert."
 
@@ -718,4 +717,3 @@ msgstr "%s TB"
 #, python-format
 msgid "%s PB"
 msgstr "%s PB"
-

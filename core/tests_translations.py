@@ -116,6 +116,7 @@ NOT_SHOWN = {
     # Our own files of the same name are shown instead
     "Successfully signed in as %(name)s.",
     "A sign-in code has been sent to %(recipient)s.",
+    "You have signed out.",
     # Only other providers, and only allauth's page of connected accounts
     "Invalid token.",
     "You cannot disconnect your last remaining third-party account.",

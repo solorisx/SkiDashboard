@@ -34,6 +34,7 @@ from django.contrib import messages
 from django.contrib.auth import logout
 from django.urls import reverse
 from django.utils.crypto import get_random_string
+from django.utils import translation
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 from django.views.generic import View
@@ -49,6 +50,7 @@ from .cache_lock import add_if_free
 from .confirm_first import question
 from .export import CONTACT, MAX_UPLOAD_MB
 from .forms import UserDeleteForm, UserProfileForm
+from .languages import browser_language, live
 from .map_tiles import get_map_tile_config
 from .models import DataDownload, UserProfile
 from .new_client import client_for_everyone
@@ -256,6 +258,12 @@ class UserDeleteView(LoginRequiredMixin, View):
             logger.warning("Account of user %s not deleted: %s", user_id, type(exc).__name__)
             return self.page(request, form, status=503, busy=True)
         logout(request)
+        # The messages wait for the sign-in page, which is in the browser's language, not the account's
+        with translation.override(browser_language(request, live())):
+            self.finish(request, user_id, link, started)
+        return clear_device(redirect(reverse("home")))
+
+    def finish(self, request, user_id, link, started):
         # None: another request has deleted the account, and does the rest
         if link is not None:
             if not disconnect_strava(user_id, link, started):
@@ -268,7 +276,6 @@ class UserDeleteView(LoginRequiredMixin, View):
             except Exception as exc:
                 logger.warning("Clean-up of user %s not queued: %s", user_id, type(exc).__name__)
         messages.success(request, _("Account successfully deleted"))
-        return clear_device(redirect(reverse("home")))
 
 
 @login_required
