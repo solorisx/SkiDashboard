@@ -6,6 +6,7 @@ import { riddenText, summary as allSummary } from "./AllSeasons";
 import { aDay, partsOf } from "./Cost";
 import { recap, recapArea, seasonCost } from "./fixtures";
 import { summary } from "./SeasonPage";
+import { altText } from "./SeasonPicture";
 
 const german = vi.hoisted(() => ({
   "recap.days.one": "{count} Skitag",
@@ -30,6 +31,8 @@ const german = vi.hoisted(() => ({
   "recap.andAreas.other": "{days} {inSeasons} und {count} Gebieten",
   "inSeasons.one": "in {count} Saison",
   "inSeasons.other": "in {count} Saisons",
+  "recap.picture.alt": "Bild der Saison {season}",
+  "recap.picture.altSoFar": "Bild der Saison {season}, bisher",
   "recap.cost.aDay": "{amount} pro Skitag",
   "recap.cost.aDay.soFar": "Bisher {amount} pro Skitag",
   "recap.cost.aDay.atLeast": "Mindestens {amount} pro Skitag",
@@ -40,7 +43,10 @@ const german = vi.hoisted(() => ({
   "recap.cost.tickets.other": "Tageskarten {amount} an {count} Tagen",
   "recap.cost.ticketsOnly.one": "Tageskarten {amount} an {count} Tag",
   "recap.cost.ticketsOnly.other": "Tageskarten {amount} an {count} Tagen",
-  "recap.cost.atLeast": "mindestens {amount}",
+  "recap.cost.tickets.atLeast.one": "Tageskarten mindestens {amount} an {count} Tag",
+  "recap.cost.tickets.atLeast.other": "Tageskarten mindestens {amount} an {count} Tagen",
+  "recap.cost.ticketsOnly.atLeast.one": "Tageskarten mindestens {amount} an {count} Tag",
+  "recap.cost.ticketsOnly.atLeast.other": "Tageskarten mindestens {amount} an {count} Tagen",
 }));
 vi.mock("../messages/en/season", async (original) => {
   const { season } = await original<typeof import("../messages/en/season")>();
@@ -122,7 +128,22 @@ test.each([
   expect(partsOf(cost)).toBe(text);
 });
 
-test("a pass and tickets of which some cost more", () => {
-  const cost = seasonCost({ pass_ids: [1], passes: [chf("890.00")], tickets: [chf("60.00")], ticket_days: 3, unpriced_days: 0, from_lowest: true });
-  expect(partsOf(cost)).toBe("Pass CHF\u00a0890 · Tageskarten mindestens CHF\u00a060 an 3 Tagen");
+test.each([
+  [1, "an 1 Tag"],
+  [3, "an 3 Tagen"],
+])("tickets of which some cost more, for %i days, alone and after a pass", (ticket_days, days) => {
+  const change = { tickets: [chf("60.00")], ticket_days, unpriced_days: 0, from_lowest: true };
+  expect(partsOf(seasonCost({ ...change, pass_ids: [], passes: [] }))).toBe(`Tageskarten mindestens CHF\u00a060 ${days}`);
+  expect(partsOf(seasonCost({ ...change, pass_ids: [1], passes: [chf("890.00")] }))).toBe(
+    `Pass CHF\u00a0890 · Tageskarten mindestens CHF\u00a060 ${days}`,
+  );
+});
+
+test.each([
+  [false, false, "Bild der Saison 2025/26. 3 Skitage. CHF\u00a041.09 pro Skitag"],
+  [true, false, "Bild der Saison 2025/26, bisher. 3 Skitage. CHF\u00a041.09 pro Skitag"],
+  [false, true, "Bild der Saison 2025/26. 3 Skitage. Mindestens CHF\u00a041.09 pro Skitag"],
+])("what the picture says: so far %s, at least %s", (soFar, from_lowest, text) => {
+  const season = { ...recap, days: 3, areas: [], new: null, descent: 0 };
+  expect(altText("2025-2026", season, soFar, seasonCost({ from_lowest }))).toBe(text);
 });

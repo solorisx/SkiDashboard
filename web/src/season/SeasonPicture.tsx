@@ -9,7 +9,6 @@ import { short } from "../areas/period";
 import { newText } from "../days/newText";
 import { formatNumber } from "../format";
 import type { components } from "../generated/api";
-import { t as words } from "../messages/passes";
 import { t, tn } from "../messages/season";
 import { BUT_NOTES, isAnother, wipe } from "../offline/wipe";
 import { money } from "../passes/PassesPage";
@@ -50,13 +49,13 @@ async function fetchPicture(label: string, cost: boolean, signal: AbortSignal): 
 }
 
 /** What the picture says, for who can't see it */
-function altText(label: string, season: Recap, soFar: boolean, cost: SeasonCost | undefined) {
+export function altText(label: string, season: Recap, soFar: boolean, cost: SeasonCost | undefined) {
   const { areas, days } = season;
   const skied = tn("recap.days", days);
   const more = areas.length - AREAS_SHOWN;
   const amount = cost?.per_day && money(cost.per_day);
   return [
-    t("recap.picture.alt", { season: short(label) }) + (soFar ? ` ${t("recap.picture.altSoFar")}` : ""),
+    t(soFar ? "recap.picture.altSoFar" : "recap.picture.alt", { season: short(label) }),
     season.new && newText(season.new),
     areas.length ? tn("recap.in", areas.length, { days: skied }) : skied,
     ...areas.slice(0, AREAS_SHOWN).map((area) => {
@@ -65,7 +64,7 @@ function altText(label: string, season: Recap, soFar: boolean, cost: SeasonCost 
       return `${area.name}: ${parts.filter(Boolean).join(", ")}`;
     }),
     more > 0 && t("recap.picture.more", { count: more }),
-    amount && words("passes.aDay", { amount: cost.from_lowest ? words("price.atLeast", { amount }) : amount }),
+    amount && t(cost.from_lowest ? "recap.cost.aDay.atLeast" : "recap.cost.aDay", { amount }),
     Math.round(season.descent) > 0 && `${t("recap.metres", { metres: formatNumber(season.descent) })} ${t("recap.down")}`,
   ]
     .filter(Boolean)

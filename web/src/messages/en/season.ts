@@ -68,8 +68,11 @@ export const season = {
   "recap.cost.tickets.other": "day tickets {amount} for {count} days",
   "recap.cost.ticketsOnly.one": "Day tickets {amount} for {count} day",
   "recap.cost.ticketsOnly.other": "Day tickets {amount} for {count} days",
-  // `{amount}` of the tickets
-  "recap.cost.atLeast": "at least {amount}",
+  // The same where a ticket may have cost more
+  "recap.cost.tickets.atLeast.one": "day tickets at least {amount} for {count} day",
+  "recap.cost.tickets.atLeast.other": "day tickets at least {amount} for {count} days",
+  "recap.cost.ticketsOnly.atLeast.one": "Day tickets at least {amount} for {count} day",
+  "recap.cost.ticketsOnly.atLeast.other": "Day tickets at least {amount} for {count} days",
   "recap.cost.unpriced.one": "{count} day without your price",
   "recap.cost.unpriced.other": "{count} days without your price",
   "recap.cost.missing": "Enter what you paid to see the cost per day.",
@@ -92,6 +95,6 @@ export const season = {
   "recap.picture.limit.one": "Too many pictures. Try again in {count} minute.",
   "recap.picture.limit.other": "Too many pictures. Try again in {count} minutes.",
   "recap.picture.alt": "Picture of season {season}",
-  "recap.picture.altSoFar": "so far",
+  "recap.picture.altSoFar": "Picture of season {season} so far",
   "recap.picture.more": "{count} more areas",
 } as const;

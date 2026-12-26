@@ -21,9 +21,9 @@ export function partsOf({ passes, tickets, pass_ids, ticket_days, unpriced_days,
   const parts = [];
   if (passes.length) parts.push(tn("recap.cost.passes", pass_ids.length, { amount: totalsText(passes) }));
   if (tickets.length) {
-    const sum = totalsText(tickets);
-    const amount = from_lowest ? t("recap.cost.atLeast", { amount: sum }) : sum;
-    parts.push(tn(passes.length ? "recap.cost.tickets" : "recap.cost.ticketsOnly", ticket_days - unpriced_days, { amount }));
+    const place = passes.length ? "recap.cost.tickets" : "recap.cost.ticketsOnly";
+    const key = from_lowest ? (`${place}.atLeast` as const) : place;
+    parts.push(tn(key, ticket_days - unpriced_days, { amount: totalsText(tickets) }));
   }
   return parts.join(" · ");
 }
