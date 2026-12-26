@@ -59,7 +59,7 @@ Limits for files and requests: planning #263.
 - The four columns are personal data. They are part of the data export and are deleted with the file, the activity or the account.
 - A bulk import of 300 files takes as long as 300 single imports, one after the other.
 - The same request, one file with its details, serves the current upload page, the new client (ADR-0012) and files shared from a phone.
-- The database and its backups grow. The cap is 200 MB of compressed files per user, so 25 users at the cap reach the 5 GB at which ADR-0001 §2 revisits object storage.
+- The database and its backups grow. ADR-0001 §2 revisits object storage at about 5 GB. (2026-12-26: the cap of 200 MB per user that stood here was dropped by the owner's decision.)
 - The feature is behind a setting that is off by default. Turning it off stops sending and processing; waiting files stay and continue when it is on again.
 - If an archive ever has to be read on the server, only a new reader is needed; the columns and the processing stay.
 - Follow-ups: details on uploads; one-at-a-time processing; requests for bulk files; removing files and restoring days; archive reader; import page; TCX files.
