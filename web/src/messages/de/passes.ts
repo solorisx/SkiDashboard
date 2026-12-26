@@ -66,7 +66,7 @@ export const passes: Texts<typeof english> = {
   "passes.elsewhere.one": "{count} Tag zählt für ein anderes Abo",
   "passes.elsewhere.other": "{count} Tage zählen für ein anderes Abo",
   "passes.earlier": "Frühere Abos",
-  "passes.noCurrent": "Du hast kein laufendes und kein kommendes Abo.",
+  "passes.noCurrent": "Du hast kein aktuelles und kein kommendes Abo.",
   "passes.empty":
     "Füge dein Saisonabo hinzu, und Slopelog zeigt dir, was dich ein Skitag gekostet hat und wann sich das Abo gelohnt hat.",
   "passes.inTickets": "{amount} für Tageskarten",
@@ -186,8 +186,8 @@ export const passes: Texts<typeof english> = {
   "compare.yourPass.other": "deine Abos",
   "compare.noPrice.one": "Für {count} Gebiet fehlt der Preis der Tageskarte",
   "compare.noPrice.other": "Für {count} Gebiete fehlt der Preis der Tageskarte",
-  "compare.noWinner.one": "Mit diesem Preis lässt sich sagen, was am günstigsten ist.",
-  "compare.noWinner.other": "Mit diesen Preisen lässt sich sagen, was am günstigsten ist.",
+  "compare.noWinner.one": "Mit diesem Preis liesse sich sagen, was am günstigsten ist.",
+  "compare.noWinner.other": "Mit diesen Preisen liesse sich sagen, was am günstigsten ist.",
   "compare.enter": "Tageskarte eingeben",
   // The button's name: it begins with the words of compare.enter
   "compare.enterFor": "Tageskarte eingeben: {area}",

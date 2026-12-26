@@ -95,5 +95,5 @@ export const season: Texts<typeof english> = {
   "recap.picture.limit.other": "Zu viele Bilder. Versuch es in {count} Minuten nochmals.",
   "recap.picture.alt": "Bild der Saison {season}",
   "recap.picture.altSoFar": "Bild der Saison {season} bisher",
-  "recap.picture.more": "{count} weitere Gebiete",
+  "recap.picture.more": "Weitere Gebiete: {count}",
 };

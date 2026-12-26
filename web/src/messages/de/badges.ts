@@ -2,7 +2,7 @@ import type { badges as english } from "../en/badges";
 import type { Texts } from "../types";
 
 export const badges: Texts<typeof english> = {
-  "badges.intro": "Es gibt sie für ganz gefahrene Gebiete und Abos.",
+  "badges.intro": "Für Gebiete und Abos, die du ganz gefahren bist.",
   "badges.all": "Alle Abzeichen",
   "badges.near": "Fast geschafft",
   "badges.earned": "Erhalten",
