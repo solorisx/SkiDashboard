@@ -1,5 +1,6 @@
 """/api/v1/settings: each field, what a change refreshes, two changes at once and whose settings they are."""
 
+import os
 import threading
 from unittest.mock import patch
 
@@ -87,6 +88,8 @@ class Read(SettingsSetup, TestCase):
         self.assertEqual(
             body,
             {
+                "language": "en",
+                "languages": ["en"],
                 "time_zone": "Europe/Zurich",
                 "season_start": {"month": 9, "day": 15},
                 "excluded_lift_types": ["t-bar"],
@@ -360,6 +363,74 @@ class Detected(SettingsSetup, TestCase):
             with self.subTest(zone=zone):
                 self.assertEqual(self.detect(zone).status_code, 422)
         self.assertEqual(self.stored().timezone, "UTC")
+
+
+def live_languages(value):
+    return patch.dict(os.environ, {"APP_LANGUAGES": value})
+
+
+class Language(SettingsSetup, TestCase):
+    def read(self):
+        body = self.client.get(URL).json()
+        return body["language"], body["languages"]
+
+    def test_what_the_person_sees_and_may_choose(self):
+        self.set_stored(language="fr")
+
+        with live_languages("de"):
+            # Stored but not offered: seen is English
+            self.assertEqual(self.read(), ("en", ["en", "de"]))
+        with live_languages("de,fr"):
+            self.assertEqual(self.read(), ("fr", ["en", "de", "fr"]))
+        with live_languages(""):
+            self.user.is_staff = True
+            self.user.save()
+            self.assertEqual(self.read(), ("fr", ["en", "de", "fr"]))
+
+    def test_without_a_profile_it_is_english(self):
+        UserProfile.objects.filter(user=self.user).delete()
+
+        self.assertEqual(self.read(), ("en", ["en"]))
+
+    def test_an_offered_language_is_stored_and_nothing_is_refreshed(self):
+        self.set_stored(language="en")
+
+        with live_languages("de"):
+            body = self.change({"language": "de"}).json()
+
+        self.assertEqual((body["language"], self.stored().language), ("de", "de"))
+        self.assert_nothing_refreshed()
+
+    def test_only_an_offered_one(self):
+        with live_languages("de"):
+            for language in ("fr", "it", "de-CH", "DE", ""):
+                with self.subTest(language):
+                    self.assert_refused({"language": language, "newsletter": True}, "language", "unknown_language")
+            self.assert_refused({"language": None}, "language")
+        self.assertEqual((self.stored().language, self.stored().opt_in_newsletter), ("en", False))
+
+    def test_staff_may_choose_a_language_before_it_is_live(self):
+        self.user.is_staff = True
+        self.user.save()
+
+        with live_languages(""):
+            self.assertEqual(self.change({"language": "fr"}).status_code, 200)
+
+        self.assertEqual(self.stored().language, "fr")
+
+    def test_only_the_callers_language_and_no_csrf_no_change(self):
+        other = User.objects.create_user("other", "other@example.com", "pw")
+        UserProfile.objects.update_or_create(user=other, defaults={"language": "en"})
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+
+        with live_languages("de"):
+            self.assertEqual(self.change({"language": "de"}, client=client).status_code, 403)
+            self.assertEqual(self.change({"language": "de"}, client=Client()).status_code, 401)
+            self.assertEqual(self.stored().language, "en")
+            self.change({"language": "de"})
+
+        self.assertEqual((self.stored().language, self.stored(other).language), ("de", "en"))
 
 
 class Access(SettingsSetup, TestCase):

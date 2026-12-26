@@ -6,10 +6,13 @@ import { afterEach, expect, test, vi } from "vitest";
 import { fakeDevice } from "../app/fakeDevice";
 import { createQueryClient } from "../app/queryClient";
 import type { Settings } from "../api/settings";
+import { navigation } from "../app/worker";
 import { t } from "../messages/settings";
 import { SettingsPage } from "./SettingsPage";
 
 const STORED: Settings = {
+  language: "en",
+  languages: ["en"],
   time_zone: "Europe/Zurich",
   time_zones: ["America/Argentina/Salta", "Europe/London", "Europe/Zurich", "UTC"],
   season_start: { month: 7, day: 1 },
@@ -377,4 +380,151 @@ test("leads to the account pages, deletion last", async () => {
     [t("settings.export"), "/accounts/export/"],
     [t("settings.delete"), "/accounts/delete/"],
   ]);
+});
+
+const SEVERAL: Settings = { ...STORED, languages: ["en", "de", "fr"] };
+const languages = () => card(t("settings.language"));
+const language = () => languages().getByRole<HTMLSelectElement>("combobox");
+const choice = (value: string) => fireEvent.change(language(), { target: { value } });
+const speak = (value: string) => {
+  choice(value);
+  fireEvent.click(save(languages()));
+};
+const reloads = () => vi.spyOn(navigation, "reload").mockImplementation(() => {});
+/** Long enough for a reload that would come too early. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+test("with one language there is no card for it", async () => {
+  await show();
+  expect(screen.queryByRole("region", { name: t("settings.language") })).toBeNull();
+  expect(screen.queryByLabelText(t("settings.language"))).toBeNull();
+});
+
+test("the language comes first, each by its own name and marked as that language", async () => {
+  await show(merged, { ...SEVERAL, language: "de" });
+  expect(screen.getAllByRole("region")[0]).toBe(screen.getByRole("region", { name: t("settings.language") }));
+  expect([...language().options].map((option) => [option.value, option.lang, option.textContent])).toEqual([
+    ["en", "en", "English"],
+    ["de", "de", "Deutsch"],
+    ["fr", "fr", "Français"],
+  ]);
+  expect(language().value).toBe("de");
+});
+
+test("a choice alone saves nothing, also by keyboard, and Save is active only while it differs", async () => {
+  await show(merged, SEVERAL);
+  const reload = reloads();
+  expect(save(languages()).getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(save(languages()));
+  // An arrow key on the closed select changes its value
+  for (const value of ["de", "fr"]) {
+    fireEvent.keyDown(language(), { key: "ArrowDown" });
+    choice(value);
+  }
+  expect(save(languages()).getAttribute("aria-disabled")).toBeNull();
+  choice("en");
+  expect(save(languages()).getAttribute("aria-disabled")).toBe("true");
+  await settle();
+  expect(sent).toEqual([]);
+  expect(reload).not.toHaveBeenCalled();
+});
+
+test("a saved language: written once by a double tap, and only then the page loads again", async () => {
+  const write = held(() => merged({ language: "de" }));
+  await show(write.answer, SEVERAL);
+  const reload = reloads();
+  speak("de");
+  fireEvent.click(save(languages()));
+  await vi.waitFor(() => expect(sent).toEqual([{ language: "de" }]));
+  await settle();
+  expect(reload).not.toHaveBeenCalled();
+  expect(language().value).toBe("de");
+  write.give();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  await settle();
+  expect(sent).toHaveLength(1);
+  expect(language().value).toBe("de");
+  expect(counted()).toEqual({ me: false, others: ["days", "rides", "areas", "passes"] });
+});
+
+test("a stored language is followed by the reload also with the screen left", async () => {
+  const write = held(() => merged({ language: "de" }));
+  await show(write.answer, SEVERAL);
+  const reload = reloads();
+  speak("de");
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  cleanup();
+  write.give();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+});
+
+test.each([
+  ["no longer offered", () => refused(422, ["body", "language"]), t("settings.refused")],
+  ["a server error", () => new Response(null, { status: 500 }), t("settings.failed")],
+  ["no answer", lost, t("settings.offline")],
+])("a language that isn't saved goes back and says why: %s", async (_name, write, reason) => {
+  await show(write, SEVERAL);
+  const reload = reloads();
+  speak("fr");
+  await vi.waitFor(() => expect(languages().getByRole("alert").textContent).toBe(reason));
+  await settle();
+  expect(language().value).toBe("en");
+  expect(save(languages()).getAttribute("aria-disabled")).toBe("true");
+  expect(reload).not.toHaveBeenCalled();
+  // A new choice takes the reason away
+  choice("de");
+  expect(languages().getByRole("alert").textContent).toBe("");
+});
+
+test("without a signal the language goes back", async () => {
+  await show(lost, SEVERAL);
+  read = lost;
+  onlineManager.setOnline(false);
+  const reload = reloads();
+  speak("de");
+  expect(await screen.findByText(t("settings.unknown"))).toBeDefined();
+  expect(language().value).toBe("en");
+  expect(languages().queryByRole("button", { name: t("app.retry") })).toBeNull();
+  expect(reload).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["stored too", () => merged({ language: "fr" }), "fr"],
+  ["refused", () => refused(422, ["body", "language"]), "de"],
+])("one language stored, a second one %s while the reload waits: one reload", async (_name, second, shown) => {
+  const mail = held(() => merged({ newsletter: false }));
+  const first = held(() => merged({ language: "de" }));
+  await show((body) => {
+    if ("newsletter" in body) return mail.answer();
+    return (body as Settings).language === "de" ? first.answer() : second();
+  }, SEVERAL);
+  const reload = reloads();
+  speak("de");
+  // Another save in between
+  fireEvent.click(box(t("settings.newsletter")));
+  first.give();
+  await vi.waitFor(() => expect(client.getQueryData<Settings>(["settings"])!.language).toBe("de"));
+  await vi.waitFor(() => expect(save(languages()).textContent).toBe(t("settings.save")));
+  speak("fr");
+  await settle();
+  expect(reload).not.toHaveBeenCalled();
+  mail.give();
+  await vi.waitFor(() => expect(sent).toEqual([{ language: "de" }, { newsletter: false }, { language: "fr" }]));
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+  await settle();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(language().value).toBe(shown);
+});
+
+test("the reload waits for a theme that is still being saved", async () => {
+  const theme = held(() => merged({ theme: "dark" }));
+  await show((body) => ("theme" in body ? theme.answer() : merged(body)), SEVERAL);
+  const reload = reloads();
+  pick(t("settings.dark"));
+  speak("de");
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  await settle();
+  expect(reload).not.toHaveBeenCalled();
+  theme.give();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
 });

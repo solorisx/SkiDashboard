@@ -4544,6 +4544,10 @@
             "title": "Excluded Lift Types",
             "type": "array"
           },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
           "newsletter": {
             "title": "Newsletter",
             "type": "boolean"
@@ -4582,6 +4586,27 @@
               "type": "string"
             },
             "title": "Excluded Lift Types",
+            "type": "array"
+          },
+          "language": {
+            "enum": [
+              "en",
+              "de",
+              "fr"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "enum": [
+                "en",
+                "de",
+                "fr"
+              ],
+              "type": "string"
+            },
+            "title": "Languages",
             "type": "array"
           },
           "lift_types": {
@@ -4623,6 +4648,8 @@
           }
         },
         "required": [
+          "language",
+          "languages",
           "time_zone",
           "time_zones",
           "season_start",

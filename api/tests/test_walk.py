@@ -547,6 +547,7 @@ CASES = {
     ("PATCH", "/api/v1/settings"): Case(
         make=plain_make,
         plain={
+            "body.language": "en",
             "body.time_zone": "Europe/Zurich",
             "body.season_start.month": 9,
             "body.season_start.day": 1,
