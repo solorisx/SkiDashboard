@@ -233,7 +233,9 @@ SIZES = ("pk", "original_name", "compressed_bytes")
 def upload_parts(user):
     """The user's uploaded files cut into parts of at most MAX_ZIP_BYTES, a larger file alone.
 
-    A part is named by its first and last id, so it holds the same files when others come or go.
+    A part is named by its first and last id, so the parts of one page never share a file, whatever comes or goes.
+    After a file is deleted the next page can cut them elsewhere: somebody who has some of the earlier parts then
+    needs all of them again, as the page says.
     """
     parts = []
     for row in _uploads(user).filter(compressed_bytes__lte=MAX_UPLOAD_BYTES).values_list(*SIZES):

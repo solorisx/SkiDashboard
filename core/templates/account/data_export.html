@@ -8,7 +8,11 @@
     <noscript><meta http-equiv="refresh" content="10;url={% url 'data_export' %}"></noscript>
     <script>
         setInterval(function () {
-            fetch("{% url 'data_export' %}", { cache: "no-store" }).then(function (response) { return response.text(); }).then(function (html) {
+            fetch("{% url 'data_export' %}", { cache: "no-store" }).then(function (response) {
+                // The server is being replaced or has a problem: this page stays, and asks again
+                if (response.status >= 500) throw new Error();
+                return response.text();
+            }).then(function (html) {
                 var now = new DOMParser().parseFromString(html, "text/html").querySelector("[data-state]");
                 if (!now || now.dataset.state !== document.querySelector("[data-state]").dataset.state) location.replace("{% url 'data_export' %}");
             }).catch(function () {});
@@ -45,6 +49,7 @@
             <li><a href="{% url 'data_export_files' part.first part.last %}">{% blocktrans with number=forloop.counter %}Files, part {{ number }}{% endblocktrans %}</a> <span class="help">{% blocktrans count files=part.files %}{{ files }} file{% plural %}{{ files }} files{% endblocktrans %}, {{ part.size_bytes|filesizeformat }}</span></li>
           {% endfor %}
         </ul>
+        <p>{% trans "Deleted a day since? Download all file parts again." %}</p>
       {% endif %}
       {% if not_offered %}
         <p>{% blocktrans %}Files above {{ upload_limit }} MB (compressed) can't be downloaded here. Write to{% endblocktrans %} <a href="mailto:{{ contact }}">{{ contact }}</a> {% trans "for:" %}</p>

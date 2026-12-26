@@ -3,10 +3,14 @@
 import gzip
 import io
 import json
+import os
 import random
 import re
+import shutil
 import signal
+import subprocess
 import threading
+import unittest
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -761,6 +765,48 @@ class PageTests(PageMixin, TestCase):
         with at(start + timedelta(hours=1)):
             self.assert_shows(self.page(), "failed", ["Try again"])
 
+    @unittest.skipUnless(shutil.which("node") or os.environ.get("CI"), "Node is not installed")
+    def test_the_script_reloads_only_for_something_new(self):
+        self.ready(status="waiting", expires_on=None, sizes=())
+        (script,) = re.findall(r"<script>\s*(setInterval.*?)</script>", self.page().content.decode(), re.S)
+        answers = [
+            (200, "waiting", False),
+            (502, None, False),
+            (500, None, False),
+            (0, None, False),  # no connection
+            (200, "waiting-long", True),
+            (200, "ready", True),
+            (200, None, True),  # the sign-in page, after a redirect
+            (404, None, True),
+        ]
+        # The state of a page stands for its HTML
+        program = f"""
+            let tick, answer, reloads;
+            globalThis.setInterval = (check, wait) => {{ if (wait === 10000) tick = check; }};
+            globalThis.fetch = async () => {{
+                if (!answer[0]) throw new TypeError();
+                return {{ status: answer[0], ok: answer[0] < 300, text: async () => answer[1] }};
+            }};
+            const page = (state) => ({{ querySelector: () => state && {{ dataset: {{ state }} }} }});
+            globalThis.DOMParser = class {{ parseFromString(state) {{ return page(state); }} }};
+            globalThis.document = page("waiting");
+            globalThis.location = {{ replace: () => reloads++ }};
+            {script}
+            (async () => {{
+                const found = [];
+                for (answer of {json.dumps(answers)}) {{
+                    reloads = 0;
+                    tick();
+                    await new Promise(setImmediate);
+                    found.push(reloads === 1);
+                }}
+                console.log(JSON.stringify(found));
+            }})();
+        """
+        result = subprocess.run(["node", "-e", program], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [reload for _status, _state, reload in answers])
+
     def test_ready(self):
         self.user.userprofile.timezone = "Pacific/Auckland"
         self.user.userprofile.save()
@@ -775,6 +821,7 @@ class PageTests(PageMixin, TestCase):
             self.assertContains(response, f'<a href="{address}">Part {number}</a>', html=True)
             self.assertContains(response, f"{size}\xa0KB")
         self.assertNotContains(response, "Your uploaded files")
+        self.assertNotContains(response, "Deleted a day since?")
 
     def test_ready_without_loading_the_parts(self):
         self.ready()
@@ -796,6 +843,7 @@ class PageTests(PageMixin, TestCase):
         address = reverse("data_export_files", args=(first.pk, second.pk))
         self.assertContains(response, f'<a href="{address}">Files, part 1</a>', html=True)
         self.assertContains(response, "2 files, ")
+        self.assertContains(response, "<p>Deleted a day since? Download all file parts again.</p>", html=True)
         self.assertEqual(response.content.decode().count("/export/files/"), 1)
         self.assertContains(response, "Files above 10 MB (compressed)")
         self.assertContains(response, 'href="mailto:contact@slopelog.com"')
@@ -1116,6 +1164,16 @@ class UploadPartsTests(PageMixin, TestCase):
             self.upload("new.gpx")
             self.assertTrue(self.contents(addresses) == left)
             self.assertTrue(self.contents(self.addresses()) == self.stored())
+
+    def test_after_a_deletion_only_all_parts_of_a_new_page_have_everything(self):
+        uploads = [self.upload(f"{number}.gpx", data=bytes([number]) * 900) for number in range(7)]
+        with patch("core.data_download.MAX_ZIP_BYTES", 3100):
+            before = self.contents(self.addresses()[:1])
+            uploads[0].delete()
+            addresses = self.addresses()
+            both = before.keys() | self.contents(addresses[1:]).keys()
+            self.assertEqual(len(self.stored().keys() - both), 1)
+            self.assertTrue(self.contents(addresses) == self.stored())
 
     def test_nothing_is_offered_without_data(self):
         self.upload(data=b"")
