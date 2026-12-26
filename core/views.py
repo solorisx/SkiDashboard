@@ -318,7 +318,10 @@ def _export_page(request, error=None, status=200):
 @login_required
 @require_http_methods(["GET", "HEAD", "POST"])
 def data_export(request):
-    """Download all of the signed-in user's data as a ZIP, built within the request."""
+    """Download all of the signed-in user's data as a ZIP, built within the request.
+
+    ``core.urls`` asks the user to confirm before a POST.
+    """
     if request.method != "POST":
         return _export_page(request)
     # The own limit first, so that a request over it leaves the lock alone

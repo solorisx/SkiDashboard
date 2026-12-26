@@ -72,7 +72,11 @@ urlpatterns = [
         name="account_delete",
     ),
     path("accounts/profile/", moved(views.profile_management), name="profile_management"),
-    path("accounts/export/", views.data_export, name="data_export"),
+    path(
+        "accounts/export/",
+        confirm_first("data_export", asked=changes)(views.data_export),
+        name="data_export",
+    ),
     path("accounts/strava/connection/", moved(views.strava_connection_view), name="strava-connection"),
     path("accounts/strava/unlink/", views.strava_unlink_view, name="strava-unlink"),
     path("cost/", include("cost.urls")),
