@@ -29,7 +29,8 @@ export const badges = {
   "badges.name.places.25": "A quarter of the ski areas of {place}",
   "badges.name.places.50": "Half of the ski areas of {place}",
   "badges.name.places.100": "Every ski area of {place}",
-  // A place as it reads in a sentence
+  // A place as it reads in a sentence. English only: a language with articles names the place first ("{place}: …")
+  // and leaves this one empty
   "badges.the": "the {place}",
   "badges.togo.lifts.one": "{count} lift to go",
   "badges.togo.lifts.other": "{count} lifts to go",

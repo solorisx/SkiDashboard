@@ -43,6 +43,7 @@ LOCK = "zz-lock:data_export"
 UPLOAD_BYTES = b"synthetic-upload-bytes"
 PLANTED = "synthetic-planted-value"  # stands under every key that is to be left out
 
+NOT_LINKED = {"connected": False, "athlete_id": None, "date_joined": None, "last_login": None, "profile": {}}
 S = {"total_elapsed_time", "total_distance", "total_ascent", "total_descent", "avg_speed", "max_speed"}
 A = {"id", "name"}
 V = {"valid_from", "valid_until", "price"}
@@ -241,7 +242,7 @@ class ExportContentTests(TestCase):
             ),
             (
                 data["account"],
-                {"username", "first_name", "last_name", "email", "email_addresses", "date_joined"},
+                {"username", "first_name", "last_name", "email", "email_addresses", "date_joined", "last_login"},
             ),
             (data["account"]["email_addresses"][0], {"address", "confirmed", "primary"}),
             (
@@ -261,9 +262,13 @@ class ExportContentTests(TestCase):
                     "is_premium",
                     "premium_plan",
                     "premium_expires_at",
+                    "premium_granted_at",
+                    "premium_payment_source",
+                    "last_strava_sync",
+                    "beta_tester",
                 },
             ),
-            (data["strava"], {"connected", "athlete_id", "profile"}),
+            (data["strava"], {"connected", "athlete_id", "date_joined", "last_login", "profile"}),
             (data["strava"]["profile"], {"id", "firstname", "city", "clubs", "login"}),
             (
                 activity,
@@ -279,6 +284,8 @@ class ExportContentTests(TestCase):
                     "max_heart_rate",
                     "total_calories",
                     "device_name",
+                    "sport_profile_name",
+                    "manually_modified",
                     "ski_area",
                     "trip_id",
                     "cost",
@@ -292,12 +299,13 @@ class ExportContentTests(TestCase):
             (activity["ski_area"], A),
             (activity["corrections"][0], {"kind", "created_at", "before", "after"}),
             (activity["cost"], {"amount", "currency"}),
-            (activity["sources"][0], {"provider", "external_id"}),
+            (activity["sources"][0], {"provider", "external_id", "imported_on", "last_synced_on"}),
             (activity["badges"][0], {"natural_key", "name", "achieved_on"}),
             (
                 lap,
                 S
                 | {"lap_index", "start_time", "end_time", "min_altitude", "max_altitude"}
+                | {"avg_heart_rate", "max_heart_rate", "total_calories"}
                 | {"lift_rides", "piste_rides"},
             ),
             (lap["lift_rides"][0], {"name", "osm_id", "uphill", "timestamp"}),
@@ -309,7 +317,7 @@ class ExportContentTests(TestCase):
             (
                 data["uploads"][0],
                 {"original_name", "size_bytes", "status", "created_on", "processed_on", "activity_id"}
-                | {"bulk", "strava_id", "title", "sport_type"},
+                | {"bulk", "strava_id", "title", "sport_type", "error"},
             ),
         ]
         for number, (obj, keys) in enumerate(expected):
@@ -349,6 +357,41 @@ class ExportContentTests(TestCase):
             [(False, True), (True, False)],
         )
 
+    def test_values_of_the_account_and_the_recording(self):
+        def on(day):
+            return datetime(2026, 2, day, 8, tzinfo=timezone.utc)
+
+        User.objects.filter(pk=self.user.pk).update(last_login=on(1))
+        UserProfile.objects.filter(user=self.user).update(
+            premium_granted_at=on(2),
+            premium_payment_source="manual",
+            premium_granted_by=self.other,
+            last_strava_sync=on(3),
+            beta_tester=True,
+        )
+        SocialAccount.objects.filter(user=self.user).update(date_joined=on(4), last_login=on(5))
+        ActivitySource.objects.filter(user=self.user, provider="strava").update(imported_on=on(6), last_synced_on=on(7))
+        UploadedFile.objects.filter(user=self.user).update(error="No track in it")
+        Activity.objects.filter(pk=self.activity.pk).update(sport_profile_name="Skiing", manually_modified=True)
+        self.activity.laps.update(avg_heart_rate=101, max_heart_rate=151, total_calories=51)
+
+        self.user.refresh_from_db()
+        data, day = self.data(), self.day()
+
+        def text(number):
+            return f"2026-02-0{number}T08:00:00+00:00"
+
+        self.assertEqual(data["account"]["last_login"], text(1))
+        profile = data["profile"]
+        self.assertEqual((profile["premium_granted_at"], profile["premium_payment_source"]), (text(2), "manual"))
+        self.assertEqual((profile["last_strava_sync"], profile["beta_tester"]), (text(3), True))
+        self.assertEqual((data["strava"]["date_joined"], data["strava"]["last_login"]), (text(4), text(5)))
+        self.assertEqual((day["sources"][0]["imported_on"], day["sources"][0]["last_synced_on"]), (text(6), text(7)))
+        self.assertEqual(data["uploads"][0]["error"], "No track in it")
+        self.assertEqual((day["sport_profile_name"], day["manually_modified"]), ("Skiing", True))
+        lap = day["laps"][0]
+        self.assertEqual((lap["avg_heart_rate"], lap["max_heart_rate"], lap["total_calories"]), (101, 151, 51))
+
     def test_id_notes_are_not_uploads(self):
         note = {"user": self.user, "data": b"", "size_bytes": 0, "compressed_bytes": 0, "status": "failed"}
         UploadedFile.objects.create(sha256="a" * 64, strava_id=43, bulk=True, **note)
@@ -377,15 +420,16 @@ class ExportContentTests(TestCase):
         data = self.data()
         joined = data["account"].pop("date_joined")
         self.assertTrue(joined)
+        self.assertIsNone(data["account"].pop("last_login"))
         self.assertEqual(
             data["account"],
             {"username": "plain", "first_name": "", "last_name": "", "email": "", "email_addresses": []},
         )
-        self.assertEqual(data["strava"], {"connected": False, "athlete_id": None, "profile": {}})
+        self.assertEqual(data["strava"], NOT_LINKED)
 
     def test_another_provider_is_not_the_strava_profile(self):
         SocialAccount.objects.filter(user=self.user).update(provider="another")
-        self.assertEqual(self.data()["strava"], {"connected": False, "athlete_id": None, "profile": {}})
+        self.assertEqual(self.data()["strava"], NOT_LINKED)
 
     def test_only_own_rows(self):
         data = self.data()
@@ -446,6 +490,7 @@ class ExportContentTests(TestCase):
         for text in (readme, page):
             self.assertIn("Strava profile", text)
             self.assertIn("ome recording details, such as the time and height of each point of a track", text)
+        self.assertNotIn("heart rate", readme)  # the days have it
         self.assertRegex(readme, r"Not in this download: - The original files you uploaded\.")
         self.assertIn("Not in it: your original uploads and", page)
         self.assertIn("(without original uploads and some recording details), correct it", privacy)

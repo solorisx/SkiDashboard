@@ -126,3 +126,41 @@ class UserProfile(models.Model):
             user_id = self.user_id
             transaction.on_commit(lambda: recalculate_completeness_task.delay(user_id), robust=True)
             transaction.on_commit(lambda: reassign_badges_task.delay(user_id), robust=True)
+
+
+class DataDownload(models.Model):
+    """A user's prepared data download, at most one per user (ADR-0017). Rules: core/data_download.py."""
+
+    class Status(models.TextChoices):
+        WAITING = "waiting", "Waiting"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Failed"
+        TOO_LARGE = "too_large", "Too large"
+
+    # The database deletes the row with the user too (migration), also for a release that doesn't know this table
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="data_download")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.WAITING)
+    requested_on = models.DateTimeField()
+    expires_on = models.DateTimeField(null=True, blank=True)  # empty until ready
+
+    def __str__(self):
+        return f"Data download {self.pk} ({self.status})"
+
+
+class DataDownloadPart(models.Model):
+    """One ZIP of a prepared download."""
+
+    # Only the database deletes the parts: Django would load their data on the admin's page for deleting a user.
+    # No index of its own: the unique constraint starts with it
+    download = models.ForeignKey(DataDownload, on_delete=models.DO_NOTHING, related_name="parts", db_index=False)
+    number = models.PositiveIntegerField()  # from 1
+    data = models.BinaryField()  # defer("data") in lists
+    size_bytes = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["download", "number"], name="datadownloadpart_unique_number"),
+        ]
+
+    def __str__(self):
+        return f"Part {self.number} of data download {self.download_id}"

@@ -12,14 +12,19 @@ const MINE = "slopelog-app-new";
 
 const POLICY = { "Content-Security-Policy": "default-src 'self'; script-src 'self'" };
 
-const VALUES: Record<string, unknown> = { cache: MINE, shell: SHELL, assets: ASSETS, policy: POLICY };
+const VALUES: Record<string, unknown> = { cache: MINE, shell: SHELL, assets: ASSETS, policy: POLICY, language: "en", texts: { failed: "Slopelog couldn't load.", again: "Try again", old_app: "Open the old app" } };
 
 type Listener = (event: unknown) => void;
 
 /** Runs a worker's script; `store` is the names of the caches and the addresses in each. */
-function load(name: "app-sw" | "app-sw-off" | "sw" | "sw-off", store = new Map<string, Set<string>>(), missing: string[] = []) {
+function load(
+  name: "app-sw" | "app-sw-off" | "sw" | "sw-off",
+  store = new Map<string, Set<string>>(),
+  missing: string[] = [],
+  values: Record<string, unknown> = {},
+) {
   const source = readFileSync(`../core/templates/pwa/${name}.js`, "utf8").replace(/\{\{ (\w+) \}\}/g, (_, key: string) =>
-    JSON.stringify(VALUES[key]),
+    JSON.stringify({ ...VALUES, ...values }[key]),
   );
   const listeners: Record<string, Listener> = {};
   const self = {
@@ -190,6 +195,17 @@ test("the note without a stored page carries the policy too", async () => {
   worker.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
   const response = await open(worker);
   expect(response.headers.get("content-security-policy")).toBe(POLICY["Content-Security-Policy"]);
+});
+
+test("in another language: its page is marked as stored, and the note is in it", async () => {
+  const page = SHELL.replace('lang="en"', 'lang="de"');
+  const worker = load("app-sw", undefined, [], { shell: page, language: "de", texts: { failed: "Geht nicht.", again: "Nochmals", old_app: "Alt" } });
+  worker.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+  const note = await (await open(worker)).text();
+  expect(note).toContain('<html lang="de">');
+  for (const text of ["Geht nicht.", ">Nochmals<", ">Alt<"]) expect(note).toContain(text);
+  await worker.run("install");
+  expect(await (await open(worker)).text()).toBe(page.replace('<html lang="de">', '<html lang="de" data-stored>'));
 });
 
 test("without a network: the built-in page", async () => {

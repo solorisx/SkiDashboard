@@ -421,7 +421,7 @@
         "properties": {
           "asset": {
             "maxLength": 100,
-            "pattern": "^[A-Za-z0-9_.-]+\\.m?js$",
+            "pattern": "^(?:(?:de|fr)/)?[A-Za-z0-9_.-]+\\.m?js$",
             "title": "Asset",
             "type": "string"
           },

@@ -112,8 +112,9 @@ The server's clock starts at `E2E_NOW` (`scripts/e2e-fixture.ts`); PostgreSQL ke
 
 - Without a build, `/app/` answers 503. Django tests don't need one.
 - `web/src/generated/` (API types from `api/schema/v1.json`, Tailwind theme from `static/css/design-tokens.css`) and `static/app/` are not committed.
+- One build per language (`scripts/build.mjs`, `vite.config.ts`): English is `static/app/index.html` with the files directly in `assets/`; every other folder in `web/src/messages/` becomes `<language>.html` with `assets/<language>/`, where imports of `messages/en/` lead to that folder and `LANGUAGE` is that language. The English files don't change with another language beside them. `npm run dev` is English; `CLIENT_LANGUAGE=de npm run dev` another one. `core/client_shell.py` picks the page by `language_of` (English and an error in the log if that build is missing); its worker is `/app/sw.js?lang=<language>`, for English `/app/sw.js`. The few sentences Django adds are in `core/shell_texts.py`. A new language also goes into `KNOWN` (`core/languages.py`) and the asset pattern in `api/client_errors.py` and `web/src/app/errorReport.ts`
 - Colours come from the design tokens and texts from `web/src/messages/`; `scripts/check-source.mjs` and oxlint fail otherwise.
-- Bundle budgets (gzip): 150 kB initial, 300 kB per lazy chunk and worker, and 700 kB for what the service worker stores at install: every file in `static/app/assets/` and the two marks. The same script fails unless the map library is one `maplibre-*.js` that imports no other file, so that it keeps its name between releases (`scripts/check-bundle.mjs`).
+- Bundle budgets (gzip), for each language: 150 kB initial, 300 kB per lazy chunk and worker, and 700 kB for what the service worker stores at install: every file of that build and the two marks. The same script fails unless the map library is one `maplibre-*.js` that imports no other file, so that it keeps its name between releases (`scripts/check-bundle.mjs`).
 - The Day page's map (MapLibre, needs WebGL2) takes its base layer from `GET /api/v1/map-config` and is loaded on that page only.
 
 ## Project Structure
@@ -205,6 +206,7 @@ SkiDashboard/
 ### Core App
 - **UserProfile** — User preferences: language, timezone, units, excluded lift types, season boundaries, premium fields (`is_premium*`, `is_premium_active()`)
 - **PremiumConfig** — Singleton premium settings
+- **DataDownload**, **DataDownloadPart** — A user's prepared data download, at most one, and its ZIP files (see [Data download](#data-download)). Use `defer("data")` in lists of parts
 
 ### Activities App
 - **Trip** — Groups of consecutive activities (auto-clustered). Has `name`, `auto_name`, `name_modified` flag, `start_date`, `end_date`
@@ -695,12 +697,12 @@ python3 manage.py shell
 - The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
 **Languages** (`core/languages.py`):
-- `APP_LANGUAGES` — the languages that are live besides English, e.g. `de` or `de,fr`; other names are dropped. Unset: English only. Set it on web and worker and restart both. Staff may have every language before it is live. No page is translated yet: that is the list `TRANSLATED` in `core/middleware.py`
+- `APP_LANGUAGES` — the languages that are live besides English, e.g. `de` or `de,fr`; other names are dropped. Unset: English only. Set it on web and worker and restart both. Staff may have every language before it is live. It decides which build of the new client a person gets. No page of Django is translated yet: that is the list `TRANSLATED` in `core/middleware.py`
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on
 - `NEW_CLIENT_USER_IDS` — comma-separated user ids (not emails) that may use them, or `all` for everyone; invalid entries are dropped, empty means nobody. It also decides where the pages are (`core/moved.py`): set it on web, worker and beat (mails read it) and restart all three. Back to the old app: set the ids again; no data changes. With `all` the site also stands on the client alone: `/sw.js` is the worker that removes itself (`core/templates/pwa/sw-off.js`), and the server pages link `/app/manifest.webmanifest`. A client that hasn't started shows a note with a link to `/old-app/` after 8 s
-- `NEW_CLIENT_WORKER` — `off` switches off the client's service worker (`/app/sw.js`, `core/templates/pwa/app-sw.js`), as `NEW_CLIENT_ENABLED` off does. Set it on the web service and restart. The address then answers with a worker that deletes the client's caches and unregisters itself, at each device's next start with a signal. Keep the address: a 404 would leave the old worker on the devices
+- `NEW_CLIENT_WORKER` — `off` switches off the client's service worker (`/app/sw.js`, with `?lang=` too, `core/templates/pwa/app-sw.js`), as `NEW_CLIENT_ENABLED` off does. Set it on the web service and restart. The address then answers with a worker that deletes the client's caches and unregisters itself, at each device's next start with a signal. Keep the address: a 404 would leave the old worker on the devices
   - Before a rollback to a version without `/app/sw.js`: set `NEW_CLIENT_WORKER=off` on the current version and leave it on for a while (a device is cleaned at its next `/app/` start), then redeploy the older one. Afterwards deploy a changed client build
 - `NEW_CLIENT_CSP` — the Content-Security-Policy of `/app/` and `/app/sw.js` (`core/csp.py`); no other page has one. Unset or anything but the two values below: only reported (`Content-Security-Policy-Report-Only`). `enforce`: refused. `off`: no header. Set it on the web service and restart. A device's stored page keeps the old policy until its worker has updated, normally at the next start with a signal. The same after a change of `MAP_TILE_URL`
   - Tiles: only `http(s)` with a plain host (no IPv6 literal) and perhaps a port gets in, `{s}` spelled out from `MAP_TILE_SUBDOMAINS` letter by letter (`abc` if empty). Anything else is left out with one warning per process: don't enforce while it is logged
@@ -722,6 +724,7 @@ python3 manage.py shell
   - `scheduled_strava_sync` ticks every 5 minutes (`STRAVA_SYNC_TICK_SECONDS`, `ignore_result=True`); it only sweeps when `StravaSyncSettings.enable_scheduled_sync` is on and `schedule_every_minutes` has elapsed since `last_run_at` (minimum 5, rounded up to the tick; admin changes apply without restarting beat). A cache lock prevents overlapping sweeps, per-user syncs are staggered 10 s apart, and each user's scan re-checks 3 days before `last_strava_sync` so failed imports are retried. Dispatch status (last run/success, users queued, consecutive failures, last error) shows in the Strava Sync Settings admin; it tracks queueing only, per-user sync errors are in the worker logs
   - `purge_unverified_users` daily at 03:17 UTC, `send_premium_expiry_reminders` daily at 08:00 UTC (a no-op while `PREMIUM_ENABLED` is off)
   - `check_database` daily at 06:20 UTC (see [Database check](#database-check))
+  - `clean_up_data_downloads` hourly at minute 50 (see [Data download](#data-download))
   - `weekly_osm_import_task` Wednesdays at 02:40 UTC queues a full OSM import, which is skipped if the file is unchanged. `OSM_WEEKLY_IMPORT_ENABLED` (default `true`; anything else switches it off) is read by each service on its own, so set it for all of them
   - Webhooks remain the primary real-time sync; the scheduled sweep is a reconciliation fallback
 - **Private Strava activities** (ADR-0016, `activities/private_days.py`): `UserProfile.strava_read_private`, off by default, asks Strava for `activity:read_all`. While it is off, `sync_strava_activity_task` imports no activity that Strava marks as private and that isn't here yet, whatever the token could do; the listings leave them out too. Any new way of importing from Strava has to go through that task. Switching it on queues the full import again; a private day older than 7 days arrives without a mail and without writing to Strava. One made public later comes with Strava's update event
@@ -828,7 +831,7 @@ With `ERROR_REPORT_EMAIL` set, each new server or worker error (a log record of 
 - The mail is sent by the worker (`core.tasks.send_error_report`). The request or task that hit the error waits for the publish: under 0.1 s if the broker refuses the connection, about 2 s if it never answers, and at most about 2.5 s if it answers slowly (no command is sent and no reply awaited after 1.5 s; one reply may take 1 s). DNS resolution is not covered by these limits
 - After a publish that failed or took over 1 s, the process reports nothing for 60 s; those errors are only in the logs. One publish waits for about 18 replies, so a broker that answers in more than about 80 ms each gets no reports
 - A new logger in `LOGGING` with `propagate: False` needs the `error_reports` handler, listed before `console`
-- Errors in the new client are mailed too: the browser posts the built-in error name, the route pattern and the position in a built file to `POST /api/v1/client-errors` (`web/src/app/errorReport.ts`, `api/client_errors.py`), never a message or a stack. Production builds only; at most 2 per page load, 2 per user and day (staff exempt) and 5 of the 20 mails a day. To find the line, build the mail's commit with source maps (`npx vite build --config vite.config.ts --sourcemap` in `web/`). API failures, network failures and failed `import()`s are not reported
+- Errors in the new client are mailed too: the browser posts the built-in error name, the route pattern and the position in a built file to `POST /api/v1/client-errors` (`web/src/app/errorReport.ts`, `api/client_errors.py`), never a message or a stack. Production builds only; at most 2 per page load, 2 per user and day (staff exempt) and 5 of the 20 mails a day. To find the line, build the mail's commit with source maps (`npx vite build --config vite.config.ts --sourcemap` in `web/`; for a file in `assets/de/` with `CLIENT_LANGUAGE=de` before it). API failures, network failures and failed `import()`s are not reported
 - Not covered: gunicorn timeouts, start-up and migration failures, a dead worker or broker, `django.security.*` and unreadable request bodies
 - Test it on web: `python manage.py shell -c "import logging; logging.getLogger('core').error('test')"`; a mail arrives. The same command sends no second mail within 24 h: to test again, use another logger, such as `'cost'` or `'osm'`
 
@@ -848,6 +851,16 @@ A finding is an `ERROR`, so it is mailed with its class name, on the first day, 
   - `default_version` newer: after a backup, `SELECT postgis_extensions_upgrade();` (not tried here), or live with the reminder
   - `default_version` older: don't upgrade. The database image is too old: change the image
 - `DatabaseCheckFailed`: a query of the check failed; the log line says which. Look in the database's log
+
+### Data download
+
+`core/data_download.py` (ADR-0017): `request_download` queues `core.tasks.prepare_data_download`, which builds the ZIP files (`build_parts` in `core/export.py`) and saves them for 24 hours. No page uses it yet.
+
+- Read a status through `current_status`: it knows what has expired, and that a download still waiting after an hour has failed
+- One download is prepared at a time over all users; other tasks try again every 30 s. Limits: 5 minutes, 10 MB per part, 100 MB together. Beyond them the status is `too_large`
+- A failure gives the use of the daily limit back, except after a killed worker or a second start
+- Both foreign keys are `ON DELETE CASCADE` in the database, so that a release that doesn't know the tables can delete accounts
+- After going back to such a release nothing deletes the rows. To keep the 24 hours: `TRUNCATE core_datadownload, core_datadownloadpart;`
 
 ## Performance Optimization
 

@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("core", "0014_delete_users_without_activities"),
+        ("core", "0015_data_download"),
     ]
 
     operations = [

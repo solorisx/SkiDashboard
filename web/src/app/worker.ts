@@ -1,8 +1,11 @@
 /** The page's side of the service worker (core/templates/pwa/app-sw.js): registering, updates and a new version. */
+import { LANGUAGE } from "../messages/language";
 import { followedTheme } from "./theme";
 
 const HOUR = 3_600_000;
 const THEME = "slopelog-theme";
+/** The worker holds one language. English keeps the address it always had. */
+const WORKER = LANGUAGE === "en" ? "/app/sw.js" : `/app/sw.js?lang=${LANGUAGE}`;
 
 /** The worker of another build than this page's, waiting for "Reload". */
 let ready: ServiceWorker | null = null;
@@ -71,7 +74,7 @@ function watch(worker: ServiceWorker) {
 
 async function register() {
   // Some browsers that refuse workers answer with nothing
-  const registration: ServiceWorkerRegistration | undefined = await navigator.serviceWorker.register("/app/sw.js", {
+  const registration: ServiceWorkerRegistration | undefined = await navigator.serviceWorker.register(WORKER, {
     scope: "/app/",
   });
   if (!registration) return;

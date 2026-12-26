@@ -51,7 +51,7 @@ function show(
   );
 }
 
-const rowButton = (date: string) => screen.getByRole("button", { name: new RegExp(`${t("price.edit", { date })}$`) });
+const rowButton = (date: string) => screen.getByRole("button", { name: new RegExp(`${t("price.edit", { price: "", date })}$`) });
 const openRow = async (date: string) => {
   await screen.findByRole("heading", { level: 1 });
   await vi.waitFor(() => rowButton(date));

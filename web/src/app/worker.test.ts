@@ -63,6 +63,15 @@ test("registers the worker of /app/ in a production build only", async () => {
   expect(register).toHaveBeenCalledWith("/app/sw.js", { scope: "/app/" });
 });
 
+test("in another language the worker has an address of its own", async () => {
+  vi.resetModules();
+  vi.doMock("../messages/language", () => ({ LANGUAGE: "de" }));
+  module = await import("./worker");
+  vi.doUnmock("../messages/language");
+  await start();
+  expect(register).toHaveBeenCalledWith("/app/sw.js?lang=de", { scope: "/app/" });
+});
+
 test("waits for the page to have loaded", async () => {
   vi.spyOn(document, "readyState", "get").mockReturnValue("interactive");
   await start();

@@ -9,7 +9,7 @@ import { api, ApiError, sentAt } from "../api/client";
 // Nothing is stored that couldn't be deleted: this file only loads together with signing out without a signal
 import "./SignedOut";
 import { offline, type State } from "./state";
-import { cacheOf, cachesOf, dropAnswers, holder } from "./wipe";
+import { ASSETS, cacheOf, cachesOf, dropAnswers, holder } from "./wipe";
 
 /** An answer that takes longer is replaced by the stored one. */
 export const WAIT_MS = 5000;
@@ -26,7 +26,7 @@ const OF_A_SEASON = /[?&]season=/;
  * fails when the schemas change, and says what to put here. It sees the schemas only: change this by hand when an address
  * gets another of them, or a field another meaning with the same type.
  */
-export const SHAPE = "4039f1198d2b";
+export const SHAPE = "c7085c479ab1";
 
 /** The same for everyone: these answers name no user. */
 const SHARED = /\/(map-config|areas\/\d+\/map)$/;
@@ -199,8 +199,7 @@ function noteArea(url: string) {
  * without a signal. The worker stores all files or none, and deletes those of other builds when it takes over.
  */
 async function canStart(user: string, name: string): Promise<boolean> {
-  const script = document.querySelector<HTMLScriptElement>('script[type="module"]')?.src;
-  const entry = new URL(name.slice(cachesOf(user).length), script || window.location.href);
+  const entry = new URL(name.slice(cachesOf(user).length), ASSETS);
   return !!(await caches.match(entry.href, { ignoreVary: true }));
 }
 
