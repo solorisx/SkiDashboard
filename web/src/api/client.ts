@@ -1,7 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch";
 
 import type { components, paths } from "../generated/api";
-import { BUT_NOTES, claim, csrfToken, dropAnswers, isAnother, wipe } from "../offline/wipe";
+import { BUT_NOTES, claim, csrfToken, dropAnswers, dropOwnAnswers, isAnother, wipe } from "../offline/wipe";
 
 export { csrfToken };
 
@@ -39,9 +39,14 @@ export const navigation = {
 export const session = { ended: () => {}, left: () => {}, other: () => {} };
 
 /** What is stored for reading without a signal (offline/store.ts). Not a search, nor what is changed on its page. */
-const KEPT = /\/api\/v1\/(me|map-config|recap|seasons?|days(\/\d+(\/map)?)?|trips(\/\d+)?|areas(\/totals|\/most-ridden|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
+const KEPT = /\/api\/v1\/(me|map-config|recap|seasons?|days(\/\d+(\/map)?)?|trips(\/\d+)?|badges|areas(\/totals|\/most-ridden|\/\d+\/(map|ridden))?)(\?(?!.*\bq=)|$)/;
 const isKept = ({ method, url }: Request) => method === "GET" && KEPT.test(url) && "caches" in window;
 const store = () => import("../offline/store");
+/** What is gone has to leave the stored answers. Without the file that keeps them nothing can pick it out: all go. */
+const forget = (by: (loaded: Awaited<ReturnType<typeof store>>) => Promise<unknown>) =>
+  store()
+    .then(by)
+    .catch(() => dropAnswers().catch(() => {}));
 /** A day, or a part of it: deleted, corrected, or found to be gone while doing so. */
 const DAY = /\/api\/v1\/days\/(\d+)/;
 /** A trip: its name is also on the pages of its days. */
@@ -57,8 +62,9 @@ async function liveOrStored(request: Request): Promise<Response> {
   // Handled below, or by who asked
   answer.catch(() => {});
   const { answer: choose } = await store().catch(async () => {
-    // Without that file signing out may not work without a signal either: then there must be nothing to delete
-    await dropAnswers().catch(() => {});
+    // Without that file signing out may not work without a signal either: then this build keeps nothing. Another one
+    // that starts without a signal has its own
+    await dropOwnAnswers().catch(() => {});
     return { answer: null };
   });
   return choose ? choose(request, answer, page) : answer;
@@ -83,16 +89,20 @@ const auth: Middleware = {
     }
     const day = !SAFE.has(request.method) && (response.ok || response.status === 404) && DAY.exec(request.url)?.[1];
     // Before the screen goes on and asks again
-    if (day) await store().then(({ dropDay }) => dropDay(day)).catch(() => {});
+    if (day) await forget(({ dropDay }) => dropDay(day));
     if (!SAFE.has(request.method) && (response.ok || response.status === 404) && TRIP.test(request.url)) {
       const answer = response.ok ? ((await response.clone().json()) as components["schemas"]["TripOut"]) : null;
-      await store().then(({ dropTrips }) => dropTrips(answer?.rides.map((ride) => ride.id) ?? [])).catch(() => {});
+      await forget(({ dropTrips }) => dropTrips(answer?.rides.map((ride) => ride.id) ?? []));
     }
     const stored = response.headers.has("X-Stored-At");
     const copy = !stored && isKept(request) ? response.clone() : null;
     // Which of them stay or go: offline/store.ts
     const remember = () => {
-      if (copy) void store().then(({ keep }) => keep(request.url, copy, sentAt.get(request))).catch(() => {});
+      if (!copy) return;
+      const by = ({ keep }: Awaited<ReturnType<typeof store>>) => keep(request.url, copy, sentAt.get(request));
+      // Refused or gone (store.ts `isGone`)
+      if (response.status === 403 || response.status === 404) void forget(by);
+      else void store().then(by).catch(() => {});
     };
     if (response.ok) {
       // Before anything of the answer is shown

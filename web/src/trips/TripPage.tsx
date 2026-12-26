@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 
 import { ApiError } from "../api/client";
 import { dayQuery } from "../api/days";
 import { renameTrip, type Trip, tripName, tripQuery, tripsQuery } from "../api/trips";
 import { NotFoundPage } from "../app/NotFoundPage";
-import { action, Failed, Heading, link, Loading, message, Page } from "../app/ui";
+import { action, columns, Failed, Heading, link, Loading, message, Page, secondary } from "../app/ui";
 import { Row } from "../days/DaysPage";
 import { newText } from "../days/newText";
 import { formatDateRange, formatDayMonth, formatNumber } from "../format";
@@ -16,9 +16,6 @@ import { Dotted } from "./TripsPage";
 const MOST_CHARACTERS = 200;
 /** Something that shows, as the server asks (api/trips.py): not only format characters, spaces, marks and blanks. */
 const VISIBLE = /[^\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Z}\u115f\u1160\u3164\uffa0\u2800]/u;
-
-const secondary =
-  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
 
 /** The date with the most metres down, or nothing. Two recordings on a date count together. */
 function best({ rides }: Trip) {
@@ -229,9 +226,6 @@ function Gone() {
       <Heading title={t("trip.notFound")} className={message}>
         {t("trip.notFound")}
       </Heading>
-      <Link className={link} to="/trips">
-        {t("trip.back")}
-      </Link>
     </Page>
   );
 }
@@ -245,10 +239,17 @@ function TripView({ id }: { id: number }) {
   const query = useQuery(tripQuery(id));
   // Also over what was shown before: the id is another trip's no more
   if (query.error instanceof ApiError && query.error.status === 404) return <Gone />;
-  if (query.isPending) return <Loading />;
+  // Wide in every state, so that nothing moves to the side as the trip arrives
+  if (query.isPending) {
+    return (
+      <Page wide>
+        <Loading />
+      </Page>
+    );
+  }
   if (!query.data) {
     return (
-      <Page>
+      <Page wide>
         <Heading title={t("trip.one")} className="text-2xl font-bold">
           {t("trip.one")}
         </Heading>
@@ -263,24 +264,30 @@ function TripView({ id }: { id: number }) {
   const areas = trip.name !== null || trip.areas.length > 2 ? trip.areas.map((area) => area.name).join("\u00a0· ") : "";
   const when = [formatDateRange(trip.start, trip.end), t("days.season", { season: trip.season.replace("-", "/") })];
   return (
-    <Page>
-      <p className="text-sm text-text-muted">
-        {areas && <span className="block font-semibold">{areas}</span>}
-        <Dotted parts={when} />
-      </p>
-      <Name trip={trip} />
-      {fresh && (
-        <p className="pt-3 text-xl font-extrabold">
-          <mark className="box-decoration-clone bg-new px-1.5 py-0.5 text-on-new">{fresh}</mark>
-        </p>
-      )}
-      <Figures trip={trip} />
-      <h2 className="pt-6 pb-2 text-xl font-bold">{t("trip.days")}</h2>
-      <ul className="rounded-xl border border-border bg-bg-card">
-        {trip.rides.map((ride) => (
-          <Row key={ride.id} day={ride} />
-        ))}
-      </ul>
+    <Page wide>
+      <div className={columns.narrow}>
+        <div>
+          <p className="text-sm text-text-muted">
+            {areas && <span className="block font-semibold">{areas}</span>}
+            <Dotted parts={when} />
+          </p>
+          <Name trip={trip} />
+          {fresh && (
+            <p className="pt-3 text-xl font-extrabold">
+              <mark className="box-decoration-clone bg-new px-1.5 py-0.5 text-on-new">{fresh}</mark>
+            </p>
+          )}
+          <Figures trip={trip} />
+        </div>
+        <div>
+          <h2 className="pt-6 pb-2 text-xl font-bold @min-[56rem]:pt-0">{t("trip.days")}</h2>
+          <ul className="rounded-xl border border-border bg-bg-card">
+            {trip.rides.map((ride) => (
+              <Row key={ride.id} day={ride} />
+            ))}
+          </ul>
+        </div>
+      </div>
     </Page>
   );
 }

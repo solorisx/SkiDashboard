@@ -11,12 +11,13 @@ import {
   seasonRiddenQuery,
   seasonTotalsQuery,
 } from "../api/areas";
+import { badgesQuery } from "../api/badges";
 import { api } from "../api/client";
 import { dayMapQuery, dayQuery, daysQuery, mapConfigQuery, seasonQuery } from "../api/days";
 import { createQueryClient } from "../app/queryClient";
 import { DELAY_MS, FRESH_MS, PAUSE_MS } from "./ahead";
 import { offline } from "./state";
-import { LIMIT } from "./store";
+import { LIMIT, SHAPE } from "./store";
 import { cacheOf, claim, wipe } from "./wipe";
 
 const SEASON = "2025-2026";
@@ -113,7 +114,7 @@ afterEach(() => {
 });
 
 const area = (id: number) => [`/api/v1/areas/${id}/map`, `/api/v1/areas/${id}/ridden`, `/api/v1/areas/${id}/ridden?season=${SEASON}`];
-const LISTS = ["map-config", "days?page=1&page_size=50", "season", "areas", `areas?season=${SEASON}`, "areas/totals", `areas/totals?season=${SEASON}`, "areas/most-ridden", `areas/most-ridden?season=${SEASON}`].map(
+const LISTS = ["map-config", "days?page=1&page_size=50", "season", "areas", `areas?season=${SEASON}`, "areas/totals", `areas/totals?season=${SEASON}`, "areas/most-ridden", `areas/most-ridden?season=${SEASON}`, "badges"].map(
   (path) => `/api/v1/${path}`,
 );
 const openArea = (id: number) => api.GET("/api/v1/areas/{area_id}/map", { params: { path: { area_id: id } } });
@@ -141,7 +142,7 @@ test("the addresses are those of the screens", async () => {
   const client = createQueryClient();
   await client.fetchInfiniteQuery(daysQuery);
   const all = [mapConfigQuery, seasonQuery, allAreasQuery, seasonAreasQuery(SEASON), allTotalsQuery, seasonTotalsQuery(SEASON), dayQuery(100)];
-  all.push(allMostRiddenQuery as never, seasonMostRiddenQuery(SEASON) as never);
+  all.push(allMostRiddenQuery as never, seasonMostRiddenQuery(SEASON) as never, badgesQuery as never);
   all.push(dayMapQuery(100) as never, areaMapQuery(7) as never, allRiddenQuery(7) as never, seasonRiddenQuery(7, SEASON) as never);
   for (const query of all) await client.fetchQuery(query as typeof seasonQuery);
   expect(asked.toSorted()).toEqual(ahead);
@@ -269,7 +270,7 @@ test("a plan without all time: this season only, and the refusal is asked for on
   localStorage.setItem("slopelog-areas", "[7]");
   answer = (path) => (/areas(\/totals|\/7\/ridden)?$/.test(path) ? refusal(403, "plan_limit") : byDefault(path));
   await startApp();
-  const all = new Set(["/api/v1/areas/totals", "/api/v1/areas/7/ridden"]);
+  const all = new Set(["/api/v1/areas/totals", "/api/v1/areas/7/ridden", "/api/v1/badges"]);
   expect(asked.filter((path) => all.has(path))).toEqual([]);
   expect(asked.slice(-2)).toEqual(["/api/v1/areas/7/map", `/api/v1/areas/7/ridden?season=${SEASON}`]);
 });
@@ -343,4 +344,26 @@ test("the installed app asks once that its storage stays; a tab never does", asy
   await startApp();
   expect(persist).toHaveBeenCalledOnce();
   Reflect.deleteProperty(navigator, "storage");
+});
+
+const OLDER = "slopelog-data-1-index-old.js";
+
+test("once the list and the last days are there, what only an older build could read goes", async () => {
+  await startApp(() => entries.set(OLDER, new Map()));
+  expect(asked).toContain("/api/v1/days/91/map");
+  expect([...entries.keys()]).not.toContain(OLDER);
+});
+
+test("with one of the last days missing, what an older build stored stays", async () => {
+  answer = (path) => (path === "/api/v1/days/96/map" ? refusal(500) : byDefault(path));
+  await startApp(() => entries.set(OLDER, new Map()));
+  expect(asked).toContain("/api/v1/days/91/map");
+  expect([...entries.keys()]).toContain(OLDER);
+});
+
+test("what another build stored isn't counted as this one's own", async () => {
+  const url = `${window.location.origin}/api/v1/season`;
+  const headers = { "X-Stored-At": String(Date.now()), "X-Stored-Size": "2", "X-Stored-Shape": SHAPE };
+  await startApp(() => entries.set(OLDER, new Map([[url, new Response("{}", { headers })]])));
+  expect(asked).toContain("/api/v1/season");
 });

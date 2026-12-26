@@ -5,21 +5,26 @@ Utility for generating shareable activity images with stats and mini map.
 import io
 import logging
 from datetime import timedelta
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 import matplotlib
 
 matplotlib.use("Agg")  # Use non-interactive backend
 import matplotlib.pyplot as plt
-from django.conf import settings
 from django.contrib.gis.geos import LineString
 from activities.devices import shown_device
+from activities.utils.image_basics import (
+    IMAGE_HEIGHT,
+    IMAGE_WIDTH,
+    _cut_to_width,
+    _draw_brand,
+    font_for,
+    get_font,
+    hex_to_rgb,
+    one_line,
+)
 from osm.geodesy import line_length_m
 
 logger = logging.getLogger(__name__)
-
-# Image dimensions for Instagram story format
-IMAGE_WIDTH = 1080
-IMAGE_HEIGHT = 1920
 
 # Activity share color scheme
 COLOR_BG = "#1a1a2e"  # Dark blue background
@@ -29,64 +34,6 @@ COLOR_ACCENT = "#0d6efd"  # Bootstrap primary blue
 COLOR_SUCCESS = "#198754"
 COLOR_WARNING = "#ffc107"
 COLOR_CARD_BG = "#2a2a3e"
-
-# Season share color scheme (premium, darker palette)
-COLOR_SEASON_BG = "#0f172a"  # Very deep navy
-COLOR_SEASON_CARD = "#1a2644"  # Card background
-COLOR_SEASON_CARD_ALT = "#1e2d52"  # Alternate card
-COLOR_SEASON_ACCENT = "#38bdf8"  # Sky blue
-COLOR_SEASON_GOLD = "#f59e0b"  # Amber/gold for highlights
-COLOR_SEASON_DIVIDER = "#1e3055"  # Subtle divider lines
-
-# Badge rarity colors (shared)
-RARITY_COLORS = {
-    "legendary": "#9333ea",
-    "platinum": "#cbd5e1",
-    "gold": "#f59e0b",
-    "silver": "#94a3b8",
-    "bronze": "#b45309",
-}
-
-
-def get_font(size, bold=False):
-    """
-    Get a font object. Falls back to default if custom fonts not available.
-    """
-    try:
-        if bold:
-            return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
-        return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size)
-    except Exception:
-        # Fallback to default font
-        return ImageFont.load_default()
-
-
-def hex_to_rgb(hex_color):
-    """Convert hex color to RGB tuple."""
-    hex_color = hex_color.lstrip("#")
-    return tuple(int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
-
-
-def _cut_to_width(draw, text, font, max_width):
-    """``text``, or its start and "…" when it is wider than ``max_width`` pixels."""
-    if draw.textlength(text, font=font) <= max_width:
-        return text
-    while text and draw.textlength(f"{text}…", font=font) > max_width:
-        text = text[:-1]
-    return f"{text.rstrip()}…"
-
-
-def _draw_brand(img, draw, text, middle_y, mark_height, font_size):
-    """The mark and ``text`` side by side, centred together, both on the line ``middle_y``."""
-    mark = Image.open(settings.BASE_DIR / "static" / "brand" / "mark-dark.png").convert("RGBA")
-    mark = mark.resize((round(mark.width * mark_height / mark.height), mark_height), Image.Resampling.LANCZOS)
-    font = get_font(font_size, bold=True)
-    gap = 20
-    # Where the letters end: the font's advance width adds blank space after the last one
-    text_mask, (text_offset, _) = font.getmask2(text, anchor="lm")
-    left = round((IMAGE_WIDTH - mark.width - gap - text_offset - text_mask.getbbox()[2]) / 2)
-    img.paste(mark, (left, middle_y - mark_height // 2), mark)
-    draw.text((left + mark.width + gap, middle_y), text, fill=hex_to_rgb(COLOR_TEXT_PRIMARY), anchor="lm", font=font)
 
 
 def generate_activity_map(activity, size=(600, 600)):
@@ -216,6 +163,17 @@ def format_duration(duration):
     return f"{minutes}:{secs:02d}"
 
 
+def _fitted_name(draw, name, font, longest, keep, max_width):
+    """(text, font) of a name: cut after ``keep`` letters when longer than ``longest``.
+
+    A name in the CJK font is cut at ``max_width`` pixels instead: its letters are far wider.
+    """
+    chosen = font_for(name, font)
+    if chosen is not font:
+        return _cut_to_width(draw, name, chosen, max_width), chosen
+    return (f"{name[:keep]}..." if len(name) > longest else name), font
+
+
 def create_shareable_image(activity):
     """
     Create a shareable Instagram story-sized image (1080x1920px) with activity details.
@@ -241,25 +199,21 @@ def create_shareable_image(activity):
     y_offset = 60
 
     # Activity name
-    activity_name = activity.name or "Ski Activity"
+    activity_name = one_line(activity.name) or "Ski Activity"
     # Wrap text if too long
-    if len(activity_name) > 25:
-        activity_name = activity_name[:22] + "..."
+    activity_name, font = _fitted_name(draw, activity_name, font_title, 25, 22, 1000)
 
-    draw.text(
-        (IMAGE_WIDTH // 2, y_offset), activity_name, fill=hex_to_rgb(COLOR_TEXT_PRIMARY), anchor="mt", font=font_title
-    )
+    draw.text((IMAGE_WIDTH // 2, y_offset), activity_name, fill=hex_to_rgb(COLOR_TEXT_PRIMARY), anchor="mt", font=font)
     y_offset += 100
 
     # Ski area badge
-    ski_area_name = activity.ski_area.name if activity.ski_area else "Unknown Area"
-    if len(ski_area_name) > 30:
-        ski_area_name = ski_area_name[:27] + "..."
+    ski_area_name = one_line(activity.ski_area and activity.ski_area.name) or "Unknown Area"
+    ski_area_name, font_area = _fitted_name(draw, ski_area_name, font_small, 30, 27, 960)
 
     # Draw rounded rectangle for ski area badge
     badge_height = 50
     badge_padding = 20
-    text_bbox = draw.textbbox((0, 0), ski_area_name, font=font_small)
+    text_bbox = draw.textbbox((0, 0), ski_area_name, font=font_area)
     text_width = text_bbox[2] - text_bbox[0]
     badge_width = text_width + badge_padding * 2
     badge_x = (IMAGE_WIDTH - badge_width) // 2
@@ -273,7 +227,7 @@ def create_shareable_image(activity):
         ski_area_name,
         fill=hex_to_rgb(COLOR_TEXT_PRIMARY),
         anchor="mm",
-        font=font_small,
+        font=font_area,
     )
     y_offset += badge_height + 40
 
@@ -395,7 +349,7 @@ def create_shareable_image(activity):
     for lap in activity.laps.all():
         for lift_ride in lap.liftride_set.select_related("aerialway").all():
             if lift_ride.aerialway:
-                lift_name = lift_ride.aerialway.name or f"Lift {lift_ride.aerialway.id}"
+                lift_name = one_line(lift_ride.aerialway.name) or f"Lift {lift_ride.aerialway.id}"
                 lift_counts[lift_name] += 1
 
     # Get piste rides for this activity (>500m only)
@@ -476,11 +430,9 @@ def create_shareable_image(activity):
             # Left column: Lifts
             if i < len(top_lifts):
                 lift_name, count = top_lifts[i]
-                display_name = lift_name[:18] + "..." if len(lift_name) > 18 else lift_name
+                display_name, font = _fitted_name(draw, lift_name, font_item_name, 18, 18, 420)
                 text = f"{count}× {display_name}"
-                draw.text(
-                    (left_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font_item_name
-                )
+                draw.text((left_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font)
             elif i == len(top_lifts) and other_lifts_count > 0:
                 text = f"{other_lifts_count}× Other lifts"
                 draw.text(
@@ -491,15 +443,13 @@ def create_shareable_image(activity):
             if i < len(top_pistes):
                 piste_id, count = top_pistes[i]
                 piste_name = (
-                    PisteRide.objects.filter(piste_id=piste_id).first().piste.name
-                    or PisteRide.objects.filter(piste_id=piste_id).first().piste.ref
+                    one_line(PisteRide.objects.filter(piste_id=piste_id).first().piste.name)
+                    or one_line(PisteRide.objects.filter(piste_id=piste_id).first().piste.ref)
                     or f"unnamed_{piste_id}"
                 )
-                display_name = piste_name[:18] + "..." if len(piste_name) > 18 else piste_name
+                display_name, font = _fitted_name(draw, piste_name, font_item_name, 18, 18, 420)
                 text = f"{count}× {display_name}"
-                draw.text(
-                    (right_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font_item_name
-                )
+                draw.text((right_x, y_offset), text, fill=hex_to_rgb(COLOR_TEXT_SECONDARY), anchor="mt", font=font)
             elif i == len(top_pistes) and other_pistes_count > 0:
                 text = f"{other_pistes_count}× Other pistes"
                 draw.text(
@@ -517,372 +467,6 @@ def create_shareable_image(activity):
     _draw_brand(img, draw, "slopelog.com", IMAGE_HEIGHT - 54, mark_height=64, font_size=48)
 
     return img
-
-
-def _draw_horiz_bar(draw, x, y, total_w, h, fill_ratio, fill_color, bg_color="#1e3055"):
-    """Draw a rounded horizontal progress bar."""
-    r = h // 2
-    draw.rounded_rectangle([(x, y), (x + total_w, y + h)], radius=r, fill=hex_to_rgb(bg_color))
-    fill_w = max(h, int(total_w * fill_ratio))
-    draw.rounded_rectangle([(x, y), (x + fill_w, y + h)], radius=r, fill=hex_to_rgb(fill_color))
-
-
-def _generate_monthly_pil_bars(draw, x, y, w, h, monthly_stats, accent, gold):
-    """
-    Draw a minimal bar chart for monthly descent directly with PIL.
-    Returns the y offset after drawing.
-    """
-    if not monthly_stats:
-        return y
-
-    max_descent = max((m["descent"] for m in monthly_stats), default=1) or 1
-    n = len(monthly_stats)
-    gap = max(4, w // (n * 6))
-    bar_w = (w - gap * (n + 1)) // n
-    label_font = get_font(20)
-
-    for i, month in enumerate(monthly_stats):
-        bx = x + gap + i * (bar_w + gap)
-        ratio = month["descent"] / max_descent
-        bar_h = max(4, int((h - 36) * ratio))
-        bar_y = y + (h - 36) - bar_h
-        color = gold if month["descent"] == max_descent else accent
-        draw.rounded_rectangle(
-            [(bx, bar_y), (bx + bar_w, y + h - 36)], radius=max(2, bar_w // 4), fill=hex_to_rgb(color)
-        )
-        # Month label
-        label = month["month"][:3]
-        draw.text((bx + bar_w // 2, y + h - 30), label, fill=hex_to_rgb("#64748b"), anchor="mt", font=label_font)
-
-    return y + h
-
-
-def create_season_share_image(
-    season_label,
-    season_start,
-    season_end,
-    stats,
-    top_ski_areas,
-    best_activity,
-    badges_by_rarity,
-    total_badge_count,
-    monthly_stats,
-    *,
-    from_garmin,
-):
-    """
-    Create a shareable Instagram story (1080×1920 px) with a full season summary.
-
-    Args:
-        season_label:     str like "2025-2026"
-        season_start/end: datetime objects for the season boundaries
-        stats:            dict – ski_days, total_descent, total_distance_km,
-                          total_lift_rides (all numeric, 0 if missing)
-        top_ski_areas:    list of dicts {ski_area__name, count}, up to 3
-        best_activity:    Activity instance or None (highest single-day descent)
-        badges_by_rarity: dict rarity → count
-        total_badge_count: int
-        monthly_stats:    list of {'month': 'Jan', 'descent': 12000}
-        from_garmin:      whether a day of the season was recorded with a Garmin device
-
-    Returns:
-        PIL Image (1080×1920 RGB)
-    """
-    img = Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), color=hex_to_rgb(COLOR_SEASON_BG))
-    draw = ImageDraw.Draw(img)
-
-    CARD = hex_to_rgb(COLOR_SEASON_CARD)
-    ACCENT = hex_to_rgb(COLOR_SEASON_ACCENT)
-    GOLD = hex_to_rgb(COLOR_SEASON_GOLD)
-    WHITE = hex_to_rgb(COLOR_TEXT_PRIMARY)
-    MUTED = hex_to_rgb("#64748b")
-    MUTED2 = hex_to_rgb("#94a3b8")
-    DIV = hex_to_rgb(COLOR_SEASON_DIVIDER)
-    CX = IMAGE_WIDTH // 2
-
-    # Fonts
-    f_season_yr = get_font(96, bold=True)
-    f_hero_num = get_font(86, bold=True)
-    f_hero_lbl = get_font(30)
-    f_section = get_font(28, bold=True)
-    f_stat_val = get_font(58, bold=True)
-    f_stat_lbl = get_font(24)
-    f_body = get_font(28)
-    f_small = get_font(24)
-    f_tiny = get_font(20)
-    f_branding = get_font(34, bold=True)
-
-    PAD = 72  # side padding
-
-    # ── Sky-blue accent stripe at very top ──────────────────────────────
-    draw.rectangle([(0, 0), (IMAGE_WIDTH, 5)], fill=ACCENT)
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 1 — Logo header  (y 5 → ~185)
-    # ─────────────────────────────────────────────────────────────────────
-    _draw_brand(img, draw, "Slopelog", 80, mark_height=84, font_size=68)
-    y = 148
-
-    draw.text((CX, y), "S E A S O N   R E C A P", fill=MUTED2, anchor="mt", font=f_tiny)
-    y += 34
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 2 — Season year + date range  (~185 → ~370)
-    # ─────────────────────────────────────────────────────────────────────
-    y += 18
-    parts = season_label.split("-")
-    year_display = f"{parts[0]} · {parts[1]}" if len(parts) == 2 else season_label
-    draw.text((CX, y), year_display, fill=WHITE, anchor="mt", font=f_season_yr)
-    y += 108
-
-    try:
-        start_str = season_start.strftime("%b %Y")
-        end_str = season_end.strftime("%b %Y")
-        date_range = f"{start_str}  –  {end_str}"
-    except Exception:
-        date_range = season_label
-    draw.text((CX, y), date_range, fill=MUTED2, anchor="mt", font=f_small)
-    y += 44
-
-    # Garmin's attribution for combined data, in place of the thin divider
-    if from_garmin:
-        draw.text(
-            (CX, y - 4), "Derived in part from Garmin device-sourced data.", fill=MUTED2, anchor="mt", font=f_body
-        )
-    else:
-        draw.line([(CX - 80, y), (CX + 80, y)], fill=ACCENT, width=2)
-    y += 28
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 3 — Hero descent stat  (~398 → ~618)
-    # ─────────────────────────────────────────────────────────────────────
-    y += 18
-    total_descent = int(stats.get("total_descent") or 0)
-    descent_str = f"{total_descent:,} m"
-
-    draw.text((CX, y), "↓", fill=ACCENT, anchor="mt", font=f_hero_num)
-    y += 94
-
-    draw.text((CX, y), descent_str, fill=WHITE, anchor="mt", font=f_hero_num)
-    y += 98
-
-    draw.text((CX, y), "vertical descent", fill=MUTED2, anchor="mt", font=f_hero_lbl)
-    y += 40
-
-    # Everest equivalent
-    if total_descent > 0:
-        everests = total_descent / 8848
-        if everests >= 1.0:
-            eq_text = f"≈ {everests:.1f}× the height of Everest"
-        else:
-            eq_text = f"≈ {total_descent / 1000:.1f} km straight down the mountain"
-        draw.text((CX, y), eq_text, fill=GOLD, anchor="mt", font=f_small)
-        y += 38
-    y += 6
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 4 — Three secondary stats  (~660 → ~800)
-    # ─────────────────────────────────────────────────────────────────────
-    draw.line([(PAD, y), (IMAGE_WIDTH - PAD, y)], fill=DIV, width=1)
-    y += 28
-
-    secondary = [
-        (str(int(stats.get("ski_days") or 0)), "Ski Days"),
-        (str(int(stats.get("total_lift_rides") or 0)), "Lift Rides"),
-        (f"{float(stats.get('total_distance_km') or 0):.0f} km", "Distance"),
-    ]
-    col_w = IMAGE_WIDTH // 3
-    for i, (val, lbl) in enumerate(secondary):
-        cx_col = i * col_w + col_w // 2
-        if i > 0:
-            sep_x = i * col_w
-            draw.line([(sep_x, y + 8), (sep_x, y + 104)], fill=DIV, width=1)
-        draw.text((cx_col, y + 4), val, fill=WHITE, anchor="mt", font=f_stat_val)
-        draw.text((cx_col, y + 74), lbl, fill=MUTED2, anchor="mt", font=f_stat_lbl)
-
-    y += 118
-    draw.line([(PAD, y), (IMAGE_WIDTH - PAD, y)], fill=DIV, width=1)
-    y += 28
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 5 — Mountains visited  (~846 → ~1080)
-    # ─────────────────────────────────────────────────────────────────────
-    draw.text((CX, y), "MOUNTAINS VISITED", fill=ACCENT, anchor="mt", font=f_section)
-    y += 44
-
-    if top_ski_areas:
-        bar_x = PAD
-        bar_w = IMAGE_WIDTH - PAD * 2
-        bar_h = 16
-        max_count = max(a["count"] for a in top_ski_areas)
-        area_fills = [COLOR_SEASON_ACCENT, "#60a5fa", "#818cf8"]
-
-        for i, area in enumerate(top_ski_areas[:3]):
-            name = (area.get("ski_area__name") or "Unknown Area")[:26]
-            count = area["count"]
-            ratio = count / max_count if max_count else 0
-            fill_col = area_fills[i] if i < len(area_fills) else COLOR_SEASON_ACCENT
-
-            draw.text((bar_x, y), name, fill=WHITE, anchor="lt", font=f_small)
-            count_label = f"{count} day{'s' if count != 1 else ''}"
-            draw.text((IMAGE_WIDTH - bar_x, y), count_label, fill=MUTED2, anchor="rt", font=f_small)
-            y += 30
-
-            _draw_horiz_bar(draw, bar_x, y, bar_w, bar_h, ratio, fill_col)
-            y += bar_h + 16
-
-        extra = len(top_ski_areas) - 3
-        if extra > 0:
-            draw.text(
-                (CX, y), f"+ {extra} more mountain{'s' if extra > 1 else ''}", fill=MUTED, anchor="mt", font=f_tiny
-            )
-            y += 28
-    else:
-        draw.text((CX, y), "No ski areas recorded", fill=MUTED, anchor="mt", font=f_body)
-        y += 38
-
-    draw.line([(PAD, y + 8), (IMAGE_WIDTH - PAD, y + 8)], fill=DIV, width=1)
-    y += 36
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 6 — Best day  (~1116 → ~1306)
-    # ─────────────────────────────────────────────────────────────────────
-    draw.text((CX, y), "BEST DAY", fill=GOLD, anchor="mt", font=f_section)
-    y += 44
-
-    card_x = PAD
-    card_w = IMAGE_WIDTH - PAD * 2
-    card_h = 148
-    draw.rounded_rectangle([(card_x, y), (card_x + card_w, y + card_h)], radius=18, fill=CARD)
-
-    if best_activity:
-        import pytz
-
-        tz = pytz.timezone(best_activity.timezone) if best_activity.timezone else pytz.UTC
-        local_dt = best_activity.start_time.astimezone(tz)
-        date_str = local_dt.strftime("%B %d, %Y")
-        area_name = (best_activity.ski_area.name if best_activity.ski_area else "Unknown Area")[:24]
-        best_desc = int(best_activity.total_descent or 0)
-        best_lifts = best_activity.num_lift_rides or 0
-        best_dist = round((best_activity.total_distance or 0) / 1000, 1)
-
-        cx_card = card_x + card_w // 2
-        draw.text((cx_card, y + 18), f"{date_str}  ·  {area_name}", fill=MUTED2, anchor="mt", font=f_small)
-        draw.text((cx_card, y + 54), f"↓ {best_desc:,} m", fill=GOLD, anchor="mt", font=f_stat_val)
-        draw.text((cx_card, y + 116), f"{best_lifts} lifts  ·  {best_dist} km", fill=MUTED2, anchor="mt", font=f_small)
-    else:
-        draw.text(
-            (card_x + card_w // 2, y + card_h // 2), "No activities recorded", fill=MUTED, anchor="mm", font=f_body
-        )
-
-    y += card_h + 14
-    draw.line([(PAD, y + 8), (IMAGE_WIDTH - PAD, y + 8)], fill=DIV, width=1)
-    y += 36
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 7 — Month by month  (~1356 → ~1594)
-    # ─────────────────────────────────────────────────────────────────────
-    draw.text((CX, y), "MONTH BY MONTH", fill=ACCENT, anchor="mt", font=f_section)
-    y += 44
-
-    chart_w = IMAGE_WIDTH - PAD * 2
-    chart_h = 180
-    draw.rounded_rectangle([(PAD, y), (PAD + chart_w, y + chart_h)], radius=16, fill=CARD)
-
-    if monthly_stats:
-        _generate_monthly_pil_bars(
-            draw, PAD + 16, y + 12, chart_w - 32, chart_h - 12, monthly_stats, COLOR_SEASON_ACCENT, COLOR_SEASON_GOLD
-        )
-    else:
-        draw.text((CX, y + chart_h // 2), "No data", fill=MUTED, anchor="mm", font=f_body)
-
-    y += chart_h + 14
-    draw.line([(PAD, y + 8), (IMAGE_WIDTH - PAD, y + 8)], fill=DIV, width=1)
-    y += 36
-
-    # ─────────────────────────────────────────────────────────────────────
-    # SECTION 8 — Achievements  (~1644 → ~1820)
-    # ─────────────────────────────────────────────────────────────────────
-    draw.text((CX, y), "ACHIEVEMENTS", fill=ACCENT, anchor="mt", font=f_section)
-    y += 44
-
-    rarity_order = ["legendary", "platinum", "gold", "silver", "bronze"]
-    earned = [(r, badges_by_rarity[r]) for r in rarity_order if badges_by_rarity.get(r)]
-
-    if earned:
-        n_cols = len(earned)
-        col_w2 = IMAGE_WIDTH // n_cols
-        circle_r = 26
-
-        for i, (rarity, count) in enumerate(earned):
-            bx = i * col_w2 + col_w2 // 2
-            rc = hex_to_rgb(RARITY_COLORS.get(rarity, "#6c757d"))
-            # Filled circle
-            draw.ellipse([(bx - circle_r, y), (bx + circle_r, y + circle_r * 2)], fill=rc)
-            # Count inside
-            draw.text((bx, y + circle_r), str(count), fill=WHITE, anchor="mm", font=f_section)
-            # Rarity label below
-            draw.text((bx, y + circle_r * 2 + 8), rarity.capitalize(), fill=MUTED2, anchor="mt", font=f_tiny)
-
-        y += circle_r * 2 + 36
-        draw.text(
-            (CX, y),
-            f"{total_badge_count} badge{'s' if total_badge_count != 1 else ''} earned",
-            fill=MUTED,
-            anchor="mt",
-            font=f_small,
-        )
-        y += 34
-    else:
-        draw.text((CX, y), "No achievements yet this season", fill=MUTED, anchor="mt", font=f_body)
-        y += 38
-
-    # ─────────────────────────────────────────────────────────────────────
-    # FOOTER — always pinned to bottom of canvas
-    # ─────────────────────────────────────────────────────────────────────
-    footer_y = IMAGE_HEIGHT - 82
-    draw.rectangle([(0, footer_y - 1), (IMAGE_WIDTH, IMAGE_HEIGHT)], fill=hex_to_rgb("#070c17"))
-    draw.line([(0, footer_y - 1), (IMAGE_WIDTH, footer_y - 1)], fill=ACCENT, width=2)
-    draw.text((CX, footer_y + 12), "slopelog.com", fill=ACCENT, anchor="mt", font=f_branding)
-    summary_label = "Premium Season Summary" if settings.PREMIUM_ENABLED else "Season Summary"
-    draw.text((CX, footer_y + 54), f"✦  {summary_label}  ✦", fill=MUTED, anchor="mt", font=f_tiny)
-
-    return img
-
-
-def generate_season_share_image_bytes(
-    season_label,
-    season_start,
-    season_end,
-    stats,
-    top_ski_areas,
-    best_activity,
-    badges_by_rarity,
-    total_badge_count,
-    monthly_stats,
-    *,
-    from_garmin,
-):
-    """
-    Generate season summary image and return as a BytesIO PNG.
-    Raises on failure.
-    """
-    img = create_season_share_image(
-        season_label=season_label,
-        season_start=season_start,
-        season_end=season_end,
-        stats=stats,
-        top_ski_areas=top_ski_areas,
-        best_activity=best_activity,
-        badges_by_rarity=badges_by_rarity,
-        total_badge_count=total_badge_count,
-        monthly_stats=monthly_stats,
-        from_garmin=from_garmin,
-    )
-    buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
-    buf.seek(0)
-    return buf
 
 
 def generate_activity_share_image_bytes(activity):

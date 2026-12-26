@@ -4,11 +4,12 @@ import datetime
 from typing import Literal
 
 from django.contrib.gis.db.models.functions import Area
-from django.db.models import OuterRef, Subquery
+from django.db.models import BigIntegerField, Case, F, Func, OuterRef, Subquery, Value, When
+from django.db.models.functions import Cast
 from django.http import Http404
 from ninja import Schema, Status
 
-from activities import days
+from activities import area_badges, days
 from activities.badges import BADGE_CONFIGS, shown
 from activities.delete_day import delete_day
 from activities.ride_edits import Busy
@@ -24,7 +25,7 @@ from .areas import Completeness
 from .base import ScopedRouter
 from .errors import ApiError, ErrorOut
 from .passes import SkiDays
-from .schemas import Instant, Metres, NamedArea, paged
+from .schemas import BadgeFamily, Instant, Metres, NamedArea, NamedPlace, Rarity, paged
 
 router = ScopedRouter()
 
@@ -86,8 +87,12 @@ class RunOut(Schema):
 
 class BadgeOut(Schema):
     name: str
-    rarity: Literal["bronze", "silver", "gold", "platinum", "legendary"]
+    rarity: Rarity
     description: str  # what the badge is awarded for; empty if there is no text
+    family: BadgeFamily | None = None  # this and what follows is optional for stored answers
+    step: Literal[25, 50, 75, 100] | None = None  # of lifts, pistes, or the areas of a country or region
+    area: NamedArea | None = None  # null also for a pass network, a country or a region
+    place: NamedPlace | None = None  # of the families "region" and "country"
 
     @staticmethod
     def resolve_description(badge):
@@ -323,6 +328,39 @@ def _season_pass(request, activity):
     return {"season_pass": covered.name or "" if covered else None, "season_pass_id": found}
 
 
+def _badges(scope, activity, day_area):
+    """The shown badges of the day, rarest first, each with its family and area or place.
+
+    One query, and one more for the names where the day has a badge of a country or region.
+    """
+    osm_id = Case(
+        When(
+            badge__natural_key__regex=r"^AREA:-?[0-9]+:",
+            then=Cast(Func(F("badge__natural_key"), Value(":"), Value(2), function="split_part"), BigIntegerField()),
+        )
+    )
+    of_key = area_maps.covered().filter(osm_id=OuterRef("area_osm_id"))
+    rows = (
+        scope.mine(ActivityBadge)
+        .filter(shown(), activity=activity)
+        .select_related("badge")
+        .annotate(area_osm_id=osm_id)
+        .annotate(area_pk=Subquery(of_key.values("pk")), area_name=Subquery(of_key.values("name")))
+    )
+    found = [(row, area_badges.parse_key(row.badge.natural_key)) for row in rows]
+    places = area_badges.place_names({key.place for _, key in found if key and key.place})
+    badges = []
+    for row, key in found:
+        badge = row.badge
+        badge.family, badge.step = (key.family, key.step) if key else (None, None)
+        badge.place = places.get(key.place) if key else None
+        badge.area = {"id": row.area_pk, "name": row.area_name} if row.area_pk else None
+        if badge.family == "visit":
+            badge.area = day_area
+        badges.append(badge)
+    return sorted(badges, key=lambda badge: (-badge.rarity_order, badge.name))
+
+
 @router.get("/days/{day_id}", response=DayOut)
 def get_day(request, day_id: int):
     activity = _day(request, day_id)
@@ -337,10 +375,6 @@ def get_day(request, day_id: int):
     )
     # Areas show all time, which a limited plan doesn't include
     area = activity.ski_area_id if is_premium_user(request.user) else None
-    badges = sorted(
-        (row.badge for row in scope.mine(ActivityBadge).filter(shown(), activity=activity).select_related("badge")),
-        key=lambda badge: (-badge.rarity_order, badge.name),
-    )
     row = _row(activity, rides.values())
     uncovered = row["processed"] and activity.ski_area is None and not row["lift_rides"]
     start = activity.start_position
@@ -358,7 +392,7 @@ def get_day(request, day_id: int):
         "season_day": days.season_day(scope, activity, bounds),
         "area_lifts": days.area_lifts(scope, request.user, area, rides.values()) if area else None,
         "runs": _runs(activity, laps, rides),
-        "badges": badges,
+        "badges": _badges(scope, activity, row["area"]),
         **_season_pass(request, activity),
         "corrected": activity.manually_modified,
         "strava_url": activity.get_strava_url(),

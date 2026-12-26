@@ -176,7 +176,7 @@ test("a pass that isn't there", async () => {
   show(notThere);
   expect(await screen.findByRole("heading", { name: t("pass.notFound") })).toBeDefined();
   expect(screen.queryByRole("button")).toBeNull();
-  expect(href(t("pass.all"))).toBe("/passes");
+  expect(href(t("passes.title"))).toBe("/passes");
 });
 
 test("an address that is no id", async () => {

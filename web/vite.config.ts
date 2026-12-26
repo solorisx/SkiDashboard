@@ -2,6 +2,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
+import { dropUnusedMapStyles } from "./vite.maplibre-css";
+
 const django = process.env.DJANGO_ORIGIN ?? "http://localhost:8000";
 
 export default defineConfig(({ command }) => ({
@@ -9,7 +11,7 @@ export default defineConfig(({ command }) => ({
   base: command === "build" ? "/static/app/" : "/app/",
   plugins: [react(), tailwindcss()],
   // Inline, so that no PostCSS config or package.json key is looked up
-  css: { postcss: { plugins: [] } },
+  css: { postcss: { plugins: [dropUnusedMapStyles] } },
   build: {
     outDir: "../static/app",
     emptyOutDir: true,
@@ -17,8 +19,9 @@ export default defineConfig(({ command }) => ({
       output: {
         codeSplitting: {
           groups: [
-            // The map library in a file of its own, which keeps its name while only our code changes
-            { name: "maplibre", test: /node_modules[\\/]maplibre-gl[\\/]/ },
+            // The map library's script in a file of its own, which keeps its name while only our code or what is left out
+            // of its stylesheet changes
+            { name: "maplibre", test: /node_modules[\\/]maplibre-gl[\\/].*\.m?js$/ },
             // What the first load needs stays one script; without this the bundler cuts it into several
             { name: "app", tags: ["$initial"] },
           ],

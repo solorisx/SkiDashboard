@@ -291,7 +291,7 @@ test("changing waits for the passes as they are now", async () => {
 test("a pass that isn't there is said so", async () => {
   show("/passes/8/edit", [mine]);
   expect(await screen.findByRole("heading", { level: 1, name: t("pass.notFound") })).toBeDefined();
-  expect(screen.getByRole("link", { name: t("pass.all") }).getAttribute("href")).toBe("/passes");
+  expect(screen.getByRole("link", { name: t("passes.title") }).getAttribute("href")).toBe("/passes");
   expect(document.querySelector("form")).toBeNull();
 });
 
@@ -486,4 +486,31 @@ test("a delete that failed says so and stays", async () => {
   fireEvent.click(button(t("form.deleteYes")));
   await vi.waitFor(() => expect(document.querySelector("[data-delete] [role=alert]")!.textContent).toBe(t("price.serverError")));
   expect(where()).toBe("/passes/7/edit");
+});
+
+const up = () => screen.getByRole("link", { name: t("pass.yours") });
+
+test("changing: the link up leads to the pass, and takes the form's place as Cancel does", async () => {
+  show("/passes/7/edit", [mine]);
+  await ready();
+  expect(up().getAttribute("href")).toBe("/passes/7");
+  fireEvent.click(up());
+  await vi.waitFor(() => expect(where()).toBe("/passes/7"));
+  expect(router.state.historyAction).toBe("REPLACE");
+});
+
+test("opened from the pass's page: the link up goes back, also where the app has started anew", async () => {
+  show(["/passes/7", { pathname: "/passes/7/edit", state: { fromPass: true } }], [mine]);
+  await ready();
+  // A memory router leaves no index in the window's history: as the browser has it
+  window.history.replaceState({ idx: 2 }, "");
+  fireEvent.click(up());
+  await vi.waitFor(() => expect(where()).toBe("/passes/7"));
+  expect(router.state.historyAction).toBe("POP");
+});
+
+test("a pass that isn't there: the link up leads to the tab", async () => {
+  show("/passes/8/edit", [mine]);
+  await screen.findByRole("heading", { level: 1, name: t("pass.notFound") });
+  expect(screen.queryByRole("link", { name: t("pass.yours") })).toBeNull();
 });

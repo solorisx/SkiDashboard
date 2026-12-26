@@ -2,7 +2,7 @@
 
 import math
 
-from django.db import connection
+from django.db import connection, transaction
 
 from . import history
 from .models import LiftFilterConfig
@@ -125,6 +125,17 @@ ALONG_SQL = """
 """
 
 
+def _without_jit(sql, params):
+    """The rows of a query over the pistes around a place.
+
+    The estimated cost grows with the table, so Postgres would compile the query, which takes many times as long as it.
+    """
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SET LOCAL jit = off")
+        cursor.execute(sql, params)
+        return cursor.fetchall()
+
+
 def _day_params(day, on_day, redrawn):
     cutoff = history.cutoff()
     newer_m, share = redrawn
@@ -146,9 +157,7 @@ def pistes_near(line, start, day, redrawn, on_day=()):
     """
     params = _day_params(day, on_day, redrawn)
     params |= {"run": (line or start).ewkt, "metres": PISTE_NEAR_M if line else PISTE_NEAR_START_M}
-    with connection.cursor() as cursor:
-        cursor.execute(PISTES_NEAR_SQL, params)
-        return dict(cursor.fetchall())
+    return dict(_without_jit(PISTES_NEAR_SQL, params))
 
 
 def gone_parts(line, start, names, refs, day, redrawn):
@@ -156,10 +165,8 @@ def gone_parts(line, start, names, refs, day, redrawn):
     params = _day_params(day, (), redrawn)
     if not params["cutoff"]:
         return []
-    with connection.cursor() as cursor:
-        params |= {"run": (line or start).ewkt, "metres": NEAR_M, "names": list(names), "refs": list(refs)}
-        cursor.execute(GONE_PARTS_SQL, params)
-        return [row[0] for row in cursor.fetchall()]
+    params |= {"run": (line or start).ewkt, "metres": NEAR_M, "names": list(names), "refs": list(refs)}
+    return [row[0] for row in _without_jit(GONE_PARTS_SQL, params)]
 
 
 def along(line, start, piste_ids):

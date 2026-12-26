@@ -1,0 +1,82 @@
+.maplibregl-ctrl button.maplibregl-ctrl-compass .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active-error .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background-error .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-waiting .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-geolocate:disabled .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-globe .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-globe-enabled .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-terrain .maplibregl-ctrl-icon
+.maplibregl-ctrl button.maplibregl-ctrl-terrain-enabled .maplibregl-ctrl-icon
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass:active
+.maplibregl-ctrl-scale
+.maplibregl-map:active .maplibregl-popup-track-pointer
+.maplibregl-map:hover .maplibregl-popup-track-pointer
+.maplibregl-popup
+.maplibregl-popup-anchor-bottom
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip
+.maplibregl-popup-anchor-bottom-left
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-content
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip
+.maplibregl-popup-anchor-bottom-right
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-content
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip
+.maplibregl-popup-anchor-left
+.maplibregl-popup-anchor-left .maplibregl-popup-tip
+.maplibregl-popup-anchor-right
+.maplibregl-popup-anchor-right .maplibregl-popup-tip
+.maplibregl-popup-anchor-top
+.maplibregl-popup-anchor-top .maplibregl-popup-tip
+.maplibregl-popup-anchor-top-left
+.maplibregl-popup-anchor-top-left .maplibregl-popup-content
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip
+.maplibregl-popup-anchor-top-right
+.maplibregl-popup-anchor-top-right .maplibregl-popup-content
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip
+.maplibregl-popup-close-button
+.maplibregl-popup-close-button:hover
+.maplibregl-popup-content
+.maplibregl-popup-tip
+.maplibregl-popup-track-pointer
+.maplibregl-popup-track-pointer *
+.maplibregl-popup-track-pointer *
+.maplibregl-pseudo-fullscreen
+.maplibregl-user-location-accuracy-circle
+.maplibregl-user-location-dot
+.maplibregl-user-location-dot-stale
+.maplibregl-user-location-dot-stale:after
+.maplibregl-user-location-dot:after
+.maplibregl-user-location-dot:before
+.maplibregl-user-location-dot:before
+@keyframes maplibregl-user-location-dot-pulse
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-compass .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active-error .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background-error .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-geolocate:disabled .maplibregl-ctrl-icon
+@media (forced-colors:active) .maplibregl-ctrl button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon
+@media (forced-colors:active) a.maplibregl-ctrl-logo
+@media (forced-colors:active) and (prefers-color-scheme:light) .maplibregl-ctrl button.maplibregl-ctrl-compass .maplibregl-ctrl-icon
+@media (forced-colors:active) and (prefers-color-scheme:light) .maplibregl-ctrl button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon
+@media (forced-colors:active) and (prefers-color-scheme:light) .maplibregl-ctrl button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon
+@media (forced-colors:active) and (prefers-color-scheme:light) .maplibregl-ctrl button.maplibregl-ctrl-geolocate:disabled .maplibregl-ctrl-icon
+@media (forced-colors:active) and (prefers-color-scheme:light) .maplibregl-ctrl button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon
+@media (forced-colors:active) and (prefers-color-scheme:light) a.maplibregl-ctrl-logo
+@media (prefers-reduced-motion:reduce) .maplibregl-user-location-dot:before
+[dir=rtl] .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip
+[dir=rtl] .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip
+[dir=rtl] .maplibregl-popup-anchor-left
+[dir=rtl] .maplibregl-popup-anchor-right
+[dir=rtl] .maplibregl-popup-anchor-top-left .maplibregl-popup-tip
+[dir=rtl] .maplibregl-popup-anchor-top-right .maplibregl-popup-tip
+a.maplibregl-ctrl-logo
+a.maplibregl-ctrl-logo.maplibregl-compact

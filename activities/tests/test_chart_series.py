@@ -1,10 +1,8 @@
 """Chart series must not be multiplied by the number of badges an activity has."""
 
-import io
 import json
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
-from unittest import mock
 
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import Point
@@ -62,15 +60,6 @@ class ChartSeriesBadgeJoinTests(TestCase):
 
         self.assertEqual(sum(week["descent"] for week in resp.context["weekly_current"]), 1500)
         self.assertEqual(resp.context["area_breakdown"], [{"name": "Verbier", "descent": 1500}])
-
-    def test_share_image_monthly_descent(self):
-        with mock.patch(
-            "activities.utils.image_generator.generate_season_share_image_bytes", return_value=io.BytesIO(b"png")
-        ) as generate:
-            resp = self.client.get(reverse("generate_season_share_image", args=["2025-2026"]))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(generate.call_args.kwargs["monthly_stats"], [{"month": "Jan", "descent": 1500}])
 
     def test_activity_list_keeps_badge_counts(self):
         resp = self.client.get(reverse("activity_list"), {"season": "2025-2026"})

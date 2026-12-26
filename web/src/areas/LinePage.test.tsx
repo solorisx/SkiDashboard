@@ -29,6 +29,7 @@ const MAP = areaMap(
   ],
 );
 const ALL: Ridden = {
+  days: 0,
   lifts: [
     { id: 1, first_ridden: "2025-01-10", rides: 23 },
     { id: 2, first_ridden: "2025-02-01", rides: 1 },
@@ -123,14 +124,25 @@ test("a ridden lift: sign, name, type, area, first day, rides and days, and the 
   await title("Chair 10");
   expect(await sentence()).toBe("First ridden 10 Jan 2025 · 23 rides on 14 days");
   expect(screen.getByText("chairlift")).toBeDefined();
+  // One link to the area, the one a level up
   expect(screen.getByRole("link", { name: "Fictive Peak" }).getAttribute("href")).toBe("/areas/3");
+  expect(document.querySelector("main a")).toBe(screen.getByRole("link", { name: "Fictive Peak" }));
   expect(dayLinks()).toHaveLength(14);
   // The days keep their device
   expect(screen.getAllByText("Suunto")).toHaveLength(14);
   expect(document.querySelector("[data-box]")?.getAttribute("data-box")).toBe("ridden");
+  expect(document.querySelector("[data-box]")?.classList.contains("bg-ridden")).toBe(true);
   expect(document.title).toBe("Chair 10 – Slopelog");
   expect(screen.getByText(t("day.osm"))).toBeDefined();
   expect(asked).toEqual(["days?page=1&page_size=50&lift_id=1"]);
+});
+
+test("a day of another area keeps that area's name in its row, the page's own lead with the date", async () => {
+  const away = { ...day(2, "2026-01-09"), area: { id: 9, name: "Far Side" } };
+  show("/areas/3/lifts/1", { days: total([day(1), away]) });
+  await vi.waitFor(() => expect(dayLinks()).toHaveLength(2));
+  expect(dayLinks().map((link) => link.textContent!.includes("Far Side"))).toEqual([false, true]);
+  expect(dayLinks()[0]!.textContent).not.toContain("Fictive Peak");
 });
 
 test("one ride on one day, and an unnamed lift", async () => {
@@ -166,6 +178,7 @@ test("a piste up to half ridden says how much, with its days and a box filled th
   expect(dayLinks()).toHaveLength(2);
   const box = document.querySelector<HTMLElement>("[data-box]")!;
   expect(box.getAttribute("data-box")).toBe("part");
+  expect(box.querySelector("span")!.classList.contains("bg-ridden")).toBe(true);
   expect((box.firstElementChild as HTMLElement).style.height).toBe("30%");
 });
 
@@ -323,7 +336,7 @@ test("the block shows without rides and when the rides fail, not while they load
   expect(osmLinks()).toHaveLength(2);
 });
 
-const earlier = { lifts: [{ id: 1, first_ridden: "2024-12-05", rides: 2 }], pistes: [], excluded_lift_types: [] };
+const earlier = { days: 1, lifts: [{ id: 1, first_ridden: "2024-12-05", rides: 2 }], pistes: [], excluded_lift_types: [] };
 
 test("opened from a season it has that season's rides and days, and leads back into it", async () => {
   const { asked } = show("/areas/3/lifts/1?season=2024-2025", { season: replies(earlier), days: total(listOf(1)) });
@@ -388,4 +401,22 @@ test("a past season without a ride offers the area, not what is left", async () 
   show("/areas/3/lifts/4?season=2024-2025", { days: total([]) });
   await sentence();
   expect(screen.getByRole("link", { name: t("area.see") }).getAttribute("href")).toBe("/areas/3?season=2024-2025");
+});
+
+test("the link up leads to the area in the season of the address, by name once the map is there", async () => {
+  show("/areas/3/lifts/1?season=2024-2025");
+  await title("Chair 10");
+  expect(screen.getByRole("link", { name: "Fictive Peak" }).getAttribute("href")).toBe("/areas/3?season=2024-2025");
+});
+
+test("while loading, the link up is there without the area's name", async () => {
+  show("/areas/3/lifts/1", { map: () => new Promise<Response>(() => {}) });
+  await settle();
+  expect(document.querySelector("main a")?.getAttribute("href")).toBe("/areas/3");
+  expect(document.querySelector("main a")?.textContent).toBe(t("area.title"));
+});
+
+test("an area that is gone: up to the areas, not to the area", async () => {
+  show("/areas/3/lifts/1", { map: () => error(404, "not_found") });
+  expect((await screen.findByRole("link", { name: t("areas.title") })).getAttribute("href")).toBe("/areas");
 });

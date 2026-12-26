@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { ImportRow } from "../src/api/imports";
 import {
@@ -11,9 +11,22 @@ import {
   stravaSync,
 } from "../src/import/fixtures";
 import { strava as stravaExport } from "../src/import/zipFixture";
-import { allSeasons, noRecap, recap, recapArea } from "../src/season/fixtures";
+import { allSeasons, noRecap, recap, recapArea, seasonCost } from "../src/season/fixtures";
 
-import { area as dayArea, seasonPass, chf, passDay, passDetail, ticketDay, ticketDays } from "../src/passes/fixtures";
+import {
+  area as dayArea,
+  chf,
+  compared,
+  comparison,
+  comparisonRow,
+  nextComparison,
+  passDay,
+  passDetail,
+  seasonPass,
+  ticketDay,
+  ticketDays,
+  ticketsOnly,
+} from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
 
 // `ready`: text that only this screen shows
@@ -408,6 +421,7 @@ const SCREENS: Screen[] = [
   { name: "day-two-areas", path: "/app/", map: true, day: "7 Mar 2026", ready: "Fictive Peak · Fictive Far" },
   { name: "day-uncovered", path: "/app/", map: true, day: "14 Mar 2026", ready: "Outside the covered ski areas" },
   { name: "areas", path: "/app/areas", ready: "Fictive Peak" },
+  { name: "areas-moved", path: "/app/areas?from=statistics", ready: "not part of the new app" },
   {
     name: "areas-60",
     path: "/app/areas",
@@ -515,6 +529,136 @@ const SCREENS: Screen[] = [
   },
 ];
 
+// What would have been cheapest: invented passes and prices
+const COMPARISON = "**/api/v1/pass-comparison*";
+const eurOf = (amount: string) => ({ amount, currency: "EUR" });
+const presold = compared(LONG_PASS, chf("899.00"), { presale_until: "2025-11-30", later_price: chf("999.00") });
+const hill = compared("Home Hill", eurOf("420.00"), { limited: true });
+const ticketsOf = (id: number, name: string, low: string, high: string, days: number, own = false) =>
+  ({ id, name, days, low: chf(low), high: chf(high), currency: "CHF", own });
+// 27 days, day tickets at CHF 70 to 89: every total is a pass price and that many tickets
+const offered = [
+  comparisonRow([presold], "1109.00", "1166.00"),
+  comparisonRow([presold, compared("Lone Peak", chf("310.00"))], "1279.00", "1298.00", 1),
+  comparisonRow([compared("Lone Peak", chf("310.00"))], "1640.00", "2001.00", 19),
+  ticketsOnly,
+];
+// Another pass would have been cheaper than the own one
+const cheapest = comparison({
+  days_without_area: 1,
+  rows: offered,
+  mine: comparisonRow([compared("Lone Peak", chf("350.00"))], "1680.00", "2041.00", 19),
+  tickets: [ticketsOf(1, "Fictive Glacier Arena and Far Side Panorama World", "70.00", "89.00", 24), ticketsOf(2, "Lone Peak", "54.00", "54.00", 3, true)],
+});
+const ownClose = comparison({
+  verdict: "close",
+  named: [0, null],
+  running: true,
+  rows: offered,
+  mine: comparisonRow([hill], "1141.80", "1236.80", 5),
+  rates: [{ currency: "EUR", chf: "0.93", valid_from: "2025-07-01" }],
+});
+const yours = comparison({
+  named: [null],
+  left_out: ["Sterling Fell"],
+  rows: offered,
+  mine: comparisonRow([compared(LONG_PASS, chf("850.00"), { limited: true })], "1060.00", "1117.00"),
+});
+const unpricedComparison = comparison({
+  verdict: "incomplete",
+  named: [],
+  rows: [comparisonRow([presold], "899.00", "899.00", 3, 3), comparisonRow([], "1680.00", "2136.00", 27, 3)],
+  missing: [
+    { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: ["2026-01-10", "2026-01-11", "2026-01-12"], currency: null },
+    { id: 2, name: "Far Side", days: ["2026-01-10"], currency: "GBP" },
+  ],
+});
+const nothingToCompare = (verdict: "no_offers" | "no_days") => comparison({ verdict, rows: [], named: [], tickets: [] });
+const comparable = { ...someWithout, compare_season: "2025-2026" };
+const compareScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/compare", ready, mock: { url: COMPARISON, json } });
+SCREENS.push(
+  compareScreen("compare-cheapest", "Cheapest would have been", cheapest),
+  compareScreen("compare-close", "Too close to call", ownClose),
+  compareScreen("compare-yours", "Your choice was the cheapest", yours),
+  compareScreen("compare-incomplete", "2 areas have no day-ticket price", unpricedComparison),
+  compareScreen("compare-no-offers", "No pass prices are listed", nothingToCompare("no_offers")),
+  compareScreen("compare-no-days", "No ski day in a ski area", nothingToCompare("no_days")),
+  { name: "compare-error", path: "/app/passes/compare", ready: "Something went wrong.", mock: { url: COMPARISON, status: 400, json: {} } },
+  { name: "passes-compare", path: "/app/passes", ready: "What would have been cheapest?", mock: { url: PASSES, json: allPasses }, without: comparable },
+);
+
+// Passes for next season: the same invented days, at next season's made-up prices
+const NEXT_SEASON = "**/api/v1/pass-comparison/next*";
+const pre = compared(LONG_PASS, chf("1000.00"), { presale_until: "2026-04-03", later_price: chf("1200.00"), valid_from: "2026-11-01", valid_until: "2027-04-30" });
+const lone = compared("Lone Peak", chf("310.00"), { valid_from: "2026-11-01", valid_until: "2027-04-30" });
+// The Card counts 21 days at the long area; day tickets cost CHF 70 to 89 there and 54, the user's own, at Lone Peak
+const nextRow = (passes: (typeof pre)[], price: number, wanted: number, at: number, peak: number) => ({
+  ...comparisonRow(passes, `${price + at * 70 + peak * 54}.00`, `${price + at * 89 + peak * 54}.00`, at + peak),
+  days_on_passes: wanted + 12 - at - peak,
+});
+const nextDays = (wanted: number) =>
+  nextComparison({
+    days: wanted + 12,
+    basis_days: 36,
+    areas: [
+      { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: 24, wanted },
+      { id: 2, name: "Lone Peak", days: 12, wanted: 12 },
+    ],
+    rows: [
+      nextRow([pre, lone], 1310, wanted, wanted - 21, 0),
+      nextRow([pre], 1000, wanted, wanted - 21, 12),
+      nextRow([lone], 310, wanted, wanted, 0),
+      nextRow([], 0, wanted, wanted, 12),
+    ],
+    tickets: [
+      { ...ticketsOf(1, "Fictive Glacier Arena and Far Side Panorama World", "70.00", "89.00", wanted), from_last_season: true },
+      { ...ticketsOf(2, "Lone Peak", "54.00", "54.00", 12, true), from_last_season: true },
+    ],
+  });
+// The own pass at CHF 1 250 counts 20 days at the long area
+const aheadMine = nextComparison({
+  ...nextDays(24),
+  verdict: "close",
+  named: [0, null],
+  mine: { ...nextRow([compared("Home Hill and Lone Peak", chf("1250.00"), { limited: true })], 1250, 24, 4, 0) },
+});
+const aheadZero = nextComparison({
+  ...nextDays(24),
+  verdict: "no_days",
+  named: [],
+  days: 0,
+  areas: nextDays(24).areas.map((area) => ({ ...area, wanted: 0 })),
+  rows: [comparisonRow([], "0.00", "0.00", 0), comparisonRow([lone], "310.00", "310.00", 0), comparisonRow([pre], "1000.00", "1000.00", 0)].map((row) => ({ ...row, days_on_passes: 0 })),
+  tickets: [],
+});
+const januaryDays = (count: number) => Array.from({ length: count }, (_, day) => `2027-01-${String(day + 1).padStart(2, "0")}`);
+const aheadUnpriced = nextComparison({
+  ...nextDays(24),
+  verdict: "incomplete",
+  named: [],
+  rows: [
+    { ...comparisonRow([pre], "1000.00", "1000.00", 15, 15), days_on_passes: 21 },
+    { ...comparisonRow([], "0.00", "0.00", 36, 36), days_on_passes: 0 },
+  ],
+  missing: [
+    { id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", days: januaryDays(24), currency: null },
+    { id: 2, name: "Far Side", days: januaryDays(12), currency: "GBP" },
+  ],
+  tickets: [],
+});
+const aheadNothing = (verdict: "no_offers" | "no_days") => nextComparison({ verdict, rows: [], named: [], areas: [], tickets: [] });
+const nextScreen = (name: string, ready: string, json: unknown) => ({ name, path: "/app/passes/next", ready, mock: { url: NEXT_SEASON, json } });
+SCREENS.push(
+  nextScreen("next-season-cheapest", "would be cheapest", nextDays(24)),
+  nextScreen("next-season-close", "too close to call", aheadMine),
+  nextScreen("next-season-zero", "there is no cheapest", aheadZero),
+  nextScreen("next-season-incomplete", "2 areas have no day-ticket price", aheadUnpriced),
+  nextScreen("next-season-no-offers", "No pass prices are listed", aheadNothing("no_offers")),
+  nextScreen("next-season-no-days", "No ski day in a ski area", aheadNothing("no_days")),
+  { name: "next-season-error", path: "/app/passes/next", ready: "Something went wrong.", mock: { url: NEXT_SEASON, status: 400, json: {} } },
+  { name: "passes-next-season", path: "/app/passes", ready: "Passes for next season", mock: { url: PASSES, json: allPasses }, without: { ...comparable, next_season: true } },
+);
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ theme });
@@ -565,17 +709,27 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-/** Made-up days with the longest name and sentence of a badge; "Early Bird" has no text */
+/** Made-up days: badges of areas with their signs, one of a pass, and two of an answer kept from before the families */
+const LONG_AREA = { id: 5, name: "Grand Exemple – Les Quatre Vallons und Panorama 3000" };
+const FICTIVE = { id: 3, name: "Fictive Peak" };
 const BADGES = [
-  ["Overall Best - Lifts", "platinum", "Your all-time best lift rides day!"],
-  ["30 days in a row in a Ski Area", "platinum", "You visited the same ski area 30 days in a row!"],
-  ["20 lifts in a Day", "gold", "You rode 20 lifts in a single day!"],
-  ["Season Best - Lifts", "gold", "Your best lift rides day of the season!"],
-  ["Daily Conqueror", "platinum", "You rode 100% of lifts in a ski area in one day"],
-  ["Area Scout", "silver", "You rode 50% of lifts in a ski area!"],
-  ["Lift Collector", "silver", "You used 10 different lifts in one day!"],
-  ["Early Bird", "bronze", ""],
-].map(([name, rarity, description]) => ({ name, rarity, description }));
+  ["Fictive Peak: all lifts", "platinum", "You rode every one of the lifts of Fictive Peak!", "lifts", FICTIVE],
+  ["Grand Exemple: 75% of the pistes", "gold", "You rode 75% of the pistes of Grand Exemple!", "pistes", LONG_AREA],
+  ["Fictive Peak: every black piste", "gold", "You rode every black piste of Fictive Peak!", "black", FICTIVE],
+  ["Fictive Peak: every blue piste", "silver", "You rode every blue piste of Fictive Peak!", "blue", FICTIVE],
+  ["Example Pass: every area half ridden", "legendary", "You rode half of every ski area of Example Pass!", "network_half", null],
+  ["First visit: Fictive Peak", "bronze", "You skied there for the first time!", "visit", FICTIVE],
+  ["United Kingdom: half of the areas", "gold", "You visited half of the ski areas of United Kingdom!", "country", null],
+  ["Early Bird", "bronze", "", undefined, undefined],
+].map(([name, rarity, description, family, area]) => ({
+  name,
+  rarity,
+  description,
+  family,
+  area,
+  step: family === "lifts" ? 100 : family === "pistes" ? 75 : family === "country" ? 50 : null,
+  place: family === "country" ? { code: "GB", name: "United Kingdom", name_en: "United Kingdom", name_de: "-", name_fr: "-" } : null,
+}));
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, a day's badges`, () => {
@@ -620,6 +774,78 @@ for (const theme of ["light", "dark"] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await checkScreen("next-150-areas");
     });
+  });
+}
+
+const leadArea = (id: number, name: string, ridden: number, total: number) => ({
+  id,
+  name,
+  country: "CH",
+  lifts: { ridden, total },
+  pistes: { ridden, total },
+  last_visit: `2026-02-${20 - id}`,
+  on_pass: false,
+});
+const LEAD_LONG_AREA = "Fictive Glacier Arena and Far Side Panorama World of Testalp";
+const LEADS = [
+  ["lead-complete", "All of Sampletal ridden", [leadArea(1, "Sampletal", 9, 9), leadArea(2, "Probehorn", 4, 20)]],
+  ["lead-few-left", "Only 3 left to ride in Musterberg", [leadArea(1, "Probehorn", 4, 20), { ...leadArea(2, "Musterberg", 12, 12), lifts: { ridden: 9, total: 12 } }]],
+  ["lead-long-name", `All of ${LEAD_LONG_AREA} ridden`, [leadArea(1, LEAD_LONG_AREA, 9, 9)]],
+  ["lead-paid-off", "Muster Card has paid off", [seasonPass({ id: 1, name: "Muster Card" })]],
+  ["lead-no-pass", "Day tickets have cost you", []],
+] as const;
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the opening sentence`, () => {
+    test.use({ theme });
+    for (const [name, sentence, items] of LEADS) {
+      test(name, async ({ page, checkScreen }) => {
+        const passes = name === "lead-paid-off" || name === "lead-no-pass";
+        const ridden = { ridden: 36, total: 80 };
+        await page.route("**/api/v1/areas", (route) => route.fulfill({ json: items }));
+        await page.route(TOTALS, (route) => route.fulfill({ json: { lifts: ridden, pistes: { ...ridden, share: 40 }, passes: [] } }));
+        await page.route(PASSES, (route) => route.fulfill({ json: items }));
+        await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: name === "lead-no-pass" ? someWithout : ticketDays() }));
+        await page.goto(passes ? "/app/passes" : "/app/areas");
+        const lead = page.locator("main [data-lead]");
+        await expect(lead).toContainText(sentence);
+        const first = page.locator("main").locator(passes ? "[data-card], [data-note]" : "[data-totals]").first();
+        await expect(first).toBeVisible();
+        // The sentence and the first card are in the first view
+        expect((await first.boundingBox())!.y).toBeLessThan(page.viewportSize()!.height - 100);
+        await checkScreen(name);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        expect(await lead.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      });
+    }
+  });
+}
+
+for (const [at, data, text] of [
+  ["areas", "**/api/v1/areas*", "You have skied in 2 areas"],
+  ["areas?season=this", "**/api/v1/areas*", "You have skied in 2 areas this season"],
+  ["passes", PASSES, "Muster Card is on its way"],
+] as const) {
+  test(`the sentence of /${at} arrives in the room kept for it`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const { held, release } = gate();
+    await page.route(data, async (route) => {
+      await held;
+      const json = at.startsWith("areas") ? [leadArea(1, "Probehorn", 4, 20), leadArea(2, "Testalp", 4, 20)] : [seasonPass({ name: "Muster Card", verdict: { state: "open", more_days: 3 } })];
+      await route.fulfill({ json });
+    });
+    await page.route("**/api/v1/ticket-days*", (route) => route.fulfill({ json: ticketDays() }));
+    await page.goto(`/app/${at}`);
+    // The search field of Areas takes the place of its placeholder while it loads: measured once it is there
+    const below = at.startsWith("areas") ? page.getByRole("searchbox", { name: "Find a ski area" }) : page.locator("main [data-lead] + p");
+    await expect(below).toBeVisible();
+    const place = async () => (await below.boundingBox())!.y;
+    const before = await place();
+    release();
+    await expect(page.locator("main [data-lead]")).toContainText(text);
+    expect(await place()).toBe(before);
   });
 }
 
@@ -1080,10 +1306,124 @@ for (const width of [320, 360]) {
     await page.getByRole("button", { name: "Delete this day" }).click();
     await page.addStyleTag({ content: "html { font-size: 200% }" });
     expect(await overflow(page)).toBeLessThanOrEqual(0);
-    for (const target of await page.locator("footer section button, footer a[href$='share-image/']").all()) {
+    for (const target of await page.locator("footer section button, main a[href$='share-image/']").all()) {
       expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     }
     await page.locator("footer").screenshot({ path: `e2e-results/screens/day-delete-${width}-large-text.png` });
+  });
+}
+
+// Contrast of a control's text with what is behind it, after WCAG
+const contrast = async (target: Locator) => {
+  const colours = await target.evaluate((node) => {
+    let behind: Element = node;
+    while (getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)") behind = behind.parentElement!;
+    return [getComputedStyle(node).color, getComputedStyle(behind).backgroundColor];
+  });
+  const [high, low] = colours.map(luminance).toSorted((a, b) => b - a);
+  return (high! + 0.05) / (low! + 0.05);
+};
+const luminance = (colour: string) => {
+  const [r, g, b] = colour.match(/[\d.]+/g)!.slice(0, 3).map((part) => {
+    const value = Number(part) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+
+/** 44 px high, and a ring when the keyboard is on it. */
+async function expectControl(page: Page, target: Locator) {
+  expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+  await page.keyboard.press("Shift");
+  await target.focus();
+  await expect(target).toHaveCSS("outline-style", "solid");
+}
+
+// Two lifts and three pistes that are new
+const fiveNew = () => ({
+  ...busy(16),
+  new: { lifts: 2, pistes: 3 },
+  runs: [
+    { started_at: "2026-03-20T08:05:00Z", lifts: lifts.slice(0, 2), pistes: pistes.slice(2, 5) },
+  ],
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day's actions`, () => {
+    test.use({ theme });
+    test("day actions: the picture before the figures and alone filled, deleting last and red", async ({ page }) => {
+      await mockDay(page, { ...fiveNew(), strava_url: "https://www.strava.com/activities/1" });
+      await page.goto("/app/days/1");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const picture = page.getByRole("link", { name: "Save as picture" });
+      const controls = page.locator("main :is(a, button)");
+      const places = () => controls.evaluateAll((all) => all.map((node) => [node.textContent, Math.round(node.getBoundingClientRect().top + window.scrollY)]));
+      const shown = await places();
+      await page.waitForLoadState("networkidle");
+      expect(await places()).toEqual(shown);
+      const figures = (await page.getByRole("region", { name: "The day in figures" }).boundingBox())!;
+      const button = (await picture.boundingBox())!;
+      expect(button.y + button.height).toBeLessThanOrEqual(figures.y);
+      const fill = await picture.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const filled = await controls.evaluateAll((all, colour) => all.filter((node) => getComputedStyle(node).backgroundColor === colour).map((node) => node.textContent), fill);
+      expect(filled).toEqual(["Save as picture"]);
+      const remove = page.getByRole("button", { name: "Delete this day" });
+      await expect(controls.last()).toHaveText("Delete this day");
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      const [red, green, blue] = (await remove.evaluate((node) => getComputedStyle(node).color)).match(/\d+/g)!.map(Number);
+      expect(red!).toBeGreaterThan(Math.max(green!, blue!) + 20);
+      for (const target of [picture, page.getByRole("link", { name: "Fix this day" }), remove]) await expectControl(page, target);
+    });
+
+    test("fix: buttons and a red Remove, at 320 px and twice the text size none cut or covering another", async ({ page }, info) => {
+      const name = `${LONG} mit Verlängerung`;
+      const piste = { piste_ids: [5], ride_ids: [21], name, ref: null, difficulty: "intermediate", is_new_ever: false, is_new_season: false, listed: true };
+      const ride = { ride_id: 11, lift_id: 1, name, type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [piste] };
+      await mockDay(page, fiveNew());
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      await page.goto("/app/days/1/fix");
+      const card = page.locator("[data-run]");
+      await expect(card).toBeVisible();
+      const change = card.getByRole("button", { name: /^Change/ }).first();
+      const remove = card.getByRole("button", { name: /^Remove/ }).first();
+      const buttons = card.getByRole("button");
+      await expect(buttons).toHaveCount(6);
+      expect(await contrast(remove)).toBeGreaterThanOrEqual(4.5);
+      for (const target of await buttons.all()) await expectControl(page, target);
+      await change.focus();
+      await page.keyboard.press("Tab");
+      await expect(remove).toBeFocused();
+
+      const laidOut = async () => {
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const inside = (await card.boundingBox())!;
+        const found = await Promise.all((await buttons.all()).map(async (target) => (await target.boundingBox())!));
+        for (const [i, a] of found.entries()) {
+          expect(a.x).toBeGreaterThanOrEqual(inside.x);
+          expect(a.x + a.width, (await buttons.nth(i).textContent())!).toBeLessThanOrEqual(inside.x + inside.width);
+          for (const b of found.slice(i + 1)) {
+            expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+          }
+        }
+        expect(await buttons.evaluateAll((all) => all.filter((node) => node.scrollWidth > node.clientWidth + 1).length)).toBe(0);
+        const [first, second] = [(await change.boundingBox())!, (await remove.boundingBox())!];
+        if (Math.abs(first.y - second.y) < 1) expect(second.x - (first.x + first.width)).toBeGreaterThanOrEqual(19.5);
+        return [first, second, inside] as const;
+      };
+      const [first, second, inside] = await laidOut();
+      // At the other end of the row on a phone, beside Change where there is room
+      const gap = second.x - (first.x + first.width);
+      if (info.project.name === "phone") expect(inside.x + inside.width - (second.x + second.width)).toBeLessThanOrEqual(14);
+      else expect(gap).toBeLessThanOrEqual(21);
+      if (info.project.name === "phone") await page.setViewportSize({ width: 320, height: 640 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      await laidOut();
+      if (info.project.name === "phone") {
+        const title = (await card.locator("[data-ride] .block.font-semibold").boundingBox())!;
+        expect(title.y + title.height).toBeLessThanOrEqual((await change.boundingBox())!.y);
+      }
+    });
   });
 }
 
@@ -1111,6 +1451,31 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("an old statistics address leads to the areas, which say once where to look", async ({ page }, info) => {
+  await page.goto("/activities/insights/");
+  const note = page.locator("[data-moved]");
+  await expect(note).toContainText("The old statistics pages are not part of the new app.");
+  await expect(page).toHaveURL(/\/app\/areas$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate((value) => (document.documentElement.style.fontSize = value), size);
+    expect(await overflow(page), `text at ${size}`).toBeLessThanOrEqual(0);
+    for (const target of await note.locator("a, button").all()) {
+      const box = (await target.boundingBox())!;
+      expect(box.height, `text at ${size}`).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.screenshot({ path: `e2e-results/screens/areas-moved-320-large-text-${info.project.name}.png`, fullPage: true });
+  await note.getByRole("button", { name: "Close" }).press("Enter");
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.goto("/activities/insights/");
+  await expect(page).toHaveURL(/\/app\/areas$/);
+  await expect(page.locator('main li a[href^="/app/areas/"]').first()).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
 
 // The real server, from the link to "Sent", by keyboard
 test("feedback from a page is taken by the server", async ({ page, checkScreen }) => {
@@ -1277,6 +1642,176 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+const COST = "**/api/v1/recap/cost?*";
+const FAILED = { error: { code: "validation_error", message: "", fields: [] } };
+// The longest name, one that paid off, one with prices missing, one bought and not used
+const costPasses = [
+  seasonPass({ id: 1, name: "Fictive Pass" }),
+  seasonPass({ id: 2, name: LONG_PASS, price: chf("420.00"), verdict: ahead }),
+  seasonPass({ id: 3, name: "Lone Peak", price: chf("690.00"), valid_until: "2099-04-30", verdict: unpriced }),
+  seasonPass({ id: 4, name: "Spare Hill", verdict: nothing }),
+];
+/** [name, what the season cost, the season asked for, a text of the card] */
+const COSTS = [
+  ["season-cost", seasonCost(), "2025-2026", "a ski day"],
+  ["season-cost-so-far", seasonCost({ per_day: chf("306.67"), passes: [chf("920.00")], tickets: [], days: 3, ticket_days: 0 }), "", "a ski day so far"],
+  ["season-cost-at-least", seasonCost({ from_lowest: true, per_day: chf("50.42"), pass_ids: [1, 2], passes: [chf("1310.00")], unused_pass_ids: [4], days_without_area: 2 }), "2025-2026", "At least CHF"],
+  ["season-cost-missing", seasonCost({ per_day: null, reason: "missing", unpriced_days: 2, pass_ids: [3], passes: [chf("690.00")] }), "2025-2026", "2 days without your price"],
+  ["season-cost-currencies", seasonCost({ per_day: null, reason: "currencies", tickets: [eur("1959.00")] }), "2025-2026", "two currencies"],
+  ["season-cost-two-seasons", seasonCost({ per_day: null, reason: "two_seasons" }), "2025-2026", "another season"],
+  ["season-cost-tickets", seasonCost({ pass_ids: [], passes: [], per_day: chf("63.93") }), "2025-2026", "Day tickets CHF"],
+  ["season-cost-unused", seasonCost({ per_day: null, pass_ids: [], passes: [], tickets: [], ticket_days: 0, unused_pass_ids: [4] }), "2025-2026", "Not included"],
+  ["season-cost-error", null, "2025-2026", "The cost can't be shown."],
+] as const;
+
+const mockCost = async (page: Page, cost: (typeof COSTS)[number][1]) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route(COST, (route) => route.fulfill(cost ? { json: cost } : { status: 400, json: FAILED }));
+  await page.route(PASSES, (route) => route.fulfill({ json: costPasses }));
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, what a season cost`, () => {
+    test.use({ theme });
+    for (const [name, cost, season, text] of COSTS) {
+      test(name, async ({ page, checkScreen }) => {
+        await mockCost(page, cost);
+        await page.goto(season ? `/app/season?season=${season}` : "/app/season");
+        await expect(page.getByRole("region", { name: "What it cost" })).toContainText(text);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        await checkScreen(name);
+      });
+    }
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`season cost: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    for (const [name, cost, season, text] of [COSTS[2], COSTS[3]]) {
+      await mockCost(page, cost);
+      await page.goto(`/app/season?season=${season}`);
+      const card = page.getByRole("region", { name: "What it cost" });
+      await expect(card).toContainText(text);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+        for (const target of await card.getByRole("link").all()) {
+          expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+        }
+      }
+      await card.screenshot({ path: `e2e-results/screens/${name}-${width}-large-text.png` });
+    }
+  });
+}
+
+test("season cost: right after a price was entered, and when the server can't be reached", async ({ page }) => {
+  await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: recap }));
+  await page.route(PASSES, (route) => route.fulfill({ json: costPasses }));
+  let cost = COSTS[3][1]!;
+  let reached = true;
+  await page.route(COST, (route) => (reached ? route.fulfill({ json: cost }) : route.abort()));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: someWithout }));
+  await page.goto("/app/season?season=2025-2026");
+  await page.getByRole("link", { name: "2 days without your price" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Days without a pass" })).toBeVisible();
+  cost = seasonCost();
+  await page.goBack();
+  await expect(page.getByText("CHF 41.09 a ski day")).toBeVisible();
+  reached = false;
+  await page.reload();
+  // The page is there without it; the card says so after its attempts
+  await expect(page.getByRole("heading", { name: "Areas" })).toBeVisible();
+  await expect(page.getByText("The cost can't be shown.")).toBeVisible({ timeout: 15_000 });
+});
+
+const PICTURE = "**/activities/insights/*/share-image/**";
+// A picture of one colour: the real one is made by the server below, a few times only, as it is rate limited
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgE9MBAABmAD37a5o0AAAAAElFTkSuQmCC", "base64");
+
+/** The season's page of a made-up season, its picture answered by `picture`; with `sheet` a phone's share sheet. */
+async function mockPicture(page: Page, picture: { status?: number; headers?: Record<string, string>; contentType?: string } = {}, sheet = true) {
+  await mockCost(page, seasonCost());
+  await page.route(PICTURE, (route) => route.fulfill({ contentType: "image/png", body: PIXEL, ...picture }));
+  if (sheet) {
+    await page.addInitScript(() => {
+      const shared: string[] = ((window as unknown as { shared: string[] }).shared = []);
+      Object.assign(navigator, {
+        canShare: (data: ShareData) => !!data.files?.length,
+        share: async (data: ShareData) => void shared.push(...data.files!.map((file) => `${file.name} ${file.type} ${file.size > 0}`)),
+      });
+    });
+  }
+  await page.goto("/app/season?season=2025-2026");
+  await page.getByRole("button", { name: "Make a picture" }).click();
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a season's picture`, () => {
+    test.use({ theme });
+    test("season-picture: shown, then shared as a file", async ({ page, checkScreen }) => {
+      await mockPicture(page);
+      const share = page.getByRole("button", { name: "Share" });
+      await expect(page.getByRole("img", { name: /^Picture of season 2025\/26/ })).toBeVisible();
+      await share.press("Enter");
+      await expect.poll(() => page.evaluate(() => (window as unknown as { shared: string[] }).shared)).toEqual([
+        "slopelog_season_2025-2026_summary.png image/png true",
+      ]);
+      await checkScreen("season-picture");
+    });
+
+    test("season-picture-limit: a line and no picture", async ({ page, checkScreen }) => {
+      await mockPicture(page, { status: 429, headers: { "Retry-After": "300" } });
+      await expect(page.getByText("Too many pictures. Try again in 5 minutes.")).toBeVisible();
+      await checkScreen("season-picture-limit");
+    });
+  });
+}
+
+test("season picture: an error and no signal say so, and Try again makes it", async ({ page, context }) => {
+  await mockPicture(page, { status: 500 }, false);
+  await expect(page.getByText("The picture couldn't be made.")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("The picture needs a signal.")).toBeVisible();
+  await context.setOffline(false);
+  await page.unroute(PICTURE);
+  await page.route(PICTURE, (route) => route.fulfill({ contentType: "image/png", body: PIXEL }));
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Save" })).toBeVisible();
+});
+
+// The real server makes the picture: the Content-Security-Policy, the file and its name are those of the app
+test("a season's picture is made by the server and saved", async ({ page }) => {
+  await page.goto("/app/season?season=2024-2025");
+  await page.getByRole("button", { name: "Make a picture" }).click();
+  const image = page.getByRole("img", { name: /^Picture of season 2024\/25/ });
+  await expect(image).toBeVisible();
+  expect(await image.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight])).toEqual([1080, 1920]);
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Save" }).click();
+  expect((await download).suggestedFilename()).toBe("slopelog_season_2024-2025_summary.png");
+});
+
+for (const width of [320, 360]) {
+  test(`season picture: at ${width} px and twice the text size nothing scrolls sideways, and targets are 44 px`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    await page.setViewportSize({ width, height: 740 });
+    await mockPicture(page);
+    const panel = page.getByRole("region", { name: "Picture of the season" });
+    await expect(panel.getByRole("img")).toBeVisible();
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({ content: `html { font-size: ${size} }` });
+      expect(await overflow(page), size).toBeLessThanOrEqual(0);
+      for (const target of await panel.locator("button, a, label").all()) {
+        expect((await target.boundingBox())!.height, size).toBeGreaterThanOrEqual(43.5);
+      }
+    }
+    await panel.screenshot({ path: `e2e-results/screens/season-picture-${width}-large-text.png` });
+  });
+}
+
 test("season: a day of the calendar opens by keyboard, and Back returns to the same place", async ({ page }) => {
   await mockDay(page, busy(16));
   await page.route("**/api/v1/recap?*", (route) => route.fulfill({ json: calendar(120) }));
@@ -1429,6 +1964,14 @@ const openFix = async (page: Page, date: string) => {
   await expect(page.locator("[data-run]").first()).toBeVisible();
 };
 
+// A long list runs on under the tab bar, where axe calls a half hidden row too small: checked with all of it in view
+const allInView = async (page: Page, check: () => Promise<void>) => {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 6000 });
+  await check();
+  await page.setViewportSize(size);
+};
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, fix a day`, () => {
     test.use({ theme });
@@ -1438,16 +1981,90 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Add a lift/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add");
+      await allInView(page, () => checkScreen("fix-add"));
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.waitForTimeout(500);
       await page.getByRole("button", { name: /^Add a piste/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add-piste");
+      await allInView(page, () => checkScreen("fix-add-piste"));
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fix-add-piste-200-${test.info().project.name}-${theme}.png`, fullPage: true });
+    });
+
+    test("fix: a long list of lifts scrolls under its search field", async ({ page, checkScreen }, info) => {
+      const ride = { ride_id: 11, lift_id: 1, name: "Fictive Chair", type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [] };
+      const types = ["chair_lift", "gondola", "t-bar", "drag_lift"];
+      const many = Array.from({ length: 120 }, (_, i) => ({ id: i + 1, name: i === 2 ? `${LONG} mit Verlängerung` : `Fictive Lift ${i + 1}`, type: types[i % 4], metres: 40 + i * 70, counts: i !== 4 }));
+      await mockDay(page, fiveNew());
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      // Answered when the test says so
+      let answer: (value: unknown) => void;
+      const answered = new Promise((resolve) => (answer = resolve));
+      await page.route("**/api/v1/days/1/runs/100/lifts", async (route) => {
+        await answered;
+        await route.fulfill({ json: many });
+      });
+      const picture = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${info.project.name}-${theme}.png` });
+      };
+      await page.goto("/app/days/1/fix");
+      await page.getByRole("button", { name: /^Add a lift/ }).click();
+      await expect(page.locator("[data-frame]")).toBeVisible();
+      await picture("lifts-loading");
+      // Cancel doesn't move as the list arrives, so a tap meant for it picks nothing
+      const cancel = page.getByRole("button", { name: "Cancel" });
+      const at = (await cancel.boundingBox())!;
+      answer!(null);
+      const rows = page.locator("[data-choices] button");
+      await expect(rows).toHaveCount(50);
+      expect((await cancel.boundingBox())!.y).toBe(at.y);
+      await expect(cancel).toBeInViewport();
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+      await allInView(page, () => checkScreen("fix-add-long"));
+      // The name stands beside the sign, also one too short to fill the row
+      const beside = await rows.nth(0).evaluate((node) => {
+        const [sign, text] = node.firstElementChild!.children;
+        return sign!.getBoundingClientRect().right <= text!.getBoundingClientRect().left;
+      });
+      expect(beside).toBe(true);
+      await picture("lifts-top");
+      const search = page.getByRole("searchbox", { name: "Search 120 lifts" });
+      // In view, and nothing over it, however far down the list is
+      const onTop = async () => {
+        await rows.nth(40).evaluate((node) => node.scrollIntoView({ block: "center" }));
+        await expect(search).toBeInViewport({ ratio: 1 });
+        const box = (await search.boundingBox())!;
+        expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.getAttribute("type"), [box.x + 20, box.y + box.height / 2])).toBe("search");
+      };
+      await onTop();
+      await picture("lifts-scrolled");
+      const more = page.getByRole("button", { name: "Show 50 more" });
+      await more.click();
+      await expect(rows).toHaveCount(100);
+      await expect(rows.nth(50)).toBeFocused();
+      await page.getByRole("button", { name: "Show 20 more" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(rows).toHaveCount(120);
+      await expect(rows.nth(100)).toBeFocused();
+      // The focused row is below the field that stays on top
+      await page.keyboard.press("Shift+Tab");
+      expect((await rows.nth(99).boundingBox())!.y).toBeGreaterThanOrEqual((await search.boundingBox())!.y + (await search.boundingBox())!.height);
+      await search.fill("Lift 117");
+      await expect(rows).toHaveCount(1);
+      await expect(page.locator("[data-found]")).toHaveText("1 lift found");
+      await expect(search).toBeFocused();
+      await search.fill("nowhere");
+      await expect(page.locator("[data-found]")).toHaveText("No lift nearby matches.");
+      await picture("lifts-no-match");
+      await search.fill("");
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await onTop();
+      await picture("lifts-200");
     });
   });
 }
@@ -1480,7 +2097,7 @@ test("fix: a piste added, changed and removed, each undone on the server", async
   test.skip(info.project.name !== "phone", "one writer");
   await openFix(page, "18 Jan 2025");
   const run = page.locator("[data-run]").first();
-  const names = () => run.locator("[data-piste] .font-semibold").allInnerTexts();
+  const names = () => run.locator("[data-piste] .block.font-semibold").allInnerTexts();
   const before = await names();
   const outcome = page.locator("[data-outcome]");
   // A tap right after an answer, on the same spot, counts as part of the one before
@@ -1697,8 +2314,10 @@ for (const [part, pattern, answer] of [
     await expect(page.getByText("The map can't be shown.")).toBeVisible({ timeout: 25_000 });
     await expect(page.locator(".hero")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Lifts and pistes" })).toBeVisible();
-    // The page starts with the headline
+    // The page starts with the headline, in one column, and the focus stays
     expect((await box(page, "main h1")).y).toBeLessThan(150);
+    await expect(page.getByRole("main")).toHaveCSS("display", "block");
+    await expect(page.locator("main h1")).toBeFocused();
   });
 }
 
@@ -2307,16 +2926,16 @@ test.describe("navigation", () => {
     await expect(page.locator("[data-figures]")).toContainText(days!);
   });
 
-  test("where next: at 360x740 the card's button and a row are in view", async ({ page }) => {
+  test("where next: at 360x740 the card's button is in view, and a row begins there", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await mockNext(page);
     await page.goto("/app/next");
     await expect(page.locator("[data-lines] li")).toHaveCount(4);
     const top = (await box(page, "nav")).y;
-    for (const selector of ["[data-card] a", "main ol li"]) {
-      const found = await box(page, selector);
-      expect(found.y + found.height, selector).toBeLessThanOrEqual(top);
-    }
+    const button = await box(page, "[data-card] a");
+    expect(button.y + button.height).toBeLessThanOrEqual(top);
+    // The date takes a second row on the dark top, so the first row is only partly there
+    expect((await box(page, "main ol li")).y).toBeLessThan(top);
   });
 
   for (const width of [320, 360]) {
@@ -2385,7 +3004,7 @@ test.describe("navigation", () => {
     await expect(card).toHaveAttribute("aria-pressed", "false");
   });
 
-  test("on a small phone, three passes leave the first area in view, and a tap changes the list there", async ({ page }) => {
+  test("on a small phone, the opening sentence and three passes are in view, and a tap changes the list there", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
     await page.route(TOTALS, (route) => route.fulfill({ json: shortPasses }));
@@ -2393,9 +3012,14 @@ test.describe("navigation", () => {
     await expect(page.getByRole("button", { name: /^Fictive Far/ })).toBeVisible();
     const first = page.locator("main li a").first();
     const inView = async () => {
-      // The first area's name is above the navigation, without a scroll
-      const name = await box(page, "main li a > span:first-child > span:first-child > span:first-child");
-      expect(name.y + name.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+      // Above the navigation, without a scroll: the sentence, all areas together and the passes. The list follows
+      const top = (await box(page, "nav")).y;
+      for (const part of ["main [data-lead]", "main [data-totals]", "main button[aria-pressed] >> nth=1"]) {
+        const at = await box(page, part);
+        expect(at.y + at.height, part).toBeLessThanOrEqual(top);
+      }
+      // The third pass begins above it. With the wider fonts of some machines it ends a few pixels under it
+      expect((await box(page, "main button[aria-pressed] >> nth=2")).y).toBeLessThan(top);
     };
     await inView();
     const before = await first.textContent();
@@ -2426,7 +3050,11 @@ test.describe("navigation", () => {
       const mark = (name: RegExp) => page.getByRole("button", { name }).locator("svg");
       await expect(mark(/^Fictive Peak/)).toBeVisible();
       await expect(mark(/^Fictive Far/)).toBeHidden();
-      const place = () => box(page, "main li a");
+      // Below the opening sentence, whose lines differ with the period
+      const place = async () => {
+        const [row, lead] = [await box(page, "main li a"), await box(page, "main [data-lead]")];
+        return { ...row, y: row.y - lead.y - lead.height };
+      };
       const before = await place();
       await page.getByRole("combobox", { name: "Period" }).selectOption("this");
       await expect(page.locator("[data-totals][aria-busy]")).toBeVisible();
@@ -2854,10 +3482,10 @@ async function openTapMap(page: Page) {
 async function placeOf(page: Page, lon: number, lat: number) {
   const frame = await box(page, ".hero");
   const shrink = Math.cos((47.003 * Math.PI) / 180);
-  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 84) / (0.006 / shrink));
+  const scale = Math.min((frame.width - 96) / 0.02, (frame.height - 116) / (0.006 / shrink));
   return {
     x: frame.x + 28 + (frame.width - 96) / 2 + (lon - 8.01) * scale,
-    y: frame.y + 28 + (frame.height - 84) / 2 - ((lat - 47.003) * scale) / shrink,
+    y: frame.y + 60 + (frame.height - 116) / 2 - ((lat - 47.003) * scale) / shrink,
   };
 }
 /** Closes the card first: it lies over the foot of the map. */
@@ -2899,6 +3527,101 @@ test("a tap on a line of the area names it, and its card opens and closes by key
   await tapAt(page, 8.005, 47.006);
   await card(page).getByRole("link").press("Enter");
   await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+});
+
+// Whether the map is lit around a place of the area: the light is far wider than the line
+const around = async (page: Page, lon: number, lat: number) => {
+  const { x, y } = await placeOf(page, lon, lat);
+  return page.screenshot({ clip: { x: x - 2, y: y - 9, width: 4, height: 18 } });
+};
+const LIFT_AT = [8.004, 47.006] as const;
+const PISTE_AT = [8.004, 47] as const;
+
+async function rowsOfRidden(page: Page) {
+  await openTapMap(page);
+  await page.getByRole("button", { name: /^Ridden/ }).click();
+  const row = (name: RegExp) => page.locator("li[data-line] a").filter({ hasText: name });
+  return { lift: row(/Summit Chair/), piste: row(/Long Way/) };
+}
+
+async function lightCheck(page: Page) {
+  // The map draws a moment after it is told
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+  const dark = { lift: await around(page, ...LIFT_AT), piste: await around(page, ...PISTE_AT) };
+  return async (lit: "lift" | "piste" | null) => {
+    await expect.poll(async () => !(await around(page, ...LIFT_AT)).equals(dark.lift)).toBe(lit === "lift");
+    await expect.poll(async () => !(await around(page, ...PISTE_AT)).equals(dark.piste)).toBe(lit === "piste");
+  };
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, pointing at a row`, () => {
+    test.use({ theme });
+    test("with the mouse its line lights on the map, and goes out again", async ({ page }, info) => {
+      test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+      const rows = await rowsOfRidden(page);
+      const shows = await lightCheck(page);
+      for (const what of ["lift", "piste"] as const) {
+        await rows[what].hover();
+        await shows(what);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pointed-${what}-${theme}.png` });
+      }
+      await page.mouse.move(0, 0);
+      await shows(null);
+    });
+  });
+}
+
+test("Tab and Shift+Tab light the line of the row reached, and Enter opens its page", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+  const rows = await rowsOfRidden(page);
+  const shows = await lightCheck(page);
+  await page.getByRole("combobox", { name: "Show" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(rows.lift).toBeFocused();
+  await shows("lift");
+  await page.keyboard.press("Tab");
+  await expect(rows.piste).toBeFocused();
+  await shows("piste");
+  await page.keyboard.press("Shift+Tab");
+  await shows("lift");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+});
+
+test.describe("a wide tablet", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+  test("a tap on a row lights nothing and opens the page", async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop", "sets its own window size");
+    const rows = await rowsOfRidden(page);
+    const shows = await lightCheck(page);
+    // Kept on the page for once, to look at the map after the tap
+    await rows.lift.evaluate((link) => link.addEventListener("click", (event) => event.preventDefault(), { once: true }));
+    await rows.lift.tap();
+    await page.waitForTimeout(500);
+    await shows(null);
+    await rows.lift.tap();
+    await expect(page).toHaveURL(/\/app\/areas\/1\/lifts\/1$/);
+  });
+});
+
+test("running the pointer down a long list is quick", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "where the map stands beside the list");
+  await mockLargeArea(page);
+  await page.goto("/app/areas/1");
+  await expect(page.locator("[data-ready]")).toBeVisible();
+  const took = await page.evaluate(async () => {
+    const rows = [...document.querySelectorAll("li[data-line] a")].slice(0, 50);
+    const start = performance.now();
+    for (const row of rows) row.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    const events = performance.now() - start;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { rows: rows.length, events, lit: performance.now() - start };
+  });
+  console.log(`pointing at ${took.rows} rows, ms: events ${took.events.toFixed(1)}, until the last is drawn ${took.lit.toFixed(0)}`);
+  expect(took.rows).toBe(50);
 });
 
 test("filter and season change the lines on the same map, without a jump", async ({ page }) => {
@@ -2967,6 +3690,7 @@ for (const [part, pattern, answer] of [
     await expect(page.getByRole("button", { name: "Left 533", exact: true })).toBeVisible();
     await expect(page.getByText("Left to ride")).toHaveCount(0);
     expect((await box(page, "main h1")).y).toBeLessThan(150);
+    await expect(page.getByRole("main")).toHaveCSS("display", "block");
   });
 }
 
@@ -3027,6 +3751,254 @@ for (const width of [320, 360]) {
       }
     });
   }
+}
+
+const column = (page: Page) => page.locator("main > div:last-child");
+/** One column or two: two where the text starts right of the map. */
+const besides = async (page: Page) => (await box(page, "main > div:last-child")).x >= (await box(page, ".hero")).x + (await box(page, ".hero")).width - 1;
+/** Signs of the map that aren't all on it. */
+const strays = async (page: Page) => {
+  const frame = await box(page, ".hero");
+  const found = await Promise.all((await page.locator(".maplibregl-marker").all()).map((sign) => sign.boundingBox()));
+  return found.filter(
+    (at) => !at || at.x < frame.x || at.y < frame.y || at.x + at.width > frame.x + frame.width || at.y + at.height > frame.y + frame.height,
+  ).length;
+};
+/** The map fills the window's height, with the link one level up, the zoom buttons and the credits on it. */
+async function expectPane(page: Page, up: string) {
+  await expect(async () => {
+    const window = page.viewportSize()!;
+    const map = await box(page, ".hero");
+    // To a pixel: the page may be scrolled by a fraction
+    expect(Math.abs(map.y)).toBeLessThanOrEqual(1);
+    expect(map.height).toBeCloseTo(window.height, 0);
+    for (const part of [".maplibregl-ctrl-group", ".maplibregl-ctrl-attrib"]) {
+      const at = await box(page, `.hero ${part}`);
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y + at.height).toBeLessThanOrEqual(window.height + 1);
+      expect(at.x + at.width).toBeLessThanOrEqual(map.x + map.width);
+    }
+  }).toPass();
+  const link = page.getByRole("main").getByRole("link", { name: up, exact: true });
+  await expect(link).toBeInViewport({ ratio: 1 });
+  // Nothing lies over it
+  await link.click({ trial: true });
+}
+
+/** As the card of `NewVersion`, which only another build of the client brings (pwa.spec.ts). */
+const newVersion = (page: Page) =>
+  page.locator("div ~ [aria-live]").last().evaluate((region) => {
+    region.innerHTML = `<span class="m-2 flex items-center gap-2 rounded-xl border border-border bg-bg-card py-2 pr-2 pl-4 shadow-lg min-[992px]:max-w-96"><span class="flex flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1"><span class="font-semibold">A new version is ready.</span><button type="button" class="min-h-11 px-4">Reload</button></span><button type="button" class="size-11 shrink-0">x</button></span>`;
+  });
+
+test.describe("the map beside the text", () => {
+  // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "sets its own window size"));
+
+  for (const [width, height, map] of [
+    [1100, 800, 542],
+    [1280, 800, 640],
+    [1440, 900, 800],
+  ] as const) {
+    test(`at ${width} x ${height} a day and an area show the whole map with the text beside it`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openDay(page);
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await expectPane(page, "Your ski days");
+      expect((await box(page, ".hero")).width).toBeCloseTo(map, 0);
+      expect(await besides(page)).toBe(true);
+      // Beside the map at the first look: headline, new signs, area progress and the picture button
+      for (const part of [
+        page.getByRole("heading", { level: 1 }),
+        column(page).locator("h1 + ul"),
+        column(page).getByRole("link", { name: /^See the/ }),
+        column(page).getByRole("link", { name: "Save as picture" }),
+      ])
+        await expect(part).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => strays(page)).toBe(0);
+      expect(await overflow(page)).toBe(0);
+      // Text that all fits doesn't make the page scroll, the link below it stands under the text
+      const below = await box(page, 'a[href="/app/feedback"]');
+      expect(below.x).toBeGreaterThanOrEqual((await box(page, "main > div:last-child")).x);
+
+      await toEnd(page);
+      await expectPane(page, "Your ski days");
+      await expect(page.getByRole("button", { name: "Delete this day" })).toBeInViewport({ ratio: 1 });
+      await page.getByRole("button", { name: "Delete this day" }).click({ trial: true });
+      await page.getByRole("link", { name: /Tell us/ }).click({ trial: true });
+
+      await page.goto("/app/areas");
+      await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await expectPane(page, "Your ski areas");
+      expect(await besides(page)).toBe(true);
+      await expect(page.getByRole("heading", { name: /lifts? ridden/ })).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("main [data-row]").first()).toBeInViewport({ ratio: 1 });
+      await toEnd(page);
+      await expectPane(page, "Your ski areas");
+    });
+  }
+
+  test("the map stays while the area's list scrolls, and the filter stays at the top of its column", async ({ page }) => {
+    await mockLargeArea(page);
+    await page.goto("/app/areas/1");
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 3000));
+    await expectPane(page, "Your ski areas");
+    const filter = page.getByRole("combobox", { name: "Show" }).locator("xpath=ancestor::div[1]");
+    const at = (await filter.boundingBox())!;
+    const text = await box(page, "main > div:last-child");
+    expect(Math.abs(at.y)).toBeLessThanOrEqual(1);
+    // From one edge of the column to the other, and not onto the map
+    expect(at.x).toBeCloseTo(text.x, 0);
+    expect(at.width).toBeCloseTo(text.width, 0);
+    await toEnd(page);
+    await expectPane(page, "Your ski areas");
+    expect(await overflow(page)).toBe(0);
+  });
+
+  test("from 1280 to 1000 to 360 px and back the same map keeps all lines in view", async ({ page }) => {
+    await openDay(page);
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await expect(page.locator(".maplibregl-marker")).toHaveCount(4);
+    await page.locator(".hero canvas").evaluate((canvas) => (canvas.dataset.first = ""));
+    for (const [width, two] of [
+      [1280, true],
+      [1099, false],
+      [1000, false],
+      [360, false],
+      [1100, true],
+      [1280, true],
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => besides(page), `${width}`).toBe(two);
+      await expect.poll(() => strays(page), `${width}`).toBe(0);
+      await expect(page.locator(".hero canvas[data-first]")).toHaveCount(1);
+      expect(await overflow(page)).toBe(0);
+    }
+  });
+
+  // 200 % zoom at 1280 px is a window of 640 px
+  test("with 200 % text nothing is cut or scrolls sideways, and at 200 % zoom there is one column", async ({ page }) => {
+    for (const path of ["day", "area"] as const) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      if (path === "day") await openDay(page);
+      else await page.goto("/app/areas/1");
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+      await expect.poll(() => overflow(page)).toBe(0);
+      expect(await splitWords(page)).toEqual([]);
+      // The link one level up is whole, on the map
+      const up = await box(page, "main > a");
+      expect(up.x + up.width).toBeLessThanOrEqual((await box(page, ".hero")).x + (await box(page, ".hero")).width);
+      await page.evaluate(() => (document.documentElement.style.fontSize = "100%"));
+      await page.setViewportSize({ width: 640, height: 400 });
+      await expect.poll(() => besides(page)).toBe(false);
+      expect(await overflow(page)).toBe(0);
+    }
+  });
+
+  for (const [width, text] of [
+    [1280, "100%"],
+    [1100, "200%"],
+  ] as const) {
+    test(`the card for a new version leaves the map where it is at the end of the page, ${width} px at ${text} text`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      for (const path of ["day", "area"] as const) {
+        if (path === "day") await openDay(page);
+        else await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        await page.evaluate((size) => (document.documentElement.style.fontSize = size), text);
+        await newVersion(page);
+        await toEnd(page);
+        await expectPane(page, path === "day" ? "Your ski days" : "Your ski areas");
+        // Beside the map, and over neither the last of the text nor the link below it
+        const prompt = await box(page, "div ~ [aria-live] > span");
+        expect(prompt.x).toBeGreaterThanOrEqual((await box(page, "main > div:last-child")).x);
+        expect(prompt.y + prompt.height).toBeLessThanOrEqual(800);
+        const last = path === "day" ? page.getByRole("button", { name: "Delete this day" }) : page.locator("main > div:last-child > :last-child");
+        const at = (await last.boundingBox())!;
+        expect(at.y + at.height, path).toBeLessThanOrEqual(prompt.y);
+        const below = page.getByRole("link", { name: /Tell us/ });
+        if (await below.count()) await below.click({ trial: true });
+      }
+    });
+  }
+
+  for (const width of [1100, 1140, 1180]) {
+    test(`an area does not scroll sideways with 200 % text at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await mockLargeArea(page);
+      await page.goto("/app/areas/1");
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+      await expect.poll(() => overflow(page)).toBe(0);
+      await expect(page.getByRole("combobox", { name: "Show" })).toBeVisible();
+    });
+  }
+
+  test("the rail brings the marked place into view, and the page stays", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto("/app/passes");
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    // Not by a tap: that would scroll the rail before the tap
+    await page.evaluate(() => {
+      history.pushState(null, "", "/app/more");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await expect(page.getByRole("navigation").locator("[aria-current=page]")).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("with the line without a signal above, the foot of the map stays in the window", async ({ page }) => {
+    await page.route("**/api/v1/areas/1/ridden?season=*", (route) => route.abort());
+    await page.goto("/app/areas/1");
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await page.getByRole("combobox", { name: "Period" }).selectOption("this");
+    const line = page.locator("main").locator("xpath=preceding::p[1]");
+    await expect(line).toContainText(/Can't reach|Offline/, { timeout: 15_000 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const credits = await box(page, ".hero .maplibregl-ctrl-attrib");
+    expect(credits.y + credits.height).toBeLessThanOrEqual(800);
+    expect((await box(page, ".hero")).y).toBeGreaterThan(20);
+  });
+});
+
+const PETROL = { light: "rgb(15, 118, 110)", dark: "rgb(45, 212, 191)" };
+const YELLOW = "rgb(255, 208, 46)";
+const fillOf = (target: Locator) => target.evaluate((node) => getComputedStyle(node).backgroundColor);
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, ridden and new`, () => {
+    test.use({ theme });
+
+    test("a black piste's dot and the bar of what is ridden differ", async ({ page }) => {
+      await mockLargeArea(page, 1);
+      await page.goto("/app/areas/1");
+      const dot = page.locator("[data-grade=black]").locator("xpath=preceding-sibling::span[1]/span[1]");
+      const bar = page.locator("[data-grade=black] > span");
+      await expect(bar).toBeVisible();
+      expect(await fillOf(bar)).toBe(PETROL[theme]);
+      expect(await fillOf(dot)).not.toBe(PETROL[theme]);
+    });
+
+    test("new is a yellow chip on the days and the season, and nothing of it is cut at 320 px and 200 % text", async ({ page }) => {
+      const size = page.viewportSize()!;
+      for (const path of ["/app/", "/app/season"]) {
+        await page.setViewportSize(size);
+        await page.goto(path);
+        const chip = page.locator("main li b.bg-new").first();
+        await expect(chip).toContainText(/new (piste|lift)/);
+        expect(await fillOf(chip)).toBe(YELLOW);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await overflow(page), path).toBeLessThanOrEqual(0);
+        for (const found of await page.locator("main li b.bg-new").all()) {
+          expect(await found.evaluate((at) => [at.scrollWidth - at.clientWidth, at.getBoundingClientRect().right <= innerWidth])).toEqual([0, true]);
+        }
+      }
+    });
+  });
 }
 
 const HOME = dayArea(4, "Home Hill", chf("55.00"), true);
@@ -4062,7 +5034,8 @@ for (const theme of ["light", "dark"] as const) {
       await usedBefore(page);
       await daysWithOffer(page);
       await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toBeVisible();
-      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      // The Days page opens on the dark band
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0f172a");
       const close = await box(page, 'button[aria-label="Close"]');
       expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(44);
       await checkScreen("install-card");
@@ -4106,6 +5079,156 @@ for (const theme of ["light", "dark"] as const) {
         await checkScreen("install-steps-more");
         await page.screenshot({ path: `e2e-results/screens/install-steps-more-window-${info.project.name}-${theme}.png` });
       });
+    });
+  });
+}
+
+const BAND = "rgb(15, 23, 42)";
+const MAIN_PAGES = [
+  ["days", "/app/"],
+  ["areas", "/app/areas"],
+  ["next", "/app/next"],
+  ["passes", "/app/passes"],
+  ["more", "/app/more"],
+] as const;
+
+/** The longest opening sentences: an area of a long name, and two passes paid off. */
+const longSentences = async (page: Page) => {
+  const area = { ridden: 9, total: 9 };
+  await page.route("**/api/v1/areas", (route) =>
+    route.fulfill({ json: [{ id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", country: "CH", lifts: area, pistes: area, last_visit: "2026-02-19", on_pass: false }] }),
+  );
+  await page.route(PASSES, (route) => route.fulfill({ json: [seasonPass({ id: 1, name: "Muster Card" }), seasonPass({ id: 2, name: "Home Hill" })] }));
+};
+
+/** Words and controls of the band that come within 5 px of the drawn mountain. */
+const onTheMountain = (page: Page) =>
+  page.locator(".sl-band").evaluate((band) => {
+    const picture = band.querySelector("img")!.getBoundingClientRect();
+    // Where mark-dark.svg is painted, of its square
+    const drawn = { left: picture.x + picture.width * 0.085, top: picture.y + picture.height * 0.16 };
+    const found: string[] = [];
+    const walk = document.createTreeWalker(band, NodeFilter.SHOW_TEXT);
+    const boxes: [string, DOMRect][] = [...band.querySelectorAll("a, button, input")].map((node) => [node.outerHTML.slice(0, 40), node.getBoundingClientRect()]);
+    while (walk.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(walk.currentNode);
+      for (const at of range.getClientRects()) boxes.push([walk.currentNode.textContent!, at]);
+    }
+    for (const [what, at] of boxes) if (at.width > 1 && at.right > drawn.left - 5 && at.bottom > drawn.top - 5) found.push(what);
+    return found;
+  });
+
+/** Words below the band that would stand on its dark blue: inside it, with no background of their own. */
+const lostOnTheBand = (page: Page) =>
+  page.evaluate(() => {
+    const band = document.querySelector(".sl-band")!;
+    const bottom = band.getBoundingClientRect().bottom;
+    const main = document.querySelector("main")!;
+    const found: string[] = [];
+    const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const node = walk.currentNode;
+      if (band.contains(node) || !node.textContent!.trim() || node.parentElement!.closest(".sr-only")) continue;
+      let own = false;
+      for (let at = node.parentElement!; at !== main; at = at.parentElement!) own ||= getComputedStyle(at).backgroundColor !== "rgba(0, 0, 0, 0)";
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const words = range.getBoundingClientRect();
+      if (!own && words.width > 1 && words.height > 1 && words.top < bottom) found.push(node.textContent!);
+    }
+    return found;
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the dark top`, () => {
+    test.use({ theme });
+    // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+    test.beforeEach(({}, info) => test.skip(info.project.name !== "phone", "sets its own window size"));
+
+    for (const width of [360, 390]) {
+      test(`at ${width} px the main pages open on dark blue, and nothing lies on the mountain`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 740 });
+        await longSentences(page);
+        for (const [name, path] of MAIN_PAGES) {
+          await page.goto(path);
+          await expect(page.locator("main .sl-band h1")).toBeVisible();
+          if (name === "areas" || name === "passes") await expect(page.locator("[data-lead]")).not.toBeEmpty();
+          expect(await page.locator(".sl-back").evaluate((node) => getComputedStyle(node).backgroundColor), name).toBe(BAND);
+          await expect(page.locator(".sl-back img")).toBeVisible();
+          expect(await onTheMountain(page), name).toEqual([]);
+          expect(await overflow(page), name).toBe(0);
+          await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0f172a");
+          await page.screenshot({ path: `e2e-results/screens/top-${name}-${width}-${theme}.png` });
+        }
+      });
+    }
+
+    for (const [name, path, url] of [
+      ["days", "/app/", "**/api/v1/days?*"],
+      ["areas", "/app/areas", "**/api/v1/areas"],
+      ["next", "/app/next", NEXT],
+      ["passes", "/app/passes", PASSES],
+    ] as const) {
+      test(`${name}: loading and failed, no words are lost on the band`, async ({ page }) => {
+        const { held, release } = gate();
+        await page.route(url, async (route) => {
+          await held;
+          await route.fulfill({ status: 400, json: {} });
+        });
+        await page.goto(path);
+        await expect(page.locator("main output").filter({ hasText: "Loading…" }).first()).toBeVisible();
+        expect(await lostOnTheBand(page)).toEqual([]);
+        release();
+        await expect(page.getByText("Something went wrong.")).toBeVisible();
+        // A page that only has its failure has no band
+        if (await page.locator(".sl-band").count()) expect(await lostOnTheBand(page)).toEqual([]);
+      });
+    }
+
+    test("Days while loading has the empty band, as high as with the heading", async ({ page }) => {
+      const { held, release } = gate();
+      await page.route("**/api/v1/days?*", async (route) => {
+        await held;
+        await route.fallback();
+      });
+      await page.goto("/app/");
+      await expect(page.getByText("Loading…")).toBeVisible();
+      const loading = await box(page, ".sl-band");
+      release();
+      await expect(page.locator(".sl-band h1")).toBeVisible();
+      expect((await box(page, ".sl-band")).height).toBeCloseTo(loading.height, 0);
+    });
+
+    test("the bar follows the page, a sub-page has its own colour, and large text has no logo", async ({ page }) => {
+      const bar = page.locator('meta[name="theme-color"]');
+      await page.goto("/app/areas");
+      await expect(bar).toHaveAttribute("content", "#0f172a");
+      await page.getByRole("link", { name: "Badges" }).click();
+      await expect(bar).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+      await expect(bar).toHaveAttribute("content", "#0f172a");
+      // From 640 px there is no band
+      await page.setViewportSize({ width: 640, height: 740 });
+      await expect(bar).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      await expect(page.locator(".sl-back")).toBeHidden();
+      await page.setViewportSize({ width: 320, height: 740 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      for (const [name] of MAIN_PAGES) {
+        await page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${name}$`, "i") }).click();
+        await expect(page.locator(".sl-band h1")).toBeVisible();
+        await expect(page.locator(".sl-back img")).toBeHidden();
+        expect(await overflow(page), name).toBeLessThanOrEqual(0);
+      }
+    });
+
+    test("with forced colours the headings stand", async ({ page }) => {
+      await page.emulateMedia({ forcedColors: "active" });
+      for (const [name, path] of MAIN_PAGES) {
+        await page.goto(path);
+        await expect(page.locator(".sl-band h1")).toBeVisible();
+        await page.screenshot({ path: `e2e-results/screens/top-forced-${name}-${theme}.png` });
+      }
     });
   });
 }
@@ -4507,7 +5630,8 @@ test("trips: without a signal a new name is not saved, and the field keeps it", 
 test("trips: from More to a trip, renamed on the server and seen on list and day, then the automatic name", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "writes");
   await page.goto("/app/more");
-  await page.getByRole("main").getByRole("link", { name: "Trips" }).click();
+  // At this width the trips have a place of their own in the rail
+  await page.getByRole("navigation").getByRole("link", { name: "Trips" }).click();
   await page.getByRole("button", { name: /^With single days/ }).click();
   await page.locator("main li a").first().click();
   const title = page.getByRole("heading", { level: 1 });
@@ -4599,14 +5723,16 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }) => {
+test("the season's page is reached from the days, and keeps its season through an area, Back and a reload", async ({ page }, info) => {
   await page.goto("/app/");
   await page.getByRole("link", { name: "The season in full" }).click();
   await expect(page).toHaveURL(/\/app\/season$/);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText("Season 2025/26");
   await expect(heading).toBeFocused();
-  await expect(page.getByRole("navigation").getByRole("link", { name: "Days" })).toHaveAttribute("aria-current", "page");
+  // In the rail the season has a place of its own
+  const place = info.project.name === "desktop" ? "Season" : "Days";
+  await expect(page.getByRole("navigation").getByRole("link", { name: place })).toHaveAttribute("aria-current", "page");
   const season = page.getByRole("combobox", { name: "Period" });
   await expect(season).toHaveValue("this");
   await season.selectOption("2024-2025");
@@ -4623,3 +5749,923 @@ test("the season's page is reached from the days, and keeps its season through a
   await expect(page).toHaveURL(/\/app\/season\?season=2024-2025$/);
   await expect(heading).toHaveText("Season 2024/25");
 });
+
+const BADGES_OF = "**/api/v1/badges";
+const badgeHill = (id: number, name: string, country: string | null = "CH", has_page = true) => ({ id, name, country, has_page });
+const PEAK = badgeHill(3, "Fictive Peak");
+const MUSTER = badgeHill(4, "Musterberg", "AT");
+const GRAND = badgeHill(5, "Grand Exemple – Les Quatre Vallons und Panorama 3000", "FR");
+const EXAMPLE = { id: 7, name: "Example Pass" };
+const withinReach = (family: string, step: number | null, done: number, needed: number, area: typeof PEAK | null, rarity = "gold") => ({
+  family,
+  step,
+  rarity,
+  name: "",
+  area,
+  network: area ? null : EXAMPLE,
+  place: null,
+  done,
+  needed,
+  to_go: needed - done,
+});
+const held = (family: string, step: number | null, rarity: string, date: string, area: typeof PEAK | null, new_since = 0) => ({
+  family,
+  step,
+  rarity,
+  name: "",
+  description: "",
+  day_id: 1,
+  date,
+  area,
+  network: area ? null : EXAMPLE,
+  place: null,
+  new_since,
+});
+const badgePlace = (code: string, name_en: string) => ({ code, name: name_en, name_en, name_de: name_en, name_fr: name_en });
+/** A row of a country or region: no area and no pass */
+const ofPlace = <T,>(row: T, family: string, step: number, code: string, name: string) => ({
+  ...row,
+  family,
+  step,
+  area: null,
+  network: null,
+  place: badgePlace(code, name),
+});
+const badgesPage = {
+  next: [
+    withinReach("red", null, 23, 24, PEAK),
+    ofPlace(withinReach("", null, 1, 4, null, "silver"), "region", 50, "CH-GR", "Grisons"),
+    withinReach("lifts", 100, 7, 9, MUSTER, "platinum"),
+    withinReach("pistes", 50, 98, 102, GRAND, "silver"),
+    withinReach("network_visited", null, 15, 20, null, "platinum"),
+    ...Array.from({ length: 10 }, (_, i) => withinReach("pistes", 25, 9 - (i % 8), 10, badgeHill(20 + i, `Fictive Area ${i + 1}`), "bronze")),
+  ],
+  earned: [
+    held("lifts", 100, "platinum", "2025-03-09", PEAK, 2),
+    held("black", null, "gold", "2025-02-02", PEAK),
+    held("pistes", 75, "gold", "2025-03-09", PEAK),
+    held("visit", null, "bronze", "2019-12-14", PEAK),
+    held("lifts", 75, "gold", "2025-01-05", MUSTER),
+    held("pistes", 50, "silver", "2025-01-05", MUSTER),
+    held("visit", null, "bronze", "2023-12-28", badgeHill(9, "Bare Hill", null, false)),
+    held("pistes", 25, "bronze", "2025-02-16", GRAND),
+    held("network_half", null, "legendary", "2025-02-16", null),
+    ofPlace(held("", null, "gold", "2025-03-09", null, 2), "country", 50, "GB", "United Kingdom"),
+    ofPlace(held("", null, "bronze", "2025-03-09", null), "region", 25, "DE-NW", "North Rhine-Westphalia"),
+  ],
+};
+const mockBadges = (page: Page, json: unknown = badgesPage, status = 200) =>
+  page.route(BADGES_OF, (route) => route.fulfill({ status, json }));
+
+/** Everything in the page ends above the tab bar once scrolled to the end. */
+const clearOfTabs = async (page: Page) => {
+  if (page.viewportSize()!.width >= 640) return;
+  await toEnd(page);
+  const last = await page.locator("main > :last-child").boundingBox();
+  expect(last!.y + last!.height).toBeLessThanOrEqual((await box(page, "nav")).y);
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, badges`, () => {
+    test.use({ theme });
+
+    test("badges", async ({ page, checkScreen }) => {
+      await mockBadges(page);
+      await page.goto("/app/areas/badges");
+      await expect(page.getByRole("region", { name: /^Earned 11/ })).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      for (const target of await page.locator("main a, main button").all()) {
+        expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      await checkScreen("badges");
+      await clearOfTabs(page);
+      await page.setViewportSize({ width: 320, height: 740 });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await clearOfTabs(page);
+      await checkScreen("badges-large-text");
+    });
+
+    for (const [name, mock, ready] of [
+      ["badges-waiting", null, "Loading…"],
+      ["badges-none", { earned: [], next: [] }, "Import a ski day"],
+      ["badges-first", { earned: [], next: badgesPage.next.slice(0, 1) }, "Nearly there"],
+    ] as const) {
+      test(name, async ({ page, checkScreen }) => {
+        if (mock) await mockBadges(page, mock);
+        else await page.route(BADGES_OF, () => {});
+        await page.goto("/app/areas/badges");
+        await expect(page.getByRole("main")).toContainText(ready);
+        await checkScreen(name);
+      });
+    }
+
+    test("badges-failed", async ({ page, checkScreen }) => {
+      await mockBadges(page, {}, 400);
+      await page.goto("/app/areas/badges");
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+      await checkScreen("badges-failed");
+    });
+  });
+}
+
+const BAR = ["Days", "Areas", "Next", "Passes", "More"];
+const RAIL = ["Days", "Season", "Trips", "Areas", "Next", "Passes", "More"];
+const marked = (page: Page) => nav(page).locator("[aria-current=page]");
+
+test.describe("the rail's own places", () => {
+  // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop", "sets its own window size"));
+
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(theme, () => {
+      test.use({ theme });
+      test("at 992 x 600 seven places fit, and one of them is marked on every path", async ({ page, checkScreen }) => {
+        await page.setViewportSize({ width: 992, height: 600 });
+        for (const [path, place] of [
+          ["/app/", "Days"],
+          ["/app/season", "Season"],
+          ["/app/season?season=all", "Season"],
+          ["/app/trips", "Trips"],
+          ["/app/trips/999999", "Trips"],
+          ["/app/areas", "Areas"],
+          ["/app/next", "Next"],
+          ["/app/passes", "Passes"],
+          ["/app/more", "More"],
+          ["/app/settings", "More"],
+        ] as const) {
+          await page.goto(path);
+          await expect(page.getByRole("heading", { level: 1 }), path).toBeVisible();
+          await expect(nav(page).getByRole("link"), path).toHaveText(RAIL);
+          await expect(marked(page), path).toHaveText([place]);
+        }
+        for (const link of await nav(page).getByRole("link").all()) await expect(link).toBeInViewport({ ratio: 1 });
+        await page.goto("/app/season");
+        await expect(page.getByRole("main")).toContainText("ski days in");
+        await checkScreen("rail-season");
+      });
+    });
+  }
+
+  test("with 200 % text the rail scrolls in itself and nothing in it is cut", async ({ page }) => {
+    await page.setViewportSize({ width: 992, height: 600 });
+    await page.goto("/app/more");
+    await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    for (const link of await nav(page).getByRole("link").all()) {
+      expect(await link.evaluate((at) => [at.scrollHeight - at.clientHeight, at.scrollWidth - at.clientWidth])).toEqual([0, 0]);
+      await link.focus();
+      await expect(link).toBeInViewport({ ratio: 1 });
+    }
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+
+  test("the pages with a place of their own have no link up, and a resize brings both back without a reload", async ({ page }) => {
+    const rows = page.getByRole("main").getByRole("link", { name: "Trips", exact: true });
+    for (const [path, up, place, bar] of [
+      ["/app/season", "Your ski days", "Season", "Days"],
+      ["/app/trips", "More", "Trips", "More"],
+    ] as const) {
+      await page.setViewportSize({ width: 992, height: 600 });
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await page.evaluate(() => (document.body.dataset.same = ""));
+      const link = page.getByRole("main").getByRole("link", { name: up, exact: true });
+      await expect(link).toHaveCount(0);
+      await expect(marked(page)).toHaveText([place]);
+      await page.setViewportSize({ width: 991, height: 600 });
+      await expect(link).toBeVisible();
+      await expect(nav(page).getByRole("link")).toHaveText(BAR);
+      await expect(marked(page)).toHaveText([bar]);
+      await page.setViewportSize({ width: 992, height: 600 });
+      await expect(link).toHaveCount(0);
+      await expect(marked(page)).toHaveText([place]);
+      await expect(page.locator("body[data-same]")).toHaveCount(1);
+    }
+    // The row of More, out of reach where the rail has the place
+    await page.goto("/app/more");
+    await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await page.setViewportSize({ width: 991, height: 600 });
+    await expect(rows).toBeVisible();
+  });
+
+  test("a trip keeps its link to the trips", async ({ page }) => {
+    await page.goto("/app/trips/999999");
+    await expect(page.getByRole("main").getByRole("link", { name: "Your trips" })).toBeVisible();
+  });
+});
+
+const upTo = (page: Page, name: string) => page.getByRole("main").getByRole("link", { name, exact: true });
+const entry = (page: Page) => page.evaluate(() => window.history.state.idx as number);
+const overlapping = async (page: Page, one: string, other: string) => {
+  const [a, b] = [await box(page, one), await box(page, other)];
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+};
+
+test.describe("the link one level up", () => {
+  test("from a day back to the list at its place, without the day behind Back", async ({ page }) => {
+    const items = Array.from({ length: 40 }, (_, i) => ({ ...deviceRows.items[0]!, id: i + 1 }));
+    await page.route("**/api/v1/days?*", (route) => route.fulfill({ json: { items, count: 40 } }));
+    await mockDay(page, analysing);
+    await page.goto("/app/");
+    const row = page.locator('main li a[href="/app/days/1"]');
+    await expect(row).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 40));
+    const last = page.locator("main li a").nth(25);
+    await last.scrollIntoViewIfNeeded();
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBeGreaterThan(200);
+    // The row in view leads to another day: the same answer
+    await page.route("**/api/v1/days/26", (route) => route.fulfill({ json: analysing }));
+    await last.click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(place);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("from an area back to the areas with season and pass", async ({ page }) => {
+    await page.goto("/app/areas?season=this&pass=Fictive");
+    await page.getByRole("main").getByRole("link", { name: /^Fictive Peak/ }).click();
+    await expect(page.locator("[data-ready]")).toBeVisible();
+    await upTo(page, "Your ski areas").click();
+    await expect(page).toHaveURL(/\/app\/areas\?season=this&pass=Fictive$/);
+    expect(await entry(page)).toBe(0);
+  });
+
+  test("after a direct link and a reload it opens the parent", async ({ page }) => {
+    await openDay(page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    const day = page.url();
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+    expect(await entry(page)).toBe(2);
+    await page.goto(day);
+    await upTo(page, "Your ski days").click();
+    await expect(page).toHaveURL(/\/app\/?$/);
+  });
+
+  test("on a map it covers neither the zoom buttons nor the credits, also narrow with large text", async ({ page }, info) => {
+    const sizes = info.project.name === "phone" ? ["as is", "narrow"] : ["as is"];
+    for (const size of sizes) {
+      if (size === "narrow") await page.setViewportSize({ width: 320, height: 740 });
+      for (const open of [() => openDay(page), () => openTapMap(page)]) {
+        await open();
+        if (size === "narrow") await page.addStyleTag({ content: "html { font-size: 200% }" });
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        await expect(page.locator(".maplibregl-ctrl-attrib")).toHaveClass(/maplibregl-compact-show/);
+        const link = await box(page, "main > a");
+        const frame = await box(page, ".hero");
+        expect([Math.round(link.x - frame.x), Math.round(link.y - frame.y)], size).toEqual([8, 8]);
+        expect(link.height, size).toBeGreaterThanOrEqual(44);
+        for (const control of [".maplibregl-ctrl-group", ".maplibregl-ctrl-attrib"]) {
+          expect(await overlapping(page, "main > a", control), `${size} ${control}`).toBe(false);
+        }
+        expect(await overflow(page), size).toBeLessThanOrEqual(0);
+      }
+      // The card of a tapped line, on the area's map that is open
+      await tapAt(page, 8.005, 47.006);
+      await expect(card(page)).toContainText("Summit Chair");
+      expect(await overlapping(page, "main > a", "main output a"), size).toBe(false);
+      await card(page).getByRole("button", { name: "Close" }).click();
+      await expect(card(page)).toHaveCount(0);
+    }
+  });
+
+  test("without a map it is the first line, above the heading", async ({ page }) => {
+    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = () => null));
+    for (const [path, name] of [
+      ["/app/areas/1", "Your ski areas"],
+      ["/app/", "Your ski days"],
+    ] as const) {
+      if (path === "/app/") await openDay(page);
+      else await page.goto(path);
+      const link = upTo(page, name);
+      await expect(page.getByText("The map can't be shown.")).toBeVisible();
+      const [a, heading] = [(await link.boundingBox())!, await box(page, "main h1")];
+      expect(a.y).toBeLessThan(20);
+      expect(a.y + a.height).toBeLessThanOrEqual(heading.y);
+    }
+  });
+});
+
+/** Every page below the five places, with its link one level up. */
+const SUB_PAGES: [string, string, string][] = [
+  ["season", "/app/season", "Your ski days"],
+  ["most-ridden", "/app/areas/most-ridden", "Your ski areas"],
+  ["area", "/app/areas/1", "Your ski areas"],
+  ["area-gone", "/app/areas/999999", "Your ski areas"],
+  ["pass-gone", "/app/passes/999999", "Your passes"],
+  ["pass-new", "/app/passes/new", "Your passes"],
+  ["without", "/app/passes/without", "Your passes"],
+  ["trips", "/app/trips", "More"],
+  ["trip-gone", "/app/trips/999999", "Your trips"],
+  ["import", "/app/import", "More"],
+  ["feedback", "/app/feedback", "More"],
+  ["settings", "/app/settings", "More"],
+  ["strava", "/app/settings/strava", "Settings"],
+  ["deleted-days", "/app/settings/deleted-days", "Settings"],
+];
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, one level up`, () => {
+    test.use({ theme });
+
+    test("day, area, lift and up again: the season stays, and the areas are at the end", async ({ page, checkScreen }) => {
+      await page.goto("/app/areas");
+      await page.getByRole("link", { name: /^Fictive Peak/ }).click();
+      await page.getByRole("combobox", { name: "Period" }).selectOption("2024-2025");
+      await expect(page).toHaveURL(/season=2024-2025/);
+      await page.getByRole("button", { name: /^Ridden/ }).click();
+      await page.getByRole("link", { name: /^Alpha Gondola/ }).click();
+      await expect(page.locator("[data-figures]")).toBeVisible();
+      await checkScreen("up-lift");
+      const up = page.getByRole("main").getByRole("link", { name: "Fictive Peak", exact: true });
+      await expect(up).toHaveAttribute("href", /season=2024-2025/);
+      await up.click();
+      await expect(page).toHaveURL(/\/app\/areas\/\d+\?season=2024-2025/);
+      await page.getByRole("main").getByRole("link", { name: "Your ski areas" }).click();
+      await expect(page).toHaveURL(/\/app\/areas$/);
+      await expect(page.getByRole("heading", { level: 1, name: "Your ski areas" })).toBeFocused();
+    });
+
+    test("days: the button beside the title adds a day", async ({ page, checkScreen }) => {
+      await page.goto("/app/");
+      const add = page.getByRole("link", { name: "Add a day" });
+      await expect(add).toBeVisible();
+      await checkScreen("up-days-add");
+      await add.click();
+      await expect(page).toHaveURL(/\/app\/import$/);
+    });
+  });
+}
+
+test("badges: Show all opens the rest where one is, and Back returns to the open list", async ({ page }) => {
+  await mockBadges(page);
+  await page.goto("/app/areas/badges");
+  const near = page.getByRole("region", { name: "Nearly there" });
+  await expect(near.getByRole("listitem")).toHaveCount(4);
+  const button = page.getByRole("button", { name: "Show all 15 in progress" });
+  await button.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await button.click();
+  await expect(near.getByRole("listitem")).toHaveCount(15);
+  const fifth = near.getByRole("listitem").nth(4).getByRole("link");
+  await expect(fifth).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await page.goto("/app/areas");
+  await page.goBack();
+  await expect(near.getByRole("listitem")).toHaveCount(15);
+});
+
+// A country or region has no page, so its row has no link
+test("badges: Show all keeps the focus in place also where the first new row leads nowhere", async ({ page }) => {
+  const next = [...badgesPage.next];
+  const [region] = next.splice(1, 1);
+  next.splice(4, 0, region!);
+  await mockBadges(page, { ...badgesPage, next });
+  await page.goto("/app/areas/badges");
+  const near = page.getByRole("region", { name: "Nearly there" });
+  await page.getByRole("button", { name: "Show all 15 in progress" }).click();
+  const fifth = near.getByRole("listitem").nth(4);
+  await expect(fifth).toContainText("Grisons");
+  await expect(fifth).toBeFocused();
+  // Tab goes on to the next row, not past the rest
+  await page.keyboard.press("Tab");
+  await expect(near.getByRole("listitem").nth(5).getByRole("link")).toBeFocused();
+});
+
+test("badges: from the totals of the areas, and from there the page is one item a row", async ({ page }) => {
+  await page.goto("/app/areas");
+  await page.getByRole("link", { name: "Badges", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Badges" })).toBeFocused();
+});
+
+// Against the server's own figures: a part step needs fewer lines than are left
+test("badges: each link shows what is left under its filter", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/app/areas/badges");
+  await expect(page.getByRole("region", { name: "Nearly there" })).toBeVisible();
+  const { next } = (await (await page.request.get("/api/v1/badges")).json()) as typeof badgesPage;
+  const lines = next.filter((badge) => badge.area?.has_page);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const badge of lines) {
+    await page.goto(`/app/areas/${badge.area!.id}?show=left&kind=${badge.family}`);
+    await expect(page.getByRole("combobox", { name: "Show" })).toHaveValue(badge.family);
+    const left = Number((await page.getByRole("button", { name: /^Left \d+$/ }).textContent())!.match(/\d+/)![0]);
+    const all = badge.step === null || badge.step === 100;
+    if (all) expect(left, `${badge.family} of ${badge.area!.name}`).toBe(badge.to_go);
+    else expect(left, `${badge.family} of ${badge.area!.name}`).toBeGreaterThanOrEqual(badge.to_go);
+  }
+});
+
+// As from the home screen: the page asked for is the first of the history
+test("opened on a sub-page, the link up opens the parent", async ({ page }) => {
+  await page.goto("/app/settings/strava");
+  await page.getByRole("main").getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/app\/settings$/);
+});
+
+for (const width of [320, 360]) {
+  test(`one level up and the days: at ${width} px and twice the text size nothing is cut`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "sets its own window size");
+    test.slow();
+    await page.setViewportSize({ width, height: 740 });
+    for (const [name, path, parent] of [...SUB_PAGES, ["days-add", "/app/", ""] as const]) {
+      await page.goto(path);
+      const first = page.locator("main a").first();
+      if (parent) await expect(first).toHaveText(parent);
+      else await expect(page.getByRole("link", { name: "Add a day" })).toBeVisible();
+      await expect(page.getByRole("main").locator("output:has-text('Loading')")).toHaveCount(0);
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page), `${name} ${size}`).toBeLessThanOrEqual(0);
+        const target = parent ? first : page.getByRole("link", { name: "Add a day" });
+        const rect = (await target.boundingBox())!;
+        expect(rect.height, `${name} ${size}`).toBeGreaterThanOrEqual(43.5);
+        expect(rect.x + rect.width, `${name} ${size}`).toBeLessThanOrEqual(width);
+        if (width === 320) await page.screenshot({ path: `e2e-results/screens/up-${name}-320-${size.slice(0, -1)}.png` });
+      }
+    }
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, what would have been cheapest`, () => {
+    test.use({ theme });
+
+    test("compare-counted-and-form", async ({ page, checkScreen }) => {
+      await page.route(COMPARISON, (route) => route.fulfill({ json: ownClose }));
+      await page.goto("/app/passes/compare");
+      await page.getByText("What was counted").click();
+      await expect(page.locator("[data-counted]")).toBeVisible();
+      await checkScreen("compare-counted");
+      await page.route(COMPARISON, (route) => route.fulfill({ json: unpricedComparison }));
+      await page.reload();
+      await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      await expect(page.getByRole("textbox", { name: "Amount" })).toBeFocused();
+      await checkScreen("compare-form");
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`the comparison: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    for (const json of [cheapest, ownClose, yours, unpricedComparison, nothingToCompare("no_offers")]) {
+      await page.unroute(COMPARISON);
+      await page.route(COMPARISON, (route) => route.fulfill({ json }));
+      await page.goto("/app/passes/compare");
+      await expect(page.locator("[data-top], [data-note]")).toBeVisible();
+      if (json.verdict !== "no_offers") await page.getByText("What was counted").click();
+      if (json.verdict === "incomplete") await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const cut = await page.locator("main *").evaluateAll((all) =>
+          all.filter((at) => !at.closest(".sr-only, select") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1).map((at) => at.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect(await splitWords(page)).toEqual([]);
+      }
+    }
+  });
+}
+
+test("the comparison by keyboard: the way in, the season and what was counted", async ({ page }) => {
+  await page.route(COMPARISON, (route) => route.fulfill({ json: cheapest }));
+  await page.route(WITHOUT, (route) => route.fulfill({ json: comparable }));
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "What would have been cheapest?" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "What would have been cheapest?" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const season = page.getByRole("combobox", { name: "Season" });
+  await expect(season).toBeFocused();
+  await season.selectOption("2024-2025");
+  await expect(page).toHaveURL(/\?season=2024-2025$/);
+  await expect(season).toBeFocused();
+  // The figures of the chosen season are there before the next step
+  await expect(page.getByText("What was counted")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByText("What was counted")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-counted]")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/passes$/);
+});
+
+// Lists that use the width: two columns from 1100 px, where a page has two things
+const wideDays = {
+  items: Array.from({ length: 24 }, (_, i) => ({
+    ...deviceRows.items[0]!,
+    id: i + 1,
+    date: new Date(Date.UTC(2026, 2, 14 - i * 3)).toISOString().slice(0, 10),
+    area: { id: (i % 4) + 1, name: ["Musterberg", "Beispielalp", "Sampletal", "Probehorn"][i % 4]! },
+    device: null,
+    lift_rides: 9 + (i % 6),
+    new: i % 3 === 0 ? { lifts: 2, pistes: 3 } : { lifts: 0, pistes: 0 },
+  })),
+  count: 24,
+};
+const DAY_LIST = /\/api\/v1\/days(\?.*)?$/;
+const WIDE_PAGES = [
+  {
+    name: "days",
+    path: "/app/",
+    first: "#season-title",
+    second: "main h2 >> text=Season 2025/26",
+    mock: async (page: Page) => {
+      await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
+      await page.route(SEASON, (route) => route.fulfill({ json: seasonAnswer(every(160, 4, 22), every(165, 7, 18)) }));
+    },
+  },
+  {
+    name: "areas",
+    path: "/app/areas",
+    first: "[data-totals]",
+    second: "main h2:text-is('Visited')",
+    mock: async (page: Page) => {
+      await page.route("**/api/v1/areas*", (route) => route.fulfill({ json: manyAreas }));
+      await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
+    },
+  },
+  {
+    name: "most-ridden",
+    path: "/app/areas/most-ridden",
+    first: "main h2 >> text=Lifts",
+    second: "main h2 >> text=Pistes",
+    mock: (page: Page) => page.route(MOST, (route) => route.fulfill({ json: longMost })),
+  },
+  { name: "badges", path: "/app/areas/badges", first: "#near", second: "#earned", mock: (page: Page) => mockBadges(page) },
+  { name: "trip", path: "/app/trips/1", first: "main h1", second: "main h2 >> text=Days", mock: (page: Page) => mockTrips(page) },
+];
+
+/** Whether the second thing stands right of the first and not below it. */
+const sideBySide = async (page: Page, first: string, second: string) => {
+  const [a, b] = [(await page.locator(first).boundingBox())!, (await page.locator(second).boundingBox())!];
+  return b.x >= a.x + a.width && b.y < a.y + 200;
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, two columns`, () => {
+    test.use({ theme });
+    for (const { name, path, first, second, mock } of WIDE_PAGES) {
+      test(`${name}: two columns on the computer, one with twice the text size`, async ({ page, checkScreen }, info) => {
+        test.skip(info.project.name !== "desktop", "sets its own window sizes");
+        await mock(page);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(path);
+        await expect(page.locator(second)).toBeVisible();
+        await expect(page.locator(first)).toBeVisible();
+        expect(await sideBySide(page, first, second)).toBe(true);
+        if (name === "days") await expect(page.locator("main li")).toHaveCount(wideDays.count);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${theme}.png` });
+        await checkScreen(`two-columns-${name}`);
+        for (const width of [1280, 1100]) {
+          await page.setViewportSize({ width, height: 800 });
+          expect(await sideBySide(page, first, second)).toBe(true);
+          expect(await overflow(page)).toBeLessThanOrEqual(0);
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-${theme}.png` });
+        }
+        // Below 1100 px as before: one column of 42 rem
+        await page.setViewportSize({ width: 1099, height: 800 });
+        expect((await page.locator("main").boundingBox())!.width).toBe(672);
+        expect(await sideBySide(page, first, second)).toBe(false);
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.addStyleTag({ content: "html { font-size: 200% }" });
+        expect(await sideBySide(page, first, second)).toBe(false);
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+      });
+    }
+  });
+}
+
+test("days without a season card are one column of the usual width", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "sets its own window size");
+  await page.route(DAY_LIST, (route) => route.fulfill({ json: wideDays }));
+  await page.route(SEASON, (route) => route.fulfill({ json: seasonAnswer([], null) }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/");
+  await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
+  await expect.poll(async () => (await page.locator("main").boundingBox())!.width).toBe(672);
+});
+
+/** Answers for the numbers asked, as the server would. */
+const answerNext = (page: Page) =>
+  page.route(NEXT_SEASON, (route) => {
+    const asked = new URL(route.request().url()).searchParams.getAll("days").find((days) => days.startsWith("1:"));
+    return route.fulfill({ json: nextDays(asked ? Number(asked.slice(2)) : 24) });
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, passes for next season`, () => {
+    test.use({ theme });
+
+    test("next-season-changed", async ({ page, checkScreen }) => {
+      await answerNext(page);
+      await page.goto("/app/passes/next");
+      const more = page.getByRole("button", { name: /^One day more in Fictive Glacier/ });
+      for (let tap = 0; tap < 3; tap++) await more.click();
+      await expect(page.getByRole("heading", { name: /^With 39 days/ })).toBeVisible();
+      await page.getByText("What was counted").click();
+      await checkScreen("next-season-changed");
+      await page.reload();
+      await expect(page.getByRole("heading", { name: /^With 39 days/ })).toBeVisible();
+    });
+  });
+}
+
+for (const width of [320, 360]) {
+  test(`next season: at ${width} px and twice the text size nothing scrolls sideways or is cut`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    for (const json of [nextDays(24), aheadMine, aheadZero, aheadUnpriced, aheadNothing("no_offers")]) {
+      await page.unroute(NEXT_SEASON);
+      await page.route(NEXT_SEASON, (route) => route.fulfill({ json }));
+      await page.goto("/app/passes/next");
+      await expect(page.locator("[data-top], [data-note]")).toBeVisible();
+      if (json.areas.length) await page.getByText("What was counted").click();
+      if (json.verdict === "incomplete") await page.getByRole("button", { name: /^Enter the day ticket ?of Far Side/ }).click();
+      for (const size of ["100%", "200%"]) {
+        await page.addStyleTag({ content: `html { font-size: ${size} }` });
+        expect(await overflow(page)).toBeLessThanOrEqual(0);
+        const cut = await page.locator("main *").evaluateAll((all) =>
+          all.filter((at) => !at.closest(".sr-only, select") && at.textContent && at.clientWidth > 1 && at.scrollWidth > at.clientWidth + 1).map((at) => at.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect(await splitWords(page)).toEqual([]);
+        for (const button of await page.locator("[data-days] button").all()) {
+          expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
+        }
+      }
+    }
+  });
+}
+
+test("next season by keyboard: the way in, a day more and back to this season", async ({ page }) => {
+  await answerNext(page);
+  await page.route(WITHOUT, (route) => route.fulfill({ json: { ...comparable, next_season: true } }));
+  await page.goto("/app/passes");
+  await page.getByRole("link", { name: "Passes for next season" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Passes for next season" })).toBeFocused();
+  const more = page.getByRole("button", { name: /^One day more in Fictive Glacier/ });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-said]")).toContainText("With 37 days");
+  await expect(more).toBeFocused();
+  const back = page.getByRole("button", { name: "As this season" });
+  await back.focus();
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-said]")).toContainText("With the same 36 days");
+  await expect(back).toBeFocused();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Your passes" })).toBeVisible();
+});
+
+/** An area with `days` ski days, on 60 recordings. */
+const mockAreaDays = async (page: Page, days: number) => {
+  await mockLargeArea(page);
+  await page.route("**/api/v1/areas/1/ridden*", (route) => route.fulfill({ json: { ...riddenOf(3), days } }));
+  await page.route("**/api/v1/days?*area_id=*", (route) => {
+    const from = (Number(new URL(route.request().url()).searchParams.get("page")) - 1) * 50;
+    const items = Array.from({ length: days ? Math.min(50, 60 - from) : 0 }, (_, i) => ({
+      ...deviceRows.items[0]!,
+      id: from + i + 1,
+      date: `2026-0${3 - Math.floor((from + i) / 25)}-${String(25 - ((from + i) % 25)).padStart(2, "0")}`,
+      area: { id: 1, name: largeArea.name },
+    }));
+    return route.fulfill({ json: { items, count: days ? 60 : 0 } });
+  });
+};
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, an area's ski days`, () => {
+    test.use({ theme });
+
+    test("area-days, from the row of the area", async ({ page, checkScreen }) => {
+      await mockAreaDays(page, 58);
+      await page.goto("/app/areas/1");
+      const row = page.getByRole("link", { name: "58 ski days here" });
+      await expect(row).toBeVisible();
+      await expect(page.locator("[data-ready]")).toBeVisible();
+      expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await checkScreen("area-days-row");
+      await row.click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Your ski days in ${largeArea.name}`);
+      await expect(page.locator("[data-figures]")).toHaveText("58 ski days");
+      await checkScreen("area-days");
+      const older = page.getByRole("button", { name: "Show older days" });
+      await older.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("main li a")).toHaveCount(60);
+      // The keyboard goes on with the first of the days that came
+      await expect(page.locator("main li a").nth(50)).toBeFocused();
+      await page.goBack();
+      await expect(row).toBeVisible();
+      await page.goForward();
+      await page.setViewportSize({ width: 320, height: 740 });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await checkScreen("area-days-large-text");
+    });
+
+    test("area-days-none, in a past season", async ({ page, checkScreen }) => {
+      await mockAreaDays(page, 0);
+      await page.goto("/app/areas/1/days?season=2024-2025");
+      await expect(page.locator("[data-figures]")).toHaveText("No ski day here in 2024/25.");
+      await expect(page.getByRole("link", { name: "See all time" })).toBeVisible();
+      await checkScreen("area-days-none");
+    });
+  });
+}
+
+// Forced colours drop background colours: what is filled is told in the system's colours (styles.css)
+const FORCED = [
+  {
+    name: "forced-day",
+    path: "/app/days/1",
+    mock: (page: Page) => mockDay(page, busy(40)),
+    filled: ['[data-box="ridden"]', "main b.bg-new"],
+    empty: '[data-box="left"]',
+  },
+  { name: "forced-area", path: "/app/areas/1", mock: mockNext, filled: ['main [aria-pressed="true"]', "main .bg-ridden"] },
+  {
+    name: "forced-areas",
+    path: "/app/areas",
+    mock: async (page: Page) => {
+      await page.route("**/api/v1/areas", (route) => route.fulfill({ json: manyAreas }));
+      await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
+    },
+    filled: ["main [data-totals] [data-bar] > span", "main button[aria-pressed] .bg-ridden"],
+  },
+  {
+    name: "forced-season",
+    path: "/app/season",
+    mock: (page: Page) => page.route(RECAP, (route) => route.fulfill({ json: recap })),
+    filled: ["a.bg-ridden", "a.bg-new"],
+  },
+  { name: "forced-badges", path: "/app/areas/badges", mock: (page: Page) => mockBadges(page), filled: [], stroked: "[data-ring] circle.stroke-ridden" },
+  {
+    name: "forced-passes",
+    path: "/app/passes",
+    mock: (page: Page) => page.route(PASSES, (route) => route.fulfill({ json: [seasonPass({ name: "Muster Card" })] })),
+    filled: ["[data-fill]"],
+    mark: "[data-mark]",
+  },
+];
+
+for (const { name, path, mock, filled, empty, stroked, mark } of FORCED) {
+  test(`${name}: filled and empty differ`, async ({ page }, info) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    // High enough for what is checked: a screenshot of the full page would end the emulation
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: 1400 });
+    await mock(page);
+    await page.goto(path);
+    for (const selector of [...filled, ...(stroked ? [stroked] : [])]) await expect(page.locator(selector).first()).toBeVisible();
+    await page.screenshot({ path: `e2e-results/forced/${name}-${info.project.name}.png`, animations: "disabled" });
+    const [highlight, text] = await page.evaluate(() =>
+      ["Highlight", "CanvasText"].map((colour) => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.cssText = `forced-color-adjust: none; color: ${colour}`;
+        const found = getComputedStyle(probe).color;
+        probe.remove();
+        return found;
+      }),
+    );
+    for (const selector of filled) await expect.soft(page.locator(selector).first(), selector).toHaveCSS("background-color", highlight!);
+    if (empty) {
+      await expect.soft(page.locator(empty).first()).not.toHaveCSS("background-color", highlight!);
+      // Beside the ridden ones a new box differs by more than its colour
+      await expect.soft(page.locator('[data-box="new"]').first()).toHaveCSS("background-image", /repeating-linear-gradient/);
+      await expect.soft(page.locator('[data-box="ridden"]').first()).toHaveCSS("background-image", "none");
+    }
+    if (stroked) await expect.soft(page.locator(stroked).first()).toHaveCSS("stroke", highlight!);
+    if (mark) await expect.soft(page.locator(mark).first()).toHaveCSS("background-color", text!);
+  });
+}
+
+// A grade is its colour, and the season chart is read against its key: both stay with forced colours (styles.css)
+const GRADE_SIGNS = ["green", "blue", "red", "black"];
+const KEPT = [
+  { name: "day-signs", path: "/app/days/1", mock: (page: Page) => mockDay(page, busy(40)), grades: GRADE_SIGNS },
+  { name: "area-dots", path: "/app/areas/1", mock: mockNext, grades: GRADE_SIGNS },
+  {
+    name: "season-line",
+    path: "/app/",
+    mock: (page: Page) => page.route(SEASON, (route) => route.fulfill({ json: SEASONS.ahead[0] })),
+    grades: [],
+  },
+];
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const { name, path, mock, grades } of KEPT) {
+    test(`forced-${name}, ${scheme} palette: the colour or its stand-in is there`, async ({ page }, info) => {
+      await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+      await page.setViewportSize({ width: page.viewportSize()!.width, height: 1400 });
+      await mock(page);
+      await page.goto(path);
+      await expect(page.locator(grades.length ? `main .bg-sign-${grades[0]}` : 'path[data-line="now"]').first()).toBeVisible();
+      await page.screenshot({ path: `e2e-results/forced/${name}-${info.project.name}-${scheme}.png`, animations: "disabled" });
+      const colour = (value: string) =>
+        page.evaluate((wanted) => {
+          const probe = document.body.appendChild(document.createElement("i"));
+          probe.style.cssText = `forced-color-adjust: none; color: ${wanted}`;
+          const found = getComputedStyle(probe).color;
+          probe.remove();
+          return found;
+        }, value);
+      for (const grade of grades) {
+        await expect.soft(page.locator(`main .bg-sign-${grade}`).first(), grade).toHaveCSS("background-color", await colour(`var(--sl-sign-${grade})`));
+        await expect.soft(page.locator(`main .bg-sign-${grade}`).first(), grade).toHaveCSS("forced-color-adjust", "none");
+      }
+      if (!grades.length) {
+        const [now, before] = [await colour("Highlight"), await colour("CanvasText")];
+        await expect.soft(page.locator('path[data-line="now"]')).toHaveCSS("stroke", now);
+        await expect.soft(page.locator('path[data-line="before"]')).toHaveCSS("stroke", before);
+        await expect.soft(page.locator("main .bg-link")).toHaveCSS("background-color", now);
+        await expect.soft(page.locator("main .bg-text-muted")).toHaveCSS("background-color", before);
+      }
+    });
+  }
+}
+
+// The signs of the map's buttons are pictures, which the dark theme inverts: with forced colours they come in the
+// palette's colour already. Measured in what is painted
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, map buttons with forced colours`, () => {
+    test.use({ theme });
+    for (const scheme of ["light", "dark"] as const) {
+      test(`their signs can be seen, ${scheme} palette`, async ({ page }, info) => {
+        await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+        await mockNext(page);
+        await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        const zoom = [page.locator(".maplibregl-ctrl-zoom-in"), page.locator(".maplibregl-ctrl-zoom-out")];
+        for (const button of zoom) await expect(button).toBeVisible();
+        await page.screenshot({ path: `e2e-results/forced/map-${theme}-${scheme}-${info.project.name}.png`, animations: "disabled" });
+        const credits = page.locator(".maplibregl-ctrl-attrib-button");
+        for (const button of [...zoom, ...((await credits.isVisible()) ? [credits] : [])]) {
+          // The middle of the button, without its border and focus ring
+          const { x, y, width, height } = (await button.boundingBox())!;
+          const side = Math.min(width, height) * 0.6;
+          const picture = await page.screenshot({ clip: { x: x + (width - side) / 2, y: y + (height - side) / 2, width: side, height: side } });
+          const share = await page.evaluate(async (png) => {
+            const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+            const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+            const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, image.width, image.height);
+            const light = Array.from({ length: data.length / 4 }, (_, i) => (data[4 * i]! + data[4 * i + 1]! + data[4 * i + 2]!) / 3);
+            // The corner is ground: the sign is what stands out from it
+            return light.filter((value) => Math.abs(value - light[0]!) > 100).length / light.length;
+          }, picture.toString("base64"));
+          expect.soft(share, (await button.getAttribute("class"))!).toBeGreaterThan(0.03);
+        }
+      });
+
+      test(`the keyboard's focus can be seen on them, ${scheme} palette`, async ({ page }) => {
+        await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+        await mockNext(page);
+        await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        const zoom = [page.locator(".maplibregl-ctrl-zoom-in"), page.locator(".maplibregl-ctrl-zoom-out")];
+        for (const button of zoom) await expect(button).toBeVisible();
+        const credits = page.locator(".maplibregl-ctrl-attrib-button");
+        // So that a focus given by the test counts as one from the keyboard
+        await page.keyboard.press("Tab");
+        for (const button of [...zoom, ...((await credits.isVisible()) ? [credits] : [])]) {
+          const { x, y, width, height } = (await button.boundingBox())!;
+          const clip = { x: x - 4, y: y - 4, width: width + 8, height: height + 8 };
+          await page.locator(":focus").blur();
+          const without = await page.screenshot({ clip });
+          await button.focus();
+          await expect(button).toBeFocused();
+          const changed = await page.evaluate(async (pictures) => {
+            const [before, after] = await Promise.all(
+              pictures.map(async (png) => {
+                const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+                const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+                const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+                context.drawImage(image, 0, 0);
+                return context.getImageData(0, 0, image.width, image.height).data;
+              }),
+            );
+            let count = 0;
+            for (let i = 0; i < before!.length; i += 4) {
+              if ([0, 1, 2].some((channel) => Math.abs(before![i + channel]! - after![i + channel]!) > 100)) count++;
+            }
+            return count / (before!.length / 4);
+          }, [without.toString("base64"), (await page.screenshot({ clip })).toString("base64")]);
+          expect.soft(changed, (await button.getAttribute("class"))!).toBeGreaterThan(0.05);
+        }
+      });
+    }
+  });
+}

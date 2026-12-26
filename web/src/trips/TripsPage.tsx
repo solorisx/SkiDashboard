@@ -57,7 +57,13 @@ export function TripsPage() {
   const query = useQuery(tripsQuery);
   const [params, setParams] = useSearchParams();
   const all = params.get("days") === "all";
-  if (query.isPending) return <Loading />;
+  if (query.isPending) {
+    return (
+      <Page>
+        <Loading />
+      </Page>
+    );
+  }
   if (!query.data) {
     return (
       <Page>

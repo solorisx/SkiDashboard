@@ -1,28 +1,67 @@
+import { Link } from "react-router";
+
 import type { Day } from "../api/days";
-import { t } from "../messages";
+import { link } from "../app/ui";
+import { Medal } from "../lines/Medal";
+import { t } from "../messages/badges";
 
 type Badge = Day["badges"][number];
+type Family = NonNullable<Badge["family"]>;
 
-const DISC: Record<Badge["rarity"], string> = {
-  bronze: "fill-rarity-bronze",
-  silver: "fill-rarity-silver",
-  gold: "fill-rarity-gold",
-  platinum: "fill-rarity-platinum",
-  legendary: "fill-rarity-legendary",
-};
+/** Those the app has words for. The server may send a newer family before the app knows it. */
+export const KNOWN = new Set<string>(["visit", "lifts", "pistes", "blue", "red", "black", "network_visited", "network_half", "region", "country"]);
 
-/** A medal on its ribbon. The disc has the colour of the rarity, which stands below as a word too. */
-function Medal({ rarity }: { rarity: Badge["rarity"] }) {
-  // Dark on the four light metals, white on the purple
-  const [mark, snow] = rarity === "legendary" ? ["fill-on-primary", "fill-rarity-legendary"] : ["fill-on-new", "fill-on-primary"];
+export const isPlaces = ({ family }: { family?: string | null }) => family === "region" || family === "country";
+
+/** Where the map's English name differs from the one in use. */
+const NAMES: Record<string, string> = { CZ: "Czech Republic" };
+/** A country or region in the app's language, today English. */
+export const placeName = ({ code, name_en }: NonNullable<Badge["place"]>) => NAMES[code] ?? name_en;
+/** These read with an article in a sentence: "the Netherlands", "the Aosta Valley", "the Vosges". */
+const WITH_ARTICLE = new Set(["AE", "CZ", "GB", "NL", "US", "IT-23", "FR-05", "FR-06", "FR-39", "FR-64", "FR-65", "FR-66", "FR-88"]);
+
+/** Without the area of an area's badge, which stands on its own line; with the country or region, which has none. */
+export function badgeName({ family, step, place }: { family: Family; step?: number | null; place?: Badge["place"] }) {
+  if (family === "region" || family === "country") {
+    const name = placeName(place!);
+    const said = WITH_ARTICLE.has(place!.code) ? t("badges.the", { place: name }) : name;
+    return t(`badges.name.places.${step as 25 | 50 | 100}`, { place: said });
+  }
+  return family === "lifts" || family === "pistes"
+    ? t(`badges.name.${family}.${step as 25 | 50 | 75 | 100}`)
+    : t(`badges.name.${family}`);
+}
+
+/** The importer names a nameless area after its number: "Unnamed area 123". */
+export const areaName = (name: string) => (/^Unnamed area -?\d+$/.test(name) ? t("badges.unnamed") : name);
+
+/**
+ * The name put together here, or null: then the stored name, which names the area or network itself. So also an answer
+ * kept from before it said the step or the place.
+ */
+function shortName({ family, step, area, place }: Badge) {
+  if (!family || !KNOWN.has(family)) return null;
+  if (isPlaces({ family })) return step && place ? badgeName({ family, step, place }) : null;
+  if (!area || ((family === "lifts" || family === "pistes") && !step)) return null;
+  return badgeName({ family, step: step ?? null });
+}
+
+function Row({ badge }: { badge: Badge }) {
+  const short = shortName(badge);
   return (
-    <svg aria-hidden="true" viewBox="0 0 72 94" className="h-14 shrink-0">
-      <path d="M12 0h20l9 32-14 8ZM60 0H40l-9 32 14 8Z" className="fill-sign-red" />
-      <path d="M20 0h4l11 34-3.5 2ZM52 0h-4L37 34l3.5 2Z" className="fill-on-primary" />
-      <circle cx="36" cy="61" r="31" className={`${DISC[rarity]} stroke-text-faint`} strokeWidth="1.5" />
-      <path d="M13 73 29.5 48l7 10.5L41 52l18 21a26 26 0 0 1-46 0Z" className={mark} />
-      <path d="m29.5 48-5.3 8 3.5-1 2.3 3 2.5-3.2 1.5.2Z" className={snow} />
-    </svg>
+    <li className="flex items-center gap-x-4 border-b border-border px-[min(1rem,4vw)] py-3 last:border-0 @max-[14rem]:flex-col @max-[14rem]:gap-y-2 @max-[14rem]:text-center">
+      <Medal family={badge.family} rarity={badge.rarity} />
+      <span className="flex min-w-0 flex-col">
+        <span className="leading-tight font-semibold hyphens-auto">{short ?? badge.name}</span>
+        {/* The sentence would say name and area again. An answer kept from before the field existed has none */}
+        {short ? (
+          badge.area && <span className="pt-0.5 text-sm hyphens-auto">{areaName(badge.area.name)}</span>
+        ) : (
+          badge.description && <span className="pt-0.5 text-sm">{badge.description}</span>
+        )}
+        <span className="pt-0.5 text-xs text-text-muted">{t(`rarity.${badge.rarity}`)}</span>
+      </span>
+    </li>
   );
 }
 
@@ -35,20 +74,12 @@ export function Medals({ badges }: { badges: Badge[] }) {
       </h2>
       <ul className="rounded-xl border border-border bg-bg-card">
         {badges.map((badge, index) => (
-          <li
-            key={index}
-            className="flex items-center gap-x-4 border-b border-border px-[min(1rem,4vw)] py-3 last:border-0 @max-[14rem]:flex-col @max-[14rem]:gap-y-2 @max-[14rem]:text-center"
-          >
-            <Medal rarity={badge.rarity} />
-            <span className="flex min-w-0 flex-col">
-              <span className="leading-tight font-semibold">{badge.name}</span>
-              {/* An answer kept from before the field existed has none */}
-              {badge.description && <span className="pt-0.5 text-sm">{badge.description}</span>}
-              <span className="pt-0.5 text-xs text-text-muted">{t(`rarity.${badge.rarity}`)}</span>
-            </span>
-          </li>
+          <Row key={index} badge={badge} />
         ))}
       </ul>
+      <Link to="/areas/badges" className={`${link} mt-1`}>
+        {t("badges.all")}
+      </Link>
     </section>
   );
 }

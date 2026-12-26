@@ -321,6 +321,30 @@ class ExportContentTests(TestCase):
         point = root.find(f"{GPX}trk/{GPX}trkseg/{GPX}trkpt")
         self.assertEqual((float(point.get("lat")), float(point.get("lon"))), (46.5, 7.1))
 
+    def gpx(self, device):
+        Activity.objects.filter(pk=self.activity.pk).update(device_name=device)
+        return export_zip(self.user).read(f"tracks/{self.activity.pk}.gpx").decode()
+
+    def test_gpx_names_the_device_between_name_and_track(self):
+        track = ElementTree.fromstring(self.gpx("garmin edge_530").encode()).find(f"{GPX}trk")
+        self.assertEqual([child.tag for child in track], [f"{GPX}name", f"{GPX}src", f"{GPX}trkseg"])
+        self.assertEqual(track.findtext(f"{GPX}src"), "Garmin edge 530")
+
+    def test_gpx_without_a_device_is_as_it_was(self):
+        for device in (None, "StravaGPX"):
+            with self.subTest(device):
+                self.assertEqual(
+                    self.gpx(device),
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="Slopelog">'
+                    f'<trk><name>{self.activity.name}</name><trkseg><trkpt lat="46.5000000" lon="7.1000000"/>'
+                    '<trkpt lat="46.6000000" lon="7.2000000"/></trkseg></trk></gpx>\n',
+                )
+
+    def test_gpx_device_is_escaped(self):
+        root = ElementTree.fromstring(self.gpx('A<b>&"x"\ufffe').encode())
+        self.assertEqual(root.findtext(f"{GPX}trk/{GPX}src"), 'A<b>&"x"')
+
     def test_hostile_name(self):
         name = '../../<a href="x">&\x01]]>'
         Activity.objects.filter(pk=self.activity.pk).update(name=name)

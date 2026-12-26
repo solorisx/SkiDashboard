@@ -1,15 +1,50 @@
 import { type ReactNode, useEffect, useRef } from "react";
+import { useInRouterContext } from "react-router";
 
 import { ApiError } from "../api/client";
 import { t } from "../messages";
+import { PageUp, type Parent, Up } from "./up";
 
 export const action =
   "inline-flex min-h-11 items-center rounded-lg bg-btn-primary-bg px-4 font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
-export const link =
-  "inline-flex min-h-11 items-center text-link underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+const underlined =
+  "inline-flex min-h-11 items-center underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+export const link = `${underlined} text-link`;
+/** A link or quiet button that deletes or removes. Not beside `link`: of two colour classes either may win. */
+export const dangerLink = `${underlined} text-danger-text`;
+/** Outlined, beside or below an `action`. */
+export const secondary =
+  "inline-flex min-h-11 items-center rounded-lg border border-border-strong bg-bg-card px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+/** Added to `secondary` where it deletes. */
+export const danger = "text-danger-text";
 
-export function Page({ children }: { children: ReactNode }) {
-  return <main className="mx-auto max-w-2xl px-4 pt-4 pb-12 wrap-anywhere">{children}</main>;
+/*
+ * Two columns from 1100 px, on a `wide` page. Told by the room in rem, not by the window alone, so that large text gets
+ * one column. The order in the code is that of the phone.
+ */
+const beside = "@min-[56rem]:grid @min-[56rem]:items-start @min-[56rem]:gap-x-8";
+export const columns = {
+  /** A narrow first column: figures beside days. */
+  narrow: `${beside} @min-[56rem]:grid-cols-[22rem_minmax(0,1fr)]`,
+  /** Totals and cards beside rows with bars. */
+  areas: `${beside} @min-[56rem]:grid-cols-[24rem_minmax(0,1fr)]`,
+  /** Two lists of a kind. */
+  equal: `${beside} @min-[56rem]:grid-cols-2`,
+};
+
+/**
+ * A screen's `main`, with the link one level up first where the page has a parent (app/up.tsx), or `up` of its own.
+ * `wide`: the page has two columns (`columns`), and from 1100 px the room for them.
+ */
+export function Page({ children, up, wide }: { children: ReactNode; up?: Parent | undefined; wide?: boolean }) {
+  // Signing out without a signal shows its screen without the router
+  const routed = useInRouterContext();
+  return (
+    <main className={`mx-auto max-w-2xl px-4 pt-4 pb-12 wrap-anywhere ${wide ? "side:@container side:w-full side:max-w-6xl" : ""}`}>
+      {up ? <Up {...up} /> : routed && <PageUp />}
+      {children}
+    </main>
+  );
 }
 
 export function Loading() {

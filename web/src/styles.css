@@ -4,8 +4,11 @@
 
 @source "./**/*.tsx";
 @source not "./**/*.test.tsx";
+@source "./map/panes.ts";
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* The Day and area pages from 1100 px (map/panes.ts) */
+@custom-variant side (@media (width >= 1100px));
 
 @layer base {
   html {
@@ -26,6 +29,88 @@
   }
 }
 
+/* Forced colours drop backgrounds: what is filled is drawn in the system's colours. Not in a layer, so these win over
+   the classes; a new filled part needs one of these names */
+@media (forced-colors: active) {
+  .bg-ridden,
+  .bg-new,
+  .bg-link,
+  [class~="aria-pressed:bg-btn-primary-bg"][aria-pressed="true"],
+  progress {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    box-shadow: none;
+    color: HighlightText;
+    outline-color: CanvasText;
+  }
+  /* A new box beside a ridden one, without a figure or a dot: striped */
+  .bg-new:empty {
+    border: 1px solid Highlight;
+    background: repeating-linear-gradient(135deg, Highlight 0 3px, Canvas 3px 5px);
+  }
+  /* The price on the bar of a pass, the key of a map, last season's key */
+  .bg-text-primary,
+  .bg-text-muted {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: 0 0 0 2px Canvas;
+  }
+  /* A grade is its colour */
+  [class*="bg-sign-"] {
+    forced-color-adjust: none;
+  }
+  path[data-line="now"] {
+    stroke: Highlight;
+  }
+  path[data-line="before"] {
+    stroke: CanvasText;
+  }
+  /* The ring of a badge not yet earned */
+  circle.stroke-border {
+    stroke: CanvasText;
+    stroke-width: 1px;
+  }
+  circle.stroke-ridden {
+    stroke: Highlight;
+  }
+  [data-ring] path.stroke-text-secondary {
+    stroke: CanvasText;
+  }
+  /* The map's buttons have pictures for signs, which the dark theme inverts. maplibre draws the zoom signs for the
+     palette, not the one of the credits: that one stays dark, on white */
+  .maplibregl-ctrl-icon,
+  .maplibregl-ctrl-attrib-button {
+    filter: none !important;
+  }
+  .maplibregl-ctrl-attrib-button {
+    forced-color-adjust: none;
+    background-color: var(--sl-on-primary) !important;
+  }
+  /* maplibre draws their focus as a shadow. The credits' ring lies outside their white disc */
+  .maplibregl-ctrl button:focus-visible,
+  .maplibregl-ctrl summary:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .maplibregl-ctrl summary:focus-visible {
+    outline-offset: 1px;
+  }
+  progress {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  progress::-webkit-progress-bar {
+    background: Canvas;
+  }
+  progress::-webkit-progress-value {
+    background: Highlight;
+  }
+  progress::-moz-progress-bar {
+    background: Highlight;
+  }
+}
+
 /* Not in a layer: the map's own style sheet has none. The credits are links inside text */
 .maplibregl-map .maplibregl-ctrl-attrib a {
   text-decoration: underline;
@@ -39,8 +124,54 @@
   outline-offset: -2px;
 }
 /* The sheet of the Day and area pages covers the foot of its map: by 20 px, more with larger text */
-.hero .maplibregl-ctrl-bottom-right {
-  bottom: 1.25rem;
+@media (width < 1100px) {
+  .hero .maplibregl-ctrl-bottom-right {
+    bottom: 1.25rem;
+  }
+}
+/* Beside the text the map is as high as the window (map/panes.ts) */
+@media (width >= 1100px) {
+  /* A page with a map: the map, and the text in a column beside it. Not in a layer, so these win over the classes */
+  main:has(.hero) {
+    display: grid;
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, min(34rem, 46%));
+  }
+  /* The link one level up stays with the map, in its corner */
+  main:has(.hero) > a {
+    position: sticky;
+    grid-area: 1 / 1;
+    place-self: start;
+    margin: 8px;
+  }
+  /* The link below the page stands under the text, in its column: after the page it would push the map up */
+  div:has(> main .hero) + p {
+    position: relative;
+    /* Exactly as high as the link: a line box would add a few pixels, and they would push the map up */
+    display: flex;
+    justify-content: center;
+    margin: calc(-3.25rem - var(--sl-card, 0px)) 0 var(--sl-card, 0px) auto;
+    width: min(34rem, 46%);
+  }
+  /* The card for a new version stays beside the map, however large the text. It has no height of its own there, which
+     would push the map up at the end of the page: it lies over the end of the text column, which has room for it */
+  div:has(> main .hero) ~ [aria-live] {
+    display: flex;
+    height: 0;
+    max-width: min(34rem, 46%);
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  :has(> div > main .hero):has(> [aria-live] > *) {
+    --sl-card: 9rem;
+  }
+  main:has(.hero) > div:last-child {
+    padding-bottom: calc(4rem + var(--sl-card, 0px));
+  }
+  /* The line without a signal is above the page: the foot of the map stays in the window */
+  div:not(:first-child):has(> main .hero) {
+    --sl-above: 2.25rem;
+  }
 }
 html.dark .maplibregl-map :is(.maplibregl-ctrl-group, .maplibregl-ctrl-attrib) {
   background: var(--sl-bg-card);

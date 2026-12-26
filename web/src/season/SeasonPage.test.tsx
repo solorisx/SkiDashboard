@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages/season";
-import { allSeasons, noRecap, type Recap, recap, recapArea } from "./fixtures";
+import { allSeasons, noCost, noRecap, type Recap, recap, recapArea, seasonCost } from "./fixtures";
 import { SeasonPage } from "./SeasonPage";
 
 const me = { id: 1, display_name: "Lea", theme: "light", time_zone: "Europe/Zurich", current_season: "2026-2027", flags: {} };
@@ -20,14 +20,21 @@ let client = createQueryClient();
 
 const either: Answer = (season) => Response.json(season ? { ...recap, season } : allSeasons);
 
-function show(address = "/season", answer: Answer = either, ridden: () => Response = () => Response.json(totals)) {
+function show(address = "/season", answer: Answer = either, ridden: () => Response = () => Response.json(totals), cost = noCost) {
   const asked: string[] = [];
-  vi.stubGlobal("fetch", async (request: Request) => {
+  vi.stubGlobal("fetch", async (request: Request | string) => {
+    // The picture, asked for by address (SeasonPicture.tsx)
+    if (typeof request === "string") {
+      asked.push(request);
+      return new Response("png", { headers: { "Content-Type": "image/png" } });
+    }
     const url = new URL(request.url);
     if (url.pathname === "/api/v1/me") return Response.json(me);
     if (url.pathname === "/api/v1/seasons") return Response.json({ seasons: SEASONS });
     if (url.pathname === "/api/v1/areas/totals") return ridden();
     if (url.pathname === "/api/v1/areas") return Response.json(areaRows);
+    // Cost.test.tsx
+    if (url.pathname === "/api/v1/recap/cost") return Response.json(cost);
     asked.push(url.pathname + url.search);
     return answer(url.searchParams.get("season") ?? "");
   });
@@ -70,6 +77,8 @@ test("an area leads to its page in the season, one without a page leads nowhere"
   expect(rows()[0]!.textContent).toBe("Fictive Peak5 new pistes, 1 new lift16 days");
   expect(rows()[0]!.querySelector("a")?.getAttribute("href")).toBe("/areas/1?season=2025-2026");
   expect(rows()[3]!.textContent).toContain("First time · 42 new pistes, 21 new lifts");
+  // What is new is the yellow chip
+  expect(rows()[3]!.querySelector(".bg-new")?.textContent).toBe("42 new pistes, 21 new lifts");
   expect(rows()[4]!.textContent).toBe("Sampletal3 days");
   expect(rows()[5]!.querySelector("a")).toBeNull();
   expect(rows()[5]!.textContent).toContain("1 day");
@@ -124,6 +133,33 @@ test("the select keeps the choice in the address", async () => {
   expect(heading()).toBe("Season 2024/25");
   expect(document.querySelector("mark")).toBeNull();
   expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+});
+
+/** Takes another season in the select and waits until it is shown. */
+async function choose(season: string) {
+  fireEvent.change(select(), { target: { value: season } });
+  await vi.waitFor(() => expect(heading()).toBe(`Season ${season.slice(0, 4)}/${season.slice(-2)}`));
+  await screen.findByText("Fictive Peak");
+}
+
+test("another season starts with the picture closed and the cost off, also one seen before", async () => {
+  URL.createObjectURL = () => "blob:1";
+  URL.revokeObjectURL = () => {};
+  const { asked } = show("/season?season=2024-2025", either, undefined, seasonCost({ pass_ids: [] }));
+  await screen.findByText("Fictive Peak");
+  await vi.waitFor(() => expect(select().options).toHaveLength(4));
+  await choose("2025-2026");
+  fireEvent.click(screen.getByRole("button", { name: t("recap.picture") }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: t("recap.picture.cost") }));
+  await vi.waitFor(() => expect(asked).toContain("/activities/insights/2025-2026/share-image/?cost=1"));
+  asked.length = 0;
+
+  await choose("2024-2025");
+
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("recap.picture") }));
+  expect((await screen.findByRole<HTMLInputElement>("checkbox", { name: t("recap.picture.cost") })).checked).toBe(false);
+  expect(asked.filter((path) => path.startsWith("/activities/"))).toEqual(["/activities/insights/2024-2025/share-image/"]);
 });
 
 test("loading has the title and the select", async () => {
@@ -191,7 +227,8 @@ test("all time: the address asks for it and the select says it", async () => {
 
 test("all time: ridden as Areas says it, days and seasons and areas, records with their year, the figures last", async () => {
   show("/season?season=all");
-  expect((await screen.findByText("281 pistes and 136 lifts ridden")).tagName).toBe("MARK");
+  // Yellow is only for what is new
+  expect((await screen.findByText("281 pistes and 136 lifts ridden")).tagName).toBe("P");
   expect(main()).toContain("Since 2019/20");
   expect(screen.getByText("187 ski days in 8 seasons and 6 areas")).toBeDefined();
   expect(records()[0]!.textContent).toBe("27Most lift rides2 Mar 2024");
@@ -208,6 +245,9 @@ test("all time: a row per season with the days of each month, leading to the sea
   expect(cells[1]).toEqual(["Season26/273 days", "0", "3", "0", "0", "0", "0", "3"]);
   expect(cells[2]).toEqual(["Season25/2645 days", "4", "9", "8", "11", "8", "5", "45"]);
   expect(cells).toHaveLength(9);
+  // Six days and more stand out, in the colour of what is ridden
+  const ridden = [...table.querySelectorAll("tr")[2]!.querySelectorAll("td > span")].map((mark) => mark.classList.contains("bg-ridden"));
+  expect(ridden.slice(0, 6)).toEqual([false, true, true, true, true, false]);
   expect(screen.getByRole("link", { name: /^Season\s*25\/26$/ }).getAttribute("href")).toBe("/season?season=2025-2026");
   expect(screen.getByRole("table", { name: "Ski days by month" })).toBe(table);
   // Six months fit: no region to scroll
@@ -240,7 +280,8 @@ test.each([
 ])("all time: %i pistes and %i lifts ridden", async (pistes, lifts, line) => {
   show("/season?season=all", either, () => Response.json({ ...totals, pistes: completeness(pistes, 9), lifts: completeness(lifts, 9) }));
   await screen.findByRole("table");
-  expect(document.querySelector("mark")?.textContent ?? null).toBe(line);
+  expect(screen.queryByText(/ ridden$/, { selector: "p" })?.textContent ?? null).toBe(line);
+  expect(document.querySelector("mark, .bg-new")).toBeNull();
 });
 
 test("all time without the totals is shown without the line", async () => {
@@ -294,6 +335,7 @@ test("a mark: its number, its full name, its day, and yellow only with something
     ["28", "28 February 2026", "/days/10"],
   ]);
   expect(marks().map((mark) => mark.className.includes("bg-new"))).toEqual([false, true, true, false]);
+  expect(marks().map((mark) => mark.className.includes("bg-ridden"))).toEqual([true, false, false, true]);
 });
 
 test("a season across the new year and one that starts and ends in the same month keeps the order of dates", async () => {
@@ -326,4 +368,5 @@ test("only a day with something new has a sign besides its colour, and the legen
   await screen.findByRole("heading", { name: "Ski days" });
   expect(marks().map((mark) => mark.querySelectorAll('[data-sign][aria-hidden="true"]').length)).toEqual([0, 1, 1, 0]);
   expect(["Something new", "Ski day"].map((text) => screen.getByText(text).querySelectorAll("[data-sign]").length)).toEqual([1, 0]);
+  expect(screen.getByText("Ski day").querySelector(".bg-ridden")).not.toBeNull();
 });

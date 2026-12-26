@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
 import { type Day, dayQuery } from "../api/days";
-import { type ChangeRide, type FixRun, nearbyPistesQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
-import { Failed, Heading, link, Loading, Page } from "../app/ui";
+import { type ChangeRide, type FixRun, nearbyPistesQuery, nearbyQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
+import { dangerLink, Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
+import { Up } from "../app/up";
 import { formatDate, formatTime } from "../format";
 import { beside, gradeOf, LiftSign, liftType, PisteSign, pisteName, schemeOf } from "../lines/signs";
 import { t } from "../messages/fix";
@@ -131,10 +131,17 @@ export function FixPage({ id }: { id: number }) {
 
   const gonePage = (error: unknown) => (
     <Page>
+      <Up to={`/days/${id}`} label={t("fix.back")} />
       <Failed page error={error} retry={() => void dayResult.refetch()} />
     </Page>
   );
-  if (dayResult.isPending) return <Loading />;
+  if (dayResult.isPending) {
+    return (
+      <Page up={{ to: `/days/${id}`, label: t("fix.back") }}>
+        <Loading />
+      </Page>
+    );
+  }
   if (!day) return gonePage(dayResult.error);
   if (fix.dayGone) return gonePage(dayResult.error ?? new ApiError(404));
 
@@ -147,6 +154,10 @@ export function FixPage({ id }: { id: number }) {
     setOpen(null);
     setFocus(target);
   };
+
+  // Read when a button is about to be used, and kept for the next time
+  const soon = (run: FixRun, what: "lifts" | "pistes") =>
+    void (what === "lifts" ? client.prefetchQuery(nearbyQuery(id, run.id)) : client.prefetchQuery(nearbyPistesQuery(id, run.id)));
 
   const showAdd = (run: FixRun) => {
     if (busy) return;
@@ -247,9 +258,9 @@ export function FixPage({ id }: { id: number }) {
     const run = rides.runs[index]!;
     const { entries, ride: changed } = open;
     const { lift, time, down } = entries;
-    const refuse = (field: "lift" | "time", text: string) => setOpen({ ...open, error: { field, text } });
-    if (!lift) return refuse("lift", t("fix.noLift"));
-    if (!time) return refuse("time", t("fix.noTime"));
+    // No Save button before a lift is chosen
+    if (!lift) return;
+    if (!time) return setOpen({ ...open, error: { field: "time", text: t("fix.noTime") } });
     const what = { name: liftLabel(lift), time };
     if (!changed) {
       const body = { run_id: run.id, lift_id: lift.id, time, uphill: !down, revision: rides.revision };
@@ -332,8 +343,7 @@ export function FixPage({ id }: { id: number }) {
     if (open?.kind !== "piste" || !rides || busy) return;
     const run = rides.runs[runOf(open, rides.runs)]!;
     const { item, chosen } = open;
-    const refuse = (text: string) => setOpen({ ...open, error: { text } });
-    if (!chosen) return refuse(t("fix.noPiste"));
+    if (!chosen) return;
     if (item && chosen === item) return cancel();
     const way = item?.piste_ids[0];
     const ids = chosen.piste_ids;
@@ -357,7 +367,8 @@ export function FixPage({ id }: { id: number }) {
     });
     if (!failure) return;
     // The map was imported since the list was read
-    if (failure === "notOne") void client.invalidateQueries({ queryKey: nearbyPistesQuery(id, run.id).queryKey });
+    // Reset, not invalidated: the open list holds what it first showed until its data is gone
+    if (failure === "notOne") void client.resetQueries({ queryKey: nearbyPistesQuery(id, run.id).queryKey });
     const text = t(failure === "there" ? "fix.pisteThere" : failure === "gone" ? "fix.dayChanged" : FAILURES[failure]);
     setNote(null);
     setOpen((now) => (now?.kind === "piste" ? { ...now, chosen: failure === "notOne" ? null : now.chosen, error: { text } } : now));
@@ -411,13 +422,11 @@ export function FixPage({ id }: { id: number }) {
   const shown = bar !== "" || undo !== null;
   return (
     <main className="mx-auto max-w-2xl px-4 pt-4 pb-6 wrap-anywhere">
+      <Up to={`/days/${id}`} label={t("fix.back")} />
       <Heading title={`${title} · ${date}`} className="text-2xl font-bold">
         {title}
       </Heading>
       <p className="text-text-muted">{[date, ...areas].join(" · ")}</p>
-      <Link to={`/days/${id}`} className={link}>
-        {t("fix.back")}
-      </Link>
       {day.uncovered_start ? (
         <p className="pt-2">{t("fix.uncovered")}</p>
       ) : !day.processed ? (
@@ -441,6 +450,7 @@ export function FixPage({ id }: { id: number }) {
               open={open}
               busy={busy}
               stray={fix.stray}
+              soon={(what) => soon(run, what)}
               showAdd={() => showAdd(run)}
               showChange={(ride) => showChange(run, ride)}
               remove={(ride) => void remove(run, ride)}
@@ -501,9 +511,13 @@ export function FixPage({ id }: { id: number }) {
   );
 }
 
-const rowActions = "flex basis-full flex-wrap gap-x-5 pl-[2.125rem] sm:ml-auto sm:basis-auto sm:pl-0";
-// Never broken inside the word, however large the text
-const quietLink = `${link} scroll-mb-28 whitespace-nowrap aria-disabled:opacity-60`;
+// On a phone Change and Remove stand at the two ends of their own line, else together. The indent under the name
+// goes where large text leaves no room for it
+const rowActions = "flex basis-full flex-wrap justify-between gap-x-5 gap-y-2 pl-[clamp(0px,100vw-18rem,2.125rem)] sm:ml-auto sm:basis-auto sm:justify-start sm:pl-0";
+// Never broken inside a word, however large the text; a label of several words may take two lines
+const rowControl = "scroll-mb-28 wrap-normal aria-disabled:opacity-60";
+const rowButton = `${secondary} ${rowControl} cursor-pointer py-1 text-center`;
+const removeButton = `${dangerLink} ${rowControl} cursor-pointer`;
 
 function RunCard({
   day,
@@ -511,6 +525,7 @@ function RunCard({
   open,
   busy,
   form,
+  soon,
   showAdd,
   showChange,
   remove,
@@ -523,6 +538,7 @@ function RunCard({
   open: Open;
   busy: boolean;
   form: ReactNode;
+  soon: (what: "lifts" | "pistes") => void;
   showAdd: () => void;
   showChange: (ride: Ride) => void;
   remove: (ride: Ride) => void;
@@ -554,7 +570,7 @@ function RunCard({
     ].filter(Boolean);
     return (
       <li key={ride.ride_id} data-ride>
-        <div className="flex flex-wrap items-center gap-x-4 px-3 pt-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 pt-2">
           <span className="flex min-w-0 items-start gap-2.5">
             <LiftSign lift={ride} />
             <span className="min-w-0">
@@ -563,10 +579,10 @@ function RunCard({
             </span>
           </span>
           <span className={rowActions}>
-            <button id={changeId(ride.ride_id)} type="button" className={quietLink} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => showChange(ride))}>
+            <button id={changeId(ride.ride_id)} type="button" className={rowButton} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onPointerEnter={() => soon("lifts")} onFocus={() => soon("lifts")} onClick={once(() => showChange(ride))}>
               {t("fix.change")}
             </button>
-            <button type="button" className={quietLink} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => remove(ride))}>
+            <button type="button" className={removeButton} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => remove(ride))}>
               {t("fix.remove")}
             </button>
           </span>
@@ -583,7 +599,7 @@ function RunCard({
     const what = { name, time: when };
     return (
       <li key={id} data-piste>
-        <div className="flex flex-wrap items-center gap-x-4 px-3 pt-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 pt-2">
           <span className="flex min-w-0 items-start gap-2.5">
             <PisteSign piste={piste} scheme={scheme} />
             <span className="min-w-0">
@@ -592,10 +608,10 @@ function RunCard({
             </span>
           </span>
           <span className={rowActions}>
-            <button id={pisteId(run.id, id)} type="button" className={quietLink} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => showPiste(piste))}>
+            <button id={pisteId(run.id, id)} type="button" className={rowButton} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onPointerEnter={() => soon("pistes")} onFocus={() => soon("pistes")} onClick={once(() => showPiste(piste))}>
               {t("fix.change")}
             </button>
-            <button type="button" className={quietLink} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => removePiste(piste))}>
+            <button type="button" className={removeButton} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => removePiste(piste))}>
               {t("fix.remove")}
             </button>
           </span>
@@ -623,12 +639,12 @@ function RunCard({
       {adding ? (
         <div className="pt-2">{form}</div>
       ) : (
-        <div className="mt-1 flex flex-wrap gap-x-6 border-t border-border px-3">
-          <button id={addId(run.id)} type="button" className={`${quietLink} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(showAdd)}>
+        <div className="mt-2 flex flex-wrap gap-3 border-t border-border px-3 py-2">
+          <button id={addId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("lifts")} onFocus={() => soon("lifts")} onClick={once(showAdd)}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.add")}
           </button>
-          <button id={addPisteId(run.id)} type="button" className={`${quietLink} gap-x-1`} aria-label={t("fix.addPisteWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(() => showPiste(null))}>
+          <button id={addPisteId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addPisteWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("pistes")} onFocus={() => soon("pistes")} onClick={once(() => showPiste(null))}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.addPiste")}
           </button>

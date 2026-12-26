@@ -18,7 +18,7 @@ import { joinLines, type Line, middle } from "./pistes";
 
 type Kind = "lift" | "piste";
 
-const NOTHING: Ridden = { lifts: [], pistes: [], excluded_lift_types: [] };
+const NOTHING: Ridden = { days: 0, lifts: [], pistes: [], excluded_lift_types: [] };
 
 /**
  * The lift or whole piste of the address, with its first day. A piste can be named by any of its ways. Lifts of a type
@@ -85,22 +85,29 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   const days = useDayList(lineDaysQuery(kind, line?.id ?? id, limited ? "" : label), line !== undefined && (period === "" || limited || label !== ""));
 
   if ((!map.data && isGone(map.error)) || (!chosen.data && isGone(chosen.error))) return <NotCovered />;
+  // Back to the area in the same period
+  const areaPath = `/areas/${areaId}${limited ? "" : searchOf(asked)}`;
+  const up = { to: areaPath, label: map.data?.name ?? t("area.title") };
   // Nothing until the plan is known: its sentence would push the page down
-  if (map.isPending || !all.isFetched) return <Loading />;
+  if (map.isPending || !all.isFetched) {
+    return (
+      <Page up={up}>
+        <Loading />
+      </Page>
+    );
+  }
   if (!map.data) {
     return (
-      <Page>
+      <Page up={up}>
         <Failed page error={map.error} retry={() => void map.refetch()} texts={{}} />
       </Page>
     );
   }
   const area = map.data.name;
-  // Back to the area in the same period
-  const areaPath = `/areas/${areaId}${limited ? "" : searchOf(asked)}`;
   if (!line) {
     const text = t(kind === "lift" ? "line.noLift" : "line.noPiste", { area });
     return (
-      <Page>
+      <Page up={up}>
         <Heading title={text} className={message}>
           {text}
         </Heading>
@@ -145,7 +152,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
       : text;
   };
   return (
-    <Page>
+    <Page up={up}>
       {/* The Day page counts all time: without this the numbers here would seem wrong */}
       {limited && <p className="pb-3 text-sm text-text-muted">{t("area.planLimit")}</p>}
       <div className="rounded-xl border border-border bg-bg-card">
@@ -156,9 +163,6 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
               {name}
             </Heading>
             <p className="text-text-muted first-letter:uppercase">{subtitle(line, scheme)}</p>
-            <Link className={link} to={areaPath}>
-              {area}
-            </Link>
           </div>
         </div>
         <div className="flex min-h-18 items-center gap-3 border-t border-border p-4">
@@ -169,10 +173,10 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
                 aria-hidden="true"
                 data-box={part ? "part" : ready.count ? "ridden" : "left"}
                 className={`flex size-7 shrink-0 flex-col justify-end overflow-hidden rounded-sm ${
-                  ready.count && !part ? "bg-text-primary" : "border border-text-faint"
+                  ready.count && !part ? "bg-ridden" : "border border-text-faint"
                 }`}
               >
-                {part && <span className="min-h-1 bg-text-primary" style={{ height: `${part}%` }} />}
+                {part && <span className="min-h-1 bg-ridden" style={{ height: `${part}%` }} />}
               </span>
               <p data-figures className="leading-snug font-semibold tabular-nums sm:text-lg">
                 <Parts text={sentence(ready)} />
@@ -193,7 +197,7 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
           </Link>
         </p>
       )}
-      {ready && ready.count > 0 && <DayList query={days} />}
+      {ready && ready.count > 0 && <DayList query={days} area={areaId} />}
       {ready && !ready.count && (
         <Link className={`${action} mt-4 py-2`} to={areaPath}>
           {/* Nothing is left to ride in a season that is over */}

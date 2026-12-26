@@ -13,7 +13,7 @@ const PAGE_SIZE = 50;
 export const POLL_MS = 5000;
 
 /** The user's days, newest first; with a filter, only those of one lift or piste. */
-const listQuery = (queryKey: readonly unknown[], filter: { season?: string; lift_id?: number; piste_id?: number } = {}) =>
+const listQuery = (queryKey: readonly unknown[], filter: { season?: string; area_id?: number; lift_id?: number; piste_id?: number } = {}) =>
   infiniteQueryOptions({
     queryKey,
     queryFn: async ({ pageParam, signal }) => {
@@ -27,6 +27,10 @@ const listQuery = (queryKey: readonly unknown[], filter: { season?: string; lift
   });
 
 export const daysQuery = listQuery(["days"]);
+
+/** The days assigned to an area; with a `season`, only those of that season. */
+export const areaDaysQuery = (id: number, season = "") =>
+  listQuery(season ? ["days", "area", id, season] : ["days", "area", id], { area_id: id, ...(season && { season }) });
 
 /** The days of one line; with a `season`, only those of that season. */
 export const lineDaysQuery = (kind: "lift" | "piste", id: number, season = "") =>

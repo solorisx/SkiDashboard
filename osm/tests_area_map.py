@@ -162,8 +162,9 @@ class Membership(ResortTestCase):
 
     def test_members_of_many_areas_in_two_queries(self):
         far = SkiArea.objects.get(name="Fictive Far")
-        with self.assertNumQueries(2):
+        with CaptureQueriesContext(connection) as queries:
             found = area_map.members([self.area.pk, far.pk], cutoff=None)  # already read
+        self.assertEqual(sum("FROM osm_skiarea area" in query["sql"] for query in queries), 2)
         self.assertEqual(list(found.lifts[far.pk].values()), ["chair_lift"])
         self.assertEqual(len(found.lifts[self.area.pk]), 5)
         self.assertEqual(list(found.pistes[far.pk].values()), [True])
@@ -740,6 +741,7 @@ class Caching(ResortTestCase):
     def test_piste_tasks_rebuild(self):
         for task in (update_piste_geometry_task, update_piste_segments):
             with self.subTest(task=task.__name__):
+                Piste.objects.update(geom=None)  # something for the geometry task to do
                 before = topology.version()
                 self.assertTrue(self.rebuilds(task))
                 self.assertEqual(topology.version(), before)

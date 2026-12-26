@@ -18,7 +18,7 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
-from django.db import connection
+from django.db import OperationalError, connection, connections
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -34,6 +34,7 @@ from osm.tests_area_map import make_lift, make_piste, make_way
 
 load_migration = importlib.import_module("osm.migrations.0027_load_regions")
 queue_migration = importlib.import_module("osm.migrations.0028_queue_places")
+names_migration = importlib.import_module("osm.migrations.0029_region_names")
 
 
 def square(west, south, size=1.0):
@@ -66,6 +67,47 @@ class TempDirMixin:
         with gzip.open(path, "wt", encoding="utf-8") as out:
             out.writelines(json.dumps(record) + "\n" for record in [{"date": "2026-01-01"}, *rows])
         return path
+
+
+class NameTests(SimpleTestCase):
+    def test_the_file_names_regions_as_they_are_called(self):
+        with gzip.open(FILE, "rt", encoding="utf-8") as lines:
+            next(lines)
+            rows = {row["code"]: row for row in map(json.loads, lines)}
+        for code, record in rows.items():
+            self.assertEqual(make_boundaries.renamed(dict(record)), record, code)
+        self.assertEqual((rows["IT-BZ"]["name_de"], rows["IT-TN"]["name_en"]), ("Südtirol", "Trentino"))
+        self.assertEqual((rows["CH-VS"]["name_en"], rows["FR-73"]["name_de"]), ("Valais", "Savoie"))
+
+
+class NameMigrationTests(TestCase):
+    def rows(self):
+        return list(Region.objects.order_by("code").values_list("id", "code", "name", "name_en", "name_de", "name_fr"))
+
+    def run_it(self):
+        with CaptureQueriesContext(connection) as queries:
+            names_migration.reload(apps, None)
+        return [q["sql"][:60] for q in queries if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))]
+
+    def test_old_names_become_the_new_ones_and_nothing_else_changes(self):
+        load_regions()
+        new = self.rows()
+        Region.objects.filter(code="IT-BZ").update(name="Bolzano - Bozen", name_de="Bozen")
+        Region.objects.filter(code="CH-VS").update(name_en="Valais/Wallis")
+        valais = Region.objects.defer("geom").get(code="CH-VS")
+        area = SkiArea.objects.create(osm_id=1, region=valais, country="FR", place_fixed=True)
+        before = SkiArea.objects.values().get(pk=area.pk)
+
+        self.assertEqual(len(self.run_it()), 2)
+
+        self.assertEqual(self.rows(), new)  # ids too
+        self.assertEqual(SkiArea.objects.values().get(pk=area.pk), before)
+        self.assertEqual(self.run_it(), [])
+
+    def test_an_empty_table_is_left_empty(self):
+        Region.objects.all().delete()
+        self.assertEqual(self.run_it(), [])
+        self.assertFalse(Region.objects.exists())
 
 
 class EncodingTests(SimpleTestCase):
@@ -590,6 +632,28 @@ class PlaceTests(PlacesTestCase):
         self.assertEqual(self.place(area), (None, "CH"))
 
 
+class LockTests(PlacesTestCase):
+    def hold_the_lock(self):
+        other = connections.create_connection("default")
+        self.addCleanup(other.close)
+        with other.cursor() as cursor:  # another run, until its connection closes
+            cursor.execute("SELECT pg_advisory_lock(%s, 0)", [places.LOCK_NAMESPACE])
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout = '200ms'")
+
+    def test_a_run_waits_for_the_one_before(self):
+        self.hold_the_lock()
+        with self.assertRaisesMessage(OperationalError, "lock timeout"):
+            places.update_places()
+
+    def test_pending_areas_are_forgotten_only_between_runs(self):
+        cache.set(places.PENDING_COSTS_KEY, [1], None)
+        self.hold_the_lock()
+        with self.assertRaisesMessage(OperationalError, "lock timeout"):
+            places._queue_pending_costs([])
+        self.assertEqual(cache.get(places.PENDING_COSTS_KEY), [1])
+
+
 def make_way_of(area, at):
     """A way of an area without an outline, starting ``at``."""
     way, _ = make_way([at, (at[0], at[1] + 50)])
@@ -677,6 +741,27 @@ class CountedTests(PlacesTestCase):
         self.assertEqual(self.counted(area), [False])
 
 
+def make_skier(name, *areas):
+    user = get_user_model().objects.create_user(name, f"{name}@example.com", "pw")
+    for area in areas:
+        when = datetime(2026, 1, 20, 9, tzinfo=timezone.utc)
+        Activity.objects.create(
+            user=user,
+            name="run",
+            ski_area=area,
+            timestamp=when,
+            start_time=when,
+            total_elapsed_time=timedelta(hours=5),
+            total_timer_time=timedelta(hours=4),
+            total_distance=1,
+            total_descent=1,
+            total_ascent=1,
+            start_position=Point(0, 0, srid=4326),
+            sport_profile_name="AlpineSki",
+        )
+    return user
+
+
 class CostFollowUpTests(PlacesTestCase):
     def setUp(self):
         super().setUp()
@@ -684,48 +769,64 @@ class CostFollowUpTests(PlacesTestCase):
         self.delay = patcher.start()
         self.addCleanup(patcher.stop)
 
-    def user(self, name, *areas):
-        user = get_user_model().objects.create_user(name, f"{name}@example.com", "pw")
-        for area in areas:
-            when = datetime(2026, 1, 20, 9, tzinfo=timezone.utc)
-            Activity.objects.create(
-                user=user,
-                name="run",
-                ski_area=area,
-                timestamp=when,
-                start_time=when,
-                total_elapsed_time=timedelta(hours=5),
-                total_timer_time=timedelta(hours=4),
-                total_distance=1,
-                total_descent=1,
-                total_ascent=1,
-                start_position=Point(0, 0, srid=4326),
-                sport_profile_name="AlpineSki",
-            )
-        return user
-
     def test_once_per_person_with_days_where_the_country_changed(self):
         first, second = self.area(100, 0, 200, 100), self.area(300, 0, 400, 100, country="AA")
         same = self.area(500, 0, 600, 100, country="BB")
         small = self.area(700, 0, 800, 100)
         SkiArea.objects.filter(pk=small.pk).update(country="bb")
-        both = self.user("both", first, second)
-        self.user("unchanged", same, small)
+        both = make_skier("both", first, second)
+        make_skier("unchanged", same, small)
         self.run_places()
         self.delay.assert_called_once_with(both.pk)
         self.delay.reset_mock()
         self.run_places()
         self.delay.assert_not_called()
 
+    def test_a_run_queues_what_a_killed_worker_left(self):
+        user = make_skier("skier", self.area(100, 0, 200, 100))
+        with self.captureOnCommitCallbacks():  # committed, and killed before anything was queued
+            places.update_places()
+        self.assertEqual(self.run_places(), 0)
+        self.delay.assert_called_once_with(user.pk)
+        self.delay.reset_mock()
+        self.run_places()
+        self.delay.assert_not_called()
+
+    def test_a_lost_marker_loses_nothing(self):
+        user = make_skier("skier", self.area(100, 0, 200, 100))
+        with self.captureOnCommitCallbacks() as callbacks:
+            places.update_places()
+        cache.delete(places.PENDING_COSTS_KEY)
+        callbacks[0]()
+        self.delay.assert_called_once_with(user.pk)
+
+    def test_a_failing_person_stops_nobody_else_and_their_areas_stay_pending(self):
+        first, second = self.area(100, 0, 200, 100), self.area(300, 0, 400, 100)
+        users = [make_skier("a", first), make_skier("b", second), make_skier("c", first)]
+        cache.set(places.PENDING_COSTS_KEY, [first.pk, second.pk], None)
+        self.delay.side_effect = OSError("broker down")
+        depth, seen = len(connection.atomic_blocks), []
+
+        def calculate(user_id):
+            seen.append((user_id, len(connection.atomic_blocks)))
+            if user_id == users[1].pk:
+                raise ValueError("a bad day")
+
+        with mock.patch("cost.tasks.recompute_activity_costs.run", side_effect=calculate):
+            with self.assertLogs("osm.places", "ERROR"):
+                places._queue_pending_costs([])
+        self.assertEqual(seen, [(user.pk, depth) for user in users])  # outside a transaction of its own
+        self.assertEqual(cache.get(places.PENDING_COSTS_KEY), [second.pk])
+
     def test_only_after_the_commit(self):
-        self.user("skier", self.area(100, 0, 200, 100))
+        make_skier("skier", self.area(100, 0, 200, 100))
         with self.captureOnCommitCallbacks() as callbacks:
             places.update_places()
         self.delay.assert_not_called()
         self.assertEqual(len(callbacks), 1)
 
     def test_without_a_broker_the_costs_are_recomputed_at_once(self):
-        user = self.user("skier", self.area(100, 0, 200, 100))
+        user = make_skier("skier", self.area(100, 0, 200, 100))
         self.delay.side_effect = OSError("broker down")
         with mock.patch("cost.tasks.recompute_activity_costs.run") as run, self.assertLogs("osm.places", "WARNING"):
             self.run_places()
@@ -774,6 +875,9 @@ class FirstRunTests(TestCase):
 class AdminPlaceTests(PlacesTestCase):
     def setUp(self):
         super().setUp()
+        patcher = mock.patch.object(recompute_activity_costs, "delay")
+        self.delay = patcher.start()
+        self.addCleanup(patcher.stop)
         self.client.force_login(get_user_model().objects.create_superuser("staff", "staff@example.com", "pw"))
 
     def save(self, area, **changes):
@@ -787,9 +891,16 @@ class AdminPlaceTests(PlacesTestCase):
             data.pop(name, None)
         if area.geom:
             data["geom"] = area.geom.geojson
-        response = self.client.post(url, {**data, **changes})
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(url, {**data, **changes})
         self.assertEqual(response.status_code, 302, getattr(response, "context", None) and response.context["errors"])
         area.refresh_from_db()
+
+    def test_kosovo_has_its_name_on_the_public_list(self):
+        cache.clear()
+        self.with_lifts(1, 10, 10, 200, 200, name="Brezovica", country="XK")  # the list leaves out empty areas
+        response = self.client.get(reverse("coverage"))
+        self.assertEqual([name for name, _ in response.context["countries"]], ["Kosovo"])
 
     def test_an_area_in_kosovo_can_be_saved(self):
         area = self.area(country="XK")
@@ -802,3 +913,21 @@ class AdminPlaceTests(PlacesTestCase):
         self.assertEqual(area.counted_since, date(2025, 1, 1))
         self.save(area, region=self.south.pk, place_fixed="on")
         self.assertEqual(area.counted_since, date.today())
+
+    def test_a_country_changed_by_staff_counts_from_today_too(self):
+        area = self.area(region=self.north, country="CH", counted_since=date(2025, 1, 1))
+        self.save(area, country="AT", place_fixed="on")
+        self.assertEqual(area.counted_since, date.today())
+
+    def test_a_country_changed_by_staff_recalculates_the_costs_once_per_person(self):
+        area = self.area(country="CH")
+        skier = make_skier("skier", area, area)
+        self.save(area, url="https://example.com")
+        self.delay.assert_not_called()
+        self.save(area, country="AT", place_fixed="on")
+        self.delay.assert_called_once_with(skier.pk)
+        self.delay.reset_mock()
+        self.save(area, country="AT")
+        self.delay.assert_not_called()
+        self.save(area, country="")
+        self.delay.assert_called_once_with(skier.pk)

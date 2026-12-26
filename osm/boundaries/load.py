@@ -40,7 +40,8 @@ def outline_of(row):
 
 
 def load_regions(model=None, path=FILE):
-    """Make the table hold what the file holds; rows are matched by code. Returns how many there are.
+    """Make the table hold what the file holds; rows are matched by code, and one that is the same isn't written.
+    Returns how many there are.
 
     ``model`` is the historical model in a migration.
     """
@@ -53,9 +54,14 @@ def load_regions(model=None, path=FILE):
             row = json.loads(line)
             values = {field: row[field] for field in FIELDS}
             values["geom"] = outline_of(row)
+            codes.append(row["code"])
+            # Compared in the database, byte by byte: the stored outline is not read
+            same = model.objects.filter(code=row["code"], **{field: row[field] for field in FIELDS})
+            outline = values["geom"].hexewkb.decode()
+            if same.extra(where=["ST_AsEWKB(geom) = ST_AsEWKB(%s::geometry)"], params=[outline]).exists():
+                continue
             # Not update_or_create: it would read the stored outline first
             if not model.objects.filter(code=row["code"]).update(**values):
                 model.objects.create(code=row["code"], **values)
-            codes.append(row["code"])
         model.objects.exclude(code__in=codes).defer("geom").delete()
     return len(codes)

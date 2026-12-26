@@ -8,7 +8,7 @@
 import { api, ApiError, live } from "../api/client";
 import type { DayRow } from "../api/days";
 import { offline } from "./state";
-import { forgetArea, LIMIT, openedAreas, stored, timeOf } from "./store";
+import { dropOlder, forgetArea, LIMIT, openedAreas, stored, timeOf } from "./store";
 import { holder } from "./wipe";
 
 export const DELAY_MS = 5000;
@@ -43,7 +43,7 @@ async function round(user: string, signal: AbortSignal) {
   let failed = 0;
   const get = async (path: string): Promise<string | null> => {
     const url = window.location.origin + path;
-    const kept = await stored(url);
+    const kept = await stored(url, true);
     if (signal.aborted || !mayRun() || holder() !== user || size > BUDGET) throw new Error("Stopped");
     if (kept && Date.now() - timeOf(kept) < FRESH_MS) {
       size += Number(kept.headers.get("X-Stored-Size"));
@@ -79,10 +79,16 @@ async function round(user: string, signal: AbortSignal) {
   await both("/api/v1/areas");
   await both("/api/v1/areas/totals");
   await both("/api/v1/areas/most-ridden");
+  // All time only
+  if (!limited) await get("/api/v1/badges");
   const days = list ? (JSON.parse(list) as { items: DayRow[] }).items.filter((day) => day.processed) : [];
+  let complete = !!list;
   for (const { id } of days.slice(0, DAYS)) {
-    if (await get(`/api/v1/days/${id}`)) await get(`/api/v1/days/${id}/map`);
+    const day = await get(`/api/v1/days/${id}`);
+    const map = day ? await get(`/api/v1/days/${id}/map`) : day;
+    complete &&= day !== "" && map !== "";
   }
+  if (complete) await dropOlder();
   for (const id of openedAreas()) {
     const map = await get(`/api/v1/areas/${id}/map`);
     if (map) await both(`/api/v1/areas/${id}/ridden`);

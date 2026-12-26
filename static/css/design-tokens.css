@@ -111,6 +111,10 @@
     --sl-new:    #ffd02e;
     --sl-on-new: #0f172a;
 
+    /* Ridden, in the client: petrol. >= 3:1 on page and card, what stands on it >= 4.5:1 */
+    --sl-ridden:    #0f766e;
+    --sl-on-ridden: #ffffff;
+
     /* Rarity colours */
     --sl-rarity-bronze:    #cd7f32;
     --sl-rarity-silver:    #a8a9ad;
@@ -131,6 +135,9 @@ html.dark,
     --sl-text-secondary:#cbd5e1;   /* slate-300 */
     --sl-text-muted:    #b6c2d2;
     --sl-text-faint:    #a3b1c6;   /* >= 4.5:1 on page, card and subtle */
+
+    --sl-ridden:    #2dd4bf;
+    --sl-on-ridden: #0f172a;
 
     --sl-link:              #7dd3fc;   /* sky-300 */
     --sl-link-hover:        #bae6fd;   /* sky-200 */
@@ -179,4 +186,35 @@ html.dark,
     --sl-summit-light: rgba(99, 102, 241, 0.15);
     --sl-sun-light:    rgba(245, 158, 11, 0.15);
     --sl-danger-light: rgba(239, 68, 68, 0.15);
+}
+
+/* The dark band at the top of a main page on a phone, in both themes: the dark values above */
+@media (width >= 40rem) {
+    .sl-band { display: contents; }
+    .sl-back { display: none; }
+}
+@media (width < 40rem) {
+    /* The back of the band lies behind the words but before the page */
+    main:has(.sl-band) { isolation: isolate; position: relative; }
+    .sl-back {
+        position: absolute;
+        inset: 0;
+        z-index: -10;
+        overflow: hidden;
+        background: var(--sl-bg-page);
+    }
+    .sl-band {
+        container-type: inline-size;
+        position: relative;
+        margin: -1rem -1rem -1.25rem;
+        padding: calc(1rem + env(safe-area-inset-top)) 1rem 2rem;
+        color: var(--sl-text-primary);
+        color-scheme: dark;
+        --sl-bg-page:       #0f172a;
+        --sl-bg-card:       #1e293b;
+        --sl-text-primary:  #f1f5f9;
+        --sl-text-muted:    #b6c2d2;
+        --sl-border-strong: #475569;
+        --sl-link:          #7dd3fc;
+    }
 }

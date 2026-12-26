@@ -11,6 +11,7 @@ as on the pages about a user's own passes.
 """
 
 from collections import defaultdict
+from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from itertools import combinations
 from typing import NamedTuple
@@ -66,6 +67,46 @@ def season_of(season_pass, start_month, start_day):
     """The start year of the season that holds the middle day of a pass or an offer."""
     middle = season_pass.valid_from + (season_pass.valid_until - season_pass.valid_from) / 2
     return middle.year - (middle < season_start_datetime(middle.year, start_month, start_day).date())
+
+
+def plan(days, wanted, first, last, years=1):
+    """The days of a season planned from the ``days`` of the one ``years`` before: {date: area ids}.
+
+    ``first`` and ``last`` are the planned season's. Each day moves by 364 days a year, so its weekday stays; one that
+    would fall before ``first`` (a season that starts in January) takes the next free date of its weekday.
+    ``wanted`` is {area id: number of days}; an area not named stays. With fewer days the latest of the area go. More
+    are new days on free dates, the nearest to 1 February first. Fewer than wanted if the season has no free date left.
+    """
+    moved, early = {}, []
+    for day, area_ids in sorted(days.items()):
+        new = day + timedelta(weeks=52 * years)
+        if new < first:
+            early.append((new, area_ids))
+        else:
+            moved[new] = set(area_ids)
+    for new, area_ids in early:
+        while new < first or new in moved:
+            new += timedelta(weeks=1)
+        moved[new] = set(area_ids)
+
+    for area_id, number in sorted(wanted.items()):
+        for day in sorted(day for day, area_ids in moved.items() if area_id in area_ids)[number:]:
+            moved[day].discard(area_id)
+            if not moved[day]:
+                del moved[day]
+
+    february = date(first.year, 2, 1)
+    if february < first:
+        february = date(first.year + 1, 2, 1)
+    season = (first + timedelta(days=number) for number in range((last - first).days + 1))
+    dates = iter(sorted(season, key=lambda day: (abs(day - february), day)))
+    # After all that go, so that their dates are free again
+    for area_id, number in sorted(wanted.items()):
+        missing = number - sum(area_id in area_ids for area_ids in moved.values())
+        while missing > 0 and (day := next((day for day in dates if day not in moved), None)):
+            moved[day] = {area_id}
+            missing -= 1
+    return dict(sorted(moved.items()))
 
 
 def total(passes, prices, days, ticket_of, rates, currency):

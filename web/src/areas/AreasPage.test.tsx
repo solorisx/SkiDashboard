@@ -4,8 +4,11 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { Area, Totals } from "../api/areas";
+import { ApiError } from "../api/client";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
+import { t as moved } from "../messages/moved";
+import { wipe } from "../offline/wipe";
 import { AreasPage } from "./AreasPage";
 
 const area = (id: number, name: string, change: Partial<Area> = {}): Area => ({
@@ -54,7 +57,8 @@ function show(
     asked.push(season);
     return answer(season);
   });
-  const router = createMemoryRouter([{ path: "/areas", element: <AreasPage /> }], {
+  // Where the links of a note lead is another screen's business
+  const router = createMemoryRouter([{ path: "/areas", element: <AreasPage /> }, { path: "*", element: null }], {
     initialEntries: typeof path === "string" ? [path] : path,
     initialIndex: index,
   });
@@ -81,7 +85,11 @@ const seasonSelect = () => screen.getByRole<HTMLSelectElement>("combobox", { nam
 /** A choice in the select: "" is all time, "this" the running season. */
 const choose = (value: string) => fireEvent.change(seasonSelect(), { target: { value } });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
 
 test("a row says what is ridden, and opens the area's page", async () => {
   show(list(area(3, "Fictive Peak", { country: "CH", lifts: { ridden: 9, total: 15 }, pistes: { ridden: 12, total: 40 } })));
@@ -90,6 +98,7 @@ test("a row says what is ridden, and opens the area's page", async () => {
   expect(row.textContent).toBe("Fictive PeakSwitzerland9 of 15 lifts · 12 of 40 pistesLast visit 10 Jan 2026");
   expect(parseFloat(row.querySelector<HTMLElement>("[data-bar] > span")!.style.width)).toBeCloseTo((21 / 55) * 100, 2);
   expect(row.querySelector("[data-bar]")?.getAttribute("aria-hidden")).toBe("true");
+  expect(row.querySelector("[data-bar] > span")!.classList.contains("bg-ridden")).toBe(true);
 });
 
 test("says 0, some and all ridden, and leaves out what isn't mapped", async () => {
@@ -443,6 +452,8 @@ test("a pass card says when all is ridden, and when nothing is mapped", async ()
   show(list(...ROWS), "/areas", 0, () => Response.json(totalsOf({ passes })));
   await rowOf("Able");
   expect(card("Done").textContent).toContain(t("areas.allRidden"));
+  // In the colour of what is ridden
+  expect(within(card("Done")).getByText(t("areas.allRidden")).classList.contains("bg-ridden")).toBe(true);
   expect(card("Empty").textContent).toContain(t("areas.nothingMapped"));
   expect(card("Empty").querySelector("[data-bar]")).toBeNull();
 });
@@ -763,6 +774,8 @@ test.each([
   show(list(area(1, "Able")), path, 0, () => Response.json(totalsOf({ lifts: figures(1, 4) })));
   const entry = await screen.findByRole("link", { name: t("most.entry") });
   expect(entry.getAttribute("href")).toBe(to);
+  // Beside it, all time whatever the period
+  expect(screen.getByRole("link", { name: "Badges" }).getAttribute("href")).toBe("/areas/badges");
 });
 
 // Any season: the rows name it by their number of ridden lifts
@@ -831,4 +844,147 @@ test("only the season shown before stands in while another loads", async () => {
   older.release(ofSeason("2024-2025"));
   await vi.waitFor(() => expect(lifts()).toBe("2"));
   expect(said()).toContain("not visited in 2024/25");
+});
+
+const FROM = "/areas?from=statistics";
+const note = () => document.querySelector<HTMLElement>("[data-moved]");
+const noteText = `${moved("moved.statistics")}${moved("moved.season")}${moved("moved.most")}`;
+const noteSaid = () => vi.waitFor(() => expect(note()?.textContent).toBe(noteText));
+/** Long enough for a note to have been filled. */
+const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+const heading = () => screen.getByRole("heading", { level: 1 });
+
+test("the sentence leads to what is left, and speaks of the areas of the period, not of the chosen pass", async () => {
+  const near = area(1, "Musterberg", { lifts: figures(9, 12), pistes: figures(0, 0) });
+  const passes = [pass("Other Pass", [2])];
+  const found = (season: string) => Response.json(season ? [near, area(2, "Probehorn")] : [area(2, "Probehorn"), area(3, "Testalp")]);
+  show(found, "/areas?season=this&pass=Other+Pass", 0, () => Response.json(totalsOf({ passes })));
+  const link = await screen.findByRole("link", { name: "Only 3 left to ride in Musterberg this season" });
+  expect(link.getAttribute("href")).toBe("/areas/1?season=this&show=left");
+  expect(document.querySelector("[data-lead]")!.contains(link)).toBe(true);
+  expect(names()).toEqual(["Probehorn"]);
+});
+
+test("from an old statistics address a note says where to look, and the address forgets it", async () => {
+  const { router } = show(list(area(1, "Fictive Peak")), `${FROM}&season=this&sort=name&pass=Any&q=`);
+  // The region is there before its text, so that the text is announced
+  const region = note()!.querySelector("output")!;
+  expect(region.textContent).toBe("");
+  await noteSaid();
+  expect(note()!.querySelector("output")).toBe(region);
+  expect(screen.getByRole("link", { name: moved("moved.season") }).getAttribute("href")).toBe("/season");
+  expect(screen.getByRole("link", { name: moved("moved.most") }).getAttribute("href")).toBe("/areas/most-ridden");
+  expect(router.state.location.search).toBe("?season=this&sort=name&pass=Any&q=");
+  expect(router.state.historyAction).toBe("REPLACE");
+  expect(document.activeElement).toBe(heading());
+  // Between the opening sentence and what can be chosen
+  expect(note()!.previousElementSibling?.querySelector("[data-lead]")).not.toBeNull();
+});
+
+test("the note is gone after Back, and after a reload", async () => {
+  const { router } = show(list(area(1, "Fictive Peak")), FROM);
+  await noteSaid();
+  fireEvent.click(screen.getByRole("link", { name: moved("moved.season") }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/season"));
+  await act(() => router.navigate(-1));
+  await rowOf("Fictive Peak");
+  await settled();
+  expect(note()).toBeNull();
+  const { search } = router.state.location;
+  cleanup();
+  show(list(area(1, "Fictive Peak")), `/areas${search}`);
+  await rowOf("Fictive Peak");
+  await settled();
+  expect(note()).toBeNull();
+});
+
+test.each(["from=other", "from=", "from", "from=statistics&from=statistics", "from=statistics&from=", "from=Statistics"])(
+  "?%s shows no note and is removed",
+  async (marker) => {
+    const { router } = show(list(area(1, "Fictive Peak")), `/areas?sort=name&${marker}&season=this`);
+    await rowOf("Fictive Peak");
+    await settled();
+    expect(note()).toBeNull();
+    expect(router.state.location.search).toBe("?sort=name&season=this");
+  },
+);
+
+test("closed, it stays away on this device until a sign-out", async () => {
+  show(list(area(1, "Fictive Peak")), FROM);
+  await noteSaid();
+  fireEvent.click(screen.getByRole("button", { name: moved("moved.close") }));
+  expect(note()).toBeNull();
+  expect(document.activeElement).toBe(heading());
+  expect(localStorage.getItem("slopelog-statistics-note")).toBe("closed");
+  cleanup();
+  const { router } = show(list(area(1, "Fictive Peak")), FROM);
+  await rowOf("Fictive Peak");
+  await settled();
+  expect(note()).toBeNull();
+  expect(router.state.location.search).toBe("");
+  cleanup();
+  vi.stubGlobal("caches", { keys: async () => [], delete: async () => true });
+  await wipe();
+  show(list(area(1, "Fictive Peak")), FROM);
+  await noteSaid();
+});
+
+test("without storage the note shows and closes", async () => {
+  for (const method of ["getItem", "setItem"] as const) {
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new Error("no storage");
+    });
+  }
+  show(list(area(1, "Fictive Peak")), FROM);
+  await noteSaid();
+  fireEvent.click(screen.getByRole("button", { name: moved("moved.close") }));
+  expect(note()).toBeNull();
+});
+
+test("right after the note, a switch of season keeps the rows while it loads, and a pass can be chosen", async () => {
+  const { promise, release } = held();
+  const { router } = show((season) => (season ? promise : Response.json(ROWS)), `${FROM}&sort=name`, 0, byPeriod);
+  await noteSaid();
+  await rowOf("Able");
+  choose("this");
+  await settled();
+  expect(names()).toEqual(["Able", "Bravo", "Charlie"]);
+  expect(screen.queryByText(t("app.loading"))).toBeNull();
+  release(Response.json(ROWS));
+  await vi.waitFor(() => expect(cards()).toEqual(["Season Pass"]));
+  fireEvent.click(card("Season Pass"));
+  await vi.waitFor(() => expect(names()).toEqual(["Bravo"]));
+  expect(router.state.location.search).toBe("?sort=name&season=this&pass=Season+Pass");
+  // It is still there, and said nothing again
+  expect(note()?.textContent).toBe(noteText);
+});
+
+test.each([
+  ["without a ski day", list(), t("areas.empty")],
+  ["after a failure", () => Response.json({}, { status: 400 }), t("app.error")],
+  ["without a signal", () => Promise.reject(new ApiError(0, { code: "offline", message: "", fields: [] })), t("app.offline")],
+] as const)("%s the note stands above the screen as it is", async (_name, answer, text) => {
+  show(answer, FROM);
+  await noteSaid();
+  const below = await screen.findByText(text, { exact: false }, { timeout: 5000 });
+  expect(note()!.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+const wideMain = () => document.querySelector("main")!.classList.contains("side:max-w-6xl");
+
+test("a season without areas keeps the width of all time, so the choice stays where it is", async () => {
+  show((season) => Response.json(season ? [] : ROWS), "/areas", 0, whole);
+  await rowOf("Able");
+  expect(wideMain()).toBe(true);
+  choose("this");
+  await screen.findByText(t("areas.emptySeason"));
+  expect(wideMain()).toBe(true);
+});
+
+test.each([
+  ["without any area", list(), whole],
+  ["without totals and passes, the list alone", list(...ROWS), () => Response.json(totalsOf())],
+])("%s the page is one column of the usual width", async (_name, answer, totals) => {
+  show(answer, "/areas", 0, totals);
+  await vi.waitFor(() => expect(wideMain()).toBe(false));
 });

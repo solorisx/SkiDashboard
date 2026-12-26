@@ -182,8 +182,9 @@ class Totals(GoneTestCase):
             self.assertIsNotNone(history.cutoff())
             for url in urls:
                 # With a cutoff the grouping also asks which of its ways are gone (a query and three statements around
-                # it), and the area pages first read the gone ways that the user rode
-                extra = 4 + ("/areas" in url and not url.endswith("/map"))
+                # it), and the area pages first read the gone ways that the user rode. The list and its totals also look
+                # for the areas of lines that are ridden and in none of theirs, as gone ones are
+                extra = 4 + ("/areas" in url and not url.endswith("/map")) + url.endswith(("/areas", "/areas/totals"))
                 self.assertEqual(self.count_queries(url), before[url] + extra, url)
 
     def count_queries(self, url):
@@ -434,7 +435,8 @@ class AreaPageParts(GoneTestCase):
         gone = run(self.area, "Blue Run", (0, 0), (0, 10))
         import_without(gone)
         self.assertEqual(
-            self.ridden(self.area), {"lifts": [], "pistes": [], "piste_share": None, "excluded_lift_types": ANY}
+            self.ridden(self.area),
+            {"lifts": [], "pistes": [], "piste_share": None, "excluded_lift_types": ANY, "days": 0},
         )
         run(self.area, "Blue Run", (0, 10), (0, 20))
         import_without(gone)

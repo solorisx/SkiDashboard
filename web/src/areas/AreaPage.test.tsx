@@ -1,12 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { AreaMap, Ridden } from "../api/areas";
 import { createQueryClient } from "../app/queryClient";
 import { t } from "../messages";
-import { AreaMap as TheMap } from "./AreaMap";
+import { AreaMap as TheMap, type Point } from "./AreaMap";
 import { AreaPage } from "./AreaPage";
 import { areaMap, ridden } from "./fixtures";
 
@@ -56,7 +57,12 @@ type Answers = {
 };
 const json = (body: AreaMap | Ridden) => () => Response.json(body);
 
-function show(answers: Answers = {}, path: string | { pathname: string; search?: string; state?: unknown }[] = "/areas/3", index = 0) {
+function show(
+  answers: Answers = {},
+  path: string | { pathname: string; search?: string; state?: unknown }[] = "/areas/3",
+  index = 0,
+  rendered: () => void = () => {},
+) {
   const asked: string[] = [];
   const { map = json(MAP), all = json(ALL), season = json(SEASON) } = answers;
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -74,7 +80,10 @@ function show(answers: Answers = {}, path: string | { pathname: string; search?:
   const client = createQueryClient();
   const { container } = render(
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
+      {/* Told of every render of anything on the page */}
+      <Profiler id="page" onRender={rendered}>
+        <RouterProvider router={router} />
+      </Profiler>
     </QueryClientProvider>,
   );
   return { asked, router, client, container };
@@ -95,7 +104,11 @@ const choose = (value: string) => fireEvent.change(seasonSelect(), { target: { v
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const loaded = () => screen.findByRole("heading", { level: 1, name: "Fictive Peak" });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 test("says how much is ridden, with a box per lift and a bar per grade", async () => {
   const { container, asked } = show();
@@ -107,6 +120,8 @@ test("says how much is ridden, with a box per lift and a bar per grade", async (
   const widths = [...container.querySelectorAll<HTMLElement>("[data-grade]")].map((bar) => (bar.firstElementChild as HTMLElement | null)?.style.width);
   expect(widths).toEqual(["50%", undefined, "50%", undefined]);
   expect(container.querySelector("[data-box=new], .bg-new")).toBeNull();
+  // Ridden has its own colour, not that of text or of a black piste
+  for (const part of container.querySelectorAll("[data-box=ridden], [data-grade] > span")) expect(part.classList.contains("bg-ridden")).toBe(true);
   expect(document.title).toBe("Fictive Peak – Slopelog");
   expect(screen.getByText(t("day.osm"))).toBeDefined();
   expect(asked.toSorted()).toEqual(["all", "map"]);
@@ -157,6 +172,7 @@ test("a started piste stays in what is left, with how much of it was ridden, and
   expect(listed()).toContain("Blue pistes 2Blue Run30 % riddenand 1 without a name");
   expect(listed()).toContain("Red pistes 1Red RunPiste A-12 · 50 % ridden");
   const bars = [...container.querySelectorAll<HTMLElement>("[data-share] > span")];
+  expect(bars.every((bar) => bar.classList.contains("bg-ridden"))).toBe(true);
   expect(bars.map((bar) => bar.style.width)).toEqual(["30%", "50%"]);
 });
 
@@ -349,11 +365,11 @@ test("the focus stays on the filter after a change", async () => {
   expect(document.activeElement).toBe(select());
 });
 
-test.each(["map", "all"] as const)("an area the app doesn't cover (404 of %s) says so and links nowhere", async (what) => {
+test.each(["map", "all"] as const)("an area the app doesn't cover (404 of %s) says so and links only up", async (what) => {
   show({ [what]: () => error(404) });
   expect(await screen.findByRole("heading", { level: 1, name: t("area.title") })).toBeDefined();
   expect(screen.getByText(t("area.notCovered"))).toBeDefined();
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getAllByRole("link").map((found) => found.textContent)).toEqual([t("areas.title")]);
   expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -527,6 +543,120 @@ test("each row is one link to the page of its lift or piste, a piste of two ways
   expect(screen.getByRole("link", { name: /^Cabin\s*First ridden 2 Jan 2025$/ })).toBeDefined();
 });
 
+const row = (name: RegExp) => screen.getByRole("link", { name });
+/** What the page gives the map to light. */
+const lit = vi.fn<Point>();
+/** Where the map stands beside the list, or not; which element shows the keyboard's focus. */
+function pointing({ beside = true, visible = true } = {}) {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: beside && query === "(width >= 1100px)", addEventListener() {}, removeEventListener() {} }));
+  vi.restoreAllMocks();
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
+    return selector === ":focus-visible" ? visible && this === document.activeElement : matches.call(this, selector);
+  });
+  (given().ref as { current: Point | null }).current = lit;
+  lit.mockReset();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+}
+const rest = () => act(() => vi.advanceTimersByTime(50));
+const over = (element: Element, pointerType = "mouse") => fireEvent.pointerOver(element, { pointerType });
+const out = (pointerType = "mouse") => fireEvent.pointerOut(document.querySelector("li[data-line]")!.closest("ul")!, { pointerType, relatedTarget: document.body });
+
+test("a mouse or pen resting on a row lights its line after 50 ms; the list's other parts and leaving it put it out", async () => {
+  show();
+  await loaded();
+  pointing();
+  over(row(/^Chair 2/).querySelector("span")!);
+  act(() => vi.advanceTimersByTime(49));
+  over(row(/^Rope/), "pen");
+  expect(lit).not.toHaveBeenCalled();
+  await rest();
+  expect(lit.mock.calls).toEqual([["lift-5"]]);
+  over(document.querySelector("h3")!);
+  expect(lit).toHaveBeenLastCalledWith(null);
+  over(row(/Red Run/));
+  await rest();
+  expect(lit).toHaveBeenLastCalledWith("piste-13");
+  out();
+  expect(lit).toHaveBeenLastCalledWith(null);
+  // A row left before the 50 ms are over lights nothing
+  lit.mockReset();
+  over(row(/^Chair 2/));
+  out();
+  await rest();
+  expect(lit.mock.calls).toEqual([[null]]);
+});
+
+test("a finger lights nothing, and nothing lights where the map doesn't stand beside the list", async () => {
+  show();
+  await loaded();
+  pointing();
+  over(row(/^Chair 2/), "touch");
+  out("touch");
+  await rest();
+  expect(lit).not.toHaveBeenCalled();
+  pointing({ beside: false });
+  over(row(/^Chair 2/));
+  await rest();
+  act(() => row(/^Rope/).focus());
+  expect(lit.mock.calls.flat().filter(Boolean)).toEqual([]);
+});
+
+test("the keyboard's focus lights at once, the last of focus and mouse counts, and the focus comes back", async () => {
+  show();
+  await loaded();
+  pointing();
+  act(() => row(/^Chair 2/).focus());
+  expect(lit).toHaveBeenLastCalledWith("lift-2");
+  act(() => row(/^Rope/).focus());
+  expect(lit).toHaveBeenLastCalledWith("lift-5");
+  over(row(/Red Run/));
+  await rest();
+  expect(lit).toHaveBeenLastCalledWith("piste-13");
+  out();
+  expect(lit).toHaveBeenLastCalledWith("lift-5");
+  act(() => select().focus());
+  expect(lit).toHaveBeenLastCalledWith(null);
+});
+
+test("the line goes dark when the keyboard leaves the row, also for nothing that could take the focus", async () => {
+  show();
+  await loaded();
+  pointing();
+  act(() => row(/^Chair 2/).focus());
+  expect(lit).toHaveBeenLastCalledWith("lift-2");
+  // No focus event follows: only the blur can put it out
+  act(() => row(/^Chair 2/).blur());
+  expect(lit).toHaveBeenLastCalledWith(null);
+});
+
+test("a list of hundreds renders no row for the light, and only the rows rested on are lit", async () => {
+  const ids = Array.from({ length: 800 }, (_, i) => i + 100);
+  const rendered = vi.fn<() => void>();
+  show({ map: json(areaMap([[1, "Chair", "chair_lift"]], ids.map((id) => [id, id, `Run ${id}`, "easy"]))), all: json(ridden({}, {})) }, undefined, undefined, rendered);
+  await loaded();
+  await settle();
+  pointing();
+  rendered.mockReset();
+  const many = [...document.querySelectorAll("li[data-line]")].slice(0, 50);
+  expect(many).toHaveLength(50);
+  for (const item of many) {
+    over(item.firstElementChild!);
+    act(() => vi.advanceTimersByTime(10));
+  }
+  await rest();
+  expect(lit.mock.calls).toEqual([["piste-148"]]);
+  expect(rendered).not.toHaveBeenCalled();
+});
+
+test("a focus that doesn't show, as after a tap, lights nothing", async () => {
+  show();
+  await loaded();
+  pointing({ visible: false });
+  act(() => row(/^Chair 2/).focus());
+  expect(lit.mock.calls.flat().filter(Boolean)).toEqual([]);
+});
+
 const matching = () => [...given().data!.matching].toSorted();
 
 test("the map gets every line, with those of the filter told apart, and the chosen period", async () => {
@@ -629,7 +759,7 @@ test("says the share of the piste length under the count of pistes", async () =>
 });
 
 test.each([null, undefined])("a share of %s says nothing about the length", async (piste_share) => {
-  show({ all: json({ lifts: ALL.lifts, pistes: ALL.pistes, excluded_lift_types: [], ...(piste_share === null && { piste_share }) }) });
+  show({ all: json({ days: 0, lifts: ALL.lifts, pistes: ALL.pistes, excluded_lift_types: [], ...(piste_share === null && { piste_share }) }) });
   await loaded();
   expect(document.body.textContent).not.toContain("piste length");
 });
@@ -699,4 +829,58 @@ test.each(["2024-2025", "this"])("the rows of %s lead to the lines' pages of the
   await loaded();
   await vi.waitFor(() => expect(groups()).toEqual(["Chairlifts 1"]));
   expect(document.querySelector("li[data-row] a")?.getAttribute("href")).toBe(`/areas/3/lifts/1?season=${season}`);
+});
+
+/** The first thing in the page that the Tab key reaches. */
+const firstControl = () => document.querySelector("main a[href], main button, main input, main select");
+
+test("the link to the areas is the first control of the page, and the heading has the focus", async () => {
+  show();
+  await loaded();
+  expect(firstControl()).toBe(screen.getByRole("link", { name: t("areas.title") }));
+  expect(firstControl()!.getAttribute("href")).toBe("/areas");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+});
+
+test("a failed page has the link to the areas", async () => {
+  show({ map: () => error(400) });
+  await screen.findByRole("alert");
+  expect(firstControl()).toBe(screen.getByRole("link", { name: t("areas.title") }));
+});
+
+const daysRow = () => document.querySelector("a[data-days]");
+
+test("leads to the ski days of the area, in the period that is shown", async () => {
+  show({ all: json(ridden({ 1: "2024-12-01" }, {}, [], null, 12)), season: json(ridden({ 1: "2026-01-10" }, {}, [], null, 1)) });
+  await loaded();
+  expect(daysRow()!.textContent).toBe("12 ski days here");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days");
+  choose("this");
+  await settle();
+  expect(daysRow()!.textContent).toBe("1 ski day here this season");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days?season=this");
+  choose("2024-2025");
+  await settle();
+  expect(daysRow()!.textContent).toBe("1 ski day here in 2024/25");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days?season=2024-2025");
+});
+
+test("no row without a ski day, also with an answer from before the field", async () => {
+  const older: Partial<Ridden> = ridden();
+  delete older.days;
+  show({ all: json(older as Ridden), season: json(ridden()) });
+  await loaded();
+  expect(daysRow()).toBeNull();
+  choose("this");
+  await settle();
+  expect(daysRow()).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a limited plan's row is that of this season, without one in the address", async () => {
+  show({ all: planLimit, season: json(ridden({}, {}, [], null, 3)) });
+  await loaded();
+  await settle();
+  expect(daysRow()!.textContent).toBe("3 ski days here this season");
+  expect(daysRow()!.getAttribute("href")).toBe("/areas/3/days");
 });

@@ -1,5 +1,5 @@
 import { focusManager, onlineManager, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -313,6 +313,31 @@ test("a day without lifts or pistes says so", async () => {
   expect(screen.queryByRole("heading", { name: t("day.runs") })).toBeNull();
 });
 
+// The figures end in a line of their own: the foot's line shows only where something lies between the two
+const footer = () => document.querySelector("footer")!.className;
+
+test("a day without rides and an uncovered day show one line between the figures and the foot", async () => {
+  for (const change of [{ lift_rides: 0, runs: [] }, { area: null, lift_rides: 0, runs: [], uncovered_start: { lat: 47, lon: 8 } }]) {
+    show(day(change));
+    await heading();
+    expect(footer()).toContain("border-transparent");
+    cleanup();
+  }
+});
+
+test("with runs, badges or without figures the foot keeps its line", async () => {
+  for (const change of [
+    {},
+    { lift_rides: 0, runs: [], badges: [{ name: "Fictive", description: "", rarity: "gold" as const }] },
+    { processed: false, lift_rides: 0, runs: [] },
+  ]) {
+    show(day(change));
+    await heading();
+    expect(footer()).toContain("border-border");
+    cleanup();
+  }
+});
+
 test("a day being analysed again keeps its runs, without new names and boxes", async () => {
   show(day({ processed: false, new: { lifts: 1, pistes: 0 }, runs: [run([lift("A", { is_new_ever: true })])] }));
   expect((await heading()).textContent).toBe(t("day.processing"));
@@ -402,6 +427,17 @@ test("badges are the items of one list, in the order of the answer", async () =>
   await heading();
   const items = screen.getByRole("region", { name: t("day.badges") }).querySelectorAll("li");
   expect([...items].map((item) => item.textContent)).toEqual(badges.map((b) => `${b.name}${t(`rarity.${b.rarity}`)}`));
+});
+
+test("under the badges of a day, the way to all of them; without a badge, none", async () => {
+  show(day({ badges: [{ name: "Fictive Badge", rarity: "gold", description: "" }] }));
+  await heading();
+  const region = screen.getByRole("region", { name: t("day.badges") });
+  expect(within(region).getByRole("link", { name: "All badges" }).getAttribute("href")).toBe("/areas/badges");
+  cleanup();
+  show(day({ badges: [] }));
+  await heading();
+  expect(screen.queryByRole("link", { name: "All badges" })).toBeNull();
 });
 
 test("the heading takes the focus and the document is named after the day", async () => {
@@ -528,4 +564,74 @@ test.each([
   show(trip === undefined ? day() : day({ trip }));
   await heading();
   expect(document.querySelector('a[href^="/trips"]')).toBeNull();
+});
+
+/** The first thing in the page that the Tab key reaches. */
+const firstControl = () => document.querySelector("main a[href], main button, main input, main select");
+
+test.each([
+  ["a day", day(), 200],
+  ["a day outside the covered areas", day({ area: null, uncovered_start: { lat: 47, lon: 8 } }), 200],
+  ["a day that doesn't exist", {}, 404],
+  ["a failed request", {}, 400],
+])("the link to the days is the first control on %s", async (_, body, status) => {
+  show(body, status);
+  await heading();
+  expect(firstControl()).toBe(screen.getByRole("link", { name: t("days.title") }));
+  expect(firstControl()!.getAttribute("href")).toBe("/");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+});
+
+/** The controls of the page in their order, the figures among them; a filled one is marked with "*" */
+const controls = () =>
+  [...document.querySelectorAll(`main a, main button, main [aria-label="${t("stat.title")}"]`)].map((node) =>
+    node.tagName === "SECTION" ? "figures" : `${node.textContent}${node.classList.contains("bg-btn-primary-bg") ? "*" : ""}`,
+  );
+const UP = t("days.title");
+const PICTURE = "Save as picture";
+const DELETE = "Delete this day";
+const SEE = "See the 2 you have left";
+
+test.each([
+  ["being analysed", day({ processed: false, runs: [], lift_rides: 0, descent: null }), [UP, DELETE]],
+  ["without rides", day({ runs: [], lift_rides: 0 }), [UP, PICTURE, "figures", t("day.correct"), DELETE]],
+  [
+    "outside covered areas",
+    day({ area: null, area_lifts: null, runs: [], lift_rides: 0, uncovered_start: { lat: 47.5, lon: -8.12 } }),
+    [UP, t("day.request"), t("day.coverage"), PICTURE, "figures", DELETE],
+  ],
+  ["with rides", day(), [UP, SEE, `${PICTURE}*`, "figures", t("day.correct"), DELETE]],
+  [
+    "of a trip and a pass",
+    day({
+      trip: ofTrip("Ten years", 6),
+      season_pass: "Fictive Pass",
+      season_pass_id: 1,
+      strava_url: "https://www.strava.com/activities/1",
+    }),
+    [
+      UP,
+      SEE,
+      `${PICTURE}*`,
+      "figures",
+      "Part of a trip: Ten years",
+      t("day.pass", { name: "Fictive Pass" }),
+      t("day.correct"),
+      t("day.strava"),
+      DELETE,
+    ],
+  ],
+])("a day %s has its actions in order, all there at once", async (_, shown, expected) => {
+  show(shown);
+  await heading();
+  // Read without waiting: nothing comes later
+  expect(controls()).toEqual(expected);
+});
+
+test("the picture is outlined without rides, and deleting is red", async () => {
+  show(day({ runs: [], lift_rides: 0 }));
+  await heading();
+  expect(screen.getByRole("link", { name: PICTURE }).classList.contains("border")).toBe(true);
+  expect(screen.getByRole("button", { name: DELETE }).classList.contains("text-danger-text")).toBe(true);
+  expect(screen.getByRole("link", { name: t("day.correct") }).classList.contains("border")).toBe(true);
 });

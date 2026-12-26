@@ -106,6 +106,29 @@ test("the map draws tiles and lines under the policy, with and without a signal"
   expect(workers.at(-1)).toMatch(/^blob:/);
 });
 
+/**
+ * The page at `address` is that of another build: every script has another name than the worker knows, and imports the
+ * others under their new names.
+ */
+async function otherBuild(page: Page, address: string, name: string) {
+  let entry = "";
+  await page.route(address, async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    entry = /src="\/static\/app\/assets\/(index-[^"]+\.js)"/.exec(html)![1]!;
+    await route.fulfill({ response, body: html.replace(entry, `index-${name}.js`) });
+  });
+  await page.route(new RegExp(`/assets/(index-${name}|${name}-[^/]+)\\.js$`), async (route) => {
+    const asked = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    const now = asked === `index-${name}.js` ? entry : asked.slice(name.length + 1);
+    const response = await route.fetch({ url: new URL(now, route.request().url()).href });
+    const body = (await response.text()).replace(/(\.\/|assets\/)([\w-]+\.js)/g, (_, folder: string, file: string) =>
+      file === entry ? `${folder}index-${name}.js` : `${folder}${name}-${file}`,
+    );
+    await route.fulfill({ response, body });
+  });
+}
+
 // The sign-in page asks other hosts for files: still refused here, but not a failure of this test
 const signIn = test.extend({
   guard: async ({ context, baseURL }, provide) => {
@@ -127,24 +150,8 @@ for (const theme of ["light", "dark"] as const) {
     test.use({ theme });
 
     test("another build: the prompt covers nothing, and Reload brings it", async ({ page, checkScreen }, info) => {
-      // The first page is that of an older build: every script has another name than the worker knows, and imports
-      // the others under their old names. So the old app, with the parts it loads later, runs once
-      let entry = "";
-      await page.route("**/app/more", async (route) => {
-        const response = await route.fetch();
-        const html = await response.text();
-        entry = /src="\/static\/app\/assets\/(index-[^"]+\.js)"/.exec(html)![1]!;
-        await route.fulfill({ response, body: html.replace(entry, "index-old.js") });
-      });
-      await page.route(/\/assets\/(index-old|old-[^/]+)\.js$/, async (route) => {
-        const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
-        const now = name === "index-old.js" ? entry : name.slice("old-".length);
-        const response = await route.fetch({ url: new URL(now, route.request().url()).href });
-        const body = (await response.text()).replace(/(\.\/|assets\/)([\w-]+\.js)/g, (_, folder: string, file: string) =>
-          file === entry ? `${folder}index-old.js` : `${folder}old-${file}`,
-        );
-        await route.fulfill({ response, body });
-      });
+      // The old app, with the parts it loads later, runs once
+      await otherBuild(page, "**/app/more", "old");
       const early = ["old-areaScreens-", "old-NextPage-"].map((part) => page.waitForResponse((r) => r.url().includes(part)));
       await page.goto("/app/more");
       await Promise.all(early);
@@ -259,8 +266,10 @@ ownSession("the client keeps nothing of the user that isn't known", async ({ pag
   for (const path of ["areas", "next", "passes", "import", "feedback", "more", ""]) {
     await page.goto(`/app/${path}`);
     await expect(page.locator("main h1")).toBeVisible();
+    // The heading is there before the map of the suggested area is asked for, which notes the area's id
+    if (path === "next") await expect.poll(() => page.evaluate(() => localStorage.getItem("slopelog-areas"))).toMatch(/^\[\d+(,\d+)*\]$/);
   }
-  expect(await kept(page)).toEqual([`slopelog-data-${owner}`, "slopelog-install", "slopelog-owner", "slopelog-theme"]);
+  expect(await kept(page)).toEqual(["slopelog-areas", `slopelog-data-${owner}`, "slopelog-install", "slopelog-owner", "slopelog-theme"]);
   expect(await page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
   // Django's own, which only the server deletes: the client reads the first, the others are closed to scripts
   const cookies = (await context.cookies()).filter(({ httpOnly }) => !httpOnly);
@@ -644,6 +653,43 @@ const answers = (page: Page, user = "\\d+") =>
     const keys = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
     return keys.flat().map(({ url }) => new URL(url).pathname);
   }, `^slopelog-data-${user}-`);
+
+/** The builds that have answers stored. */
+const builds = (page: Page) =>
+  page.evaluate(async () => (await caches.keys()).flatMap((name) => /^slopelog-data-\d+-(.+)$/.exec(name)?.[1] ?? []).toSorted());
+
+ownSession("after an update whose install didn't finish, what was stored is there without a signal", async ({ page, context, owner }) => {
+  await page.getByRole("link", { name: DAY }).click();
+  await expect.poll(async () => (await answers(page, owner)).filter((path) => /days\/\d+/.test(path))).toHaveLength(2);
+  const day = new URL(page.url()).pathname;
+  const headline = await page.locator("main h1").innerText();
+  const [installed] = await builds(page);
+
+  // The new build's page comes from the server, and its worker never gets to install: the old one stays
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.setBypassServiceWorker", { bypass: true });
+  await otherBuild(page, "**/app/", "new");
+  await page.goto("/app/");
+  await expect(page.locator('script[type="module"]')).toHaveAttribute("src", /index-new/);
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  await expect.poll(() => builds(page)).toContain("index-new.js");
+  await page.unrouteAll({ behavior: "wait" });
+  await cdp.send("Network.setBypassServiceWorker", { bypass: false });
+
+  await context.setOffline(true);
+  await page.goto("/app/");
+  await expect(page.locator('script[type="module"]')).not.toHaveAttribute("src", /index-new/);
+  await expect(page.getByRole("link", { name: DAY })).toBeVisible();
+  await expect(offlineLine(page)).toHaveText(/data from/);
+  await page.goto(day);
+  await expect(page.locator("main h1")).toHaveText(headline);
+
+  // The build that no worker has goes once this one has fetched its list and last days again
+  await context.setOffline(false);
+  await page.goto("/app/");
+  await expect.poll(() => builds(page), { timeout: 30_000 }).toEqual([installed]);
+});
 
 ownSession("what was opened opens again without a signal, says how old it is, and is fresh once the signal is back", async ({ page, context, owner }) => {
   // Longer than the list and the day are thought fresh

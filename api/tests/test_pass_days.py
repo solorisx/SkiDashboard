@@ -10,7 +10,6 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.models import Activity
 from cost.models import SeasonPass, TicketPrice
-from osm import history
 from osm.models import SkiAreaNetwork, SkiAreaNetworkMember
 
 from .support import make_activity
@@ -245,7 +244,17 @@ class WithoutAPass(PassDays):
             self.without()
 
     def test_nothing(self):
-        self.assertEqual(self.without(), {"days": [], "totals": [], "unpriced_days": 0, "days_without_area": 0})
+        self.assertEqual(
+            self.without(),
+            {
+                "days": [],
+                "totals": [],
+                "unpriced_days": 0,
+                "days_without_area": 0,
+                "compare_season": None,
+                "next_season": False,
+            },
+        )
 
 
 class TheDayPage(PassDays):
@@ -391,7 +400,8 @@ class Queries(PassDays):
         first = self.activity(area, 1, month=2, year=2025)
         self.activity(other, 1, month=2, year=2025)
         urls = (f"/api/v1/passes/{season_pass.pk}", "/api/v1/ticket-days", f"/api/v1/days/{first.pk}")
-        history.cutoff()  # read once, then cached: as in every request but the first after an import
+        for url in urls:
+            self.get(url)  # the import cutoff and the lines of an area are read once, then kept
         counts = [self.count(url) for url in urls]
         for number in range(99):
             month, day = divmod(number, 27)
@@ -406,7 +416,7 @@ class Queries(PassDays):
         activity = self.activity(area, 10)
         ride(self.user, area, [], at(2026, 1, 11))
         url = f"/api/v1/days/{activity.pk}"
-        history.cutoff()  # read once, then cached: as in every request but the first after an import
+        self.get(url)  # the import cutoff and the lines of an area are read once, then kept
         without = self.count(url)
         self.season_pass(area)
         self.assertGreater(self.count(url), without)

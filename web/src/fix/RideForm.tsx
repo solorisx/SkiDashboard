@@ -1,8 +1,7 @@
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
-import { action, link } from "../app/ui";
+import { action, link, secondary } from "../app/ui";
 import { t } from "../messages/fix";
-import { secondary } from "./styles";
 
 export type FormError = { field?: "lift" | "time"; text: string };
 
@@ -64,9 +63,15 @@ export function RideForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    save();
+    // Enter in the search field: there is nothing to save yet
+    if (!shown) save();
   };
   const dimmed = busy ? "opacity-60" : "";
+  const cancelButton = (
+    <button type="button" aria-disabled={busy || undefined} className={`${secondary} scroll-mb-28 ${dimmed}`} onClick={cancel}>
+      {t("fix.cancel")}
+    </button>
+  );
   return (
     <form
       ref={form}
@@ -81,15 +86,14 @@ export function RideForm({
       }}
       className="scroll-mb-28 border-t border-border bg-bg-subtle px-3 py-3"
     >
-      <p ref={heading} id={`${id}-title`} tabIndex={-1} className="pb-2 font-bold outline-hidden">
-        {title}
-      </p>
-      {shown ? (
-        renderPicker(asked, () => {
-          setAsked(true);
-          setPicking(false);
-        })
-      ) : (
+      {/* While picking, the list can be long: Cancel stands above it, where the list doesn't move it as it arrives */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 pb-2">
+        <p ref={heading} id={`${id}-title`} tabIndex={-1} className="font-bold outline-hidden">
+          {title}
+        </p>
+        {shown && cancelButton}
+      </div>
+      {!shown && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 rounded-lg border border-border bg-bg-card px-3 py-2">
           {chosen}
           <button
@@ -106,18 +110,24 @@ export function RideForm({
           </button>
         </div>
       )}
-      {children}
-      <p role="alert" id={errorId} className={`text-sm font-semibold ${error ? "pt-2" : ""}`} style={{ color: "var(--sl-danger-text)" }}>
+      {!shown && children}
+      {/* One element in both states, so it is announced once. While picking it stands above the list: below, a long list hides it */}
+      <p role="alert" id={errorId} className={`text-sm font-semibold ${error ? (shown ? "pb-2" : "pt-2") : ""}`} style={{ color: "var(--sl-danger-text)" }}>
         {error?.text}
       </p>
-      <div className="flex flex-wrap items-center gap-2 pt-3">
-        <button type="submit" aria-disabled={busy || undefined} className={`${action} scroll-mb-28 ${dimmed}`}>
-          {t(busy ? "fix.saving" : "fix.save")}
-        </button>
-        <button type="button" aria-disabled={busy || undefined} className={`${secondary} scroll-mb-28 ${dimmed}`} onClick={cancel}>
-          {t("fix.cancel")}
-        </button>
-      </div>
+      {shown &&
+        renderPicker(asked, () => {
+          setAsked(true);
+          setPicking(false);
+        })}
+      {!shown && (
+        <div className="flex flex-wrap items-center gap-2 pt-3">
+          <button type="submit" aria-disabled={busy || undefined} className={`${action} scroll-mb-28 ${dimmed}`}>
+            {t(busy ? "fix.saving" : "fix.save")}
+          </button>
+          {cancelButton}
+        </div>
+      )}
     </form>
   );
 }

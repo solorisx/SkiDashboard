@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { allMostRiddenQuery, type MostRidden, seasonMostRiddenQuery } from "../api/areas";
 import { meQuery } from "../api/me";
-import { Failed, Heading, Loading, Page } from "../app/ui";
+import { columns, Failed, Heading, Loading, Page } from "../app/ui";
 import { beside, gradeOf, LiftSign, liftType, pisteName, PisteSign, schemeAt } from "../lines/signs";
 import { t, tn } from "../messages";
 import { labelOf, type Period, periodOf, searchOf, when } from "./period";
@@ -153,7 +153,7 @@ export function MostRiddenPage() {
   const chosen = period ? season : all;
   const found = chosen.data;
   return (
-    <Page>
+    <Page wide>
       <Heading title={t("most.title")} className="text-2xl font-bold">
         {t("most.title")}
       </Heading>
@@ -169,7 +169,7 @@ export function MostRiddenPage() {
         </div>
       )}
       {found ? (
-        <>
+        <div className={columns.equal}>
           <List
             title={t("most.lifts")}
             lines={found.lifts.items}
@@ -184,7 +184,7 @@ export function MostRiddenPage() {
             empty={period ? t("most.noPistesSeason", { when: when(period) }) : t("most.noPistes")}
             unnamed={found.pistes.unnamed ? t("most.unnamedPistes") : ""}
           />
-        </>
+        </div>
       ) : chosen.isError ? (
         <Failed error={chosen.error} texts={{ plan: t("area.planLimit") }} retry={() => void chosen.refetch()} />
       ) : (
