@@ -29,6 +29,57 @@
   }
 }
 
+/* Forced colours drop backgrounds: what is filled is drawn in the system's colours. Not in a layer, so these win over
+   the classes; a new filled part needs one of these names */
+@media (forced-colors: active) {
+  .bg-ridden,
+  .bg-new,
+  [class~="aria-pressed:bg-btn-primary-bg"][aria-pressed="true"],
+  progress {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    box-shadow: none;
+    color: HighlightText;
+    outline-color: CanvasText;
+  }
+  /* A new box beside a ridden one, without a figure or a dot: striped */
+  .bg-new:empty {
+    border: 1px solid Highlight;
+    background: repeating-linear-gradient(135deg, Highlight 0 3px, Canvas 3px 5px);
+  }
+  /* The price on the bar of a pass, the key of a map */
+  .bg-text-primary {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: 0 0 0 2px Canvas;
+  }
+  /* The ring of a badge not yet earned */
+  circle.stroke-border {
+    stroke: CanvasText;
+    stroke-width: 1px;
+  }
+  circle.stroke-ridden {
+    stroke: Highlight;
+  }
+  [data-ring] path.stroke-text-secondary {
+    stroke: CanvasText;
+  }
+  progress {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  progress::-webkit-progress-bar {
+    background: Canvas;
+  }
+  progress::-webkit-progress-value {
+    background: Highlight;
+  }
+  progress::-moz-progress-bar {
+    background: Highlight;
+  }
+}
+
 /* Not in a layer: the map's own style sheet has none. The credits are links inside text */
 .maplibregl-map .maplibregl-ctrl-attrib a {
   text-decoration: underline;

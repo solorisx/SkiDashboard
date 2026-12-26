@@ -6485,3 +6485,68 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+// Forced colours drop background colours: what is filled is told in the system's colours (styles.css)
+const FORCED = [
+  {
+    name: "forced-day",
+    path: "/app/days/1",
+    mock: (page: Page) => mockDay(page, busy(40)),
+    filled: ['[data-box="ridden"]', "main b.bg-new"],
+    empty: '[data-box="left"]',
+  },
+  { name: "forced-area", path: "/app/areas/1", mock: mockNext, filled: ['main [aria-pressed="true"]', "main .bg-ridden"] },
+  {
+    name: "forced-areas",
+    path: "/app/areas",
+    mock: async (page: Page) => {
+      await page.route("**/api/v1/areas", (route) => route.fulfill({ json: manyAreas }));
+      await page.route(TOTALS, (route) => route.fulfill({ json: passTotals }));
+    },
+    filled: ["main [data-totals] [data-bar] > span", "main button[aria-pressed] .bg-ridden"],
+  },
+  {
+    name: "forced-season",
+    path: "/app/season",
+    mock: (page: Page) => page.route(RECAP, (route) => route.fulfill({ json: recap })),
+    filled: ["a.bg-ridden", "a.bg-new"],
+  },
+  { name: "forced-badges", path: "/app/areas/badges", mock: (page: Page) => mockBadges(page), filled: [], stroked: "[data-ring] circle.stroke-ridden" },
+  {
+    name: "forced-passes",
+    path: "/app/passes",
+    mock: (page: Page) => page.route(PASSES, (route) => route.fulfill({ json: [seasonPass({ name: "Muster Card" })] })),
+    filled: ["[data-fill]"],
+    mark: "[data-mark]",
+  },
+];
+
+for (const { name, path, mock, filled, empty, stroked, mark } of FORCED) {
+  test(`${name}: filled and empty differ`, async ({ page }, info) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    // High enough for what is checked: a screenshot of the full page would end the emulation
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: 1400 });
+    await mock(page);
+    await page.goto(path);
+    for (const selector of [...filled, ...(stroked ? [stroked] : [])]) await expect(page.locator(selector).first()).toBeVisible();
+    await page.screenshot({ path: `e2e-results/forced/${name}-${info.project.name}.png`, animations: "disabled" });
+    const [highlight, text] = await page.evaluate(() =>
+      ["Highlight", "CanvasText"].map((colour) => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.cssText = `forced-color-adjust: none; color: ${colour}`;
+        const found = getComputedStyle(probe).color;
+        probe.remove();
+        return found;
+      }),
+    );
+    for (const selector of filled) await expect.soft(page.locator(selector).first(), selector).toHaveCSS("background-color", highlight!);
+    if (empty) {
+      await expect.soft(page.locator(empty).first()).not.toHaveCSS("background-color", highlight!);
+      // Beside the ridden ones a new box differs by more than its colour
+      await expect.soft(page.locator('[data-box="new"]').first()).toHaveCSS("background-image", /repeating-linear-gradient/);
+      await expect.soft(page.locator('[data-box="ridden"]').first()).toHaveCSS("background-image", "none");
+    }
+    if (stroked) await expect.soft(page.locator(stroked).first()).toHaveCSS("stroke", highlight!);
+    if (mark) await expect.soft(page.locator(mark).first()).toHaveCSS("background-color", text!);
+  });
+}
