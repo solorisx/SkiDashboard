@@ -140,6 +140,17 @@
             "title": "Ridden",
             "type": "integer"
           },
+          "today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today"
+          },
           "total": {
             "title": "Total",
             "type": "integer"

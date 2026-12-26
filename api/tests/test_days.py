@@ -13,9 +13,11 @@ from django.test.utils import CaptureQueriesContext
 
 from activities.activity_parser import process_track
 from activities.badges import BADGE_CONFIGS, is_retired
+from activities.days import area_lifts, day_rides
 from activities.models import Activity, ActivityBadge, Badge, IgnoredSource, Lap, LiftRide, PisteRide
 from activities.ride_edits import Busy
 from activities.tests.regression import resort, tracks
+from api.base import Scope
 from core.models import UserProfile
 from core.premium import get_current_season_label, grant_premium
 from cost.models import SeasonPass
@@ -432,6 +434,50 @@ class Figures(DaysTestCase):
     def new_lifts(self, activity):
         return self.area_lifts(activity)["new"]
 
+    def today_lifts(self, activity):
+        found = self.area_lifts(activity)
+        self.assertLessEqual(found["new"], found["today"])
+        self.assertLessEqual(found["today"], found["ridden"])
+        return found["today"]
+
+    def test_area_lifts_of_the_day_count_each_lift_once(self):
+        activity = self.ride(on(2026, 1, 15), "tbar_laps")
+        rides = LiftRide.objects.filter(lap__activity=activity)
+        self.assertGreater(rides.count(), 1)
+        self.assertEqual(rides.values("aerialway").distinct().count(), 1)
+        self.assertEqual(self.today_lifts(activity), 1)
+        # A later day doesn't change an old one, and ridden before is ridden on this day too
+        again = self.ride(on(2026, 1, 20), "tbar_laps")
+        self.ride(on(2026, 1, 25), "gondola_and_chair")
+        self.assertEqual((self.today_lifts(activity), self.today_lifts(again)), (1, 1))
+        self.assertEqual(self.area_lifts(again)["new"], 0)
+
+    def test_area_lifts_of_the_day_leave_out_other_areas(self):
+        activity = self.ride(on(2026, 1, 15), "two_areas")
+        area = SkiArea.objects.get(pk=activity.ski_area_id)
+        rides = LiftRide.objects.filter(lap__activity=activity)
+        ridden = set(rides.values_list("aerialway", flat=True))
+        inside = ridden & set(Aerialway.objects.filter(way__in=area.ways.all()).values_list("pk", flat=True))
+        self.assertLess(len(inside), len(ridden))
+        self.assertEqual(self.today_lifts(activity), len(inside))
+
+    def test_area_lifts_of_the_day_leave_out_excluded_types(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        self.assertEqual(self.today_lifts(activity), 2)
+        UserProfile.objects.filter(user=self.user).update(excluded_lift_types=["chair_lift"])
+        self.assertEqual(self.today_lifts(activity), 1)
+
+    def test_area_lifts_of_the_day_need_no_query_of_their_own(self):
+        activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
+        scope = Scope(self.user)
+        area_lifts(scope, self.user, activity.ski_area_id, [])  # fills the cache of the area's lifts
+        rides = day_rides(scope, self.user, [activity.pk])[activity.pk].values()
+        with CaptureQueriesContext(connection) as without:
+            area_lifts(scope, self.user, activity.ski_area_id, [])
+        with CaptureQueriesContext(connection) as with_rides:
+            self.assertEqual(area_lifts(scope, self.user, activity.ski_area_id, rides)["today"], 2)
+        self.assertEqual(len(with_rides), len(without))
+
     def test_area_lifts_are_the_lifts_of_the_areas_list(self):
         activity = self.ride(on(2026, 1, 15), "gondola_and_chair")
         self.ride(on(2026, 1, 16), "tbar_laps")
@@ -449,7 +495,7 @@ class Figures(DaysTestCase):
         third = self.ride(on(2026, 1, 20), "gondola_and_chair")
         self.assertEqual(self.new_lifts(third), 0)
         # An old day keeps its own count, next to today's total
-        self.assertEqual(self.area_lifts(first), self.area_lifts(third) | {"new": 1})
+        self.assertEqual(self.area_lifts(first), self.area_lifts(third) | {"new": 1, "today": 1})
 
     def test_new_area_lifts_are_new_ever_not_only_in_the_season(self):
         self.ride(on(2025, 1, 10), "gondola_and_chair")

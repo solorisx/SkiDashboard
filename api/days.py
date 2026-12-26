@@ -108,6 +108,7 @@ class StartPoint(Schema):
 
 class AreaLifts(Completeness):
     new: int
+    today: int | None = None  # lifts ridden on this day, new ones included; optional for stored answers
 
 
 class TripRef(Schema):

@@ -315,6 +315,8 @@ export const app = {
   "group.unknown": "Pistes without a grade",
   "area.progressNew.one": "{ridden} of {count} lift ridden, {fresh} new on this day",
   "area.progressNew.other": "{ridden} of {count} lifts ridden, {fresh} new on this day",
+  "area.today": "{today} on this day",
+  "area.todayNew": "{today} on this day, {fresh} of them new",
   "area.seeLeft.one": "See the one you have left",
   "area.seeLeft.other": "See the {count} you have left",
   "area.see": "See the area",

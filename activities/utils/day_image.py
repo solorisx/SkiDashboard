@@ -41,6 +41,7 @@ from .sign_lines import LINES
 COLOR_CARD = "#1e293b"
 COLOR_BORDER = "#334155"
 COLOR_LEFT = "#a3b1c6"  # a lift still to ride
+COLOR_RIDDEN_BEFORE = "#0f766e"  # a lift ridden before, but not on this day
 COLOR_SIGN = "#ffffff"
 COLOR_TRACK = "#94a3b8"
 COLOR_FAINT_TRACK = "#475569"
@@ -367,19 +368,25 @@ def _figures(picture, day, y):
 
 
 def _boxes(picture, lifts, y):
-    """One box per lift of the area: ridden, new on this day, still to ride."""
-    ridden, total, new = lifts["ridden"], lifts["total"], lifts["new"]
+    """One box per lift of the area: ridden on this day (new ones in yellow), only before it, still to ride."""
+    ridden, total, new, today = lifts["ridden"], lifts["total"], lifts["new"], lifts["today"]
     text = ngettext(
         "<b>%(ridden)s of %(count)s lift</b> ridden so far", "<b>%(ridden)s of %(count)s lifts</b> ridden so far", total
     )
     # Bold is every second part
     parts = re.split("</?b>", text % {"ridden": num(ridden), "count": num(total)})
     looks = (False, COLOR_SECONDARY), (True, COLOR_TEXT)
-    picture.fitted(LEFT, y + 22, [(part, *looks[i % 2]) for i, part in enumerate(parts) if part], 36, WIDTH)
+    day = gettext("%(today)s on this day") % {"today": num(today)} if today else ""
+    font = get_font(36, bold=True)
+    room = WIDTH - (picture.width(day, font) + 32 if day else 0)  # the sentence has what is left of the line
+    picture.fitted(LEFT, y + 22, [(part, *looks[i % 2]) for i, part in enumerate(parts) if part], 36, room)
+    if day:
+        picture.text(RIGHT, y + 22, day, font, COLOR_RIDDEN, anchor="rm")
     top, bottom = y + 56, y + 96
+    kinds = ((today - new, COLOR_RIDDEN), (new, COLOR_NEW), (ridden - today, COLOR_RIDDEN_BEFORE))
     if total > MOST_BOXES:
         x = LEFT
-        for count, color in ((ridden - new, COLOR_RIDDEN), (new, COLOR_NEW)):
+        for count, color in kinds:
             end = x + WIDTH * count / total
             if count:
                 picture.draw.rectangle((x, top, end, bottom), fill=hex_to_rgb(color))
@@ -388,11 +395,11 @@ def _boxes(picture, lifts, y):
         return
     gap = 8 if total <= 30 else 4
     step = (WIDTH + gap) / total
+    fills = [color for count, color in kinds for _ in range(count)]
     for index in range(total):
         box = (round(LEFT + index * step), top, round(LEFT + (index + 1) * step) - gap, bottom)
-        if index < ridden:
-            color = COLOR_RIDDEN if index < ridden - new else COLOR_NEW
-            picture.draw.rounded_rectangle(box, 5, fill=hex_to_rgb(color))
+        if index < len(fills):
+            picture.draw.rounded_rectangle(box, 5, fill=hex_to_rgb(fills[index]))
         else:
             picture.draw.rounded_rectangle(box, 5, outline=hex_to_rgb(COLOR_LEFT), width=2)
 

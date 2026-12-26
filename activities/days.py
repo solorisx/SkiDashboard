@@ -377,7 +377,7 @@ def season_day(scope, activity, bounds):
 
 
 def area_lifts(scope, user, area_id, laps):
-    """How many of the area's lifts the user has ridden by now, and how many of them were new on the day of ``laps``.
+    """How many of the area's lifts the user has ridden by now, on the day of ``laps``, and new on that day.
 
     The rule of ``GET /areas``. None for an area without lifts.
     """
@@ -388,8 +388,10 @@ def area_lifts(scope, user, area_id, laps):
     if not lifts:
         return None
     ridden = scope.mine(LiftRide).filter(aerialway__in=lifts).order_by().values("aerialway").distinct().count()
-    new = {lift["lift_id"] for lap in laps for lift in lap["lifts"] if lift["is_new_ever"]}
-    return {"ridden": ridden, "total": len(lifts), "new": len(new & lifts)}
+    rides = [lift for lap in laps for lift in lap["lifts"]]
+    today = {lift["lift_id"] for lift in rides}
+    new = {lift["lift_id"] for lift in rides if lift["is_new_ever"]}
+    return {"ridden": ridden, "total": len(lifts), "new": len(new & lifts), "today": len(today & lifts)}
 
 
 def _marks(line):

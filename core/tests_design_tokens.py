@@ -122,6 +122,13 @@ class ContrastTests(SimpleTestCase):
                 with self.subTest(theme=theme, surface=surface):
                     self.assertGreaterEqual(contrast(lookup("--sl-ridden", tokens), lookup(surface, tokens)), 3)
 
+    def test_fill_of_what_was_ridden_before_the_day_is_visible_on_the_page(self):
+        for theme, tokens in theme_tokens().items():
+            with self.subTest(theme=theme):
+                before = lookup("--sl-ridden-before", tokens)
+                self.assertGreaterEqual(contrast(before, lookup("--sl-bg-page", tokens)), 3)
+                self.assertNotEqual(before, lookup("--sl-ridden", tokens))
+
     def test_first_and_fourth_chart_colours_are_visible_on_cards(self):
         themes = theme_tokens()
         for name in ["--sl-chart-1", "--sl-chart-4"]:
