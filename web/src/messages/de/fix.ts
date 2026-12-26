@@ -104,7 +104,7 @@ export const fix: Texts<typeof english> = {
   "fix.lapRemoved": "Runde entfernt: {time}.",
   "fix.lapOnlyLifts": "Bahnen gespeichert: {time}. Ohne Piste ist es keine eigene Runde, deshalb stehen sie bei einer Abfahrt.",
   "fix.lapEarlier": "Ein früherer Versuch wurde gespeichert: {time}. Speichere nochmals, um ihn zu ändern.",
-  "fix.lapLoose": "Die Bahnen wurden ohne Pisten gespeichert: {time}. Mach das rückgängig oder entferne sie und speichere dann nochmals.",
+  "fix.lapLoose": "Die Bahnen wurden ohne Pisten gespeichert: {time}. Mach deine letzte Änderung rückgängig oder entferne sie und speichere dann nochmals.",
   "fix.lapGone": "Diese Runde gibt es nicht mehr.",
   "fix.lapNotOne": "Die Karte hat sich geändert. Wähle die Pisten nochmals.",
   "fix.lapCantPutBack": "Diese Runde kann nicht zurückgeholt werden: Der Tag oder die Karte hat sich geändert.",

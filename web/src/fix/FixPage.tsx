@@ -743,7 +743,7 @@ export function FixPage({ id }: { id: number }) {
         </output>
         {undo && (
           <button id={UNDO_ID} type="button" aria-disabled={busy || undefined} className={`${link} ml-auto min-w-11 justify-center text-base font-bold aria-disabled:opacity-60`} onClick={(event) => !fix.stray(event) && void takeBack()}>
-            {t(note?.isChange || !bar ? "fix.undo" : "fix.undoLast")}
+            {t(note?.isChange || (!bar && !open) ? "fix.undo" : "fix.undoLast")}
           </button>
         )}
       </div>

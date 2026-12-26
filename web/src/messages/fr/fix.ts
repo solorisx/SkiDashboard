@@ -104,7 +104,7 @@ export const fix: Texts<typeof english> = {
   "fix.lapRemoved": "Tour retiré : {time}.",
   "fix.lapOnlyLifts": "Remontées enregistrées : {time}. Sans piste, ce n’est pas un tour à part : elles figurent donc dans une descente.",
   "fix.lapEarlier": "Un essai précédent a été enregistré : {time}. Enregistrez à nouveau pour le modifier.",
-  "fix.lapLoose": "Les remontées ont été enregistrées sans pistes : {time}. Annulez cela ou retirez-les, puis enregistrez à nouveau.",
+  "fix.lapLoose": "Les remontées ont été enregistrées sans pistes : {time}. Annulez votre dernière modification ou retirez-les, puis enregistrez à nouveau.",
   "fix.lapGone": "Ce tour n’existe plus.",
   "fix.lapNotOne": "La carte a changé. Choisissez les pistes à nouveau.",
   "fix.lapCantPutBack": "Ce tour ne peut pas être remis : la journée ou la carte a changé.",

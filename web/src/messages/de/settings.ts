@@ -60,7 +60,7 @@ export const settings: Texts<typeof english> = {
   "strava.privateHint":
     "Also jene, die nur du auf Strava siehst. Aufzeichnungen enthalten dann auch Anfang und Ende, die du dort verbirgst.",
   "strava.privateOff":
-    "Keine neuen privaten Tage. Strava führt die Erlaubnis noch auf, und verborgene Anfänge und Enden kommen weiterhin, bis du dich neu verbindest.",
+    "Keine neuen privaten Tage. Strava führt die Berechtigung noch auf, und verborgene Anfänge und Enden kommen weiterhin, bis du dich neu verbindest.",
   "strava.privateGo": "Private Tage hier können dann verschwinden.",
   "strava.missingPrivate":
     "Strava hat es nicht erlaubt. Versuch es nochmals und setz das Häkchen bei den privaten Aktivitäten.",

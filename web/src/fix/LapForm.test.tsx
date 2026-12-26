@@ -679,6 +679,8 @@ test("lifts without pistes that arrived unanswered, then edited: said, with thei
   await tick("Long Run");
   press(t("fix.save"));
   await vi.waitFor(() => expect(wrong()).toBe(LOOSE));
+  // "Annuler" is also the French Cancel of the form: the button says what it undoes
+  expect(screen.getByRole("button", { name: t("fix.undoLast") })).toBeDefined();
   expect(tickedRows()).toEqual(["Long Run"]);
   // Said again, whatever the time: the lift would count twice
   press(t("fix.save"));
