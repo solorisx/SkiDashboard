@@ -146,8 +146,9 @@ class DataDownload(models.Model):
 class DataDownloadPart(models.Model):
     """One ZIP of a prepared download."""
 
-    # As above. No index of its own: the unique constraint starts with it
-    download = models.ForeignKey(DataDownload, on_delete=models.CASCADE, related_name="parts", db_index=False)
+    # Only the database deletes the parts: Django would load their data on the admin's page for deleting a user.
+    # No index of its own: the unique constraint starts with it
+    download = models.ForeignKey(DataDownload, on_delete=models.DO_NOTHING, related_name="parts", db_index=False)
     number = models.PositiveIntegerField()  # from 1
     data = models.BinaryField()  # defer("data") in lists
     size_bytes = models.PositiveIntegerField()

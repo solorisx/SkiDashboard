@@ -16,9 +16,10 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils import timezone
 
 from core import export
@@ -509,6 +510,23 @@ class TogetherTests(DownloadMixin, TransactionTestCase):
         self.assertEqual(row.status, "waiting")
         self.assertEqual(self.allowed(), 2)
 
+    def test_giving_up_holds_the_row_of_the_user(self):
+        """The user's row before the download's, as a new request and a deletion of the account do."""
+        self.request()
+        args = self.queued()
+        worker = Worker(lambda: prepare(*args), after('UPDATE "core_datadownload"'))
+        with patch(BUILD, side_effect=RuntimeError), self.assertLogs("core.data_download", "ERROR"):
+            worker.thread.start()
+            try:
+                self.assertTrue(worker.paused.wait(WAIT), worker.error)
+                with self.assertRaises(OperationalError), transaction.atomic():
+                    list(User.objects.select_for_update(no_key=True, nowait=True).filter(pk=self.user.pk))
+            finally:
+                worker.release.set()
+                worker.thread.join(WAIT)
+        self.assertEqual((worker.error, worker.result), (None, True))
+        self.assertEqual(self.row().status, "failed")
+
     def test_deleted_while_building(self):
         self.request()
         with self.while_building():
@@ -609,6 +627,28 @@ class DatabaseTests(DownloadMixin, TestCase):
             self.user.delete()
         self.assertFalse([q["sql"] for q in queries if '"data"' in q["sql"]])
         self.assertFalse(DataDownload.objects.exists() or DataDownloadPart.objects.exists())
+
+    def test_the_admin_page_for_deleting_a_user_does_not_load_the_parts(self):
+        self.request()
+        prepare(*self.queued())
+        self.client.force_login(User.objects.create_superuser("admin", "admin@example.com", "pw-synthetic-123"))
+        url = reverse("admin:auth_user_delete", args=[self.user.pk])
+        with CaptureQueriesContext(connection) as queries:
+            self.assertContains(self.client.get(url), "Are you sure")
+            self.assertTrue(DataDownloadPart.objects.exists())
+            self.assertRedirects(self.client.post(url, {"post": "yes"}), reverse("admin:auth_user_changelist"))
+        self.assertTrue([q["sql"] for q in queries if '"core_datadownload"' in q["sql"]])
+        self.assertFalse([q["sql"] for q in queries if "core_datadownloadpart" in q["sql"] and '"data"' in q["sql"]])
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+        self.assertFalse(DataDownload.objects.exists() or DataDownloadPart.objects.exists())
+
+    def test_deleting_a_download_deletes_its_parts(self):
+        for delete in (lambda row: row.delete(), lambda row: DataDownload.objects.filter(pk=row.pk).delete()):
+            self.request()
+            prepare(*self.queued())
+            self.assertTrue(DataDownloadPart.objects.exists())
+            delete(self.row())
+            self.assertFalse(DataDownload.objects.exists() or DataDownloadPart.objects.exists())
 
     def test_unique(self):
         row = DataDownload.objects.create(user=self.user, requested_on=timezone.now())
