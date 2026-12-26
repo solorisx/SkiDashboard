@@ -799,6 +799,13 @@ class PisteWrites(PisteTestCase):
         self.assertEqual(data["runs"][1]["pistes"][0]["piste_ids"], [way.pk for way in ways])
         self.assertEqual(data["revision"], f"1-{rows.last().pk}")
 
+    def test_a_run_shorter_than_its_ways(self):
+        start = self.run.start_time
+        Lap.objects.filter(pk=self.run.pk).update(end_time=start + timedelta(seconds=1))
+        ways = self.chain("Down", 3)
+        self.assertEqual(self.add_piste(ways).status_code, 201)
+        self.assertEqual(self.on_run(), [(ways[0].pk, 0), (ways[1].pk, 1), (ways[2].pk, 1)])
+
     def test_ways_on_the_run_already_are_skipped(self):
         ways = self.chain("Down", 3)
         PisteRide.objects.create(lap=self.run, piste=ways[1], timestamp=self.run.start_time)
