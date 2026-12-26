@@ -87,6 +87,15 @@
     forced-color-adjust: none;
     background-color: var(--sl-on-primary) !important;
   }
+  /* maplibre draws their focus as a shadow. The credits' ring lies outside their white disc */
+  .maplibregl-ctrl button:focus-visible,
+  .maplibregl-ctrl summary:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .maplibregl-ctrl summary:focus-visible {
+    outline-offset: 1px;
+  }
   progress {
     border: 1px solid CanvasText;
     background: Canvas;

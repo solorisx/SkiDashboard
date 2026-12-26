@@ -6629,6 +6629,43 @@ for (const theme of ["light", "dark"] as const) {
           expect.soft(share, (await button.getAttribute("class"))!).toBeGreaterThan(0.03);
         }
       });
+
+      test(`the keyboard's focus can be seen on them, ${scheme} palette`, async ({ page }) => {
+        await page.emulateMedia({ forcedColors: "active", colorScheme: scheme });
+        await mockNext(page);
+        await page.goto("/app/areas/1");
+        await expect(page.locator("[data-ready]")).toBeVisible();
+        const zoom = [page.locator(".maplibregl-ctrl-zoom-in"), page.locator(".maplibregl-ctrl-zoom-out")];
+        for (const button of zoom) await expect(button).toBeVisible();
+        const credits = page.locator(".maplibregl-ctrl-attrib-button");
+        // So that a focus given by the test counts as one from the keyboard
+        await page.keyboard.press("Tab");
+        for (const button of [...zoom, ...((await credits.isVisible()) ? [credits] : [])]) {
+          const { x, y, width, height } = (await button.boundingBox())!;
+          const clip = { x: x - 4, y: y - 4, width: width + 8, height: height + 8 };
+          await page.locator(":focus").blur();
+          const without = await page.screenshot({ clip });
+          await button.focus();
+          await expect(button).toBeFocused();
+          const changed = await page.evaluate(async (pictures) => {
+            const [before, after] = await Promise.all(
+              pictures.map(async (png) => {
+                const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+                const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+                const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+                context.drawImage(image, 0, 0);
+                return context.getImageData(0, 0, image.width, image.height).data;
+              }),
+            );
+            let count = 0;
+            for (let i = 0; i < before!.length; i += 4) {
+              if ([0, 1, 2].some((channel) => Math.abs(before![i + channel]! - after![i + channel]!) > 100)) count++;
+            }
+            return count / (before!.length / 4);
+          }, [without.toString("base64"), (await page.screenshot({ clip })).toString("base64")]);
+          expect.soft(changed, (await button.getAttribute("class"))!).toBeGreaterThan(0.05);
+        }
+      });
     }
   });
 }
