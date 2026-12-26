@@ -126,7 +126,7 @@ During OSM parsing, if an aerialway way has no associated station nodes, station
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Superseded PR runs are cancelled; push runs always complete, so every commit on `main` gets its own result. Required checks: `Lint & format`, `Dependency audit`, `Tests` and `Secret scan`, on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on. Job details and local commands: `docs/dev-guide.md`.
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Superseded PR runs are cancelled; push runs always complete, so every commit on `main` gets its own result. Required checks: `Lint & format`, `Dependency audit`, `Tests`, `Secret scan` and `Client`, on `main` and on `production`. Railway production services deploy `production` with "Wait for CI" on. Job details and local commands: `docs/dev-guide.md`.
 
 The new client (`web/`, served at `/app/` behind `NEW_CLIENT_ENABLED`, ADR-0012) has its own job, `Client`.
 
@@ -140,7 +140,7 @@ Work is planned as GitHub milestones (phases) and issues (one agent session each
 - Items labelled `needs-human` are waiting on the owner. Don't continue work on them.
 - Implementation work (implementer, grunt) only picks up issues labelled `agent-ready`; the architect is the one who turns `needs-spec` issues into `agent-ready` specs. Read the issue and its linked ADRs before touching code.
 - Never change the schema, a public API or the infrastructure without an Accepted ADR.
-- Releases: a release issue in the planning repo; the owner fast-forwards `production` (ADR-0005).
+- Releases: a release issue in the planning repo, then the workflow "Release", which the owner approves (ADR-0018).
 - No manual steps after a promotion: data fixes run as idempotent data migrations; long or networked work is queued as a task from a migration.
 - Length budgets (ADR-0007): spec ≤4 kB, review ≤2 kB, run log ≤1.5 kB, ADR ≤6 kB, this file ≤10 kB.
 
@@ -158,7 +158,7 @@ Work is planned as GitHub milestones (phases) and issues (one agent session each
 Branch model: [ADR-0005](docs/adr/0005-main-integration-and-fast-forward-production-branch.md).
 
 - **`main`** is the default and integration branch (and what staging will deploy once it exists, solorisx/slopelog-planning#53). PRs are squash-merged into it.
-- **`production`** is what Railway production deploys. Only the owner moves it, by fast-forward to a commit on `main`. There are no PRs into `production`.
+- **`production`** is what Railway production deploys. It moves only by fast-forward, with the owner's approval. No PRs into it.
 
 1. Create a feature branch from `main`
 2. Write tests for new functionality
