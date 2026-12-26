@@ -51,14 +51,15 @@ export function PistePicker({
 }) {
   return (
     <Picker
+      key={runId}
       query={useQuery(nearbyPistesQuery(dayId, runId))}
       keyOf={(piste) => piste.piste_ids[0]!}
       search={search}
       renderRow={(piste) => <PisteText piste={piste} scheme={scheme} />}
       texts={{
         label: t("fix.searchPiste"),
+        searchAll: (count) => tn("fix.pisteSearchAll", count, { count: formatNumber(count) }),
         found: (count) => tn("fix.pisteFound", count),
-        typeAll: (count) => tn("fix.pisteTypeAll", count, { count: formatNumber(count) }),
         noMatch: t("fix.pisteNoMatch"),
         noNearby: t("fix.pisteNoNearby"),
       }}

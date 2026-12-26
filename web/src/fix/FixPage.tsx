@@ -3,7 +3,7 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useSta
 
 import { ApiError } from "../api/client";
 import { type Day, dayQuery } from "../api/days";
-import { type ChangeRide, type FixRun, nearbyPistesQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
+import { type ChangeRide, type FixRun, nearbyPistesQuery, nearbyQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
 import { dangerLink, Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
 import { Up } from "../app/up";
 import { formatDate, formatTime } from "../format";
@@ -155,6 +155,10 @@ export function FixPage({ id }: { id: number }) {
     setFocus(target);
   };
 
+  // Read when a button is about to be used, and kept for the next time
+  const soon = (run: FixRun, what: "lifts" | "pistes") =>
+    void (what === "lifts" ? client.prefetchQuery(nearbyQuery(id, run.id)) : client.prefetchQuery(nearbyPistesQuery(id, run.id)));
+
   const showAdd = (run: FixRun) => {
     if (busy) return;
     setOpen({ kind: "form", runId: run.id, from: run.from, ride: null, entries: { lift: null, time: timeOf(run.add_at), down: false }, error: null });
@@ -254,9 +258,9 @@ export function FixPage({ id }: { id: number }) {
     const run = rides.runs[index]!;
     const { entries, ride: changed } = open;
     const { lift, time, down } = entries;
-    const refuse = (field: "lift" | "time", text: string) => setOpen({ ...open, error: { field, text } });
-    if (!lift) return refuse("lift", t("fix.noLift"));
-    if (!time) return refuse("time", t("fix.noTime"));
+    // No Save button before a lift is chosen
+    if (!lift) return;
+    if (!time) return setOpen({ ...open, error: { field: "time", text: t("fix.noTime") } });
     const what = { name: liftLabel(lift), time };
     if (!changed) {
       const body = { run_id: run.id, lift_id: lift.id, time, uphill: !down, revision: rides.revision };
@@ -339,8 +343,7 @@ export function FixPage({ id }: { id: number }) {
     if (open?.kind !== "piste" || !rides || busy) return;
     const run = rides.runs[runOf(open, rides.runs)]!;
     const { item, chosen } = open;
-    const refuse = (text: string) => setOpen({ ...open, error: { text } });
-    if (!chosen) return refuse(t("fix.noPiste"));
+    if (!chosen) return;
     if (item && chosen === item) return cancel();
     const way = item?.piste_ids[0];
     const ids = chosen.piste_ids;
@@ -364,7 +367,8 @@ export function FixPage({ id }: { id: number }) {
     });
     if (!failure) return;
     // The map was imported since the list was read
-    if (failure === "notOne") void client.invalidateQueries({ queryKey: nearbyPistesQuery(id, run.id).queryKey });
+    // Reset, not invalidated: the open list holds what it first showed until its data is gone
+    if (failure === "notOne") void client.resetQueries({ queryKey: nearbyPistesQuery(id, run.id).queryKey });
     const text = t(failure === "there" ? "fix.pisteThere" : failure === "gone" ? "fix.dayChanged" : FAILURES[failure]);
     setNote(null);
     setOpen((now) => (now?.kind === "piste" ? { ...now, chosen: failure === "notOne" ? null : now.chosen, error: { text } } : now));
@@ -446,6 +450,7 @@ export function FixPage({ id }: { id: number }) {
               open={open}
               busy={busy}
               stray={fix.stray}
+              soon={(what) => soon(run, what)}
               showAdd={() => showAdd(run)}
               showChange={(ride) => showChange(run, ride)}
               remove={(ride) => void remove(run, ride)}
@@ -520,6 +525,7 @@ function RunCard({
   open,
   busy,
   form,
+  soon,
   showAdd,
   showChange,
   remove,
@@ -532,6 +538,7 @@ function RunCard({
   open: Open;
   busy: boolean;
   form: ReactNode;
+  soon: (what: "lifts" | "pistes") => void;
   showAdd: () => void;
   showChange: (ride: Ride) => void;
   remove: (ride: Ride) => void;
@@ -572,7 +579,7 @@ function RunCard({
             </span>
           </span>
           <span className={rowActions}>
-            <button id={changeId(ride.ride_id)} type="button" className={rowButton} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => showChange(ride))}>
+            <button id={changeId(ride.ride_id)} type="button" className={rowButton} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onPointerEnter={() => soon("lifts")} onFocus={() => soon("lifts")} onClick={once(() => showChange(ride))}>
               {t("fix.change")}
             </button>
             <button type="button" className={removeButton} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => remove(ride))}>
@@ -601,7 +608,7 @@ function RunCard({
             </span>
           </span>
           <span className={rowActions}>
-            <button id={pisteId(run.id, id)} type="button" className={rowButton} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => showPiste(piste))}>
+            <button id={pisteId(run.id, id)} type="button" className={rowButton} aria-label={t("fix.changeWhat", what)} aria-disabled={busy || undefined} onPointerEnter={() => soon("pistes")} onFocus={() => soon("pistes")} onClick={once(() => showPiste(piste))}>
               {t("fix.change")}
             </button>
             <button type="button" className={removeButton} aria-label={t("fix.removeWhat", what)} aria-disabled={busy || undefined} onClick={once(() => removePiste(piste))}>
@@ -633,11 +640,11 @@ function RunCard({
         <div className="pt-2">{form}</div>
       ) : (
         <div className="mt-2 flex flex-wrap gap-3 border-t border-border px-3 py-2">
-          <button id={addId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(showAdd)}>
+          <button id={addId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("lifts")} onFocus={() => soon("lifts")} onClick={once(showAdd)}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.add")}
           </button>
-          <button id={addPisteId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addPisteWhat", { time: when })} aria-disabled={busy || undefined} onClick={once(() => showPiste(null))}>
+          <button id={addPisteId(run.id)} type="button" className={`${rowButton} gap-x-1`} aria-label={t("fix.addPisteWhat", { time: when })} aria-disabled={busy || undefined} onPointerEnter={() => soon("pistes")} onFocus={() => soon("pistes")} onClick={once(() => showPiste(null))}>
             <span aria-hidden="true" className="before:content-['+']" />
             {t("fix.addPiste")}
           </button>

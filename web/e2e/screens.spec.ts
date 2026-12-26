@@ -1892,6 +1892,14 @@ const openFix = async (page: Page, date: string) => {
   await expect(page.locator("[data-run]").first()).toBeVisible();
 };
 
+// A long list runs on under the tab bar, where axe calls a half hidden row too small: checked with all of it in view
+const allInView = async (page: Page, check: () => Promise<void>) => {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 6000 });
+  await check();
+  await page.setViewportSize(size);
+};
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`${theme}, fix a day`, () => {
     test.use({ theme });
@@ -1901,16 +1909,90 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Add a lift/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add");
+      await allInView(page, () => checkScreen("fix-add"));
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.waitForTimeout(500);
       await page.getByRole("button", { name: /^Add a piste/ }).first().click();
       await expect(page.locator("[data-choices] button").first()).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await checkScreen("fix-add-piste");
+      await allInView(page, () => checkScreen("fix-add-piste"));
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fix-add-piste-200-${test.info().project.name}-${theme}.png`, fullPage: true });
+    });
+
+    test("fix: a long list of lifts scrolls under its search field", async ({ page, checkScreen }, info) => {
+      const ride = { ride_id: 11, lift_id: 1, name: "Fictive Chair", type: "chair_lift", at: "2026-03-20T08:05:00Z", uphill: true, corrected: false };
+      const run = { id: 100, from: "2026-03-20T08:00:00Z", until: "2026-03-20T09:00:00Z", add_at: "2026-03-20T08:12:00Z", start: { lat: 47, lon: 8 }, lifts: [ride], pistes: [] };
+      const types = ["chair_lift", "gondola", "t-bar", "drag_lift"];
+      const many = Array.from({ length: 120 }, (_, i) => ({ id: i + 1, name: i === 2 ? `${LONG} mit Verlängerung` : `Fictive Lift ${i + 1}`, type: types[i % 4], metres: 40 + i * 70, counts: i !== 4 }));
+      await mockDay(page, fiveNew());
+      await page.route("**/api/v1/days/1/rides", (route) => route.fulfill({ json: { revision: "1-0", runs: [run] } }));
+      // Answered when the test says so
+      let answer: (value: unknown) => void;
+      const answered = new Promise((resolve) => (answer = resolve));
+      await page.route("**/api/v1/days/1/runs/100/lifts", async (route) => {
+        await answered;
+        await route.fulfill({ json: many });
+      });
+      const picture = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${info.project.name}-${theme}.png` });
+      };
+      await page.goto("/app/days/1/fix");
+      await page.getByRole("button", { name: /^Add a lift/ }).click();
+      await expect(page.locator("[data-frame]")).toBeVisible();
+      await picture("lifts-loading");
+      // Cancel doesn't move as the list arrives, so a tap meant for it picks nothing
+      const cancel = page.getByRole("button", { name: "Cancel" });
+      const at = (await cancel.boundingBox())!;
+      answer!(null);
+      const rows = page.locator("[data-choices] button");
+      await expect(rows).toHaveCount(50);
+      expect((await cancel.boundingBox())!.y).toBe(at.y);
+      await expect(cancel).toBeInViewport();
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+      await allInView(page, () => checkScreen("fix-add-long"));
+      // The name stands beside the sign, also one too short to fill the row
+      const beside = await rows.nth(0).evaluate((node) => {
+        const [sign, text] = node.firstElementChild!.children;
+        return sign!.getBoundingClientRect().right <= text!.getBoundingClientRect().left;
+      });
+      expect(beside).toBe(true);
+      await picture("lifts-top");
+      const search = page.getByRole("searchbox", { name: "Search 120 lifts" });
+      // In view, and nothing over it, however far down the list is
+      const onTop = async () => {
+        await rows.nth(40).evaluate((node) => node.scrollIntoView({ block: "center" }));
+        await expect(search).toBeInViewport({ ratio: 1 });
+        const box = (await search.boundingBox())!;
+        expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.getAttribute("type"), [box.x + 20, box.y + box.height / 2])).toBe("search");
+      };
+      await onTop();
+      await picture("lifts-scrolled");
+      const more = page.getByRole("button", { name: "Show 50 more" });
+      await more.click();
+      await expect(rows).toHaveCount(100);
+      await expect(rows.nth(50)).toBeFocused();
+      await page.getByRole("button", { name: "Show 20 more" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(rows).toHaveCount(120);
+      await expect(rows.nth(100)).toBeFocused();
+      // The focused row is below the field that stays on top
+      await page.keyboard.press("Shift+Tab");
+      expect((await rows.nth(99).boundingBox())!.y).toBeGreaterThanOrEqual((await search.boundingBox())!.y + (await search.boundingBox())!.height);
+      await search.fill("Lift 117");
+      await expect(rows).toHaveCount(1);
+      await expect(page.locator("[data-found]")).toHaveText("1 lift found");
+      await expect(search).toBeFocused();
+      await search.fill("nowhere");
+      await expect(page.locator("[data-found]")).toHaveText("No lift nearby matches.");
+      await picture("lifts-no-match");
+      await search.fill("");
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await onTop();
+      await picture("lifts-200");
     });
   });
 }
