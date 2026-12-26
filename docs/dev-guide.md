@@ -698,7 +698,8 @@ python3 manage.py shell
 - The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
 **Languages** (`core/languages.py`):
-- `APP_LANGUAGES` — the languages that are live besides English, e.g. `de` or `de,fr`; other names are dropped. Unset: English only. Set it on web and worker and restart both. Staff may have every language before it is live. It decides which build of the new client a person gets. No page of Django is translated yet: that is the list `TRANSLATED` in `core/middleware.py`
+- `APP_LANGUAGES` — the languages that are live besides English, e.g. `de` or `de,fr`; other names are dropped. Unset: English only. Set it on web and worker and restart both. Staff may have every language before it is live. It decides which build of the new client a person gets. Of Django's pages those in `TRANSLATED` (`core/middleware.py`) are translated: signing in, the account and the data download
+- Texts of those pages: `core/locale/{de,fr}/LC_MESSAGES/django.po`, also our own words for those of allauth and Django. After a change of a `.po` run `python3 manage.py compile_texts` and commit the `.mo` too; a new or changed text in a template or `_()` fails `core/tests_translations.py` until it is in both
 
 **New client and `/api/v1/`** (off by default, see "API v1 schema"):
 - `NEW_CLIENT_ENABLED` — `true` switches them on

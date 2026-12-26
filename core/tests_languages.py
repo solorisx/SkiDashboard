@@ -210,13 +210,8 @@ class OtherPagesTests(TestCase):
         self.assertEqual(after, before)
         return before[1].decode()
 
-    def test_the_list_is_empty(self):
-        self.assertEqual(middleware.TRANSLATED, frozenset())
-
-    def test_sign_in_and_front_page(self):
-        for address in (reverse("account_login"), reverse("landing")):
-            with self.subTest(address):
-                self.assert_unchanged(address)
+    def test_the_front_page(self):
+        self.assert_unchanged(reverse("landing"))
 
     def test_an_old_page_with_a_percentage_in_a_style_and_the_admin(self):
         self.client.force_login(self.staff)
@@ -225,9 +220,14 @@ class OtherPagesTests(TestCase):
             self.assertIn("width: 45.5%", self.assert_unchanged(reverse("ski_area_completeness_all")))
         self.assert_unchanged(reverse("admin:index"))
 
-    def test_a_listed_allauth_page_is_translated(self):
+    def test_a_page_of_allauth_is_translated_only_when_asked_for_and_live(self):
+        with live_languages(""):
+            before = self.answer(reverse("account_login"))
+            self.assertEqual(self.answer(reverse("account_login"), HTTP_ACCEPT_LANGUAGE="de"), before)
+        with live_languages("de"):
+            self.assertEqual(self.answer(reverse("account_login"), HTTP_ACCEPT_LANGUAGE="fr"), before)
         # allauth answers with a TemplateResponse, rendered after the view has returned
-        with live_languages("de"), listed("account_login"):
+        with live_languages("de"):
             response = self.client.get(reverse("account_login"), HTTP_ACCEPT_LANGUAGE="de")
         self.assertEqual(response["Content-Language"], "de")
         self.assertIn("Passwort", response.content.decode())

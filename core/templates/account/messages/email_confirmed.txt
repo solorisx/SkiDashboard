@@ -1,0 +1,2 @@
+{% load i18n %}{# Signed in, it is shown on a page of the old app, which is English #}
+{% if user.is_authenticated %}You have confirmed {{ email }}.{% else %}{% blocktrans %}You have confirmed {{ email }}.{% endblocktrans %}{% endif %}
