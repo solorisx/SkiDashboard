@@ -127,6 +127,7 @@ export const app = {
   "more.passes": "Season passes",
   "more.privacy": "Privacy",
   "more.terms": "Terms",
+  "more.version": "Version {commit}",
   "feedback.title": "Send feedback",
   "feedback.link": "Something wrong or missing? Tell us",
   "list.separator": ", ",
