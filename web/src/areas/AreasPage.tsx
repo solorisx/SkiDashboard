@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigationType, useSearchParams } from "react-rou
 import { allAreasQuery, allTotalsQuery, type Area, searched, seasonAreasQuery, seasonTotalsQuery } from "../api/areas";
 import { reloadOnceAnswered } from "../api/client";
 import { meQuery } from "../api/me";
+import { Lead } from "../app/look";
 import { Failed, Heading, link, Loading, Page } from "../app/ui";
 import { formatDate } from "../format";
 import { t, tn } from "../messages";
@@ -264,23 +265,25 @@ export function AreasPage() {
   }
   return (
     <Page>
-      <Heading title={t("areas.title")} className="text-base font-semibold text-text-muted">
-        {t("areas.title")}
-      </Heading>
-      {lead || leadLoading ? (
-        // While loading, the room of one line
-        <p data-lead className="min-h-[1lh] pt-1 pb-3 box-content text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto">
-          {lead?.to ? (
-            <Link to={lead.to} className="underline decoration-border-strong decoration-2 underline-offset-4 focus-visible:outline-2 focus-visible:outline-link">
-              {lead.text}
-            </Link>
-          ) : (
-            lead?.text
-          )}
-        </p>
-      ) : (
-        <p className="pt-1 pb-3 text-sm text-text-muted">{t("areas.intro")}</p>
-      )}
+      <Lead>
+        <Heading title={t("areas.title")} className="text-base font-semibold text-text-muted">
+          {t("areas.title")}
+        </Heading>
+        {lead || leadLoading ? (
+          // While loading, the room of one line
+          <p data-lead className="min-h-[1lh] box-content pt-1 sm:pb-3 text-[length:max(1rem,min(1.75rem,9vw))] leading-tight font-extrabold tracking-tight text-balance wrap-break-word hyphens-auto">
+            {lead?.to ? (
+              <Link to={lead.to} className="underline decoration-border-strong decoration-2 underline-offset-4 focus-visible:outline-2 focus-visible:outline-link">
+                {lead.text}
+              </Link>
+            ) : (
+              lead?.text
+            )}
+          </p>
+        ) : (
+          <p className="pt-1 text-sm text-text-muted sm:pb-3">{t("areas.intro")}</p>
+        )}
+      </Lead>
       {moved && <MovedNote />}
       {searchModule.data ? (
         <searchModule.data.default

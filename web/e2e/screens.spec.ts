@@ -2745,16 +2745,16 @@ test.describe("navigation", () => {
     await expect(page.locator("[data-figures]")).toContainText(days!);
   });
 
-  test("where next: at 360x740 the card's button and a row are in view", async ({ page }) => {
+  test("where next: at 360x740 the card's button is in view, and a row begins there", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await mockNext(page);
     await page.goto("/app/next");
     await expect(page.locator("[data-lines] li")).toHaveCount(4);
     const top = (await box(page, "nav")).y;
-    for (const selector of ["[data-card] a", "main ol li"]) {
-      const found = await box(page, selector);
-      expect(found.y + found.height, selector).toBeLessThanOrEqual(top);
-    }
+    const button = await box(page, "[data-card] a");
+    expect(button.y + button.height).toBeLessThanOrEqual(top);
+    // The date takes a second row on the dark top, so the first row is only partly there
+    expect((await box(page, "main ol li")).y).toBeLessThan(top);
   });
 
   for (const width of [320, 360]) {
@@ -2833,10 +2833,12 @@ test.describe("navigation", () => {
     const inView = async () => {
       // Above the navigation, without a scroll: the sentence, all areas together and the passes. The list follows
       const top = (await box(page, "nav")).y;
-      for (const part of ["main [data-lead]", "main [data-totals]", "main button[aria-pressed] >> nth=2"]) {
+      for (const part of ["main [data-lead]", "main [data-totals]", "main button[aria-pressed] >> nth=1"]) {
         const at = await box(page, part);
         expect(at.y + at.height, part).toBeLessThanOrEqual(top);
       }
+      // The third pass begins above it
+      expect((await box(page, "main button[aria-pressed] >> nth=2")).y).toBeLessThan(top);
     };
     await inView();
     const before = await first.textContent();
@@ -4756,7 +4758,8 @@ for (const theme of ["light", "dark"] as const) {
       await usedBefore(page);
       await daysWithOffer(page);
       await expect(page.getByRole("heading", { name: INSTALL_TITLE })).toBeVisible();
-      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      // The Days page opens on the dark band
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0f172a");
       const close = await box(page, 'button[aria-label="Close"]');
       expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(44);
       await checkScreen("install-card");
@@ -4800,6 +4803,156 @@ for (const theme of ["light", "dark"] as const) {
         await checkScreen("install-steps-more");
         await page.screenshot({ path: `e2e-results/screens/install-steps-more-window-${info.project.name}-${theme}.png` });
       });
+    });
+  });
+}
+
+const BAND = "rgb(15, 23, 42)";
+const MAIN_PAGES = [
+  ["days", "/app/"],
+  ["areas", "/app/areas"],
+  ["next", "/app/next"],
+  ["passes", "/app/passes"],
+  ["more", "/app/more"],
+] as const;
+
+/** The longest opening sentences: an area of a long name, and two passes paid off. */
+const longSentences = async (page: Page) => {
+  const area = { ridden: 9, total: 9 };
+  await page.route("**/api/v1/areas", (route) =>
+    route.fulfill({ json: [{ id: 1, name: "Fictive Glacier Arena and Far Side Panorama World", country: "CH", lifts: area, pistes: area, last_visit: "2026-02-19", on_pass: false }] }),
+  );
+  await page.route(PASSES, (route) => route.fulfill({ json: [seasonPass({ id: 1, name: "Muster Card" }), seasonPass({ id: 2, name: "Home Hill" })] }));
+};
+
+/** Words and controls of the band that come within 5 px of the drawn mountain. */
+const onTheMountain = (page: Page) =>
+  page.locator("[data-band]").evaluate((band) => {
+    const picture = band.querySelector("img")!.getBoundingClientRect();
+    // Where mark-dark.svg is painted, of its square
+    const drawn = { left: picture.x + picture.width * 0.085, top: picture.y + picture.height * 0.16 };
+    const found: string[] = [];
+    const walk = document.createTreeWalker(band, NodeFilter.SHOW_TEXT);
+    const boxes: [string, DOMRect][] = [...band.querySelectorAll("a, button, input")].map((node) => [node.outerHTML.slice(0, 40), node.getBoundingClientRect()]);
+    while (walk.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(walk.currentNode);
+      for (const at of range.getClientRects()) boxes.push([walk.currentNode.textContent!, at]);
+    }
+    for (const [what, at] of boxes) if (at.width > 1 && at.right > drawn.left - 5 && at.bottom > drawn.top - 5) found.push(what);
+    return found;
+  });
+
+/** Words below the band that would stand on its dark blue: inside it, with no background of their own. */
+const lostOnTheBand = (page: Page) =>
+  page.evaluate(() => {
+    const band = document.querySelector("[data-band]")!;
+    const bottom = band.getBoundingClientRect().bottom;
+    const main = document.querySelector("main")!;
+    const found: string[] = [];
+    const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const node = walk.currentNode;
+      if (band.contains(node) || !node.textContent!.trim() || node.parentElement!.closest(".sr-only")) continue;
+      let own = false;
+      for (let at = node.parentElement!; at !== main; at = at.parentElement!) own ||= getComputedStyle(at).backgroundColor !== "rgba(0, 0, 0, 0)";
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const words = range.getBoundingClientRect();
+      if (!own && words.width > 1 && words.height > 1 && words.top < bottom) found.push(node.textContent!);
+    }
+    return found;
+  });
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, the dark top`, () => {
+    test.use({ theme });
+    // oxlint-disable-next-line no-empty-pattern -- as in "navigation"
+    test.beforeEach(({}, info) => test.skip(info.project.name !== "phone", "sets its own window size"));
+
+    for (const width of [360, 390]) {
+      test(`at ${width} px the main pages open on dark blue, and nothing lies on the mountain`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 740 });
+        await longSentences(page);
+        for (const [name, path] of MAIN_PAGES) {
+          await page.goto(path);
+          await expect(page.locator("main [data-band] h1")).toBeVisible();
+          if (name === "areas" || name === "passes") await expect(page.locator("[data-lead]")).not.toBeEmpty();
+          expect(await page.locator(".sl-back").evaluate((node) => getComputedStyle(node).backgroundColor), name).toBe(BAND);
+          await expect(page.locator(".sl-back img")).toBeVisible();
+          expect(await onTheMountain(page), name).toEqual([]);
+          expect(await overflow(page), name).toBe(0);
+          await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0f172a");
+          await page.screenshot({ path: `e2e-results/screens/top-${name}-${width}-${theme}.png` });
+        }
+      });
+    }
+
+    for (const [name, path, url] of [
+      ["days", "/app/", "**/api/v1/days?*"],
+      ["areas", "/app/areas", "**/api/v1/areas"],
+      ["next", "/app/next", NEXT],
+      ["passes", "/app/passes", PASSES],
+    ] as const) {
+      test(`${name}: loading and failed, no words are lost on the band`, async ({ page }) => {
+        const { held, release } = gate();
+        await page.route(url, async (route) => {
+          await held;
+          await route.fulfill({ status: 400, json: {} });
+        });
+        await page.goto(path);
+        await expect(page.locator("main output").filter({ hasText: "Loading…" }).first()).toBeVisible();
+        expect(await lostOnTheBand(page)).toEqual([]);
+        release();
+        await expect(page.getByText("Something went wrong.")).toBeVisible();
+        // A page that only has its failure has no band
+        if (await page.locator("[data-band]").count()) expect(await lostOnTheBand(page)).toEqual([]);
+      });
+    }
+
+    test("Days while loading has the empty band, as high as with the heading", async ({ page }) => {
+      const { held, release } = gate();
+      await page.route("**/api/v1/days?*", async (route) => {
+        await held;
+        await route.fallback();
+      });
+      await page.goto("/app/");
+      await expect(page.getByText("Loading…")).toBeVisible();
+      const loading = await box(page, "[data-band]");
+      release();
+      await expect(page.locator("[data-band] h1")).toBeVisible();
+      expect((await box(page, "[data-band]")).height).toBeCloseTo(loading.height, 0);
+    });
+
+    test("the bar follows the page, a sub-page has its own colour, and large text has no logo", async ({ page }) => {
+      const bar = page.locator('meta[name="theme-color"]');
+      await page.goto("/app/areas");
+      await expect(bar).toHaveAttribute("content", "#0f172a");
+      await page.getByRole("link", { name: "Badges" }).click();
+      await expect(bar).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      await page.getByRole("navigation").getByRole("link", { name: "More" }).click();
+      await expect(bar).toHaveAttribute("content", "#0f172a");
+      // From 640 px there is no band
+      await page.setViewportSize({ width: 640, height: 740 });
+      await expect(bar).toHaveAttribute("content", theme === "dark" ? "#0f172a" : "#f8fafc");
+      await expect(page.locator(".sl-back")).toBeHidden();
+      await page.setViewportSize({ width: 320, height: 740 });
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      for (const [name] of MAIN_PAGES) {
+        await page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${name}$`, "i") }).click();
+        await expect(page.locator("[data-band] h1")).toBeVisible();
+        await expect(page.locator(".sl-back img")).toBeHidden();
+        expect(await overflow(page), name).toBeLessThanOrEqual(0);
+      }
+    });
+
+    test("with forced colours the headings stand", async ({ page }) => {
+      await page.emulateMedia({ forcedColors: "active" });
+      for (const [name, path] of MAIN_PAGES) {
+        await page.goto(path);
+        await expect(page.locator("[data-band] h1")).toBeVisible();
+        await page.screenshot({ path: `e2e-results/screens/top-forced-${name}-${theme}.png` });
+      }
     });
   });
 }

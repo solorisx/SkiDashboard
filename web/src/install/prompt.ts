@@ -5,6 +5,7 @@
 import { createElement, useState, useSyncExternalStore } from "react";
 
 import { marked } from "../offline/wipe";
+import { paintBar } from "../app/look";
 
 /** Chrome's offer, kept for the tap. */
 export type Offer = Event & { prompt: () => Promise<unknown>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
@@ -65,19 +66,12 @@ function load() {
   );
 }
 
-/** The browser's bar takes the colour of the page, whatever changes the theme. */
-function paintBar() {
-  const root = document.documentElement;
-  const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (!bar) return;
-  const paint = () => (bar.content = getComputedStyle(root).getPropertyValue("--sl-bg-page"));
-  paint();
-  new MutationObserver(paint).observe(root, { attributeFilter: ["class"] });
-}
-
 /** Before the first render: the browser makes its offer once, and early. */
 export function startInstall(): void {
+  // Whatever changes the theme, and where the window passes the width of the band
   paintBar();
+  new MutationObserver(paintBar).observe(document.documentElement, { attributeFilter: ["class"] });
+  window.matchMedia?.("(width<40rem)").addEventListener("change", paintBar);
   record();
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();

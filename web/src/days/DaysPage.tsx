@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 
 import { type DayRow, daysQuery, seasonQuery } from "../api/days";
 import { meQuery } from "../api/me";
+import { Lead } from "../app/look";
 import { action, Failed, Heading, Loading, Page, secondary } from "../app/ui";
 import { OnDemand } from "../app/onDemand";
 import { formatDate, formatNumber } from "../format";
@@ -183,7 +184,20 @@ export function DaysPage() {
   // Once shown, the welcome stays when a later request fails
   const [welcomed, setWelcomed] = useState(false);
   if (none && query.isFetchedAfterMount && !query.isError && !welcomed) setWelcomed(true);
-  if (query.isPending || (none && !query.isFetchedAfterMount)) return <Loading />;
+  if (query.isPending || (none && !query.isFetchedAfterMount)) {
+    return (
+      <Page>
+        {/* The band, as high as with its heading and button */}
+        <Lead>
+          <div className="min-h-11 sm:hidden" />
+        </Lead>
+        {/* Clear of the band */}
+        <div className="max-sm:pt-5">
+          <Loading />
+        </div>
+      </Page>
+    );
+  }
   if (query.isError && (!query.data || (none && !welcomed))) {
     return (
       <Page>
@@ -201,16 +215,18 @@ export function DaysPage() {
   }
   return (
     <Page>
-      <Deleted className="pb-2" />
-      {/* The button goes below the title where there is no room beside it */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pb-3">
-        <Heading title={t("days.title")} className="text-2xl font-bold">
-          {t("days.title")}
-        </Heading>
-        <Link to="/import" className={secondary}>
-          {t("days.add")}
-        </Link>
-      </div>
+      <Lead>
+        <Deleted className="pb-2" />
+        {/* The button goes below the title where there is no room beside it */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:gap-x-3 sm:pb-3">
+          <Heading title={t("days.title")} className="text-2xl font-bold">
+            {t("days.title")}
+          </Heading>
+          <Link to="/import" className={secondary}>
+            {t("days.add")}
+          </Link>
+        </div>
+      </Lead>
       {readAgain && <ReadAgain />}
       <SeasonCard query={season} />
       <InstallCard />
