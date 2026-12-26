@@ -2,6 +2,7 @@ import type { settings as english } from "../en/settings";
 import type { Texts } from "../types";
 
 export const settings: Texts<typeof english> = {
+  "settings.language": "Sprache",
   "settings.appearance": "Darstellung",
   "settings.light": "Hell",
   "settings.dark": "Dunkel",
