@@ -20,6 +20,10 @@ def get_font(size, bold=False):
     """
     Get a font object. Falls back to default if custom fonts not available.
     """
+    try:
+        return ImageFont.truetype(f"/usr/share/fonts/opentype/inter/Inter-{'Bold' if bold else 'Regular'}.otf", size)
+    except OSError:
+        pass
     name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
     try:
         return ImageFont.truetype(f"/usr/share/fonts/truetype/dejavu/{name}", size)
