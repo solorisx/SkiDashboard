@@ -543,6 +543,7 @@ test("a change whose answer got lost is told once the day is read, and Undo give
   expect(sent.at(-1)).toMatchObject({ method: "PUT", path: `laps/${seconds("08:50")}`, body: OLD });
 });
 
+const LOOSE = t("fix.lapLoose", { time: "08:40" });
 const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 test("an Undo of several writes that meets a day changed elsewhere says that a part is undone", async () => {
@@ -677,14 +678,116 @@ test("lifts without pistes that arrived unanswered, then edited: said, with thei
   connected();
   await tick("Long Run");
   press(t("fix.save"));
-  await vi.waitFor(() => expect(wrong()).toMatch(/Lifts saved: 08:40/));
+  await vi.waitFor(() => expect(wrong()).toBe(LOOSE));
   expect(tickedRows()).toEqual(["Long Run"]);
+  // Said again, whatever the time: the lift would count twice
+  press(t("fix.save"));
+  expect(wrong()).toBe(LOOSE);
+  setTime("08:41");
+  expect(wrong()).toBe("");
+  press(t("fix.save"));
+  expect(wrong()).toBe(LOOSE);
+  expect(sent).toHaveLength(2);
+  setTime("08:40");
+  press(t("fix.save"));
   press(/^Undo/);
   await saying(t("fix.undone"));
+  expect(wrong()).toBe("");
   press(t("fix.save"));
   await saying("Lap added: 08:40.");
   expect(state.laps).toHaveLength(1);
   expect(liftsShown()).toEqual(["Sunny Chair", "Second Chair"]);
+});
+
+test("the same for a lap that has lost its pistes: after Undo the form changes that lap again", async () => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  await tick("Long Run");
+  loseAnswers();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  connected();
+  await tick("Home Run");
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(LOOSE));
+  press(/^Undo/);
+  await saying(t("fix.undone"));
+  await vi.waitFor(() => expect(document.querySelector("[data-lap] form")).not.toBeNull());
+  expect([wrong(), ...tickedRows()]).toEqual(["", "Home Run"]);
+  press(t("fix.save"));
+  await saying("Lap changed: 08:40.");
+  expect(sent.at(-1)!.method).toBe("PUT");
+  expect(state.laps.map((lap) => lap.pistes.map((piste) => piste.name))).toEqual([["Home Run"]]);
+});
+
+test.each([
+  ["500", () => refusal(500, "server"), t("fix.server")],
+  ["no signal", () => Promise.reject(new TypeError("Failed to fetch")), t("fix.offline")],
+])("a save that fails with %s doesn't hide that the lap was changed elsewhere", async (_, answer, text) => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  await tick("Home Run");
+  const back = runPiste({ piste_ids: [6], name: "Back Bowl", ref: "6" });
+  write = () => {
+    state = { ...state, revision: "1-7", laps: [addedLap({ pistes: [back] })] };
+    return answer();
+  };
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(text));
+  write = null;
+  await readAgain();
+  await pause();
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.dayChanged")));
+  expect(sent).toHaveLength(1);
+  expect(state.laps[0]!.pistes).toEqual([back]);
+  press(t("fix.save"));
+  await saying("Lap changed: 08:40.");
+});
+
+test("an unanswered change that is taken back in the form is sent, as the first can still arrive", async () => {
+  state = { ...state, laps: [addedLap()] };
+  await show();
+  press(EDIT);
+  await tick("Home Run");
+  write = () => Promise.reject(new TypeError("Failed to fetch"));
+  press(t("fix.save"));
+  await vi.waitFor(() => expect(wrong()).toBe(t("fix.offline")));
+  write = null;
+  await tick("Home Run");
+  press(t("fix.save"));
+  await saying("Lap changed: 08:40.");
+  expect(sent.map(({ body }) => body!.pistes.length)).toEqual([2, 1]);
+});
+
+test.each(["of its lap", "of something else"])("an Undo %s that fails keeps the open form, and one that works closes it only if its lap has changed", async (which) => {
+  const own = which === "of its lap";
+  state = { ...state, laps: [addedLap(), addedLap({ at: seconds("09:45") })] };
+  await show();
+  if (own) {
+    press(EDIT);
+    setTime("08:50");
+    press(t("fix.save"));
+    await saying("Lap changed: 08:50.");
+  } else {
+    press(t("fix.lapRemoveWhat", { time: "09:45" }));
+    await saying("Lap removed: 09:45.");
+  }
+  press(t("fix.lapEditWhat", { time: own ? "08:50" : "08:40" }));
+  setTime("08:55");
+  await tick("Home Run");
+  write = () => refusal(500, "server");
+  press(UNDO);
+  await saying(t("fix.server"));
+  expect([timeField().value, ...tickedRows()]).toEqual(["08:55", "Long Run", "Home Run"]);
+  write = null;
+  press(/^Undo/);
+  await saying(t("fix.undone"));
+  await pause();
+  expect(said()).toBe(t("fix.undone"));
+  expect(screen.queryByLabelText<HTMLInputElement>(t("fix.time"))?.value).toBe(own ? undefined : "08:55");
 });
 
 test("a try of a form that was cancelled isn't taken over by the next form", async () => {

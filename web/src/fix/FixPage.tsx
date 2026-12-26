@@ -46,6 +46,8 @@ type LapOpen = {
   round: number;
   /** Tells this form from one opened before or after it, also once it goes on as the change of a lap it has added. */
   form: number;
+  /** An earlier try of it, without pistes, whose lifts stand with a run: `rides`. `was`: the lap that it changed. */
+  loose?: { time: string; rides: number[]; was: AddedLap | null } | undefined;
   error: FormError | null;
 };
 type Open = Form | PisteOpen | LapOpen | null;
@@ -292,17 +294,30 @@ export function FixPage({ id }: { id: number }) {
   const lapKey = openLap && lapSent(openLap, "").key;
   const settles = (sent: Attempt) => !open || vanished || (openLap && (sent.key === lapKey || sent.form === openLap.form));
   const arrivedTry = !running && rides && triesOf(unanswered).find((sent) => settles(sent) && landed(sent, rides));
+  const loose = openLap?.loose;
+  const isLoose = loose && rides && rideIds(rides).some((ride) => loose.rides.includes(ride));
+  // Its Undo has put the lap back: the form changes that one again
+  const wasBack = loose?.was && rides && lapNow(rides, loose.was);
   if (arrivedTry) {
-    const { key, action, form, finish } = arrivedTry;
+    const { key, action, known, form, finish } = arrivedTry;
     // Edited since that try: the form goes on, as a change of what is there now
     const stays = form !== undefined && form === openLap?.form && key !== lapKey;
     setUnanswered(null);
     finish(landed(arrivedTry, rides)!, stays);
     if (stays && (action.type === "addLap" || action.type === "changeLap")) {
       const lap = lapAs(rides, action.body, timeOf) ?? null;
-      setOpen({ ...openLap, lap, error: { text: t(lap ? "fix.lapEarlier" : "fix.lapOnlyLifts", { time: action.body.time }) } });
+      const { time } = action.body;
+      const lifts = lap ? [] : lapUndo(action, rides, timeOf, known).flatMap((write) => (write.type === "remove" ? write.rideId : []));
+      setOpen({
+        ...openLap,
+        lap,
+        loose: lap ? undefined : { time, rides: lifts, was: openLap.lap },
+        error: { text: t(lap ? "fix.lapEarlier" : "fix.lapLoose", { time }) },
+      });
       setNote(null);
     }
+  } else if (wasBack) {
+    setOpen({ ...openLap!, lap: wasBack, loose: undefined, error: null });
   } else if (vanished) {
     setOpen(null);
     setNote({ text: t(openLap ? "fix.lapGone" : "fix.gone"), isChange: false });
@@ -452,6 +467,9 @@ export function FixPage({ id }: { id: number }) {
 
   const free = openLap && rides ? freeTimes(rides, day, openLap.lap?.at) : null;
 
+  /** The same for two laps that a form would open with the same entries. */
+  const lapKeyOf = (lap: AddedLap) => JSON.stringify(bodyOf(lap, "", timeOf));
+
   const showLap = (lap: AddedLap | null) => {
     if (busy || (openLap && openLap.lap?.at === lap?.at)) return;
     const entries = lap
@@ -468,12 +486,14 @@ export function FixPage({ id }: { id: number }) {
     if (lap) {
       // Changed elsewhere, and read since the form was opened: no 409 would tell
       const now = lapNow(rides, lap)!;
-      if (JSON.stringify(bodyOf(now, rides.revision, timeOf)) !== JSON.stringify(before)) {
+      if (lapKeyOf(now) !== lapKeyOf(lap)) {
         return setOpen({ ...openLap, lap: now, error: { text: t("fix.dayChanged") } });
       }
       // A try without an answer may still have changed it
       if (!unanswered && JSON.stringify(before) === JSON.stringify(body)) return cancel();
     }
+    // At any time: the lifts would count twice
+    if (isLoose) return setOpen({ ...openLap, error: { text: t("fix.lapLoose", { time: loose!.time }) } });
     const wrong = free.wrong(body.time);
     if (wrong) return setOpen({ ...openLap, error: { field: "time", text: wrong } });
     const known = rideIds(rides);
@@ -491,10 +511,11 @@ export function FixPage({ id }: { id: number }) {
       },
     });
     if (!failure) return;
-    const fresh = client.getQueryData<Rides>(ridesKey(id)) ?? rides;
-    const now = lap && lapNow(fresh, lap);
-    // The page closes the form of a lap that is gone, and tells of an earlier try that has arrived
-    if ((failure === "gone" && lap && !now) || triesOf(unanswered).some((sent) => settles(sent) && landed(sent, fresh))) return;
+    // Told that the day has changed: the next save is meant for the lap as it is now. Any other failure doesn't tell it
+    const told = failure === "dayChanged" || failure === "gone";
+    const now = told && lap && lapNow(client.getQueryData<Rides>(ridesKey(id)) ?? rides, lap);
+    // The page closes the form of a lap that is gone, and says so
+    if (failure === "gone" && lap && !now) return;
     const mapped = failure === "notOne";
     if (mapped) void client.resetQueries({ queryKey: liftPistesKey(id) });
     const error: FormError =
@@ -528,8 +549,6 @@ export function FixPage({ id }: { id: number }) {
   };
 
   const takeBack = async () => {
-    // It may move or remove the lap whose form is open
-    if (undo && !busy && openLap?.lap) setOpen(null);
     // The lifts of a lap without pistes go one by one. After a failure the rest is kept
     for (let next = undo; next; ) next = await takeBackStep(next);
   };
@@ -555,6 +574,13 @@ export function FixPage({ id }: { id: number }) {
         }
         keepUndo(null);
         setLapSaved(false);
+        setOpen((form) => {
+          if (form?.kind !== "lap") return form;
+          if (!form.lap) return { ...form, error: null };
+          // It has changed, moved or removed the lap whose form is open
+          const now = lapNow(answer, form.lap);
+          return now && lapKeyOf(now) === lapKeyOf(form.lap) ? form : null;
+        });
         // Never "Undone" over a day that shows something else
         const wanted = outcome(write, answer, timeOf, []) && (!ways || sameIds(waysOf(answer, ways.runId), ways.ids));
         say(t(wanted ? "fix.undone" : "fix.notUndone"));
@@ -593,7 +619,7 @@ export function FixPage({ id }: { id: number }) {
       dayId={id}
       title={t(form.lap ? "fix.lapEdit" : "fix.lapAdd")}
       scheme={schemeOf(zone)}
-      free={free!}
+      free={isLoose ? { ...free!, wrong: () => null } : free!}
       round={form.round}
       entries={form.entries}
       change={changeLapEntries}

@@ -101,6 +101,7 @@ export const fix = {
   "fix.lapRemoved": "Lap removed: {time}.",
   "fix.lapOnlyLifts": "Lifts saved: {time}. Without a piste it isn't a lap of its own, so they stand with a run.",
   "fix.lapEarlier": "An earlier try was saved: {time}. Save again to change it.",
+  "fix.lapLoose": "The lifts were saved without pistes: {time}. Undo that or remove them, then save again.",
   "fix.lapGone": "This lap is gone.",
   "fix.lapNotOne": "The map has changed. Choose the pistes again.",
   "fix.lapCantPutBack": "This lap can't be put back: the day or the map has changed.",
