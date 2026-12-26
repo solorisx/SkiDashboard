@@ -7,7 +7,7 @@ import { cancelWaiting, type ImportRow, importsQuery, type Imports } from "../ap
 import { meQuery } from "../api/me";
 import { stravaQuery } from "../api/strava";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
-import { formatDate, formatNumber, formatTime } from "../format";
+import { deviceZone, formatDate, formatNumber, formatTime } from "../format";
 import { PROBLEMS, t, tn } from "../messages/import";
 import { pick, reset as dropBulk, useBulk } from "./bulk";
 import { ExportCard, ExportHelp, FolderButton } from "./ExportCard";
@@ -27,8 +27,9 @@ const LISTED = 50;
 const dayText = (day: NonNullable<ImportRow["day"]>) =>
   t("import.done", { area: day.area ?? t("import.outside"), date: formatDate(day.date, "UTC") });
 
-function limitText(until: number | null, timeZone: string) {
+function limitText(until: number | null) {
   if (!until) return t("import.limitLater");
+  const timeZone = deviceZone();
   const today = formatDate(new Date(), timeZone) === formatDate(new Date(until), timeZone);
   return t(today ? "import.limit" : "import.limitTomorrow", { time: formatTime(new Date(until), timeZone) });
 }
@@ -243,7 +244,7 @@ export function ImportPage() {
     });
     if (item.step === "waiting") return { ...row, state: "waiting", text: t("import.waiting") };
     if (item.step === "sending") return { ...row, state: "sending", text: t("import.sending") };
-    if (item.step === "held") return { ...row, state: "held", text: limitText(sending.until, me!.time_zone) };
+    if (item.step === "held") return { ...row, state: "held", text: limitText(sending.until) };
     if (item.step === "problem") {
       const found: Row = { ...row, state: "problem", text: t(PROBLEMS[item.problem!]) };
       if (!item.file) return { ...found, action: forgetIt };
@@ -359,7 +360,7 @@ export function ImportPage() {
       />
       <Choose compact={rows.length > 0 || bulk.phase !== "idle" || shared.files.length > 0} bulk={bulkOn} off={running} choose={choose} />
       {(bulkOn || bulk.phase !== "idle") && bulk.owner === me.id && (
-        <ExportCard busy={singles} timeZone={me.time_zone} choose={choose} />
+        <ExportCard busy={singles} choose={choose} />
       )}
       {sending.leftOut > 0 && items.length > 0 && (
         <output className="block pt-2 text-sm font-semibold text-warning-text">{tn("import.leftOut", sending.leftOut)}</output>

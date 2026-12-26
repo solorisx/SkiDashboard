@@ -3,19 +3,18 @@ import { useRef } from "react";
 import { Link } from "react-router";
 
 import { ApiError } from "../api/client";
-import { meQuery } from "../api/me";
 import { deletedDaysQuery, type Restored, restoreDeletedDay } from "../api/settings";
 import { action, Failed, Heading, link, Loading, Page } from "../app/ui";
-import { formatDate, formatTime } from "../format";
+import { deviceZone, formatDate, formatTime } from "../format";
 import { t, tn } from "../messages/settings";
 
 const card = "mt-3 rounded-xl border border-border bg-bg-card px-[min(1rem,4vw)] py-4";
 
 /** What came of a try, as said in the row. */
-function said(restored: Restored | undefined, error: unknown, timeZone: string): string {
+function said(restored: Restored | undefined, error: unknown): string {
   if (restored) {
     if ("result" in restored) return t(`deleted.${restored.result}`);
-    return restored.again ? t("deleted.again", { time: formatTime(new Date(restored.again), timeZone) }) : t("deleted.againLater");
+    return restored.again ? t("deleted.again", { time: formatTime(new Date(restored.again), deviceZone()) }) : t("deleted.againLater");
   }
   if (!error) return "";
   if (!(error instanceof ApiError)) return t("deleted.unknown");
@@ -23,7 +22,7 @@ function said(restored: Restored | undefined, error: unknown, timeZone: string):
   return t(error.status === 404 ? "deleted.gone" : "deleted.failed");
 }
 
-function Row({ id, url, date, timeZone }: { id: number; url: string; date: string; timeZone: string }) {
+function Row({ id, url, date }: { id: number; url: string; date: string }) {
   const client = useQueryClient();
   // Set at once, so that a second click doesn't send again before the page has shown the first
   const sending = useRef(false);
@@ -40,7 +39,7 @@ function Row({ id, url, date, timeZone }: { id: number; url: string; date: strin
   });
   const done = restore.data !== undefined && "result" in restore.data;
   const unblocked = restore.data !== undefined && "result" in restore.data && restore.data.result === "unblocked";
-  const text = said(restore.data, restore.error, timeZone);
+  const text = said(restore.data, restore.error);
   const press = () => {
     if (done || sending.current) return;
     sending.current = true;
@@ -77,14 +76,13 @@ function Row({ id, url, date, timeZone }: { id: number; url: string; date: strin
 
 export function DeletedDaysPage() {
   const days = useQuery(deletedDaysQuery);
-  const timeZone = useQuery(meQuery).data?.time_zone;
   const older = days.data ? days.data.total - days.data.items.length : 0;
   return (
     <Page>
       <Heading title={t("deleted.title")} className="text-2xl font-bold">
         {t("deleted.title")}
       </Heading>
-      {days.data && timeZone ? (
+      {days.data ? (
         days.data.total === 0 ? (
           <p className="pt-3">{t("deleted.none")}</p>
         ) : (
@@ -92,7 +90,7 @@ export function DeletedDaysPage() {
             <p className="pt-1 text-text-secondary">{t("deleted.intro")}</p>
             <ul>
               {days.data.items.map((day) => (
-                <Row key={day.id} id={day.id} url={day.strava_url} date={formatDate(day.deleted_on, timeZone)} timeZone={timeZone} />
+                <Row key={day.id} id={day.id} url={day.strava_url} date={formatDate(day.deleted_on, deviceZone())} />
               ))}
             </ul>
             {older > 0 && <p className="pt-3 text-sm text-text-muted">{tn("deleted.older", older)}</p>}

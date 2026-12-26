@@ -2,6 +2,9 @@
 
 const NNBSP = "\u202f";
 
+/** For what happens now, such as the last sync; the times of a ski day are in the zone of the day. */
+export const deviceZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 function parts(value: string | Date, timeZone: string) {
   // en-US: en-GB abbreviates September as "Sept", Django as "Sep"
   const format = new Intl.DateTimeFormat("en-US", {

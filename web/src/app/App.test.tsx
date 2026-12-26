@@ -4,6 +4,7 @@ import { createBrowserRouter, createMemoryRouter, RouterProvider } from "react-r
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ApiError, navigation, session } from "../api/client";
+import { meQuery } from "../api/me";
 import { t } from "../messages";
 import { fakeDevice } from "./fakeDevice";
 import { createQueryClient } from "./queryClient";
@@ -356,4 +357,63 @@ test.each([
   );
   expect(await screen.findByRole("heading", { level: 1, name: t(text) })).toBeDefined();
   expect(screen.getByRole("button", { name: t("app.retry") })).toBeDefined();
+});
+
+/** What is sent as the zone; `/me` says UTC until the server has stored it, where it does. */
+function zones(setting: string, stores: boolean) {
+  const sent: string[] = [];
+  let zone = setting;
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/v1/settings/detected-time-zone") {
+      const { time_zone } = (await request.json()) as { time_zone: string };
+      sent.push(time_zone);
+      if (stores) zone = time_zone;
+      return Response.json({ updated: stores });
+    }
+    if (pathname === "/api/v1/days") return Response.json({ items: [row], count: 1 });
+    if (pathname === "/api/v1/season") return Response.json({ now: { days: 0 }, before: null });
+    return Response.json({ ...me, time_zone: zone });
+  });
+  client = createQueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: ["/"] })} />
+    </QueryClientProvider>,
+  );
+  return { sent, zone: () => client.getQueryData(meQuery.queryKey)?.time_zone };
+}
+
+describe("an account without a time zone", () => {
+  beforeEach(() => void vi.stubEnv("TZ", "Europe/Zurich"));
+  afterEach(() => void vi.unstubAllEnvs());
+
+  test("gets the device's at the start, and what is shown follows without a reload", async () => {
+    const { sent, zone } = zones("UTC", true);
+    await vi.waitFor(() => expect(zone()).toBe("Europe/Zurich"));
+    expect(sent).toEqual(["Europe/Zurich"]);
+  });
+
+  test("keeps a UTC that was saved: asked once, refused by the server", async () => {
+    const { sent, zone } = zones("UTC", false);
+    await vi.waitFor(() => expect(sent).toEqual(["Europe/Zurich"]));
+    await screen.findByRole("link", { name: /Fictive Peak/ });
+    expect(sent).toHaveLength(1);
+    expect(zone()).toBe("UTC");
+  });
+
+  test.each([
+    ["a saved zone", "Europe/London", () => {}],
+    ["a device on UTC", "UTC", () => vi.stubEnv("TZ", "Etc/UTC")],
+    ["no signal", "UTC", () => void vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)],
+  ])("nothing is sent with %s", async (_name, setting, given) => {
+    given();
+    const { sent } = zones(setting, true);
+    await screen.findByRole("heading", { name: t("days.title") });
+    // The part that sends is loaded on demand: had it been asked for, it would be here now
+    await import("./detectZone");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(sent).toEqual([]);
+    vi.restoreAllMocks();
+  });
 });

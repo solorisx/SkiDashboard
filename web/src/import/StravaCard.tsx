@@ -8,10 +8,9 @@ import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 
 import { ApiError } from "../api/client";
-import { meQuery } from "../api/me";
 import { GIVE_UP_MS, POLL_MS, startSync, type Strava, stravaQuery, type Sync } from "../api/strava";
 import { action, link } from "../app/ui";
-import { formatDate, formatNumber, formatTime } from "../format";
+import { deviceZone, formatDate, formatNumber, formatTime } from "../format";
 import { t } from "../messages/import";
 import { t as settingsText } from "../messages/settings";
 
@@ -34,16 +33,17 @@ const running = (sync: Sync, watched: boolean, at: number) =>
   !(sync.state === "waiting" && !(Date.parse(sync.resume_at ?? "") + (watched ? RESUME_GRACE_MS : 0) > at));
 
 /** "14:05", with the day if it isn't today. */
-function when(at: string | number, timeZone: string) {
+function when(at: string | number) {
+  const timeZone = deviceZone();
   const day = formatDate(new Date(at), timeZone);
   const time = formatTime(new Date(at), timeZone);
   // Not `formatDateTime`: nothing else uses it, so it would join the first load
   return day === formatDate(new Date(), timeZone) ? time : `${day}, ${time}`;
 }
 
-function progress(sync: Sync, timeZone: string) {
+function progress(sync: Sync) {
   if (sync.state === "listing") return t("strava.listing");
-  if (sync.state === "waiting") return t("strava.waiting", { time: when(sync.resume_at!, timeZone) });
+  if (sync.state === "waiting") return t("strava.waiting", { time: when(sync.resume_at!) });
   if (sync.state === "importing") {
     return t("strava.importing", { done: formatNumber(sync.ok + sync.failed), total: formatNumber(sync.total) });
   }
@@ -116,7 +116,6 @@ function useReturned() {
 export function StravaCard() {
   const returned = useReturned();
   const queryClient = useQueryClient();
-  const timeZone = useQuery(meQuery).data?.time_zone;
   const [watched, setWatched] = useState(false);
   const [gaveUp, setGaveUp] = useState(false);
   const query = useQuery({
@@ -162,7 +161,6 @@ export function StravaCard() {
     return () => window.clearTimeout(timer);
   }, [again]);
 
-  if (!timeZone) return null;
   if (!data) {
     if (!query.isError) return null;
     return (
@@ -224,13 +222,13 @@ export function StravaCard() {
       )}
       {!offer && !busy && !reconnect && (
         <p className={note}>
-          {data.last_synced ? t("strava.lastSync", { time: when(data.last_synced, timeZone) }) : t("strava.never")}
+          {data.last_synced ? t("strava.lastSync", { time: when(data.last_synced) }) : t("strava.never")}
         </p>
       )}
       {/* Always there, so that a screen reader hears how a sync goes on and how it ended */}
       <output className="block">
         {busy ? (
-          <span className="block py-1">{gaveUp ? t("strava.still") : progress(sync, timeZone)}</span>
+          <span className="block py-1">{gaveUp ? t("strava.still") : progress(sync)}</span>
         ) : (
           !offer && (
             <>
@@ -256,13 +254,13 @@ export function StravaCard() {
       {!offer && !busy && !failed && history && (
         <p className={note}>
           {history.state === "waiting" && history.resume_at
-            ? t("strava.historyWaiting", { time: when(history.resume_at, timeZone) })
+            ? t("strava.historyWaiting", { time: when(history.resume_at) })
             : t("strava.history")}
         </p>
       )}
       {again !== undefined && !busy && !offer && (
         <p role="alert" className="pt-2 text-sm font-semibold text-warning-text">
-          {again ? t("strava.again", { time: when(again, timeZone) }) : t("strava.againLater")}
+          {again ? t("strava.again", { time: when(again) }) : t("strava.againLater")}
         </p>
       )}
       {problem && !busy && !offer && (
