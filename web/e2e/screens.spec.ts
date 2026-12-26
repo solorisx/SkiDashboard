@@ -3394,7 +3394,7 @@ test.describe("navigation", () => {
   test("every link in More answers 200", async ({ page }) => {
     await page.goto("/app/more");
     const links = page.getByRole("main").getByRole("link");
-    await expect(links).toHaveCount(8);
+    await expect(links).toHaveCount(9);
     for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")!))) {
       const response = await page.request.get(href);
       expect(response.status(), href).toBe(200);
@@ -6667,5 +6667,33 @@ for (const theme of ["light", "dark"] as const) {
         }
       });
     }
+  });
+}
+
+// The browser of the tests is in Zurich, as the demo account is: here the two differ, or the setting was never set
+const syncedAt = { last_synced: "2026-03-20T11:50:00Z" };
+for (const [device, setting, told] of [
+  // Somebody from the old app or from Strava only: the setting is UTC
+  ["Europe/Zurich", "UTC", "12:50"],
+  ["America/New_York", "Europe/Zurich", "07:50"],
+] as const) {
+  test.describe(`a device in ${device}, the setting ${setting}`, () => {
+    test.use({ timezoneId: device });
+    test("the last sync is told in the device's zone", async ({ page }) => {
+      const sent: unknown[] = [];
+      await page.route("**/api/v1/me", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), time_zone: setting } });
+      });
+      await page.route(STRAVA, (route) => route.fulfill({ json: stravaAnswer(syncedAt) }));
+      // The demo account has a zone, which the server keeps: the answer of an account without one
+      await page.route("**/api/v1/settings/detected-time-zone", (route) => {
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ json: { updated: false } });
+      });
+      await page.goto("/app/import");
+      await expect(page.locator("[data-strava]")).toContainText(`Last synced ${told}`);
+      await expect.poll(() => sent).toEqual(setting === "UTC" ? [{ time_zone: device }] : []);
+    });
   });
 }

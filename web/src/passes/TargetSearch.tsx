@@ -104,6 +104,9 @@ function Results({ q, season, choose }: { q: string; season: string; choose: (fo
           <a className={`${link} ml-2`} href="/coverage/">
             {t("day.coverage")}
           </a>
+          <a className={`${link} ml-2`} href="/coverage/passes/">
+            {t("form.passes")}
+          </a>
         </p>
       )}
     </>

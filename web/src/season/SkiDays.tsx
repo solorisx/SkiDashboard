@@ -1,19 +1,15 @@
 import type { CSSProperties } from "react";
 import { Link } from "react-router";
 
-import { formatDayMonth, formatNumber } from "../format";
+import { formatLongDate, formatLongMonth, formatNumber, formatShortMonth } from "../format";
 import type { components } from "../generated/api";
 import { t } from "../messages/season";
 
 type SkiDate = components["schemas"]["RecapDate"];
 
-// Plain dates, so UTC. en-GB: "14 February 2026"
-const long = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-const longMonth = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
-
 /** "14 February 2026, Musterberg, 22 new" */
 const fullName = ({ date, area, new: count }: SkiDate) =>
-  [long.format(new Date(date)), area, count > 0 && t("recap.dayNew", { count: formatNumber(count) })]
+  [formatLongDate(date), area, count > 0 && t("recap.dayNew", { count: formatNumber(count) })]
     .filter(Boolean)
     .join(t("list.separator"));
 
@@ -58,9 +54,9 @@ export function SkiDays({ dates }: { dates: SkiDate[] | null | undefined }) {
         // The month stands above its days where there is no room beside them, as with large text
         <div key={month} className="flex items-baseline gap-2 border-b border-border py-3 @max-[14rem]:flex-col">
           <span aria-hidden="true" data-month="" className="min-w-11 shrink-0 text-sm font-bold text-text-muted">
-            {formatDayMonth(`${month}-01`, "UTC").slice(2)}
+            {formatShortMonth(`${month}-01`)}
           </span>
-          <ul aria-label={longMonth.format(new Date(`${month}-01`))} className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+          <ul aria-label={formatLongMonth(month)} className="flex min-w-0 flex-1 flex-wrap gap-1.5">
             {days.map((day) => (
               <li key={day.date}>
                 <Link to={`/days/${day.day_id}`} style={{ width: size, height: size }} aria-label={fullName(day)} className={`${mark} ${day.new ? "bg-new text-on-new" : "bg-ridden text-on-ridden"}`}>

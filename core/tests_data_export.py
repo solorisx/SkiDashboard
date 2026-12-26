@@ -2,6 +2,7 @@
 
 import io
 import json
+import threading
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
@@ -12,7 +13,7 @@ from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -425,14 +426,38 @@ class ExportViewTests(TestCase):
         for _ in range(4):
             self.assertEqual(self.post().status_code, 200)
 
-    def test_locked(self):
-        cache.add(LOCK, 1, 60)
-        with patch("core.views.build_export") as build, patch("core.views.hit") as hit:
+    def test_over_the_limit_leaves_the_lock_alone(self):
+        with self.settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]}):
+            self.assertEqual(self.post().status_code, 200)
+            with patch("core.views.cache", wraps=cache) as spy:
+                response = self.post()
+        self.assertContains(response, "You can export again in", status_code=429)
+        spy.add.assert_not_called()
+        spy.delete.assert_not_called()
+
+    def test_over_the_limit_while_another_runs(self):
+        with self.settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]}):
+            self.assertEqual(self.post().status_code, 200)
+            cache.add(LOCK, "theirs", 60)
             response = self.post()
-        self.assertContains(response, "try again in a minute", status_code=429)
-        build.assert_not_called()
-        hit.assert_not_called()
-        self.assertEqual(cache.get(LOCK), 1)
+        self.assertContains(response, "You can export again in", status_code=429)
+        self.assertEqual(cache.get(LOCK), "theirs")
+
+    def test_locked_does_not_use_up_the_allowance(self):
+        cache.add(LOCK, "theirs", 60)
+        with self.settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]}):
+            with patch("core.views.build_export") as build:
+                response = self.post()
+            self.assertContains(response, "try again in a minute", status_code=429)
+            build.assert_not_called()
+            self.assertEqual(cache.get(LOCK), "theirs")
+            cache.delete(LOCK)
+            self.assertEqual(self.post().status_code, 200)
+
+    def test_lock_is_released_when_building_is_cut_off(self):
+        with patch("core.views.build_export", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.client.post(URL)
+        self.assertIsNone(cache.get(LOCK))
 
     def assert_refunded_and_unlocked(self):
         self.assertIsNone(cache.get(LOCK))
@@ -463,3 +488,62 @@ class ExportViewTests(TestCase):
         for name in ("profile_management", "account_delete"):
             with self.subTest(page=name):
                 self.assertContains(self.client.get(reverse(name)), f'href="{URL}"')
+
+
+class ExportTogetherTests(TransactionTestCase):
+    """Two requests at once, each on a database connection of its own."""
+
+    def setUp(self):
+        cache.clear()
+
+    def together(self, first, second):
+        """POST as ``first``, and as ``second`` while that export is being built. Returns both responses."""
+        clients = [Client(), Client()]
+        clients[0].force_login(first)
+        clients[1].force_login(second)
+        building, done = threading.Event(), threading.Event()
+        responses = [None, None]
+
+        def build(user, archive, deadline):
+            building.set()
+            done.wait(10)
+
+        def post(number):
+            try:
+                response = clients[number].post(URL)
+                if response.streaming:
+                    b"".join(response.streaming_content)
+                responses[number] = response
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=post, args=(number,)) for number in (0, 1)]
+        with patch("core.views.build_export", side_effect=build):
+            threads[0].start()
+            self.assertTrue(building.wait(10))
+            threads[1].start()
+            threads[1].join(5)
+            done.set()
+            for thread in threads:
+                thread.join(10)
+        return responses
+
+    @override_settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]})
+    def test_second_request_over_the_own_limit(self):
+        user = make_user("owner")
+        first, second = self.together(user, user)
+        self.assertEqual(first.status_code, 200)
+        self.assertContains(second, "You can export again in", status_code=429)
+        self.assertIsNone(cache.get(LOCK))
+
+    @override_settings(USER_ACTION_RATE_LIMITS={"data_export": [(1, 86400)]})
+    def test_another_person_waits_and_keeps_the_allowance(self):
+        other = make_user("other")
+        first, second = self.together(make_user("owner"), other)
+        self.assertEqual(first.status_code, 200)
+        self.assertContains(second, "Another export is running", status_code=429)
+        self.client.force_login(other)
+        with patch("core.views.build_export"):
+            response = self.client.post(URL)
+        self.assertEqual(response.status_code, 200)
+        b"".join(response.streaming_content)

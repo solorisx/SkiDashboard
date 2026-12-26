@@ -75,6 +75,8 @@ async function server(input: Request | string, options?: RequestInit) {
 const NodeFormData = (await new Response("a=1", { headers: { "Content-Type": "application/x-www-form-urlencoded" } }).formData()).constructor;
 
 beforeEach(() => {
+  // Times of the upload limit are told in the device's zone
+  vi.stubEnv("TZ", "Europe/Zurich");
   vi.stubGlobal("File", NodeFile);
   vi.stubGlobal("Blob", NodeBlob);
   vi.stubGlobal("FormData", NodeFormData);
@@ -104,6 +106,7 @@ afterEach(() => {
   forgetVisit();
   client.clear();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 const pass = (ms = 300) => act(() => vi.advanceTimersByTimeAsync(ms));

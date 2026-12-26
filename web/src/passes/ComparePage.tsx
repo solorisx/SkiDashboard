@@ -149,7 +149,7 @@ const count = (key: "compare.onPass" | "compare.onPasses" | "compare.dayTickets"
 type RowProps = { row: ComparisonRow; badge?: string | undefined; note?: string | undefined; mine?: boolean; ahead?: boolean };
 
 export function Row({ row, badge, note, mine = false, ahead = false }: RowProps) {
-  const [presale, presaleOne] = ahead ? (["next.presale", "next.presaleOne"] as const) : (["compare.presale", "compare.presaleOne"] as const);
+  const [presale, presaleOne] = ahead ? (["plan.presale", "plan.presaleOne"] as const) : (["compare.presale", "compare.presaleOne"] as const);
   const tickets = row.ticket_days - row.unpriced_days;
   const parts = [
     row.passes.length ? count(row.passes.length > 1 ? "compare.onPasses" : "compare.onPass", row.days_on_passes) : "",
@@ -181,7 +181,7 @@ export function Row({ row, badge, note, mine = false, ahead = false }: RowProps)
           </p>
         ))}
       {mine && row.passes.some((pass) => pass.limited) && (
-        <p className="pt-1 text-sm text-text-muted">{t(ahead ? "next.limited" : "compare.limited")}</p>
+        <p className="pt-1 text-sm text-text-muted">{t(ahead ? "plan.limited" : "compare.limited")}</p>
       )}
       {note && <p className="pt-1 text-sm font-semibold">{note}</p>}
     </div>
@@ -291,7 +291,7 @@ export function Counted({ found, days, earlier }: CountedProps) {
               {after([
                 priceText(area.low, area.low.amount === area.high.amount ? null : area.high),
                 area.own ? t("pass.yourPrice") : "",
-                earlier?.has(area.id) ? t("next.thisSeasons") : "",
+                earlier?.has(area.id) ? t("plan.thisSeasons") : "",
                 tn("passes.days", area.days, { count: formatNumber(area.days) }),
               ])}
             </li>

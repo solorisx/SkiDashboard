@@ -4,6 +4,7 @@ import type { Day } from "../api/days";
 import { link } from "../app/ui";
 import { Medal } from "../lines/Medal";
 import { t } from "../messages/badges";
+import { LANGUAGE } from "../messages/language";
 
 type Badge = Day["badges"][number];
 type Family = NonNullable<Badge["family"]>;
@@ -15,8 +16,9 @@ export const isPlaces = ({ family }: { family?: string | null }) => family === "
 
 /** Where the map's English name differs from the one in use. */
 const NAMES: Record<string, string> = { CZ: "Czech Republic" };
-/** A country or region in the app's language, today English. */
-export const placeName = ({ code, name_en }: NonNullable<Badge["place"]>) => NAMES[code] ?? name_en;
+/** A country or region in the app's language. */
+export const placeName = ({ code, name_en, name_de, name_fr }: NonNullable<Badge["place"]>, language = LANGUAGE) =>
+  language === "en" ? (NAMES[code] ?? name_en) : { de: name_de, fr: name_fr }[language] || name_en;
 /** These read with an article in a sentence: "the Netherlands", "the Aosta Valley", "the Vosges". */
 const WITH_ARTICLE = new Set(["AE", "CZ", "GB", "NL", "US", "IT-23", "FR-05", "FR-06", "FR-39", "FR-64", "FR-65", "FR-66", "FR-88"]);
 

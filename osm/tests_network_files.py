@@ -1,0 +1,472 @@
+"""Pass networks kept in files (``osm.network_files``), on invented areas."""
+
+import json
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
+from django.core.cache import cache
+from django.db import connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.loader import MigrationLoader
+from django.db.models import F
+from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from api.tests.test_areas import at, make_covered_area, make_pass, ride
+from core.core.skiarea_manager import init_networks
+from core.models import UserProfile
+from osm import network_files
+from osm.models import SkiArea, SkiAreaNetwork, SkiAreaNetworkMember, Way
+
+FIRST = date(2026, 11, 1)
+SECOND = date(2027, 11, 1)
+THIRD = date(2028, 11, 1)
+EVE = date(2026, 10, 31)
+
+
+def listed(start, *rows, **changes):
+    """A ``[[list]]`` of (area, extra keys) or areas."""
+    values = {"from": start, "source": '"https://example.org/list"', "read": "2026-12-26", **changes}
+    areas = []
+    for row in rows:
+        area, extra = row if isinstance(row, tuple) else (row, "")
+        areas.append(f'{{ osm = {area.osm_id}, area = "{area.name}", entry = "{area.name}"{extra} }}')
+    head = "".join(f"{key} = {value}\n" for key, value in values.items())
+    return f"[[list]]\n{head}areas = [{', '.join(areas)}]\n"
+
+
+def text(*lists, name="Example Pass", first_day=FIRST, head=""):
+    return f'name = "{name}"\nfirst_day = {first_day}\n{head}\n' + "".join(lists)
+
+
+class Files:
+    """A directory of network files of the test's own."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.directory = Path(folder.name)
+        patcher = patch.object(network_files, "DIRECTORY", self.directory)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, content, slug="example"):
+        path = self.directory / f"{slug}.toml"
+        path.write_text(content, encoding="utf-8")
+        return path
+
+
+def rows(network, area=None):
+    """[(area name, first day, last day, days)] in order."""
+    found = SkiAreaNetworkMember.objects.filter(ski_area_network=network)
+    if area:
+        found = found.filter(member=area)
+    return list(
+        found.order_by("member__name", F("valid_from").asc(nulls_first=True)).values_list(
+            "member__name", "valid_from", "valid_to", "max_days"
+        )
+    )
+
+
+def stored():
+    return list(SkiAreaNetworkMember.objects.order_by("pk").values())
+
+
+def add(network, area, first=None, last=None, days=365, **fields):
+    return SkiAreaNetworkMember.objects.create(
+        ski_area_network=network, member=area, valid_from=first, valid_to=last, max_days=days, **fields
+    )
+
+
+class NewestMigration(TestCase):
+    """The files of the repository, not those of a test."""
+
+    def carried(self):
+        """The digest that the newest migration that loads the files carries, or None."""
+        found = None
+        for app, name in sorted(MigrationLoader(None).disk_migrations):
+            if app == "osm":
+                module = sys.modules[MigrationLoader(None).disk_migrations[app, name].__module__]
+                found = getattr(module, "NETWORK_FILES_DIGEST", found)
+        return found
+
+    def test_every_file_is_right_and_is_loaded_by_a_migration(self):
+        network_files.parse_all()
+        self.assertEqual(
+            self.carried(),
+            network_files.digest(),
+            "A network file changed: add a migration that loads them (docs/dev-guide.md)",
+        )
+
+
+class Format(Files, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.a, self.b = make_covered_area("A"), make_covered_area("B")
+
+    def faults(self, content):
+        with self.assertRaises(network_files.FileError) as raised:
+            network_files.parse(self.write(content))
+        return str(raised.exception)
+
+    def test_a_whole_file(self):
+        entry = 'open = [{ entry = "Elsewhere", why = "no outline" }]\n'
+        first = listed(FIRST, self.a, (self.b, ", days = 3, from = 2026-12-01, to = 2027-04-30"), note='"A note"')
+        content = text(first + entry, listed(SECOND, self.a), head='former_names = ["Old"]\nnever_members = [1]')
+        found = network_files.parse(self.write(content))
+        self.assertEqual(found.names, {"example pass", "old"})
+        self.assertEqual(
+            found.periods(),
+            {
+                self.a.osm_id: [(FIRST, None, 365)],
+                self.b.osm_id: [(date(2026, 12, 1), date(2027, 4, 30), 3)],
+            },
+        )
+
+    def test_the_newest_list_has_no_end_and_an_area_that_leaves_ends_with_its_list(self):
+        found = network_files.parse(self.write(text(listed(FIRST, self.a, self.b), listed(SECOND, self.a))))
+        self.assertEqual(found.periods()[self.b.osm_id], [(FIRST, date(2027, 10, 31), 365)])
+
+    def test_each_fault_is_named(self):
+        ok = listed(FIRST, self.a)
+        cases = [
+            (text(ok, head="price = 1"), "unknown key 'price'"),
+            (text(listed(FIRST, self.a, colour='"red"')), "unknown key 'colour'"),
+            (text(listed(FIRST, (self.a, ", price = 1"))), "unknown key 'price'"),
+            (text(ok + 'open = [{ entry = "x" }]\n'), "'why' is missing"),
+            (text(ok, first_day='"2026-11-01"'), "wrong value for 'first_day'"),
+            (text(listed(FIRST, (self.a, ", to = 2027-04-30T12:00:00"))), "wrong value for 'to'"),
+            (text(listed(FIRST, (self.a, ", days = 0"))), "wrong value for 'days'"),
+            (text(listed(FIRST, (self.a, ", days = 400"))), "wrong value for 'days'"),
+            (text(listed(FIRST, self.a, source='"http://example.org"')), "wrong value for 'source'"),
+            (text(ok.replace("read = 2026-12-26\n", "")), "'read' is missing"),
+            (text(listed(FIRST, self.a, self.a)), "twice in the list"),
+            (text(listed(FIRST, (self.a, ", to = 2027-12-01")), listed(SECOND, self.a)), "overlaps the next list"),
+            (text(listed(FIRST, (self.a, ", to = 2026-11-01, from = 2026-12-01"))), "dates out of order"),
+            (text(listed(FIRST, (self.a, ", from = 2026-01-01"))), "dates out of order"),
+            (text(listed(SECOND, self.a), listed(FIRST, self.a), first_day=SECOND), "in the order of their dates"),
+            (text(listed(SECOND, self.a)), "must start on first_day"),
+            (text(ok, head=f"never_members = [{self.a.osm_id}]"), "never_members"),
+            (text(), "'list' is missing"),
+            ("name = ", "example.toml"),
+        ]
+        for content, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.faults(content))
+
+    def test_a_name_belongs_to_one_file(self):
+        self.write(text(listed(FIRST, self.a)))
+        self.write(text(listed(FIRST, self.b), name="Other", head='former_names = ["EXAMPLE pass"]'), "other")
+        with self.assertRaisesMessage(network_files.FileError, "has the name"):
+            network_files.parse_all()
+
+
+class Loading(Files, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.areas = [make_covered_area(name) for name in "ABCDE"]
+        self.a, self.b, self.c, self.d, self.e = self.areas
+        self.network = SkiAreaNetwork.objects.create(name="Example Pass", season_pass_price=900)
+        self.user = User.objects.create_user("skier")
+        UserProfile.objects.create(user=self.user)
+
+    def load(self):
+        with patch("cost.tasks.recompute_activity_costs.delay") as queued:
+            with self.captureOnCommitCallbacks(execute=True):
+                network_files.load()
+        return queued
+
+    def writes(self):
+        with CaptureQueriesContext(connection) as queries:
+            queued = self.load()
+        queued.assert_not_called()
+        return [q["sql"] for q in queries if q["sql"].split()[0] in ("INSERT", "UPDATE", "DELETE")]
+
+    def test_days_before_the_first_day_count_as_before(self):
+        kept = add(self.network, self.a, valid_during="winter")
+        add(self.network, self.b, days=3)
+        add(self.network, self.c)
+        ended = add(self.network, self.d, date(2024, 11, 1), date(2025, 4, 30))
+        add(self.network, self.e)
+        created = kept.created_on
+        season_pass = make_pass(self.user, date(2025, 11, 1), skiarea_network=self.network)
+        for month, area in enumerate(self.areas[:4], 1):
+            ride(self.user, area, [], at(2026, month, 5))
+        before = season_pass.covered_dates(date_until=EVE)
+        self.write(text(listed(FIRST, self.a, self.b), head=f"never_members = [{self.e.osm_id}]"))
+
+        queued = self.load()
+
+        self.assertEqual(
+            rows(self.network),
+            [
+                ("A", None, None, 365),
+                ("B", None, EVE, 3),
+                ("B", FIRST, None, 365),
+                ("C", None, EVE, 365),
+                ("D", ended.valid_from, ended.valid_to, 365),
+            ],
+        )
+        kept.refresh_from_db()
+        self.assertEqual((kept.created_on, kept.valid_during), (created, "winter"))
+        self.assertEqual(season_pass.covered_dates(date_until=EVE), before)
+        self.assertEqual(len(before), 3)
+        queued.assert_called_once_with(self.user.pk)
+        self.network.refresh_from_db()
+        self.assertEqual(self.network.season_pass_price.amount, 900)
+
+    def test_a_second_load_writes_nothing(self):
+        add(self.network, self.a)
+        add(self.network, self.c)
+        add(self.network, self.d, days=3)
+        make_pass(self.user, skiarea_network=self.network)
+        partner = (self.b, ", days = 3, from = 2026-12-01, to = 2027-04-30")
+        self.write(text(listed(FIRST, self.a, partner, self.d), listed(SECOND, self.a)))
+        self.load()
+        self.assertEqual(self.writes(), [])
+
+    def test_a_new_list_an_area_that_leaves_returns_and_changes_its_days(self):
+        self.write(text(listed(FIRST, self.a, self.b, (self.c, ", days = 3"))))
+        self.load()
+        first = {row.member_id: (row.pk, row.created_on) for row in SkiAreaNetworkMember.objects.all()}
+
+        later = [listed(FIRST, self.a, self.b, (self.c, ", days = 3")), listed(SECOND, self.a, (self.c, ", days = 5"))]
+        self.write(text(*later))
+        self.load()
+        self.assertEqual(
+            rows(self.network),
+            [
+                ("A", FIRST, None, 365),
+                ("B", FIRST, date(2027, 10, 31), 365),
+                ("C", FIRST, date(2027, 10, 31), 3),
+                ("C", SECOND, None, 5),
+            ],
+        )
+        for area in (self.a, self.b, self.c):
+            row = SkiAreaNetworkMember.objects.filter(member=area).order_by("valid_from").first()
+            self.assertEqual((row.pk, row.created_on), first[area.pk])
+
+        self.write(text(*later, listed(THIRD, self.a, self.b)))
+        self.load()
+        self.assertEqual(rows(self.network, self.b), [("B", FIRST, date(2027, 10, 31), 365), ("B", THIRD, None, 365)])
+        self.assertEqual(rows(self.network, self.c)[1], ("C", SECOND, date(2028, 10, 31), 5))
+        self.assertEqual(self.writes(), [])
+
+    def test_a_row_from_the_first_day_on_that_the_file_does_not_have_goes(self):
+        add(self.network, self.a, SECOND)
+        add(self.network, self.b, FIRST, valid_during="summer")
+        self.write(text(listed(FIRST, self.b)))
+        with self.assertLogs("core", "INFO") as logs:
+            self.load()
+        self.assertEqual(rows(self.network), [("B", FIRST, None, 365)])
+        self.assertEqual(SkiAreaNetworkMember.objects.get().valid_during, "all")
+        self.assertIn("deleted", "".join(logs.output))
+
+    def test_an_unknown_area_one_without_outline_and_two_networks_of_a_name(self):
+        flat = SkiArea.objects.create(osm_id=999001, name="Flat")
+        add(self.network, flat)
+        ghost = SkiArea(osm_id=999002, name="Ghost")
+        SkiAreaNetwork.objects.create(name="Twice")
+        SkiAreaNetwork.objects.create(name="TWICE")
+        self.write(text(listed(FIRST, self.a, (flat, ", days = 3"), ghost)))
+        self.write(text(listed(FIRST, self.b), name="Twice"), "twice")
+        self.write(text(listed(FIRST, self.c), name="New Pass"), "new")
+
+        with self.assertLogs("core", "WARNING") as logs:
+            self.load()
+
+        output = "".join(logs.output)
+        for expected in ("no ski area 999002", "999001 (Flat) has no outline", "two networks"):
+            self.assertIn(expected, output)
+        self.assertEqual(rows(self.network), [("A", FIRST, None, 365), ("Flat", None, None, 365)])
+        self.assertEqual(rows(SkiAreaNetwork.objects.get(name="New Pass")), [("C", FIRST, None, 365)])
+        self.assertFalse(SkiAreaNetworkMember.objects.filter(member=self.b).exists())
+
+    def test_a_former_name_finds_the_network_and_gives_way_to_the_name(self):
+        self.write(text(listed(FIRST, self.a), name="New Name", head='former_names = ["example pass"]'))
+        self.load()
+        self.network.refresh_from_db()
+        self.assertEqual(self.network.name, "New Name")
+        self.assertEqual(SkiAreaNetwork.objects.count(), 1)
+
+    def test_a_failing_load_leaves_the_rows_and_the_others_are_loaded(self):
+        add(self.network, self.a, days=3)
+        make_pass(self.user, skiarea_network=self.network)
+        other = SkiAreaNetwork.objects.create(name="Other")
+        self.write(text(listed(FIRST, self.a)))
+        self.write(text(listed(FIRST, self.b), name="Other"), "other")
+        before = stored()
+        write = network_files._write
+
+        def overlapping(planned, apps):
+            written = write(planned, apps)
+            if planned.file.name == "Example Pass":
+                add(self.network, self.a)  # only the deferred constraint refuses it
+            return written
+
+        with patch.object(network_files, "_write", overlapping), self.assertLogs("core", "ERROR"):
+            queued = self.load()
+
+        self.assertEqual(stored()[: len(before)], before)
+        self.assertEqual(rows(self.network), [("A", None, None, 3)])
+        self.assertEqual(rows(other), [("B", FIRST, None, 365)])
+        queued.assert_not_called()
+
+    def test_a_wrong_file_is_logged_and_stops_nothing(self):
+        self.write("name = ")
+        with self.assertLogs("core", "ERROR"):
+            self.load()
+
+    def test_loads_with_the_models_of_a_migration(self):
+        self.write(text(listed(FIRST, self.a)))
+        apps = MigrationExecutor(connection).loader.project_state().apps
+        network_files.load(apps)
+        self.assertEqual(rows(self.network), [("A", FIRST, None, 365)])
+
+
+class AfterTheCommit(Files, TransactionTestCase):
+    def test_without_a_queue_the_commit_succeeds_and_every_holder_is_tried(self):
+        area = make_covered_area("A")
+        network = SkiAreaNetwork.objects.create(name="Example Pass")
+        holders = [User.objects.create_user(name) for name in ("first", "second")]
+        for user in holders:
+            make_pass(user, skiarea_network=network)
+        self.write(text(listed(FIRST, area)))
+
+        with patch("cost.tasks.recompute_activity_costs.delay", side_effect=OSError("no broker")) as queued:
+            with self.assertLogs("django.db.backends.base", "ERROR"):
+                # As in a migration: the commit is outside ``load`` and what it catches
+                with transaction.atomic():
+                    network_files.load()
+
+        self.assertEqual([call.args for call in queued.call_args_list], [(user.pk,) for user in holders])
+        self.assertEqual(rows(network), [("A", FIRST, None, 365)])
+
+
+class WhoChanges(Files, TestCase):
+    """A network with a file is changed in the file only; one without as before."""
+
+    def setUp(self):
+        super().setUp()
+        self.area = make_covered_area("A")
+        self.kept = SkiAreaNetwork.objects.create(name="Example Pass")
+        self.open = SkiAreaNetwork.objects.create(name="Hand Pass")
+        self.row = add(self.kept, self.area)
+        self.open_row = add(self.open, self.area)
+        self.write(text(listed(FIRST, self.area)))
+        admin = User.objects.create_superuser("admin", "admin@example.com", "pw-synthetic-123")
+        UserProfile.objects.update_or_create(user=admin, defaults={"profile_confirmed": True})
+        self.client.force_login(admin)
+
+    def change_form(self, network, row, **changes):
+        return {
+            "name": network.name,
+            "season_pass_price_0": "1234",
+            "season_pass_price_1": "CHF",
+            "members-TOTAL_FORMS": "1",
+            "members-INITIAL_FORMS": "1",
+            "members-MIN_NUM_FORMS": "0",
+            "members-MAX_NUM_FORMS": "1000",
+            "members-0-id": row.pk,
+            "members-0-ski_area_network": network.pk,
+            "members-0-member": self.area.pk,
+            "members-0-max_days": "7",
+            "members-0-valid_during": "all",
+            **changes,
+        }
+
+    def url(self, model, action, *args):
+        return reverse(f"admin:osm_{model}_{action}", args=args)
+
+    def test_admin_change_keeps_name_and_areas_but_takes_the_price(self):
+        url = self.url("skiareanetwork", "change", self.kept.pk)
+        self.assertContains(self.client.get(url), "osm/networks/example.toml")
+        self.client.post(url, self.change_form(self.kept, self.row, name="Renamed", **{"members-0-DELETE": "on"}))
+        self.kept.refresh_from_db()
+        self.assertEqual((self.kept.name, self.kept.season_pass_price.amount), ("Example Pass", 1234))
+        self.assertEqual(rows(self.kept), [("A", None, None, 365)])
+
+        response = self.client.post(
+            self.url("skiareanetwork", "change", self.open.pk), self.change_form(self.open, self.open_row)
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(rows(self.open), [("A", None, None, 7)])
+
+    def test_admin_delete(self):
+        self.assertEqual(self.client.get(self.url("skiareanetwork", "delete", self.kept.pk)).status_code, 403)
+        self.assertEqual(self.client.get(self.url("skiareanetworkmember", "delete", self.row.pk)).status_code, 403)
+        for model, chosen in (("skiareanetwork", self.kept), ("skiareanetworkmember", self.row)):
+            self.client.post(
+                self.url(model, "changelist"),
+                {"action": "delete_selected", "_selected_action": [chosen.pk], "post": "yes"},
+            )
+        self.assertTrue(SkiAreaNetworkMember.objects.filter(pk=self.row.pk).exists())
+        self.assertEqual(self.client.get(self.url("skiareanetwork", "delete", self.open.pk)).status_code, 200)
+
+    def test_admin_add_and_change_of_single_rows(self):
+        other = make_covered_area("B")
+        values = {"ski_area_network": self.kept.pk, "member": other.pk, "max_days": 365, "valid_during": "all"}
+        response = self.client.post(self.url("skiareanetworkmember", "add"), values)
+        self.assertContains(response, "is kept in")
+        url = self.url("skiareanetworkmember", "change", self.row.pk)
+        self.assertEqual(self.client.post(url, {**values, "member": self.area.pk, "max_days": 2}).status_code, 403)
+        self.assertEqual(rows(self.kept), [("A", None, None, 365)])
+        values["ski_area_network"] = self.open.pk
+        self.assertEqual(self.client.post(self.url("skiareanetworkmember", "add"), values).status_code, 302)
+
+    def test_admin_new_network_with_a_name_of_a_file(self):
+        self.kept.delete()
+        values = self.change_form(self.open, self.open_row, name="example pass", **{"members-INITIAL_FORMS": "0"})
+        values.update({"members-TOTAL_FORMS": "0"})
+        self.assertContains(self.client.post(self.url("skiareanetwork", "add"), values), "is kept in")
+        self.assertEqual(SkiAreaNetwork.objects.count(), 1)
+
+    def test_assign(self):
+        other = make_covered_area("B", way=Way.objects.create(osm_id=999100))
+        for network in (self.kept, self.open):
+            values = {"skiarea": other.pk, "skiarea_network": network.pk}
+            values |= {"valid_from": "2026-11-01", "valid_until": "2027-04-30"}
+            self.client.post(reverse("assign_network"), values)
+        self.assertEqual(SkiAreaNetworkMember.objects.filter(member=other).get().ski_area_network, self.open)
+
+    def test_upload(self):
+        other = make_covered_area("B")
+        member = [{"osm_id": other.osm_id}]
+        before = stored()
+        for kept in ({"name": "EXAMPLE PASS"}, {"id": self.kept.pk}):
+            networks = [{"name": "Fresh", "members": member}, {**kept, "members": member}]
+            response = self.upload(networks)
+            self.assertContains(response, "is kept in")
+            self.assertEqual(stored(), before)
+            self.assertFalse(SkiAreaNetwork.objects.filter(name="Fresh").exists())
+        self.upload([{"name": "Fresh", "members": member}])
+        self.assertEqual(rows(SkiAreaNetwork.objects.get(name="Fresh")), [("B", None, None, 365)])
+
+    def upload(self, networks):
+        file = tempfile.NamedTemporaryFile(suffix=".json")
+        with file:
+            file.write(json.dumps({"networks": networks}).encode())
+            file.seek(0)
+            return self.client.post(reverse("skiarea_network_upload"), {"json_file": file}, follow=True)
+
+    def test_init_networks(self):
+        self.write(text(listed(FIRST, self.area), name="Topcard"), "topcard")
+        make_covered_area("Laax")
+        # Its list of areas is a file that isn't in the repository
+        SkiAreaNetwork.objects.create(name="Tirol Snowcard")
+        request = RequestFactory().post("/init_networks/")
+        request.user = User(is_staff=True)
+        init_networks(request)
+        self.assertFalse(SkiAreaNetwork.objects.filter(name="Topcard").exists())
+
+        # One without a file is still made
+        (self.directory / "topcard.toml").unlink()
+        init_networks(request)
+        self.assertTrue(SkiAreaNetwork.objects.filter(name="Topcard").exists())

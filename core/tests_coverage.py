@@ -8,18 +8,17 @@ from urllib.parse import parse_qs, urlsplit
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import LineString, MultiPolygon, Point, Polygon
 from django.core.cache import cache
-from django.db import connection
 from django.test import TestCase, override_settings
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from activities.models import Activity
 from core.tests_heading_order import heading_levels
 from osm import topology
+from osm import area_map as area_maps
 from osm.area_map import covered, covered_with_lines, without_lines
 from osm.models import Aerialway, Node, Piste, SkiArea, Station, Way
-from osm.tasks import warm_up_maps_task
+from osm.tasks import update_places_task, warm_up_maps_task
 
 # The database cache would add its own queries to the counts
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "coverage-tests"}}
@@ -170,7 +169,7 @@ class CoveragePageTests(CoverageTestCase):
         make_area(8, "Nowhere", country=None, geom=square(11.0, 47.0))
         make_area(9, "Zermatt", geom=square(7.7, 45.9))
         for osm_id, lon, lat in ((201, 10.0, 47.0), (202, 11.0, 47.0), (203, 7.7, 45.9)):
-            make_piste(osm_id, lon, lat)
+            make_lift(osm_id, lon, lat)
         make_area(10, "Nothing Here", geom=square(12.0, 47.0))
         response = self.get()
         groups = [
@@ -180,9 +179,9 @@ class CoveragePageTests(CoverageTestCase):
         self.assertEqual(
             groups,
             [
-                ("Austria", [("Arlberg", 0)]),
-                ("Switzerland", [("Verbier", 2), ("Zermatt", 0)]),
-                ("Other", [("Nowhere", 0)]),
+                ("Austria", [("Arlberg", 1)]),
+                ("Switzerland", [("Verbier", 2), ("Zermatt", 1)]),
+                ("Other", [("Nowhere", 1)]),
             ],
         )
         html = response.content.decode()
@@ -234,15 +233,14 @@ class LandingNumberTests(CoverageTestCase):
     def add_areas(self, number):
         for n in range(10, 10 + number):  # besides the one in the fixtures
             make_area(n, f"Area {n}", geom=square(n / 2, 46.0))
-            make_piste(200 + n, n / 2, 46.0)
+            make_lift(200 + n, n / 2, 46.0)
 
     def test_area_count_is_floored_to_ten(self):
         self.add_areas(23)
         self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 20+")
 
     def test_area_count_is_grouped_in_thousands(self):
-        with mock.patch("core.views.covered_with_lines") as areas:
-            areas.return_value.count.return_value = 4149
+        with mock.patch("core.views._covered_areas", return_value=[{}] * 4149):
             self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 4,140+")
 
     def test_ten_areas_show_a_number(self):
@@ -254,30 +252,50 @@ class LandingNumberTests(CoverageTestCase):
         self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See the list")
 
     def test_counts_the_areas_of_the_coverage_page(self):
-        self.add_areas(12)
-        make_area(40, "Unnamed area", geom=square(20.0, 46.0))
-        make_area(41, "No boundary", geom=None)
-        make_area(42, "Nothing to ride", geom=square(21.0, 46.0))
+        self.add_areas(8)  # nine with the one of the fixtures
+        for n in range(30, 33):
+            make_area(n, f"Pistes {n}", geom=square(n / 2, 46.0))
+            make_piste(200 + n, n / 2, 46.0)
         listed = self.client.get(reverse("coverage")).context["countries"]
-        total = sum(len(areas) for _, areas in listed)
-        self.assertEqual(total, 13)
-        with mock.patch("core.views.covered_with_lines", wraps=covered_with_lines) as counted:
-            self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See all 10+")
-        counted.assert_called_once_with()
-        self.assertEqual(covered_with_lines().count(), total)
+        self.assertEqual(sum(len(areas) for _, areas in listed), 9)
+        self.assertEqual(self.covered_link(self.get()), "Is my ski area covered? See the list")
 
-    def test_landing_counts_areas_without_counting_lifts(self):
-        without_lines()
-        with CaptureQueriesContext(connection) as queries:
-            self.get()
-        self.assertEqual(len(queries), 1)
-        self.assertIn("COUNT(*)", queries[0]["sql"])
-        self.assertNotIn("osm_station", queries[0]["sql"])
-
-    def test_count_is_cached(self):
+    def test_count_and_list_share_one_cache(self):
         self.get()
         with self.assertNumQueries(0):
             self.get()
+            self.client.get(reverse("coverage"))
+
+
+class OnlyWithLiftsTests(CoverageTestCase):
+    """The public list names the areas with a lift that counts; "Verbier" of the fixtures has two."""
+
+    def listed(self):
+        countries = self.client.get(reverse("coverage")).context["countries"]
+        return {country: [area["name"] for area in areas] for country, areas in countries}
+
+    def test_a_lift_with_its_stations_on_the_edge_counts_as_in_the_app(self):
+        # Stations at 0.02 and 0.04 east and north of the corner: the square's edge runs through both
+        ring = ((24.0, 46.0), (24.1, 46.0), (24.1, 46.1), (24.0, 46.0))
+        area = make_area(24, "Edge", "AT", geom=MultiPolygon(Polygon(ring), srid=4326))
+        make_lift(305, 24.0, 46.0)
+        self.assertEqual(self.listed()["Austria"], ["Edge"])
+        self.assertEqual(len(area_maps.members([area.pk]).lifts[area.pk]), 1)
+
+    def test_areas_without_a_counted_lift_and_their_countries_are_left_out(self):
+        make_area(21, "Piste only", "AT", geom=square(21.0, 46.0))
+        make_piste(301, 21, 46.0)
+        make_area(22, "Carpet only", "FR", geom=square(22.0, 46.0))
+        make_lift(302, 22, 46.0, "magic_carpet")
+        make_area(23, "Rope tow and pistes", "IT", geom=square(23.0, 46.0))
+        make_lift(303, 23, 46.0, "rope_tow")
+        make_piste(304, 23, 46.0)
+        self.assertEqual(self.listed(), {"Switzerland": ["Verbier"]})
+        # Only the public list: the app still has them
+        self.assertEqual(
+            sorted(covered_with_lines().values_list("name", flat=True)),
+            ["Carpet only", "Piste only", "Rope tow and pistes", "Verbier"],
+        )
 
 
 class NothingToRideTests(CoverageTestCase):
@@ -320,6 +338,39 @@ class NothingToRideTests(CoverageTestCase):
         self.assertEqual(self.names(), ["Verbier"])  # kept for this version of the map
         topology.bump()  # as every import that changes the map does
         self.assertEqual(self.names(), ["New", "Verbier"])
+
+    def test_the_public_list_is_counted_again_only_for_a_new_map(self):
+        def listed():
+            countries = self.client.get(reverse("coverage")).context["countries"]
+            return [(area["name"], area["lift_count"]) for _, areas in countries for area in areas]
+
+        self.assertEqual(listed(), [("Verbier", 2)])
+        make_lift(308, 7.0, 46.0)
+        with self.assertNumQueries(0):
+            self.assertEqual(listed(), [("Verbier", 2)])
+            self.client.get(reverse("landing"))
+        topology.bump()
+        self.assertEqual(listed(), [("Verbier", 3)])
+
+    def test_a_country_written_after_an_import_shows_on_the_public_list(self):
+        area = make_area(29, "New", None, square(29.0, 46.0))
+        make_lift(309, 29.0, 46.0)
+
+        def countries():
+            return [country for country, _ in self.client.get(reverse("coverage")).context["countries"]]
+
+        def write_country():
+            SkiArea.objects.filter(pk=area.pk).update(country="FR")
+
+        topology.bump()  # the import
+        self.assertEqual(countries(), ["Switzerland", "Other"])  # opened before the places are written
+        with mock.patch.object(warm_up_maps_task, "apply_async") as queued:
+            with mock.patch("osm.places.update_places", side_effect=write_country):
+                update_places_task()
+        queued.assert_called_once_with()
+        warm_up_maps_task()
+        with self.assertNumQueries(0):
+            self.assertEqual(countries(), ["France", "Switzerland"])
 
     def test_the_kept_set_is_not_worked_out_again(self):
         first = without_lines()

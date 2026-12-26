@@ -6,7 +6,7 @@ import { type Day, dayQuery } from "../api/days";
 import { type ChangeRide, type FixRun, nearbyPistesQuery, nearbyQuery, type Ride, type Rides, ridesKey, ridesQuery, type RunPiste } from "../api/rides";
 import { dangerLink, Failed, Heading, link, Loading, Page, secondary } from "../app/ui";
 import { Up } from "../app/up";
-import { formatDate, formatTime } from "../format";
+import { formatDate, formatTime, formatTimeWithSeconds } from "../format";
 import { beside, gradeOf, LiftSign, liftType, PisteSign, pisteName, schemeOf } from "../lines/signs";
 import { t } from "../messages/fix";
 import { type Entries, LiftForm } from "./LiftForm";
@@ -14,12 +14,6 @@ import { liftLabel } from "./LiftPicker";
 import { type ChosenPiste, PisteForm } from "./PisteForm";
 import type { FormError } from "./RideForm";
 import { type Action, type Answer, type Failure, isThere, outcome, type PisteAction, pisteUndo, rideIds, sameWays, useFix, waysOf, written } from "./useFix";
-
-/** "09:47:12", as the API takes a time: what was removed comes back at its second. */
-export function timeWithSeconds(instant: string, timeZone: string): string {
-  const format = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-  return format.format(new Date(instant));
-}
 
 type Original = { liftId: number; time: string; down: boolean; at: string; uphill: boolean | null };
 type Form = {
@@ -300,7 +294,8 @@ export function FixPage({ id }: { id: number }) {
     }
     if (time !== original.time || (lost && time !== timeOf(ride.at))) {
       sent.time = time;
-      before.time = timeWithSeconds(triedTime || timeOf(ride.at) === time ? original.at : ride.at, zone);
+      // What was removed comes back at its second
+      before.time = formatTimeWithSeconds(triedTime || timeOf(ride.at) === time ? original.at : ride.at, zone);
     }
     if (down !== original.down || (lost && down !== (ride.uphill === false))) {
       sent.uphill = !down;
@@ -324,7 +319,7 @@ export function FixPage({ id }: { id: number }) {
   const remove = async (run: FixRun, ride: Ride) => {
     if (!rides || busy) return;
     if (open?.kind === "form" && open.ride?.id === ride.ride_id) setOpen(null);
-    const time = timeWithSeconds(ride.at, zone);
+    const time = formatTimeWithSeconds(ride.at, zone);
     const failure = await attempt({
       key: `remove ${ride.ride_id}`,
       action: { type: "remove", rideId: ride.ride_id, revision: rides.revision },

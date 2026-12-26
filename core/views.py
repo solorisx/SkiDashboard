@@ -10,11 +10,12 @@ from django.conf import settings
 from django.shortcuts import render, redirect
 from django.core.cache import cache
 from django.db import OperationalError, connection
+from django.db.models import F, Q
 from django_countries import countries
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed
-from osm import history
+from osm import history, topology
 from osm.area_map import covered_with_lines
-from osm.models import LiftFilterConfig
+from osm.models import LiftFilterConfig, SkiAreaNetworkMember
 
 
 from .core.skiarea_manager import init_networks
@@ -22,6 +23,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods
 from django.contrib.admin.views.decorators import staff_member_required
 from activities import history_import
+from activities.utils.seasons import get_season_dates_containing, user_today
 from activities.models import Activity
 from activities.views import home_stats, season_stats
 
@@ -31,6 +33,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.urls import reverse
+from django.utils.translation import ngettext
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
@@ -74,12 +77,12 @@ def web_manifest(request):
     return response
 
 
-COVERED_AREAS_CACHE_KEY = "covered_ski_areas"
-COVERED_AREA_COUNT_CACHE_KEY = "covered_ski_area_count"
+COVERED_AREAS_CACHE_KEY = "zz-covered-ski-areas"  # "zz-": culled last
 
 # One spatial join over all stations, grouped by area. A subquery per area takes too long on the full data.
 # MATERIALIZED, so that only station nodes are ever tested against the areas, not all OSM nodes.
-# A lift belongs to an area if one of its stations is inside; OSM imports leave Aerialway.geom empty.
+# A lift belongs to an area if one of its stations is inside or on the edge, as in the app (osm.area_map);
+# OSM imports leave Aerialway.geom empty.
 LIFTS_PER_AREA_SQL = """
     WITH lift_station AS MATERIALIZED (
         SELECT lift.id AS lift_id, node.geom
@@ -91,31 +94,38 @@ LIFTS_PER_AREA_SQL = """
     )
     SELECT area.id, COUNT(DISTINCT lift_station.lift_id)
     FROM lift_station
-    JOIN osm_skiarea area ON ST_Within(lift_station.geom, area.geom)
+    JOIN osm_skiarea area ON ST_Intersects(lift_station.geom, area.geom)
     GROUP BY area.id
 """
 
 
 def _covered_areas():
-    """Named ski areas with something to ride and their lift counts, cached for an hour (two queries)."""
-    areas = cache.get(COVERED_AREAS_CACHE_KEY)
-    if areas is None:
-        with connection.cursor() as cursor:
-            cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types()), history.cutoff()])
-            lift_counts = dict(cursor.fetchall())
-        areas = [
-            {**area, "lift_count": lift_counts.get(area["id"], 0)}
-            for area in covered_with_lines().order_by("name").values("id", "name", "country")
-        ]
-        cache.set(COVERED_AREAS_CACHE_KEY, areas, 3600)
+    """The ski areas of the public list and their lift counts, kept per map version, as ``without_lines``.
+
+    Named areas with at least one lift of the count. One with only pistes, or only lifts of the types left out by
+    default, stays in the app, but is not in the list.
+    """
+    version = topology.map_version()  # before the reads: a map that changes meanwhile has another one
+    entry = cache.get(COVERED_AREAS_CACHE_KEY)
+    if entry and entry[0] == version:
+        return entry[1]
+    with connection.cursor() as cursor:
+        cursor.execute(LIFTS_PER_AREA_SQL, [list(LiftFilterConfig.get_excluded_lift_types()), history.cutoff()])
+        lift_counts = dict(cursor.fetchall())
+    areas = [
+        {**area, "lift_count": lift_counts[area["id"]]}
+        for area in covered_with_lines().order_by("name").values("id", "name", "country")
+        if area["id"] in lift_counts
+    ]
+    cache.set(COVERED_AREAS_CACHE_KEY, (version, areas), None)
     return areas
 
 
 def landing(request):
     if request.user.is_authenticated:
         return redirect("home")
-    # Only the number is shown, so the lifts are not counted here
-    count = cache.get_or_set(COVERED_AREA_COUNT_CACHE_KEY, lambda: covered_with_lines().count(), 3600)
+    # The number of the list, from its cache: the two always agree, and the lifts are counted once per map version
+    count = len(_covered_areas())
     # Below ten there is no number worth naming
     return render(request, "landing.html", {"area_count": f"{count // 10 * 10:,}+" if count >= 10 else ""})
 
@@ -123,6 +133,17 @@ def landing(request):
 @require_http_methods(["GET", "HEAD"])
 def coverage(request):
     """Public list of the covered ski areas, grouped by country."""
+    return render(request, "base/coverage.html", {"countries": _by_country(_covered_areas())})
+
+
+def _by_country(ski_areas):
+    """``[(country, areas)]`` of dicts with a ``country`` code; the areas keep their order within a country.
+
+    Each with its "14 lifts" as ``lifts``, made once per number: a tag for each of thousands of rows is slow.
+    """
+    counts = {area["lift_count"] for area in ski_areas if area["lift_count"]}
+    labels = {count: ngettext("%(count)s lift", "%(count)s lifts", count) % {"count": count} for count in counts}
+    ski_areas = [{**area, "lifts": labels.get(area["lift_count"])} for area in ski_areas]
 
     def country_name(area):
         code = area["country"]
@@ -130,9 +151,48 @@ def coverage(request):
         return ("Kosovo" if code == "XK" else str(countries.name(code) or "")) if code else ""
 
     # Areas without a country go last, under "Other"
-    ordered = sorted(_covered_areas(), key=lambda area: (not country_name(area), country_name(area)))
-    grouped = [(name or "Other", list(areas)) for name, areas in groupby(ordered, key=country_name)]
-    return render(request, "base/coverage.html", {"countries": grouped})
+    ordered = sorted(ski_areas, key=lambda area: (not country_name(area), country_name(area)))
+    return [(name or "Other", list(areas)) for name, areas in groupby(ordered, key=country_name)]
+
+
+def _passes(season_start, season_end):
+    """The passes for several areas with their areas of that season, both by name. One query."""
+    lift_counts = {area["id"]: area["lift_count"] for area in _covered_areas()}
+    # The periods of ``SkiAreaNetwork.list_members_array``, for all networks at once. A period that ends before it
+    # starts holds no day
+    members = (
+        SkiAreaNetworkMember.objects.filter(
+            Q(valid_from__isnull=True) | Q(valid_from__lte=season_end),
+            Q(valid_to__isnull=True) | Q(valid_to__gte=season_start),
+        )
+        .exclude(valid_to__lt=F("valid_from"))
+        .order_by("ski_area_network__name", "member__name", "member_id", F("valid_from").asc(nulls_first=True))
+        .values_list("ski_area_network__name", "member_id", "member__name", "member__country", "max_days")
+    )
+    passes = {}
+    for pass_name, area_id, name, country, max_days in members:
+        if name:
+            # Of several periods in a season, the later one replaces the earlier
+            passes.setdefault(pass_name, {})[area_id] = {
+                "id": area_id,
+                "name": name,
+                "country": country,
+                "lift_count": lift_counts.get(area_id),
+                # None at all, or a year of them, is no limit
+                "days": max_days if 0 < max_days < 365 else None,
+            }
+    return [
+        {"name": name, "area_count": len(areas), "countries": _by_country(areas.values())}
+        for name, areas in passes.items()
+    ]
+
+
+@require_http_methods(["GET", "HEAD"])
+def coverage_passes(request):
+    """Public list of the season passes for several areas, with their areas in the season that holds today."""
+    start, end = get_season_dates_containing(user_today())
+    context = {"passes": _passes(start.date(), end.date()), "season": f"{start.year}/{end.year % 100:02d}"}
+    return render(request, "base/coverage_passes.html", context)
 
 
 @login_required
@@ -261,13 +321,15 @@ def data_export(request):
     """Download all of the signed-in user's data as a ZIP, built within the request."""
     if request.method != "POST":
         return _export_page(request)
+    # The own limit first, so that a request over it leaves the lock alone
+    allowance = hit("data_export", request.user)
+    if not allowance.allowed:
+        return _export_page(request, f"You can export again in {wait_text(allowance)}.", 429)
     # One export at a time, so that the other web worker stays free
     if not cache.add(EXPORT_LOCK_KEY, 1, EXPORT_LOCK_SECONDS):
+        refund(allowance)
         return _export_page(request, "Another export is running. Please try again in a minute.", 429)
     try:
-        allowance = hit("data_export", request.user)
-        if not allowance.allowed:
-            return _export_page(request, f"You can export again in {wait_text(allowance)}.", 429)
         archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
         try:
             build_export(request.user, archive, monotonic() + EXPORT_SECONDS)
