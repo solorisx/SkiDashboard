@@ -14,9 +14,64 @@ from activities.models import Activity
 from activities.utils.seasons import get_season_dates
 from django.db.models.functions import Round
 from core.premium import is_premium_user, premium_required
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
+from django.urls import reverse
+from django.utils.translation import gettext
+from allauth.core.internal import ratelimit
+
+from . import calculator
 
 logger = logging.getLogger(__name__)
+
+CALCULATOR_RATE = {"calculator": "30/m/ip"}
+
+
+@require_http_methods(["GET", "HEAD"])
+def season_pass_calculator(request):
+    """Public: what the areas and days in the address would cost with each listed pass. Stores nothing."""
+    query = request.GET
+    refused, wanted, unknown = None, {}, 0
+    try:
+        if "in" in query:
+            # limit_get: without it allauth does not count a GET
+            if not ratelimit.consume(request, app="cost", action="calculator", config=CALCULATOR_RATE, limit_get=True):
+                return render(request, "429.html", status=429)
+            wanted = calculator.from_address(query)
+        elif "area" in query or "days" in query:
+            wanted = calculator.from_form(query)
+            return redirect(f"{reverse('season_pass_calculator')}?{calculator.address(wanted)}#result")
+    except calculator.Refused as error:
+        refused = str(error)
+
+    listed = calculator.Listed()
+    today = calculator.today()
+    result = None
+    if wanted:
+        known = {area_id: days for area_id, days in wanted.items() if area_id in listed.areas}
+        unknown = len(wanted) - len(known)
+        wanted = known
+        if known:
+            result = calculator.compare(listed, known, today)
+    if refused:
+        entries = calculator.as_typed(query)
+    else:
+        entries = sorted(wanted.items(), key=lambda item: listed.areas[item[0]])
+
+    context = {
+        "listed": listed,
+        "season": calculator.season_label(listed.year) if listed.year is not None else None,
+        "areas": listed.areas.items(),
+        "rows": calculator.form_rows([(area, days) for area, days in entries if area or days]),
+        "max_days": calculator.AREA_DAYS,
+        "passes": listed.passes(today),
+        "as_of": listed.as_of(),
+        "result": result,
+        "refused": refused,
+        "unknown": gettext("An area in the address isn't on a listed pass and was left out.") if unknown else None,
+        "inputs": bool(query.keys() & {"in", "area", "days"}),
+        "canonical": request.build_absolute_uri(reverse("season_pass_calculator")),
+    }
+    return render(request, "cost/calculator.html", context, status=400 if refused else 200)
 
 
 @login_required

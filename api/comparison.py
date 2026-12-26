@@ -5,7 +5,7 @@ It reports what would have been cheapest, and never what to buy.
 
 import re
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
@@ -22,7 +22,7 @@ from activities.utils.seasons import (
 from core.premium import filter_seasons_for_user
 from cost import advisor
 from cost.models import ComparisonRate, PassOffer
-from cost.verdict import day_ticket, highest_price, ticket_prices
+from cost.verdict import highest_price, main_currency, next_season_price, ticket_prices
 
 from .base import ScopedRouter
 from .errors import ApiError
@@ -172,16 +172,6 @@ def _tickets(days, names, price_of, convertible):
     ]
 
 
-def _currency(days, price_of, convertible):
-    """The currency of most ticket days among those that can be converted into; CHF if equal."""
-    count = Counter()
-    for day, area_ids in days.items():
-        ticket = day_ticket(area_ids, day, price_of).ticket
-        if ticket is not None and str(ticket.currency) in convertible:
-            count[str(ticket.currency)] += 1
-    return min(count, key=lambda code: (-count[code], code != "CHF", code), default="CHF")
-
-
 def _limited(season_pass, days):
     if season_pass.skiarea_id is not None:
         return False
@@ -265,7 +255,7 @@ def _compare(request, out, offers, days, names, price_of, year, rate_day, bought
     rates = _rates(request, rate_day)
     values = {code: rate.chf for code, rate in rates.items()}
     convertible = {"CHF", *values}
-    currency = _currency(days or usual_days, price_of, convertible)
+    currency = main_currency(days or usual_days, price_of, convertible)
 
     def ticket_of(area_id, day):
         row = price_of(area_id, day)
@@ -466,19 +456,8 @@ def next_pass_comparison(request, basis: str = "", days: list[str] = Query([])):
 
     known = ticket_prices(user, sorted(counts))
 
-    def earlier(day):
-        """The same weekday before the planned season."""
-        while day >= next_first:
-            day -= timedelta(weeks=52)
-        return day
-
     convertible = {"CHF", *_rates(request, today)}
-
-    def price_of(area_id, day):
-        """Next season's ticket, else the one before; one in a currency without a rate gives way to one with."""
-        own, before = known(area_id, day), known(area_id, earlier(day))
-        usable = (row for row in (own, before) if row and str(row.price.currency) in convertible)
-        return next(usable, own or before)
+    price_of = next_season_price(known, next_first, convertible)
 
     _compare(request, out, offers, planned, ski_days.names, price_of, year + 1, today, today, used)
     for ticket in out["tickets"]:

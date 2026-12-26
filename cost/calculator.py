@@ -1,0 +1,374 @@
+"""The public season pass calculator: what areas and days would cost with each listed pass and with day tickets.
+
+No account. Only general data is read: listed offers, listed ticket prices and rates, never a user's own. The inputs
+are in the address and are stored nowhere.
+"""
+
+import math
+import re
+from collections import Counter
+from datetime import date
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from django.db.models import Prefetch
+from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
+
+from activities.utils.seasons import get_season_dates_containing
+from core.templatetags.sl_format import num, sl_date
+from cost import advisor
+from cost.models import ComparisonRate, PassOffer
+from cost.verdict import highest_price, main_currency, next_season_price, ticket_prices
+from osm.models import SkiAreaNetworkMember
+
+AREAS, AREA_DAYS, ALL_DAYS = 8, 100, 150
+SHOWN = 5  # rows with passes; day tickets only is shown besides
+SEASON_START = (7, 1)  # the visitor has no setting
+ZONE = ZoneInfo("Europe/Zurich")  # where a pre-sale ends; the server's own time is UTC
+
+NUMBER = re.compile(r"[0-9]{1,18}")
+
+
+class Refused(Exception):
+    """Inputs the page does not take; the message says why."""
+
+
+def today():
+    return timezone.localdate(timezone=ZONE)
+
+
+def _number(text):
+    return int(text) if NUMBER.fullmatch(text) else None
+
+
+def _wanted(pairs):
+    """{area id: days} from (area, days) texts, the same area added up; ``Refused`` for anything else."""
+    wanted = Counter()
+    # More entries than fields of the form: nothing the page made
+    if len(pairs) > 2 * AREAS:
+        raise Refused(_("Choose at most %(areas)s ski areas.") % {"areas": AREAS})
+    for area, days in pairs:
+        area_id, number = _number(area), _number(days)
+        if area_id is None:
+            raise Refused(_("Choose a ski area for each number of days."))
+        if number is None or not 1 <= number <= AREA_DAYS:
+            raise Refused(_("Enter 1 to %(days)s days for each ski area.") % {"days": AREA_DAYS})
+        wanted[area_id] += number
+    if not wanted:
+        raise Refused(_("Choose a ski area and enter your days."))
+    if len(wanted) > AREAS:
+        raise Refused(_("Choose at most %(areas)s ski areas.") % {"areas": AREAS})
+    if max(wanted.values()) > AREA_DAYS:
+        raise Refused(_("Enter 1 to %(days)s days for each ski area.") % {"days": AREA_DAYS})
+    if sum(wanted.values()) > ALL_DAYS:
+        raise Refused(_("Enter at most %(days)s days in all.") % {"days": ALL_DAYS})
+    return dict(wanted)
+
+
+def from_form(query):
+    """What the form sent, as {area id: days}. A row with nothing filled in is left out."""
+    areas, days = query.getlist("area"), query.getlist("days")
+    length = max(len(areas), len(days))
+    areas, days = areas + [""] * (length - len(areas)), days + [""] * (length - len(days))
+    return _wanted([(area, number.strip()) for area, number in zip(areas, days) if area or number.strip()])
+
+
+def from_address(query):
+    """What the address holds, as {area id: days}."""
+    return _wanted([(area, days) for area, _sep, days in (entry.partition(":") for entry in query.getlist("in"))])
+
+
+def as_typed(query):
+    """Refused inputs as (area id, days text), so that they can be put right in the form."""
+    typed = list(zip(query.getlist("area"), query.getlist("days")))
+    typed += [(area, days) for area, _sep, days in (entry.partition(":") for entry in query.getlist("in"))]
+    return [(_number(area), days if _number(days) is not None else "") for area, days in typed[:AREAS]]
+
+
+def address(wanted):
+    """The query of a result: one address for the same areas and days."""
+    return "&".join(f"in={entry}" for entry in sorted(f"{area_id}:{days}" for area_id, days in wanted.items()))
+
+
+def form_rows(entries):
+    """The rows of the form: those filled in, and one empty one while there is room."""
+    rows = [{"area": area, "days": days} for area, days in entries][:AREAS]
+    return rows + [{"area": None, "days": ""}] * (len(rows) < AREAS)
+
+
+def season_label(year):
+    return f"{year}/{(year + 1) % 100:02d}"
+
+
+class Listed:
+    """The offers of the latest season that has one, with their areas."""
+
+    def __init__(self):
+        members = SkiAreaNetworkMember.objects.select_related("member").defer("member__geom")
+        offers = list(
+            PassOffer.objects.select_related("skiarea", "skiarea_network")
+            .defer("skiarea__geom")
+            .prefetch_related(Prefetch("skiarea_network__members", queryset=members))
+            .order_by("pk")
+        )
+        seasons = {offer.pk: advisor.season_of(offer, *SEASON_START) for offer in offers}
+        self.year = max(seasons.values(), default=None)
+        self.offers = [offer for offer in offers if seasons[offer.pk] == self.year]
+        now = {_target(offer) for offer in self.offers}
+        self.not_yet = sorted(
+            {
+                _name(offer)
+                for offer in offers
+                if self.year is not None and seasons[offer.pk] == self.year - 1 and _target(offer) not in now
+            }
+        )
+        counts = Counter(map(_name, self.offers))
+        self.names = {
+            offer.pk: (
+                _name(offer)
+                if counts[_name(offer)] == 1
+                else f"{_name(offer)} ({sl_date(offer.valid_from)} – {sl_date(offer.valid_until)})"
+            )
+            for offer in self.offers
+        }
+        self.areas = {}  # {area id: name} of everything an offer covers
+        for offer in self.offers:
+            if offer.skiarea_id is not None:
+                self.areas[offer.skiarea_id] = offer.skiarea.name
+                continue
+            for member in offer.skiarea_network.members.all():
+                if (member.valid_from is None or member.valid_from <= offer.valid_until) and (
+                    member.valid_to is None or member.valid_to >= offer.valid_from
+                ):
+                    self.areas[member.member_id] = member.member.name
+        self.areas = {pk: name for pk, name in sorted(self.areas.items(), key=lambda item: (item[1] or "", item[0]))}
+        self.areas = {pk: name for pk, name in self.areas.items() if name}
+
+    def passes(self, on):
+        """The passes as the bare page lists them, each in its own currency."""
+        return sorted(
+            (
+                {"name": self.names[offer.pk], "price": _price_text(offer, on, str(offer.price.currency))}
+                for offer in self.offers
+            ),
+            key=lambda item: item["name"],
+        )
+
+    def as_of(self, tickets=()):
+        """The oldest date on which one of these prices was entered or confirmed."""
+        dates = [row.updated_at for row in (*self.offers, *tickets)]
+        return sl_date(timezone.localtime(min(dates), ZONE)) if dates else None
+
+
+def _target(offer):
+    return offer.skiarea_id, offer.skiarea_network_id
+
+
+def _name(offer):
+    covered = offer.skiarea or offer.skiarea_network
+    return covered.name or ""
+
+
+def _amount(value):
+    return num(value, 0 if value == int(value) else 2)
+
+
+def money(currency, low, high=None):
+    """ "CHF 65" or "CHF 65 to 89"."""
+    if high is None or high == low:
+        return f"{currency}\u00a0{_amount(low)}"
+    return _("%(currency)s\u00a0%(low)s to %(high)s") % {
+        "currency": currency,
+        "low": _amount(low),
+        "high": _amount(high),
+    }
+
+
+def _price_text(offer, on, currency):
+    """What the offer costs on ``on``, with the price after a pre-sale."""
+    price = advisor.offer_price(offer, on)[0]
+    if offer.presale_price is not None and on <= offer.presale_until:
+        return _("%(price)s until %(day)s, then %(later)s") % {
+            "price": money(currency, price),
+            "day": sl_date(offer.presale_until),
+            "later": money(currency, offer.price.amount),
+        }
+    return money(currency, price)
+
+
+def _percent(value, scale):
+    return f"{min(100 * value / scale, 100):.2f}"
+
+
+def compare(listed, wanted, on):
+    """The result for {area id: days}, areas of ``listed`` only, with prices and rates as they are on ``on``."""
+    first = date(listed.year, *SEASON_START)
+    last = get_season_dates_containing(first)[1].date()
+    days = advisor.plan({}, wanted, first, last)
+
+    rates = {
+        rate.currency: rate for rate in ComparisonRate.objects.filter(valid_from__lte=on).order_by("valid_from", "pk")
+    }
+    values = {code: rate.chf for code, rate in rates.items()}
+    convertible = {"CHF", *values}
+    known = ticket_prices(None, sorted(wanted))
+    price_of = next_season_price(known, first, convertible)
+    currency = main_currency(days, price_of, convertible)
+
+    def ticket_of(area_id, day):
+        row = price_of(area_id, day)
+        if row is None:
+            return None
+        return row.price.amount, (highest_price(row) or row.price).amount, str(row.price.currency)
+
+    passes = [advisor.offer_pass(offer) for offer in listed.offers]
+    prices = {offer.pk: advisor.offer_price(offer, on) for offer in listed.offers}
+    result = advisor.compare(passes, prices, days, ticket_of, values, currency)
+
+    tickets, used, missing, codes = [], [], [], {currency}
+    for area_id in sorted(wanted, key=lambda area_id: (listed.areas[area_id], area_id)):
+        dates = [day for day, area_ids in days.items() if area_id in area_ids]
+        rows = [row for row in (price_of(area_id, day) for day in dates) if row]
+        rows = [row for row in rows if str(row.price.currency) in convertible]
+        ticket = {"name": listed.areas[area_id], "days": _days(wanted[area_id]), "price": None, "season": None}
+        if len(rows) < len(dates):
+            missing.append(listed.areas[area_id])
+        if rows:
+            code = str(rows[0].price.currency)
+            rows = [row for row in rows if str(row.price.currency) == code]
+            used += rows
+            codes.add(code)
+            low = min(row.price.amount for row in rows)
+            high = max((highest_price(row) or row.price).amount for row in rows)
+            ticket["price"] = money(code, low, high)
+            if any(known(area_id, day) is None or known(area_id, day) not in rows for day in dates):
+                ticket["season"] = season_label(listed.year - 1)
+        tickets.append(ticket)
+    codes |= {prices[offer.pk][2] for offer in listed.offers if offer.pk not in result.left_out}
+
+    with_passes = [row for row in result.rows if row.passes][:SHOWN]
+    shown = [row for row in result.rows if not row.passes or row in with_passes]
+    if result.verdict == "incomplete":
+        # No order by price: day tickets only last, the rest by size and name
+        shown.sort(key=lambda row: (not row.passes, len(row.passes), sorted(listed.names[pk] for pk in row.passes)))
+    no_pass = next(row for row in result.rows if not row.passes)
+    offers = {offer.pk: offer for offer in listed.offers}
+    in_result = {season_pass.pk: season_pass for season_pass in passes}
+    factors = {"CHF": Decimal(1), **values}
+
+    def cost(row):
+        if row.unpriced:
+            return _("at least %(amount)s") % {"amount": money(currency, row.low)}
+        return money(currency, row.low, row.high)
+
+    def title(row):
+        return " + ".join(sorted(listed.names[pk] for pk in row.passes)) or _("Day tickets only")
+
+    def figures(row):
+        """What a row's passes cost, what they save in day tickets and from how many days on that is more."""
+        price = sum(
+            (
+                prices[pk][0] * (1 if prices[pk][2] == currency else factors[prices[pk][2]] / factors[currency])
+                for pk in row.passes
+            ),
+            Decimal(0),
+        )
+        covered = len(days) - row.ticket_days
+        low, high = no_pass.low - (row.low - price), no_pass.high - (row.high - price)
+        unpriced = bool(set(no_pass.unpriced) - set(row.unpriced))
+        after = None
+        if covered and low > 0 and not unpriced:
+            early, late = math.ceil(price * covered / high), math.ceil(price * covered / low)
+            after = _days(early) if early == late else _("%(early)s to %(late)s days") % {"early": early, "late": late}
+        return price, covered, low, high, unpriced, after
+
+    found = {row.passes: figures(row) for row in shown if row.passes}
+    scale = max((max(price, high) for price, _n, _low, high, _u, _a in found.values()), default=0) or 1
+    rows = []
+    for row in shown:
+        item = {"name": title(row), "cost": cost(row), "bar": None, "notes": []}
+        item["cheapest"] = result.verdict == "cheapest" and row is result.rows[0]
+        if row.passes:
+            price, covered, low, high, unpriced, after = found[row.passes]
+            item["bar"] = {
+                "low": _percent(low, scale),
+                "high": _percent(high, scale),
+                "price": _percent(price, scale),
+            }
+            item["covers"] = ngettext(
+                "Covers %(covered)s of your %(days)s day", "Covers %(covered)s of your %(days)s days", len(days)
+            ) % {"covered": covered, "days": len(days)}
+            saved = money(currency, low, high)
+            item["saves"] = (
+                _("Saves day tickets for at least %(amount)s") % {"amount": money(currency, low)}
+                if unpriced
+                else _("Saves day tickets for %(amount)s") % {"amount": saved}
+            )
+            item["after"] = _("Pays off after %(days)s") % {"days": after} if after else None
+            item["prices"] = [
+                (listed.names[pk] if len(row.passes) > 1 else None, _price_text(offers[pk], on, prices[pk][2]))
+                for pk in row.passes
+            ]
+            if any(_limited(in_result[pk], days) for pk in row.passes):
+                item["notes"].append(
+                    _("This pass limits the days at some areas. They are spread for the lowest total.")
+                )
+        rows.append(item)
+
+    verdict = result.verdict
+    if len(result.left_out) == len(listed.offers):
+        verdict = "none"
+    head = {"state": verdict, "days": _days(len(days)), "tickets": cost(no_pass)}
+    # Said once: not again below where the verdict names day tickets itself
+    named = [result.rows[0], *result.close[:1]] if verdict in ("cheapest", "close") else []
+    if no_pass in named:
+        head["tickets"] = None
+    best = result.rows[0]
+    if verdict == "cheapest":
+        head["title"] = (
+            _("%(name)s would be cheapest") % {"name": title(best)}
+            if best.passes
+            else _("Day tickets would be cheapest")
+        )
+        head["cost"] = cost(best)
+    elif verdict == "close":
+        head["title"] = _("Too close to call")
+        head["cost"] = _("%(first)s: %(first_cost)s. %(second)s: %(second_cost)s.") % {
+            "first": title(best),
+            "first_cost": cost(best),
+            "second": title(result.close[0]),
+            "second_cost": cost(result.close[0]),
+        }
+    elif verdict == "incomplete":
+        head["title"] = _("A day-ticket price is missing")
+        head["cost"] = _("No pass can be named the cheapest. No price for: %(areas)s.") % {"areas": ", ".join(missing)}
+    else:
+        head["title"] = _("No listed pass can be compared")
+        head["cost"] = None
+
+    return {
+        "head": head,
+        "rows": rows,
+        "tickets": tickets,
+        "ranged": any(row.low != row.high for row in shown),
+        "left_out": sorted(listed.names[pk] for pk in result.left_out),
+        "rates": [
+            {"currency": code, "chf": f"{rates[code].chf.normalize():f}", "from": sl_date(rates[code].valid_from)}
+            for code in sorted(codes & set(rates))
+        ],
+        "as_of": listed.as_of(used),
+    }
+
+
+def _days(number):
+    return ngettext("%(number)s day", "%(number)s days", number) % {"number": number}
+
+
+def _limited(season_pass, days):
+    return season_pass.skiarea_id is None and any(
+        season_pass.covers_day(area_id, day) and 0 < season_pass.member_on(area_id, day).max_days < 365
+        for day, area_ids in days.items()
+        for area_id in area_ids
+    )
