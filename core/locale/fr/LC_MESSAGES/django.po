@@ -1,0 +1,721 @@
+# The texts of the account pages (core/middleware.py, TRANSLATED). After a change: python3 manage.py compile_texts
+# Tone: vous; U+202F before ; : ! ? and inside « ». Words as in web/src/messages/fr/
+msgid ""
+msgstr ""
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# Phrases the app quotes: word for word as in web/src/messages/<language>/settings.ts
+msgid "Connect with Strava"
+msgstr "Se connecter avec Strava"
+
+msgid "Forgot your password?"
+msgstr "Mot de passe oublié ?"
+
+# On every page
+msgid "Privacy"
+msgstr "Protection des données"
+
+msgid "Terms"
+msgstr "Conditions"
+
+#, python-format
+msgid "%(label)s: %(error)s"
+msgstr "%(label)s : %(error)s"
+
+msgid "Confirm"
+msgstr "Confirmer"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Back"
+msgstr "Retour"
+
+msgid "Back to settings"
+msgstr "Retour aux réglages"
+
+msgid "Back to Slopelog"
+msgstr "Retour à Slopelog"
+
+msgid "Go to home"
+msgstr "Aller à l’accueil"
+
+msgid "Try again"
+msgstr "Réessayer"
+
+msgid "Too many tries"
+msgstr "Trop de tentatives"
+
+msgid "Please wait a while and try again."
+msgstr "Attendez un moment, puis réessayez."
+
+msgid "You signed out here, but Slopelog didn't answer."
+msgstr "Vous vous êtes déconnecté ici, mais Slopelog n’a pas répondu."
+
+msgid "No access to this address? Write to <a href=\"mailto:contact@slopelog.com\">contact@slopelog.com</a>"
+msgstr "Pas d’accès à cette adresse ? Écrivez à <a href=\"mailto:contact@slopelog.com\">contact@slopelog.com</a>"
+
+# Signing in and out
+msgid "Sign in"
+msgstr "Se connecter"
+
+msgid "or"
+msgstr "ou"
+
+msgid "New here?"
+msgstr "Pas encore de compte ?"
+
+msgid "Create account"
+msgstr "Créer un compte"
+
+#, python-format
+msgid "Continue with %(name)s"
+msgstr "Continuer avec %(name)s"
+
+msgid "Sign out"
+msgstr "Se déconnecter"
+
+msgid "Are you sure you want to sign out?"
+msgstr "Voulez-vous vraiment vous déconnecter ?"
+
+msgid "Back to sign in"
+msgstr "Retour à la connexion"
+
+msgid "Sign-in failed"
+msgstr "Échec de la connexion"
+
+msgid "The sign-in with Strava did not work. Please try again."
+msgstr "La connexion avec Strava n’a pas fonctionné. Réessayez."
+
+msgid "Sign-in cancelled"
+msgstr "Connexion annulée"
+
+msgid "You cancelled the sign-in with Strava. Nothing was changed."
+msgstr "Vous avez annulé la connexion avec Strava. Rien n’a été modifié."
+
+msgid "Back to your Strava settings"
+msgstr "Retour à vos réglages Strava"
+
+msgid "Back to Strava connection"
+msgstr "Retour à la connexion Strava"
+
+msgid "Account inactive"
+msgstr "Compte inactif"
+
+msgid "This account is inactive."
+msgstr "Ce compte est inactif."
+
+# Signing up
+msgid "Sign up"
+msgstr "S’inscrire"
+
+msgid "Already have an account?"
+msgstr "Vous avez déjà un compte ?"
+
+msgid "Connecting Strava imports your ski days for you."
+msgstr "Si vous connectez Strava, vos journées de ski sont importées pour vous."
+
+msgid "Finish signing up"
+msgstr "Terminer l’inscription"
+
+#, python-format
+msgid "You're signing up with %(provider_name)s. Complete the form to create your account."
+msgstr "Vous vous inscrivez avec %(provider_name)s. Remplissez le formulaire pour créer votre compte."
+
+msgid "By signing up, you agree to our Terms of Service and Privacy Policy."
+msgstr "En vous inscrivant, vous acceptez nos conditions d’utilisation et notre politique de protection des données."
+
+msgid "Please complete the bot check and try again."
+msgstr "Terminez la vérification anti-robot et réessayez."
+
+msgid "Check your inbox"
+msgstr "Consultez votre boîte de réception"
+
+msgid "We sent you an email. Follow its link to finish signing up."
+msgstr "Nous vous avons envoyé un e-mail. Ouvrez le lien qu’il contient pour terminer l’inscription."
+
+msgid "Nothing there? Look in your spam folder, check the address and wait a few minutes."
+msgstr "Rien reçu ? Regardez dans le dossier de spam, vérifiez l’adresse et attendez quelques minutes."
+
+msgid "To get the email again, sign in."
+msgstr "Pour recevoir l’e-mail à nouveau, connectez-vous."
+
+# Password
+msgid "Forgot password"
+msgstr "Mot de passe oublié"
+
+msgid "We'll send you a link to set a new password."
+msgstr "Nous vous enverrons un lien pour définir un nouveau mot de passe."
+
+msgid "Send link"
+msgstr "Envoyer le lien"
+
+msgid "If an account exists for that address, we sent it instructions to reset the password."
+msgstr "S’il existe un compte pour cette adresse, nous y avons envoyé la marche à suivre pour réinitialiser le mot de passe."
+
+msgid "Nothing there? Look in your spam folder."
+msgstr "Rien reçu ? Regardez dans le dossier de spam."
+
+msgid "New password"
+msgstr "Nouveau mot de passe"
+
+msgid "Link not valid"
+msgstr "Lien non valable"
+
+msgid "This password reset link is invalid, possibly because it has already been used."
+msgstr "Ce lien pour réinitialiser le mot de passe n’est pas valable, peut-être parce qu’il a déjà été utilisé."
+
+msgid "Request new link"
+msgstr "Demander un nouveau lien"
+
+msgid "Set new password"
+msgstr "Définir le nouveau mot de passe"
+
+msgid "Password changed"
+msgstr "Mot de passe modifié"
+
+msgid "You can now sign in with your new password."
+msgstr "Vous pouvez maintenant vous connecter avec votre nouveau mot de passe."
+
+msgid "Change password"
+msgstr "Changer le mot de passe"
+
+msgid "Set a password"
+msgstr "Définir un mot de passe"
+
+msgid "Set password"
+msgstr "Définir le mot de passe"
+
+msgid "With a password you can also sign in with your email address."
+msgstr "Avec un mot de passe, vous pouvez aussi vous connecter avec votre adresse e-mail."
+
+# Confirming that it is you
+msgid "Confirm it's you"
+msgstr "Confirmez que c’est bien vous"
+
+msgid "Confirm it's you, then connect again."
+msgstr "Confirmez que c’est bien vous, puis reconnectez."
+
+msgid "Enter your password to go on. Then do the step again."
+msgstr "Saisissez votre mot de passe pour continuer. Refaites ensuite l’étape."
+
+msgid "Get a code by email instead"
+msgstr "Recevoir plutôt un code par e-mail"
+
+msgid "Use your password instead"
+msgstr "Utiliser plutôt le mot de passe"
+
+msgid "We email you a code."
+msgstr "Nous vous envoyons un code par e-mail."
+
+msgid "We email you a code. Enter it to go on, then do the step again."
+msgstr "Nous vous envoyons un code par e-mail. Saisissez-le pour continuer, puis refaites l’étape."
+
+#, python-format
+msgid "Email a code to %(address)s"
+msgstr "Envoyer un code à %(address)s"
+
+msgid "Enter the code"
+msgstr "Saisir le code"
+
+#, python-format
+msgid "We sent a code to %(email)s. It works for a few minutes."
+msgstr "Nous avons envoyé un code à %(email)s. Il est valable quelques minutes."
+
+#, python-format
+msgid "We sent a code to %(recipient)s."
+msgstr "Nous avons envoyé un code à %(recipient)s."
+
+msgid "Send a new code"
+msgstr "Envoyer un nouveau code"
+
+msgid "Confirm your email address first"
+msgstr "Confirmez d’abord votre adresse e-mail"
+
+msgid ""
+"Nothing was changed or downloaded. We first need to check that it's you: open the link in the confirmation email we"
+" sent you, then try again."
+msgstr ""
+"Rien n’a été modifié ni téléchargé. Nous devons d’abord vérifier que c’est bien vous : ouvrez le lien dans l’e-mail"
+" de confirmation que nous vous avons envoyé, puis réessayez."
+
+msgid "Your email addresses"
+msgstr "Vos adresses e-mail"
+
+# Email addresses
+msgid "Email addresses"
+msgstr "Adresses e-mail"
+
+msgid "Choose an address, then what to do with it."
+msgstr "Choisissez une adresse, puis ce que vous voulez en faire."
+
+msgid "Confirmed"
+msgstr "Confirmée"
+
+msgid "Not confirmed"
+msgstr "Pas confirmée"
+
+msgid "main address"
+msgstr "adresse principale"
+
+msgid "Make main address"
+msgstr "Définir comme adresse principale"
+
+msgid "Send confirmation again"
+msgstr "Renvoyer la confirmation"
+
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "No address yet. Add one below."
+msgstr "Pas encore d’adresse. Ajoutez-en une ci-dessous."
+
+msgid "Add an address"
+msgstr "Ajouter une adresse"
+
+msgid "New email address"
+msgstr "Nouvelle adresse e-mail"
+
+msgid "We send a link to confirm it."
+msgstr "Nous envoyons un lien pour la confirmer."
+
+msgid "Add address"
+msgstr "Ajouter l’adresse"
+
+msgid "Confirm email address"
+msgstr "Confirmer l’adresse e-mail"
+
+msgid "Unable to confirm"
+msgstr "Confirmation impossible"
+
+msgid "This email confirmation link expired or is invalid."
+msgstr "Ce lien de confirmation a expiré ou n’est pas valable."
+
+msgid "You can ask for a new one in your account settings."
+msgstr "Vous pouvez en demander un nouveau dans les réglages de votre compte."
+
+msgid "Manage email addresses"
+msgstr "Gérer les adresses e-mail"
+
+#, python-format
+msgid "Please confirm that <strong>%(email)s</strong> is an email address for user %(user_display)s."
+msgstr "Confirmez que <strong>%(email)s</strong> est une adresse e-mail de %(user_display)s."
+
+#, python-format
+msgid "Unable to confirm %(email)s because it is already confirmed by a different account."
+msgstr "Impossible de confirmer %(email)s : un autre compte a déjà confirmé cette adresse."
+
+# Deleting the account. The word to type is DELETE in every language
+msgid "Delete account"
+msgstr "Supprimer le compte"
+
+msgid "Delete my account"
+msgstr "Supprimer mon compte"
+
+#, python-format
+msgid "This deletes %(days)s ski day, your passes and your settings. It can't be undone."
+msgid_plural "This deletes %(days)s ski days, your passes and your settings. It can't be undone."
+msgstr[0] "Cela supprime %(days)s journée de ski, vos abonnements de saison et vos réglages. C’est irréversible."
+msgstr[1] "Cela supprime %(days)s journées de ski, vos abonnements de saison et vos réglages. C’est irréversible."
+
+msgid "This deletes your account, your passes and your settings. It can't be undone."
+msgstr "Cela supprime votre compte, vos abonnements de saison et vos réglages. C’est irréversible."
+
+msgid "Your account is busy. Nothing was deleted. Please try again in a minute."
+msgstr "Votre compte est en cours de traitement. Rien n’a été supprimé. Réessayez dans une minute."
+
+msgid "If you connected Strava, we also disconnect Slopelog there. Check My Apps in your Strava settings afterwards."
+msgstr ""
+"Si vous avez connecté Strava, nous y déconnectons aussi Slopelog. Vérifiez ensuite vos applications dans les "
+"paramètres de Strava."
+
+msgid "Type DELETE to confirm."
+msgstr "Tapez DELETE pour confirmer."
+
+msgid "We could not disconnect Slopelog at Strava. Remove it in your Strava settings under My Apps."
+msgstr "Nous n’avons pas pu déconnecter Slopelog chez Strava. Retirez-le de vos applications dans les paramètres de Strava."
+
+msgid "Account successfully deleted"
+msgstr "Votre compte a été supprimé"
+
+# Downloading one's data. "j M, H:i" is a date format of Django, of the day and time the files are kept until
+msgid "Download my data"
+msgstr "Télécharger mes données"
+
+msgid "Your data is being prepared"
+msgstr "Vos données sont en préparation"
+
+msgid "Your data is ready"
+msgstr "Vos données sont prêtes"
+
+msgid "Your data could not be prepared"
+msgstr "Vos données n’ont pas pu être préparées"
+
+msgid "Your data is being prepared. You can leave this page."
+msgstr "Vos données sont en préparation. Vous pouvez quitter cette page."
+
+msgid "This takes longer than usual."
+msgstr "Cela prend plus de temps que d’habitude."
+
+msgid "Start again"
+msgstr "Recommencer"
+
+msgid "Your data is ready. Each part is a ZIP file."
+msgstr "Vos données sont prêtes. Chaque partie est un fichier ZIP."
+
+msgid "j M, H:i"
+msgstr "j F à H:i"
+
+#, python-format
+msgid "Available until <strong>%(until)s</strong>."
+msgstr "Disponibles jusqu’au <strong>%(until)s</strong>."
+
+msgid "Ski days and account"
+msgstr "Journées de ski et compte"
+
+#, python-format
+msgid "Part %(number)s"
+msgstr "Partie %(number)s"
+
+msgid "Your uploaded files"
+msgstr "Vos fichiers importés"
+
+#, python-format
+msgid "Files, part %(number)s"
+msgstr "Fichiers, partie %(number)s"
+
+#, python-format
+msgid "%(files)s file"
+msgid_plural "%(files)s files"
+msgstr[0] "%(files)s fichier"
+msgstr[1] "%(files)s fichiers"
+
+msgid "Deleted a day since? Download all file parts again."
+msgstr "Vous avez supprimé une journée depuis ? Téléchargez à nouveau toutes les parties avec des fichiers."
+
+#, python-format
+msgid ""
+"Files above %(upload_limit)s MB (compressed) can't be downloaded here. Write to <a "
+"href=\"mailto:%(contact)s\">%(contact)s</a> for:"
+msgstr ""
+"Les fichiers de plus de %(upload_limit)s Mo (compressés) ne peuvent pas être téléchargés ici. Écrivez à <a "
+"href=\"mailto:%(contact)s\">%(contact)s</a> pour recevoir :"
+
+msgid "One part at a time. After an hour we ask for your password or a code by email again."
+msgstr "Une partie à la fois. Après une heure, nous vous redemanderons votre mot de passe ou un code par e-mail."
+
+msgid "Prepare again"
+msgstr "Préparer à nouveau"
+
+msgid "Delete now"
+msgstr "Supprimer maintenant"
+
+msgid "There is too much data to prepare here."
+msgstr "Il y a trop de données pour les préparer ici."
+
+msgid "Your data could not be prepared."
+msgstr "Vos données n’ont pas pu être préparées."
+
+#, python-format
+msgid "Try again, or write to <a href=\"mailto:%(contact)s\">%(contact)s</a>."
+msgstr "Réessayez, ou écrivez à <a href=\"mailto:%(contact)s\">%(contact)s</a>."
+
+msgid ""
+"ZIP files with your account, Strava profile, ski days, trips, season passes, ticket prices, a GPX file for each GPS"
+" track and your original uploads."
+msgstr ""
+"Des fichiers ZIP avec votre compte, votre profil Strava, vos journées de ski, vos séjours, vos abonnements de "
+"saison, vos prix de cartes journalières, un fichier GPX pour chaque tracé GPS et les originaux de vos fichiers "
+"importés."
+
+msgid "Not in it: some recording details, such as the time and height of each point of a track."
+msgstr "Pas inclus : certains détails de l’enregistrement, comme l’heure et l’altitude de chaque point d’un tracé."
+
+#, python-format
+msgid ""
+"Uploads above %(upload_limit)s MB (compressed) are not in it either: write to <a "
+"href=\"mailto:%(contact)s\">%(contact)s</a>."
+msgstr ""
+"Les fichiers importés de plus de %(upload_limit)s Mo (compressés) n’y sont pas non plus : écrivez à <a "
+"href=\"mailto:%(contact)s\">%(contact)s</a>."
+
+msgid ""
+"First you confirm with your password or a code by email. Then we prepare your data, which can take some minutes, "
+"and keep it here for 24 hours."
+msgstr ""
+"Vous confirmez d’abord avec votre mot de passe ou un code par e-mail. Ensuite, nous préparons vos données, ce qui "
+"peut prendre quelques minutes, et les gardons ici pendant 24 heures."
+
+msgid "Prepare my data"
+msgstr "Préparer mes données"
+
+#, python-format
+msgid "You can prepare your data again in %(wait)s."
+msgstr "Vous pourrez préparer vos données à nouveau dans %(wait)s."
+
+msgid "Another part is still being sent. Please try again in a minute."
+msgstr "Une autre partie est encore en cours d’envoi. Réessayez dans une minute."
+
+#, python-format
+msgid "You can download more parts in %(wait)s."
+msgstr "Vous pourrez télécharger d’autres parties dans %(wait)s."
+
+#, python-format
+msgid "about %(count)s minute"
+msgid_plural "about %(count)s minutes"
+msgstr[0] "environ %(count)s minute"
+msgstr[1] "environ %(count)s minutes"
+
+#, python-format
+msgid "about %(count)s hour"
+msgid_plural "about %(count)s hours"
+msgstr[0] "environ %(count)s heure"
+msgstr[1] "environ %(count)s heures"
+
+# Connecting Strava
+msgid ""
+"You're signed in at Strava with another account than the one connected here. Sign in there with that one, or "
+"disconnect Strava here first."
+msgstr ""
+"Chez Strava, vous êtes connecté avec un autre compte que celui lié ici. Changez de compte chez Strava, ou "
+"déconnectez d’abord Strava ici."
+
+msgid "The third-party account has been connected."
+msgstr "Le compte a été connecté."
+
+msgid "The third-party account is already connected to a different account."
+msgstr "Ce compte est déjà connecté à un autre compte Slopelog."
+
+#, python-format
+msgid ""
+"An account already exists with this email address. Please sign in to that account first, then connect your %s "
+"account."
+msgstr "Un compte existe déjà avec cette adresse e-mail. Connectez-vous d’abord à ce compte, puis connectez votre compte %s."
+
+msgid "Your account has no password set up."
+msgstr "Aucun mot de passe n’est défini pour votre compte."
+
+msgid "Your account has no verified email address."
+msgstr "Votre compte n’a pas d’adresse e-mail confirmée."
+
+# The list of ski areas
+#, python-format
+msgid "%(count)s lift"
+msgid_plural "%(count)s lifts"
+msgstr[0] "%(count)s remontée"
+msgstr[1] "%(count)s remontées"
+
+# allauth: fields
+msgid "Email"
+msgstr "E-mail"
+
+msgid "Email address"
+msgstr "Adresse e-mail"
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "Password (again)"
+msgstr "Mot de passe (encore une fois)"
+
+msgid "Current Password"
+msgstr "Mot de passe actuel"
+
+msgid "New Password"
+msgstr "Nouveau mot de passe"
+
+msgid "New Password (again)"
+msgstr "Nouveau mot de passe (encore une fois)"
+
+msgid "Remember Me"
+msgstr "Rester connecté"
+
+msgid "Code"
+msgstr "Code"
+
+# allauth: errors
+msgid "This account is currently inactive."
+msgstr "Ce compte est inactif pour le moment."
+
+msgid "You cannot remove your primary email address."
+msgstr "Vous ne pouvez pas retirer votre adresse principale."
+
+msgid "This email address is already associated with this account."
+msgstr "Cette adresse e-mail est déjà liée à ce compte."
+
+msgid "The email address and/or password you specified are not correct."
+msgstr "L’adresse e-mail ou le mot de passe est incorrect."
+
+msgid "A user is already registered with this email address."
+msgstr "Cette adresse e-mail est déjà utilisée par un compte."
+
+msgid "Please type your current password."
+msgstr "Saisissez votre mot de passe actuel."
+
+msgid "Incorrect code."
+msgstr "Code incorrect."
+
+msgid "Incorrect password."
+msgstr "Mot de passe incorrect."
+
+msgid "Invalid or expired key."
+msgstr "Clé non valable ou expirée."
+
+msgid "Invalid login."
+msgstr "Connexion non valable."
+
+msgid "The password reset token was invalid."
+msgstr "Le lien pour réinitialiser le mot de passe n’était pas valable."
+
+#, python-format
+msgid "You cannot add more than %d email addresses."
+msgstr "Vous ne pouvez pas avoir plus de %d adresses e-mail."
+
+msgid "Too many failed login attempts. Try again later."
+msgstr "Trop de tentatives de connexion échouées. Réessayez plus tard."
+
+msgid "The email address is not assigned to any user account."
+msgstr "Cette adresse e-mail n’est liée à aucun compte."
+
+msgid "Your primary email address must be verified."
+msgstr "Votre adresse principale doit être confirmée."
+
+msgid "Please select only one."
+msgstr "Choisissez une seule option."
+
+msgid "The new value must be different from the current one."
+msgstr "La nouvelle valeur doit être différente de l’actuelle."
+
+msgid "Be patient, you are sending too many requests."
+msgstr "Un peu de patience : vous envoyez trop de demandes."
+
+msgid "You must type the same password each time."
+msgstr "Saisissez deux fois le même mot de passe."
+
+# allauth: messages
+#, python-format
+msgid "You cannot remove your primary email address (%(email)s)."
+msgstr "Vous ne pouvez pas retirer votre adresse principale (%(email)s)."
+
+#, python-format
+msgid "Confirmation email sent to %(email)s."
+msgstr "E-mail de confirmation envoyé à %(email)s."
+
+#, python-format
+msgid "You have confirmed %(email)s."
+msgstr "Vous avez confirmé %(email)s."
+
+#, python-format
+msgid "Removed email address %(email)s."
+msgstr "L’adresse e-mail %(email)s a été retirée."
+
+msgid "You have signed out."
+msgstr "Vous vous êtes déconnecté."
+
+msgid "Password successfully changed."
+msgstr "Votre mot de passe a été modifié."
+
+msgid "Password successfully set."
+msgstr "Votre mot de passe a été défini."
+
+msgid "Primary email address set."
+msgstr "L’adresse principale a été définie."
+
+msgid "This step has expired. Please start again."
+msgstr "Cette étape a expiré. Recommencez."
+
+# Django: fields
+msgid "This field is required."
+msgstr "Ce champ est obligatoire."
+
+msgid "Enter a valid email address."
+msgstr "Saisissez une adresse e-mail valable."
+
+#, python-format
+msgid "Ensure this value has at most %(limit_value)d character (it has %(show_value)d)."
+msgid_plural "Ensure this value has at most %(limit_value)d characters (it has %(show_value)d)."
+msgstr[0] "Au plus %(limit_value)d caractère ; il y en a %(show_value)d."
+msgstr[1] "Au plus %(limit_value)d caractères ; il y en a %(show_value)d."
+
+msgid "Null characters are not allowed."
+msgstr "Les caractères nuls ne sont pas autorisés."
+
+#, python-format
+msgid "Select a valid choice. %(value)s is not one of the available choices."
+msgstr "%(value)s ne fait pas partie des choix possibles. Choisissez autre chose."
+
+# Django: passwords
+#, python-format
+msgid "This password is too short. It must contain at least %d character."
+msgid_plural "This password is too short. It must contain at least %d characters."
+msgstr[0] "Ce mot de passe est trop court. Il doit contenir au moins %d caractère."
+msgstr[1] "Ce mot de passe est trop court. Il doit contenir au moins %d caractères."
+
+#, python-format
+msgid "Your password must contain at least %(min_length)d character."
+msgid_plural "Your password must contain at least %(min_length)d characters."
+msgstr[0] "Votre mot de passe doit contenir au moins %(min_length)d caractère."
+msgstr[1] "Votre mot de passe doit contenir au moins %(min_length)d caractères."
+
+#, python-format
+msgid "The password is too similar to the %(verbose_name)s."
+msgstr "Le mot de passe ressemble trop à une autre de vos données : %(verbose_name)s."
+
+msgid "Your password can’t be too similar to your other personal information."
+msgstr "Votre mot de passe ne doit pas trop ressembler à vos autres données personnelles."
+
+msgid "This password is too common."
+msgstr "Ce mot de passe est trop courant."
+
+msgid "Your password can’t be a commonly used password."
+msgstr "Votre mot de passe ne doit pas être un mot de passe courant."
+
+msgid "This password is entirely numeric."
+msgstr "Ce mot de passe ne contient que des chiffres."
+
+msgid "Your password can’t be entirely numeric."
+msgstr "Votre mot de passe ne peut pas contenir que des chiffres."
+
+msgid "email address"
+msgstr "adresse e-mail"
+
+msgid "username"
+msgstr "nom d’utilisateur"
+
+msgid "first name"
+msgstr "prénom"
+
+msgid "last name"
+msgstr "nom"
+
+# Django: sizes of files
+#, python-format
+msgid "%(size)d byte"
+msgid_plural "%(size)d bytes"
+msgstr[0] "%(size)d octet"
+msgstr[1] "%(size)d octets"
+
+#, python-format
+msgid "%s KB"
+msgstr "%s Ko"
+
+#, python-format
+msgid "%s MB"
+msgstr "%s Mo"
+
+#, python-format
+msgid "%s GB"
+msgstr "%s Go"
+
+#, python-format
+msgid "%s TB"
+msgstr "%s To"
+
+#, python-format
+msgid "%s PB"
+msgstr "%s Po"
+

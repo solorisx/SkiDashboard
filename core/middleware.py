@@ -8,8 +8,39 @@ from core.languages import browser_language, language_of, live
 
 logger = logging.getLogger(__name__)
 
-# The pages that exist in every language, by ``resolver_match.view_name`` (with the namespace)
-TRANSLATED = frozenset()
+# The pages that exist in every language, by ``resolver_match.view_name`` (with the namespace). The other addresses under
+# /accounts/ stand in core/tests_translations.py, each with the reason
+TRANSLATED = frozenset(
+    {
+        "account_change_password",
+        "account_confirm_email",
+        "account_confirm_login_code",
+        "account_confirm_reauthentication_code",
+        "account_delete",
+        "account_email",
+        "account_email_verification_sent",
+        "account_inactive",
+        "account_login",
+        "account_logout",
+        "account_reauthenticate",
+        "account_request_reauthentication_code",
+        "account_reset_password",
+        "account_reset_password_done",
+        "account_reset_password_from_key",
+        "account_reset_password_from_key_done",
+        "account_set_password",
+        "account_signup",
+        "data_export",
+        "data_export_files",
+        "data_export_part",
+        "socialaccount_login_cancelled",
+        "socialaccount_login_error",
+        "socialaccount_signup",
+        # Only their error pages and messages
+        "strava_callback",
+        "strava_login",
+    }
+)
 
 
 class RequestBodyLimitMiddleware:

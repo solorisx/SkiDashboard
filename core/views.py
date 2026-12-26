@@ -34,6 +34,7 @@ from django.contrib import messages
 from django.contrib.auth import logout
 from django.urls import reverse
 from django.utils.crypto import get_random_string
+from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 from django.views.generic import View
 from django.views.decorators.csrf import csrf_exempt
@@ -260,13 +261,13 @@ class UserDeleteView(LoginRequiredMixin, View):
             if not disconnect_strava(user_id, link, started):
                 messages.warning(
                     request,
-                    "We could not disconnect Slopelog at Strava. Remove it in your Strava settings under My Apps.",
+                    _("We could not disconnect Slopelog at Strava. Remove it in your Strava settings under My Apps."),
                 )
             try:
                 clean_up_deleted_user.delay(user_id)
             except Exception as exc:
                 logger.warning("Clean-up of user %s not queued: %s", user_id, type(exc).__name__)
-        messages.success(request, "Account successfully deleted")
+        messages.success(request, _("Account successfully deleted"))
         return clear_device(redirect(reverse("home")))
 
 
@@ -349,7 +350,8 @@ def data_export(request):
         return _export_page(request)
     allowance = data_download.request_download(request.user)
     if not allowance.allowed:
-        return _export_page(request, f"You can prepare your data again in {wait_text(allowance)}.", 429)
+        error = _("You can prepare your data again in %(wait)s.") % {"wait": wait_text(allowance)}
+        return _export_page(request, error, 429)
     return redirect("data_export")
 
 
@@ -393,7 +395,7 @@ def _send_part(request, name, find):
     # One at a time per person, so that nobody holds both web workers
     key, token = PART_LOCK_KEY % request.user.pk, get_random_string(16)
     if not add_if_free(key, token, PART_LOCK_SECONDS):
-        return _export_page(request, "Another part is still being sent. Please try again in a minute.", 429)
+        return _export_page(request, _("Another part is still being sent. Please try again in a minute."), 429)
 
     def release():
         if cache.get(key) == token:
@@ -403,7 +405,8 @@ def _send_part(request, name, find):
     try:
         allowance = hit("data_part", request.user, PART_LIMITS)
         if not allowance.allowed:
-            return _export_page(request, f"You can download more parts in {wait_text(allowance)}.", 429)
+            error = _("You can download more parts in %(wait)s.") % {"wait": wait_text(allowance)}
+            return _export_page(request, error, 429)
         response = PartResponse(build(), f"slopelog-{download.requested_on:%Y-%m-%d}-{name}.zip", release)
         return response
     finally:
