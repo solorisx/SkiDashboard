@@ -66,6 +66,7 @@ export const run = (change: Partial<FixRun> = {}): FixRun => ({
 
 /** Two runs: one with a lift and a piste, one with nothing found. */
 export const rides = (change: Partial<Rides> = {}): Rides => ({
+  laps: [],
   revision: "1-0",
   runs: [
     run(),
