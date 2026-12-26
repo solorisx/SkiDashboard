@@ -10,6 +10,7 @@ import { STATE } from "../scripts/e2e-fixture";
 import { imports, importRow, strava } from "../src/import/fixtures";
 import { app as de } from "../src/messages/de/app";
 import { app as en } from "../src/messages/en/app";
+import { app as fr } from "../src/messages/fr/app";
 import { comparison, nextComparison } from "../src/passes/fixtures";
 import { expect, test } from "./helpers";
 
@@ -28,8 +29,11 @@ async function setLanguage(api: APIRequestContext, baseURL: string, language: st
 
 const read = async (page: Page, path: string) => (await page.request.get(`/api/v1/${path}`)).json();
 
-/** The ids of the seeded account differ between databases. */
-async function seeded(page: Page) {
+/** The ids of the seeded account differ between databases; asked once a worker. */
+let asked: ReturnType<typeof askIds> | undefined;
+const seeded = (page: Page) => (asked ??= askIds(page));
+
+async function askIds(page: Page) {
   const days: { id: number; date: string }[] = (await read(page, "days?limit=50")).items;
   const areas: { id: number; name: string }[] = await read(page, "areas");
   const area = areas.find(({ name }) => name === "Fictive Peak")!.id;
@@ -48,7 +52,7 @@ async function seeded(page: Page) {
   };
 }
 
-type Ids = Awaited<ReturnType<typeof seeded>>;
+type Ids = Awaited<ReturnType<typeof askIds>>;
 // `shows`: there only once the screen has its answers
 // `mock`: answers that the seeded account doesn't have
 // `open`: what to tap first
@@ -218,6 +222,8 @@ const unfilled = (page: Page) =>
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+const texts = { de, fr };
+
 for (const language of ["de", "fr"] as const) {
   test.describe(language, () => {
     // Set back after the tests also when one failed: the account is the other files'
@@ -241,7 +247,8 @@ for (const language of ["de", "fr"] as const) {
         await page.goto(path(ids));
         await open?.(page);
         await expect(page.locator(shows).first()).toBeVisible();
-        await page.waitForLoadState("networkidle");
+        // Nothing is still on its way: not waited for with "networkidle", which adds half a second to every test
+        await expect(page.getByText(texts[language]["app.loading"], { exact: true })).toHaveCount(0);
         await expect(page.locator("div[data-room]")).toHaveCount(0);
         await expect(page.locator("html")).toHaveAttribute("lang", language);
         expect(await unfilled(page)).toEqual([]);
@@ -267,53 +274,54 @@ for (const language of ["de", "fr"] as const) {
   });
 }
 
+// Whatever happens between them, the account is English before and after the test of the change
+const inEnglish = async (playwright: PlaywrightWorkerArgs["playwright"], baseURL: string) => {
+  const api = await playwright.request.newContext({ baseURL, storageState: STATE });
+  await setLanguage(api, baseURL, "en");
+  await api.dispose();
+};
+
+/** The program files the client's worker holds. */
+const stored = (page: Page) =>
+  page.evaluate(async () => {
+    const names = (await caches.keys()).filter((name) => name.startsWith("slopelog-app-"));
+    const keys = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
+    return keys.flat().map((request) => new URL(request.url).pathname);
+  });
+const controlledBy = (page: Page, worker: string) =>
+  page.waitForFunction((end) => navigator.serviceWorker.controller?.scriptURL.endsWith(end), worker);
+const english = /^\/static\/app\/assets\/[^/]+$/;
+const german = /^\/static\/app\/assets\/de\//;
+const dayLinks = 'main a[href^="/app/days/"]';
+
+/** Chooses in the settings and waits for the page that is loaded again. */
+async function choose(page: Page, language: string) {
+  await page.goto("/app/settings");
+  await page.evaluate(() => Object.assign(window, { loadedBefore: true }));
+  await page.locator('main select:has(option[value="de"])').selectOption(language);
+  await page.locator("main form:has(select option[value=de]) button[type=submit]").click();
+  await page.waitForFunction(() => !("loadedBefore" in window));
+  await expect(page.locator("html")).toHaveAttribute("lang", language);
+}
+
 test.describe("the change of language", () => {
   test.use({ serviceWorkers: "allow" });
 
-  // As above: whatever happens in between, the account is English before and after
-  const inEnglish = async (playwright: PlaywrightWorkerArgs["playwright"], baseURL: string) => {
-    const api = await playwright.request.newContext({ baseURL, storageState: STATE });
-    await setLanguage(api, baseURL, "en");
-    await api.dispose();
-  };
   test.beforeAll(async ({ playwright }, info) => inEnglish(playwright, info.project.use.baseURL!));
   test.afterAll(async ({ playwright }, info) => inEnglish(playwright, info.project.use.baseURL!));
-
-  /** The program files the client's worker holds. */
-  const stored = (page: Page) =>
-    page.evaluate(async () => {
-      const names = (await caches.keys()).filter((name) => name.startsWith("slopelog-app-"));
-      const keys = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
-      return keys.flat().map((request) => new URL(request.url).pathname);
-    });
-  const controlledBy = (page: Page, worker: string) =>
-    page.waitForFunction((end) => navigator.serviceWorker.controller?.scriptURL.endsWith(end), worker);
-  const english = /^\/static\/app\/assets\/[^/]+$/;
-  const german = /^\/static\/app\/assets\/de\//;
-  const days = 'main a[href^="/app/days/"]';
-
-  /** Chooses in the settings and waits for the page that is loaded again. */
-  async function choose(page: Page, language: string) {
-    await page.goto("/app/settings");
-    await page.evaluate(() => Object.assign(window, { loadedBefore: true }));
-    await page.locator('main select:has(option[value="de"])').selectOption(language);
-    await page.locator("main form:has(select option[value=de]) button[type=submit]").click();
-    await page.waitForFunction(() => !("loadedBefore" in window));
-    await expect(page.locator("html")).toHaveAttribute("lang", language);
-  }
 
   test("German with its own files, without a new-version prompt, also without a signal; then English again", async ({ page, context }) => {
     test.slow();
     await page.goto("/app/");
     await controlledBy(page, "/app/sw.js");
     await page.reload();
-    await expect(page.locator(days).first()).toBeVisible();
-    const before = await page.locator(days).count();
+    await expect(page.locator(dayLinks).first()).toBeVisible();
+    const before = await page.locator(dayLinks).count();
     expect((await stored(page)).some((path) => english.test(path))).toBe(true);
 
     await choose(page, "de");
     await page.goto("/app/");
-    await expect(page.locator(days)).toHaveCount(before);
+    await expect(page.locator(dayLinks)).toHaveCount(before);
     // The German worker stores its files, and the English ones go once it has taken over
     await expect.poll(async () => (await stored(page)).some((path) => german.test(path))).toBe(true);
     await expect.poll(async () => (await stored(page)).filter((path) => english.test(path))).toEqual([]);
@@ -322,7 +330,7 @@ test.describe("the change of language", () => {
     await context.setOffline(true);
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("lang", "de");
-    await expect(page.locator(days)).toHaveCount(before);
+    await expect(page.locator(dayLinks)).toHaveCount(before);
     await context.setOffline(false);
 
     await choose(page, "en");
