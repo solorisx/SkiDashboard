@@ -65,9 +65,9 @@ test("an open pass: the only one is on its way, of several the next is named, an
 test("an open pass with too few days left says what it needs, and is not the next", () => {
   // 28, 29 and 30 April are left
   expect(lead([late("Muster Card", 3)], "2026-04-28", undefined)).toBe("Muster Card is on its way to paying off");
-  expect(lead([late("Muster Card", 4)], "2026-04-28", undefined)).toBe("Muster Card needs 4 more days to pay off");
-  expect(lead([late("B", 20), late("Muster Card", 12), paid("D")], "2026-04-28", undefined)).toBe("Muster Card needs 12 more days to pay off");
-  expect(lead([late("Muster Card", 12, { from_lowest: true })], "2026-04-28", undefined)).toBe("Muster Card needs at most 12 more days to pay off");
+  expect(lead([late("Muster Card", 4)], "2026-04-28", undefined)).toBe("Muster Card needs about 4 more days to pay off");
+  expect(lead([late("B", 20), late("Muster Card", 12), paid("D")], "2026-04-28", undefined)).toBe("Muster Card needs about 12 more days to pay off");
+  expect(lead([late("Muster Card", 12, { from_lowest: true })], "2026-04-28", undefined)).toBe("Muster Card needs at most about 12 more days to pay off");
   // One that can still make it is named, though another needs fewer days
   const longer = seasonPass({ name: "Year Card", valid_until: "2026-10-31", verdict: { state: "open", more_days: 9 } });
   expect(lead([late("Muster Card", 5), longer], "2026-04-28", undefined)).toBe("Year Card is the next to pay off");
