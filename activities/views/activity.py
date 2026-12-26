@@ -14,7 +14,6 @@ from django.contrib.gis.db.models.functions import AsGeoJSON, Centroid
 from django.http import Http404, HttpResponse
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils.http import content_disposition_header
 from itertools import groupby
 from operator import attrgetter
 import os
@@ -48,7 +47,7 @@ from ..badges import shown
 from ..delete_day import delete_day
 from ..ride_edits import Busy
 from ..utils.queries import get_user_activities_base_query
-from ..utils.seasons import get_seasons, parse_season_string
+from ..utils.seasons import get_seasons, local_date, parse_season_string
 
 logger = logging.getLogger(__name__)
 
@@ -610,40 +609,34 @@ class ActivityAPI(LoginRequiredMixin, View):
 
 @login_required
 def generate_share_image(request, activity_id):
-    """
-    Generate and download a shareable Instagram story-sized image for an activity.
+    """A day as a PNG for sharing, of any season. The figures and lines are those of ``GET /api/v1/days/{id}``."""
+    # Imported here: the API is not needed to load this module
+    from api.base import Scope
+    from api.days import day_figures, day_lines
 
-    Returns a PNG image with activity details, mini map, and statistics.
-    """
-    from ..utils.image_generator import generate_activity_share_image_bytes
+    from ..utils.day_image import day_image_bytes
 
-    # Get activity and verify ownership
-    activity = get_object_or_404(Activity, id=activity_id, user=request.user)
+    def answer(body, status=200, content_type="text/plain", **headers):
+        headers = {"Cache-Control": "private, no-store", "X-Slopelog-User": str(request.user.pk), **headers}
+        return HttpResponse(body, status=status, content_type=content_type, headers=headers)
+
+    scope = Scope(request.user)
+    days = scope.mine(Activity).select_related("ski_area", "user__userprofile")
+    activity = get_object_or_404(days, id=activity_id)
 
     limit = hit("share_image", request.user)
     if not limit.allowed:
-        response = HttpResponse(
-            f"Too many requests. Please try again in {wait_text(limit)}.", content_type="text/plain", status=429
-        )
-        response["Retry-After"] = str(limit.retry_after)
-        return response
+        text = f"Too many requests. Please try again in {wait_text(limit)}."
+        return answer(text, 429, **{"Retry-After": str(limit.retry_after)})
 
     try:
-        # Generate the image
-        img_bytes = generate_activity_share_image_bytes(activity)
-
-        # Create filename
-        activity_name_slug = "_".join(activity.name.split())[:30] if activity.name else "activity"
-        filename = f"{activity_name_slug}_{activity_id}_share.png"
-
-        # Return as downloadable PNG
-        response = HttpResponse(img_bytes.read(), content_type="image/png")
-        response["Content-Disposition"] = content_disposition_header(as_attachment=True, filename=filename)
-
-        logger.info(f"Generated share image for activity {activity_id} by user {request.user.id}")
-        return response
-
+        image = day_image_bytes(day_figures(scope, request.user, activity), day_lines(scope, activity))
+        filename = f"slopelog_{local_date(activity)}.png"
     except Exception as e:
         refund(limit)
         logger.error(f"Error generating share image for activity {activity_id}: {type(e).__name__}")
-        return HttpResponse("Error generating share image. Please try again later.", status=500)
+        return answer("Error generating share image. Please try again later.", 500)
+
+    return answer(
+        image.read(), content_type="image/png", **{"Content-Disposition": f'attachment; filename="{filename}"'}
+    )

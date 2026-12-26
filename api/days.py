@@ -361,12 +361,10 @@ def _badges(scope, activity, day_area):
     return sorted(badges, key=lambda badge: (-badge.rarity_order, badge.name))
 
 
-@router.get("/days/{day_id}", response=DayOut)
-def get_day(request, day_id: int):
-    activity = _day(request, day_id)
-    scope = request.scope
+def day_figures(scope, user, activity):
+    """What was ridden, what was new and the figures of a day, of any season: for its page and its picture."""
     bounds = days.season_of(activity)[1]
-    rides = days.day_rides(scope, request.user, [activity.pk], bounds)[activity.pk]
+    rides = days.day_rides(scope, user, [activity.pk], bounds)[activity.pk]
     laps = list(
         scope.mine(Lap)
         .filter(activity=activity)
@@ -374,25 +372,33 @@ def get_day(request, day_id: int):
         .values("id", "start_time", "end_time", "start_index_stream", "end_index_stream", "total_distance")
     )
     # Areas show all time, which a limited plan doesn't include
-    area = activity.ski_area_id if is_premium_user(request.user) else None
-    row = _row(activity, rides.values())
-    uncovered = row["processed"] and activity.ski_area is None and not row["lift_rides"]
-    start = activity.start_position
+    area = activity.ski_area_id if is_premium_user(user) else None
     return {
-        **row,
-        "trip": _day_trip(request, activity),
+        **_row(activity, rides.values()),
         "time_zone": str(activity_timezone(activity)),
-        "started_at": activity.start_time,
-        "ended_at": activity.start_time + activity.total_elapsed_time,
-        "other_areas": _other_areas(scope, activity),
         "new_in_season": days.new_counts(rides.values(), "is_new_season"),
         # Activity.total_distance of days imported before 2.0 includes the lifts
         "distance": sum(lap["total_distance"] for lap in laps) if laps else None,
         "longest_run": max((lap["total_distance"] for lap in laps if lap["id"] in rides), default=None),
         "season_day": days.season_day(scope, activity, bounds),
-        "area_lifts": days.area_lifts(scope, request.user, area, rides.values()) if area else None,
+        "area_lifts": days.area_lifts(scope, user, area, rides.values()) if area else None,
         "runs": _runs(activity, laps, rides),
-        "badges": _badges(scope, activity, row["area"]),
+    }
+
+
+@router.get("/days/{day_id}", response=DayOut)
+def get_day(request, day_id: int):
+    activity = _day(request, day_id)
+    figures = day_figures(request.scope, request.user, activity)
+    uncovered = figures["processed"] and activity.ski_area is None and not figures["lift_rides"]
+    start = activity.start_position
+    return {
+        **figures,
+        "trip": _day_trip(request, activity),
+        "started_at": activity.start_time,
+        "ended_at": activity.start_time + activity.total_elapsed_time,
+        "other_areas": _other_areas(request.scope, activity),
+        "badges": _badges(request.scope, activity, figures["area"]),
         **_season_pass(request, activity),
         "corrected": activity.manually_modified,
         "strava_url": activity.get_strava_url(),
@@ -412,10 +418,14 @@ def remove_day(request, day_id: int):
     return Status(204, None)
 
 
-@router.get("/days/{day_id}/map", response=DayMapOut)
-def get_day_map(request, day_id: int):
-    activity = _day(request, day_id)
-    lifts = request.scope.mine(LiftRide).filter(lap__activity=activity).values_list("aerialway_id", flat=True)
-    pistes = request.scope.mine(PisteRide).filter(lap__activity=activity).values_list("piste_id", flat=True)
+def day_lines(scope, activity):
+    """The track of a day and its lifts and pistes as lines, for the maps of its page and its picture."""
+    lifts = scope.mine(LiftRide).filter(lap__activity=activity).values_list("aerialway_id", flat=True)
+    pistes = scope.mine(PisteRide).filter(lap__activity=activity).values_list("piste_id", flat=True)
     lift_lines, piste_lines = area_maps.lines(set(lifts), set(pistes))
     return {"track": days.track_parts(activity), "lifts": lift_lines, "pistes": piste_lines}
+
+
+@router.get("/days/{day_id}/map", response=DayMapOut)
+def get_day_map(request, day_id: int):
+    return day_lines(request.scope, _day(request, day_id))

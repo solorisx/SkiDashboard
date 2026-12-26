@@ -1,36 +1,55 @@
-"""What the day's and the season's picture share. Without matplotlib, which only the day's map needs."""
+"""What the pictures of a day and of a season share: size, colours, fonts and text. Pillow alone."""
 
 import logging
 from functools import lru_cache
+from pathlib import Path
 
 from django.conf import settings
-from PIL import Image, ImageFont
+from PIL import Image, ImageDraw, ImageFont
+
+from core.templatetags.sl_format import num
 
 logger = logging.getLogger(__name__)
 
 # Image dimensions for Instagram story format
 IMAGE_WIDTH = 1080
 IMAGE_HEIGHT = 1920
+LEFT = 84
+RIGHT = IMAGE_WIDTH - LEFT
+WIDTH = RIGHT - LEFT
 
-# For names DejaVu can't write (Japanese, Chinese, Korean): Debian's fonts-wqy-microhei, one weight only
-CJK_FONT = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"
+# The dark theme's colours of static/css/design-tokens.css
+COLOR_BG = "#0f172a"
+COLOR_TEXT = "#f1f5f9"
+COLOR_SECONDARY = "#cbd5e1"
+COLOR_MUTED = "#b6c2d2"
+COLOR_NEW = "#ffd02e"
+COLOR_ON_NEW = "#0f172a"
+COLOR_RIDDEN = "#2dd4bf"
+
+# (regular, bold), of the Debian packages fonts-inter and fonts-dejavu-core
+FONTS = Path("/usr/share/fonts")
+INTER = (f"{FONTS}/opentype/inter/Inter-Regular.otf", f"{FONTS}/opentype/inter/Inter-Bold.otf")
+DEJAVU = (f"{FONTS}/truetype/dejavu/DejaVuSans.ttf", f"{FONTS}/truetype/dejavu/DejaVuSans-Bold.ttf")
+# For Japanese, Chinese and Korean, which neither has: fonts-wqy-microhei, one weight only
+CJK_FONT = f"{FONTS}/truetype/wqy/wqy-microhei.ttc"
+
+
+@lru_cache(maxsize=16)
+def _warn_not_loaded(path, error):
+    """Once per process: a picture asks for a font some thirty times."""
+    logger.warning(f"Font {Path(path).name} not loaded: {error}")
 
 
 def get_font(size, bold=False):
-    """
-    Get a font object. Falls back to default if custom fonts not available.
-    """
-    try:
-        return ImageFont.truetype(f"/usr/share/fonts/opentype/inter/Inter-{'Bold' if bold else 'Regular'}.otf", size)
-    except OSError:
-        pass
-    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
-    try:
-        return ImageFont.truetype(f"/usr/share/fonts/truetype/dejavu/{name}", size)
-    except Exception as e:
-        # The default font ignores the size: the texts would be tiny
-        logger.warning(f"Font {name} not loaded: {type(e).__name__}")
-        return ImageFont.load_default()
+    """Inter as in the app, without it DejaVu, whose letters are wider."""
+    for path in (INTER[bold], DEJAVU[bold]):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError as e:
+            _warn_not_loaded(path, type(e).__name__)
+    # Ignores the size: the texts would be tiny
+    return ImageFont.load_default()
 
 
 @lru_cache(maxsize=4096)
@@ -41,7 +60,7 @@ def _lacks(path, char):
     return mask.size == box.size and bytes(mask) == bytes(box)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=8)
 def _probe_font(path):
     return ImageFont.truetype(path, 20)
 
@@ -52,21 +71,22 @@ def one_line(name):
 
 
 def font_for(text, font):
-    """``font``, or the CJK font in its size when that one has more of ``text``'s letters than ``font``."""
+    """``font``, or DejaVu or the CJK font in its size, whichever lacks the fewest of ``text``'s letters."""
     path = getattr(font, "path", None)  # the default font has none
     if not isinstance(path, str) or text.isascii():
         return font
     letters = set(text)
-    missing = [char for char in letters if _lacks(path, char)]
-    if not missing:
-        return font
-    try:
-        if sum(_lacks(CJK_FONT, char) for char in letters) >= len(missing):
-            return font
-        return ImageFont.truetype(CJK_FONT, font.size)
-    except OSError as e:
-        logger.warning(f"CJK font not loaded: {type(e).__name__}")
-        return font
+    fewest = sum(_lacks(path, char) for char in letters)
+    for other in (DEJAVU["Bold" in path], CJK_FONT):
+        if not fewest:
+            break
+        try:
+            lacking = sum(_lacks(other, char) for char in letters)
+            if lacking < fewest:
+                font, fewest = ImageFont.truetype(other, font.size), lacking
+        except OSError as e:
+            _warn_not_loaded(other, type(e).__name__)
+    return font
 
 
 def hex_to_rgb(hex_color):
@@ -75,7 +95,7 @@ def hex_to_rgb(hex_color):
     return tuple(int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
 
 
-def _cut_to_width(draw, text, font, max_width):
+def cut_to_width(draw, text, font, max_width):
     """``text``, or its start and "…" when it is wider than ``max_width`` pixels."""
     if draw.textlength(text, font=font) <= max_width:
         return text
@@ -84,15 +104,43 @@ def _cut_to_width(draw, text, font, max_width):
     return f"{text.rstrip()}…"
 
 
-def _draw_brand(img, draw, text, middle_y, mark_height, font_size, left=None, color="#ffffff"):
-    """The mark and ``text`` side by side on the line ``middle_y``: from ``left``, else centred together."""
+def draw_brand(picture):
+    """The mark and the name at the top left."""
     mark = Image.open(settings.BASE_DIR / "static" / "brand" / "mark-dark.png").convert("RGBA")
-    mark = mark.resize((round(mark.width * mark_height / mark.height), mark_height), Image.Resampling.LANCZOS)
-    font = get_font(font_size, bold=True)
-    gap = 20
-    if left is None:
-        # Where the letters end: the font's advance width adds blank space after the last one
-        text_mask, (text_offset, _) = font.getmask2(text, anchor="lm")
-        left = round((IMAGE_WIDTH - mark.width - gap - text_offset - text_mask.getbbox()[2]) / 2)
-    img.paste(mark, (left, middle_y - mark_height // 2), mark)
-    draw.text((left + mark.width + gap, middle_y), text, fill=hex_to_rgb(color), anchor="lm", font=font)
+    mark = mark.resize((round(mark.width * 72 / mark.height), 72), Image.Resampling.LANCZOS)
+    picture.image.paste(mark, (LEFT, 110), mark)
+    picture.text(LEFT + mark.width + 20, 146, "Slopelog", get_font(42, bold=True))
+
+
+def count_of(number, word):
+    """ "1 lift", "3 lifts"."""
+    return f"{num(number)} {word}{'' if number == 1 else 's'}"
+
+
+def fitted_font(draw, text, size, max_width, bold=True):
+    """The font of ``size``, or a smaller one in which ``text`` is at most ``max_width`` wide."""
+    font = get_font(size, bold)
+    width = draw.textlength(text, font=font)
+    return font if width <= max_width else get_font(int(size * max_width / width), bold)
+
+
+class Picture:
+    """An empty picture in the app's dark blue, and texts on it."""
+
+    def __init__(self):
+        self.image = Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), color=hex_to_rgb(COLOR_BG))
+        self.draw = ImageDraw.Draw(self.image)
+
+    def text(self, x, y, text, font, color=COLOR_TEXT, anchor="lm"):
+        self.draw.text((x, y), text, font=font, fill=hex_to_rgb(color), anchor=anchor)
+
+    def width(self, text, font):
+        return self.draw.textlength(text, font=font)
+
+    def runs(self, right, y, runs):
+        """(text, font, colour) side by side, ending at ``right``. Returns where they start."""
+        x = start = right - sum(self.width(text, font) for text, font, _ in runs)
+        for text, font, color in runs:
+            self.text(x, y, text, font, color)
+            x += self.width(text, font)
+        return start

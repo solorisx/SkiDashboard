@@ -148,7 +148,10 @@ SkiDashboard/
 │   ├── utils/
 │   │   ├── completeness.py     # Ski area completeness calculations
 │   │   ├── data_processing.py  # Data transformation utilities
-│   │   ├── image_generator.py  # Share image generation (Pillow/Matplotlib)
+│   │   ├── day_image.py        # Picture of a day to share (Pillow)
+│   │   ├── season_image.py     # Picture of a season to share (Pillow)
+│   │   ├── image_basics.py     # What the two share: colours, fonts, text
+│   │   ├── sign_lines.py       # The signs of web/src/lines/signs.tsx as lines
 │   │   ├── queries.py          # Reusable ORM query helpers
 │   │   └── seasons.py          # Season boundary management
 │   ├── views/
