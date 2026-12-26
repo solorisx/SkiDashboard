@@ -42,15 +42,15 @@ Polar users can bring ski days only through Strava or as files. Polar's [API v4]
 
 **The same day from Strava or a file:** the first recording stays, the later one is attached (ADR-0001 §3). An attached Polar copy stores no track.
 
-**Deleted days.** `IgnoredSource` gets optional `start` and `end`. Every delete here fills them, also for days from files, which so far left no row; such a row doesn't stop a new upload. Polar sessions that overlap a deleted day are skipped. Rows from before have no times: such a day can return once. Sessions deleted at Polar are not reported, so the day stays.
+**Deleted days.** `IgnoredSource` gets optional `start` and `end`. Every delete here fills them, also for days from files, which so far left no row; such a row doesn't stop a new upload. All rows are in the list of deleted days; restoring one lets Polar's copy come. Polar sessions that overlap a deleted day are skipped. Rows from before have no times: such a day can return once. Sessions deleted at Polar are not reported, so the day stays.
 
 **Disconnecting** deletes the connection; days stay. The agreement (3.3) also demands that the token is **revoked**; v4 documents no way. Polar is asked before others can connect.
 
-**Privacy.** The list returns all sports, with heart rate and notes. The Polar card and the privacy page say that it is read and only ski days are kept.
+**Privacy.** The list returns all sports, with heart rate and notes. The Polar card and the privacy page say that it is read and only ski days are kept. The page and the download also name the times kept of a deleted day.
 
 **Naming Polar** (3.1.5, 7.4). Polar is credited wherever its data or anything derived shows: days, totals, pictures, mails, download. No logo, and no name in advertising without written consent.
 
-**If the agreement ends** (8.3, 8.4: at once), a command deletes connections, tracks and all days from Polar. A day with a Strava or file copy attached is rebuilt from that copy, without its corrections; if that fails, it goes too. Totals and badges are recalculated. Backups with Polar data are replaced by a new one and deleted.
+**If the agreement ends** (8.3, 8.4: at once), a command deletes connections, tracks and all days from Polar. A day with a Strava or file copy attached is rebuilt from that copy, without its corrections. Polar's data goes at once; a rebuild that fails for a while is tried again. Totals and badges are recalculated. Backups with Polar data are replaced by a new one and deleted.
 
 **Switch.** Without client id and secret, Polar appears nowhere and no request is sent.
 
