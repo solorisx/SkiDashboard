@@ -200,6 +200,48 @@ class Content(SummaryMailTestCase):
 
 
 @override_settings(DEFAULT_FROM_EMAIL="from@example.test")
+class Device(SummaryMailTestCase):
+    def day(self, device):
+        return self.in_area(self.ride(at(2026, 1, 10), make_lift()), device_name=device)
+
+    def test_named_once_under_the_heading_and_not_in_the_subject(self):
+        subject, text, html = self.send(self.day("Garmin fēnix 6X"))
+        self.assertNotIn("Garmin", subject)
+        self.assertIn(f"\n{subject}\n10 January 2026 · Garmin fēnix 6X\n\n", text)
+        self.assertIn(">10 January 2026 · Garmin fēnix 6X</p>", html)
+        self.assertIn("margin: 0 0 8px; font-size: 26px", html)
+        self.assertEqual((text.count("Garmin"), html.count("Garmin")), (1, 1))
+
+    def test_as_it_is_shown(self):
+        _, text, html = self.send(self.day("garmin edge_530"))
+        for part in (text, html):
+            self.assertIn("10 January 2026 · Garmin edge 530", part)
+
+    def test_no_device_leaves_the_mail_as_it_was(self):
+        activity = self.day(None)
+        _, text, html = self.send(activity)
+        self.assertIn("\n1 new lift at Test Area\n10 January 2026\n\n", text)
+        self.assertIn(">10 January 2026</p>", html)
+        self.assertEqual(self.send(self.in_area(activity, device_name="StravaGPX"))[1:], (text, html))
+
+    def test_alone_where_the_heading_holds_the_date(self):
+        activity = make_activity(self.user, start_time=at(2026, 1, 10))
+        subject, text, html = self.send(activity)
+        self.assertNotIn("</p>\n        <p", html.split("</h1>")[1].split("m down")[0])
+        self.assertIn("margin: 0 0 24px; font-size: 26px", html)
+        Activity.objects.filter(pk=activity.pk).update(device_name="Garmin fēnix 6X")
+        subject, text, html = self.send(Activity.objects.get(pk=activity.pk))
+        self.assertIn(f"\n{subject}\nGarmin fēnix 6X\n\n", text)
+        self.assertIn(">Garmin fēnix 6X</p>", html)
+        self.assertNotIn(" · Garmin", text + html)
+
+    def test_escaped_in_html_only(self):
+        _, text, html = self.send(self.day('A<b>&"x"'))
+        self.assertIn(' · A<b>&"x"\n', text)
+        self.assertIn(" · A&lt;b&gt;&amp;&quot;x&quot;</p>", html)
+        self.assertNotIn("<b>", html)
+
+
 class OncePerDay(TestCase):
     """What queues the mail, with the queued task run here: there is no worker."""
 
