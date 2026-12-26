@@ -152,6 +152,7 @@ SkiDashboard/
 │   │   ├── completeness.py     # Ski area completeness calculations
 │   │   ├── data_processing.py  # Data transformation utilities
 │   │   ├── day_image.py        # Picture of a day to share (Pillow)
+│   │   ├── map_background.py   # The base map behind the lines of day_image.py
 │   │   ├── season_image.py     # Picture of a season to share (Pillow)
 │   │   ├── image_basics.py     # What the two share: colours, fonts, text
 │   │   ├── sign_lines.py       # The signs of web/src/lines/signs.tsx as lines
@@ -700,6 +701,9 @@ python3 manage.py shell
 - A browser tile key is public by nature: restrict it by domain/referrer at the provider. Tile requests send an origin-only Referer (`referrerPolicy: strict-origin-when-cross-origin`)
 - Leaflet inserts `MAP_TILE_ATTRIBUTION` as HTML. It is owner-controlled env; never fill it from user input
 - The new client fetches tiles, so the tile host must allow CORS (the current app doesn't need it); `{r}` in the URL becomes `@2x` on sharp screens
+- The picture of a ski day to share (`activities/utils/map_background.py`) has the same map behind its lines, in dark blue. The web server loads at most 15 tiles for it, over https only, with `OSM_USER_AGENT` and an origin-only Referer, so a key has to work for the server too: one that is restricted by Referer does, one restricted by IP address needs the server's. The tiles are kept for 7 days in `slopelog-tiles` in the temp directory, so a new container starts without them
+  - Without all tiles within 4 s the picture has no map, and one warning ("No map in a picture") names the host and the type of the error. After a 403, a 429 or a failed connection the process makes no attempt for 5 minutes
+  - The picture shows `MAP_TILE_ATTRIBUTION` as plain text. If that is too long for its line, there is no map
 - The new client's Content-Security-Policy takes the tile origins from `MAP_TILE_URL` (see `NEW_CLIENT_CSP` below)
 
 **Languages** (`core/languages.py`):
