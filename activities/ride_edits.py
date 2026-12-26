@@ -15,12 +15,14 @@ from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.core.cache.backends.db import DatabaseCache
 from django.db import OperationalError, connection, transaction
+from django.db.models import DateTimeField, ExpressionWrapper, F, Prefetch
 
 from osm import area_map, history
-from osm.models import Piste
-from osm.nearby import along, gone_parts, pistes_near
+from osm.models import Aerialway, Piste, Station
+from osm.nearby import along, gone_parts, pistes_from, pistes_near
 
-from .activity_parser import NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE
+from .activity_parser import NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE, _leg_uphill, _stations_along_lifts
+from .added_laps import lap_keys
 from .badges import assign_badges, schedule_badge_refresh
 from .corrections import record, snapshot
 from .days import _counted_q, _day_piste_rides, _text, _whole_pistes
@@ -53,6 +55,10 @@ class AlreadyInRun(Exception):
     """The run has the piste already, so that nothing would change."""
 
 
+class NoRoom(Exception):
+    """The minute of an added lap is in a run, a ride or another recording, or the day has no run."""
+
+
 class Gone(Exception):
     """The day, or the "ride", the "lap" or the "target" lap of a move, is not the user's any more."""
 
@@ -73,9 +79,22 @@ def lap_end(lap):
     return lap.end_time or lap.start_time + lap.total_elapsed_time
 
 
-def piste_rides_of(lap, piste_id):
-    """The rides of the lap on any way of the whole piste that the way ``piste_id`` is part of."""
+def _of_run(ride):
+    """A ride as ``added_laps.lap_keys`` takes it."""
+    lap = ride.lap
+    return lap.pk, lap.start_time, lap.end_time, lap.total_elapsed_time, ride.timestamp
+
+
+def _run_pistes(lap):
+    """The piste rides of the run itself, without those of added laps."""
     rides = list(PisteRide.objects.filter(lap=lap).select_related("lap", "piste__way").order_by("timestamp", "id"))
+    keys = lap_keys((), map(_of_run, rides))[1]
+    return [ride for ride, key in zip(rides, keys) if key == lap.pk]
+
+
+def piste_rides_of(lap, piste_id):
+    """The rides of the run on any way of the whole piste that the way ``piste_id`` is part of."""
+    rides = _run_pistes(lap)
     ways = {ride.piste_id for ride in rides} | {piste_id}
     cutoff = history.cutoff()
     if cutoff:
@@ -101,13 +120,44 @@ def nearby_pistes(activity, lap):
     ``piste_ids`` are all counted ways, also those that are further away. ``metres`` is that of the nearest way, by
     ``osm.nearby.pistes_near``.
     """
+
+    def find(day, redrawn, on_day):
+        return pistes_near(lap.geom, lap.start_position, day, redrawn, on_day)
+
+    return _whole_pistes_found(activity, find, lap.geom, lap.start_position)
+
+
+def lift_top(lift):
+    """The position of the station at which the lift arrives going up, or None for a lift without stations."""
+    stations = Prefetch("station_nodes", Station.objects.select_related("node"))
+    ordered = _stations_along_lifts(Aerialway.objects.filter(pk=lift.pk).prefetch_related(stations))[lift.pk]
+    if not ordered:
+        return None
+    first, last = ordered[0], ordered[-1]
+    return (last if _leg_uphill(first, last) else first).node.geom
+
+
+def pistes_of_lift(activity, lift):
+    """As ``nearby_pistes``, around the top of the lift: ``metres`` is how near the nearest way comes to it."""
+    top = lift_top(lift)
+    if top is None:
+        return []
+
+    def find(day, redrawn, on_day):
+        return pistes_from(top, day, redrawn, on_day)
+
+    return _whole_pistes_found(activity, find, None, top)
+
+
+def _whole_pistes_found(activity, find, line, start):
+    """The whole pistes of the ways that ``find`` gives, ``line`` and ``start``: where it has looked."""
     cutoff = history.cutoff()
     day = local_date(activity)
     on_day = set()
     if cutoff:
         on_day = set(PisteRide.objects.filter(lap__activity=activity).values_list("piste_id", flat=True))
     redrawn = (NEWER_PISTE_METERS, REDRAWN_PISTE_SHARE)
-    found = pistes_near(lap.geom, lap.start_position, day, redrawn, on_day)
+    found = find(day, redrawn, on_day)
     counted = Piste.objects.filter(_counted_q())
     near = list(counted.filter(pk__in=list(found)))
     ids = {piste.pk for piste in near}
@@ -116,9 +166,7 @@ def nearby_pistes(activity, lap):
         names = [piste.name for piste in near if piste.name]
         refs = [piste.ref for piste in near if piste.ref]
         ids |= set(
-            counted.filter(pk__in=gone_parts(lap.geom, lap.start_position, names, refs, day, redrawn)).values_list(
-                "pk", flat=True
-            )
+            counted.filter(pk__in=gone_parts(line, start, names, refs, day, redrawn)).values_list("pk", flat=True)
         )
     # Gone ways the user has ridden join parts here as on the day and in ``_check_one_piste``, but are not offered
     whole = _whole_pistes(ids | _ridden_gone(activity.user_id, cutoff), cutoff)
@@ -190,7 +238,7 @@ def _check_one_piste(user, activity, lap, pistes, ridden):
 
 
 def _ridden_ways(lap):
-    return set(PisteRide.objects.filter(lap=lap).values_list("piste_id", flat=True))
+    return {ride.piste_id for ride in _run_pistes(lap)}
 
 
 def _new_ways(lap, pistes, present):
@@ -223,7 +271,7 @@ def swap_piste(user, activity_id, lap_id, piste_id, pistes, seen):
         ridden = _ridden_ways(lap)
         _check_one_piste(user, activity, lap, pistes, ridden)
         replaced = {ride.pk for ride in old}
-        elsewhere = set(PisteRide.objects.filter(lap=lap).exclude(pk__in=replaced).values_list("piste_id", flat=True))
+        elsewhere = {ride.piste_id for ride in _run_pistes(lap) if ride.pk not in replaced}
         new = _new_ways(lap, pistes, elsewhere)
         if not new or {piste.pk for piste in new} == {ride.piste_id for ride in old}:
             raise AlreadyInRun
@@ -423,3 +471,105 @@ def delete_piste(user, activity_id, lap_id, piste_id, seen):
         if not rides:
             raise Gone("ride")
         _delete_piste_rides(activity, rides)
+
+
+def _lap_minute(activity, time_of_day):
+    """The instant of a local time of day, on one of the dates of the recording: that nearest to it."""
+    zone = activity_timezone(activity)
+    start, end = activity.start_time, activity.start_time + activity.total_elapsed_time
+    first, last = start.astimezone(zone).date(), end.astimezone(zone).date()
+    dates = [first + timedelta(days=days) for days in range((last - first).days + 1)]
+    moments = [datetime.combine(date, time_of_day, zone).astimezone(dt_timezone.utc) for date in dates]
+    return min(moments, key=lambda moment: (max(start - moment, moment - end, timedelta()), moment))
+
+
+def _check_room(activity, laps, minute):
+    """``NoRoom`` unless the whole minute is outside every run, ride and other recording of the user."""
+    until = minute + timedelta(minutes=1)
+    if not laps or any(lap.start_time < until and lap_end(lap) >= minute for lap in laps):
+        raise NoRoom
+    ridden = {"lap__activity__user": activity.user_id, "timestamp__gte": minute, "timestamp__lt": until}
+    if LiftRide.objects.filter(**ridden).exists() or PisteRide.objects.filter(**ridden).exists():
+        raise NoRoom
+    others = Activity.objects.filter(user=activity.user_id, start_time__lt=until).exclude(pk=activity.pk)
+    end = ExpressionWrapper(F("start_time") + F("total_elapsed_time"), output_field=DateTimeField())
+    if others.annotate(end=end).filter(end__gte=minute).exists():
+        raise NoRoom
+
+
+def _write_lap(user, activity, lifts, pistes, time_of_day):
+    """The rides of one added lap: the lifts, then the ways of each piste as met from the top of the last lift."""
+    minute = _lap_minute(activity, time_of_day)
+    laps = list(Lap.objects.filter(activity=activity).order_by("lap_index"))
+    _check_room(activity, laps, minute)
+    # The next run holds them, after the last run that one
+    lap = next((lap for lap in laps if lap.start_time > minute), laps[-1])
+    ridden = _ridden_ways(lap)
+    top = lift_top(lifts[-1]) or lap.start_position
+    ways = {}
+    for piste in pistes:
+        _check_one_piste(user, activity, lap, piste, ridden)
+        new = {way.pk: way for way in piste if way.pk not in ways}
+        ways.update((pk, new[pk]) for pk in along(None, top, new))
+    rides = [LiftRide(lap=lap, aerialway=lift, uphill=True) for lift in lifts]
+    rides += [PisteRide(lap=lap, piste=way) for way in ways.values()]
+    for index, ride in enumerate(rides):
+        ride.timestamp = minute + timedelta(minutes=1) * index / len(rides)
+        ride.save()
+        kind = RideCorrection.Kind.LIFT_ADD if isinstance(ride, LiftRide) else RideCorrection.Kind.PISTE_ADD
+        record(activity, kind, ride.pk, None, snapshot(ride))
+
+
+def added_lap(activity, at):
+    """(lift rides, piste rides) of the added lap at the minute ``at``, in epoch seconds, or None.
+
+    None also if one of its rides was not added by hand.
+    """
+    if at % 60:
+        return None
+    try:
+        minute = datetime.fromtimestamp(at, dt_timezone.utc)
+        within = {"lap__activity": activity, "timestamp__gte": minute, "timestamp__lt": minute + timedelta(minutes=1)}
+    except (OverflowError, ValueError, OSError):
+        return None
+    lifts = list(LiftRide.objects.filter(**within).select_related("lap", "aerialway__way").order_by("timestamp", "id"))
+    pistes = list(PisteRide.objects.filter(**within).select_related("lap", "piste__way").order_by("timestamp", "id"))
+    keys = lap_keys(map(_of_run, lifts), map(_of_run, pistes))
+    found = []
+    for rides, rides_keys, kind in zip(
+        (lifts, pistes), keys, (RideCorrection.Kind.LIFT_ADD, RideCorrection.Kind.PISTE_ADD)
+    ):
+        rides = [ride for ride, key in zip(rides, rides_keys) if key != ride.lap_id]
+        rows = RideCorrection.objects.filter(activity=activity, kind=kind, ride_id__in=[ride.pk for ride in rides])
+        if {ride.pk for ride in rides} - set(rows.values_list("ride_id", flat=True)):
+            return None
+        found.append(rides)
+    return tuple(found) if found[1] else None
+
+
+def _remove_lap(activity, at):
+    found = added_lap(activity, at)
+    if found is None:
+        raise Gone("lap")
+    lifts, pistes = found
+    for ride in lifts:
+        record(activity, RideCorrection.Kind.LIFT_DELETE, ride.pk, snapshot(ride), None)
+        ride.delete()
+    _delete_piste_rides(activity, pistes)
+
+
+def add_lap(user, activity_id, lifts, pistes, time_of_day, seen):
+    """A lap that the recording missed: ``lifts`` in order, ``pistes`` each a list of the ways of one piste."""
+    with _correction(user, activity_id, seen) as activity:
+        _write_lap(user, activity, lifts, pistes, time_of_day)
+
+
+def replace_lap(user, activity_id, at, lifts, pistes, time_of_day, seen):
+    with _correction(user, activity_id, seen) as activity:
+        _remove_lap(activity, at)
+        _write_lap(user, activity, lifts, pistes, time_of_day)
+
+
+def delete_lap(user, activity_id, at, seen):
+    with _correction(user, activity_id, seen) as activity:
+        _remove_lap(activity, at)

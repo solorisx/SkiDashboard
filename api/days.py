@@ -1,6 +1,7 @@
 """Ski days: what was ridden, and what was new."""
 
 import datetime
+from collections import defaultdict
 from typing import Literal
 
 from django.contrib.gis.db.models.functions import Area
@@ -287,32 +288,59 @@ def _other_areas(scope, activity):
 
 
 def _runs(activity, laps, rides):
-    """The laps with rides, in order. Lifts taken after a lap's run are an entry of their own, after it."""
-    before, after = {}, {}
+    """The laps with rides, in order. Lifts taken after a lap's run are an entry of their own, after it, and so is
+    every lap that the user added before or after it.
+    """
+    added = defaultdict(list)
+    for key in rides:
+        if isinstance(key, tuple):
+            added[key[0]].append(key[1])
+    # (lap, entry before its run, entries after it): an entry is (its rides, the minute of an added lap or None)
+    found = []
     for lap in laps:
         ride = rides.get(lap["id"])
-        if not ride:
-            continue
         end = lap["end_time"]
-        later = [lift for lift in ride["lifts"] if end and lift["started_at"] >= end]
-        before[lap["id"]] = {**ride, "lifts": [lift for lift in ride["lifts"] if lift not in later]}
-        if later:
-            after[lap["id"]] = {"lifts": later, "pistes": []}
-    for found, after_run in ((before, False), (after, True)):
-        if not found:
+        minutes = sorted(added.get(lap["id"], ()))
+        before = [(rides[lap["id"], minute], minute) for minute in minutes if minute < lap["start_time"]]
+        after = [(rides[lap["id"], minute], minute) for minute in minutes if minute >= lap["start_time"]]
+        if ride:
+            later = [lift for lift in ride["lifts"] if end and lift["started_at"] >= end]
+            before.append(({**ride, "lifts": [lift for lift in ride["lifts"] if lift not in later]}, None))
+            if later:
+                after.append(({"lifts": later, "pistes": []}, None))
+        found.append((lap, before, after))
+    began, ended = activity.start_time, activity.start_time + activity.total_elapsed_time
+    for side, after_run in ((1, False), (2, True)):
+        lift_ids = {
+            entry[0]["id"]: [lift["lift_id"] for ride, _ in entry[side] for lift in ride["lifts"]]
+            for entry in found
+            if entry[side]
+        }
+        if not lift_ids:
             continue
-        lift_ids = {lap_id: [lift["lift_id"] for lift in ride["lifts"]] for lap_id, ride in found.items()}
         unrecorded = days.unrecorded_lifts(activity, laps, lift_ids, after_run)
-        for lap_id, ride in found.items():
-            for lift in ride["lifts"]:
-                lift["recorded"] = (lap_id, lift["lift_id"]) not in unrecorded
+        for entry in found:
+            for ride, minute in entry[side]:
+                # The recording holds nothing of a lap added for before its start or after its end
+                outside = minute is not None and not began <= minute <= ended
+                for lift in ride["lifts"]:
+                    lift["recorded"] = not outside and (entry[0]["id"], lift["lift_id"]) not in unrecorded
     runs = []
-    for lap in laps:
-        for ride in (before.get(lap["id"]), after.get(lap["id"])):
-            # A lap with nothing but unnamed pistes that don't count has no items
-            if ride and (ride["lifts"] or ride["pistes"]):
-                starts = [lift["started_at"] for lift in ride["lifts"]]
-                runs.append({"started_at": min(starts, default=lap["start_time"]), **ride})
+    for lap, before, after in found:
+        previous = None  # the start of the added lap before the run
+        after_runs = []
+        for entries, listed in ((before, runs), (after, after_runs)):
+            for ride, minute in entries:
+                # A lap with nothing but unnamed pistes that don't count has no items
+                if not (ride["lifts"] or ride["pistes"]):
+                    continue
+                started = min((lift["started_at"] for lift in ride["lifts"]), default=minute or lap["start_time"])
+                # A run with a lift from before the added lap would stand after it with an earlier time
+                if entries is before and minute is None and previous and started < previous:
+                    started = lap["start_time"]
+                previous = started if minute is not None else None
+                listed.append({"started_at": started, **ride})
+        runs += sorted(after_runs, key=lambda run: run["started_at"])
     return runs
 
 
