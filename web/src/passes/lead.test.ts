@@ -80,6 +80,23 @@ test("one paid off while another lacks prices: what is known", () => {
   expect(lead([without, paid("A"), paid("B"), unused("D")], NOW, undefined)).toBe("2 of your 4 passes have paid off");
 });
 
+test("with an earlier pass on the page, the sentences that count passes mean the current ones", () => {
+  const old = seasonPass({ name: "Old", valid_until: "2026-01-01", verdict: { state: "not_paid_off" } });
+  const some = { ...unpriced, name: "C" };
+  expect(lead([paid("A"), paid("B"), old], NOW, undefined)).toBe("Your current passes have paid off and saved you CHF 452");
+  expect(lead([paid("A"), paid("B", chf("0.00")), old], NOW, undefined)).toBe("Your current passes have all paid off");
+  expect(lead([paid("A"), paid("B"), unused("C"), old], NOW, undefined)).toBe("The current passes you have used have paid off and saved you CHF 452");
+  expect(lead([paid("A"), paid("B", chf("0.00")), unused("C"), old], NOW, undefined)).toBe("The current passes you have used have paid off");
+  expect(lead([paid("A"), paid("B"), some, old], NOW, undefined)).toBe("2 of your 3 current passes have paid off");
+});
+
+test("a pass with unknown days to go is never the next", () => {
+  expect(lead([open("A", null), paid("B")], NOW, undefined)).toBe("B has paid off");
+  expect(lead([open("A", null), open("C", null)], NOW, undefined)).toBeNull();
+  // Another that is too late is told instead
+  expect(lead([open("A", null), seasonPass({ name: "Muster Card", verdict: { state: "open", more_days: 60 } })], NOW, undefined)).toBe("Muster Card needs about 60 more days to pay off");
+});
+
 test("prices missing", () => {
   expect(lead([unpriced], NOW, undefined)).toBe("Ticket prices are missing to say if your pass pays off");
   expect(lead([unpriced, unpriced], NOW, undefined)).toBe("Ticket prices are missing to say if your passes pay off");
