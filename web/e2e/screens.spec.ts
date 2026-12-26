@@ -124,7 +124,7 @@ const busy = (total: number, fresh = 11) => ({
   distance: 86_400,
   longest_run: 7350,
   season_day: 23,
-  area_lifts: { ridden: Math.ceil(total * 0.7), total, new: Math.min(fresh, Math.ceil(total * 0.7)) },
+  area_lifts: { ridden: Math.ceil(total * 0.7), total, new: Math.min(fresh, Math.ceil(total * 0.2)), today: Math.ceil(total * 0.4) },
   runs: [
     { started_at: "2026-03-20T08:05:00Z", lifts: lifts.map((lift) => ({ ...lift, is_new_ever: fresh > 0 })), pistes: [] },
     { started_at: "2026-03-20T09:05:00Z", lifts: [], pistes: pistes.map((p) => ({ ...p, is_new_ever: fresh > 0 && p.is_new_ever })) },
@@ -708,6 +708,27 @@ for (const theme of ["light", "dark"] as const) {
         await checkScreen(name);
       });
     }
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`${theme}, a day's lifts`, () => {
+    test.use({ theme });
+    test("on a narrow screen with large text the two counts wrap and the boxes stay", async ({ page }, info) => {
+      test.skip(info.project.name !== "phone", "sets its own window size");
+      await page.setViewportSize({ width: 320, height: 740 });
+      await mockDay(page, { ...busy(17), area_lifts: { ridden: 11, total: 17, new: 2, today: 7 } });
+      await page.goto("/app/days/1");
+      const all = page.getByText("11 of 17 lifts ridden", { exact: true });
+      const today = page.getByText("7 on this day, 2 of them new", { exact: true });
+      await expect(today).toBeVisible();
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      expect((await today.boundingBox())!.y).toBeGreaterThanOrEqual((await all.boundingBox())!.y + (await all.boundingBox())!.height - 1);
+      const kinds = await page.locator("[data-box]").evaluateAll((boxes) => boxes.map((box) => box.getAttribute("data-box")![0]).join(""));
+      expect(kinds).toBe("rrrrrnnbbbbllllll");
+      await page.locator("section[aria-labelledby=area]").screenshot({ path: `e2e-results/screens/day-lifts-320-large-text-${theme}.png` });
+    });
   });
 }
 
@@ -6856,6 +6877,8 @@ for (const { name, path, mock, filled, empty, stroked, mark } of FORCED) {
       // Beside the ridden ones a new box differs by more than its colour
       await expect.soft(page.locator('[data-box="new"]').first()).toHaveCSS("background-image", /repeating-linear-gradient/);
       await expect.soft(page.locator('[data-box="ridden"]').first()).toHaveCSS("background-image", "none");
+      // Ridden before the day, not on it
+      await expect.soft(page.locator('[data-box="before"]').first()).toHaveCSS("background-color", text!);
     }
     if (stroked) await expect.soft(page.locator(stroked).first()).toHaveCSS("stroke", highlight!);
     if (mark) await expect.soft(page.locator(mark).first()).toHaveCSS("background-color", text!);

@@ -73,7 +73,7 @@ def make_day(*runs, new=(0, 0), season=(0, 0), **values):
         "longest_run": 6_190.0,
         "lift_rides": sum(len(run["lifts"]) for run in runs),
         "season_day": 4,
-        "area_lifts": {"ridden": 11, "total": 17, "new": new[1]},
+        "area_lifts": {"ridden": 11, "total": 17, "new": new[1], "today": 7},
         "runs": list(runs),
         **values,
     }
@@ -158,7 +158,7 @@ class DrawingTests(SimpleTestCase):
                 longest_run=99_900.0,
                 lift_rides=1_234,
                 season_day=365,
-                area_lifts={"ridden": 1, "total": total, "new": min(1, new[1])},
+                area_lifts={"ridden": total, "total": total, "new": min(1, new[1]), "today": total},
             )
             lines = make_lines([line(1, point, other)], [line(1, other, point)], TRACK)
             for inter in (image_basics.INTER, ("/nonexistent/a.otf", "/nonexistent/b.otf")):
@@ -191,6 +191,7 @@ class DrawingTests(SimpleTestCase):
                 "Piste 5a",
                 "11 of 17 lifts",
                 " ridden so far",
+                "7 on this day",
                 "7\u202f075",
                 "metres down",
                 *("Distance skied", "45.5 km", "Longest run", "6.2 km", "Lift rides", "3", "Day of the season", "4"),
@@ -213,7 +214,7 @@ class DrawingTests(SimpleTestCase):
                 *("Slopelog", "Alpenfirst", "24. Dez. 2025 · Garmin fēnix 6X", "1 neue Piste", "2 neue Bahnen"),
                 *("slopelog.com", "Kartendaten © OpenStreetMap"),
                 *("Bahn ohne Namen", "Lift", "Piste 5a", "Piste ohne Namen"),
-                *("11 von 17 Bahnen", " bisher gefahren", "7\u202f075", "Höhenmeter abwärts"),
+                *("11 von 17 Bahnen", " bisher gefahren", "7 an diesem Tag", "7\u202f075", "Höhenmeter abwärts"),
                 *("Strecke", "45.5 km", "Längste Abfahrt", "6.2 km", "Fahrten", "2", "Skitag der Saison", "4"),
             ],
         )
@@ -229,7 +230,7 @@ class DrawingTests(SimpleTestCase):
                 ),
                 *("slopelog.com", "Données de la carte © OpenStreetMap"),
                 *("Remontée sans nom", "Lift", "Piste 5a", "Piste sans nom"),
-                *("11 sur 17 remontées", " déjà parcourues", "7\u202f075", "m de descente"),
+                *("11 sur 17 remontées", " déjà parcourues", "7 ce jour-là", "7\u202f075", "m de descente"),
                 *("Distance", "45,5 km", "Plus longue descente", "6,2 km"),
                 *("Trajets en remontée", "2", "Jour de la saison", "4"),
             ],
@@ -345,18 +346,56 @@ class DrawingTests(SimpleTestCase):
         rows = texts[texts.index("Map data © OpenStreetMap") + 1 : texts.index("11 of 17 lifts")]
         self.assertEqual(rows, ["2×", "B", "C", "A", "Lift 4", "2×", "Two", "New", "One", "Unnamed piste"])
 
+    def boxes(self, lifts, spots):
+        """The colours at ``spots`` of the boxes of a day with one row of a lift, and the texts."""
+        image, texts = self.render(make_day(run(lift(1)), area_lifts=lifts))
+        # One row of a lift under them: 1770 - 62 - 34 is their foot
+        return [image.getpixel((round(x), 1654)) for x in spots], texts
+
+    def fills(self, *kinds):
+        """[colour] of (count, kind) pairs."""
+        colours = {
+            "ridden": image_basics.COLOR_RIDDEN,
+            "new": image_basics.COLOR_NEW,
+            "before": day_image.COLOR_RIDDEN_BEFORE,
+            "left": image_basics.COLOR_BG,
+        }
+        return [rgb(colours[kind]) for count, kind in kinds for _ in range(count)]
+
     def test_the_boxes(self):
-        for total, spots in ((4, (90, 320, 560, 790)), (172, (90, 400, 700, 990))):
-            with self.subTest(total=total):
-                lifts = {"ridden": total // 2, "total": total, "new": 1 if total == 4 else total // 4}
-                image, texts = self.render(make_day(run(lift(1)), area_lifts=lifts))
-                self.assertIn(f"{total // 2} of {total} lifts", texts)
-                # One row of a lift under it: 1770 - 62 - 34 is its foot
-                colors = [image.getpixel((x, 1654)) for x in spots]
-                ridden, new, empty = map(
-                    rgb, (image_basics.COLOR_RIDDEN, image_basics.COLOR_NEW, image_basics.COLOR_BG)
-                )
-                self.assertEqual(colors, [ridden, new, empty, empty])
+        step = (image_basics.WIDTH + 8) / 17
+        middles = [image_basics.LEFT + i * step + (step - 8) / 2 for i in range(17)]
+
+        colors, texts = self.boxes({"ridden": 11, "total": 17, "new": 2, "today": 7}, middles)
+
+        self.assertEqual(colors, self.fills((5, "ridden"), (2, "new"), (4, "before"), (6, "left")))
+        self.assertIn("11 of 17 lifts", texts)
+        self.assertIn("7 on this day", texts)
+
+    def test_more_than_sixty_lifts_are_a_bar_in_the_same_order(self):
+        lifts = {"ridden": 90, "total": 200, "new": 20, "today": 50}
+        # Ridden to 30 of 200, new to 50, ridden before to 90: a spot at both ends of each part
+        parts = ((0, 30), (30, 50), (50, 90), (90, 200))
+        width = image_basics.WIDTH / 200
+        spots = [image_basics.LEFT + at for part in parts for at in (part[0] * width + 4, part[1] * width - 4)]
+
+        colors, texts = self.boxes(lifts, spots)
+
+        kinds = ((2, "ridden"), (2, "new"), (2, "before"), (2, "left"))
+        self.assertEqual(colors, self.fills(*kinds))
+        self.assertIn("50 on this day", texts)
+
+    def test_nothing_about_the_day_without_a_lift_of_it(self):
+        colors, texts = self.boxes({"ridden": 1, "total": 4, "new": 0, "today": 0}, (190, 420))
+
+        self.assertEqual(colors, self.fills((1, "before"), (1, "left")))
+        self.assertFalse([text for text in texts if "on this day" in text])
+
+    def test_the_lifts_of_the_day_in_each_language(self):
+        lifts = {"ridden": 111, "total": 172, "new": 100, "today": 101}
+        for language, text in (("de", "101 an diesem Tag"), ("fr", "101 ce jour-là")):
+            with self.subTest(language), translation.override(language):
+                self.assertIn(text, self.boxes(lifts, ())[1])
 
     def ink(self, image, box=(0, 400, 1080, 1300)):
         """The box in which something is drawn on the background, within ``box``."""
@@ -683,6 +722,7 @@ class SameAsTheAppTests(SimpleTestCase):
             (day_image.COLOR_CARD, "bg-card"),
             (day_image.COLOR_BORDER, "border"),
             (day_image.COLOR_LEFT, "text-faint"),
+            (day_image.COLOR_RIDDEN_BEFORE, "ridden-before"),
             (day_image.COLOR_SIGN, "on-primary"),
             (day_image.COLOR_TRACK, "chart-6"),
             (day_image.COLOR_FAINT_TRACK, "border-strong"),

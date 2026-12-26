@@ -315,6 +315,8 @@ export const app: Texts<typeof english> = {
   "group.unknown": "Nicht eingestufte Pisten",
   "area.progressNew.one": "{ridden} von {count} Bahn gefahren, {fresh} neu an diesem Tag",
   "area.progressNew.other": "{ridden} von {count} Bahnen gefahren, {fresh} neu an diesem Tag",
+  "area.today": "{today} an diesem Tag",
+  "area.todayNew": "{today} an diesem Tag, {fresh} davon neu",
   "area.seeLeft.one": "Die letzte offene ansehen",
   "area.seeLeft.other": "Die {count} noch offenen ansehen",
   "area.see": "Gebiet ansehen",

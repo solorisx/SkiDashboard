@@ -324,6 +324,8 @@ export const app: Texts<typeof english> = {
   "area.progressNew.one": "Remontée parcourue : {ridden} sur {count}, dont {fresh} pour la première fois ce jour-là",
   "area.progressNew.other":
     "Remontées parcourues : {ridden} sur {count}, dont {fresh} pour la première fois ce jour-là",
+  "area.today": "{today} ce jour-là",
+  "area.todayNew": "{today} ce jour-là, dont {fresh} pour la première fois",
   "area.seeLeft.one": "Voir celle qu’il vous reste",
   "area.seeLeft.other": "Voir les {count} qu’il vous reste",
   "area.see": "Voir le domaine",

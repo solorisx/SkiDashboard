@@ -56,6 +56,11 @@
     background: CanvasText;
     box-shadow: 0 0 0 2px Canvas;
   }
+  /* Ridden before the day shown: apart from ridden and new */
+  .bg-ridden-before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
   /* A grade is its colour */
   [class*="bg-sign-"] {
     forced-color-adjust: none;

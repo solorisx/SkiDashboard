@@ -114,6 +114,8 @@
     /* Ridden, in the client: petrol. >= 3:1 on page and card, what stands on it >= 4.5:1 */
     --sl-ridden:    #0f766e;
     --sl-on-ridden: #ffffff;
+    /* Ridden before, but not on the day shown: paler, >= 3:1 on the page */
+    --sl-ridden-before: #3f9c93;
 
     /* Rarity colours */
     --sl-rarity-bronze:    #cd7f32;
@@ -138,6 +140,7 @@ html.dark,
 
     --sl-ridden:    #2dd4bf;
     --sl-on-ridden: #0f172a;
+    --sl-ridden-before: #0f766e;
 
     --sl-link:              #7dd3fc;   /* sky-300 */
     --sl-link-hover:        #bae6fd;   /* sky-200 */
