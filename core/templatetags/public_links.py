@@ -1,5 +1,7 @@
 """Links between the public pages (core/public_pages.py), and between the languages of one."""
 
+from urllib.parse import quote
+
 from django import template
 from django.utils.html import format_html_join
 
@@ -50,8 +52,8 @@ def language_switch(context):
     current = getattr(request, "public_language", "en")
     if len(live()) < 2 or not request.resolver_match:
         return {}
-    # A result of the calculator stands in the address and stays. What it refused isn't repeated on the page
-    query = f"?{request.META['QUERY_STRING']}" if context.get("result") else ""
+    # What was entered in the calculator stands in the address and stays
+    query = "?" + quote(request.META["QUERY_STRING"], safe="=&:%+") if context.get("inputs") else ""
     languages = [
         {
             "code": language,

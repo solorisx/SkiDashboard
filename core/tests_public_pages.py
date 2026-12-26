@@ -240,7 +240,7 @@ class SearchEngineTests(PublicPagesTestCase):
                     links = re.findall(
                         r'<a href="([^"]*)" lang="(\w+)" hreflang="(\w+)"( aria-current="page")?>(\w+)', switch
                     )
-                    kept = query.replace("&", "&amp;") if status == 200 else ""
+                    kept = query.replace("&", "&amp;")
                     self.assertEqual(
                         links,
                         [
@@ -438,7 +438,7 @@ class ListTests(PublicPagesTestCase):
                     [area["name"] for area in areas]
                     for one in lists
                     for name, areas in one
-                    if name[:3] in ("Swi", "Sch", "Sui")
+                    if name in ("Switzerland", "Schweiz", "Suisse")
                 ]
                 self.assertEqual(
                     swiss,
