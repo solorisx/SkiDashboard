@@ -282,8 +282,8 @@ def _visits(request, period):
     return activities.filter(start_time__range=period) if period else activities
 
 
-def _last_visits(request, period):
-    """{area id: local date of the user's latest activity there}."""
+def _latest_visits(request, period):
+    """{area id: id of the user's latest activity assigned to it}."""
     activities = _visits(request, period)
     latest = dict(
         activities.values("ski_area_id").annotate(last=Max("start_time")).values_list("ski_area_id", "last").order_by()
@@ -291,9 +291,25 @@ def _last_visits(request, period):
     if not latest:
         return {}
     rows = activities.filter(start_time__in=list(latest.values())).values_list("pk", "ski_area_id", "start_time")
-    newest = {area_id: pk for pk, area_id, start in rows if latest[area_id] == start}
+    return {area_id: pk for pk, area_id, start in rows if latest[area_id] == start}
+
+
+def _last_visits(request, period):
+    """{area id: local date of the user's latest activity there}."""
+    newest = _latest_visits(request, period)
     days = local_dates(newest.values())
     return {area_id: days[pk] for area_id, pk in newest.items()}
+
+
+def _latest_rides(request, model, field, period):
+    """{lift or piste way id: (start, activity id)} of the user's latest activity with a ride on it."""
+    rows = (
+        _rides(request, model, period)
+        .order_by(field, "-lap__activity__start_time", "-lap__activity_id")
+        .distinct(field)
+        .values_list(field, "lap__activity__start_time", "lap__activity_id")
+    )
+    return {line: (start, activity) for line, start, activity in rows}
 
 
 def _pass_areas(request, period):
@@ -380,9 +396,9 @@ class _AreaLines(NamedTuple):
         }
 
 
-def _area_lines(request, area_ids, period):
+def _area_lines(request, area_ids, period, ridden_lifts=None, members=None):
     cutoff = days.cutoff_of(request.scope)
-    members = area_maps.members(area_ids, cutoff)
+    members = members or area_maps.members(area_ids, cutoff)
     excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
     lifts = {a: {pk for pk, kind in lines.items() if kind not in excluded} for a, lines in members.lifts.items()}
     pistes = {a: {pk for pk, counted in lines.items() if counted} for a, lines in members.pistes.items()}
@@ -391,33 +407,98 @@ def _area_lines(request, area_ids, period):
         lifts,
         pistes,
         piste_of,
-        _ridden_lift_ids(request, set().union(*lifts.values()), period),
+        _ridden_lift_ids(request, set().union(*lifts.values()), period) if ridden_lifts is None else ridden_lifts,
         *_ridden_ways(request, period, piste_of),
     )
 
 
+class _Listed(NamedTuple):
+    found: list  # [{id, name, country}] of the covered areas of the list, unsorted
+    lines: _AreaLines  # of these areas, and of some that are not listed
+    last: dict  # {area id: id of the activity that dates its last visit}
+
+
+def _listed(request, period, passes, visits):
+    """The areas of the list: those with a day assigned (``visits``, by area id), those on a pass, and those crossed
+    into.
+
+    A day counts for one area but can cross into the next. Such an area is listed if it holds a ridden line (a lift,
+    or a whole piste ridden over half) that is in no area listed for its days or a pass: a line that areas share
+    brings in none that the user may never have been to. Its last visit is the latest day with a ride inside it; so
+    is that of an area on a pass without a day of its own, if it holds a line of no area with a day.
+    """
+    on_pass = _on_a_pass(passes)
+    lifts = _latest_rides(request, LiftRide, "aerialway_id", period)
+    ways = _latest_rides(request, PisteRide, "piste_id", period)
+    listed = visits.keys() | on_pass
+    cutoff = days.cutoff_of(request.scope)
+    members = area_maps.members(listed, cutoff)
+    # Only an area with a ridden line outside the listed ones can be new to the list
+    excluded = LiftFilterConfig.get_excluded_lift_types(request.user)
+    outside_lifts = lifts.keys() - set().union(*members.lifts.values())
+    outside_ways = ways.keys() - set().union(*members.pistes.values())
+    candidates = area_maps.areas_of(outside_lifts, outside_ways, cutoff, excluded) - listed
+    covered = area_maps.covered().filter(pk__in=[*listed | candidates])
+    found = list(covered.values("id", "name", "country"))
+    ids = {area["id"] for area in found}
+    if more_ids := ids - listed:
+        more = area_maps.members(more_ids, cutoff)
+        members = area_maps.Members({**members.lifts, **more.lifts}, {**members.pistes, **more.pistes})
+    lines = _area_lines(request, sorted(ids), period, set(lifts), members)
+    ridden_pistes = {lines.piste_of.get(way, way) for way in lines.ridden_pistes}
+
+    def inside(area_id):
+        """The lines with a ride inside the area: ({lift id}, {piste id}, {way id})."""
+        rode = lines.pistes[area_id] & ways.keys()
+        pistes = {lines.piste_of.get(way, way) for way in rode} & ridden_pistes
+        return lines.lifts[area_id] & lifts.keys(), pistes, rode
+
+    def elsewhere(area_ids):
+        """The lifts and pistes of the areas."""
+        return (
+            set().union(*(lines.lifts[a] for a in area_ids)),
+            {lines.piste_of.get(way, way) for a in area_ids for way in lines.pistes[a]},
+        )
+
+    visited = ids & visits.keys()
+    of_days, of_list = elsewhere(visited), elsewhere(ids & (visits.keys() | on_pass))
+    last = {area_id: visits[area_id] for area_id in visited}
+    crossed = set()
+    for area_id in ids - visited:
+        own_lifts, own_pistes, rode = inside(area_id)
+        explained = of_days if area_id in on_pass else of_list
+        if own_lifts - explained[0] or own_pistes - explained[1]:
+            crossed.add(area_id)
+            last[area_id] = max([lifts[pk] for pk in own_lifts] + [ways[pk] for pk in rode])[1]
+    listed = visited | crossed | on_pass
+    return _Listed([area for area in found if area["id"] in listed], lines, last)
+
+
 @router.get("/areas", response=list[AreaOut])
 def areas(request, q: Search = "", season: str = ""):
-    """Without ``q``: the areas visited in the period or on a pass. With ``q``: covered areas by name.
+    """Without ``q``: the areas visited or crossed into in the period, or on a pass (``_listed``). With ``q``: covered
+    areas by name, ``last_visit`` by assigned days only.
 
     ``pistes`` counts whole pistes: in the total with at least one counted way, ridden once more than half of the
     length of its counted ways was. Its ``share`` is the ridden percentage of the length of all those ways.
     """
     period = _period(request, season)
-    visits = _last_visits(request, period)
-    on_pass = _on_a_pass(_pass_areas(request, period))
-    covered = area_maps.covered()
     if q:
-        found = _search(covered, q)
+        visits = _last_visits(request, period)
+        on_pass = _on_a_pass(_pass_areas(request, period))
+        found = _search(area_maps.covered(), q)
+        if not found:
+            return []
+        lines = _area_lines(request, [area["id"] for area in found], period)
     else:
-        found = list(covered.filter(pk__in=[*visits.keys() | on_pass]).values("id", "name", "country"))
+        passes = _pass_areas(request, period)
+        on_pass = _on_a_pass(passes)
+        found, lines, last = _listed(request, period, passes, _latest_visits(request, period))
+        dates = local_dates(set(last.values()))
+        visits = {area_id: dates[activity] for area_id, activity in last.items()}
         # Newest visit first, never visited last, then by name
         found.sort(key=lambda a: (a["name"].casefold(), a["id"]))
         found.sort(key=lambda a: visits.get(a["id"], datetime.date.min), reverse=True)
-    if not found:
-        return []
-
-    lines = _area_lines(request, [area["id"] for area in found], period)
     return [
         {
             "id": area["id"],
@@ -441,10 +522,10 @@ def area_totals(request, season: str = ""):
     """
     period = _period(request, season)
     passes = _pass_areas(request, period)
-    visited = set(_visits(request, period).values_list("ski_area_id", flat=True).order_by().distinct())
-    listed = area_maps.covered().filter(pk__in=[*visited | _on_a_pass(passes)])
-    found = sorted(listed.values_list("pk", flat=True))
-    lines = _area_lines(request, found, period)
+    # No dates here, so which areas have a day is enough
+    visited = _visits(request, period).values_list("ski_area_id", flat=True).order_by().distinct()
+    listed, lines, _ = _listed(request, period, passes, dict.fromkeys(visited))
+    found = sorted(area["id"] for area in listed)
     per_pass = []
     for _, (name, areas) in sorted(passes.items(), key=lambda entry: (entry[1][0].casefold(), str(entry[0]))):
         area_ids = sorted(areas.intersection(found))
