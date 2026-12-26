@@ -135,17 +135,21 @@ function Seasons({ seasons }: { seasons: Season[] }) {
   );
 }
 
-/** "281 pistes and 136 lifts ridden", as Areas counts them; "" with neither */
-function riddenText(pistes: number, lifts: number) {
-  const parts = [pistes > 0 && tn("recap.pistes", pistes), lifts > 0 && tn("recap.lifts", lifts)].filter((part) => !!part) as string[];
-  if (!parts.length) return "";
-  return t("recap.ridden", { lines: parts.length === 2 ? t("recap.and", { first: parts[0]!, second: parts[1]! }) : parts[0]! });
+/** "281 pistes and 136 lifts ridden", as Areas counts them; "" with neither. A kind alone has a sentence of its own. */
+export function riddenText(pistes: number, lifts: number) {
+  if (pistes > 0 && lifts > 0) {
+    return t("recap.ridden.both", { what: t("list.and", { first: tn("recap.pistes", pistes), second: tn("recap.lifts", lifts) }) });
+  }
+  if (pistes > 0) return tn("recap.ridden.pistes", pistes);
+  return lifts > 0 ? tn("recap.ridden.lifts", lifts) : "";
 }
 
 /** "187 ski days in 8 seasons and 14 areas" */
-function summary({ days, areas, seasons }: Recap) {
-  const text = tn("recap.inSeasons", seasons?.length ?? 0, { days: tn("recap.days", days) });
-  return areas.length ? tn("recap.andAreas", areas.length, { summary: text }) : text;
+export function summary({ days, areas, seasons }: Recap) {
+  const skied = tn("recap.days", days);
+  const count = seasons?.length ?? 0;
+  if (!areas.length) return tn("recap.inSeasons", count, { days: skied });
+  return tn("recap.andAreas", areas.length, { days: skied, inSeasons: tn("inSeasons", count) });
 }
 
 /** All seasons together; `children` come last. */
