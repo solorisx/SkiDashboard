@@ -80,15 +80,22 @@ def lap_end(lap):
 
 
 def _of_run(ride):
-    """A ride as ``added_laps.lap_keys`` takes it."""
+    """A ride as ``added_laps.lap_keys`` takes a lift ride."""
     lap = ride.lap
     return lap.pk, lap.start_time, lap.end_time, lap.total_elapsed_time, ride.timestamp
+
+
+def _keys(activity_id, lifts, pistes):
+    """``added_laps.lap_keys`` of the day's rides."""
+    rows = RideCorrection.objects.filter(activity=activity_id, kind=RideCorrection.Kind.PISTE_ADD)
+    added = set(rows.values_list("ride_id", flat=True))
+    return lap_keys(map(_of_run, lifts), [(*_of_run(ride), ride.pk in added) for ride in pistes])
 
 
 def _run_pistes(lap):
     """The piste rides of the run itself, without those of added laps."""
     rides = list(PisteRide.objects.filter(lap=lap).select_related("lap", "piste__way").order_by("timestamp", "id"))
-    keys = lap_keys((), map(_of_run, rides))[1]
+    keys = _keys(lap.activity_id, (), rides)[1]
     return [ride for ride, key in zip(rides, keys) if key == lap.pk]
 
 
@@ -534,7 +541,7 @@ def added_lap(activity, at):
         return None
     lifts = list(LiftRide.objects.filter(**within).select_related("lap", "aerialway__way").order_by("timestamp", "id"))
     pistes = list(PisteRide.objects.filter(**within).select_related("lap", "piste__way").order_by("timestamp", "id"))
-    keys = lap_keys(map(_of_run, lifts), map(_of_run, pistes))
+    keys = _keys(activity.pk, lifts, pistes)
     found = []
     for rides, rides_keys, kind in zip(
         (lifts, pistes), keys, (RideCorrection.Kind.LIFT_ADD, RideCorrection.Kind.PISTE_ADD)

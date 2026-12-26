@@ -14,7 +14,7 @@ from .test_lift_fallbacks import START
 
 
 class LapKeyTests(SimpleTestCase):
-    def test_rides_of_one_minute_outside_the_run_with_a_piste(self):
+    def test_rides_of_one_minute_outside_the_run_with_an_added_piste(self):
         def at(minute, second=0):
             return datetime(2026, 1, 15, 9, minute, second, tzinfo=timezone.utc)
 
@@ -22,12 +22,13 @@ class LapKeyTests(SimpleTestCase):
             return lap, at(5), end, timedelta(minutes=5), timestamp
 
         lifts = [ride(at(3)), ride(at(3, 20)), ride(at(4)), ride(at(7)), ride(at(12)), ride(at(3), lap=2)]
-        pistes = [ride(at(3, 40)), ride(at(5)), ride(at(10)), ride(at(12, 30), end=None)]
+        pistes = [(*ride(at(3, 40)), True), (*ride(at(5)), True), (*ride(at(10)), True)]
+        pistes += [(*ride(at(12, 30), end=None), True), (*ride(at(3), lap=2), False)]
 
         keys = lap_keys(lifts, pistes)
 
         self.assertEqual(keys[0], [(1, at(3)), (1, at(3)), 1, 1, (1, at(12)), 2])
-        self.assertEqual(keys[1], [(1, at(3)), 1, 1, (1, at(12))])
+        self.assertEqual(keys[1], [(1, at(3)), 1, 1, (1, at(12)), 2])
 
 
 class AddedLiftAfterTheEndTests(EdgeTestCase):

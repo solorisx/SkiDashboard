@@ -262,7 +262,18 @@ def day_rides(scope, user, activity_ids, bounds=None):
     )
     cutoff = cutoff_of(scope)
     piste_rides, ways = _day_piste_rides(scope.mine(PisteRide), activity_ids, cutoff)
-    lift_keys, piste_keys = lap_keys(map(_of_run, lift_rides), map(_of_run, piste_rides))
+    # The pistes that the user added or changed, for added laps and for what is listed
+    corrected = list(
+        RideCorrection.objects.filter(
+            activity__in=activity_ids,
+            activity__user=user,
+            kind__in=(RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT),
+        ).values_list("ride_id", "kind")
+    )
+    by_hand = {ride_id for ride_id, kind in corrected if kind == RideCorrection.Kind.PISTE_ADD}
+    lift_keys, piste_keys = lap_keys(
+        map(_of_run, lift_rides), [(*_of_run(ride), ride["id"] in by_hand) for ride in piste_rides]
+    )
     for ride, key in zip(lift_rides + piste_rides, lift_keys + piste_keys):
         ride["lap_id"] = key  # from here on, an added lap is a lap like any other
     lift_ids = {ride["aerialway_id"] for ride in lift_rides}
@@ -292,13 +303,7 @@ def day_rides(scope, user, activity_ids, bounds=None):
             }
         )
     borrowed = _borrowed_labels(piste_rides, pistes)
-    changed = set(
-        RideCorrection.objects.filter(
-            activity__in=activity_ids,
-            activity__user=user,
-            kind__in=(RideCorrection.Kind.PISTE_ADD, RideCorrection.Kind.PISTE_EDIT),
-        ).values_list("ride_id", flat=True)
-    )
+    changed = {ride_id for ride_id, _ in corrected}
     by_lap = defaultdict(list)
     for ride in piste_rides:
         by_lap[ride["lap__activity_id"], ride["lap_id"]].append(ride)

@@ -1435,7 +1435,10 @@ class AddedLaps(AddedLapTestCase):
         """Lifts outside the run without a piste, and pistes within it, make no lap."""
         self.lift_ride(self.laps[1], tokyo("09:20"))
         self.lift_ride(self.laps[1], tokyo("09:50"))
+        # Also a piste outside the run that the user didn't add
+        stray = PisteRide.objects.create(lap=self.laps[1], piste=self.new_way, timestamp=tokyo("09:20"))
         self.assertEqual(self.get()["laps"], [])
+        stray.delete()
         self.assertEqual([len(run["lifts"]) for run in self.get()["runs"]], [1, 2])
         self.assertEqual(
             self.entries(),
