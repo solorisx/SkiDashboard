@@ -173,6 +173,13 @@ WITH_LINES_SQL = f"""
         OR EXISTS ({LIFT_MEMBERS_SQL.replace(_ANY_AREA, "area.id = wanted.id")})
 """
 WITHOUT_LINES_KEY = "zz-areas-without-lines"  # "zz-": culled last
+# The reverse of ``members``: the areas of some lifts and counted piste ways
+AREAS_OF_LINES_SQL = f"""
+    SELECT area_id FROM ({LIFT_MEMBERS_SQL.replace(_ANY_AREA, "lift.id = ANY(%s)")}) AS lifts(area_id, line, kind, seen)
+    UNION
+    SELECT area_id FROM ({PISTE_MEMBERS_SQL.replace(_ANY_AREA, "piste.id = ANY(%s)")}) AS ways(area_id, line, counted, seen)
+    WHERE counted
+"""
 
 
 class Members(NamedTuple):
@@ -208,6 +215,18 @@ def without_lines():
 def covered_with_lines():
     """The covered areas as the public list and number name them: with something to ride."""
     return covered().exclude(pk__in=without_lines())
+
+
+def areas_of(lift_ids, piste_ids, cutoff, excluded):
+    """Ids of all ski areas, covered or not, that hold one of the living lifts or counted piste ways.
+
+    Lifts of the ``excluded`` types don't count. One query, none without a line.
+    """
+    if not lift_ids and not piste_ids:
+        return set()
+    with connection.cursor() as cursor:
+        cursor.execute(AREAS_OF_LINES_SQL, [list(lift_ids), list(excluded), cutoff, list(piste_ids), cutoff])
+        return {row[0] for row in cursor.fetchall()}
 
 
 def members(area_ids, cutoff=_READ):
