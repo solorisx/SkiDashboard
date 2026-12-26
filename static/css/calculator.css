@@ -23,6 +23,9 @@
 .box > * + * { margin-top: 0.75rem; }
 .calculator .box h2 { margin: 0; font-size: 1.125rem; }
 .calculator .verdict h2 { font-size: 1.5rem; line-height: 1.25; overflow-wrap: break-word; }
+@media (max-width: 30em) {
+    .calculator .verdict h2:where(:lang(de), :lang(fr)) { font-size: min(1.5rem, 11vw); }
+}
 .verdict > * + * { margin-top: 0.25rem; }
 .total { font-size: 1.125rem; font-weight: 800; }
 .small, .box small { font-size: 0.875rem; color: var(--sl-text-muted); }

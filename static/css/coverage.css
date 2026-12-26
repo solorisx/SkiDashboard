@@ -4,6 +4,7 @@
 /* With large text on a narrow screen, words stay whole */
 @media (max-width: 30em) {
     .coverage h1 { font-size: min(2rem, 15vw); }
+    .coverage h1:where(:lang(de), :lang(fr)) { font-size: min(2rem, 12vw); }
 }
 .coverage main { gap: 1rem; }
 /* landing.css puts its intro at the end of its column of the hero; here it is a row of the page */
