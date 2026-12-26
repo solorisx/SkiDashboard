@@ -210,11 +210,11 @@ class MapTests(OfflineTiles, SimpleTestCase):
             ("a redirect", lambda path: response(status=302), "ValueError", False),
             ("no connection", self.raising(ConnectionResetError(url)), "ConnectionResetError", True),
             ("no address", self.raising(OSError(url)), "OSError", True),
-            ("slow", self.raising(TimeoutError(url)), "TimeoutError", False),
+            ("slow", self.raising(TimeoutError(url)), "TimeoutError", True),
             ("too large", lambda path: tile() + bytes(150_000), "ValueError", False),
-            ("broken", lambda path: broken, "OSError", False),
-            ("no picture", lambda path: b"<html>", "UnidentifiedImageError", False),
-            ("another kind", lambda path: tile(kind="GIF"), "UnidentifiedImageError", False),
+            ("broken", lambda path: broken, "OSError", True),
+            ("no picture", lambda path: b"<html>", "UnidentifiedImageError", True),
+            ("another kind", lambda path: tile(kind="GIF"), "UnidentifiedImageError", True),
             ("another size", lambda path: tile(size=(4096, 4096)), "ValueError", False),
         ):
             with self.subTest(name):
@@ -261,7 +261,10 @@ class MapTests(OfflineTiles, SimpleTestCase):
                 self.serve(answer)
                 self.assert_no_map("TimeoutError", "tile.openstreetmap.org")
                 self.assertEqual(len(self.server.requests), 2)
-                self.assertEqual(map_background._paused_until, 0)
+                self.serve()
+                self.assertIsNone(self.map())
+                self.assertEqual(self.server.connections, [])
+                map_background._paused_until = 0
 
     def test_what_arrived_before_the_deadline_is_kept(self):
         self.map()
@@ -272,6 +275,7 @@ class MapTests(OfflineTiles, SimpleTestCase):
         with mock.patch.object(map_background, "SECONDS", 0.5):
             self.assertIsNone(self.map())
         end.set()
+        map_background._paused_until = 0
         for thread in threading.enumerate():
             if thread.name.endswith("(_fetch)"):
                 thread.join(5)

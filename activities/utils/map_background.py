@@ -36,7 +36,7 @@ MOST_DEGREES = 0.5  # from south to north: more is no ski area, and the lines wo
 TILE = 256
 MOST_BYTES = 150_000
 CHUNK = 16_384
-PAUSE = 300  # seconds without an attempt, after the server refused or couldn't be reached
+PAUSE = 300  # seconds without an attempt, after the server refused, couldn't be reached or was too slow
 
 COLOR_MIDDLE = "#2a3a53"
 COLOR_LIGHT = "#a9b7ca"
@@ -55,6 +55,7 @@ class Refused(ConnectionError):
 
 def map_background(bounds, size, referer):
     """The map of ``bounds`` (west, north, east, south) as an RGB image of ``size``, or None."""
+    global _paused_until
     host = "unknown"
     try:
         config = get_map_tile_config()
@@ -63,6 +64,8 @@ def map_background(bounds, size, referer):
         tiles = frame and _tiles(*frame, config, referer)
         return tiles and _look(_crop(tiles, *frame, size))
     except Exception as e:
+        if isinstance(e, OSError):  # refused, no connection or too slow: the next picture doesn't wait for it again
+            _paused_until = time.monotonic() + PAUSE
         logger.warning(f"No map in a picture, tiles of {host}: {type(e).__name__}")
         return None
 
@@ -144,29 +147,22 @@ def _fetch(connection, missing, headers, deadline, found):
 
 
 def _get(connection, path, headers, deadline):
-    global _paused_until
-    try:
-        if time.monotonic() < _paused_until:
-            raise Refused  # the other thread just was
-        _check_time(deadline)
-        connection.request("GET", path, headers=headers)
-        response = connection.getresponse()
-        if response.status in (403, 429):
-            raise Refused
-        if response.status != 200:
+    if time.monotonic() < _paused_until:
+        raise Refused  # the other thread just was
+    _check_time(deadline)
+    connection.request("GET", path, headers=headers)
+    response = connection.getresponse()
+    if response.status in (403, 429):
+        raise Refused
+    if response.status != 200:
+        raise ValueError
+    data = b""
+    while chunk := response.read1(CHUNK):  # read() would wait for the whole chunk
+        data += chunk
+        if len(data) > MOST_BYTES:
             raise ValueError
-        data = b""
-        while chunk := response.read1(CHUNK):  # read() would wait for the whole chunk
-            data += chunk
-            if len(data) > MOST_BYTES:
-                raise ValueError
-            _check_time(deadline)
-        return data
-    except TimeoutError:
-        raise
-    except OSError:
-        _paused_until = time.monotonic() + PAUSE
-        raise
+        _check_time(deadline)
+    return data
 
 
 def _check_time(deadline):
