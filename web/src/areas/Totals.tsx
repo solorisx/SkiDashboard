@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import type { Area, Totals as TotalsData } from "../api/areas";
 import { action, link } from "../app/ui";
 import { t, tn } from "../messages";
-import { type Period, searchOf, when } from "./period";
+import { type Period, searchOf, short as shortSeason, when } from "./period";
 
 /** What an area, a pass or all areas together count. */
 type Figures = Pick<Area, "lifts" | "pistes">;
@@ -56,13 +56,35 @@ export function AllRidden({ of }: { of: Figures }) {
   );
 }
 
-/** "148 lifts and 312 pistes": what isn't mapped is left out. `key` picks the figure and the form of the word. */
-function counted({ lifts, pistes }: Figures, key: "ridden" | "total") {
-  const parts = [
-    lifts.total ? tn("count.lifts", lifts[key]) : "",
-    pistes.total ? tn("count.pistes", pistes[key]) : "",
-  ].filter(Boolean);
-  return parts.length === 2 ? t("list.and", { first: parts[0]!, second: parts[1]! }) : (parts[0] ?? "");
+const listed = ([first = "", second]: string[]) => (second ? t("list.and", { first, second }) : first);
+
+/** "148 lifts and 312 pistes ridden": what isn't mapped is left out. A kind alone has a sentence of its own. */
+function riddenSentence({ lifts, pistes }: Figures) {
+  if (!pistes.total) return tn("totals.ridden.lifts", lifts.ridden);
+  if (!lifts.total) return tn("totals.ridden.pistes", pistes.ridden);
+  return t("totals.ridden.both", { what: listed([tn("count.lifts", lifts.ridden), tn("count.pistes", pistes.ridden)]) });
+}
+
+/** "of 148 lifts and 312 pistes", of the period where it isn't all time. */
+function totalSentence({ lifts, pistes }: Figures, period: Period) {
+  const what = listed(
+    [lifts.total ? tn("inTotal.lifts", lifts.total) : "", pistes.total ? tn("inTotal.pistes", pistes.total) : ""].filter(Boolean),
+  );
+  if (!period) return t("totals.of", { what });
+  return period === "this" ? t("totals.of.this", { what }) : t("totals.of.season", { what, season: shortSeason(period) });
+}
+
+/** The words of the season inside `sentence` don't break. */
+function Season({ sentence, words }: { sentence: string; words: string }) {
+  const at = sentence.indexOf(words);
+  if (at < 0) return sentence;
+  return (
+    <>
+      {sentence.slice(0, at)}
+      <span className="whitespace-nowrap">{words}</span>
+      {sentence.slice(at + words.length)}
+    </>
+  );
 }
 
 /**
@@ -90,24 +112,22 @@ function Headline({
       {t("app.retry")}
     </button>
   );
-  // Room for the words of the season also in all time, so that both periods take the same lines
-  const season = period && !pending ? (
-    <span className="whitespace-nowrap"> {when(period)}</span>
-  ) : (
-    <span data-room={when("this")} className="whitespace-nowrap after:invisible after:content-[attr(data-room)] before:content-['_']" />
-  );
+  const sentence = totalSentence(totals, pending ? "" : period);
+  // Room for the sentence of this season under every period, so that all take the same lines. Its words don't break.
+  const reserved = totalSentence(totals, "this").replace(when("this"), when("this").replaceAll(" ", "\u00a0"));
   return (
     <div className="grid *:[grid-area:1/1]">
       <div className={pending && failed ? "invisible" : ""}>
         <h2 className="text-lg leading-snug font-bold text-balance tabular-nums">
           {pending && <span className="sr-only">{t("app.loading")}</span>}
-          {room(t("totals.ridden", { what: counted(totals, "ridden") }))}
+          {room(riddenSentence(totals))}
         </h2>
         <div className="grid pt-0.5 text-sm text-text-muted *:[grid-area:1/1]">
           <p className={failed && !pending ? "invisible" : ""}>
-            {room(t("totals.of", { what: counted(totals, "total") }))}
-            {season}
+            {pending ? <Placeholder>{sentence}</Placeholder> : period ? <Season sentence={sentence} words={when(period)} /> : sentence}
           </p>
+          {/* Drawn by the stylesheet, so that it is no text of the page */}
+          <p aria-hidden="true" data-room={reserved} className="invisible after:content-[attr(data-room)]" />
           {failed && !pending && (
             <p className="flex items-start gap-x-3">
               {t("totals.stale")}

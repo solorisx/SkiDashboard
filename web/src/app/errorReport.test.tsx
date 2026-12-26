@@ -76,6 +76,12 @@ test("takes the first frame in the assets, never one quoted in the message", asy
   expect(bodies()).toMatchObject([{ asset: "index-Ab_1.js", line: 1 }]);
 });
 
+test("a script of another language is named with its folder", async () => {
+  const { reportError } = await load();
+  reportError(failure([frame(1, 5, `${ORIGIN}/static/app/assets/de/index-Ab_1.js`)]));
+  expect(bodies()).toMatchObject([{ asset: "de/index-Ab_1.js" }]);
+});
+
 test("another name is Other", async () => {
   const { reportError } = await load();
   reportError(failure([frame(1)], { name: PROBE }));
@@ -97,6 +103,7 @@ test.each([
   ["a failed preload", failure([frame(1)], { message: "Unable to preload CSS for /static/app/assets/a.css" })],
   ["an extension", failure([frame(1, 1, "chrome-extension://abc/content.js")])],
   ["another host", failure([frame(1, 1, "https://elsewhere.example/static/app/assets/a.js")])],
+  ["another folder in the assets", failure([frame(1, 1, `${ORIGIN}/static/app/assets/xx/a.js`)])],
   ["a script outside the assets", failure([frame(1, 1, `${ORIGIN}/static/js/a.js`)])],
   ["a thrown string", PROBE],
   ["nothing", undefined],
@@ -204,6 +211,22 @@ test("a violation without a line or column is sent with 1", async () => {
   expect(bodies()).toMatchObject([{ line: 1, column: 1 }]);
 });
 
+test("a violation in a script of another language is sent too", async () => {
+  await hooked(() => violate(`${ORIGIN}/static/app/assets/fr/maplibre-Ab_1.js`));
+  expect(bodies()).toMatchObject([{ asset: "fr/maplibre-Ab_1.js" }]);
+});
+
+test("the scripts that are reported are those the API takes", async () => {
+  const { pattern } = schema.components.schemas.ClientErrorIn.properties.asset;
+  const names = ["a.js", "de/a.mjs", "fr/a-B_1.2.js", "xx/a.js", "../a.js", "de/../a.js", "de/de/a.js", "de//a.js", "/a.js", "a.css"];
+  for (const name of names) {
+    requests = [];
+    const { reportError } = await load();
+    reportError(failure([frame(1, 1, `${ORIGIN}/static/app/assets/${name}`)]));
+    expect({ name, sent: requests.length > 0 }).toEqual({ name, sent: new RegExp(pattern).test(name) });
+  }
+});
+
 test("policy reports are counted apart from errors", async () => {
   await hooked((reportError) => {
     violate(ASSET);
@@ -217,6 +240,7 @@ test.each([
   ["another host", "https://elsewhere.invalid/static/app/assets/a.js"],
   ["the page itself", `${ORIGIN}/app/days/4711`],
   ["a style of ours", `${ORIGIN}/static/app/assets/index-1.css`],
+  ["a style of ours in another language", `${ORIGIN}/static/app/assets/de/index-1.css`],
   ["an address with a query", `${ASSET}?${PROBE}`],
   ["no file", ""],
 ])("sends nothing for a violation from %s, and the next of ours still counts", async (_, source) => {

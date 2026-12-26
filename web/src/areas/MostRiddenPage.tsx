@@ -25,10 +25,10 @@ function describe(line: Line) {
     return { name: line.name, type: liftType(line).text, sign: <LiftSign lift={line} />, large: <LiftSign lift={line} size="md" /> };
   }
   const scheme = schemeAt(line.lon, line.lat);
-  const grade = gradeOf(line.difficulty, scheme).text;
+  const { key } = gradeOf(line.difficulty, scheme);
   return {
     name: pisteName(line),
-    type: grade ? t("line.grade", { grade }) : t("area.noGrade"),
+    type: key === "unknown" ? t("area.noGrade") : t(`line.grade.${key}`),
     sign: <PisteSign piste={line} scheme={scheme} />,
     large: <PisteSign piste={line} scheme={scheme} size="md" />,
   };
@@ -58,7 +58,7 @@ function Target({ line, period, className, children }: { line: Line; period: Per
 function First({ line, period }: { line: Line; period: Period }) {
   const { name, type, large } = describe(line);
   const where = whereabouts(line);
-  const words = tn(isLift(line) ? "most.ridesOn" : "most.runsOn", line.count, { days: tn("line.days", line.days) });
+  const words = tn(isLift(line) ? "most.ridesOn" : "most.runsOn", line.count, { onDays: tn("onDays", line.days) });
   // The space is for a screen reader, which would else run the figure into the words
   const said = ` ${words}`;
   return (

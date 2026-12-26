@@ -47,7 +47,10 @@ export const isOther = () => localStorage.getItem(OWNER) !== user;
 export const isAnother = (id: string | null) => !!id && !!user && id !== user;
 
 const DATA = "slopelog-data-";
-const build = document.querySelector<HTMLScriptElement>('script[type="module"]')?.src.split("/").pop();
+/** Where the built files are; those of another language than English in a folder of their own in it. */
+export const ASSETS = `${window.location.origin}/static/app/assets/`;
+/** This page's entry file, as "index-x.js" or "de/index-x.js". */
+const build = document.querySelector<HTMLScriptElement>('script[type="module"]')?.src.replace(ASSETS, "");
 /** What the names of a user's stored answers begin with (store.ts): after it comes the build. */
 export const cachesOf = (id: string) => `${DATA}${id}-`;
 /** Those of this build, the only ones it reads: another one may expect them in another shape. */

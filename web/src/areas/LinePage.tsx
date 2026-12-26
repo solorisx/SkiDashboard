@@ -51,8 +51,8 @@ function Sign({ line, scheme }: { line: Line; scheme: ReturnType<typeof schemeAt
 /** The type of a lift; the grade of a piste, with a number that doesn't fit its sign. */
 function subtitle(line: Line, scheme: ReturnType<typeof schemeAt>) {
   if ("lift" in line) return liftType(line.lift).text;
-  const { text } = gradeOf(line.piste.difficulty, scheme);
-  return beside(text ? t("line.grade", { grade: text }) : t("area.noGrade"), line.piste);
+  const { key } = gradeOf(line.piste.difficulty, scheme);
+  return beside(key === "unknown" ? t("area.noGrade") : t(`line.grade.${key}`), line.piste);
 }
 
 /** The sentence, which wraps after its "·" rather than inside a part. */
@@ -132,20 +132,20 @@ function LineView({ kind, areaId, id }: { kind: Kind; areaId: number; id: number
   const part = ready?.count && !line.firstRidden ? line.share : undefined;
   const sentence = ({ ridden: known, first: page, count }: NonNullable<typeof ready>) => {
     if (!count) return period ? t("line.noneSeason", { when: when(period) }) : t("line.none");
-    const onDays = tn("line.days", count);
+    const onDays = tn("onDays", count);
     if (part) {
       const share = t("area.share", { share: part });
-      return period ? t("line.sharePisteSeason", { share, when: when(period), days: onDays }) : t("line.sharePiste", { share, days: onDays });
+      return period ? t("line.sharePisteSeason", { share, when: when(period), onDays }) : t("line.sharePiste", { share, onDays });
     }
     // The list's own date. A lift the list has none for (of a type that is left out) has the oldest day, if all
     // days are here
     const oldest = kind === "lift" && page.items.length === page.count ? page.items.at(-1)?.date : undefined;
     const date = line.firstRidden ?? oldest;
-    if (!date) return period ? t("line.riddenOnDaysSeason", { when: when(period), days: onDays }) : t("line.riddenOnDays", { days: onDays });
+    if (!date) return period ? t("line.riddenOnDaysSeason", { when: when(period), onDays }) : t("line.riddenOnDays", { onDays });
     const since = firstRidden(period, date);
     const rides = known.lifts.find((lift) => kind === "lift" && lift.id === line.id)?.rides;
-    if (rides !== undefined) return t("line.firstLift", { first: since, rides: tn("line.rides", rides), days: onDays });
-    const text = t("line.firstPiste", { first: since, days: onDays });
+    if (rides !== undefined) return t("line.firstLift", { first: since, rides: tn("line.rides", rides), onDays });
+    const text = t("line.firstPiste", { first: since, onDays });
     // Half a piste or less on an earlier day
     return line.started && line.started < date
       ? `${text} · ${t("line.firstPart", { date: formatDate(line.started, "UTC") })}`

@@ -85,7 +85,7 @@ jobs:
       - name: Unit tests
         run: node_modules/.bin/vitest run --config vite.config.ts
       - name: Build
-        run: node_modules/.bin/vite build --config vite.config.ts
+        run: node scripts/build.mjs
       - name: Bundle size
         run: node scripts/check-bundle.mjs
       - name: Docker build stage
@@ -167,7 +167,7 @@ jobs:
         run: |
           echo "Runner image: ${ImageOS:-?} ${ImageVersion:-?}"
           node_modules/.bin/playwright install --list
-      - run: node scripts/generate.mjs && node_modules/.bin/vite build --config vite.config.ts
+      - run: node scripts/generate.mjs && node scripts/build.mjs
       # One worker: the tests of a shard share one server and database, so they run one after another, in their order.
       # `--fully-parallel` only lets the shards split a file
       - name: Screens

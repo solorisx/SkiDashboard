@@ -235,7 +235,7 @@ function NoPass({ data, date, go }: { data: Next; date: string; go: (date: strin
 }
 
 /** Why the first area is first. */
-function reasonOf(ranked: Ranked[], order: Order, data: Next, several: boolean, season: string) {
+export function reasonOf(ranked: Ranked[], order: Order, data: Next, several: boolean, season: string) {
   const first = ranked[0]!;
   const count = ranked.length;
   if (order === "nearly") return first.left <= FINISHABLE ? t("next.nearly", { count: first.left }) : t("next.closest");
@@ -243,16 +243,11 @@ function reasonOf(ranked: Ranked[], order: Order, data: Next, several: boolean, 
     if (count === 1) return t(season ? "next.neverOnlySeason" : "next.neverOnly");
     return t(season ? "next.neverSeason" : "next.never", { count });
   }
+  if (!data.on_pass) return tn("next.most.known", count);
+  if (several) return tn("next.most.passes", count);
   const pass = first.passes[0]?.name;
   // A pass for one area has that area's name: "on your pass" says it
-  const where = !data.on_pass
-    ? t(count === 1 ? "next.known" : "next.knownOfMany")
-    : several
-      ? t("next.onPasses")
-      : pass && pass !== first.name
-        ? t("next.onPass", { pass })
-        : t("next.onOwnPass");
-  return tn("next.most", count, { where });
+  return pass && pass !== first.name ? tn("next.most.pass", count, { pass }) : tn("next.most.ownPass", count);
 }
 
 function Answer({

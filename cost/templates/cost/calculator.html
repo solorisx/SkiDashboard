@@ -1,0 +1,155 @@
+{% extends "base/account.html" %}
+{% load i18n static nav_tags %}
+
+{% block title %}Slopelog — {% trans "Season pass calculator" %}{% endblock %}
+
+{% block head %}
+    <meta name="description" content="{% trans "Which ski season pass pays off for you? Enter where you ski and how often, and compare listed season passes with day tickets. No account needed." %}">
+    <link rel="canonical" href="{{ canonical }}">
+    {% if inputs %}<meta name="robots" content="noindex">{% endif %}
+    <link rel="stylesheet" href="{% static 'css/landing.css' %}">
+    <link rel="stylesheet" href="{% static 'css/calculator.css' %}">
+    {% if result %}<script src="{% static 'js/calculator.js' %}" defer></script>{% endif %}
+{% endblock %}
+
+{% block page_class %} landing calculator{% endblock %}
+
+{% block top %}{% if not user.is_authenticated %}<a class="sign-in" href="{% url 'account_login' %}">{% trans "Sign in" %}</a>{% endif %}{% endblock %}
+
+{% block main %}
+<div class="intro">
+    <h1>{% trans "Which season pass pays off for you?" %}</h1>
+    <p>{% trans "Enter where you ski and how often. No account needed. What you enter isn't saved." %}</p>
+</div>
+
+{% if listed.year is None %}
+<p class="box">{% trans "No season pass prices are listed yet." %}</p>
+{% else %}
+<div class="parts">
+<div class="ask">
+    <form class="box" method="get" action="{% url 'season_pass_calculator' %}">
+        {% if refused %}<p class="errors" role="alert">{{ refused }}</p>{% endif %}
+        <div class="entry head" aria-hidden="true"><span>{% trans "Ski area" %}</span><span>{% trans "Days" %}</span></div>
+        {% for row in rows %}
+        <div class="entry">
+            <select name="area" aria-label="{% blocktrans with row=forloop.counter %}Ski area {{ row }}{% endblocktrans %}">
+                <option value="">{% if row.area %}{% trans "Choose an area" %}{% else %}{% trans "Another area" %}{% endif %}</option>
+                {% for id, name in areas %}<option value="{{ id }}"{% if id == row.area %} selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select>
+            <input type="number" name="days" min="1" max="{{ max_days }}" inputmode="numeric" value="{{ row.days }}" aria-label="{% blocktrans with row=forloop.counter %}Days, row {{ row }}{% endblocktrans %}">
+        </div>
+        {% if row.own %}
+        <p class="own">
+            <label for="own-{{ row.area }}">{% blocktrans with area=row.own.area currency=row.own.code %}Your day-ticket price at {{ area }} in {{ currency }}{% endblocktrans %}</label>
+            <input id="own-{{ row.area }}" type="number" name="own-{{ row.area }}-{{ row.own.code }}" min="0" max="999.99" step="0.01" inputmode="decimal" value="{{ row.own.value }}">
+        </p>
+        {% endif %}
+        {% endfor %}
+        <button class="button" type="submit">{% trans "Compare passes" %}</button>
+    </form>
+    <p class="small">{% trans "Slopelog doesn't sell passes." %} <a href="{% url 'coverage_passes' %}">{% trans "Season passes and their ski areas" %}</a></p>
+</div>
+
+<div class="answer" id="result">
+    {% if unknown %}<p class="box" role="status">{{ unknown }}</p>{% endif %}
+    {% if result %}
+    <section class="box verdict">
+        <p class="small">{% blocktrans with days=result.head.days %}With {{ days }} of skiing{% endblocktrans %}</p>
+        <h2>{{ result.head.title }}</h2>
+        {% if result.head.cost %}<p class="total">{{ result.head.cost }}</p>{% endif %}
+        {% if result.head.tickets %}<p class="small">{% blocktrans with cost=result.head.tickets %}Day tickets only: {{ cost }}{% endblocktrans %}</p>{% endif %}
+        {% if result.own %}<p class="small">{% blocktrans with names=result.own|join:", " %}With your price for: {{ names }}{% endblocktrans %}</p>{% endif %}
+        {% if result.head.enter %}<p><a class="enter" href="#own-{{ result.head.enter }}">{% trans "Enter the day-ticket price" %}</a></p>{% endif %}
+        <div class="copy" hidden>
+            <button class="button secondary" type="button">{% trans "Copy link" %}</button>
+            <p class="small" role="status" data-copied="{% trans "Copied" %}" data-failed="{% trans "Not copied. Copy the address from the address bar." %}"></p>
+        </div>
+    </section>
+
+    <section class="box" aria-labelledby="costs">
+        <h2 id="costs">{% trans "What the season would cost" %}</h2>
+        <p class="legend small" aria-hidden="true">
+            <span><i class="key saved"></i>{% trans "Day tickets saved" %}</span>
+            {% if result.ranged %}<span><i class="key most"></i>{% trans "at most" %}</span>{% endif %}
+            <span><i class="key price"></i>{% trans "Price of the pass" %}</span>
+        </p>
+        <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+            <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="stripe" width="3" height="6"/></pattern>
+        </svg>
+        <ol class="results">
+            {% for row in result.rows %}
+            <li>
+                {% if row.cheapest %}<p class="pill">{% trans "Cheapest" %}</p>{% endif %}
+                <h3><span>{{ row.name }}</span> <span>{{ row.cost }}</span></h3>
+                {% if row.covers %}
+                {% if row.bar %}
+                <svg class="bar" width="100%" height="16" aria-hidden="true" focusable="false">
+                    <rect class="track" y="3" width="100%" height="10"/>
+                    <rect y="3" width="{{ row.bar.high }}%" height="10" fill="url(#hatch)"/>
+                    <rect class="saved" y="3" width="{{ row.bar.low }}%" height="10"/>
+                    <line class="price" x1="{{ row.bar.price }}%" x2="{{ row.bar.price }}%" y1="0" y2="16"/>
+                </svg>
+                {% endif %}
+                <p class="small">{{ row.covers }}. {{ row.saves }}.{% if row.after %} {{ row.after }}.{% endif %}</p>
+                {% for name, price in row.prices %}<p class="small">{% if name %}{{ name }}: {% endif %}{{ price }}</p>{% endfor %}
+                {% for note in row.notes %}<p class="small">{{ note }}</p>{% endfor %}
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ol>
+        {% if result.left_out %}
+        <p class="small">{% blocktrans with names=result.left_out|join:", " %}Not compared, as there is no exchange rate: {{ names }}{% endblocktrans %}</p>
+        {% endif %}
+    </section>
+
+    <section class="box" aria-labelledby="counted">
+        <h2 id="counted">{% trans "Day tickets counted" %}</h2>
+        <ul class="tickets">
+            {% for ticket in result.tickets %}
+            <li>
+                <span>{{ ticket.name }} <small>{{ ticket.days }}</small></span>
+                <span>
+                    {% if ticket.price %}{{ ticket.price }}{% if ticket.season %} <small>{% blocktrans with season=ticket.season %}price of {{ season }}{% endblocktrans %}</small>{% endif %}{% endif %}
+                    {% if ticket.own %}{{ ticket.own }} <small>{% trans "your price" %}</small>{% endif %}
+                    {% if not ticket.price and not ticket.own and not ticket.uncounted %}{% trans "No price" %}{% endif %}
+                    {% if ticket.uncounted %}<small class="note">{% blocktrans with price=ticket.uncounted.price currency=ticket.uncounted.code %}{{ price }} listed, not counted: there is no exchange rate for {{ currency }}.{% endblocktrans %}</small>{% endif %}
+                    {% if ticket.no_rate %}<small class="note">{% blocktrans with currency=ticket.no_rate %}Your price isn't counted: there is no exchange rate for {{ currency }}.{% endblocktrans %}</small>{% endif %}
+                </span>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="small">{% blocktrans with date=result.as_of %}Adult list prices for {{ season }}, as of {{ date }}. Where no day-ticket price for that season is known, the one from a year before counts.{% endblocktrans %}</p>
+        {% for rate in result.rates %}
+        <p class="small">{% blocktrans with currency=rate.currency chf=rate.chf since=rate.from %}1 {{ currency }} is counted as CHF {{ chf }}, the rate from {{ since }}.{% endblocktrans %}</p>
+        {% endfor %}
+    </section>
+    {% elif not inputs %}
+    <section class="box" aria-labelledby="listed">
+        <h2 id="listed">{% blocktrans %}Season passes for {{ season }}{% endblocktrans %}</h2>
+        <ul class="tickets">
+            {% for pass in passes %}<li><span>{{ pass.name }}</span> <span>{{ pass.price }}</span></li>{% endfor %}
+        </ul>
+        <p class="small">{% blocktrans with date=as_of %}Adult list prices, as of {{ date }}.{% endblocktrans %}</p>
+    </section>
+    {% endif %}
+    {% if listed.not_yet %}
+    <p class="small">{% blocktrans with names=listed.not_yet|join:", " %}No price yet for: {{ names }}{% endblocktrans %}</p>
+    {% endif %}
+</div>
+</div>
+{% endif %}
+
+{% if not user.is_authenticated %}
+<section class="box join">
+    <h2>{% trans "Did your pass pay off?" %}</h2>
+    <p>{% trans "Slopelog counts your ski days from your recordings and names the day it did." %}</p>
+    <a class="button" href="{% url 'account_signup' %}">{% trans "Create account" %}</a>
+</section>
+{% elif user|has_new_client %}
+<section class="box join">
+    <h2>{% trans "Did your pass pay off?" %}</h2>
+    <p>{% trans "Slopelog counts your ski days from your recordings and names the day it did." %}</p>
+    <a class="button" href="/app/passes/next">{% trans "Compare with your own ski days" %}</a>
+</section>
+{% endif %}
+{% endblock %}

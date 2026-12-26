@@ -26,7 +26,8 @@ const WITH_ARTICLE = new Set(["AE", "CZ", "GB", "NL", "US", "IT-23", "FR-05", "F
 export function badgeName({ family, step, place }: { family: Family; step?: number | null; place?: Badge["place"] }) {
   if (family === "region" || family === "country") {
     const name = placeName(place!);
-    const said = WITH_ARTICLE.has(place!.code) ? t("badges.the", { place: name }) : name;
+    // A language whose sentences need no article here has no text for it
+    const said = (WITH_ARTICLE.has(place!.code) && t("badges.the", { place: name })) || name;
     return t(`badges.name.places.${step as 25 | 50 | 100}`, { place: said });
   }
   return family === "lifts" || family === "pistes"
